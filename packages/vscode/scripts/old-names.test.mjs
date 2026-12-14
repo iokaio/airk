@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { oldNames, renderedText, report } from '../../ui/test/oldNames.mjs';
 import { indexes, project, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 
@@ -52,7 +52,7 @@ const tree = { binding: project, label: 'Payout exporter', nodes: [{ id: project
   children: indexes.map(index => ({ id: index.id, kind: 'index', label: index.name, path: index.root, status: '1 root', coverage: 'Complete' })) }] };
 
 test('no extension page shows a name that "project" replaced',
-  { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 120_000 }, async () => {
+  { skip: browserSkip, timeout: 120_000 }, async () => {
     const { managementHtml } = require('../out/management/webview.js');
     const { workbenchHtml } = require('../out/workbench/webview.js');
     const { initialState } = require('../out/workbench/model.js');

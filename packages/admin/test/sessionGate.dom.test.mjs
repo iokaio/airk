@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { projectShellFixture } from './projectShellFixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -25,7 +25,7 @@ const cases = [
   ['expired', 'Your session expired', 'Run airk open in a terminal to open a new session.'],
 ];
 
-test('the Management shell keeps the four session-end notices and their recovery links', { skip: !browserAvailable }, async t => {
+test('the Management shell keeps the four session-end notices and their recovery links', { skip: browserSkip }, async t => {
   const fixture = await projectShellFixture({
     'index.html': { bytes: '<!doctype html><div id="app"></div><script src="/admin/assets/gates.js"></script>' },
     'gates.js': { bytes: application, type: 'text/javascript' },

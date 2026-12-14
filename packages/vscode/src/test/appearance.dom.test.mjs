@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { browserAvailable, browserHarness } from '../../../ui/test/browserHarness.mjs';
+import { browserAvailable, browserSkip, browserHarness } from '../../../ui/test/browserHarness.mjs';
 
 const require = createRequire(new URL('../../package.json', import.meta.url));
 const original = Module._load;
@@ -57,7 +57,7 @@ async function load(render) {
 }
 
 for (const [name, title, render] of rows) {
-    test(name + ' starts in saved Light before the first host reply', { skip: !browserAvailable }, async () => {
+    test(name + ' starts in saved Light before the first host reply', { skip: browserSkip }, async () => {
         assert.match(render('light'), /<body[^>]*data-airk-appearance="light"/);
         assert.match(render('light'), /role="switch" aria-label="Dark appearance" aria-checked="false"/);
         await load(() => render('light'));
@@ -68,7 +68,7 @@ for (const [name, title, render] of rows) {
         })`), { mode: 'light', checked: 'false', background: 'rgb(242, 244, 248)' });
     });
 
-    test(name + ' applies both AIRK palettes live, then restores the saved mode after high contrast', { skip: !browserAvailable }, async () => {
+    test(name + ' applies both AIRK palettes live, then restores the saved mode after high contrast', { skip: browserSkip }, async () => {
         await load(render);
         if (name === 'Workbench editor') await emit({ type: 'state', state: initialState() });
         const managementView = name === 'Management view and editor';
@@ -155,7 +155,7 @@ for (const [name, title, render] of rows) {
     });
 }
 
-test('Management export menu preserves all eight exact complete and selected actions', { skip: !browserAvailable }, async () => {
+test('Management export menu preserves all eight exact complete and selected actions', { skip: browserSkip }, async () => {
     await load(management);
     const observation = { id: 'payout-fixture', operation: 'service.health', ok: true, input: { health: {} }, output: { field_added_later: ['keep'] },
         screen: 'service', httpStatus: null, capturedAt: '2026-12-08T00:00:00Z', signals: { readiness: [], coverage: [], continuation: [], truncated: false } };
@@ -265,7 +265,7 @@ function serviceReply(operation, result, request) {
     return { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result, ...(request ? { request } : {}) }) };
 }
 
-test('Management Start displays busy, then the canonical status and the result without manual Refresh', { skip: !browserAvailable }, async t => {
+test('Management Start displays busy, then the canonical status and the result without manual Refresh', { skip: browserSkip }, async t => {
     await load(management);
     const listeners = new Set(), reads = [];
     const identity = { serviceInstance: '11'.repeat(16) };
@@ -448,7 +448,7 @@ async function lifecycleFixture(t, action, { preparationOnly = false, framed = f
 }
 
 for (const [action, label] of [['stop', 'Stop'], ['restart', 'Stop for restart']]) {
-    test('editor ' + label + ' applies only the reviewed preparation and observes the original instance exit', { skip: !browserAvailable }, async t => {
+    test('editor ' + label + ' applies only the reviewed preparation and observes the original instance exit', { skip: browserSkip }, async t => {
         const f = await lifecycleFixture(t, action);
         await f.review(action);
         assert.equal(f.identity(), f.original);
@@ -493,7 +493,7 @@ for (const [action, label] of [['stop', 'Stop'], ['restart', 'Stop for restart']
     });
 }
 
-test('a preparation-shaped apply reply yields an unconfirmed result and recovers the original handle read-only', { skip: !browserAvailable }, async t => {
+test('a preparation-shaped apply reply yields an unconfirmed result and recovers the original handle read-only', { skip: browserSkip }, async t => {
     const f = await lifecycleFixture(t, 'stop', { preparationOnly: true });
     await f.review('stop');
     await f.confirm('stop');
@@ -552,7 +552,7 @@ async function replaceServiceOnOpenPanel(f) {
     await f.startReplacement();
 }
 
-test('one open Management panel stops, starts and reviews restart against the replacement Admin session', { skip: !browserAvailable }, async t => {
+test('one open Management panel stops, starts and reviews restart against the replacement Admin session', { skip: browserSkip }, async t => {
     const f = await lifecycleFixture(t, 'stop', { framed: true });
     await replaceServiceOnOpenPanel(f);
     const stale = await f.reply(lifecycleRequest('fixture-stale-preparation', 'service.stop', { prepared: f.handle }));
@@ -573,7 +573,7 @@ test('one open Management panel stops, starts and reviews restart against the re
     assert.match(JSON.stringify(await f.details(f.replacementHandle)), new RegExp(f.replacement));
 });
 
-test('an ended Admin session after replacement offers Reconnect and never retries the refused review', { skip: !browserAvailable }, async t => {
+test('an ended Admin session after replacement offers Reconnect and never retries the refused review', { skip: browserSkip }, async t => {
     const f = await lifecycleFixture(t, 'stop', { framed: true });
     await replaceServiceOnOpenPanel(f);
     f.children.at(-1).send({ event: { kind: 'resync', reason: 'service_restarted' } });

@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { browserAvailable } from './browserHarness.mjs';
+import { browserSkip } from './browserHarness.mjs';
 import { createWindowsProfile, retryWindowsRemoval } from './browserProfiles.mjs';
 import { verifyEmptyWindowsJobs } from './windowsBrowserJob.mjs';
 
 test('a new DOM worker reclaims a crashed worker profile and preserves live and unmarked neighbors',
-  {skip: process.platform !== 'win32' || !browserAvailable, timeout: 30000}, async () => {
+  {skip: browserSkip || process.platform !== 'win32', timeout: 30000}, async () => {
     const temp = await realpath(tmpdir());
     const root = await mkdtemp(join(temp, 'airk-dom-crash-test-'));
     const env = { ...process.env, TMP: root, TEMP: root, AIRK_DOM_JOB_AUDIT: '0' };

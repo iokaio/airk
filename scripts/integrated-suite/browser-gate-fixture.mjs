@@ -35,7 +35,7 @@ export async function runGateFixture({ project, client, control, folder, entry }
   const c = { ...caseIO(input, receipt), input, origin: entry.origin, capture: async () => {} };
   let edge;
   try {
-    edge = await openPrivateEdge({profile});
+    edge = await openPrivateEdge({profile, edge:process.env.AIRK_BROWSER});
     const context = await privateContext(edge.browser, c.origin, {denyTurn:true});
     try {
       c.page = await context.newPage();

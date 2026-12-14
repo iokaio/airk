@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -62,7 +62,7 @@ const supplemental = [{
 }];
 
 test('Overview keeps observed states and full public replies in the real Browser Admin shell',
-  { skip: !browserAvailable, timeout: 60_000 }, async t => {
+  { skip: browserSkip, timeout: 60_000 }, async t => {
     let populated = false;
     let service = 'startup';
     const startup = Promise.withResolvers();

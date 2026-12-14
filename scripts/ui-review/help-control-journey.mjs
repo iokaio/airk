@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 
 const helpPath = '/admin/spaces/service/manage/help';
 const fixture = JSON.parse(await readFile(new URL('../../fixtures/split/workbench_help/no-project.json', import.meta.url)));
@@ -27,7 +27,7 @@ function cleanHelp(text) {
 }
 
 test('browser Help controls use the isolated service and installed guides', {
-  skip: !process.env.AIRK_HELP_TEST_ENTER_URL || !browserAvailable,
+  skip: browserSkip || !process.env.AIRK_HELP_TEST_ENTER_URL,
   timeout: 120_000,
 }, async t => {
   const entry = new URL(process.env.AIRK_HELP_TEST_ENTER_URL);

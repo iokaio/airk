@@ -2,7 +2,7 @@
 // Lint the browser's rendered text for the names "project" replaced.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { renderedText, report } from '../../ui/test/oldNames.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { projectBase, projectShellFixture } from './projectShellFixture.mjs';
@@ -43,7 +43,7 @@ const emptyCatalog = ({ operation }) => operation === 'catalog.page'
   ? { status: 'catalog_page', page: { namespace: '13'.repeat(16), revision: 1, items: [], continuation: null } } : undefined;
 
 test('browser screens show no name that "project" replaced, except the listed ones',
-  { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 180_000 }, async () => {
+  { skip: browserSkip, timeout: 180_000 }, async () => {
     const files = await adminBundle();
     const fixtures = {
       ready: await projectShellFixture(files),

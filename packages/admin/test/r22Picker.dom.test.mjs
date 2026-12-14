@@ -2,13 +2,13 @@
 // Real Chromium DOM and keyboard behavior; no service, shell or user browser profile.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserAvailable, browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
-const browserTest = browserAvailable ? test : (name, run) => test(name, { skip: 'Set AIRK_BROWSER to a Chromium executable for real DOM qualification.' }, run);
+const browserTest = browserAvailable ? test : (name, run) => test(name, { skip: browserSkip }, run);
 let browser;
 async function key(key, modifiers = 0) {
   await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, modifiers,

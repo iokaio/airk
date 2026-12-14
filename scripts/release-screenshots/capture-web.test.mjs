@@ -8,7 +8,7 @@ import { captureWebScreenshots } from './capture-web.mjs';
 import { BrowserDeadline, browserStep, HarnessFailure } from '../integrated-suite/browser-common.mjs';
 import { navigateEntry } from '../integrated-suite/browser-signin.mjs';
 import { describe, indexes, project } from '../../packages/ui/test/fixtures/workbenchSearch.mjs';
-import { browserAvailable, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import visibleText from './visibleText.cjs';
 import { assertCleanFrame, editorFrame } from './capture-vscode.cjs';
 
@@ -64,7 +64,7 @@ test('release web capture waits for the delivered project region before capturin
   const described = Promise.withResolvers(), release = Promise.withResolvers();
   let edge, context, denied = false, signedIn = false;
   try {
-    edge = await openPrivateEdge({profile:profile.directory});
+    edge = await openPrivateEdge({profile:profile.directory, edge:process.env.AIRK_BROWSER});
     context = await privateContext(edge.browser,origin,{denyTurn:true});
     const page = await context.newPage();
     const deliveredCoverage = page.locator('section[aria-label="Project coverage"] > h2')
@@ -179,7 +179,7 @@ test('release web capture waits for the delivered project region before capturin
 });
 
 test('the capture guard checks text and displayed controls inside the screenshot viewport', {
-  skip: !browserAvailable && 'Edge is unavailable',
+  skip: browserSkip,
 }, async () => {
   const privatePath = 'D:\\Users\\owner\\private';
   const fixturePath = 'C:\\Users\\demo\\payout';

@@ -3,13 +3,13 @@
 // where an index can be searched, and what to do without a project.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
-const options = { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 60_000 };
+const options = { skip: browserSkip, timeout: 60_000 };
 const namespace = '13'.repeat(16);
 const indexId = 'idx_' + '47'.repeat(16);
 const sourceId = 'src_' + '18'.repeat(16);

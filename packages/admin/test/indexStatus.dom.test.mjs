@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { person } from './person.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -18,7 +18,7 @@ const bundle = await build({
   stdin: { resolveDir: root, contents: "import './src/main';" },
   write: false, platform: 'browser', format: 'iife',
 });
-const edge = { skip: browserAvailable ? false : 'Chromium unavailable.' };
+const edge = { skip: browserSkip };
 const prefix = '/admin/api/v1/call/';
 const route = '/admin/spaces/service/manage/index-library';
 const namespace = '0a'.repeat(16);

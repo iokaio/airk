@@ -82,7 +82,7 @@ async function main() {
   const origin = new URL(JSON.parse(bookmark.stdout).url).origin;
   if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/.test(origin)) throw new HarnessFailure('Admin is not on IPv4 loopback');
 
-  const edge = await openPrivateEdge({profile:input.profile});
+  const edge = await openPrivateEdge({profile:input.profile, edge:input.edge});
   let context, ticket;
   try {
     context = await browserStep('Open the private Edge context', () => privateContext(edge.browser,origin,{denyTurn:true}));

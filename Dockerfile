@@ -456,6 +456,7 @@ COPY packages/ui/src/workbench/shell.ts ./packages/ui/src/workbench/shell.ts
 COPY packages/ui/src/workbench/turnActivity.ts ./packages/ui/src/workbench/turnActivity.ts
 COPY packages/ui/src/workbench/turnTranscript.ts ./packages/ui/src/workbench/turnTranscript.ts
 COPY packages/ui/test/browserCdp.mjs ./packages/ui/test/browserCdp.mjs
+COPY packages/ui/test/browserExecutable.cjs ./packages/ui/test/browserExecutable.cjs
 COPY packages/ui/test/browserHarness.mjs ./packages/ui/test/browserHarness.mjs
 COPY packages/ui/test/browserProfiles.mjs ./packages/ui/test/browserProfiles.mjs
 COPY packages/ui/test/browserWorkerDiagnostics.mjs ./packages/ui/test/browserWorkerDiagnostics.mjs

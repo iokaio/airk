@@ -8,7 +8,7 @@ import test from 'node:test';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { describe, indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { indexLibrary, logBinding, projectBase, projectName, projectRoot, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -27,7 +27,7 @@ const files = {
   'test.css': { bytes: style, type: 'text/css' },
 };
 
-test('browser policy locates ignored settings and keeps the observed defaults and exact diagnostics', { skip: !browserAvailable }, async t => {
+test('browser policy locates ignored settings and keeps the observed defaults and exact diagnostics', { skip: browserSkip }, async t => {
   const problems = [
     { section: '[profile:small]', key: 'hooks.deadlineMs.start', code: 'invalid_value', detail: 'must be from 50 to 60000' },
     { section: '[repository:C:/Reports]', key: 'hooks.events.sessionStart', code: 'global_only', detail: 'setting applies globally' },
@@ -71,7 +71,7 @@ test('browser policy locates ignored settings and keeps the observed defaults an
 });
 
 test('every project bookmark uses the Workbench shell and retains its destination and page content',
-  { skip: !browserAvailable, timeout: 60_000 }, async () => {
+  { skip: browserSkip, timeout: 60_000 }, async () => {
     const record = '77'.repeat(16);
     const cases = [
       ['manage/overview', 'Workspaces', 'payout'],
@@ -165,7 +165,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
     }
   });
 
-test('Management Review opens the chosen project directly on changed-file evidence', { skip: !browserAvailable }, async () => {
+test('Management Review opens the chosen project directly on changed-file evidence', { skip: browserSkip }, async () => {
   const lookup = Promise.withResolvers();
   const fixture = await projectShellFixture(files, { beforeDescribe: () => lookup.promise });
   let browser;
@@ -200,7 +200,7 @@ test('Management Review opens the chosen project directly on changed-file eviden
   }
 });
 
-test('a Review bookmark cannot switch the active browser project', { skip: !browserAvailable, timeout: 30_000 }, async () => {
+test('a Review bookmark cannot switch the active browser project', { skip: browserSkip, timeout: 30_000 }, async () => {
   const fixture = await projectShellFixture(files);
   const searchPath = projectBase + '/workbench/search';
   const otherProject = 'prj_' + '9e'.repeat(16);
@@ -233,7 +233,7 @@ test('a Review bookmark cannot switch the active browser project', { skip: !brow
 });
 
 test('the Indexes sidebar link opens the in-page Index Library from project management and Workbench',
-  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  { skip: browserSkip, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);
     let browser;
     try {
@@ -259,7 +259,7 @@ test('the Indexes sidebar link opens the in-page Index Library from project mana
   });
 
 test('every installation-wide Admin page uses the Management shell',
-  { skip: !browserAvailable, timeout: 60_000 }, async () => {
+  { skip: browserSkip, timeout: 60_000 }, async () => {
     const views = ['overview', 'index-library', 'activity', 'agents', 'agent-settings', 'storage', 'recovery',
       'service', 'logs', 'usage', 'search', 'help', 'records', 'scoring'];
     const fixture = await projectShellFixture(files);
@@ -289,7 +289,7 @@ test('every installation-wide Admin page uses the Management shell',
   });
 
 test('Folder defaults keeps its saved link and opens in Settings',
-  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  { skip: browserSkip, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);
     const agents = '/admin/spaces/service/manage/agents';
     const bookmark = agents + '#agents?view=workspaces';
@@ -317,7 +317,7 @@ test('Folder defaults keeps its saved link and opens in Settings',
   });
 
 test('Management subviews keep one shared toolbar and retain bookmark selection',
-  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  { skip: browserSkip, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);
     const base = '/admin/spaces/service/manage/';
     const toolbar = label => 'document.querySelector(' + JSON.stringify('main [role=group][aria-label="' + label + '"]') + ')';
@@ -360,7 +360,7 @@ test('Management subviews keep one shared toolbar and retain bookmark selection'
   });
 
 test('Record settings provides read-only policy beside the same scoped project picker',
-  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  { skip: browserSkip, timeout: 30_000 }, async () => {
     const policy = Promise.withResolvers();
     const revision = 'c7'.repeat(8);
     const setting = (name, value) => ({
@@ -406,7 +406,7 @@ test('Record settings provides read-only policy beside the same scoped project p
   });
 
 test('project Management and Help keep named breadcrumbs while the project loads or is unavailable',
-  { skip: !browserAvailable, timeout: 30_000 }, async t => {
+  { skip: browserSkip, timeout: 30_000 }, async t => {
     let ready = Promise.withResolvers();
     const fixture = await projectShellFixture(files, { state: 'not_found', beforeDescribe: () => ready.promise });
     const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
@@ -446,7 +446,7 @@ test('project Management and Help keep named breadcrumbs while the project loads
   });
 
 test('project Evidence desk retains scoped results and the Workbench navigation',
-  { skip: !browserAvailable, timeout: 80_000 }, async t => {
+  { skip: browserSkip, timeout: 80_000 }, async t => {
     let hold, crossed = false;
     let relatedDisabled = false;
     const sourcePath = 'src/csv.rs';
@@ -700,7 +700,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
   });
 
 test('unavailable project keeps the shared shell and a picker recovery link',
-  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  { skip: browserSkip, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files, { state: 'not_found' });
     let browser;
     try {
@@ -714,7 +714,7 @@ test('unavailable project keeps the shared shell and a picker recovery link',
   });
 
 test('project Overview and Workbench project actions keep named missing folders and reveal their exact paths',
-  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  { skip: browserSkip, timeout: 30_000 }, async () => {
     const observation = describe([{ ...indexes[0], root: projectRoot, name: 'Payout export' }], { state: 'partial', name: projectName });
     observation.members[0].roots[0].state = 'missing';
     const fixture = await projectShellFixture(files, {

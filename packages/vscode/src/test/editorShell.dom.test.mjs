@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { exerciseClaimSelections } from '../../../../scripts/ui-review/workbench-claims-journey.mjs';
-import { browserAvailable, browserHarness } from '../../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../../ui/test/browserHarness.mjs';
 
 const require = createRequire(import.meta.url);
 const { workbenchHtml } = require('../../out/workbench/webview.js');
@@ -42,7 +42,7 @@ async function loadShell(browser, t) {
 }
 
 test('the VS Code breadcrumb and active project show the admitted display name once it arrives',
-  { skip: !browserAvailable }, async () => {
+  { skip: browserSkip }, async () => {
     const browser = await browserHarness();
     try {
       await loadShell(browser);
@@ -70,7 +70,7 @@ test('the VS Code breadcrumb and active project show the admitted display name o
     } finally { await browser.close(); }
   });
 
-test('editor connection keeps the title and navigation before the host sends state', { skip: !browserAvailable }, async t => {
+test('editor connection keeps the title and navigation before the host sends state', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -94,7 +94,7 @@ test('editor connection keeps the title and navigation before the host sends sta
   } finally { await browser.close(); }
 });
 
-test('Evidence can read a scoped project folder before any search', { skip: !browserAvailable }, async () => {
+test('Evidence can read a scoped project folder before any search', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     await loadShell(browser);
@@ -124,7 +124,7 @@ test('Evidence can read a scoped project folder before any search', { skip: !bro
   } finally { await browser.close(); }
 });
 
-test('the editor permission controls dispatch the native save and clear requests', { skip: !browserAvailable }, async () => {
+test('the editor permission controls dispatch the native save and clear requests', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     await loadShell(browser);
@@ -151,7 +151,7 @@ test('the editor permission controls dispatch the native save and clear requests
   } finally { await browser.close(); }
 });
 
-test('an uncertain failed turn offers Stop only while teardown remains unconfirmed', { skip: !browserAvailable }, async () => {
+test('an uncertain failed turn offers Stop only while teardown remains unconfirmed', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     await loadShell(browser);
@@ -162,7 +162,7 @@ test('an uncertain failed turn offers Stop only while teardown remains unconfirm
   } finally { await browser.close(); }
 });
 
-test('the shared Workbench shell keeps navigation and search legible at 600 px', { skip: !browserAvailable }, async () => {
+test('the shared Workbench shell keeps navigation and search legible at 600 px', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -231,7 +231,7 @@ test('the shared Workbench shell keeps navigation and search legible at 600 px',
 });
 
 test('the shipped editor shell visibly discloses the frozen turn, blocked previews and project cutoffs',
-  { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async t => {
+  { skip: browserSkip }, async t => {
     const browser = await browserHarness();
     try {
       await browser.call('Emulation.setDeviceMetricsOverride',{width:1680,height:1030,deviceScaleFactor:1,mobile:false});
@@ -349,7 +349,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
     } finally { await browser.close(); }
   });
 
-test('editor Briefs offers Search with no pins and after every pin is removed', { skip: !browserAvailable }, async t => {
+test('editor Briefs offers Search with no pins and after every pin is removed', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -391,7 +391,7 @@ test('editor Briefs offers Search with no pins and after every pin is removed', 
   } finally { await browser.close(); }
 });
 
-test('editor Conflicts describes only selected sources and resets when cleared', { skip: !browserAvailable }, async t => {
+test('editor Conflicts describes only selected sources and resets when cleared', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -428,7 +428,7 @@ test('editor Conflicts describes only selected sources and resets when cleared',
   } finally { await browser.close(); }
 });
 
-test('editor selection keeps keyboard focus and preserves the original excerpt on cancel', { skip: !browserAvailable }, async t => {
+test('editor selection keeps keyboard focus and preserves the original excerpt on cancel', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -481,7 +481,7 @@ test('editor selection keeps keyboard focus and preserves the original excerpt o
 });
 
 test('shipped editor cards follow native scores across indexes and restore ordinary order from the same read',
-  { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async t => {
+  { skip: browserSkip }, async t => {
     const browser = await browserHarness();
     try {
       const capture = await loadShell(browser, t);
@@ -546,7 +546,7 @@ test('shipped editor cards follow native scores across indexes and restore ordin
     } finally { await browser.close(); }
   });
 
-test('editor evidence renders task drafts, loading, success, error and closed technical details', { skip: !browserAvailable }, async t => {
+test('editor evidence renders task drafts, loading, success, error and closed technical details', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -626,7 +626,7 @@ test('editor evidence renders task drafts, loading, success, error and closed te
   } finally { await browser.close(); }
 });
 
-test('editor saved decisions show the scoped titles returned by the host', { skip: !browserAvailable }, async t => {
+test('editor saved decisions show the scoped titles returned by the host', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -667,7 +667,7 @@ test('editor saved decisions show the scoped titles returned by the host', { ski
   } finally { await browser.close(); }
 });
 
-test('editor review shows each planned and confirmed citation by indexed source rather than record ID', { skip: !browserAvailable }, async t => {
+test('editor review shows each planned and confirmed citation by indexed source rather than record ID', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     await loadShell(browser, t);

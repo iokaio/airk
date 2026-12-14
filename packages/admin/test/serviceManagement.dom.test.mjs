@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -17,7 +17,7 @@ const instance = '21'.repeat(16);
 const preparation = '32'.repeat(16);
 
 test('browser Service and recovery keeps the original Stop or Restart with its full navigation', {
-  skip: browserAvailable ? false : 'Chromium is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const bundle = await build({ absWorkingDir: root, entryPoints: ['src/main.tsx', 'src/browser.css'],
     bundle: true, write: false, outdir: 'fixture', format: 'esm', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact' });

@@ -3,13 +3,13 @@
 // for, the rest of the page still works, and the page settles when the reply comes.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
-const options = { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 60_000 };
+const options = { skip: browserSkip, timeout: 60_000 };
 const namespace = '13'.repeat(16), binding = 'c7'.repeat(32);
 const indexId = 'idx_' + '47'.repeat(16), sourceId = 'src_' + '18'.repeat(16), projectId = 'prj_' + '2a'.repeat(16);
 const source = 'C:\\Projects\\Field Notes';

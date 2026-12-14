@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const projectId = 'prj_' + '12'.repeat(16);
@@ -17,7 +17,7 @@ const route = '/admin/api/v1/spaces/' + projectId + '/call/search.call';
 const selection = { namespace, expected_catalog_revision: 9, index_ids: [indexId], project_ids: [projectId] };
 
 test('saved activity presents a dated session and selects its exact folder and session', {
-  skip: browserAvailable ? false : 'Chromium is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const project = { id: projectId, name: 'Fixture project', state: 'catalogued', namespace, revision: 9,
     truncated: false, members: [{ id: indexId, name: 'Field notes', state: 'catalogued',

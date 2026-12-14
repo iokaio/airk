@@ -12,7 +12,7 @@ Build matching `airkctl` and `airk-cli` binaries, with `test-i4-fixture` on the 
 cargo test -p airk-cli --no-default-features --features test-i4-fixture --test combined_reads --locked --offline --timings -- --exact combined_reads::ui_review::capture_ui_review --ignored --nocapture
 ```
 
-Set `AIRK_UI_REVIEW_BROWSER_GATE=1` and `AIRK_TEST_BROWSER_PYTHON` to Python's absolute path to run the installed-suite Search, citation, recipe picker and process observation helpers against the private I4 service. This selection uses the integrated-suite npm dependencies and Edge. It compares the complete ordinary Search page through the CLI and browser, opens its indexed publication, selects the owning recipe index and checks the service process tree. It produces console output and needs neither Code nor agent access.
+Set `AIRK_UI_REVIEW_BROWSER_GATE=1` and `AIRK_TEST_BROWSER_PYTHON` to Python's absolute path to run the installed-suite Search, citation, recipe picker and process observation helpers against the private I4 service. This selection uses the integrated-suite npm dependencies. Set `AIRK_BROWSER` to your `msedge.exe` path to select Edge explicitly. It compares the complete ordinary Search page through the CLI and browser, opens its indexed publication, selects the owning recipe index and checks the service process tree. It produces console output and needs neither Code nor agent access.
 
 Set `AIRK_UI_REVIEW_ADMIN_DESTINATIONS=1` for the focused Admin run. It captures Index library, Service Help, the Records chooser and Local scoring. It checks the operations requested by Records and Local scoring, then follows the project link to scoring settings. Windows OCR and the rendered text audit cover all four screenshots.
 
@@ -90,7 +90,7 @@ The final audit reads every public text frame. It runs local Windows OCR on all 
 
 The accepted visual baseline has a separate source in `docs/campaigns/workbench-v2/design/images2`. With the design renderer dependencies installed (Python, Pillow and the documented fonts), run `python scripts/ui-review/images2_inventory.py --check` from the repository root. The generator traces visible elements and requires the reconstructed pixels to match each of the fourteen accepted PNGs. Omit `--check` to regenerate the counts in the inventory and the companion ui-review-images2.md element tables. The element assessments describe the dated integration baseline.
 
-For the search result and composer routes, the Edge capture stores the served HTML and asset bodies, rendered DOM, stylesheet rule count and computed geometry under the private batch's raw directory. The public captures use the same projection described above.
+For the search result and composer routes, the browser capture stores the served HTML and asset bodies, rendered DOM, stylesheet rule count and computed geometry under the private batch's raw directory. The public captures use the same projection described above.
 
 ## Console publication and scope regression
 
@@ -143,7 +143,7 @@ a problem opens an empty feedback draft with submission disabled.
 
 ## Workbench web role boards
 
-The ignored capture_graphical_role_boards I4 test seeds the maintained role workspace and registers the local deterministic Claude Code and Codex fixture helpers. capture-parity.mjs opens the project routes in Edge and selects activities, sources, context and previews through the running application. AIRK_UI_REVIEW_BOARDS optionally selects comma-separated board numbers for a focused run. parity_pair.py puts the public observation beside the accepted PNG. Run audit.ps1 with -Boards on the capture batch before copying a pair.
+The ignored capture_graphical_role_boards I4 test seeds the maintained role workspace and registers the local deterministic Claude Code and Codex fixture helpers. capture-parity.mjs opens the project routes in the selected browser and selects activities, sources, context and previews through the running application. AIRK_UI_REVIEW_BOARDS optionally selects comma-separated board numbers for a focused run. parity_pair.py puts the public observation beside the accepted PNG. Run audit.ps1 with -Boards on the capture batch before copying a pair.
 
 Role captures select Ask before editing through the isolated project helper. The private raw directory also retains the source-outline observations used for the displayed titles. Only audited comparison PNGs are copied to the public parity directory.
 
@@ -152,7 +152,7 @@ Boards 02, 03, 13 and 14 exercise reviewer-entered drafts, a real prepared turn 
 For decisions 62, 63 and 65, the role fixture installs the matched library test image as its own companion and starts that exact helper. Its private recorder connects to the real isolated service. Architect and writer capture checks require a Workbench process launch, a client-stream statement and the Workbench OS exit from their own click. The separate `registered_click_reads_only_its_live_recording_on_three_transports` I4 test also checks the content-free address and an unrelated recording session through the ordinary trail read.
 
 
-Board 04 uses a separate I4 project fixture with two published indexes and one registered index that has never published. The Edge driver submits the query from the header, opens a returned source, and captures the service’s per-index coverage. It then opens the existing Payments spec index, requests indexing through Settings and returns to the retained query. After the progress panel becomes idle, the driver reads that submission’s exact job ID with the test CLI against the same private service. A later verification job can already occupy the progress panel. The other payout boards use the fully published fixture.
+Board 04 uses a separate I4 project fixture with two published indexes and one registered index that has never published. The browser driver submits the query from the header, opens a returned source, and captures the service’s per-index coverage. It then opens the existing Payments spec index, requests indexing through Settings and returns to the retained query. After the progress panel becomes idle, the driver reads that submission’s exact job ID with the test CLI against the same private service. A later verification job can already occupy the progress panel. The other payout boards use the fully published fixture.
 
 For boards 07, 08 and 10, set AIRK_TEST_UI_PYTHON to an absolute path to the local Python interpreter. The isolated fixture client runs the repository's six exporter checks in its own registered root after the browser sends the workbook and candidate. Board 07 uses its own disposable service because indexing the resulting log changes the catalog. The driver checks the published hash against the client report and verifies the saved review by reopening it. The QA worksheet selects both actual DOCX passages, and the retest review saves and reopens its hold with the two scoped citations.
 

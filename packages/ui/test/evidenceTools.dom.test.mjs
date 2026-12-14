@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-import {browserAvailable,browserHarness} from './browserHarness.mjs';
+import {browserSkip,browserHarness} from './browserHarness.mjs';
 const require=createRequire(new URL('../../vscode/package.json',import.meta.url)),{build}=require('esbuild');
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 test('browser Evidence tools shows its supported guided routes and retains its actual query owner while toggling views',
- {skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
+ {skip:browserSkip},async t=>{
  const browser=await browserHarness();try{
   const result=await build({stdin:{contents:`import {h,render} from 'preact';import {useState} from 'preact/hooks';import {SearchWorkspace} from './app';function Host(){const [tools,setTools]=useState(true);return h(SearchWorkspace,{route:{page:'search',params:new URLSearchParams(tools?{view:'tools'}:{}),seq:1},onView:setTools});}render(h(Host,{}),document.body);`,resolveDir:`${root}/packages/admin/src`,sourcefile:'browser-hub-test.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact'});
   await browser.evaluate(`window.nativeFetches=0;window.fetch=()=>{window.nativeFetches++;throw Error('No authenticated native session in this DOM test');};`);await browser.evaluate(result.outputFiles[0].text);

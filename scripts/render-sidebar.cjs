@@ -4,12 +4,17 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
+const { browserIsExecutable, chromiumUnavailable, resolveBrowser } = require('../packages/ui/test/browserExecutable.cjs');
+const browserPath = resolveBrowser();
+if (!browserIsExecutable(browserPath)) {
+    console.error(chromiumUnavailable);
+    process.exit(1);
+}
 const { renderSidebar, sidebarControlGroups } = require('../packages/vscode/out/sidebar');
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'docs/history/campaigns/sidebar-1.1/images');
 const width = 360;
-const browserPath = process.env.AIRK_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const coverage = { collection: 'sample-collection', root: 'C:\\Projects\\Sample App', generation: 12,
     indexed: true, inventory_revision: 12, scanned_at_unix_ms: 1, scan_complete: true,

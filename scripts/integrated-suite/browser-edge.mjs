@@ -2,10 +2,9 @@
 import assert from 'node:assert/strict';
 import { watch } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { once } from 'node:events';
 import { chromium } from 'playwright-core';
-import { browserPath } from '../../packages/ui/test/browserHarness.mjs';
 import { cdpCall } from '../../packages/ui/test/browserCdp.mjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
@@ -44,7 +43,9 @@ async function endpoint(profile, job) {
   } finally { watcher.close(); }
 }
 
-export async function openPrivateEdge({ profile, edge = browserPath, verifyListener }) {
+export async function openPrivateEdge({ profile, edge, verifyListener }) {
+  assert.ok(typeof edge === 'string' && basename(edge).toLowerCase() === 'msedge.exe',
+    'Name Microsoft Edge explicitly. Pass -Edge to the installed suite or set AIRK_BROWSER for an Edge fixture.');
   assert.equal(process.platform, 'win32');
   assert.deepEqual(await readdir(profile), [], 'Private Edge needs a fresh, checked directory');
   const observation = { private_profile: profile };

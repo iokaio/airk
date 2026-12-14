@@ -16,6 +16,7 @@ The full capture runs on Windows. Rebuild and check the Admin bundle from the so
 
 - the absolute CLI path and setup receipt installation ID of the registered disposable seed;
 - the matching test-support debug client used as `-SignInAirk` by the browser suite;
+- the absolute path to Microsoft Edge, supplied as the `--edge` argument;
 - the candidate VSIX and its SHA-256, and the `Code.exe` to drive;
 - a console Python environment with pywin32, pywinpty, pyte and Pillow;
 - `npm ci --prefix scripts/integrated-suite --ignore-scripts`;
@@ -38,14 +39,14 @@ The private VS Code home starts with valid runtime arguments. The capture opens 
 Preview the plan first, then run it as the verified human account:
 
 ```powershell
-python -B scripts/release-screenshots/capture.py --what-if --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient `
+python -B scripts/release-screenshots/capture.py --what-if --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient --edge $edge `
   --vsix $vsix --vsix-sha256 $vsixSha256 --editor $code --directory D:\airk-screenshots\run-1
-& $env:AIRK_TEST_UI_PYTHON -B scripts/release-screenshots/capture.py --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient `
+& $env:AIRK_TEST_UI_PYTHON -B scripts/release-screenshots/capture.py --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient --edge $edge `
   --vsix $vsix --vsix-sha256 $vsixSha256 --editor $code --directory D:\airk-screenshots\run-1
 ```
 
 Run it after the gate passes on the final installed build. It sends no agent turn and makes no paid call. Review the four images before committing them, and record the run in the Workbench ledger.
 
-With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, run `node --test scripts/release-screenshots/capture-web.test.mjs` to check that the installed browser waits for the exact fixture title in Project coverage before capturing the Workbench PNG, and that a failed capture retains private evidence.
+With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, set `AIRK_BROWSER` to the absolute path to `msedge.exe` and run `node --test scripts/release-screenshots/capture-web.test.mjs` to check that the installed browser waits for the exact fixture title in Project coverage before capturing the Workbench PNG, and that a failed capture retains private evidence.
 
 A source preview shows placeholders for pending captures. From 1.9.0, the hosted release preflight names every missing or invalid screenshot and assembly verifies the images again. Capturing the PNGs is a release input preparation step with an installed Windows candidate. The hosted release consumes those reviewed files directly from its checkout.

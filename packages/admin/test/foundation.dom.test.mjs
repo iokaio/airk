@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { indexLibrary, projectBase, projectShellFixture } from './projectShellFixture.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 
@@ -42,7 +42,7 @@ async function productionBrowserFixture(exchange) {
   }, { exchange });
 }
 
-test('the production browser app defaults dark and retains its appearance across routes and reloads', { skip: !browserAvailable, timeout: 40_000 }, async () => {
+test('the production browser app defaults dark and retains its appearance across routes and reloads', { skip: browserSkip, timeout: 40_000 }, async () => {
   const fixture = await productionBrowserFixture();
   let browser;
   try {
@@ -87,7 +87,7 @@ test('the production browser app defaults dark and retains its appearance across
   }
 });
 
-test('the production Index Library keeps navigation through setup outcomes and the original receipt check', { skip: !browserAvailable, timeout: 60_000 }, async () => {
+test('the production Index Library keeps navigation through setup outcomes and the original receipt check', { skip: browserSkip, timeout: 60_000 }, async () => {
   const source = 'C:\\Projects\\Field Notes';
   const data = 'C:\\AIRK\\Indexes';
   const nonce = '4e'.repeat(16);
@@ -337,7 +337,7 @@ bindAppearanceControl(document.body, browserAppearancePreference(window));
 window.show('empty');
 `;
 
-test('shared result states, full disclosure and appearance synchronization use the browser DOM', { skip: !browserAvailable, timeout: 40_000 }, async () => {
+test('shared result states, full disclosure and appearance synchronization use the browser DOM', { skip: browserSkip, timeout: 40_000 }, async () => {
   const script = (await build({ ...options, stdin: { contents: specimen, resolveDir: root, sourcefile: 'foundation-fixture.ts' },
     platform: 'browser', format: 'esm' })).outputFiles[0].contents;
   const html = '<!doctype html><html lang="en"><head><title>Foundation fixture</title><link rel="stylesheet" href="/style.css"></head>'

@@ -167,7 +167,7 @@ test('the browser runner opens the cited publication and recipe fixture and foll
     const profile = await mkdtemp(join(tmpdir(),'airk-browser-selector-'));
     let edge;
     try {
-      edge = await openPrivateEdge({profile});
+      edge = await openPrivateEdge({profile, edge:process.env.AIRK_BROWSER});
       const context = await privateContext(edge.browser,origin);
       try {
         const page = await context.newPage();
@@ -246,7 +246,7 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
     const profile = await step('create the private profile', createWindowsProfile);
     let edge;
     try {
-      edge = await step('launch Edge and attach to DevTools', () => openPrivateEdge({profile:profile.directory}), 40_000);
+      edge = await step('launch Edge and attach to DevTools', () => openPrivateEdge({profile:profile.directory, edge:process.env.AIRK_BROWSER}), 40_000);
       for (const rejectOldSession of [false,true]) {
         const name = rejectOldSession ? 'replacement rejects the original cookie' : 'health reports a new instance';
         await step(name, () => t.test(name, async () => {

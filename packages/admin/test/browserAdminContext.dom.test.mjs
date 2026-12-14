@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { startAdminReviewFixture } from './componentReviewFixture.mjs';
 
 const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
@@ -116,7 +116,7 @@ const bundle = await build({
 });
 
 test('generic Management keeps its actual navigation in scoped Search, Review and Evidence states',
-  { skip: !browserAvailable, timeout: 120_000 }, async t => {
+  { skip: browserSkip, timeout: 120_000 }, async t => {
     const browser = await browserHarness();
     let fixture;
     try {

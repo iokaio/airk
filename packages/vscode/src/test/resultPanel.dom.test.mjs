@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import Module, { createRequire } from 'node:module';
 import test from 'node:test';
 import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
-import { browserAvailable, browserHarness } from '../../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../../ui/test/browserHarness.mjs';
 
 const require = createRequire(import.meta.url);
 const nonce = 'airk-test-result-panel';
@@ -20,7 +20,7 @@ try {
 }
 
 test('editor result panel presents loading, empty, success, error and closed technical details',
-    { skip: !browserAvailable }, async t => {
+    { skip: browserSkip }, async t => {
         const asset = await readFile(new URL('../../out/resultPanelWebview.js', import.meta.url));
         const bridge = '<script nonce="' + nonce + '">'
             + 'const posts=[];let appearance="dark";window.acquireVsCodeApi=()=>({postMessage(value){'

@@ -10,7 +10,7 @@ import {once} from 'node:events';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
-import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
+import {browserSkip,browserHarness} from '../../ui/test/browserHarness.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const capture=process.env.AIRK_ACTUAL_I3_SCOPE_CAPTURE;
@@ -59,7 +59,7 @@ test('actual native Admin grant and distinct combined authority pass current con
  owner.dispose();
 });
 
-test('actual I3 catalog grant and full compressed read enter real Search DOM with Web Crypto and exact copy',{skip:skip||(!browserAvailable?'Chromium unavailable.':false)},async t=>{
+test('actual I3 catalog grant and full compressed read enter real Search DOM with Web Crypto and exact copy',{skip: browserSkip || skip},async t=>{
  const fixture=await packets();let browser,primary,stage='start-owned-local-document';const server=createServer((_,response)=>{response.setHeader('Content-Type','text/html');response.end('<!doctype html><div id="root"></div>');});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  try {

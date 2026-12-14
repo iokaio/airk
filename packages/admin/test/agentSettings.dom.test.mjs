@@ -8,14 +8,14 @@ import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
+import {browserAvailable, browserSkip,browserHarness} from '../../ui/test/browserHarness.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const css=await readFile(new URL('../src/app.css',import.meta.url),'utf8');
 let browser,server;
 before(async()=>{if(browserAvailable){server=createServer((_,response)=>{response.setHeader('Content-Type','text/html');response.end('<!doctype html><div id="root"></div>');});server.listen(0,'127.0.0.1');await once(server,'listening');browser=await browserHarness();await browser.call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});await browser.observed(`!!document.getElementById('root')`);}});
 after(async t=>{try{await browser?.close();}finally{try{if(server)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}}});
 const bundle=await build({absWorkingDir:root,stdin:{contents:`import {h,render} from 'preact';import {App} from './src/app';import {adoptNativeSession} from './src/session';import {createNativeSessionLifetime} from '../ui/src/nativeSessionLifetime';window.mountShell=()=>render(h(App,{initialGate:{kind:'none'}}),document.getElementById('root'));window.unmount=()=>render(null,document.getElementById('root'));window.startSession=()=>adoptNativeSession(createNativeSessionLifetime({kind:'native',serviceInstance:'12'.repeat(16),isCurrent:()=>true,call:async(operation,body)=>{window.calls.push({operation,body:JSON.parse(JSON.stringify(body))});return window.fakeCall(operation,body);},close:async()=>{}}));`,resolveDir:root,sourcefile:'agent-settings-dom.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact'});
-const live={skip:browserAvailable?false:'Edge unavailable.'};
+const live={skip:browserSkip};
 const fake=`(()=>{
  const specs=[
   {key:'trace.level',group:'Settings',description:'Hook trace log.',kind:'choice',default:'off',choices:['off','summary','full'],global_only:true},

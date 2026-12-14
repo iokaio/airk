@@ -9,12 +9,15 @@ param(
     [ValidateSet('clean','forced')][string]$ExitMode,
     [string]$SignInAirk,
     [string]$Munarium = 'D:/code/Github/munarium',
-    [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+    [string]$Edge,
     [string]$Python = 'python',
     [string]$ExpectedServiceVersion = '1.9.0',
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 )
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($Edge) -or [IO.Path]::GetFileName($Edge) -ne 'msedge.exe') {
+    throw 'Name the browser explicitly with -Edge <path to msedge.exe>.'
+}
 $cases = @('4.9'; (1..13 | ForEach-Object { "5.$_" }); (1..12 | ForEach-Object { "6.$_" }))
 if ($PSBoundParameters.ContainsKey('Case')) {
     if (!$Case.Count) { throw 'empty_case_selection: select at least one browser case.' }

@@ -84,6 +84,7 @@ def main():
     parser.add_argument("--disposable-install-id", required=True, help="The private seed setup receipt ID")
     parser.add_argument("--sign-in-airk", type=Path, required=True,
                         help="The matching test-support debug client used by the browser suite (-SignInAirk)")
+    parser.add_argument("--edge", type=Path, required=True, help="Absolute path to msedge.exe for the private browser")
     parser.add_argument("--vsix", type=Path, required=True)
     parser.add_argument("--vsix-sha256", required=True)
     parser.add_argument("--editor", type=Path, required=True, help="Code.exe of the VS Code installation to drive")
@@ -93,6 +94,8 @@ def main():
     parser.add_argument("--replace", action="store_true", help="Replace screenshots already in --output")
     parser.add_argument("--what-if", action="store_true", help="Print the plan and change nothing")
     args = parser.parse_args()
+    if args.edge.name.casefold() != "msedge.exe" or not args.edge.is_absolute():
+        parser.error("--edge must name the absolute path to msedge.exe")
     if sys.platform != "win32":
         parser.error("The capture harnesses run on Windows")
     directory = args.directory.resolve()
@@ -102,11 +105,14 @@ def main():
     existing = [name for name in SHOTS if (args.output / name).exists()]
     if existing and not args.replace:
         parser.error("Screenshots already exist in --output; pass --replace to recapture them")
-    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": SHOTS,
+    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": SHOTS, "edge": str(args.edge),
             "fixture": sorted(agent_turn_suite.FIXTURE), "query": QUERY}
     if args.what_if:
         print(json.dumps(plan, indent=2))
         return 0
+    edge = args.edge.resolve()
+    if edge.name.casefold() != "msedge.exe" or not edge.is_file():
+        parser.error("--edge must name the Microsoft Edge executable")
     subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                     str(HERE.parent / "integrated-suite/SuiteBinding.ps1"), "-Airk", str(args.airk),
                     "-DisposableInstallId", args.disposable_install_id], check=True, timeout=30)
@@ -125,7 +131,7 @@ def main():
         web = directory / "web-input.json"
         web.write_text(json.dumps({**common, "projectName": fixture.fixture_name,
                                    "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
-                                   "profile": str(directory / "edge-profile")}), encoding="utf-8")
+                                   "edge": str(edge), "profile": str(directory / "edge-profile")}), encoding="utf-8")
         (directory / "edge-profile").mkdir()
         steps = [
             (["node", str(HERE / "capture-web.mjs"), str(web)], "web", 300),

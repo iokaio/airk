@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { PATIENCE_MS, person } from './person.mjs';
 import { inspectLayout } from '../../../scripts/integrated-suite/browser-evidence.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { exerciseClaimSelections } from '../../../scripts/ui-review/workbench-claims-journey.mjs';
@@ -50,10 +51,10 @@ const prose = role.split(/\r?\n/).find(line => line.startsWith('3. Save the reco
   + ' <img src=x onerror="window.untrusted=true">';
 
 test('browser recipes reject out-of-scope replies and drop a pending result when the index changes', {
-  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+  skip: browserSkip, timeout: 30_000,
 }, async t => {
   const path = projectBase + '/workbench/search';
-  const entered = Promise.withResolvers();
+  const recipeRequests = new EventEmitter();
   const release = Promise.withResolvers();
   t.after(() => release.resolve());
   const ref = { class: 'saved_query', id: '91'.repeat(16) };
@@ -91,7 +92,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     } else if (operation === 'search.call') {
       const selected = request.selection.index_ids[0];
       if (selected === indexes[0].id) {
-        entered.resolve();
+        recipeRequests.emit('received');
         await release.promise;
       }
       reply = { status: 'tool_result', result: { isError: false, structuredContent: {
@@ -131,7 +132,10 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
   const browser = await browserHarness();
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -141,17 +145,18 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await browser.observed(area);
   await browser.evaluate('for(let node='+area+'.parentElement;node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
   await browser.evaluate('window.recipeReplies=0;const originalFetch=window.fetch;window.fetch=async (...args)=>{const reply=await originalFetch(...args);if(String(args[0]).endsWith("search.call")){await reply.clone().text();window.recipeReplies++;}return reply;};');
-  const select = id => browser.evaluate('{const node=' + area + '.querySelector("select");node.value='
-    + JSON.stringify(id) + ';node.dispatchEvent(new Event("change",{bubbles:true}));}');
+  const user = person(browser);
+  const select = id => user.choose(area + '.querySelector("select")', id);
   const list = async () => {
     const button = '[...' + area + '.querySelectorAll("button")].find(button=>button.textContent==="List saved recipes")';
-    await browser.observed(button);
-    await browser.evaluate('{const button=' + button + ';button.closest("details").open=true;button.click();}');
+    await user.see(button);
+    await user.open('(' + button + ').closest("details")');
+    await user.press(button);
   };
   assert.equal(await browser.evaluate(area + '.querySelector("select").value'), '');
   await select(indexes[0].id);
-  await list();
-  await entered.promise;
+  const deadline = AbortSignal.any([t.signal, AbortSignal.timeout(PATIENCE_MS)]);
+  await Promise.all([once(recipeRequests, 'received', { signal: deadline }), list()]);
   await select(indexes[1].id);
   release.resolve();
   await browser.observed('window.recipeReplies===1');
@@ -204,7 +209,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
 });
 
 test('browser Workbench renders indexed passages while their optional outlines are pending', {
-  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+  skip: browserSkip, timeout: 30_000,
 }, async t => {
   const path = projectBase + '/workbench/search';
   const requestedOutline = Promise.withResolvers();
@@ -403,7 +408,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
 });
 
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
-  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+  skip: browserSkip, timeout: 30_000,
 }, async t => {
   let indexed = false, impactRevision = revision, crossedImpact = false, refuseCitedRead = false, refuseExport = false;
   let heldImpact;
@@ -859,7 +864,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
 });
 
-test('browser Conflicts describes only selected sources and resets when cleared', { skip: !browserAvailable }, async t => {
+test('browser Conflicts describes only selected sources and resets when cleared', { skip: browserSkip }, async t => {
   const server = createServer(async (req, res) => {
     if (req.url === projectBase + '/workbench/search') {
       res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
@@ -923,7 +928,7 @@ test('browser Conflicts describes only selected sources and resets when cleared'
 });
 
 test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const path = projectBase + '/workbench/search';
   const reads = [], watchReads = [], recentRequests = [];
@@ -1187,7 +1192,7 @@ const page = (disclosure, body = prose) => ({
 });
 
 test('project records browse both indexes and bookmarks fetch one record only on explicit expansion', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const calls = [];
   const summary = Promise.withResolvers();
@@ -1513,7 +1518,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
 });
 
 test('Admin Help opens a project feedback form and only Submit queues the reviewed native bytes', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const cases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/browser_feedback_cases.json', import.meta.url)));
   const calls = [], feedback = () => calls.filter(call => call.operation === 'workbench.feedback');
@@ -1618,7 +1623,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
 });
 
 test('browser composer starts on Send, answers a permission on click and stops its original helper while the answer is pending', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const statements = await readFile(new URL('../../../fixtures/workbench-v2/developer/steps.md', import.meta.url), 'utf8');
   const prompt = statements.split('\n').find(line => line.startsWith('6. Activate Send.')).split('`')[1];
@@ -1990,7 +1995,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
 });
 
 test('Admin enters the selected project before reviewing or changing personal agent profiles', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const adminPath = '/admin/spaces/service/manage/agent-settings';
   const projectPath = projectBase + '/manage/agent-settings';
@@ -2118,7 +2123,7 @@ test('Admin enters the selected project before reviewing or changing personal ag
 });
 
 test('browser Send refuses an unacknowledged Full preview without dispatching even a forged click', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const route = projectBase + '/workbench/compose';
   const generation = '26'.repeat(16), clickId = '27'.repeat(16);
@@ -2169,7 +2174,7 @@ test('browser Send refuses an unacknowledged Full preview without dispatching ev
 
 
 test('Admin Records and Local scoring admit only service reads until a project is chosen', {
-  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+  skip: browserSkip, timeout: 30_000,
 }, async t => {
   const calls = [];
   const server = createServer(async (req, res) => {

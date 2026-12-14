@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { waitForEditorProject } from './workbench-editor-control-sweep.mjs';
 import { person } from '../../packages/admin/test/person.mjs';
 import helpers from '../editor-ui.cjs';
 
-test('Code sweep waits through the placeholder for the admitted project breadcrumb', { skip: !browserAvailable }, async () => {
+test('Code sweep waits through the placeholder for the admitted project breadcrumb', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     const { frameTree } = await browser.call('Page.getFrameTree');
@@ -25,7 +25,7 @@ test('Code sweep waits through the placeholder for the admitted project breadcru
   } finally { await browser.close(); }
 });
 
-test('Checking the guide folder sends the existing project and reviewed revision through the editor', { skip: !browserAvailable }, async () => {
+test('Checking the guide folder sends the existing project and reviewed revision through the editor', { skip: browserSkip }, async () => {
   const require = createRequire(import.meta.url);
   const { managementHtml } = require('../../packages/vscode/out/management/webview.js');
   const browser = await browserHarness();

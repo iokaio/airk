@@ -598,6 +598,7 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/workbench/turnActivity.ts
 !packages/ui/src/workbench/turnTranscript.ts
 !packages/ui/test/browserCdp.mjs
+!packages/ui/test/browserExecutable.cjs
 !packages/ui/test/browserHarness.mjs
 !packages/ui/test/browserProfiles.mjs
 !packages/ui/test/browserWorkerDiagnostics.mjs

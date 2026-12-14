@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { download } from './catalogExports.mjs';
 import { person } from './person.mjs';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -25,7 +25,7 @@ const bundle = await build({
   ` },
   write: false, platform: 'browser', format: 'iife',
 });
-const edge = { skip: browserAvailable ? false : 'Chromium unavailable.' };
+const edge = { skip: browserSkip };
 const prefix = '/admin/api/v1/call/';
 const auditDirectory = process.env.AIRK_MANAGEMENT_BROWSER_AUDIT_CAPTURE;
 const auditStyle = auditDirectory ? (await build({ absWorkingDir: root, entryPoints: ['src/browser.css'], bundle: true,

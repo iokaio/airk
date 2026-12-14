@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { person } from '../../admin/test/person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
@@ -129,7 +129,7 @@ async function checkNarrowManagement(t, browser, scene, origin) {
 }
 
 test('Opening Management clears on direct entry and refresh in every editor destination', {
-  skip: browserAvailable ? false : 'The private headless browser is unavailable',
+  skip: browserSkip,
 }, async t => {
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
   server.listen(0, '127.0.0.1');
@@ -160,7 +160,7 @@ test('Opening Management clears on direct entry and refresh in every editor dest
 });
 
 test('Management scoring exposes loading, unavailable, ready, and error states with closed technical details', {
-  skip: browserAvailable ? false : 'The private headless browser is unavailable',
+  skip: browserSkip,
 }, async t => {
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
   server.listen(0, '127.0.0.1');
@@ -260,7 +260,7 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
 });
 
 test('Management mounts shared pages using scoped fixture responses and named controls', {
-  skip: browserAvailable ? false : 'The private headless browser is unavailable',
+  skip: browserSkip,
 }, async t => {
   const index = 'idx_' + '24'.repeat(16), set = 'prj_' + '15'.repeat(16), binding = '35'.repeat(32);
   const instance = '46'.repeat(16), namespace = '57'.repeat(16), job = '68'.repeat(32);

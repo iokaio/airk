@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 
-test('Workbench shows the two effective settings and opens local scoring without acquiring a model', { skip: !browserAvailable }, async () => {
+test('Workbench shows the two effective settings and opens local scoring without acquiring a model', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     const root = fileURLToPath(new URL('../', import.meta.url));

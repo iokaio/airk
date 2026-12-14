@@ -1,20 +1,27 @@
 # UI test harness
 
-The shared DOM harness starts a real Chromium browser with a fresh profile under
-the test process's temporary directory. Set `AIRK_BROWSER` to select the
-executable. The Windows teardown qualification uses Microsoft Edge. The test
-browser disables browser extensions and component extensions with background
-pages. These DOM tests load the Admin and editor JavaScript bundles directly.
-The harness launches without a startup window, creates an `about:blank` page
-through DevTools and attaches by the returned target ID. The fixture owns that
-page even when the browser opens additional tabs.
+The shared DOM harness uses the newest complete Chromium installation in
+[Playwright's browser cache](https://playwright.dev/docs/browsers#managing-browser-binaries)
+on Windows, macOS and Linux. Run `npx playwright install chromium` to provision it.
+Set `AIRK_BROWSER` to use a specific executable, including for package-local
+Playwright installs. Without an available executable the DOM tests skip and
+show how to install or select one. The sidebar and usage render scripts use
+the same browser selection. Windows Edge qualification requires `AIRK_BROWSER`
+to name `msedge.exe` explicitly.
+
+The harness creates a fresh profile under the test process's temporary directory.
+The test browser disables browser extensions and component extensions with
+background pages. These DOM tests load the Admin and editor JavaScript bundles
+directly. The harness launches without a startup window, creates an
+`about:blank` page through DevTools and attaches by the returned target ID.
+The fixture owns that page even when the browser opens additional tabs.
 
 On Windows, the harness disables OneAuth WAM for its isolated Edge process.
 Edge account-change work can occupy the browser workers that handle
 synchronous system font requests. A renderer waiting for a font cannot lay
 out the Admin DOM or run its animation-frame observers.
 
-On Windows, Edge and its descendants enter a private Job Object at process
+On Windows, the chosen browser and its descendants enter a private Job Object at process
 creation. After the browser-level CDP close, the harness terminates the job
 and waits for the kernel to report zero active processes before removing the
 profile. If a test worker exits abruptly, its launcher's input closes. The
@@ -56,7 +63,7 @@ repository root:
     node --test --test-concurrency=1 packages/ui/test/browserCdp.test.mjs packages/ui/test/browserWorkerDiagnostics.test.mjs packages/ui/test/windowsBrowserJob.test.mjs packages/ui/test/browserProfileLifecycle.test.mjs
 
 For back-to-back qualification, install the regular Admin and editor test
-dependencies and compile the editor, then run:
+dependencies, explicitly set `AIRK_BROWSER` to `msedge.exe`, and compile the editor. Then run:
 
     npm run compile --prefix packages/vscode
     node packages/ui/test/runEdgeSuitesTwice.mjs

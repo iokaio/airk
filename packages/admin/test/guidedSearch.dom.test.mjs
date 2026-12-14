@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
-import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
+import {browserAvailable, browserSkip,browserHarness} from '../../ui/test/browserHarness.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));let browser;
 // Match the session owner subscription semantics.
 const fixtureSession='export const currentSession=()=>window.session;export const onSessionChange=listener=>{window.sessionListeners.add(listener);return()=>window.sessionListeners.delete(listener);};';
 const searchBundle=()=>build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';render(h(Search,{}),document.getElementById('root'));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
 before(async()=>{if(browserAvailable)browser=await browserHarness();});
 after(async t=>{try{await browser?.close();}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}});
-test('browser guided Search chooses names without IDs, sends typed search options and retains cited output and copies exact complete native bytes',{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
+test('browser guided Search chooses names without IDs, sends typed search options and retains cited output and copies exact complete native bytes',{skip:browserSkip},async t=>{
  let stage='prepare-browser-fixture';
  try {
  const ns='12'.repeat(16),index='idx_'+'23'.repeat(16),project='prj_'+'34'.repeat(16),source='src_'+'45'.repeat(16);
@@ -67,7 +67,7 @@ test('browser guided Search chooses names without IDs, sends typed search option
  } catch(error) { t.diagnostic(JSON.stringify({stage,browser_ownership:browser?.observation}));throw error; }
 });
 
-test('Admin Search keeps member provenance and refusals in both orders and on scoring fallback', { skip: !browserAvailable }, async () => {
+test('Admin Search keeps member provenance and refusals in both orders and on scoring fallback', { skip: browserSkip }, async () => {
   const namespace = '12'.repeat(16), project = 'prj_' + '34'.repeat(16), rootId = 'src_' + '45'.repeat(16);
   const ids = ['23', '24', '25'].map(id => 'idx_' + id.repeat(16));
   const selection = { owner: 'admin', scope_identity: '67'.repeat(32), catalog_revision: 7 };

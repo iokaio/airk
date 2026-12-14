@@ -5,7 +5,7 @@ import test from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
-import { browserAvailable, browserHarness } from './browserHarness.mjs';
+import { browserSkip, browserHarness } from './browserHarness.mjs';
 import { buildAdminAssets } from '../../admin/build.mjs';
 
 const noProject = JSON.parse(await readFile(new URL('../../../fixtures/split/workbench_help/no-project.json', import.meta.url), 'utf8'));
@@ -44,7 +44,7 @@ async function checkWorkbenchGuide(browser, native) {
 }
 
 test('actual generated Admin module offers installed guides after a failed native question search',
-  { skip: !browserAvailable }, async () => {
+  { skip: browserSkip }, async () => {
     const files = await buildAdminAssets();
     const seal = JSON.parse(files.get('manifest.json'));
     const native = JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json', import.meta.url), 'utf8'));
@@ -90,7 +90,7 @@ test('actual generated Admin module offers installed guides after a failed nativ
   });
 
 test('actual packaged Workbench Help reads installed guides without native execution or a tool reference',
-  { skip: !browserAvailable }, async () => {
+  { skip: browserSkip }, async () => {
     const source = await readFile(new URL('../../vscode/out/workbenchHelpWebview.js', import.meta.url), 'utf8');
     const native = JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json', import.meta.url), 'utf8'));
     const manifest = JSON.parse(await readFile(new URL('../../vscode/out/help-manifest.json', import.meta.url), 'utf8'));

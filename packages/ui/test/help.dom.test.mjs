@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { browserAvailable, browserHarness } from './browserHarness.mjs';
+import { browserAvailable, browserSkip, browserHarness } from './browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const { build } = createRequire(new URL('../../vscode/package.json', import.meta.url))('esbuild');
@@ -140,7 +140,7 @@ function articleReply(topic, content, first, last, total, version = manifest.pro
 }
 
 test('live Help home, pending request, ranked results and article use named controls with no diagnostics',
-  { skip: !browserAvailable, timeout: 50_000 }, () => fixture(async origin => {
+  { skip: browserSkip, timeout: 50_000 }, () => fixture(async origin => {
     const first = manifest.native.topics.find(topic => topic.id === 'index-folder');
     const second = manifest.native.topics.find(topic => topic.id === 'workbench-search');
     const third = manifest.native.topics.find(topic => topic.id === 'scope-which-index');
@@ -183,7 +183,7 @@ test('live Help home, pending request, ranked results and article use named cont
   }));
 
 test('an empty native search preserves the question and provides Browse topics',
-  { skip: !browserAvailable, timeout: 25_000 }, () => fixture(async origin => {
+  { skip: browserSkip, timeout: 25_000 }, () => fixture(async origin => {
     const query = 'blue beacon schedule';
     await fill(query, true);
     await awaitRequest(1);
@@ -198,7 +198,7 @@ test('an empty native search preserves the question and provides Browse topics',
   }));
 
 test('refused native Help suppresses code and raw response and offers installed guides or retry',
-  { skip: !browserAvailable, timeout: 25_000 }, () => fixture(async origin => {
+  { skip: browserSkip, timeout: 25_000 }, () => fixture(async origin => {
     await fill(noProject.question, true);
     await awaitRequest(1);
     await resolves({ error: { code: 'workbench_help_read_only_unavailable', message: 'Private diagnostic sentinel' } });
@@ -234,7 +234,7 @@ test('refused native Help suppresses code and raw response and offers installed 
     assert.deepEqual(await browser.evaluate('window.requests'), [{ question: noProject.question }]);
   }));
 
-test('browser Help preserves a native retry delay without exposing the failure code', { skip: !browserAvailable }, () =>
+test('browser Help preserves a native retry delay without exposing the failure code', { skip: browserSkip }, () =>
   fixture(async origin => {
     await fill('Create an index', true);
     await awaitRequest(1);
@@ -247,7 +247,7 @@ test('browser Help preserves a native retry delay without exposing the failure c
   }));
 
 test('missing installed Help offers installation instructions without making a native request',
-  { skip: !browserAvailable }, () => fixture(async () => {
+  { skip: browserSkip }, () => fixture(async () => {
     await browser.evaluate('window.mount(false, null)');
     await browser.observed('document.querySelector("[role=alert]")');
     assert.match(await pageText(), /The installed guides couldn’t be opened/);
@@ -256,7 +256,7 @@ test('missing installed Help offers installation instructions without making a n
   }));
 
 test('bounded article read keeps the prior text on failure and refuses a different publication',
-  { skip: !browserAvailable }, () => fixture(async () => {
+  { skip: browserSkip }, () => fixture(async () => {
     const topic = { id: 'index-folder', title: 'Create your first index' };
     await browser.evaluate('document.querySelector(".help-start-grid button").click()');
     await awaitRequest(1);
@@ -286,7 +286,7 @@ test('bounded article read keeps the prior text on failure and refuses a differe
   }));
 
 test('offline Help restores its search and article after Back, Forward and remount without a native read',
-  { skip: !browserAvailable }, () => fixture(async () => {
+  { skip: browserSkip }, () => fixture(async () => {
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false });
     await fill(noProject.question);
     const result = '.help-results button[data-guide="workbench-open-help"]';
@@ -310,7 +310,7 @@ test('offline Help restores its search and article after Back, Forward and remou
   }, true));
 
 
-test('a complete guide without sections omits the section navigator', { skip: !browserAvailable }, () => fixture(async () => {
+test('a complete guide without sections omits the section navigator', { skip: browserSkip }, () => fixture(async () => {
   const topic = manifest.native.topics.find(entry => entry.id === 'index-folder');
   assert.ok(topic);
   await browser.evaluate('document.querySelector(".help-start-grid button").click()');
@@ -424,7 +424,7 @@ async function captureHost(origin, host, state) {
 
 for (const host of ['browser', 'editor']) {
   test(host + ' Help entry keeps navigation and a single appearance switch through the reader states', {
-    skip: !browserAvailable || (host === 'editor' && !process.env.AIRK_HELP_EDITOR_ENTRY), timeout: 120_000,
+    skip: browserSkip || (host === 'editor' && !process.env.AIRK_HELP_EDITOR_ENTRY), timeout: 120_000,
   }, () => hostFixture(host, async origin => {
     const show = state => captureHost(origin, host, state);
     if (host === 'editor') {
@@ -543,7 +543,7 @@ for (const host of ['browser', 'editor']) {
 }
 
 test('live project-free Workbench Help delivers the first query and opens its exact citation',
-  { skip: !process.env.AIRK_HELP_TEST_ENTER_URL || !browserAvailable }, async () => {
+  { skip: browserSkip || !process.env.AIRK_HELP_TEST_ENTER_URL }, async () => {
     const entry = new URL(process.env.AIRK_HELP_TEST_ENTER_URL);
     assert.equal(entry.hostname, '127.0.0.1');
     await browser.call('Network.enable');

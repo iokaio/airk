@@ -6,12 +6,12 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-import {browserAvailable,browserHarness} from './browserHarness.mjs';
+import {browserSkip,browserHarness} from './browserHarness.mjs';
 const {build}=createRequire(new URL('../../vscode/package.json',import.meta.url))('esbuild');
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 
 test('all eleven Admin destinations show their independently expected rail label and one visible page heading',
- {skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
+ {skip:browserSkip},async t=>{
  const bundle=await build({stdin:{resolveDir:`${root}/packages/admin/src`,sourcefile:'page-titles-observation.tsx',contents:`
   import {h,render} from 'preact';import {App} from './app';import {adoptBrowserSpace} from './session';
   adoptBrowserSpace('service','c'.repeat(32));

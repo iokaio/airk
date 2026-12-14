@@ -2,7 +2,7 @@
 // The folder named by `airk open --for-folder` reaches the Add a folder form.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { person } from './person.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { indexLibrary, projectBase, projectShellFixture } from './projectShellFixture.mjs';
@@ -41,7 +41,7 @@ const folders = [
 ];
 
 test('a folder in the address fills in Add a folder, leaves the address and starts nothing',
-  { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 60_000 }, () => withBrowser(async (browser, fixture) => {
+  { skip: browserSkip, timeout: 60_000 }, () => withBrowser(async (browser, fixture) => {
     for (const [encoded, folder, name] of folders) {
       fixture.requests.length = 0;
       await open(browser, fixture.origin + indexLibrary + '#index-library?root=' + encoded);
@@ -58,7 +58,7 @@ test('a folder in the address fills in Add a folder, leaves the address and star
   }));
 
 test('a malformed, empty, repeated or accompanied folder is dropped',
-  { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 60_000 }, () => withBrowser(async (browser, fixture) => {
+  { skip: browserSkip, timeout: 60_000 }, () => withBrowser(async (browser, fixture) => {
     for (const fragment of [
       '#index-library?root=',
       '#index-library?root=%E0%A4%A',
@@ -82,7 +82,7 @@ test('a malformed, empty, repeated or accompanied folder is dropped',
   }));
 
 test('a page that could not reach the service keeps the folder for its reload',
-  { skip: browserAvailable ? false : 'Chromium unavailable.', timeout: 60_000 }, () => withBrowser(async (browser, fixture) => {
+  { skip: browserSkip, timeout: 60_000 }, () => withBrowser(async (browser, fixture) => {
     await browser.call('Network.enable');
     await browser.call('Network.setBlockedURLs', { urls: ['*service.health*'] });
     const url = fixture.origin + indexLibrary + '#index-library?root=C%3A%5Cwork%5CMy%20Docs';

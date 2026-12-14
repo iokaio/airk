@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { person } from './person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
@@ -20,7 +20,7 @@ const setIds = ['prj_' + 'dd'.repeat(16), 'prj_' + 'cc'.repeat(16)];
 const saved = { folder, index_ids: indexIds, index_set_ids: setIds, applied_unix_ms: 1700000000123 };
 
 test('Browser Admin reopens stored defaults in order and submits only whole-index and set selections', {
-  skip: browserAvailable ? false : 'Edge is unavailable.',
+  skip: browserSkip,
 }, async t => {
   const bundle = await build({
     absWorkingDir: root,

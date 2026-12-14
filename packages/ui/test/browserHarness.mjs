@@ -11,10 +11,14 @@ import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
 import { attachPageCdp, cdpCall, createFixtureTarget } from './browserCdp.mjs';
 import { logBrowserStartup } from './browserWorkerDiagnostics.mjs';
 import { createWindowsProfile, sweepWindowsProfiles } from './browserProfiles.mjs';
-export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-export const browserAvailable = await access(browserPath).then(() => true, () => false);
+import browserChoice from './browserExecutable.cjs';
+const { browserIsExecutable, chromiumUnavailable, resolveBrowser } = browserChoice;
+export const browserPath = resolveBrowser();
+export const browserAvailable = browserIsExecutable(browserPath);
+export const browserSkip = browserAvailable ? false : chromiumUnavailable;
 let startupSweep;
 export async function browserHarness(onProtocolEvent) {
+  if (browserSkip) throw new Error(browserSkip);
   let profile;
   logBrowserStartup('creating isolated browser profile');
   if (process.platform === 'win32') {
@@ -36,7 +40,7 @@ export async function browserHarness(onProtocolEvent) {
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };
   const startup = step => logBrowserStartup(step, {
-    profile: directory, marker: profile?.marker, job_id: profile?.id,
+    profile: directory, executable: browserPath, marker: profile?.marker, job_id: profile?.id,
     browser_pid: observation.pid, job_owner_pid: observation.job_owner_pid,
   });
   startup('launching browser in leased profile');

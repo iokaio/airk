@@ -4,13 +4,18 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
+const { browserIsExecutable, chromiumUnavailable, resolveBrowser } = require('../packages/ui/test/browserExecutable.cjs');
+const browserPath = resolveBrowser();
+if (!browserIsExecutable(browserPath)) {
+    console.error(chromiumUnavailable);
+    process.exit(1);
+}
 const { renderReport } = require('../packages/vscode/out/report');
 const { renderSidebar, sidebarControlGroups } = require('../packages/vscode/out/sidebar');
 process.env.TZ = 'UTC';
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'docs/history/campaigns/sidebar-1.1/images');
-const browserPath = process.env.AIRK_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const start = Date.parse('2026-09-19T00:00:00Z');
 const end = Date.parse('2026-10-19T00:00:00Z');

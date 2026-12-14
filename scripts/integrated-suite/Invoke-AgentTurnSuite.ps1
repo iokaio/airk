@@ -11,11 +11,14 @@ param(
     [switch]$WhatIf,
     [string]$Version = '1.9.0',
     [string]$SignInAirk,
-    [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+    [string]$Edge,
     [string]$Python = 'python',
     [Parameter(DontShow)][string]$RestoreFixtureFile
 )
 $ErrorActionPreference = 'Stop'
+if ($IncludeWeb -and ([string]::IsNullOrWhiteSpace($Edge) -or [IO.Path]::GetFileName($Edge) -ne 'msedge.exe')) {
+    throw 'Name the browser explicitly with -Edge <path to msedge.exe> when using -IncludeWeb.'
+}
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $repo 'scripts/dev/assert-human-execution.ps1')
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
