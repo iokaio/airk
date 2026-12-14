@@ -584,6 +584,126 @@ test('Search Selection explains a closed gate or missing editor and never search
     } finally { owner.dispose(); }
 });
 
+/** The open command with two projects in the catalog, of which the window searches the first. */
+function openProjectFixture() {
+    const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
+    const [payments, checkout] = [originProject, 'prj_' + '0a'.repeat(16)];
+    const names = new Map([[payments, 'Payments'], [checkout, 'Checkout']]);
+    const asked: { message: string; detail?: string; actions: string[] }[] = [], granted: string[] = [];
+    const answers: (string | undefined | Promise<string | undefined>)[] = [];
+    let selected = payments;
+    const ask = async (message: string, ...rest: any[]) => {
+        const { detail } = typeof rest[0] === 'object' ? rest.shift() : { detail: undefined };
+        asked.push({ message, ...(detail ? { detail } : {}), actions: rest });
+        return answers.shift();
+    };
+    Object.assign(f.stub.window, { showWarningMessage: ask, showErrorMessage: ask, showInformationMessage: ask });
+    const scope = {
+        managementSelection: () => ({ namespace: 'ab'.repeat(16), expected_catalog_revision: 1, project_ids: [selected], index_ids: [...indexIds] }),
+        searchScopeSummary: () => ({ active: true, label: names.get(selected), scopeIdentity: 'cd'.repeat(32), catalogRevision: 1 }),
+        retryScope: () => ({ scope_identity: 'cd'.repeat(32), window_scope_selection: { project_ids: [selected] } }),
+        async selectProject(id: string) { granted.push(id); selected = id; },
+    };
+    Object.assign(f.host.windowScope, scope);
+    const session = { ...f.session, control: async (method: any): Promise<Record<string, unknown>> => {
+        const { id } = method.catalog_detail.entity, name = names.get(id);
+        return { status: 'catalog_detail', detail: { revision: 1, item: name ? { kind: 'project', value: { id, name } } : null } };
+    } };
+    const airkctl = { session, state: { kind: 'ready' }, checkForCommand: async () => airkctl.state };
+    const owner = api.registerWorkbenchVscode(f.context, f.host, airkctl as any, { appendLine() {} });
+    const state = () => f.posted.filter(value => value?.type === 'state').at(-1)?.state;
+    const commands = () => f.posted.filter(item => item.command && item.command !== 'setContext').map(item => item.command);
+    return { ...f, owner, payments, checkout, names, asked, granted, answers, airkctl, session, scope, state, commands,
+        open: f.commands.get('airk.workbench2.open')! };
+}
+
+test('the open command shows a project that this window searches and answers that it opened', async () => {
+    const f = openProjectFixture();
+    try {
+        assert.equal(await f.open(f.payments), true);
+        assert.equal(f.panels.length, 1);
+        assert.equal(f.state().project, f.payments);
+        assert.deepEqual(f.asked, []);
+        assert.deepEqual(f.granted, [], 'the folders of the window stay as they are');
+        assert.equal(await f.open(), undefined);
+        assert.equal(await f.open('Local records'), undefined);
+        assert.equal(f.state().navigation.destination, 'Local records');
+        assert.equal(f.state().project, f.payments);
+    } finally { f.owner.dispose(); }
+});
+
+test('a project outside this window opens only after the person agrees to search its folders', async () => {
+    const f = openProjectFixture();
+    try {
+        f.answers.push(undefined);
+        assert.equal(await f.open(f.checkout), false);
+        assert.deepEqual(f.asked, [{ message: 'Search Checkout in this window?',
+            detail: 'This window searches Payments now. It will search the folders of Checkout instead.', actions: ['Search Checkout'] }]);
+        assert.deepEqual([f.granted, f.panels.length], [[], 0]);
+        f.answers.push('Search Checkout');
+        assert.equal(await f.open(f.checkout), true);
+        assert.deepEqual(f.granted, [f.checkout]);
+        assert.equal(f.state().project, f.checkout);
+    } finally { f.owner.dispose(); }
+});
+
+test('a project that AIRK no longer knows gives one message and opens the choice of folders', async () => {
+    const f = openProjectFixture();
+    try {
+        for (const id of ['prj_' + 'ee'.repeat(16), 'prj_from-an-old-window']) {
+            f.asked.length = 0;
+            assert.equal(await f.open(id), false);
+            assert.deepEqual(f.asked, [{ message: 'AIRK: This project is no longer in AIRK. Choose another project for this window.', actions: [] }]);
+        }
+        assert.deepEqual(f.commands(), ['airk.management2.workspace', 'airk.management2.workspace']);
+        assert.deepEqual([f.granted, f.panels.length], [[], 0]);
+    } finally { f.owner.dispose(); }
+});
+
+test('a project whose check or change fails says what is known and leaves one step that works', async () => {
+    const f = openProjectFixture(), { WindowScopeError } = require('../airkctl/features/windowScope');
+    try {
+        const { control } = f.session;
+        f.session.control = async () => { f.session.control = control; throw Error('The reply was lost.'); };
+        f.answers.push('Try again');
+        assert.equal(await f.open(f.payments), true, 'the same press finds the project on the second try');
+        assert.equal(f.asked.length, 1);
+        assert.deepEqual(f.asked[0].actions, ['Try again']);
+
+        f.asked.length = 0;
+        f.answers.push('Search Checkout', undefined);
+        f.scope.selectProject = async () => { throw new WindowScopeError('window_scope_empty', 'The selected projects have no readable indexes.'); };
+        Object.assign(f.host.windowScope, f.scope);
+        assert.equal(await f.open(f.checkout), false);
+        assert.equal(f.asked[1].message, 'AIRK: This window does not search Checkout. The selected projects have no readable indexes.');
+
+        f.asked.length = 0;
+        f.answers.push('Search Checkout', 'Choose folders for this window…');
+        f.scope.selectProject = async () => { throw Error('The session ended.'); };
+        Object.assign(f.host.windowScope, f.scope);
+        assert.equal(await f.open(f.checkout), false);
+        assert.equal(f.asked[1].message, 'AIRK: It is not confirmed that this window searches Checkout. Check the folders of this window.');
+        assert.deepEqual(f.commands(), ['airk.management2.workspace']);
+        assert.equal(f.state().project, f.payments, 'the project on view did not change');
+    } finally { f.owner.dispose(); }
+});
+
+test('a project check that arrives after a newer open changes nothing and asks nothing', async () => {
+    const f = openProjectFixture(), { control } = f.session;
+    let release!: () => void, reads = 0;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    f.session.control = async method => { if (++reads === 1) await held; return control(method); };
+    try {
+        const older = f.open(f.checkout);
+        await until(() => reads === 1, 'the first project was not checked');
+        assert.equal(await f.open(f.payments), true);
+        release();
+        assert.equal(await older, false);
+        assert.deepEqual([f.asked, f.granted], [[], []]);
+        assert.equal(f.state().project, f.payments);
+    } finally { f.owner.dispose(); }
+});
+
 test('Workbench 2 searches once after refreshing a stale stopped service', { timeout: 5000 }, async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const output: string[] = [];

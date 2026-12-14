@@ -520,6 +520,18 @@ export class WindowScope {
         return { status: 'scope_released' };
     }
 
+    /** Search one project in this window after the person agreed to it. Only the live grant changes. */
+    async selectProject(id: string): Promise<Record<string, unknown>> {
+        this.require();
+        const project = catalogId(id, 'prj_');
+        await this.settled();
+        let choices = await this.readSearchScope();
+        while (choices.projectContinuation && !choices.projects.some(row => row.id === project)) {
+            choices = await this.readSearchScope('projects', true);
+        }
+        return this.applyManagementSelection({ project_ids: [project] }, { namespace: choices.namespace!, revision: choices.revision! });
+    }
+
     /** (U104) Save the checked indexes and the members of the checked index sets as a new named index set. */
     async saveIndexSet(nameInput: unknown, selection: Record<string, unknown>): Promise<Record<string, unknown>> {
         this.require();

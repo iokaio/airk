@@ -133,6 +133,27 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         await this.open();
     }
 
+    /** Opens the Workbench on a project that this window already searches. */
+    async openProject(id: string): Promise<boolean> {
+        if (this.disposed || !vscode.workspace.isTrusted) return false;
+        if (!this.deps.host.windowScope.managementSelection()?.project_ids.includes(id)) return false;
+        this.chooseProject(id);
+        await this.open();
+        return this.state.project === id;
+    }
+
+    /** Another project starts with an empty list. The query, the draft and the chosen evidence stay. */
+    private chooseProject(id: string): void {
+        if (this.state.project === id) return;
+        this.searchRequest++;
+        this.cancelRead();
+        this.evidenceTools.cancel();
+        this.composer({});
+        const { query, composer, context, pinned, feedback, navigation } = this.state;
+        this.state = { ...initialState(), generation: ++this.generation, project: id, query, composer, context, pinned, feedback, navigation };
+        this.send();
+    }
+
     async addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void> {
         const current = () => vscode.workspace.isTrusted
             && record(this.deps.host.windowScope.retryScope()).scope_identity === origin.read_scope_id;
@@ -185,7 +206,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.generation++;
 
             this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
-            this.state = { ...initialState(), generation: this.generation, query: this.state.query };
+            const { query, project } = this.state;
+            this.state = { ...initialState(), generation: this.generation, query,
+                project: project && this.deps.host.windowScope.managementSelection()?.project_ids.includes(project) ? project : undefined };
             this.send();
         });
         if (scopeListener) this.listeners.push(scopeListener);

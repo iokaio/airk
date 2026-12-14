@@ -9,6 +9,9 @@ import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
 import { presentError } from '../errorCatalog';
 import { ACTION_LABELS, guidance } from '../airkctl/status/guidance';
+import { projectIdPattern } from '../recentSetupProjects';
+import { setupProjectName } from '../setupObservation';
+import { WindowScopeError } from '../airkctl/features/windowScope';
 import { resultWorkbenchDestinations } from '../management/impact/resultData';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
@@ -41,7 +44,10 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     focusIndex?: WorkbenchSearchDependencies['focusIndex']): WorkbenchVscodeRegistration {
     const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex,
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
+    let opening = 0;
     const open = (value?: unknown) => {
+        const request = ++opening;
+        if (typeof value === 'string' && value.startsWith('prj_')) return openProject(value, () => request === opening);
         const destination = resultWorkbenchDestinations.find(page => page === value);
         if (!destination) return panel.open();
         const routed = panel as WorkbenchSearchPanel & {
@@ -49,7 +55,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         };
         return routed.openDestination ? routed.openDestination(destination) : panel.open();
     };
-    const canSearchSelection = async (): Promise<boolean> => {
+    const serviceReady = async (): Promise<boolean> => {
         let state: AirkctlState;
         try {
             state = await airkctl.checkForCommand();
@@ -69,8 +75,49 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         }
         return false;
     };
+    /** Opens one project of the catalog, and answers whether the Workbench shows it. A later open wins. */
+    const openProject = async (id: string, latest: () => boolean): Promise<boolean> => {
+        if (!await serviceReady() || !latest()) return false;
+        const scope = host.windowScope, chooseFolders = 'Choose folders for this window…';
+        const refuse = async (message: string, action: string): Promise<boolean> =>
+            latest() && await vscode.window.showErrorMessage('AIRK: ' + message, action) === action && latest();
+        let name: string | undefined;
+        try {
+            name = projectIdPattern.test(id) ? await setupProjectName(airkctl.session, id) : undefined;
+            if (name) await host.ensureWorkspaceScope();
+        } catch (error) {
+            const presentation = presentError(errorOf(error), { action: 'opening this project', dispatch: 'read' });
+            return await refuse(presentation.message + ' ' + presentation.nextStep, 'Try again') ? openProject(id, latest) : false;
+        }
+        if (!latest()) return false;
+        if (!name) {
+            void vscode.window.showWarningMessage('AIRK: This project is no longer in AIRK. Choose another project for this window.');
+            await vscode.commands.executeCommand('airk.management2.workspace');
+            return false;
+        }
+        if (!scope.managementSelection()?.project_ids.includes(id)) {
+            const searched = scope.searchScopeSummary().label;
+            const agree = 'Search ' + name;
+            const answer = await vscode.window.showWarningMessage('Search ' + name + ' in this window?', { modal: true,
+                detail: searched ? 'This window searches ' + searched + ' now. It will search the folders of ' + name + ' instead.'
+                    : 'This window will search the folders of ' + name + '.' }, agree);
+            if (answer !== agree || !latest()) return false;
+            try {
+                await scope.selectProject(id);
+            } catch (error) {
+                output.appendLine('AIRK Workbench could not search a project: ' + errorOf(error).code);
+                // The reply can be lost after the window changed, so only AIRK's own refusal says that nothing did.
+                const message = error instanceof WindowScopeError ? 'This window does not search ' + name + '. ' + error.message
+                    : 'It is not confirmed that this window searches ' + name + '. Check the folders of this window.';
+                if (await refuse(message, chooseFolders)) await vscode.commands.executeCommand('airk.management2.workspace');
+                return false;
+            }
+            if (!latest()) return false;
+        }
+        return panel.openProject(id);
+    };
     const searchSelection = async () => {
-        if (!await canSearchSelection()) return;
+        if (!await serviceReady()) return;
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
             const action = 'Open Workbench';
@@ -93,7 +140,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
                 validateInput: input => input.trim() && !normalizeSelection(input) ? 'Use up to 4,096 UTF-8 bytes.' : undefined,
             });
             query = entered === undefined ? undefined : normalizeSelection(entered);
-            if (!query || !await canSearchSelection()) return;
+            if (!query || !await serviceReady()) return;
         }
         await panel.open(query, editor.document.uri);
     };

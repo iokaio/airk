@@ -282,6 +282,26 @@ test('Transient selections acquire their scope after reading the catalog at its 
     assert.equal(s.selects.length, 2);
 });
 
+test('opening one project replaces only the live grant, reads past the first page for its name and keeps the saved choice', async () => {
+    const s = session(() => 7), saved = { namespace, project_ids: [prj(2)], index_ids: [], explicit: false };
+    const store = memento({ [WINDOW_SCOPE_KEY]: saved }), changes: unknown[] = [];
+    const answer = s.fake.control;
+    const control = async (method: any) => {
+        const { kind, after } = method.catalog_page.request;
+        if (kind !== 'projects') return answer(method);
+        return after ? page(7, [project(1)]) : page(7, [project(2)], cursor('projects', 7, prj(2)));
+    };
+    const scope = new WindowScope({ ...s.fake, control }, ready, store, base);
+    scope.onDidChangeSelection(change => { changes.push(change); });
+    await scope.selectProject(prj(1));
+    assert.deepEqual(s.selects, [{ namespace, expected_catalog_revision: 7, index_ids: [idx(1), idx(2)], project_ids: [prj(1)] }]);
+    assert.equal(scope.searchScopeSummary().label, 'Set 1');
+    assert.deepEqual(store.values.get(WINDOW_SCOPE_KEY), saved);
+    assert.deepEqual(changes, [{ kind: 'management' }], 'no stored workspace default and no agent setting changes');
+    await assert.rejects(scope.selectProject(prj(2)), { code: 'window_scope_empty' });
+    assert.deepEqual(scope.managementSelection()!.project_ids, [prj(1)], 'a project without folders leaves the window as it was');
+});
+
 test('applying an index set alone grants its members but checks only the set; index sets of every index are read once', async () => {
     const s = session(() => 7), scope = new WindowScope(s.fake, ready, memento(), base);
     await scope.readSearchScope();

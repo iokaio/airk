@@ -139,6 +139,8 @@ export interface SearchState {
     readonly navigation?: { destination: WorkbenchResultDestination; sequence: number };
     readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string};
     readonly tree?: TreeState;
+    /** The project of this window that the person works in. Without one it is the window's first project. */
+    readonly project?: string;
     readonly reviewProjects?: readonly ReviewProject[];
     readonly titleReads?: readonly EvidenceObservation[];
     readonly outlineEntries?: readonly { title: string; file: string; location: string; index: string }[];
