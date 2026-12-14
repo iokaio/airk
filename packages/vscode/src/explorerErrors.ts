@@ -14,7 +14,7 @@ export const EXPLORER_ERRORS = {
     RATE_LIMITED: { plane: 'host', message: 'Too many requests are pending.' },
     // Extension host.
     SERVICE_UNAVAILABLE: { plane: 'host', message: 'The AIRK service is not connected.' },
-    SCOPE_NOT_GRANTED: { plane: 'host', message: 'This connection has no reviewed search scope.' },
+    SCOPE_NOT_GRANTED: { plane: 'host', message: 'This connection cannot search yet. Open Projects to choose what this window can search.' },
     NO_PROJECT: { plane: 'host', message: 'No registered AIRK project is selected.' },
     INDEX_UNAVAILABLE: { plane: 'host', message: 'The selected project has no readable publication yet.' },
     NO_SOURCE_FILE: { plane: 'host', message: 'No source file is selected for Outline.' },
@@ -35,7 +35,7 @@ export interface ExplorerError { readonly code: ExplorerErrorCode | string; read
 export function friendlyError(error: ExplorerError): string {
     const recovery: Partial<Record<ExplorerErrorCode, string>> = {
         SERVICE_UNAVAILABLE: 'Open Management > Service. If the service is not running, choose Start service; Connect / reconnect only reattaches to a running service.',
-        SCOPE_NOT_GRANTED: 'Open Management > Workspace switching to choose indexes or index sets and review the scope grant before searching.',
+        SCOPE_NOT_GRANTED: 'In AIRK Management, open Projects and review which projects and indexes this window can search.',
         WORKSPACE_UNTRUSTED: 'Review VS Code workspace trust, then reopen the intended project when you are ready.',
         NO_PROJECT: 'Open Management > Projects to review a registration for this workspace.',
         NO_SOURCE_FILE: 'Choose an indexed path in Workbench Evidence.',

@@ -28,14 +28,12 @@ const onPages = {
 const written = {
   'SCR-02': { 'admin/src/BrowserWorkbench.tsx': 1, 'admin/src/SearchScreen.tsx': 5, 'admin/src/WorkbenchSearchScreen.tsx': 2,
     'admin/src/browserProjectNavigation.ts': 3, 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
-  'SCR-03': { 'vscode/src/editorWebview/editorShell.tsx': 6, 'vscode/src/explorerErrors.ts': 3, 'vscode/src/explorerSearch.ts': 1,
-    'vscode/src/workbench/index.ts': 1, 'vscode/src/workbench/panel.ts': 4, 'vscode/src/workbenchRecipes.ts': 1 },
+  'SCR-03': { 'vscode/src/editorWebview/editorShell.tsx': 6, 'vscode/src/explorerSearch.ts': 1,
+    'vscode/src/workbench/panel.ts': 4 },
   'SCR-05': { 'admin/src/recordSettings.tsx': 1, 'ui/src/helpRoute.ts': 1 },
   'SCR-06': { 'vscode/src/airkctl/features/adminOpener.ts': 2,
-    'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/features/windowScope.ts': 37, 'vscode/src/airkctl/version.ts': 1,
-    'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 1, 'vscode/src/management/impact/impact.ts': 5,
-    'vscode/src/management/native.ts': 2, 'vscode/src/management/panel.ts': 1 },
-  'SCR-07': { 'vscode/src/explorerStatus.ts': 1 },
+    'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/version.ts': 1,
+    'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 1, 'vscode/src/management/native.ts': 2 },
   // A web address, which keeps its spelling so that saved links still open.
   address: { 'admin/src/browserRoutes.ts': 1 },
 };

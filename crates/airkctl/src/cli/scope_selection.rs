@@ -97,7 +97,7 @@ fn expand_selected_sets(
     }
     unique_bounded(&selection.project_ids, MAX_SELECTION).map_err(|_| {
         let mut error = catalog_scope_error();
-        error.message = format!("Choose at most {MAX_SELECTION} distinct index sets.");
+        error.message = format!("Choose at most {MAX_SELECTION} distinct projects.");
         error
     })?;
     let mut indexes = BTreeSet::new();
@@ -113,7 +113,7 @@ fn expand_selected_sets(
     }
     if indexes.is_empty() {
         let mut error = catalog_scope_error();
-        error.message = "Choose an index set with readable members, or add indexes to the selected sets in the Index library.".into();
+        error.message = "Open Projects in AIRK Management. Choose a project with a readable index, or open your project and select Add an index.".into();
         return Err(error);
     }
     selection.index_ids = indexes.into_iter().collect();
@@ -277,7 +277,7 @@ fn catalog_pages(
             || !seen.insert(cursor.after.clone())
         {
             let mut error = catalog_scope_error();
-            error.message = "The index library returned an invalid or repeated page cursor. Reload the library and select the scope again.".into();
+            error.message = "AIRK could not load the next page of projects and indexes. Open Projects in AIRK Management and choose again.".into();
             return Err(error);
         }
         request.after = Some(cursor);

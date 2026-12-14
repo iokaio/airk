@@ -72,7 +72,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     const rawScope = window.retryScope();
     const captured = captureRecipeWindow(rawScope);
     if (!greeting?.serviceInstance || !captured || window.searchScopeSummary().automatic) {
-        throw new RecipeHandoffError('workspace', 'Apply one project and one index in Workspaces, then try again.');
+        throw new RecipeHandoffError('workspace', 'In Projects, apply one project and one index to this window, then try again.');
     }
     const selected = captured;
     const { index, project, namespace, revision } = selected;

@@ -351,8 +351,8 @@ impl Chat {
             return Err(owner_error(
                 "workbench_project_empty",
                 &format!(
-                    "{} has no default read indexes. Run airk open --project {} --page index-library to configure its indexed scope, or select an index with --index.",
-                    project.name, project.id
+                    "{} has no default indexes. In AIRK Management, open this project in Projects and select Add an index, or select a readable index with --index.",
+                    project.name
                 ),
             ));
         }

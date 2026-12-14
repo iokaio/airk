@@ -39,7 +39,7 @@ export const SCOPE_MAX_SELECTION = 32;
 const MEMBERSHIP_PAGES = 16, DISPLAY_LIMIT = 512;
 /** Refusals of a window-scoped read that mean the user must choose again. */
 export const WINDOW_SCOPE_REFUSALS: readonly string[] = ['scoped_read_unavailable', 'window_scope_not_granted'];
-export const SCOPE_OUT_OF_DATE = 'Search scope out of date — reselect.';
+export const SCOPE_OUT_OF_DATE = 'Selection out of date. Choose what to search in Projects.';
 /** workspaceState key: the user cleared the search scope; no automatic scope replaces that choice. */
 export const WINDOW_SCOPE_CLEARED_KEY = 'airk.windowScope.userCleared';
 /** Pages read to find the workspace index (SCOPE_PAGE_LIMIT rows each). */
@@ -49,8 +49,8 @@ export class WindowScopeError extends Error {
     constructor(readonly code: string, message: string, readonly nativeResponse?: Record<string, unknown>) { super(message); this.name = 'WindowScopeError'; }
 }
 const refusalMessage = (code: string) => code === 'scoped_read_unavailable' ? SCOPE_OUT_OF_DATE
-    : code === 'window_scope_not_granted' ? 'This window has no search scope. Choose one again.'
-    : `The AIRK Service refused the search scope (${code}).`;
+    : code === 'window_scope_not_granted' ? 'This window has no selection. Open Projects to choose what to search.'
+    : 'AIRK could not apply the selection. Open Projects to review it and try again.';
 
 /** The window-plane and relay methods of `AirkctlSession` this module uses. */
 export interface ScopeSession {
@@ -121,7 +121,7 @@ export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
             const reply = await session.invoke(argv);
             if (reply.class !== 'success') {
                 throw new WindowScopeError(reply.error?.code ?? reply.class,
-                    reply.error?.message ?? 'AIRK could not resolve the workspace search scope.',
+                    reply.error?.message ?? 'AIRK could not determine what this folder can search. Review its default in Projects.',
                     catalogObject(reply.error?.native ?? {}));
             }
             const body = catalogObject(JSON.parse(reply.stdout));
@@ -144,7 +144,7 @@ export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
                 index: { id: indexes[0], name: body.index_name, root: body.index_root },
             };
         },
-        createSet: (name, index_ids) => run(setCreateArgv(name, index_ids), 'index_set_create_failed', reason => `The index set "${name}" was not created: ${reason}`),
+        createSet: (name, index_ids) => run(setCreateArgv(name, index_ids), 'index_set_create_failed', reason => `Could not create the project "${name}". ${reason}`),
         describe: (kind, id, text) => run(describeArgv(kind, id, text), 'description_change_failed',
             reason => `The description was not ${text === undefined ? 'cleared' : 'saved'}: ${reason}`),
     };
@@ -199,10 +199,10 @@ const sameSet = (left: readonly string[], right: readonly string[]) => left.leng
 
 function ids(value: unknown, prefix: 'idx_' | 'prj_'): string[] {
     if (value === undefined || value === null) { return []; }
-    if (!Array.isArray(value)) { throw new WindowScopeError('window_scope_selection_invalid', 'The search scope selection is invalid.'); }
-    const out = value.map(item => { try { return catalogId(item, prefix); } catch { throw new WindowScopeError('window_scope_selection_invalid', 'The search scope selection is invalid.'); } });
+    if (!Array.isArray(value)) { throw new WindowScopeError('window_scope_selection_invalid', 'AIRK could not use this selection. Open Projects and choose again.'); }
+    const out = value.map(item => { try { return catalogId(item, prefix); } catch { throw new WindowScopeError('window_scope_selection_invalid', 'AIRK could not use this selection. Open Projects and choose again.'); } });
     if (new Set(out).size !== out.length || out.length > SCOPE_MAX_SELECTION) {
-        throw new WindowScopeError('window_scope_selection_invalid', `Choose at most ${SCOPE_MAX_SELECTION} distinct indexes and ${SCOPE_MAX_SELECTION} distinct index sets.`);
+        throw new WindowScopeError('window_scope_selection_invalid', `Choose at most ${SCOPE_MAX_SELECTION} distinct indexes and ${SCOPE_MAX_SELECTION} distinct projects.`);
     }
     return out;
 }
@@ -282,7 +282,7 @@ export class WindowScope {
         try { await this.readSearchScope(); } catch (error) { this.log(`AIRK: search choices for agent names could not be read: ${error instanceof Error ? error.message : String(error)}`); }
     }
     private require(): void {
-        if (!this.available()) { throw new WindowScopeError('window_scope_unavailable', 'The window search scope is not available from this AIRK Service (window-scope/1).'); }
+        if (!this.available()) { throw new WindowScopeError('window_scope_unavailable', 'This version of AIRK Service cannot set what this window searches. Check the installation in Service and recovery.'); }
     }
 
     /** A held automatic grant admits reads only for its resolved folder. */
@@ -435,7 +435,7 @@ export class WindowScope {
         const current = this.active ? this.current : undefined, base = this.base();
         if (!current || !base) { return undefined; }
         const key = windowScopeKey(current.selection);
-        return { command: base.command, root: base.root, dataDir: '', collection: 'window-scope', name: `Search scope: ${current.label}`,
+        return { command: base.command, root: base.root, dataDir: '', collection: 'window-scope', name: `This window: ${current.label}`,
             service: { installDir: base.installDir, project: key }, windowScope: { key, label: current.label,
                 grantAnchor: current.scopeIdentity, outOfDate: this.stale } };
     }
@@ -455,7 +455,7 @@ export class WindowScope {
             if (sequence !== this.reads) { throw new WindowScopeError('request_superseded', 'A newer read of the search choices replaced this one.'); }
             const body = catalogObject(response.page), namespace = catalogHex(body.namespace), revision = catalogRevision(body.revision);
             if (choices.namespace !== undefined && (namespace !== choices.namespace || revision !== choices.revision)) {
-                throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
+                throw new WindowScopeError('catalog_revision_changed_refresh', 'The list of projects and indexes changed. Refresh Projects and choose again.');
             }
             const rows = catalogItems(response), expectedKind = category === 'indexes' ? 'index' : 'project';
             if (rows.some(row => row.kind !== expectedKind)) { throw new WindowScopeError('crossed_search_scope_page', 'The service answered another kind of catalog page.'); }
@@ -524,15 +524,15 @@ export class WindowScope {
     async saveIndexSet(nameInput: unknown, selection: Record<string, unknown>): Promise<Record<string, unknown>> {
         this.require();
         const name = typeof nameInput === 'string' ? nameInput.trim() : '';
-        if (!name || name.length > 128 || /[\u0000-\u001f\u007f]/.test(name)) { throw new WindowScopeError('index_set_name_required', 'Enter a name for the new index set (at most 128 characters).'); }
-        if (!this.library) { throw new WindowScopeError('index_set_create_unavailable', 'Creating index sets is not available in this window.'); }
+        if (!name || name.length > 128 || /[\u0000-\u001f\u007f]/.test(name)) { throw new WindowScopeError('index_set_name_required', 'Enter a name for the new project (at most 128 characters).'); }
+        if (!this.library) { throw new WindowScopeError('index_set_create_unavailable', 'Open Projects in AIRK Management to create a project.'); }
         const project_ids = ids(selection.project_ids, 'prj_'), index_ids = ids(selection.index_ids, 'idx_');
         await this.settled();
         const choices = this.choices;
         if (choices?.namespace === undefined || choices.revision === undefined) { throw new WindowScopeError('search_scope_choices_required', 'Load the search choices first.'); }
         const members = project_ids.length ? await this.members(project_ids, choices.revision, choices.namespace) : [];
         const all = [...index_ids, ...members.filter(id => !index_ids.includes(id))];
-        if (!all.length) { throw new WindowScopeError('window_scope_empty', 'Check at least one index, or an index set that holds indexes, to save as an index set.'); }
+        if (!all.length) { throw new WindowScopeError('window_scope_empty', 'Choose at least one index or a project with indexes before saving a new project.'); }
         const outcome = await this.library.createSet(name, all);
         await this.readSearchScope(); await this.readIndexSets();
         return outcome;
@@ -541,10 +541,10 @@ export class WindowScope {
     /** (U105) Set (`text`) or clear (undefined) the description of an index or index set, then read the choices again. */
     async describe(kindInput: unknown, idInput: unknown, textInput: unknown): Promise<Record<string, unknown>> {
         this.require();
-        if (kindInput !== 'index' && kindInput !== 'set') { throw new WindowScopeError('description_target_invalid', 'Choose an index or an index set to describe.'); }
+        if (kindInput !== 'index' && kindInput !== 'set') { throw new WindowScopeError('description_target_invalid', 'In AIRK Management, choose an index in Indexes and sources or a project in Projects.'); }
         const kind: DescriptionKind = kindInput;
         let id: string;
-        try { id = catalogId(idInput, kind === 'index' ? 'idx_' : 'prj_'); } catch { throw new WindowScopeError('description_target_invalid', 'Choose an index or an index set to describe.'); }
+        try { id = catalogId(idInput, kind === 'index' ? 'idx_' : 'prj_'); } catch { throw new WindowScopeError('description_target_invalid', 'In AIRK Management, choose an index in Indexes and sources or a project in Projects.'); }
         const text = textInput === undefined ? undefined : typeof textInput === 'string' ? textInput : null;
         if (text === null || text !== undefined && (!text.trim() || new TextEncoder().encode(text).length > DESCRIPTION_MAX_BYTES || /[\u0000-\u0009\u000b-\u001f\u007f]/.test(text))) {
             throw new WindowScopeError('description_invalid', `A description is 1 to ${DESCRIPTION_MAX_BYTES} bytes of text; line breaks are allowed, other control characters are not.`);
@@ -559,7 +559,7 @@ export class WindowScope {
     async selectTransient(project_ids: readonly string[] | undefined, index_ids: readonly string[] | undefined): Promise<Record<string, unknown>> {
         this.require();
         const projects = ids(project_ids, 'prj_'), indexes = ids(index_ids, 'idx_');
-        if (!projects.length && !indexes.length) { throw new WindowScopeError('window_scope_project_required', 'The suggested scope names no index or index set; choose one in Indexing › Search scope.'); }
+        if (!projects.length && !indexes.length) { throw new WindowScopeError('window_scope_project_required', 'The suggested selection has no index or project. Open Projects in AIRK Management to choose what to search.'); }
         await this.settled();
         await this.readSearchScope();
         return this.grantChoice(this.choices!.namespace!, this.choices!.revision!, projects, indexes, 'exact', false, 'transient');
@@ -577,7 +577,7 @@ export class WindowScope {
                 const response = await this.page({ kind: 'memberships', index_id: null, project_id: null, after, expected_catalog_revision: revision });
                 const body = catalogObject(response.page);
                 if (catalogHex(body.namespace) !== namespace || catalogRevision(body.revision) !== revision) {
-                    throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
+                    throw new WindowScopeError('catalog_revision_changed_refresh', 'The list of projects and indexes changed. Refresh Projects and choose again.');
                 }
                 responses.push(response);
                 for (const row of catalogItems(response)) {
@@ -592,7 +592,7 @@ export class WindowScope {
             }
         } catch (failure) {
             error = failure instanceof WindowScopeError ? failure.code : 'index_set_read_failed';
-            this.log(`AIRK: index set memberships could not be read (${error}).`);
+            this.log(`AIRK: project memberships could not be read (${error}).`);
         }
         if (this.choices !== choices) { return; }
         this.choices = { ...choices, indexSets: sets, indexSetsComplete: complete && !error, membershipResponses: responses,
@@ -637,7 +637,7 @@ export class WindowScope {
             const members = await this.members(project_ids, revision, namespace);
             const granted = index_ids.length ? index_ids : members;
             const outside = granted.filter(id => !members.includes(id));
-            if (outside.length) { throw new WindowScopeError('window_scope_index_outside_sets', `Choose indexes that belong to the chosen index sets (${outside.join(', ')} does not).`); }
+            if (outside.length) { throw new WindowScopeError('window_scope_index_outside_sets', `In Projects, choose indexes that belong to the selected projects.`); }
             return this.grant(namespace, revision, project_ids, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids,
                 label: index_ids.length ? `${this.names('projects', project_ids)} (${this.names('indexes', index_ids)})` : this.names('projects', project_ids),
                 remember: { project_ids, index_ids: granted, explicit: index_ids.length > 0 },
@@ -653,7 +653,7 @@ export class WindowScope {
             if (missing.length && create && this.library) {
                 for (const id of missing) {
                     const name = this.names('indexes', [id]);
-                    this.log(`AIRK: creating the index set "${name}" for ${id} (U104).`);
+                    this.log(`AIRK: creating the project "${name}" for ${id} (U104).`);
                     await this.library.createSet(name, [id]);
                 }
                 await this.readSearchScope(); await this.readIndexSets();
@@ -663,13 +663,13 @@ export class WindowScope {
             if (missing.length) {
                 const one = missing.length === 1;
                 throw new WindowScopeError('window_scope_index_not_readable',
-                    `${missing.map(id => this.names('indexes', [id])).join(', ')} ${one ? 'is' : 'are'} in no index set, so ${one ? 'it is' : 'they are'} not readable yet. Apply ${one ? 'it' : 'them'} in Indexing › Search scope to create an index set named after ${one ? 'it' : 'each'}, or make ${one ? 'it' : 'them'} readable in Management’s Indexes and sources.`,
+                    `${missing.map(id => this.names('indexes', [id])).join(', ')} ${one ? 'is' : 'are'} outside every project. In AIRK Management, open Projects to add ${one ? 'this index' : 'these indexes'} to a project, or open Indexes and sources to make ${one ? 'this folder' : 'these folders'} searchable.`,
                     { status: 'refused', code: 'window_scope_index_not_readable', index_ids: missing });
             }
             for (const id of extra) { for (const set of map.get(id)!) { if (!project_ids.includes(set) && !added.includes(set)) { added.push(set); } } }
         }
         const sets = [...project_ids, ...added], granted = extra.length ? [...members, ...extra] : members;
-        if (sets.length > SCOPE_MAX_SELECTION) { throw new WindowScopeError('window_scope_selection_invalid', `A search scope holds at most ${SCOPE_MAX_SELECTION} index sets; this selection needs ${sets.length}.`); }
+        if (sets.length > SCOPE_MAX_SELECTION) { throw new WindowScopeError('window_scope_selection_invalid', `This selection needs ${sets.length} projects. Choose at most ${SCOPE_MAX_SELECTION} in Projects.`); }
         const label = !project_ids.length ? `${this.names('projects', sets)} (${this.names('indexes', index_ids)})`
             : extra.length ? `${this.names('projects', project_ids)} + ${this.names('indexes', extra)}` : this.names('projects', project_ids);
         const remember: Omit<Remembered, 'namespace'> = mode === 'union'
@@ -696,7 +696,7 @@ export class WindowScope {
             if (this.current !== prior) return false;
             this.setRoute({ state: 'checking' });
             await this.releaseScope(() => {
-                if (this.current !== prior) throw new WindowScopeError('request_superseded', 'The search scope changed.');
+                if (this.current !== prior) throw new WindowScopeError('request_superseded', 'The selection changed. Review it again in Projects.');
             });
             await this.restore();
             await this.ensureDefault(folder);
@@ -812,12 +812,12 @@ export class WindowScope {
             const sets: string[] = [], seen = new Set<string>();
             let after: CatalogObject | null = null;
             for (let page = 0; ; page++) {
-                if (page >= MEMBERSHIP_PAGES) { throw new WindowScopeError('index_set_membership_limit', 'An index belongs to more index sets than a search scope can hold.'); }
+                if (page >= MEMBERSHIP_PAGES) { throw new WindowScopeError('index_set_membership_limit', 'This index belongs to too many projects to select together. Choose fewer projects in Projects.'); }
                 const response = await this.page({ kind: 'memberships', index_id: index, project_id: null, after, expected_catalog_revision: revision });
                 check?.();
                 const body = catalogObject(response.page);
                 if (catalogHex(body.namespace) !== namespace || catalogRevision(body.revision) !== revision) {
-                    throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
+                    throw new WindowScopeError('catalog_revision_changed_refresh', 'The list of projects and indexes changed. Refresh Projects and choose again.');
                 }
                 for (const row of catalogItems(response)) {
                     if (row.kind !== 'membership' || row.value.index_id !== index) { throw new WindowScopeError('crossed_index_set_membership', 'The service answered memberships of another index.'); }
@@ -837,7 +837,7 @@ export class WindowScope {
     /** A window-scoped read was refused (contracts §3.7 Q4 already re-selected once). */
     refused(code: string): void {
         if (!WINDOW_SCOPE_REFUSALS.includes(code) || !this.current || this.stale) { return; }
-        this.stale = true; this.log(`AIRK: the window search scope is out of date (${code}).`); this.changed();
+        this.stale = true; this.log(`AIRK: this window's selection is out of date (${code}).`); this.changed();
         // An automatic scope follows the catalog by itself: read it again and grant at its current revision.
         const auto = this.current.auto;
         if (auto && auto.folder === this.routeFolder) { void this.ensureDefault(auto.folder); }
@@ -864,13 +864,13 @@ export class WindowScope {
                 await this.readSearchScope();
                 if (installId !== this.installId()) { return; }
                 const choices = this.choices!;
-                if (choices.namespace !== saved.namespace) { this.stale = true; this.changed(); this.log('AIRK: the remembered search scope belongs to another index library; reselect it.'); return; }
+                if (choices.namespace !== saved.namespace) { this.stale = true; this.changed(); this.log('AIRK could not use the saved selection. Choose what to search again in Projects.'); return; }
                 // A remembered choice never creates an index set; an index that lost its sets is reselected.
                 if (saved.union) { await this.grantChoice(choices.namespace, choices.revision!, saved.project_ids, saved.index_ids, 'union'); }
                 else if (saved.resolved) { await this.grantChoice(choices.namespace, choices.revision!, [], saved.index_ids, 'exact'); }
                 else { await this.grantChoice(choices.namespace, choices.revision!, saved.project_ids, saved.explicit ? saved.index_ids : [], 'exact'); }
             } catch (error) {
-                this.log(`AIRK: the remembered search scope was not applied: ${error instanceof Error ? error.message : String(error)}`);
+                this.log(`AIRK: the saved selection was not applied: ${error instanceof Error ? error.message : String(error)}`);
                 if (installId === this.installId() && !this.stale) { this.stale = true; this.changed(); }
             }
         })().finally(() => { this.restoring = undefined; });
@@ -879,8 +879,8 @@ export class WindowScope {
 
     /** Send one `scope_select` for exactly `project_ids`/`index_ids`; only a user's choice is remembered. */
     private async grant(namespace: string, revision: number, project_ids: string[], index_ids: string[], options: GrantOptions): Promise<Record<string, unknown>> {
-        if (!index_ids.length) { throw new WindowScopeError('window_scope_empty', 'The chosen index sets contain no index. Add indexes to them in the Index library.'); }
-        if (index_ids.length > SCOPE_MAX_SELECTION) { throw new WindowScopeError('window_scope_selection_invalid', `A search scope holds at most ${SCOPE_MAX_SELECTION} indexes; this selection has ${index_ids.length}.`); }
+        if (!index_ids.length) { throw new WindowScopeError('window_scope_empty', 'The selected projects have no readable indexes. Open Projects in AIRK Management and select Add an index.'); }
+        if (index_ids.length > SCOPE_MAX_SELECTION) { throw new WindowScopeError('window_scope_selection_invalid', `Choose at most ${SCOPE_MAX_SELECTION} indexes in Projects. This selection has ${index_ids.length}.`); }
         const selection: WindowSelection = { namespace, expected_catalog_revision: revision, index_ids, project_ids };
         const installId = this.installId();
         options.check?.();
@@ -931,10 +931,10 @@ export class WindowScope {
             check?.();
             const body = catalogObject(response.page);
             if (catalogHex(body.namespace) !== namespace || catalogRevision(body.revision) !== revision) {
-                throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
+                throw new WindowScopeError('catalog_revision_changed_refresh', 'The list of projects and indexes changed. Refresh Projects and choose again.');
             }
             for (const row of catalogItems(response)) {
-                if (row.kind !== 'membership' || row.value.project_id !== project) { throw new WindowScopeError('crossed_index_set_membership', 'The service answered memberships of another index set.'); }
+                if (row.kind !== 'membership' || row.value.project_id !== project) { throw new WindowScopeError('crossed_index_set_membership', 'AIRK returned indexes for a different project. Refresh Projects and choose again.'); }
                 yield row.value;
             }
             if (body.continuation === null || body.continuation === undefined) return;
@@ -943,7 +943,7 @@ export class WindowScope {
             if (seen.has(token)) { throw new WindowScopeError('index_set_continuation_repeated', 'The service repeated a memberships page.'); }
             seen.add(token);
         }
-        throw new WindowScopeError('index_set_membership_limit', 'An index set has more members than a search scope can hold.');
+        throw new WindowScopeError('index_set_membership_limit', 'This project has too many indexes to select at once. Choose individual indexes in Projects.');
     }
 
     /** The active-file notice uses catalog metadata for the exact live grant. */
@@ -1001,8 +1001,8 @@ export class WindowScope {
         if (response?.status !== 'catalog_page') {
             const code = typeof response?.code === 'string' ? response.code : `unexpected_${typeof response?.status === 'string' ? response.status : 'response'}`;
             const message = code === 'catalog_revision_changed'
-                ? 'The index library changed. Refresh the workspace choices and apply the scope again.'
-                : `The index library could not be read (${code}).`;
+                ? 'The list of projects and indexes changed. Refresh Projects and apply your selection again.'
+                : `AIRK could not load the projects and indexes. Refresh Projects and try again.`;
             throw new WindowScopeError(code, message, response);
         }
         return response;

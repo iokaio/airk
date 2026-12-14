@@ -187,7 +187,7 @@ export function headlineWork(project: Pick<ProjectSummary, 'jobState' | 'pending
 export function indexingWord(committed: number | undefined, captured: number | undefined): string {
     return committed !== undefined && captured !== undefined ? `indexing ${committed.toLocaleString('en-US')}/${captured.toLocaleString('en-US')} files` : 'indexing…';
 }
-export const NOT_READABLE_WORD = 'not readable: no index set';
+export const NOT_READABLE_WORD = 'not readable because it is outside every project';
 /** One word for the status bar and pill: the worst current condition, never a merged "OK". A known
  * cause (running work, pause, no index set) is named; "index unavailable" is only the native
  * `index_state: unavailable` or another unexplained unreadable state. */

@@ -393,7 +393,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 || typeof active.namespace !== 'string' || !Number.isSafeInteger(active.expected_catalog_revision)
                 || !Array.isArray(indexes) || !indexes.length || !indexes.every(id => typeof id === 'string')
                 || !Array.isArray(projects) || !projects.every(id => typeof id === 'string')) {
-                throw Error('Choose a readable WindowScope in Workspace switching.');
+                throw Error('In AIRK Management, open Projects and choose what this window can search.');
             }
             const selection = { index_ids: indexes, project_ids: projects };
             const authority = JSON.stringify(confirmed);
@@ -427,7 +427,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 return page;
             };
             if (action.id === 'sessions' || action.id === 'trail') {
-                if (selection.index_ids.length !== 1) throw Error('Choose one index in Workspace switching to browse recorded sessions.');
+                if (selection.index_ids.length !== 1) throw Error('In AIRK Management, open Projects and choose one index to browse its recorded sessions.');
                 const session = await chooseSession(read, selection.index_ids[0], current);
                 if (session === undefined) return;
                 await read('trail_query', { session });
@@ -437,7 +437,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 fact = request;
                 const combined = action.id === 'related' && selection.index_ids.length > 1;
                 if (!combined && selection.index_ids.length !== 1) {
-                    throw Error('Choose one index in Workspace switching for this read.');
+                    throw Error('In AIRK Management, open Projects and choose one index for this read.');
                 }
                 if (combined && !selection.project_ids.length) throw Error('Choose a Project for the combined Related read.');
                 operation = action.id === 'map' ? 'session_map' : action.id === 'covering' ? 'covering_tests' : 'related_code';
@@ -445,7 +445,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                     ...request.arguments, ...selection, member_availability: 'report',
                 } : request.arguments);
             } else {
-                if (selection.index_ids.length !== 1) throw Error('Choose one index in Workspace switching for changed-file review.');
+                if (selection.index_ids.length !== 1) throw Error('In AIRK Management, open Projects and choose one index for changed-file review.');
                 await scope.loadChoices();
                 requireCurrent();
                 const choices = scope.searchScopeChoices();
@@ -453,7 +453,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 const root = record(index?.backing).root;
                 if (!index || index.tombstone === true || choices?.namespace !== active.namespace
                     || choices?.revision !== active.expected_catalog_revision || typeof root !== 'string' || !isAbsolute(root)) {
-                    throw Error('The current index has no confirmed Git root. Refresh Workspace switching.');
+                    throw Error('AIRK could not verify a Git folder for this index. In Projects, choose an index for a Git checkout.');
                 }
                 const canonical = await realpath(root);
                 const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file');

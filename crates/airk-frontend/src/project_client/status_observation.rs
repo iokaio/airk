@@ -1735,7 +1735,7 @@ fn unsubmitted_status(work: Option<serde_json::Value>) -> serde_json::Value {
     match work {
         Some(work) => serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown",
             "index_state":"unknown","publication":null,"files":null,"chunks":null,
-            "index_error":{"code":"index_read_unavailable","message":"This index has no read authority for this selection: it belongs to no index set, or the selection does not include one. Make it readable in AIRK Management (Index library) or select an index set that contains it."},
+            "index_error":{"code":"index_read_unavailable","message":"The current selection cannot read this index. In AIRK Management, open Projects and choose a project that includes it, or open Indexes and sources and select Make this folder searchable."},
             "work":work}),
         None => serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown",
             "index_state":"unavailable","publication":null,"files":null,"chunks":null,

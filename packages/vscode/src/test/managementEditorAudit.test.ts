@@ -174,8 +174,8 @@ test('saved recipe recovery routes scope, picker and browser failures and keeps 
         await f.controller.open('records');
         f.setAdmitted(false);
         await f.testHost.receive({ type: 'recipes' });
-        assert.equal(f.notice()!.label, 'Open Workspaces');
-        f.notice()!.select('Open Workspaces');
+        assert.equal(f.notice()!.label, 'Open Projects');
+        f.notice()!.select('Open Projects');
         await new Promise<void>(resolve => setImmediate(resolve));
         assert.equal(f.state()?.screen, 'workspace');
 

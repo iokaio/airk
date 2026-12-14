@@ -123,7 +123,7 @@ const navigation = document.getElementById('navigation');
 const root = document.getElementById('shared-management');
 const send = message => vscode.postMessage(message);
 const exportLabels = {
-    'catalog.page': 'Index library', 'catalog.detail': 'Index details', 'indexes.status': 'Index status',
+    'catalog.page': 'Indexes and sources', 'catalog.detail': 'Index details', 'indexes.status': 'Index status',
     'events.page': 'Recent events', 'jobs.get': 'Selected job', 'jobs.retry': 'Job retry', 'jobs.cancel': 'Cancel job',
     'requests.list': 'Saved requests', 'logs.recent': 'Service logs', 'logs.project_recent': 'Folder logs',
     'service.health': 'Service status', 'service.resources': 'Resource use', 'storage.inventory': 'Storage use',

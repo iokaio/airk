@@ -104,7 +104,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         const scope = window.searchScopeSummary();
         const current = () => !!identity && host.trusted() && window.identity() === identity;
         if (!current() || scope.projectIds?.length !== 1) {
-            if (await vscode.window.showWarningMessage('Choose one project in Workspace switching to export its records.',
+            if (await vscode.window.showWarningMessage('In AIRK Management, open Projects and choose one project to export its records.',
                 'Choose folders') === 'Choose folders') {
                 await vscode.commands.executeCommand('airk.management2.workspace');
             }

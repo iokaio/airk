@@ -523,7 +523,7 @@ export class ManagementController implements vscode.Disposable {
                 const handoff = error instanceof RecipeHandoffError ? error : undefined;
                 this.reportDiagnostic('Saved searches and workflow guides', errorOf(handoff?.cause ?? error));
                 if (handoff?.destination === 'workspace') {
-                    void this.recoverEditor(handoff.message, 'Open Workspaces', 'workspace');
+                    void this.recoverEditor(handoff.message, 'Open Projects', 'workspace');
                 } else if (handoff?.destination === 'service') {
                     void this.recoverEditor(handoff.message, 'Open Service and recovery', 'service');
                 } else {
