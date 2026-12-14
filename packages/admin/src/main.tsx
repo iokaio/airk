@@ -5,7 +5,7 @@ import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { opensOnce } from './folderPrefill';
-import { browserPath, parseBrowserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
+import { browserPath, parseBrowserPath, projectId, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, currentSession, dropSession } from './session';
 import { endsSession } from './envelope';
@@ -41,7 +41,12 @@ async function start(): Promise<void> {
   // `airk open` names a folder or an index once, and a link names a project once.
   const onceAnchor = opensOnce(path, hash);
   const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || onceAnchor ? hash : '';
-  if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
+  const query = new URLSearchParams(search);
+  const from = query.get('from');
+  const bookmarkQuery = route.area !== 'manage' ? ''
+    : route.view === 'help' || route.space !== 'service' && route.view === 'logs' ? search
+    : route.space === 'service' && from && projectId(from) ? '?' + new URLSearchParams({ from }) : '';
+  if (hash !== anchor || search !== bookmarkQuery) window.history.replaceState(null, '', path + bookmarkQuery + anchor);
   root.className = '';
   root.replaceChildren();
   document.title = route.space !== 'service' ? 'AIRK Workbench' : route.view === 'help' ? 'Help' : 'AIRK Management';
