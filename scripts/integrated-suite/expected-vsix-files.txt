@@ -47,6 +47,7 @@ out/explorerErrors.js
 out/explorerEvidenceCore.js
 out/explorerSearch.js
 out/explorerSource.js
+out/explorerStatus.js
 out/extension.js
 out/extensionUpdateLoader.js
 out/generated/readBudget.js
@@ -70,12 +71,16 @@ out/nativeGate.js
 out/nativeMetadata.js
 out/nativeMetadataCodec.js
 out/nativeMetadataOwner.js
+out/publications.js
+out/recentSetupProjects.js
 out/resultPanelWebview.js
 out/reviewGitChanges.js
 out/savedSourceObservation.js
 out/scoringPresentation.js
 out/serviceExtension.js
 out/serviceLifecycle.js
+out/setupObservation.js
+out/setupReadiness.js
 out/sourceVerification.js
 out/uninstallHook.js
 out/workbench/contracts.js
