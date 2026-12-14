@@ -165,6 +165,7 @@ COPY fixtures/split/i3/admin_operations.json ./fixtures/split/i3/admin_operation
 COPY fixtures/split/i3/cpu-scoring.json ./fixtures/split/i3/cpu-scoring.json
 COPY fixtures/split/i3/mutation_preparation.json ./fixtures/split/i3/mutation_preparation.json
 COPY fixtures/split/i3/admission_cases.json ./fixtures/split/i3/admission_cases.json
+COPY fixtures/split/i3/agent_inventory_cases.json ./fixtures/split/i3/agent_inventory_cases.json
 COPY fixtures/split/i3/envelopes.json ./fixtures/split/i3/envelopes.json
 COPY fixtures/split/i3/headers.json ./fixtures/split/i3/headers.json
 COPY fixtures/split/i3/launch_exchange.json ./fixtures/split/i3/launch_exchange.json

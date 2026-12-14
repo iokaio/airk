@@ -115,6 +115,7 @@
     "fixtures/split/i2/workbench_lifecycle/native-admission-claim.json",
     "fixtures/split/i3/admin_operations.json",
     "fixtures/split/i3/admission_cases.json",
+    "fixtures/split/i3/agent_inventory_cases.json",
     "fixtures/split/i3/browser_access_cases.json",
     "fixtures/split/i3/browser_feedback_cases.json",
     "fixtures/split/i3/browser_feedback_owner_cases.json",
