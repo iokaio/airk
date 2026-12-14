@@ -169,9 +169,9 @@ Step 1 · Navigator assesses alone                 [F2] send · [p] preview pack
 Step 2 · Driver assesses alone (step 1 is withheld)                   [F2] send
   Claude Code · 2 min 40 s · 3 findings · no files changed
 Coordinator: 5 distinct findings. Both assessments are exchanged.
-Steps 3-4 · Round 1, each responds to the same two assessments        [F2] send
+Steps 3-4 · Round 1, each responds to the same two assessments  [F2] send, twice
 Coordinator: 4 agreed · 1 open (F3, round 1 of 3)
-Steps 5-6 · Round 2 on F3                                             [F2] send
+Steps 5-6 · Round 2 on F3                                       [F2] send, twice
 Coordinator: F3 agreed, no change needed.
 Step 7 · Driver applies the 4 agreed changes                          [F2] send
   Claude Code · 6 min · changed during this turn: 3 files
