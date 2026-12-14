@@ -104,7 +104,7 @@ export function manualEntryOf(value: unknown): AgentManualEntry | undefined {
         && ['json', 'toml'].includes(String(row.format)) && typeof row.file === 'string' && typeof row.text === 'string'
         ? value as AgentManualEntry : undefined;
 }
-function refusalOf(error: unknown): AgentConfigRefusal | undefined {
+export function refusalOf(error: unknown): AgentConfigRefusal | undefined {
     const native = error instanceof AirkctlCommandError ? error.result.error?.native : undefined;
     const row = native && typeof native === 'object' ? native as Record<string, unknown> : {};
     if (!['automatic_policy', 'recovery_copy_unavailable', 'conflict_retained', 'outcome_unknown'].includes(String(row.reason))
@@ -119,13 +119,13 @@ function failure(error: unknown): FailureView {
 }
 export class WindowAgents {
     /** The scope passed on next (newest wins) and the run in flight. */
-    private pending?: { scope: AgentDefaultScope | null };
+    private pending?: { scope: AgentDefaultScope | null; folders: readonly string[] };
     private running?: Promise<void>;
     private followError?: FailureView;
 
     constructor(private readonly runner: Runner, private readonly folders: () => readonly string[],
         private readonly requireReady: () => void, private readonly log: (line: string) => void = () => {},
-        private readonly options: { scope?: AgentScopeSource } = {}) {}
+        private readonly options: { scope?: AgentScopeSource; folderDefaultRefused?(message: string): void } = {}) {}
 
     private requireFolder(): string {
         const folder = this.folders()[0];
@@ -217,13 +217,13 @@ export class WindowAgents {
      * the Agents view and does not fail the window scope change.
      */
     storeWorkspaceDefault(change: WorkspaceDefaultChange): Promise<void> {
-        this.pending = { scope: change.kind === 'apply' ? change.scope : null };
+        this.pending = { scope: change.kind === 'apply' ? change.scope : null, folders: [...(change.reviewedFolders ?? this.folders())] };
         if (this.running) { return this.running; }
         const run = (async () => {
             try {
                 while (this.pending) {
                     const next = this.pending; this.pending = undefined;
-                    await this.passOn(next.scope);
+                    await this.passOn(next.scope, next.folders);
                 }
             } finally { this.running = undefined; }
         })();
@@ -232,14 +232,18 @@ export class WindowAgents {
     }
     /** Resolves when no run is in flight. */
     settled(): Promise<void> { return this.running ?? Promise.resolve(); }
-    private async passOn(scope: AgentDefaultScope | null): Promise<void> {
-        const folders = [...this.folders()];
-        if (!folders.length) { return; }
+    private async passOn(scope: AgentDefaultScope | null, folders: readonly string[]): Promise<void> {
+        if (!folders.length) return;
         try {
+            const current = this.folders();
+            if (current.length !== folders.length || folders.some(folder => !current.includes(folder)))
+                throw Object.assign(new Error('The open folders changed. Review the folder defaults in Projects before applying again.'),
+                    { code: 'workspace_folders_changed' });
             await setWorkspaceDefault(this.runner, folders, scope);
             this.followError = undefined;
         } catch (error) {
             this.followError = failure(error);
+            if (this.followError.code === 'workspace_folders_changed') this.options.folderDefaultRefused?.(this.followError.message);
             this.log(`AIRK: this window's search scope was not stored as the workspace default (${this.followError.code}): ${this.followError.message}`);
         }
     }

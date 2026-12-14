@@ -50,14 +50,16 @@ export class AirkctlExplorerHost implements vscode.Disposable {
 
     constructor(context: vscode.ExtensionContext, private readonly airkctl: Airkctl, private readonly output: vscode.OutputChannel) {
         const capabilities = () => airkctl.state.kind === 'ready' ? airkctl.state.capabilities : undefined;
+        const workspaceFolders = () => (vscode.workspace.workspaceFolders ?? [])
+            .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
         this.windowScope = new WindowScope(airkctl.session, capabilities, context.workspaceState, () => {
             const installation = airkctl.installation, root = this.workspaceFolder() ?? this.specs()[0]?.root;
             return installation && root ? { command: installation.airkctl, installDir: installation.record.locations.program, root } : undefined;
-        }, line => output.appendLine(line), libraryCommands(airkctl.session), () => this.airkctl.installation?.pointer.install_id);
-        const agents = new WindowAgents(airkctl, () => (vscode.workspace.workspaceFolders ?? [])
-            .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath),
+        }, line => output.appendLine(line), libraryCommands(airkctl.session), () => this.airkctl.installation?.pointer.install_id, workspaceFolders);
+        const agents = new WindowAgents(airkctl, workspaceFolders,
             () => { if (airkctl.state.kind !== 'ready') throw new Error('AIRK Service is unavailable.'); },
-            line => output.appendLine(line), { scope: this.windowScope });
+            line => output.appendLine(line), { scope: this.windowScope,
+                folderDefaultRefused: message => { void vscode.window.showWarningMessage(message); } });
         this.subscriptions.push(agents.followExplicitScope(this.windowScope),
             airkctl.onDidChangeState(() => { void this.refresh(false); }),
             airkctl.session.onEvent(event => {

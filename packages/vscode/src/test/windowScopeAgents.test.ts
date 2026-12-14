@@ -100,6 +100,57 @@ test('U110 applying a scope stores it as the workspace default of the window fol
     assert.deepEqual(calls, [['scope', 'default', '--workspace', '/work/app', '--workspace', '/work/lib', '--set', prj(1)]]);
 });
 
+test('a queued folder default clear never writes to folders that changed after consent', async () => {
+    let folders = ['/private/first', '/private/second'];
+    const calls: string[][] = [], warnings: string[] = [];
+    let release!: () => void;
+    const firstReply = new Promise<void>(resolve => { release = resolve; });
+    const agents = new WindowAgents({ session: { json: async argv => {
+        calls.push([...argv]);
+        await firstReply;
+        return {};
+    } } }, () => folders, () => {}, undefined, { folderDefaultRefused: message => warnings.push(message) });
+    const running = agents.storeWorkspaceDefault({ kind: 'apply', scope: {
+        index_ids: [], project_ids: ['prj_01010101010101010101010101010101'],
+    } });
+    const clearing = agents.storeWorkspaceDefault({ kind: 'clear' });
+    folders = ['/private/first', '/private/new'];
+    release();
+    await Promise.all([running, clearing]);
+    assert.deepEqual(calls, [[
+        'scope', 'default', '--workspace', '/private/first', '--workspace', '/private/second',
+        '--set', 'prj_01010101010101010101010101010101',
+    ]]);
+    assert.deepEqual(warnings, ['The open folders changed. Review the folder defaults in Projects before applying again.']);
+});
+
+test('Clear retains the open folders even while the window grant is releasing', async () => {
+    let folders = ['/private/reviewed'];
+    const s = session();
+    let markStarted!: () => void, releaseRead!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const release = new Promise<void>(resolve => { releaseRead = resolve; });
+    const releaseScope = s.fake.scopeRelease.bind(s.fake);
+    s.fake.scopeRelease = async () => {
+        markStarted();
+        await release;
+        return releaseScope();
+    };
+    const scope = new WindowScope(s.fake, ready, memento(), base, undefined, s.library, () => undefined, () => folders);
+    const calls: string[][] = [], warnings: string[] = [];
+    const agents = new WindowAgents({ session: { json: async argv => { calls.push([...argv]); return {}; } } },
+        () => folders, () => {}, undefined, { folderDefaultRefused: message => warnings.push(message) });
+    agents.followExplicitScope(scope);
+    const clearing = scope.clearSearchScope();
+    await started;
+    folders = ['/private/replacement'];
+    releaseRead();
+    await clearing;
+    await agents.settled();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(warnings, ['The open folders changed. Review the folder defaults in Projects before applying again.']);
+});
+
 test('transient scope selections preserve the saved default while Search scope Apply and Clear write it', async () => {
     const s = session();
     const remembered = { namespace, index_ids: [], project_ids: [prj(1)], explicit: false, union: true };

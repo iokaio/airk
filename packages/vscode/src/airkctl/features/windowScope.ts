@@ -181,7 +181,9 @@ interface Active {
     /** Scope labels displayed by the Agents view. */
     readonly agent: AgentDefaultScope;
 }
-export type WorkspaceDefaultChange = { readonly kind: 'apply'; readonly scope: AgentDefaultScope } | { readonly kind: 'clear' };
+export type WorkspaceDefaultChange = (
+    { readonly kind: 'apply'; readonly scope: AgentDefaultScope } | { readonly kind: 'clear' }
+) & { readonly reviewedFolders?: readonly string[] };
 /** Only explicit Search scope Apply or Clear carries a workspace default change. */
 export type ScopeSelectionChange = WorkspaceDefaultChange | { readonly kind: 'transient' | 'management' | 'automatic' | 'restore' };
 /** `resolved`: the index sets were derived from picked indexes, so they are derived again on restore.
@@ -190,7 +192,7 @@ export type ScopeSelectionChange = WorkspaceDefaultChange | { readonly kind: 'tr
 interface Remembered { installId?: string; namespace: string; project_ids: string[]; index_ids: string[]; explicit: boolean; resolved?: boolean; union?: boolean }
 interface GrantOptions { readonly chosenProjectIds: readonly string[]; readonly chosenIndexIds: readonly string[]; readonly label: string;
     readonly remember?: Omit<Remembered, 'namespace'>; readonly auto?: { readonly folder: string; readonly index: CoveringScope['index'] };
-    readonly agent: AgentDefaultScope; readonly kind: GrantKind; readonly check?: () => void }
+    readonly agent: AgentDefaultScope; readonly kind: GrantKind; readonly check?: () => void; readonly reviewedFolders?: readonly string[] }
 type GrantKind = 'apply' | 'transient' | 'management' | 'automatic' | 'restore';
 type Mode = 'union' | 'exact';
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every(item => right.includes(item));
@@ -251,7 +253,8 @@ export class WindowScope {
 
     constructor(private readonly session: ScopeSession, private readonly capabilities: () => readonly string[] | undefined,
         private readonly store: ScopeStore, private readonly base: () => ScopeBase | undefined, private readonly log: (line: string) => void = () => {},
-        private readonly library?: ScopeLibrary, private readonly installId: () => string | undefined = () => undefined) {}
+        private readonly library?: ScopeLibrary, private readonly installId: () => string | undefined = () => undefined,
+        private readonly workspaceFolders?: () => readonly string[]) {}
 
     available(): boolean { return this.capabilities()?.includes(WINDOW_SCOPE_CAPABILITY) === true; }
     onDidChange(listener: () => void): { dispose(): void } { this.listeners.add(listener); return { dispose: () => { this.listeners.delete(listener); } }; }
@@ -476,15 +479,16 @@ export class WindowScope {
     /** The Explorer keeps its U104 union and can create a visible set for an index with no set. */
     async applySearchScope(selection: Record<string, unknown>, reviewed?: { namespace: string; revision: number }): Promise<Record<string, unknown>> {
         this.require();
+        const reviewedFolders = this.workspaceFolders?.().slice();
         const project_ids = ids(selection.project_ids, 'prj_'), index_ids = ids(selection.index_ids, 'idx_');
         await this.settled();
         const choices = this.choices;
         if (reviewed && (choices?.namespace !== reviewed.namespace || choices.revision !== reviewed.revision)) {
             throw new WindowScopeError('catalog_revision_changed_refresh', SCOPE_OUT_OF_DATE);
         }
-        if (!project_ids.length && !index_ids.length) { await this.clearSearchScope(); return { status: 'scope_released' }; }
+        if (!project_ids.length && !index_ids.length) { await this.clearSearchScope(reviewedFolders); return { status: 'scope_released' }; }
         if (choices?.namespace === undefined || choices.revision === undefined) { throw new WindowScopeError('search_scope_choices_required', 'Load the search choices first.'); }
-        const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, reviewed ? 'exact' : 'union', !reviewed, 'apply');
+        const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, reviewed ? 'exact' : 'union', !reviewed, 'apply', reviewedFolders);
         this.managementRelease = undefined;
         await this.store.update(WINDOW_SCOPE_CLEARED_KEY, undefined);
         return result;
@@ -597,7 +601,7 @@ export class WindowScope {
     }
 
     /** Explicit Clear releases the grant and removes the remembered and stored defaults. */
-    async clearSearchScope(): Promise<void> {
+    async clearSearchScope(reviewedFolders = this.workspaceFolders?.().slice()): Promise<void> {
         await this.settled();
         await this.releaseScope();
         this.managementRelease = undefined;
@@ -605,7 +609,7 @@ export class WindowScope {
         await this.store.update(WINDOW_SCOPE_CLEARED_KEY, this.installId() ?? true);
         if (this.route) { this.route = { state: 'cleared' }; }
         this.changed();
-        this.selectionChanged({ kind: 'clear' });
+        this.selectionChanged({ kind: 'clear', ...(reviewedFolders && { reviewedFolders }) });
     }
 
     private async releaseScope(check?: () => void): Promise<void> {
@@ -627,7 +631,8 @@ export class WindowScope {
      * `create`: an index in no index set first gets a visible index set named after it, then the catalog is
      * read again and the choice granted at its new revision.
      */
-    private async grantChoice(namespace: string, revision: number, project_ids: string[], index_ids: string[], mode: Mode, create = false, kind: Exclude<GrantKind, 'automatic'> = 'restore'): Promise<Record<string, unknown>> {
+    private async grantChoice(namespace: string, revision: number, project_ids: string[], index_ids: string[], mode: Mode,
+        create = false, kind: Exclude<GrantKind, 'automatic'> = 'restore', reviewedFolders?: readonly string[]): Promise<Record<string, unknown>> {
         if (mode === 'exact' && project_ids.length) {
             const members = await this.members(project_ids, revision, namespace);
             const granted = index_ids.length ? index_ids : members;
@@ -637,7 +642,7 @@ export class WindowScope {
                 label: index_ids.length ? `${this.names('projects', project_ids)} (${this.names('indexes', index_ids)})` : this.names('projects', project_ids),
                 remember: { project_ids, index_ids: granted, explicit: index_ids.length > 0 },
                 // Stored selectors have a union shape. A narrowed choice names its indexes.
-                agent: index_ids.length ? { index_ids: granted, project_ids: [] } : { index_ids: [], project_ids }, kind });
+                agent: index_ids.length ? { index_ids: granted, project_ids: [] } : { index_ids: [], project_ids }, kind, reviewedFolders });
         }
         const members = project_ids.length ? await this.members(project_ids, revision, namespace) : [];
         const extra = index_ids.filter(id => !members.includes(id));
@@ -653,7 +658,7 @@ export class WindowScope {
                 }
                 await this.readSearchScope(); await this.readIndexSets();
                 const fresh = this.choices!;
-                return this.grantChoice(fresh.namespace!, fresh.revision!, project_ids, index_ids, mode, false, kind);
+                return this.grantChoice(fresh.namespace!, fresh.revision!, project_ids, index_ids, mode, false, kind, reviewedFolders);
             }
             if (missing.length) {
                 const one = missing.length === 1;
@@ -672,7 +677,7 @@ export class WindowScope {
             : { project_ids: sets, index_ids, explicit: true, resolved: true };
         // A union stores the checked sets and indexes. An exact index pick names only those indexes.
         const agent = mode === 'union' ? { index_ids, project_ids } : { index_ids: granted, project_ids: [] };
-        return this.grant(namespace, revision, sets, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids, label, remember, agent, kind });
+        return this.grant(namespace, revision, sets, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids, label, remember, agent, kind, reviewedFolders });
     }
     /** Display names (else IDs) of loaded choices, bounded for a label. */
     private names(kind: 'indexes' | 'projects', list: readonly string[]): string {
@@ -900,7 +905,8 @@ export class WindowScope {
         this.changed();
         options.check?.();
         this.selectionChanged(options.kind === 'apply'
-            ? { kind: 'apply', scope: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] } }
+            ? { kind: 'apply', scope: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] },
+                ...(options.reviewedFolders && { reviewedFolders: options.reviewedFolders }) }
             : { kind: options.kind });
         return { ...outcome };
     }
