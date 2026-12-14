@@ -1181,8 +1181,12 @@ preservation rules.
 
 Agent connect, repair, remove and hook edits add a `recovery` object when a
 successful edit retains earlier settings. It contains the absolute `path` of
-that copy and a `message` explaining that it holds the earlier settings and can
-be deleted. Repair and remove report it on the affected action. Connect can
+that copy and a `message` that identifies the earlier settings and gives the
+full path of the numbered folder the user can delete when the copy is no
+longer needed. Delete the folder to free a recovery slot. The 16-copy and
+size-limit refusals name the `v1` archive and tell users to leave `owner.json`.
+Free-space refusal names the independent disk limit. Repair and remove report
+recovery on the affected action. Connect can
 also report it in the hook result, and hook remove-all reports it for every
 successful affected client even if another client fails. The field is absent
 for new files, no-ops, refused edits and uncertain outcomes. In text mode,

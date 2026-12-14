@@ -213,22 +213,26 @@ fn target_file(agent: Agent, scope: Scope, project: &Path) -> Result<PathBuf, Er
     }
 }
 
-/// `agents connect` (U110): write the entry naming the live endpoint URL
-/// with the `X-AIRK-Response-Mode` header and, with `--scope`, the
-/// `X-AIRK-Scope` header naming the index set or index the agent reads
-/// (user decision, 27 November 2026). Nothing is enrolled.
 fn include_recovery(result: &mut Value, recovery: Option<&Path>) {
     if let Some(path) = recovery {
+        let directory = path
+            .parent()
+            .expect("retained copy has a transaction folder");
         result["recovery"] = json!({
             "path": path,
             "message": format!(
-                "The recovery copy at {} holds your earlier settings. You can delete it.",
-                path.display()
+                "The recovery copy at {} holds your earlier settings. When you no longer need the copy, you can delete its folder at {}.",
+                path.display(),
+                directory.display()
             ),
         });
     }
 }
 
+/// `agents connect` (U110): write the entry naming the live endpoint URL
+/// with the `X-AIRK-Response-Mode` header and, with `--scope`, the
+/// `X-AIRK-Scope` header naming the index set or index the agent reads
+/// (user decision, 27 November 2026). Nothing is enrolled.
 pub fn connect(
     inputs: &Inputs<'_>,
     client: super::Client,

@@ -358,6 +358,15 @@ fn config_retained_writer_preserves_open_writer_growth_and_refuses_new_admission
     )
     .unwrap_err();
     assert_eq!(refused.kind, EditFailureKind::Refused);
+    assert!(
+        refused.to_string().contains(
+            fixture
+                .path()
+                .join(".airk/agent-edits/v1")
+                .to_str()
+                .unwrap()
+        )
+    );
     assert_eq!(
         fs::metadata(&retained).unwrap().len(),
         67_108_865,
@@ -375,18 +384,20 @@ fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_evict
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, "initial\n").unwrap();
+    let mut oldest = None;
     for version in 0..16 {
-        assert!(
-            io::edit_file_for(
-                Operation::Repair,
-                &path,
-                Some(fixture.path()),
-                false,
-                |_| Ok(format!("version {version}\n"))
-            )
-            .unwrap()
-            .changed
-        );
+        let edit = io::edit_file_for(
+            Operation::Repair,
+            &path,
+            Some(fixture.path()),
+            false,
+            |_| Ok(format!("version {version}\n")),
+        )
+        .unwrap();
+        assert!(edit.changed);
+        if oldest.is_none() {
+            oldest = edit.recovery;
+        }
     }
     let result = io::edit_file_for(
         Operation::Repair,
@@ -395,14 +406,67 @@ fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_evict
         false,
         |_| panic!("capacity refusal must precede the next source-edit callback"),
     );
-    assert_eq!(result.unwrap_err().kind, EditFailureKind::Refused);
-    let count = fs::read_dir(fixture.path().join(".airk/agent-edits/v1"))
+    let failure = result.unwrap_err();
+    assert_eq!(failure.kind, EditFailureKind::Refused);
+    let archive = fixture.path().join(".airk/agent-edits/v1");
+    let message = failure.to_string();
+    assert!(message.contains("at most 16 recovery copies"));
+    assert!(message.contains(archive.to_str().unwrap()));
+    assert!(message.contains("leave owner.json"));
+    let count = fs::read_dir(&archive)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
         .count();
     assert_eq!(count, 16);
-    assert_eq!(fs::read_to_string(path).unwrap(), "version 15\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "version 15\n");
+
+    let oldest = oldest.unwrap();
+    let transaction = oldest.parent().unwrap();
+    assert_eq!(transaction.parent(), Some(archive.as_path()));
+    fs::remove_dir_all(transaction).unwrap();
+    let next = io::edit_file_for(
+        Operation::Repair,
+        &path,
+        Some(fixture.path()),
+        false,
+        |_| Ok("after removing a finished transaction\n".into()),
+    )
+    .unwrap();
+    assert_eq!(fs::read(next.recovery.unwrap()).unwrap(), b"version 15\n");
+    assert!(archive.join("owner.json").is_file());
+}
+
+#[test]
+fn config_retained_writer_removing_copy_below_capacity_keeps_edits_available() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join("mcp.json");
+    fs::write(&path, "original").unwrap();
+    let first = io::edit_file_for(Operation::Connect, &path, Some(root), false, |_| {
+        Ok("first".into())
+    })
+    .unwrap();
+    let copy = first.recovery.unwrap();
+    let directory = copy.parent().unwrap();
+    fs::remove_file(&copy).unwrap();
+    assert!(directory.join("receipt.json").is_file());
+    let second = io::edit_file_for(Operation::Repair, &path, Some(root), false, |_| {
+        Ok("second".into())
+    })
+    .unwrap();
+    assert_eq!(fs::read(second.recovery.unwrap()).unwrap(), b"first");
+    assert_eq!(fs::read(&path).unwrap(), b"second");
+}
+
+#[test]
+fn config_retained_writer_low_space_explains_independent_refusal() {
+    let failure = require_recovery_space(0).unwrap_err();
+    assert_eq!(failure.kind, EditFailureKind::Refused);
+    assert!(failure.to_string().contains("not enough free disk space"));
 }
 
 #[cfg(windows)]
@@ -674,4 +738,78 @@ fn config_retained_writer_new_and_unchanged_edits_have_no_recovery() {
     let unchanged = edit().unwrap();
     assert!(!unchanged.changed);
     assert!(unchanged.recovery.is_none());
+}
+
+#[test]
+fn config_retained_writer_git_environment_allows_only_observation_safe_variables() {
+    const FIXTURE: &str = "AIRK_TEST_CONFIG_EDIT_GIT_ENV_FILE";
+    const REFUSAL: &str = "AIRK_TEST_CONFIG_EDIT_GIT_ENV_REFUSAL";
+    const VALUE: &str = "private-fixture-variable-value";
+    if let Some(path) = std::env::var_os(FIXTURE) {
+        let path = PathBuf::from(path);
+        let outcome = io::edit_file_for(Operation::Connect, &path, path.parent(), false, |_| {
+            Ok("updated settings".into())
+        });
+        if let Ok(name) = std::env::var(REFUSAL) {
+            let failure = outcome.unwrap_err();
+            assert_eq!(failure.kind, EditFailureKind::Refused);
+            let message = failure.to_string();
+            assert!(message.contains(&name), "{message}");
+            assert!(!message.contains(VALUE));
+            assert_eq!(fs::read(path).unwrap(), b"earlier settings");
+        } else {
+            let edit = outcome.unwrap();
+            assert!(edit.changed);
+            assert_eq!(
+                fs::read(edit.recovery.unwrap()).unwrap(),
+                b"earlier settings"
+            );
+            assert_eq!(fs::read(path).unwrap(), b"updated settings");
+        }
+        return;
+    }
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let mut cases = vec![
+        (vec!["GIT_EDITOR", "GIT_ASKPASS"], None),
+        (vec!["GIT_DIR"], Some("GIT_DIR")),
+        (vec!["GIT_INDEX_FILE"], Some("GIT_INDEX_FILE")),
+        (vec!["GIT_CONFIG_COUNT"], Some("GIT_CONFIG_COUNT")),
+        (vec!["GIT_UNKNOWN_FIXTURE"], Some("GIT_UNKNOWN_FIXTURE")),
+    ];
+    if cfg!(windows) {
+        cases.push((vec!["git_editor"], None));
+        cases.push((vec!["git_dir"], Some("git_dir")));
+    }
+    for (variables, refusal) in cases {
+        let fixture = Editable::new();
+        let path = fixture.path().join("mcp.json");
+        fs::write(&path, b"earlier settings").unwrap();
+        let thread = std::thread::current();
+        let name = thread.name().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", name, "--nocapture"])
+            .env(FIXTURE, &path);
+        for variable in variables {
+            child.env(variable, VALUE);
+        }
+        if let Some(name) = refusal {
+            child.env(REFUSAL, name);
+        }
+        let result = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success()
+                && stdout
+                    .lines()
+                    .any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if refusal.is_some() {
+            assert!(!fixture.path().join(".airk").exists());
+        }
+    }
 }

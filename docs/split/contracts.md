@@ -1022,9 +1022,12 @@ interpret `.dockerignore` in 1.9.1. npm 11.12.1 keeps its earlier payload proof.
 Cargo, Python, Maven and Gradle markers still require manual editing.
 
 Successful edits of existing settings report the full recovery copy path and
-explain that it contains the earlier settings and can be deleted. New files
-and no-op edits carry no recovery notice. Conflicts and uncertain outcomes
-keep their prior recovery instructions.
+explain that it contains the earlier settings. The notice gives the full path
+of the numbered folder the user can delete when the copy is no longer needed.
+The 16-copy and archive-size refusals give the full `v1` path and say to leave
+`owner.json` when deleting old transaction folders. Free-space refusals identify
+the lack of disk space. New files and no-op edits carry no recovery notice.
+Conflicts and uncertain outcomes keep their prior recovery instructions.
 
 #### 13 December 2026 — Decision 122 user settings amendment
 

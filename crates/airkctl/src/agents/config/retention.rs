@@ -201,12 +201,29 @@ fn metadata(directory: &OpenedDirectory, path: &Path, name: &str) -> Result<Vec<
     Ok(bytes)
 }
 
+fn recovery_capacity(root: &Path) -> EditFailure {
+    refused(format!(
+        "AIRK keeps at most {MAX_TRANSACTIONS} recovery copies for this settings folder, subject to the archive size limit. Delete the numbered folders you no longer need from {} and leave owner.json.",
+        root.display()
+    ))
+}
+
+fn require_recovery_space(available: u64) -> Result<()> {
+    if available < RESERVATION_BYTES {
+        return Err(refused(
+            "There is not enough free disk space to retain earlier settings.",
+        ));
+    }
+    Ok(())
+}
+
 fn admit(
     root: &OpenedDirectory,
     root_path: &Path,
     marker: &RootMarker,
     available: u64,
 ) -> Result<()> {
+    require_recovery_space(available)?;
     let mut count = 0u64;
     let mut bytes = 0u64;
     for entry in fs::read_dir(root_path).map_err(refused)? {
@@ -216,9 +233,7 @@ fn admit(
         }
         count += 1;
         if count > MAX_TRANSACTIONS {
-            return Err(refused(
-                "retention transaction capacity exceeded; review and explicitly discard old transactions",
-            ));
+            return Err(recovery_capacity(root_path));
         }
         let name = entry
             .file_name()
@@ -262,10 +277,10 @@ fn admit(
                     .map_err(refused)?;
             bytes = bytes
                 .checked_add(file.metadata().map_err(refused)?.len())
-                .ok_or_else(|| refused("retention byte count overflow"))?;
+                .ok_or_else(|| recovery_capacity(root_path))?;
         }
     }
-    super::edit_record::admit(count, bytes, 0, available).map_err(refused)
+    super::edit_record::admit(count, bytes, 0, available).map_err(|_| recovery_capacity(root_path))
 }
 
 const ARCHIVE_IGNORE: &str = ".gitignore";
@@ -472,7 +487,7 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
         return Err(refused("configuration exceeds original input bound"));
     }
     let available = platform::available_bytes(&parent, &parent_path).map_err(refused)?;
-    super::edit_record::admit(0, 0, 0, available).map_err(refused)?;
+    require_recovery_space(available)?;
     platform::flush_directory(&parent, &parent_path).map_err(refused)?;
     let eligibility = Eligibility::review(&parent_path, user_level).map_err(refused)?;
     let archive = open_archive(&parent, &parent_path, available, &eligibility)?;

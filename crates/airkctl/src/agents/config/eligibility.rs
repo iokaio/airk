@@ -135,15 +135,44 @@ fn resolve_git_path(
     Ok(None)
 }
 
+const IGNORED_GIT_VARIABLES: &[&str] = &[
+    "GIT_ASKPASS",
+    "GIT_EDITOR",
+    "GIT_SEQUENCE_EDITOR",
+    "GIT_PAGER",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+];
+
+fn check_git_environment() -> Result<(), String> {
+    for (name, _) in std::env::vars_os() {
+        let display = name.to_string_lossy();
+        let key = if cfg!(windows) {
+            display.to_ascii_uppercase().into()
+        } else {
+            display.clone()
+        };
+        if key.starts_with("GIT_") && !IGNORED_GIT_VARIABLES.contains(&key.as_ref()) {
+            return Err(format!(
+                "Inherited Git variable {} prevents checking archive eligibility",
+                display.escape_debug()
+            ));
+        }
+    }
+    Ok(())
+}
 fn git(
     program: &Path,
     at: &Path,
     args: &[&str],
     input: Option<Vec<u8>>,
 ) -> Result<CapturedOutput, String> {
-    if std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("GIT_")) {
-        return Err("Inherited Git controls prevent checking archive eligibility".into());
-    }
+    check_git_environment()?;
     let directory = at.to_str().ok_or("Git worktree path is not UTF-8")?;
     let directory = if cfg!(windows) {
         directory.strip_prefix(r"\\?\").unwrap_or(directory)
@@ -164,6 +193,7 @@ fn git(
         .env
         .insert("GIT_DISCOVERY_ACROSS_FILESYSTEM".into(), "1".into());
     invocation.input = input;
+    invocation.remove_env = IGNORED_GIT_VARIABLES.to_vec();
     execute_with_stdout(&invocation, Duration::from_secs(5))
         .map_err(|_| format!("Git {} did not complete within the archive proof", args[0]))
 }
@@ -259,6 +289,7 @@ fn ancestor_markers<'a>(
 }
 
 fn source(parent: &Path, user_level: bool) -> Result<Source, String> {
+    check_git_environment()?;
     source_with_git(parent, parent.ancestors(), user_level, installed_git)
 }
 

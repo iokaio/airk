@@ -73,8 +73,14 @@ source-derived bytes. Foreign, redirected or changed ignore files require
 manual editing. In a worktree, AIRK checks the index before archive creation
 and proves that Git ignores the archive and tracks none of its files before
 writing source-derived bytes. AIRK repeats the proof before staging and
-publication. Git commands use bounded local observations, disable fsmonitor,
-and refuse inherited Git controls that can change the answer.
+publication. Git commands use bounded local observations and disable
+fsmonitor. AIRK strips the inherited variables `GIT_ASKPASS`, `GIT_EDITOR`,
+`GIT_SEQUENCE_EDITOR`, `GIT_PAGER`, `GIT_TERMINAL_PROMPT`, `GIT_AUTHOR_NAME`,
+`GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE`, `GIT_COMMITTER_NAME`,
+`GIT_COMMITTER_EMAIL` and `GIT_COMMITTER_DATE` from Git's environment.
+Any other inherited `GIT_` variable refuses the edit and the message names
+the variable without its value. Windows compares variable names without regard
+to case.
 
 An npm package must use the independently probed npm 11.12.1 profile and
 explicit disjoint literal payload allowlists. Automatic main, browser and bin
@@ -88,9 +94,14 @@ case. This proof does not cover forced staging or scripts that archive the
 whole working folder. AIRK does not interpret `.dockerignore`.
 
 A successful edit that retains the previous settings reports the full copy
-path and says what the copy contains and that the user may delete it. A refused
-or uncertain edit keeps its existing recovery instructions. No settings
-contents, hashes or receipt data are added to the result notice.
+path and the full path of the numbered folder the user can delete when the
+earlier settings are no longer needed. A refused or uncertain edit keeps its
+existing recovery instructions. No settings contents, hashes or receipt data
+are added to the result notice. The count and archive-size refusals give the
+full `v1` path, state the 16-copy limit, and instruct the user to leave
+`owner.json` when deleting numbered folders. A free-space refusal identifies
+the lack of space. Deleting an individual recovery file does not free a
+transaction slot.
 
 Tests exercise this admission in an exact child test with a private Git
 home and no inherited Git controls. The fixture redirects HOME and XDG

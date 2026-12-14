@@ -2204,7 +2204,7 @@ mod hook_removal_tests {
     #[test]
     fn remove_all_hooks_cli_keeps_recovery_in_both_output_modes() {
         let path = "C:/private/agent-edits/v1/sample/before";
-        let notice = "The recovery copy at C:/private/agent-edits/v1/sample/before holds your earlier settings. You can delete it.";
+        let notice = "The recovery copy at C:/private/agent-edits/v1/sample/before holds your earlier settings. When you no longer need the copy, you can delete its folder at C:/private/agent-edits/v1/sample.";
         let report = json!({"action": "remove-all", "clients": [
             {"client": "claude", "changed": true, "recovery": {"path": path, "message": notice}},
             {"client": "codex", "skipped": "Fixture refusal"},
