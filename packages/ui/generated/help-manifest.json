@@ -109,7 +109,7 @@
         "what-is-airk"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What is AIRK and what does it do?\n\nAIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.\n\nEverything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. `airk` is the command-line client; the browser Admin, VS Code and coding agents all talk to that service.\n\nAIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings."
+      "body": "# What is AIRK and what does it do?\n\nAIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.\n\nEverything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. `airk` is the command-line client; AIRK Management in the browser, VS Code and coding agents all talk to that service.\n\nAIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings."
     },
     {
       "id": "engine.about-ioka",
@@ -270,7 +270,7 @@
         "install-airk"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I install AIRK?\n\n1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.\n2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.\n3. Open a new terminal after installation. Follow **How do I check that AIRK installed correctly?** to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.\n4. If the service is stopped, follow **How do I start, stop or restart the service?**, then open Admin to create your first index. Open **Agents** if you want to connect a client.\n5. If setup reports a failure, read the message before trying again. Use the installation check guide to tell whether setup finished and whether AIRK is available in the new terminal.\n\nThe release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, Admin and standalone agents all work without VS Code.\n\nTo install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open **Extensions**, then choose **Install from VSIX…** from the menu."
+      "body": "# How do I install AIRK?\n\n1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.\n2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.\n3. Open a new terminal after installation. Follow **How do I check that AIRK installed correctly?** to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.\n4. If the service is stopped, follow **How do I start, stop or restart the service?**, then open AIRK Management to create your first index. Open **Agents** if you want to connect a client.\n5. If setup reports a failure, read the message before trying again. Use the installation check guide to tell whether setup finished and whether AIRK is available in the new terminal.\n\nThe release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, AIRK Management and standalone agents all work without VS Code.\n\nTo install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open **Extensions**, then choose **Install from VSIX…** from the menu."
     },
     {
       "id": "engine.install-silent",
@@ -400,7 +400,7 @@
         "service-what"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What is the AIRK service?\n\nExactly one `airk` service per user and installation stays resident. Index owners, source watching, cleanup and local model inference run inside it, so there is no process per index or per agent. Stable, preview and custom installations each have their own service.\n\n`airk` is the client. Other AIRK processes are temporary: one `airk` session helper for each VS Code window, commands you type, installer steps and, at most, one isolated PDF parser. The `airksvc` image owns the service. Agents and browser Admin connect straight to the service over loopback HTTP at 127.0.0.1."
+      "body": "# What is the AIRK service?\n\nExactly one `airk` service per user and installation stays resident. Index owners, source watching, cleanup and local model inference run inside it, so there is no process per index or per agent. Stable, preview and custom installations each have their own service.\n\n`airk` is the client. Other AIRK processes are temporary: one `airk` session helper for each VS Code window, commands you type, installer steps and, at most, one isolated PDF parser. The `airksvc` image owns the service. Agents and AIRK Management in the browser connect straight to the service over loopback HTTP at 127.0.0.1."
     },
     {
       "id": "engine.service-check",
@@ -443,7 +443,7 @@
         "service-start-stop"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I start, stop or restart the service?\n\n- `airk service start`: starts the installed service and waits until it is healthy. It also clears a saved Stop.\n- `airk service stop`: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.\n- `airk service restart`: stop, wait, then start.\n\nOrdinary online commands may start an exited service, but never one you stopped on purpose. Browser Admin cannot start a stopped service; start it from the CLI or VS Code, then reopen Admin. Never kill a guessed process id."
+      "body": "# How do I start, stop or restart the service?\n\n- `airk service start`: starts the installed service and waits until it is healthy. It also clears a saved Stop.\n- `airk service stop`: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.\n- `airk service restart`: stop, wait, then start.\n\nOrdinary online commands may start an exited service, but never one you stopped on purpose. AIRK Management cannot start a stopped service. Start it from the CLI or VS Code, then reopen AIRK Management. Never kill a guessed process id."
     },
     {
       "id": "engine.service-login",
@@ -464,7 +464,7 @@
         "service-login"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Does the service start when I sign in?\n\nInstalling registers per-user login startup (Windows Task Scheduler, or a Linux user systemd unit) unless you turned it off. The service then runs without VS Code and starts again after a reboot. If the operating system refuses the registration, AIRK starts on demand and says why. Portable setup registers none, and macOS login registration is not available.\n\nOn Windows: `airk service login status`, install or uninstall, or the Start at sign-in control on the Admin Service page. Turning it off is refused while the service itself was started at sign-in; stop the service first, then run `airk service login uninstall`."
+      "body": "# Does the service start when I sign in?\n\nInstalling registers per-user login startup (Windows Task Scheduler, or a Linux user systemd unit) unless you turned it off. The service then runs without VS Code and starts again after a reboot. If the operating system refuses the registration, AIRK starts on demand and says why. Portable setup registers none, and macOS login registration is not available.\n\nOn Windows: `airk service login status`, install or uninstall, or the Start at sign-in control on the Service page in AIRK Management. Turning it off is refused while the service itself was started at sign-in; stop the service first, then run `airk service login uninstall`."
     },
     {
       "id": "engine.service-logs",
@@ -486,7 +486,7 @@
         "service-logs"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Where do I find the service logs and files?\n\n- `airk service logs`: recent diagnostic logs from the running service; options read all, raw or stopped-service logs from the local files.\n- Admin Logs page: the same logs in the browser.\n- `airk service inventory`: the program, data, state, cache and logs locations with their sizes. The Admin Storage page lists them too and can clean the cache or closed logs after showing the exact plan and asking you to type the location's path.\n\nRaw logs can contain paths and error values; review them before sharing."
+      "body": "# Where do I find the service logs and files?\n\n- `airk service logs`: recent diagnostic logs from the running service; options read all, raw or stopped-service logs from the local files.\n- Logs in AIRK Management: the same logs in the browser.\n- `airk service inventory`: the program, data, state, cache and logs locations with their sizes. The Storage page in AIRK Management lists them too and can clean the cache or closed logs after showing the exact plan and asking you to type the location's path.\n\nRaw logs can contain paths and error values; review them before sharing."
     },
     {
       "id": "engine.index-folder",
@@ -1357,7 +1357,7 @@
         "help-cli"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I read AIRK help myself?\n\nRun `airk --help` to list commands. Append `--help` to a command, such as `airk service status --help`, for its current options. Run `airk help` for release guidance. Help in Admin and VS Code can browse installed guides without a connection."
+      "body": "# How do I read AIRK help myself?\n\nRun `airk --help` to list commands. Append `--help` to a command, such as `airk service status --help`, for its current options. Run `airk help` for release guidance. Help in AIRK Management and VS Code can browse installed guides without a connection."
     },
     {
       "id": "engine.hooks-what",
@@ -1599,11 +1599,11 @@
         "settings-where"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Where are the agent settings kept?\n\nOpen **Agent settings** in Browser Admin to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer shows the settings that apply to a turn."
+      "body": "# Where are the agent settings kept?\n\nOpen **Agent settings** in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer shows the settings that apply to a turn."
     },
     {
       "id": "engine.settings-admin",
-      "title": "Engine: How do I change agent settings in Admin?",
+      "title": "Engine: How do I change agent settings in AIRK Management?",
       "area": "engine",
       "aliases": [
         "admin agent settings",
@@ -1620,7 +1620,7 @@
         "settings-admin"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I change agent settings in Admin?\n\n1. Run `airk open` and choose Agent settings in the page list (it is a view of the Agents destination).\n2. Pick a section (Global, or a profile or repository section), then edit values. Each row shows its key, its description, its default and a Changed marker when the file stores a different value.\n3. Press Apply changes. Discard edits drops unsaved edits; Refresh reads the file again.\n\nEdits are sent together against the revision you read. If the file changed meanwhile, the apply is refused because the file changed. Refresh the settings and review your change again. Invalid values are marked and the page lists values in the file that could not be used. A change takes effect on the next call, with no restart."
+      "body": "# How do I change agent settings in AIRK Management?\n\n1. Run `airk open` and choose Agent settings in the page list (it is a view of the Agents destination).\n2. Pick a section (Global, or a profile or repository section), then edit values. Each row shows its key, its description, its default and a Changed marker when the file stores a different value.\n3. Press Apply changes. Discard edits drops unsaved edits; Refresh reads the file again.\n\nEdits are sent together against the revision you read. If the file changed meanwhile, the apply is refused because the file changed. Refresh the settings and review your change again. Invalid values are marked and the page lists values in the file that could not be used. A change takes effect on the next call, with no restart."
     },
     {
       "id": "engine.settings-restore",
@@ -1811,7 +1811,7 @@
         "settings-by-hand"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Can I edit the settings file by hand?\n\nYes. Comments (// and /* */) and trailing commas are accepted when read, and the file is read again when its size or modification time changes, so an edit applies on the next call. The file is at most 256 KiB with at most 64 sections. A write from Admin rewrites the whole file in catalog order without comments.\n\nA value that cannot be used (an unknown key, a value outside its limit, a global only key in a section, an unknown profile, or a minimum above its maximum) is listed under problems on the Admin Agent settings page and its default is used."
+      "body": "# Can I edit the settings file by hand?\n\nYes. Comments (// and /* */) and trailing commas are accepted when read, and the file is read again when its size or modification time changes, so an edit applies on the next call. The file is at most 256 KiB with at most 64 sections. A write from Admin rewrites the whole file in catalog order without comments.\n\nA value that cannot be used (an unknown key, a value outside its limit, a global only key in a section, an unknown profile, or a minimum above its maximum) is listed under problems on the Agent settings page in AIRK Management and its default is used."
     },
     {
       "id": "engine.model-what",
@@ -1929,7 +1929,7 @@
     },
     {
       "id": "engine.admin-what",
-      "title": "Engine: What is Admin and how do I open it?",
+      "title": "Engine: What is AIRK Management and how do I open it?",
       "area": "engine",
       "aliases": [
         "admin",
@@ -1939,6 +1939,7 @@
         "bookmark",
         "help before setup",
         "management ui",
+        "airk management",
         "airk open"
       ],
       "applicability": "implemented",
@@ -1946,11 +1947,11 @@
         "admin-what"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What is Admin and how do I open it?\n\nBrowser Admin manages the local AIRK service from its loopback address. Run `airk open` from a local terminal. Use `airk open --page help` to open Help before selecting a project. Run `airk open --help` for the page options.\n\n`airk admin url` prints the local bookmark. `airk open` redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running."
+      "body": "# What is AIRK Management and how do I open it?\n\nAIRK Management connects to your local AIRK Service in the browser. Run `airk open` from a local terminal. Use `airk open --page help` to open Help before selecting a project. Run `airk open --help` for the page options.\n\n`airk admin url` prints the local bookmark. `airk open` redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running."
     },
     {
       "id": "engine.admin-pages",
-      "title": "Engine: What pages does Admin have?",
+      "title": "Engine: What pages does AIRK Management have?",
       "area": "engine",
       "aliases": [
         "admin pages",
@@ -1969,7 +1970,7 @@
         "admin-pages"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What pages does Admin have?\n\n- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: configure hooks and agent tools.\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEach page shows what happened and the next permitted action. If a change could not be confirmed, check the original request before repeating it."
+      "body": "# What pages does AIRK Management have?\n\n- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: configure hooks and agent tools.\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEach page shows what happened and the next permitted action. If a change could not be confirmed, check the original request before repeating it."
     },
     {
       "id": "engine.cli-overview",
@@ -2038,7 +2039,7 @@
         "usage-report"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I see how much AIRK was used?\n\nRun `airk usage report --days N` (1 to 30) for JSON, CSV or Markdown, or open the Admin Usage page (1, 7, 14 or 30 days). Usage is recorded locally for the selected project. Query text and source content are not needed for the counters. Estimates are labeled as estimates and missing measurements stay unknown. `airk usage policy` shows the recording mode and retention.\n\nNative report windows are 1..30 days; a 31-day request refuses rather than silently widening the window. Wide native totals remain decimal strings; missing measurements stay unknown."
+      "body": "# How do I see how much AIRK was used?\n\nRun `airk usage report --days N` (1 to 30) for JSON, CSV or Markdown, or open Usage in AIRK Management (1, 7, 14 or 30 days). Usage is recorded locally for the selected project. Query text and source content are not needed for the counters. Estimates are labeled as estimates and missing measurements stay unknown. `airk usage policy` shows the recording mode and retention.\n\nNative report windows are 1..30 days; a 31-day request refuses rather than silently widening the window. Wide native totals remain decimal strings; missing measurements stay unknown."
     },
     {
       "id": "engine.privacy-local",
@@ -2233,7 +2234,7 @@
         "index-health"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I tell whether an index is healthy and ready?\n\nOpen **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.\nAn index without an index set can be unavailable to search. Review its memberships in Management or in Admin before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption."
+      "body": "# How do I tell whether an index is healthy and ready?\n\nOpen **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.\nAn index without an index set can be unavailable to search. Review its memberships in AIRK Management in VS Code or in the browser before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption."
     },
     {
       "id": "engine.request-recovery",
@@ -2327,7 +2328,7 @@
         "workbench-open-help"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I find a Workbench guide before setup?\n\n### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.\n\nIf the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.\n\nThe cited guide opens while no workspace is selected.\n\nThe command-line Help guide explains how to open the same release library in a terminal."
+      "body": "# How do I find a Workbench guide before setup?\n\n### Find a guide before setup\n\nBefore choosing a project, open Help in AIRK Management or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.\n\nIf the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.\n\nThe cited guide opens while no workspace is selected.\n\nThe command-line Help guide explains how to open the same release library in a terminal."
     },
     {
       "id": "workbench-search",
@@ -2443,7 +2444,7 @@
         "workbench-read-record"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What can read_work return when I reopen a saved record?\n\n### Check record access and provenance\n\nChoose a project in Admin Records, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.\n\nOpen Records for the named project. Filter by class and retention and choose a saved title. Open its references to check the original location and saved revision. Keep the same project, folders and filters when you continue.\n\nTokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.\n\nPrivate CLI and VS Code reads can return admitted full text independently of the loopback setting. The browser lists titles and provenance first. Expand one record's details to request that record's text or excerpts. The browser makes no details request before expansion and cannot change disclosure policy. Indexed Search can still show a short matched snippet, and opening its citation shows the passage.\n\nMCP in 1.9 supports the single-index `read_work` list. Cross-index browsing is available in the browser, console and private CLI.\n\nEvery `read_work` surface excludes conversation prompts, replies, attachments and hashes.\n\nThe result shows the expected disclosure and keeps the citation linked to its saved location and revision."
+      "body": "# What can read_work return when I reopen a saved record?\n\n### Check record access and provenance\n\nChoose a project in Records in AIRK Management, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.\n\nOpen Records for the named project. Filter by class and retention and choose a saved title. Open its references to check the original location and saved revision. Keep the same project, folders and filters when you continue.\n\nTokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.\n\nPrivate CLI and VS Code reads can return admitted full text independently of the loopback setting. The browser lists titles and provenance first. Expand one record's details to request that record's text or excerpts. The browser makes no details request before expansion and cannot change disclosure policy. Indexed Search can still show a short matched snippet, and opening its citation shows the passage.\n\nMCP in 1.9 supports the single-index `read_work` list. Cross-index browsing is available in the browser, console and private CLI.\n\nEvery `read_work` surface excludes conversation prompts, replies, attachments and hashes.\n\nThe result shows the expected disclosure and keeps the citation linked to its saved location and revision."
     },
     {
       "id": "workbench-record-settings",
@@ -3109,7 +3110,7 @@
         "workbench-feedback"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I review a Workbench feedback report before sending?\n\n### Review feedback before sending\n\nIn browser Workbench, open **Help and feedback** and choose **Open feedback form**. In browser Admin, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.\n\nChoose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.\n\nThe helper prints the same review in its console. Type the displayed challenge and press F8 to post, or press Esc to cancel. If the helper warns that an earlier submission may have posted, check the tracker before confirming the separate duplicate challenge. Choose **Check status** in the browser for the result."
+      "body": "# How do I review a Workbench feedback report before sending?\n\n### Review feedback before sending\n\nIn browser Workbench, open **Help and feedback** and choose **Open feedback form**. In AIRK Management, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.\n\nChoose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.\n\nThe helper prints the same review in its console. Type the displayed challenge and press F8 to post, or press Esc to cancel. If the helper warns that an earlier submission may have posted, check the tracker before confirming the separate duplicate challenge. Choose **Check status** in the browser for the result."
     }
   ],
   "cliCommands": {
@@ -12226,7 +12227,7 @@
         "about-inspiration": "Munarium's extraction and provenance work and VCP's coding-agent retrieval experiments informed the design.",
         "about-ioka": "AIRK is the independent Artifact Indexing and Retrieval Kernel: local indexed evidence for coding agents, with original locations, hashes and exact revision identities.",
         "admin-pages": "Each page shows what happened and the next permitted action.",
-        "admin-what": "Browser Admin manages the local AIRK service from its loopback address.",
+        "admin-what": "AIRK Management connects to your local AIRK Service in the browser.",
         "agent-endpoint": "It is plain HTTP on the loopback address only, so there is no certificate and no AIRK certificate-trust step.",
         "cli": "Select the intended folder or index set before requesting evidence.",
         "cli-read-commands": "References are textual occurrences and relationships are candidates, not resolved calls.",
@@ -12241,7 +12242,7 @@
         "find-code-what": "By default it gives definitions first, then uses, then text matches.",
         "glossary": "An index holds searchable evidence from selected folders.",
         "help-airk-help": "It returns release guides, with up to three full guides in an 8,192-byte budget by default.",
-        "help-cli": "Help in Admin and VS Code can browse installed guides without a connection.",
+        "help-cli": "Help in AIRK Management and VS Code can browse installed guides without a connection.",
         "hooks-fail-safe": "After its executable starts, a registered hook submits a bounded observation attempt and returns an empty result with exit 0.",
         "hooks-install": "AIRK writes its own user-level observation entries for Claude Code, Codex and Copilot and preserves unrelated hook configuration.",
         "hooks-not-firing": "Check that the hook is installed and current for its client, that the service is available, that the folder is admitted, and that recording is enabled.",
@@ -12309,7 +12310,7 @@
         "settings-shadow": "In Agent settings, enable shadow mode to see what the hooks would add without changing the agent’s context.",
         "settings-tools": "In Agent settings, review result counts, time limits, reply sizes and current-file checks.",
         "settings-trace": "In Agent settings, choose the trace level for this installation.",
-        "settings-where": "Open Agent settings in Browser Admin to review and change settings for hooks, the session map and the agent’s indexed searches.",
+        "settings-where": "Open Agent settings in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches.",
         "support-help": "Include the installed version, observed service status, the action that failed and the relevant log lines.",
         "tests-after-edit": "The edit hook submits an observation and exits without output.",
         "tests-catalog": "AIRK ships one test catalog: every language the indexer supports is in exactly one entry.",
@@ -12359,11 +12360,11 @@
         "workbench-manage-service": "Open Service and recovery.",
         "workbench-mcp": "Project reads need an admitted scope.",
         "workbench-notes": "Open Records and choose the review note by title.",
-        "workbench-open-help": "Before choosing a project, open Help in Browser Admin or run AIRK: Open Help in VS Code.",
+        "workbench-open-help": "Before choosing a project, open Help in AIRK Management or run AIRK: Open Help in VS Code.",
         "workbench-preview": "Check the prompt, kept history, visible skill, named destination and exact attachment before authorizing the turn.",
         "workbench-qa": "In the trail, compare the witnessed invocation, completion and output assertions.",
         "workbench-read-document": "For a PDF, name the page.",
-        "workbench-read-record": "Choose a project in Admin Records, or open the project's Workbench Records page.",
+        "workbench-read-record": "Choose a project in Records in AIRK Management, or open the project's Workbench Records page.",
         "workbench-record-settings": "In VS Code, open Workbench Management → Record settings and select the class.",
         "workbench-run-activity": "Select the admitted session and time or sequence bounds.",
         "workbench-search": "In VS Code, type a query in Workbench or run Search Selection in Workbench.",
@@ -12422,6 +12423,7 @@
             "bookmark",
             "help before setup",
             "management ui",
+            "airk management",
             "airk open"
           ],
           "agent-endpoint": [
@@ -16788,7 +16790,7 @@
       },
       {
         "id": "what-is-airk",
-        "text": "AIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.\n\nEverything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. `airk` is the command-line client; the browser Admin, VS Code and coding agents all talk to that service.\n\nAIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings.",
+        "text": "AIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.\n\nEverything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. `airk` is the command-line client; AIRK Management in the browser, VS Code and coding agents all talk to that service.\n\nAIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings.",
         "title": "What is AIRK and what does it do?"
       },
       {
@@ -16823,7 +16825,7 @@
       },
       {
         "id": "install-airk",
-        "text": "1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.\n2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.\n3. Open a new terminal after installation. Follow **How do I check that AIRK installed correctly?** to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.\n4. If the service is stopped, follow **How do I start, stop or restart the service?**, then open Admin to create your first index. Open **Agents** if you want to connect a client.\n5. If setup reports a failure, read the message before trying again. Use the installation check guide to tell whether setup finished and whether AIRK is available in the new terminal.\n\nThe release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, Admin and standalone agents all work without VS Code.\n\nTo install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open **Extensions**, then choose **Install from VSIX…** from the menu.",
+        "text": "1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.\n2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.\n3. Open a new terminal after installation. Follow **How do I check that AIRK installed correctly?** to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.\n4. If the service is stopped, follow **How do I start, stop or restart the service?**, then open AIRK Management to create your first index. Open **Agents** if you want to connect a client.\n5. If setup reports a failure, read the message before trying again. Use the installation check guide to tell whether setup finished and whether AIRK is available in the new terminal.\n\nThe release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, AIRK Management and standalone agents all work without VS Code.\n\nTo install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open **Extensions**, then choose **Install from VSIX…** from the menu.",
         "title": "How do I install AIRK?"
       },
       {
@@ -16853,7 +16855,7 @@
       },
       {
         "id": "service-what",
-        "text": "Exactly one `airk` service per user and installation stays resident. Index owners, source watching, cleanup and local model inference run inside it, so there is no process per index or per agent. Stable, preview and custom installations each have their own service.\n\n`airk` is the client. Other AIRK processes are temporary: one `airk` session helper for each VS Code window, commands you type, installer steps and, at most, one isolated PDF parser. The `airksvc` image owns the service. Agents and browser Admin connect straight to the service over loopback HTTP at 127.0.0.1.",
+        "text": "Exactly one `airk` service per user and installation stays resident. Index owners, source watching, cleanup and local model inference run inside it, so there is no process per index or per agent. Stable, preview and custom installations each have their own service.\n\n`airk` is the client. Other AIRK processes are temporary: one `airk` session helper for each VS Code window, commands you type, installer steps and, at most, one isolated PDF parser. The `airksvc` image owns the service. Agents and AIRK Management in the browser connect straight to the service over loopback HTTP at 127.0.0.1.",
         "title": "What is the AIRK service?"
       },
       {
@@ -16863,17 +16865,17 @@
       },
       {
         "id": "service-start-stop",
-        "text": "- `airk service start`: starts the installed service and waits until it is healthy. It also clears a saved Stop.\n- `airk service stop`: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.\n- `airk service restart`: stop, wait, then start.\n\nOrdinary online commands may start an exited service, but never one you stopped on purpose. Browser Admin cannot start a stopped service; start it from the CLI or VS Code, then reopen Admin. Never kill a guessed process id.",
+        "text": "- `airk service start`: starts the installed service and waits until it is healthy. It also clears a saved Stop.\n- `airk service stop`: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.\n- `airk service restart`: stop, wait, then start.\n\nOrdinary online commands may start an exited service, but never one you stopped on purpose. AIRK Management cannot start a stopped service. Start it from the CLI or VS Code, then reopen AIRK Management. Never kill a guessed process id.",
         "title": "How do I start, stop or restart the service?"
       },
       {
         "id": "service-login",
-        "text": "Installing registers per-user login startup (Windows Task Scheduler, or a Linux user systemd unit) unless you turned it off. The service then runs without VS Code and starts again after a reboot. If the operating system refuses the registration, AIRK starts on demand and says why. Portable setup registers none, and macOS login registration is not available.\n\nOn Windows: `airk service login status`, install or uninstall, or the Start at sign-in control on the Admin Service page. Turning it off is refused while the service itself was started at sign-in; stop the service first, then run `airk service login uninstall`.",
+        "text": "Installing registers per-user login startup (Windows Task Scheduler, or a Linux user systemd unit) unless you turned it off. The service then runs without VS Code and starts again after a reboot. If the operating system refuses the registration, AIRK starts on demand and says why. Portable setup registers none, and macOS login registration is not available.\n\nOn Windows: `airk service login status`, install or uninstall, or the Start at sign-in control on the Service page in AIRK Management. Turning it off is refused while the service itself was started at sign-in; stop the service first, then run `airk service login uninstall`.",
         "title": "Does the service start when I sign in?"
       },
       {
         "id": "service-logs",
-        "text": "- `airk service logs`: recent diagnostic logs from the running service; options read all, raw or stopped-service logs from the local files.\n- Admin Logs page: the same logs in the browser.\n- `airk service inventory`: the program, data, state, cache and logs locations with their sizes. The Admin Storage page lists them too and can clean the cache or closed logs after showing the exact plan and asking you to type the location's path.\n\nRaw logs can contain paths and error values; review them before sharing.",
+        "text": "- `airk service logs`: recent diagnostic logs from the running service; options read all, raw or stopped-service logs from the local files.\n- Logs in AIRK Management: the same logs in the browser.\n- `airk service inventory`: the program, data, state, cache and logs locations with their sizes. The Storage page in AIRK Management lists them too and can clean the cache or closed logs after showing the exact plan and asking you to type the location's path.\n\nRaw logs can contain paths and error values; review them before sharing.",
         "title": "Where do I find the service logs and files?"
       },
       {
@@ -17073,7 +17075,7 @@
       },
       {
         "id": "help-cli",
-        "text": "Run `airk --help` to list commands. Append `--help` to a command, such as `airk service status --help`, for its current options. Run `airk help` for release guidance. Help in Admin and VS Code can browse installed guides without a connection.",
+        "text": "Run `airk --help` to list commands. Append `--help` to a command, such as `airk service status --help`, for its current options. Run `airk help` for release guidance. Help in AIRK Management and VS Code can browse installed guides without a connection.",
         "title": "How do I read AIRK help myself?"
       },
       {
@@ -17133,13 +17135,13 @@
       },
       {
         "id": "settings-where",
-        "text": "Open **Agent settings** in Browser Admin to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer shows the settings that apply to a turn.",
+        "text": "Open **Agent settings** in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer shows the settings that apply to a turn.",
         "title": "Where are the agent settings kept?"
       },
       {
         "id": "settings-admin",
         "text": "1. Run `airk open` and choose Agent settings in the page list (it is a view of the Agents destination).\n2. Pick a section (Global, or a profile or repository section), then edit values. Each row shows its key, its description, its default and a Changed marker when the file stores a different value.\n3. Press Apply changes. Discard edits drops unsaved edits; Refresh reads the file again.\n\nEdits are sent together against the revision you read. If the file changed meanwhile, the apply is refused because the file changed. Refresh the settings and review your change again. Invalid values are marked and the page lists values in the file that could not be used. A change takes effect on the next call, with no restart.",
-        "title": "How do I change agent settings in Admin?"
+        "title": "How do I change agent settings in AIRK Management?"
       },
       {
         "id": "settings-restore",
@@ -17183,7 +17185,7 @@
       },
       {
         "id": "settings-by-hand",
-        "text": "Yes. Comments (// and /* */) and trailing commas are accepted when read, and the file is read again when its size or modification time changes, so an edit applies on the next call. The file is at most 256 KiB with at most 64 sections. A write from Admin rewrites the whole file in catalog order without comments.\n\nA value that cannot be used (an unknown key, a value outside its limit, a global only key in a section, an unknown profile, or a minimum above its maximum) is listed under problems on the Admin Agent settings page and its default is used.",
+        "text": "Yes. Comments (// and /* */) and trailing commas are accepted when read, and the file is read again when its size or modification time changes, so an edit applies on the next call. The file is at most 256 KiB with at most 64 sections. A write from Admin rewrites the whole file in catalog order without comments.\n\nA value that cannot be used (an unknown key, a value outside its limit, a global only key in a section, an unknown profile, or a minimum above its maximum) is listed under problems on the Agent settings page in AIRK Management and its default is used.",
         "title": "Can I edit the settings file by hand?"
       },
       {
@@ -17218,13 +17220,13 @@
       },
       {
         "id": "admin-what",
-        "text": "Browser Admin manages the local AIRK service from its loopback address. Run `airk open` from a local terminal. Use `airk open --page help` to open Help before selecting a project. Run `airk open --help` for the page options.\n\n`airk admin url` prints the local bookmark. `airk open` redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running.",
-        "title": "What is Admin and how do I open it?"
+        "text": "AIRK Management connects to your local AIRK Service in the browser. Run `airk open` from a local terminal. Use `airk open --page help` to open Help before selecting a project. Run `airk open --help` for the page options.\n\n`airk admin url` prints the local bookmark. `airk open` redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running.",
+        "title": "What is AIRK Management and how do I open it?"
       },
       {
         "id": "admin-pages",
         "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: configure hooks and agent tools.\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEach page shows what happened and the next permitted action. If a change could not be confirmed, check the original request before repeating it.",
-        "title": "What pages does Admin have?"
+        "title": "What pages does AIRK Management have?"
       },
       {
         "id": "cli-overview",
@@ -17238,7 +17240,7 @@
       },
       {
         "id": "usage-report",
-        "text": "Run `airk usage report --days N` (1 to 30) for JSON, CSV or Markdown, or open the Admin Usage page (1, 7, 14 or 30 days). Usage is recorded locally for the selected project. Query text and source content are not needed for the counters. Estimates are labeled as estimates and missing measurements stay unknown. `airk usage policy` shows the recording mode and retention.\n\nNative report windows are 1..30 days; a 31-day request refuses rather than silently widening the window. Wide native totals remain decimal strings; missing measurements stay unknown.",
+        "text": "Run `airk usage report --days N` (1 to 30) for JSON, CSV or Markdown, or open Usage in AIRK Management (1, 7, 14 or 30 days). Usage is recorded locally for the selected project. Query text and source content are not needed for the counters. Estimates are labeled as estimates and missing measurements stay unknown. `airk usage policy` shows the recording mode and retention.\n\nNative report windows are 1..30 days; a 31-day request refuses rather than silently widening the window. Wide native totals remain decimal strings; missing measurements stay unknown.",
         "title": "How do I see how much AIRK was used?"
       },
       {
@@ -17283,7 +17285,7 @@
       },
       {
         "id": "index-health",
-        "text": "Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.\nAn index without an index set can be unavailable to search. Review its memberships in Management or in Admin before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.",
+        "text": "Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.\nAn index without an index set can be unavailable to search. Review its memberships in AIRK Management in VS Code or in the browser before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.",
         "title": "How do I tell whether an index is healthy and ready?"
       },
       {
@@ -17308,7 +17310,7 @@
       },
       {
         "id": "workbench-open-help",
-        "text": "### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.\n\nIf the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.\n\nThe cited guide opens while no workspace is selected.\n\nThe command-line Help guide explains how to open the same release library in a terminal.",
+        "text": "### Find a guide before setup\n\nBefore choosing a project, open Help in AIRK Management or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.\n\nIf the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.\n\nThe cited guide opens while no workspace is selected.\n\nThe command-line Help guide explains how to open the same release library in a terminal.",
         "title": "How do I find a Workbench guide before setup?"
       },
       {
@@ -17338,7 +17340,7 @@
       },
       {
         "id": "workbench-read-record",
-        "text": "### Check record access and provenance\n\nChoose a project in Admin Records, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.\n\nOpen Records for the named project. Filter by class and retention and choose a saved title. Open its references to check the original location and saved revision. Keep the same project, folders and filters when you continue.\n\nTokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.\n\nPrivate CLI and VS Code reads can return admitted full text independently of the loopback setting. The browser lists titles and provenance first. Expand one record's details to request that record's text or excerpts. The browser makes no details request before expansion and cannot change disclosure policy. Indexed Search can still show a short matched snippet, and opening its citation shows the passage.\n\nMCP in 1.9 supports the single-index `read_work` list. Cross-index browsing is available in the browser, console and private CLI.\n\nEvery `read_work` surface excludes conversation prompts, replies, attachments and hashes.\n\nThe result shows the expected disclosure and keeps the citation linked to its saved location and revision.",
+        "text": "### Check record access and provenance\n\nChoose a project in Records in AIRK Management, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.\n\nOpen Records for the named project. Filter by class and retention and choose a saved title. Open its references to check the original location and saved revision. Keep the same project, folders and filters when you continue.\n\nTokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.\n\nPrivate CLI and VS Code reads can return admitted full text independently of the loopback setting. The browser lists titles and provenance first. Expand one record's details to request that record's text or excerpts. The browser makes no details request before expansion and cannot change disclosure policy. Indexed Search can still show a short matched snippet, and opening its citation shows the passage.\n\nMCP in 1.9 supports the single-index `read_work` list. Cross-index browsing is available in the browser, console and private CLI.\n\nEvery `read_work` surface excludes conversation prompts, replies, attachments and hashes.\n\nThe result shows the expected disclosure and keeps the citation linked to its saved location and revision.",
         "title": "What can read_work return when I reopen a saved record?"
       },
       {
@@ -17538,7 +17540,7 @@
       },
       {
         "id": "workbench-feedback",
-        "text": "### Review feedback before sending\n\nIn browser Workbench, open **Help and feedback** and choose **Open feedback form**. In browser Admin, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.\n\nChoose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.\n\nThe helper prints the same review in its console. Type the displayed challenge and press F8 to post, or press Esc to cancel. If the helper warns that an earlier submission may have posted, check the tracker before confirming the separate duplicate challenge. Choose **Check status** in the browser for the result.",
+        "text": "### Review feedback before sending\n\nIn browser Workbench, open **Help and feedback** and choose **Open feedback form**. In AIRK Management, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.\n\nChoose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.\n\nThe helper prints the same review in its console. Type the displayed challenge and press F8 to post, or press Esc to cancel. If the helper warns that an earlier submission may have posted, check the tracker before confirming the separate duplicate challenge. Choose **Check status** in the browser for the result.",
         "title": "How do I review a Workbench feedback report before sending?"
       }
     ],
