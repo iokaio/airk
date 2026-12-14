@@ -96,7 +96,7 @@ async function slowly(page, slow, exercise, heldResponse, withAnotherFolder = fa
       if (slow(operation, body)) {
         held++;
         await gate;
-        return heldResponse;
+        return typeof heldResponse === 'function' ? heldResponse(operation, body, state) : heldResponse;
       }
     },
     scopedResult: ({ operation, body }) => answer(operation, body, state),
@@ -454,6 +454,46 @@ test('Verification: another folder stays usable while the first check runs', opt
     reply();
     await see(verificationPanel + ' && ' + shows('Running verification…'));
   }, true));
+
+test('Verification: an unconfirmed start can only be reviewed again on the same ready plan', options, () => {
+  let submitted = 0;
+  return slowly(manage + 'recovery', read('recovery.plan_execute'), async ({ see, press, choose, type, click, reply, fixture, capture }) => {
+    await choose(verificationFolder, binding);
+    await click('Review verification plan');
+    await click('Prepare plan');
+    await click('View planned checks');
+    await see(shows('Verify index'));
+
+    async function run() {
+      await click('Run verification');
+      await type(verificationConfirm + '?.querySelector("input")', 'a9a9a9a9a9a9');
+      await press(verificationConfirm + '?.querySelector("button[type=submit]")');
+    }
+
+    await run();
+    await see(shows('Starting verification…'));
+    reply();
+    await see(shows('Verification had not started when AIRK last checked.') + ' && ' + button('Run verification'));
+    await capture('verification-not-started');
+    await click('Review verification plan');
+    await see(shows('Review the existing verification plan below.') + ' && !' + button('Prepare plan'));
+    await click('Cancel');
+
+    await run();
+    await see(shows('Running verification…') + ' && !' + button('Run verification'));
+    await click('Review verification plan');
+    await see(shows(blockedVerification) + ' && !' + button('Prepare plan'));
+    const writes = fixture.requests.filter(call => call.operation === 'recovery.plan_execute');
+    const samePlan = {
+      method: { plan_execute: { id: planId, preview: planPreview, allow_fallback: false } },
+      confirm_text: 'a9a9a9a9a9a9',
+    };
+    assert.deepEqual(writes.map(call => call.body), [samePlan, samePlan]);
+  }, (_operation, _body, state) => {
+    state.verificationRunning = ++submitted === 2;
+    return { status: 503, envelope: { ok: false, error: { class: 'unavailable', code: 'service_request_outcome_unknown', retryable: false } } };
+  });
+});
 
 test('Local scoring: a slow catalog read leaves the scoring check usable', options, () =>
   slowly(manage + 'scoring', read('models.catalog'), async ({ see, click, reply, fixture, capture }) => {

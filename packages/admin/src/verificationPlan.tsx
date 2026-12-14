@@ -13,6 +13,7 @@ export function VerificationPlan(props: {
   binding: string;
   hasSelectedPlan: boolean;
   verificationActive: boolean;
+  reviewOriginal: boolean;
   onPlan(id: string, label: string, nameOf: (binding: string) => string, preparation: readonly CallResult[], binding: string): void;
   onSelectionChange(binding: string): void;
 }): JSX.Element {
@@ -34,7 +35,7 @@ export function VerificationPlan(props: {
   function close() { setReview(false); opener.current?.focus(); }
 
   async function submit(recover = false): Promise<void> {
-    if (!isDigest(binding) || props.verificationActive || pending.current || (recover ? !recoverable : blocked)) return;
+    if (!isDigest(binding) || props.verificationActive || props.reviewOriginal || pending.current || (recover ? !recoverable : blocked)) return;
     pending.current = true;
     const selected = binding;
     const label = names.nameOf(selected);
@@ -61,10 +62,12 @@ export function VerificationPlan(props: {
       <h4>Prepare a verification plan for {names.nameOf(binding)}</h4>
       {props.verificationActive
         ? <p>A verification for this folder is already active. Check its progress before starting another.</p>
-        : <p>Review the planned checks before running verification.</p>}
+        : props.reviewOriginal ? <p>Review the existing verification plan below.</p>
+          : <p>Review the planned checks before running verification.</p>}
       <div class="actions">
-        {!props.verificationActive && <button ref={confirm} type="button" onClick={() => { void submit(); close(); }}>Prepare plan</button>}
-        <button ref={props.verificationActive ? confirm : undefined} type="button" class="secondary" onClick={close}>Cancel</button>
+        {!props.verificationActive && !props.reviewOriginal
+          && <button ref={confirm} type="button" onClick={() => { void submit(); close(); }}>Prepare plan</button>}
+        <button ref={props.verificationActive || props.reviewOriginal ? confirm : undefined} type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
     {outcome.phase === 'pending' && <p role="status">Preparing the verification plan…</p>}
