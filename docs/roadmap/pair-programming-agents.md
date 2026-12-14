@@ -1,6 +1,6 @@
 # A pair coordinator inside AIRK
 
-This file proposes that AIRK itself runs a pair of agents through the owner's peer skills: peer review, peer decision-making, peer planning and peer implementation. Today those skills need the Orca development environment. Here, code inside AIRK takes Orca's place for one pair in one folder. It is proposed for after 1.9.1. None of it is built, and the owner approves it before any work starts.
+This file proposes that AIRK itself runs a pair of agents through the owner's peer skills: peer review, peer decision-making, peer planning and peer implementation. Today those skills need the Orca development environment. Here, code inside AIRK takes Orca's place for one pair in one folder. It is planned for after 1.9.1. On 14 December 2026 the owner agreed with the recommendations; see [Owner's decisions](#owners-decisions). None of it is built, and work starts only when the owner says so.
 
 The file separates three kinds of statement:
 
@@ -14,10 +14,10 @@ The file separates three kinds of statement:
 - **What Orca supplies.** It starts a second agent with chosen settings, carries messages and cleans up. AIRK's Workbench host already starts five agent command lines, stops them, passes permission prompts to the person and records each turn.
 - **Proposal.** A coordinator: a small state machine in the Workbench host that holds the protocol. It decides which agent acts next and what that agent may see, counts rounds, checks limits and stores every step. The agents do the thinking. The person starts the session, sets its limits and settles what the agents cannot agree.
 - **The conflict.** `AGENTS.md` says AIRK starts no agent on its own and adds no agent orchestration. A coordinator that passes turns without a click breaks both rules. A coordinator in which the person confirms every turn breaks neither.
-- **Recommendation.** Build the coordinator once and run it first in **stepped mode**: one keypress per turn, no rule change, peer review only, in the terminal. A peer review needs about six to ten turns, so stepping is tolerable. Decide on automatic turn passing, which needs an amendment to `AGENTS.md`, after that stage. Peer implementation needs automatic mode to be practical, and comes last.
+- **Recommendation.** Build the coordinator once and run it first in **stepped mode**: one keypress per turn, no rule change, peer review only, in the terminal. A peer review needs about six to ten turns, so stepping is tolerable. Decide on automatic turn passing, which needs an amendment to `AGENTS.md`, after the stepped stages. Peer implementation needs automatic mode to be practical, and comes last.
 - **What stays with Orca.** The supervised plan workflow, worktrees, and several lanes at once.
 
-[pairing.md](pairing.md) proposes pairing as a way of working. This file keeps its roles, its rules for when to pair, its cost rules, its order for resolving disagreement and its point that a pair does not replace independent review. It extends its section on Workbench support. It replaces one recommendation: `pairing.md` prefers an outside coordinator (its option A), then a partner started as a sub-agent (B), and lists turn passing by Workbench (C) only for the owner's ruling. This file recommends a stepped form of C that needs no ruling, then C itself if the owner agrees, and advises against B. The plugin in [orca.md](orca.md) starts no agent and is independent of this. A pair session should bind to a task from [tasks.md](tasks.md) once the task index exists.
+[pairing.md](pairing.md) proposes pairing as a way of working. This file keeps its roles, its rules for when to pair, its cost rules, its order for resolving disagreement and its point that a pair does not replace independent review. It extends its section on Workbench support. It replaces one recommendation: `pairing.md` prefers an outside coordinator (its option A), then a partner started as a sub-agent (B), and lists turn passing by Workbench (C) only for the owner's ruling. This file recommends a stepped form of C that needs no ruling, then C itself if the owner agrees later, and advises against B. The plugin in [orca.md](orca.md) starts no agent and is independent of this. A pair session should bind to a task from [tasks.md](tasks.md) once the task index exists.
 
 ## What the skills contain
 
@@ -236,7 +236,7 @@ What follows for the design:
 
 **Proposed.** The coordinator, the record and the commands are written new, in Rust; the Node tools serve Orca and the checkout folder and are not reused. The step instructions are adapted from the four peer skills, kept in one maintained folder and shipped through release Help, as AIRK's other activity instructions are. That needs the MIT copyright and permission notice in the third-party notices and beside the adapted text, with the source commit. AIRK ships none of the other skills.
 
-Updates are pulled by hand. Someone compares the four skills between the recorded commit and the new one, carries over what applies, and runs the stage 0 tests again. Whether public AIRK releases fit the intent of the `IOKA.md` lines is question 3.
+Updates are pulled by hand. Someone compares the four skills between the recorded commit and the new one, carries over what applies, and runs the stage 0 tests again. The owner agreed to use the adapted text in public releases (decision 3).
 
 ## Fit with AIRK's rules
 
@@ -246,7 +246,7 @@ Updates are pulled by hand. Someone compares the four skills between the recorde
 | --- | --- | --- |
 | AIRK "starts no agent on its own" ([AGENTS.md](../../AGENTS.md)) | Kept. The person starts every turn. | **Broken.** From the second step on, code starts the agent. |
 | A turn the user starts with a click "may launch one selected agent CLI" | Kept. One agent per keypress. | **Broken.** One confirmation launches two agents over many turns. |
-| "Do not add ... agent orchestration" | Open to reading. The code orders steps and starts nothing. I read it as kept. | **Broken.** |
+| "Do not add ... agent orchestration" | Kept, by the owner's decision 2. The code orders steps and starts nothing. | **Broken.** |
 | AIRK "runs no planning loop" | Kept. | Open to reading. The loop follows a fixed protocol and plans no work, but it starts agents. |
 | Host contract: the request sent equals the approved preview | Kept. Each packet can be previewed. | **Changed.** The person approves terms, not each packet. |
 
@@ -297,17 +297,27 @@ I would not build: the supervised plan workflow or anything with more than two a
 | Automatic mode is a first step toward AIRK as an orchestrator. | The amendment has fixed bounds, and the list above names what stays out. |
 | The session record holds full text from two vendors. | A private store, stated in the terms, removable by the person. |
 
-## Questions for the owner
+## Owner's decisions
 
-In order of importance.
+On 14 December 2026 the owner answered the proposal's questions: "I agree with your recommendations, record them in the proposal". The table records each question with the recommendation that the owner accepted.
 
-1. **May AIRK pass turns in a pair session without a keypress per turn?** This is option 3 and needs an amendment to `AGENTS.md`. *Recommendation:* not yet. Approve stages 0 to 2 in stepped mode and decide after their results.
-2. **Does the stepped coordinator count as "agent orchestration"?** *Recommendation:* rule that it does not, because the person starts every agent. Without that ruling, stage 1 also needs an exception.
-3. **May AIRK ship text adapted from the peer skills in public releases?** The MIT License allows it. `IOKA.md` describes the fork as for personal use on iokaio projects. *Recommendation:* yes, with the notice, and tell the upstream author.
-4. **Is this for AIRK's users, or for work on this repository?** *Recommendation:* a product feature, piloted on AIRK's own tasks, where it can be compared with Orca.
-5. **May a session keep full text and send each vendor the other's output?** *Recommendation:* yes, stated in the terms with both vendors named.
-6. **May Grok and Antigravity be navigators without an enforced read-only?** The suggested pairings use both. *Recommendation:* yes, with a visible label and the check after each step.
-7. **Should Workbench let the person choose model and effort per agent?** *Recommendation:* yes, checked against what the command line reports.
+| Question | Decision |
+| --- | --- |
+| 1. May AIRK pass turns in a pair session without a keypress per turn (option 3)? | Not yet. Stepped mode comes first. The owner decides on automatic turns, and on the amendment to `AGENTS.md`, after the stepped stages have shown cost and quality. |
+| 2. Does the stepped coordinator count as "agent orchestration"? | No, because the person starts every agent. |
+| 3. May AIRK ship text adapted from the peer skills in public releases? | Yes, with the MIT notice. The upstream author is told before the first release that contains it. |
+| 4. Is this for AIRK's users, or for work on this repository? | It is a product feature. It is tried first on AIRK's own tasks, where it can be compared with Orca. |
+| 5. May a session keep full text and send each vendor the other's output? | Yes, stated in the session terms with both vendors named. |
+| 6. May Grok and Antigravity be navigators without an enforced read-only? | Yes, with a visible label and the changed-files check after each step. |
+| 7. Should Workbench let the person choose model and effort per agent? | Yes, checked against what the command line reports. |
+
+**Stages approved first:** 0 and 1, the protocol in tests and the stepped peer review in the terminal. Stage 2 follows if stage 1 meets its checks. Stages 3 to 5 each need a new decision.
+
+**Still needed before work starts:**
+
+- The owner's explicit start, after 1.9.1.
+- A recorded contract decision for the stored session record, with its contract and security review, in stage 1.
+- Decision 2 written into `AGENTS.md` when stage 1 starts, so that agents working on AIRK read the same rule.
 
 ## What I did not verify
 
