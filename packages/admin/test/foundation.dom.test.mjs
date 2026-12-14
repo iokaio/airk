@@ -133,7 +133,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
     const indexPath = fixture.origin + indexLibrary;
     const overview = 'document.querySelector("nav button[aria-label=Overview]")';
     const visibleButton = label => '[...document.querySelectorAll("main button")].find(button => button.checkVisibility() && button.textContent.trim() === ' + JSON.stringify(label) + ')';
-    const { click, fill } = catalogControls(browser, visibleButton);
+    const { click, fill, press } = catalogControls(browser, visibleButton);
     const read = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
     const outcome = (phase, text) => {
       const selector = phase === 'loading' ? 'main .airk-loading-state' : 'main .airk-outcome-' + phase;
@@ -203,6 +203,14 @@ test('the production Index Library keeps navigation through setup outcomes and t
         await browser.evaluate(details + '.querySelector("summary").click()');
         assert.equal(await browser.evaluate(details + '.open'), true);
         await captureState('result-technical', selector + ' details summary');
+      }
+      if (scene === 'error') {
+        // The folder became unreadable after its review. The next step opens the folder list over the filled form.
+        await click('Choose another folder');
+        await browser.observed('document.querySelector("[role=dialog]")?.innerText.includes("Choose the folder to index")');
+        await press('[...document.querySelectorAll("[role=dialog] button")].find(node => node.textContent.trim() === "Cancel")');
+        await browser.observed('!document.querySelector("[role=dialog]") && !!' + visibleButton('Review setup'));
+        assert.equal(await browser.evaluate('[...document.querySelectorAll("label.field")].find(node => node.checkVisibility() && node.textContent.trim() === "Folder to index").querySelector("input").value'), source);
       }
       await returnToOverview();
       if (scene === 'unknown') {
