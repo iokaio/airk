@@ -7,7 +7,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { TERMS } from '../../ui/src/terms';
 import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
-import { bindPreparationScope, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
+import { bindPreparationScope, isUnconfirmedChange, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
 import { currentSession } from './session';
 import { body, OPS, type CatalogRequestBody, type Operation } from './operations';
 import { joinPath, readableFolderPath } from './folderPicker';
@@ -28,7 +28,7 @@ export const num = (value: unknown): number | null => (typeof value === 'number'
 export const arr = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 export const okResult = (state: CallState): Rec | null => rec(resultOf(state));
 export const reviewIn = (state: CallState): string | null => (state.phase === 'done' ? reviewOf(state.result) : null);
-export const unknownIn = (state: CallState): boolean => state.phase === 'done' && isUnknownOutcome(state.result);
+export const unknownIn = (state: CallState): boolean => state.phase === 'done' && isUnconfirmedChange(state.result);
 const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
 export const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value : 'Name unavailable';
@@ -434,6 +434,12 @@ function ApplyCatalog(props: {
     const result = await runApply(OPS.catalogApply, reviewedCall(method, props.token, props.confirm), { publicInput: method });
     if (result.kind === 'ok') props.onApplied?.(rec(result.envelope.result) ?? {});
   };
+  const check = async (): Promise<void> => {
+    const result = await runReceipt(OPS.catalogReceipt, reviewedCall(body.catalogReceipt(), props.token));
+    const saved = result.kind === 'ok' ? rec(result.envelope.result) : null;
+    // A receipt that confirms a change the page was unsure of leads on as the change itself does.
+    if (unknownIn(apply) && rec(saved?.receipt) && rec(saved?.fence)?.state !== 'pending') props.onApplied?.(saved!);
+  };
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
   // A sent change keeps its result in view, so there is nothing left to cancel.
   const cancel = apply.phase === 'idle' || apply.phase === 'done' && !applied && !unknownIn(apply) ? props.onCancel : undefined;
@@ -464,7 +470,7 @@ function ApplyCatalog(props: {
           <button
             type="button"
             class="secondary"
-            onClick={() => void runReceipt(OPS.catalogReceipt, reviewedCall(body.catalogReceipt(), props.token))}
+            onClick={() => void check()}
           >
             Check original request
           </button>

@@ -61,6 +61,16 @@ export function isUnknownOutcome(result: CallResult): boolean {
   }
 }
 
+/**
+ * A reviewed change whose effect is not known. The service answers a late
+ * registry reply as a refusal, although the change may have been saved. The
+ * page still holds the review, so it can check the original request.
+ */
+export function isUnconfirmedChange(result: CallResult): boolean {
+  return isUnknownOutcome(result)
+    || result.kind === 'failed' && result.envelope.error.code === 'registry_response_unknown_retry_with_key';
+}
+
 /** Failure handles authorize only the matching receipt read, never a generic apply. */
 export function recoveryOf(result: CallResult): string | null {
   if (preparationOf(result)) return null;

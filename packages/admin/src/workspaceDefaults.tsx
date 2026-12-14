@@ -6,7 +6,7 @@ import { createNameResolver, type NameEntry } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult } from '../../ui/src/resultPresenter';
 import { absoluteRoot, fields } from '../../ui/src/workbench/search';
-import { call, isUnknownOutcome, type CallResult } from './api';
+import { call, isUnconfirmedChange, type CallResult } from './api';
 import { TERMS } from '../../ui/src/terms';
 import { useKeptPages } from './catalogList';
 import { FolderPicker, readableFolderPath } from './folderPicker';
@@ -208,7 +208,7 @@ export function WorkspaceDefaults({ live, reload = 0 }: {
       if (!liveRequest()) return;
       setReply(response);
       const received = document(response);
-      setNeedsReload(!received && isUnknownOutcome(response));
+      setNeedsReload(!received && isUnconfirmedChange(response));
       if (received) {
         setStored(received);
         const cleared = !request.index_ids.length && !request.index_set_ids.length;

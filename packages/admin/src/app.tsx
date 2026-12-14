@@ -33,6 +33,7 @@ import { BrowserProjects } from './BrowserProjects';
 import { BrowserRecordSettings } from './recordSettings';
 import { WorkspaceDefaults } from './workspaceDefaults';
 import { browserPath, parseBrowserPath, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
+import { opensOnce } from './folderPrefill';
 import { PageHead, PageTabs, standalone } from './pageParts';
 import { listProjects, rememberedProject } from './projectSpace';
 import { ProjectsPage } from './projectsPage';
@@ -370,9 +371,16 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   useEffect(() => {
     const onLocation = (): void => {
       if (browser) {
-        const parsed = parseBrowserPath(window.location.pathname);
+        const { pathname, hash } = window.location;
+        const parsed = parseBrowserPath(pathname);
         if (parsed?.space === 'service' && parsed.area === 'manage') {
-          setRoute(current => browserPageRoute(parsed.view, current.seq + 1));
+          // An address that names an item can arrive in a tab that shows its page already.
+          const items = parsed.view === 'index-library' || parsed.view === 'projects';
+          const leave = (): void => window.history.replaceState(window.history.state, '', pathname);
+          if (items && hash && !opensOnce(pathname, hash)) leave();
+          const next = browserPageRoute(parsed.view, 0);
+          if (items && window.location.hash) leave();
+          setRoute(current => ({ ...next, seq: current.seq + 1 }));
         }
       } else setRoute(current => parseRoute(window.location.hash, current.seq + 1) ?? current);
     };

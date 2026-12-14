@@ -17,8 +17,9 @@ disposable loopback fixture. They compare installed client rows and simulate a
 dropped Stop reply followed by a replacement service at the same address.
 
 `person.mjs` uses a page as a person does: real pointer and key events at a
-human pace, on controls that are visible, enabled and uncovered. It waits up to
-15 seconds for what the page shows. Use it in every test that acts as a user. A
+human pace, on controls that are visible, enabled and uncovered. `KEY_GAP_MS`
+sets the gap between key presses; it paces input and is never a wait. The helper
+waits up to 15 seconds for what the page shows. Use it in every test that acts as a user. A
 test must not expect a reply by its next line, and a fixed pause does not count
 as waiting. `slowReplies.dom.test.mjs` holds back one page read at a time and
 checks that the page says what it waits for, stays usable and settles when the

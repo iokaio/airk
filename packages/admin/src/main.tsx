@@ -4,7 +4,7 @@ import { bindAppearanceControl, browserAppearancePreference } from '../../ui/src
 import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
-import { folderPrefill, shownIndex, shownProject } from './folderPrefill';
+import { opensOnce } from './folderPrefill';
 import { browserPath, parseBrowserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, currentSession, dropSession } from './session';
@@ -36,8 +36,7 @@ async function start(): Promise<void> {
     && (route.view === 'activity' || route.view === 'logs' || route.view === 'usage')
     && hash.startsWith('#' + route.view + '?');
   // `airk open` names a folder or an index once, and a link names a project once.
-  const onceAnchor = path === INDEX_LIBRARY && (folderPrefill(hash) ?? shownIndex(hash)) !== undefined
-    || path === PROJECTS && shownProject(hash) !== undefined;
+  const onceAnchor = opensOnce(path, hash);
   const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || onceAnchor ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';

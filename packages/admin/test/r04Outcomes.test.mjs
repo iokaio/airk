@@ -539,7 +539,9 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
 });
 
 test('custody Make this folder searchable cannot generate fresh preview identities while original unknown remains unresolved', async () => {
-  for (const stage of ['create', 'member']) {
+  // The service answers a late registry reply as a refusal.
+  const late = failed('registry_response_unknown_retry_with_key', { status: 409 });
+  for (const [stage, unconfirmed] of ['create', 'member'].flatMap(stage => [failed('catalog_apply_outcome_unknown'), late].map(reply => [stage, reply]))) {
     const f = host();
     try {
       let refreshed = 0;
@@ -559,7 +561,7 @@ test('custody Make this folder searchable cannot generate fresh preview identiti
         } }));
       }
       f.queue('catalog.preview', succeeded('catalog.preview', nativeCases.review.response, token));
-      f.queue('catalog.apply', failed('catalog_apply_outcome_unknown'));
+      f.queue('catalog.apply', unconfirmed);
       click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
       await f.idle();
       let tree = f.render(actual.MakeSearchable, props);

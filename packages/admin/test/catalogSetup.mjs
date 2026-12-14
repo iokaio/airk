@@ -9,7 +9,7 @@ export function catalogControls(browser, selector) {
   const user = person(browser);
   const click = label => user.press(selector(label));
   const fill = (label,value) => user.type(`[...document.querySelectorAll('label.field')].find(el => el.checkVisibility() && el.textContent.trim() === ${JSON.stringify(label)})?.querySelector('input')`,value);
-  const after = async (label,operation, busyIndex) => {
+  const after = async (label,operation, busyIndex, late = false) => {
     const rows = 'window.wire.filter(row => row.operation === '+JSON.stringify(operation)+')';
     const count = await browser.evaluate(rows+'.length');
     await click(label);
@@ -20,11 +20,25 @@ export function catalogControls(browser, selector) {
       if (native?.status === 'source_change_busy' && native.code === 'source_change_jobs_pending' &&
           native.busy.index_id === busyIndex && native.busy.pending_jobs+native.busy.running_jobs > 0) return null;
     }
+    if (late && call.status === 409 && call.output.error?.code === 'registry_response_unknown_retry_with_key') return call;
     assert.equal(call.status,200, label+' returned '+JSON.stringify(call.output));
     return call;
   };
+  /** Sends a reviewed change. When AIRK cannot confirm it in time, the page says
+   * so, and a person checks the original request until it gives the receipt. */
+  const change = async (label,operation,receiptOperation,busyIndex) => {
+    const sent = await after(label,operation,busyIndex,true);
+    if (!sent || sent.status === 200) return sent;
+    console.log(label+' was not confirmed in time; checking the original request.');
+    const until = Date.now()+30000;
+    for (;;) {
+      const checked = await after('Check original request',receiptOperation);
+      if (checked.output.result.receipt) return {input:sent.input,output:checked.output};
+      assert.ok(Date.now() < until,'the original request was never recorded: '+JSON.stringify(checked.output));
+    }
+  };
 
-  return {browser, selector, click, fill, after, ...user};
+  return {browser, selector, click, fill, after, change, ...user};
 }
 
 /** Send one read through the page's own session. The page closes a form after a
@@ -48,14 +62,14 @@ export async function openPage({see, press}, name) {
 }
 
 export async function createCatalogEntries(ui, fixture) {
-  const {click, fill, after, see, open, check} = ui;
+  const {click, fill, after, change, see, open, check} = ui;
   await openPage(ui,'Projects');
   await click('Create project');
   const name = 'Browser management project';
   await fill('Project name',name);
   const review = await after('Review new project','catalog.preview');
   assert.equal(review.input.catalog_preview.request.operation.name,name);
-  const apply = await after('Create project','catalog.apply');
+  const apply = await change('Create project','catalog.apply','catalog.receipt');
   assert.deepEqual(apply.input,{review:review.output.review,method:{catalog_apply:{
     request:review.input.catalog_preview.request,preview_digest:review.output.result.preview_digest}}});
   await see(`[...document.querySelectorAll('[role=status]')].some(el => el.checkVisibility() && el.textContent.startsWith(${JSON.stringify(name+' was created.')}))`);
@@ -76,7 +90,7 @@ export async function createCatalogEntries(ui, fixture) {
   assert.ok(Number.isInteger(selection.expected_catalog_revision));
   assert.deepEqual(selection,{expected_catalog_revision:selection.expected_catalog_revision,name:'Browser management index',
     primary_root:fixture.setup.source,data_root:fixture.setup.data,collection:basename(fixture.setup.source).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'index',additional_roots:[],setup_watch:false});
-  const accepted = await after('Add folder','catalog.index_setup_apply');
+  const accepted = await change('Add folder','catalog.index_setup_apply','catalog.index_setup_receipt');
   assert.deepEqual(accepted.input,{review:draft.output.review,method:{catalog_index_setup_apply:{draft:draft.output.result.draft}}});
   // The page offers the original request only while setup is unconfirmed. Its
   // saved receipt must still answer after the folder is ready.

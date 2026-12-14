@@ -4,6 +4,7 @@
 // fills in Add a folder, and an index only opens its page.
 import { absoluteRoot } from '../../ui/src/workbench/search';
 
+import { INDEX_LIBRARY, PROJECTS } from './browserRoutes';
 import { isCatalogId } from './operations';
 
 /** The one parameter of a fragment. Any other shape gives none. */
@@ -34,4 +35,10 @@ export function shownIndex(hash: string): string | undefined {
 export function shownProject(hash: string): string | undefined {
   const id = only(hash, 'projects', 'project');
   return id !== undefined && isCatalogId('prj_', id) ? id : undefined;
+}
+
+/** Whether the fragment names something for this page to open once, and then leaves the address. */
+export function opensOnce(path: string, hash: string): boolean {
+  return path === INDEX_LIBRARY && (folderPrefill(hash) ?? shownIndex(hash)) !== undefined
+    || path === PROJECTS && shownProject(hash) !== undefined;
 }

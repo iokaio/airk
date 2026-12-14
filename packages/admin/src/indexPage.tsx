@@ -4,7 +4,7 @@ import { indexDetailValue, itemOf, type Item } from './catalogRequests';
 import { type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
-import { isUnknownOutcome, reviewedCall, reviewOf } from './api';
+import { isUnconfirmedChange, reviewedCall, reviewOf } from './api';
 import { currentSession } from './session';
 import { body, isCatalogId, isDigest, isIncarnation, newProjectId, OPS, type ScopeAtom, type SourceMutationSelection } from './operations';
 import { FolderPicker, joinPath, readableFolderPath } from './folderPicker';
@@ -163,7 +163,7 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
         );
         if (session === currentSession()) {
           custody.apply = { phase: 'done', operation: OPS.catalogApply, result: applied, at: Date.now() };
-          if (isUnknownOutcome(applied)) hold({ step: 'create', token, requestDigest, indexId });
+          if (isUnconfirmedChange(applied)) hold({ step: 'create', token, requestDigest, indexId });
           publishCustody(cell);
         }
         if (!live()) return;
@@ -208,7 +208,7 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
       );
       if (session === currentSession()) {
         custody.apply = { phase: 'done', operation: OPS.catalogApply, result: applied, at: Date.now() };
-        if (isUnknownOutcome(applied)) hold({ step: 'member', token, requestDigest, indexId });
+        if (isUnconfirmedChange(applied)) hold({ step: 'member', token, requestDigest, indexId });
         if (applied.kind === 'ok') custody.completed = true;
         publishCustody(cell);
       }

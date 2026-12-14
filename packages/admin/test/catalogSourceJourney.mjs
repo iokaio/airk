@@ -20,7 +20,7 @@ async function settleProject(fixture, project) {
 }
 
 export async function changeSources(ui, fixture, indexId) {
-  const {browser, click, after, fill, selector, see, choose, type} = ui;
+  const {browser, click, after, change: send, fill, selector, see, choose, type} = ui;
   await click('Follow progress');
   await click('Sources');
   await click('Edit sources');
@@ -62,7 +62,7 @@ export async function changeSources(ui, fixture, indexId) {
       assert.deepEqual(review.input,{catalog_source_mutation_draft:{selection:{index_id:indexId,expected_catalog_revision:revision,change}}});
       const form = selector('Apply source change') + ".closest('form')";
       await type(form+".querySelector('input')",'Browser management index');
-      apply = await after('Apply source change','catalog.apply',indexId);
+      apply = await send('Apply source change','catalog.apply','catalog.receipt',indexId);
     }
     const draft = review.output.result.draft;
     assert.deepEqual(apply.input,{review:review.output.review,confirm_text:'Browser management index',

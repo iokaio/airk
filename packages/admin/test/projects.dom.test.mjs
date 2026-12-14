@@ -248,6 +248,19 @@ test('a link names one project or one index, opens it and leaves the address', o
       await open(projectsPage + dropped);
       await see(chosen(notes) + " && location.hash === ''");
     }
+    // The same addresses, put into the tab that already shows their page.
+    const change = path => browser.call('Page.navigate', { url: fixture.origin + path });
+    await change(projectsPage + '#projects?project=' + payments);
+    await see(chosen(payments) + " && location.hash === ''");
+    await open(indexLibrary);
+    await see("[...document.querySelectorAll('main h1')].some(node => node.checkVisibility() && node.textContent === 'Indexes and sources')");
+    await change(indexLibrary + '#index-library?index=Field%20Notes');
+    await see(shows('Searchable in: Field Notes, Payments') + " && location.hash === ''");
+    await change(indexLibrary + '#index-library?root=C%3A%5Cwork%5CMy%20Docs');
+    await see(`[...document.querySelectorAll('main input')].some(node => node.checkVisibility() && node.value === 'C:\\\\work\\\\My Docs') && location.hash === ''`);
+    await change(indexLibrary + '#index-library?index=Field%20Notes&root=notes');
+    await see("location.hash === ''");
+    assert.equal(await browser.evaluate("[...document.querySelectorAll('main h1')].find(node => node.checkVisibility()).textContent"), 'Add a folder');
   }));
 
 test('creating, renaming and deleting a project are each reviewed before they are sent', options, () =>
@@ -283,6 +296,40 @@ test('creating, renaming and deleting a project are each reviewed before they ar
     await see(shows('Field Notes was deleted.'));
     assert.deepEqual(sent('catalog.apply'), [{ review, confirm_text: 'Field Notes', method: { catalog_apply: {
       request: sent('catalog.preview').at(-1).catalog_preview.request, preview_digest: digest } } }]);
+  }, projectsPage));
+
+test('a change AIRK could not confirm can be checked, and leads on once it is confirmed', options, () =>
+  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill }) => {
+    const review = '02'.repeat(16), digest = 'd4'.repeat(32);
+    let receipt = null;
+    state.respond = (operation, body) => {
+      if (operation === 'catalog.preview') return { envelope: { review, result: { status: 'catalog_preview', preview_digest: digest,
+        preview: { before: [], after: [] } } } };
+      if (operation === 'catalog.apply') return { status: 409, envelope: { ok: false, operation: undefined, error: {
+        code: 'registry_response_unknown_retry_with_key', class: 'refused', retryable: false,
+        native: { status: 'failure', code: 'registry_response_unknown_retry_with_key' } } } };
+      if (operation === 'catalog.receipt') return { envelope: { result: { status: 'catalog_receipt', receipt } } };
+      return undefined;
+    };
+    const sent = operation => fixture.requests.filter(call => call.operation === operation).map(call => call.body);
+    await click('Create project');
+    await fill('Project name', 'Month-end close');
+    await click('Review new project');
+    await see(shows('Create Month-end close'));
+    await click('Create project');
+    await see(shows('Change could not be confirmed'));
+    await see(button('Check original request'));
+    assert.equal(await browser.evaluate(`Boolean(${button('Cancel')})`), false);
+
+    await click('Check original request');
+    await see(shows('AIRK found no receipt that confirms this change.'));
+    await see(shows('Create Month-end close'));
+
+    receipt = { operation_id: review, entity: { kind: 'project', id: payments } };
+    await click('Check original request');
+    await see(shows('Month-end close was created.'));
+    assert.deepEqual(sent('catalog.receipt'), Array(2).fill({ review, method: { catalog_receipt: {} } }));
+    assert.equal(sent('catalog.apply').length, 1);
   }, projectsPage));
 
 test('Sign out ends the browser session', options, () =>

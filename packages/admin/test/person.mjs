@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 
 /** How long a person would wait for one result on a local page before calling it stuck. */
 export const PATIENCE_MS = 15_000;
-const LOOK_MS = 40, KEY_MS = 25, MOVE_MS = 30;
+/** The gap between key presses, about twice as fast as a person types. It paces input and never stands for a wait. */
+export const KEY_GAP_MS = 100;
+const LOOK_MS = 40, MOVE_MS = 30;
 const rest = ms => new Promise(resolve => setTimeout(resolve, ms));
 const KEYS = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, Home: 36, ArrowUp: 38, ArrowDown: 40, Backspace: 8 };
 
@@ -72,7 +74,7 @@ export function person(browser, { between = async () => {} } = {}) {
     const event = { key: name, code: KEYS[name] && name !== ' ' ? name : undefined, windowsVirtualKeyCode: code, modifiers };
     await browser.call('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown', text, commands });
     await browser.call('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
-    await rest(KEY_MS);
+    await rest(KEY_GAP_MS);
   }
 
   /** Presses the field, clears what it holds and types the value key by key. */
@@ -86,7 +88,7 @@ export function person(browser, { between = async () => {} } = {}) {
     for (const character of value) {
       await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: character, text: character, unmodifiedText: character });
       await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: character });
-      await rest(KEY_MS);
+      await rest(KEY_GAP_MS);
     }
     await see(`(${field}).value === ${JSON.stringify(value)}`, options);
   }
