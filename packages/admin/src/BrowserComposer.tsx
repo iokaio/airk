@@ -355,7 +355,7 @@ export function BrowserComposer(props: {
       const unchanged = value && shown && before && next?.id === before.id && next.version === before.version && value.generation === shown.generation
         && next.modes.join() === before.modes.join() && revisionOf(next) === revisionOf(before);
       setHelper(value);
-      if (value) setUnknownPermissions(shown => new Map([...shown].filter(([id, read]) => read >= ticket || !value.clients.some(row => row.id === id))));
+      if (value) setUnknownPermissions(shown => new Map([...shown].filter(([id, read]) => read >= ticket || !reply.clients.some(row => row.id === id && row.permission))));
       if (!value || !next) invalidate(true);
       else if (changed.has(next.id)) { if (!unchanged) invalidate(); }
       else if (unchanged) setPermission(held => held && { ...held, action_token: next.permission?.action_token });

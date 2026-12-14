@@ -394,6 +394,92 @@ test('a passage that cannot be added after its row has gone is named with the re
   } finally { for (const gate of held.values()) gate.resolve(); }
 });
 
+/** Holds each passage reply in the browser, after its text has arrived, so that a test can let several go in one step. */
+const HOLD_REPLIES = `(() => {
+  window.heldReplies = [];
+  window.drawnReplies = 0;
+  const ask = window.fetch;
+  window.fetch = async (path, request) => {
+    const reply = await ask(path, request);
+    if (!String(request?.body).includes('"tool":"airk_read_file"')) return reply;
+    const text = reply.text.bind(reply);
+    reply.text = async () => {
+      const body = await text();
+      await new Promise(resolve => window.heldReplies.push(resolve));
+      requestAnimationFrame(() => requestAnimationFrame(() => window.drawnReplies++));
+      return body;
+    };
+    return reply;
+  };
+})()`;
+
+test('an add that arrives after the same passage was removed leaves it removed, and a new add restores it', options, async () => {
+  const { answer } = service();
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    const row = IN_ROW(3, '+ Add to context'), none = `!/\\d$/.test(${MENU_ENTRY('Context')}.innerText.trim())`;
+    await browser.evaluate(HOLD_REPLIES);
+    await searched(page);
+    await user.press(row);
+    await user.see(`window.heldReplies.length === 1 && ${IN_ROW(3, 'Adding…')}`);
+    await user.type(SEARCH_BOX, 'settlement');
+    await user.key('Enter');
+    await user.see(`${SAYS('32 matches · 2 of 2 indexes searched')} && ${row}`);
+    await user.press(row);
+    await user.see('window.heldReplies.length === 2');
+    await browser.evaluate('window.heldReplies[1]()');
+    await user.see(COUNTED(1));
+    await user.press(IN_ROW(3, '✓ In context · Remove'));
+    await user.see(none);
+
+    await browser.evaluate('window.heldReplies[0]()');
+    await user.see('window.drawnReplies === 2');
+    assert.deepEqual(await browser.evaluate(`[${none}, !!${row}, ${SAYS('Not added to context')}]`), [true, true, false]);
+
+    await user.press(row);
+    await user.see('window.heldReplies.length === 3');
+    await browser.evaluate('window.heldReplies[2]()');
+    await user.see(`${COUNTED(1)} && ${IN_ROW(3, '✓ In context · Remove')}`);
+  }, answer);
+});
+
+test('two adds that arrive together never put more than 128 items in Context', { ...options, timeout: 240_000 }, async () => {
+  const { answer } = service({ search: request => {
+    const from = Number(request.method.tools_call.arguments.query.split(' ').at(-1));
+    return passages(request, { from, count: from === 97 ? 31 : from === 128 ? 3 : 32 });
+  } });
+  const full = 'Agent chat context holds up to 128 items.';
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    for (const from of [1, 33, 65, 97, 128]) {
+      await user.type(SEARCH_BOX, 'payout ' + from);
+      await user.key('Enter');
+      await user.see(`${ROW(from)} && ${IN_ROW(from, '+ Add to context')}`);
+      if (from === 128) break;
+      for (let at = from; at < Math.min(from + 32, 128); at++) {
+        await user.press(IN_ROW(at, '+ Add to context'));
+        await user.see(COUNTED(at));
+      }
+    }
+    await browser.evaluate(HOLD_REPLIES);
+    await user.press(IN_ROW(128, '+ Add to context'));
+    await user.press(IN_ROW(129, '+ Add to context'));
+    await user.see('window.heldReplies.length === 2');
+    await browser.evaluate('window.heldReplies.forEach(go => go())');
+    await user.see(`${ALERTS}.length === 1 && window.drawnReplies === 2`);
+    assert.deepEqual(await browser.evaluate(`[${COUNTED(128)}, !!${IN_ROW(128, '✓ In context · Remove')}, ${ROW_TEXT(129)}.includes(${JSON.stringify(full)})]`), [true, true, true]);
+
+    // The same refusal is given when the row has gone.
+    await user.press(IN_ROW(130, '+ Add to context'));
+    await user.see('window.heldReplies.length === 3');
+    await user.type(SEARCH_BOX, 'payout 1');
+    await user.key('Enter');
+    await user.see(ROW(1));
+    await browser.evaluate('window.heldReplies[2]()');
+    await user.see(SAYS('Not added to context: src/payout_130.rs, lines 1300–1301. ' + full));
+    assert.equal(await browser.evaluate(COUNTED(128)), true);
+  }, answer);
+});
+
 test('the keyboard comes back to the control after a slow open or add, unless the person moved on', options, async () => {
   let gate;
   const { answer } = service({ read: async (_args, reply) => await gate?.promise ?? reply });

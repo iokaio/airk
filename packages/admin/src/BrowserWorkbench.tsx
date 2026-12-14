@@ -88,6 +88,8 @@ function notCompared(verification: unknown): string {
 
 export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace; route: BrowserRoute; items: ContextItem[];
   onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
+  /** Whether the person removed this item after `asked`, a time of `performance.now()`. */
+  removedSince(key: string, asked: number): boolean;
   onWaiting?(waiting: { message: boolean; items: number; runningAgent?: string }): void;
   open(route: BrowserRoute, logIndex?: string): void; navigate(id: WorkbenchDestinationId): void;
   showIndexes(root?: string): void; showExistingIndex(id: string): void;
@@ -233,8 +235,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     });
     return ()=>{active=false;};
   },[props.scopeKey,port,!!props.setup,openedIndexes.size>0]);
-  /** Adds what the person asked for, however late it was read, or gives the reason why it cannot be added. */
-  function addToContext(item: ContextItem): string | undefined {
+  /** Adds what the person asked for at `asked`, however late it was read, or gives the reason why it cannot be added.
+   * An item that the person removed after that stays removed, and needs no reason. */
+  function addToContext(item: ContextItem, asked: number): string | undefined {
+    if (props.removedSince(item.key, asked)) return undefined;
     const { origin } = item.evidence;
     if ('index_id' in origin && !holdsFolder(liveProject.current, origin.index_id, origin.source_root_id)) return FOLDER_GONE;
     return props.onContext(item) ? undefined : 'Agent chat context holds up to 128 items.';
@@ -406,7 +410,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   /** The person asked for these lines, so only the end of the session cancels the add. */
   async function addSelectedLines(fromLine: number, toLine: number) {
     if (!fileView || fileView.adding) return;
-    const ticket = fileTicket.current, session = currentSession();
+    const ticket = fileTicket.current, session = currentSession(), asked = performance.now();
     const check = () => { if (session !== currentSession()) throw Error('The session ended.'); };
     const { file } = fileView;
     const named = fromLine === toLine ? `Line ${fromLine}` : `Lines ${fromLine}–${toLine}`, one = fromLine === toLine;
@@ -420,8 +424,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       check();
       const key = JSON.stringify([origin.index_id, origin.source_root_id, file.path, origin.publication.token, fromLine, toLine, sourceHash ?? null]);
       const item = contextItem(key, file.path, origin, text, { first: fromLine, last: toLine });
-      const refused = addToContext({ ...item, sourceHash, excerpt: text });
-      settle(refused ? undefined : `${named} ${one ? 'is' : 'are'} in context.`, refused);
+      const refused = addToContext({ ...item, sourceHash, excerpt: text }, asked);
+      settle(refused || props.removedSince(key, asked) ? undefined : `${named} ${one ? 'is' : 'are'} in context.`, refused);
     } catch (error) {
       try { check(); } catch { return; }
       settle(undefined, workbenchReadProblem(error, 'adding these lines'));

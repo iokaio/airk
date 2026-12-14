@@ -116,8 +116,8 @@ export function BrowserSearch(props: {
   onManageProject(): void;
   aboveResults?: JSX.Element;
   reportResult?(result?: WorkbenchSearchResult): void;
-  /** Gives the reason if the passage cannot be added. */
-  onChatContext(item: ContextItem): string | undefined;
+  /** Gives the reason if the passage cannot be added. `asked` is the time of the person's request, from `performance.now()`. */
+  onChatContext(item: ContextItem, asked: number): string | undefined;
   /** Says what was not added, and why, when its row is no longer on view. */
   onNotAdded(passage: string, index: string, folder: string, reason: string): void;
 }): JSX.Element {
@@ -415,12 +415,13 @@ export function BrowserSearch(props: {
       settleRow(key, 'add', {});
       return;
     }
+    const asked = performance.now();
     const keep = (origin: QualifiedOrigin, text: string): RowError | undefined => {
       const item = contextItem(
         retainedKey(currentHit), currentHit.title, origin, text,
         { first: currentHit.range.start, last: currentHit.range.end },
       );
-      const refused = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash });
+      const refused = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash }, asked);
       return refused ? { refused: true, message: refused } : undefined;
     };
     const opened = rows[key]?.open;
@@ -429,8 +430,8 @@ export function BrowserSearch(props: {
       return;
     }
     // The person asked for this passage. Another search or project scope takes the row away, but does not cancel the add.
-    const { alive } = startRow(key, 'add'), asked = currentSession();
-    const check = () => { if (asked !== currentSession()) throw Error('The session ended.'); };
+    const { alive } = startRow(key, 'add'), session = currentSession();
+    const check = () => { if (session !== currentSession()) throw Error('The session ended.'); };
     settleRow(key, 'add', { adding: true });
     let error: RowError | undefined;
     try {
@@ -442,7 +443,7 @@ export function BrowserSearch(props: {
     } catch (problem) {
       error = { message: formatRowError(problem instanceof Error ? problem.message : undefined) };
     }
-    if (asked !== currentSession()) return;
+    if (session !== currentSession()) return;
     if (!alive()) {
       if (error) props.onNotAdded(`${currentHit.relative}, ${formatLocatorLabel(currentHit.label)}`, currentHit.indexId, currentHit.rootId, error.message);
       return;
@@ -466,7 +467,7 @@ export function BrowserSearch(props: {
       retainedKey(citation), citation.title, opened.origin, opened.text,
       { first: citation.range.start, last: citation.range.end }, true,
     );
-    const refused = props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash });
+    const refused = props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash }, performance.now());
     if (refused) settleRow(citation.key, 'add', {}, { refused: true, message: refused });
   }
 

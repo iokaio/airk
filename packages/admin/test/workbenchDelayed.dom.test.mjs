@@ -339,6 +339,58 @@ test('file lines that are being added arrive after another search and after a re
   }
 });
 
+test('file lines that arrive after the same lines were removed stay removed, and a new add restores them', options, async () => {
+  const gates = [];
+  const file = indexedFile({ before: (kind, start, end) => {
+    if (start !== 3 || end !== 4) return undefined;
+    const gate = Promise.withResolvers();
+    gates.push(gate);
+    return gate.promise;
+  } });
+  const reads = async count => { while (gates.length < count) await new Promise(resolve => setTimeout(resolve, 20)); };
+  const add = async user => {
+    await user.press(SIDE(filePath));
+    await user.see(CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;'));
+    await user.type(MAIN_FIELD('From line'), '3');
+    await user.type(MAIN_FIELD('To line'), '4');
+    await user.press(CARD_BUTTON('+ Add lines to context'));
+    await user.see(CARD_SAYS('Adding lines…'));
+  };
+  const none = `!/\\d$/.test(${MENU_ENTRY('Context')}.innerText.trim())`;
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.press(SIDE('Browse files'));
+      await user.press(SIDE('Exporter'));
+      await add(user);
+      await reads(1);
+      await user.press(CARD_BUTTON('Close'));
+      await add(user);
+      await reads(2);
+      gates[1].resolve();
+      await user.see(`${COUNT(1)} && ${CARD_SAYS('Lines 3–4 are in context.')}`);
+      await user.press(MENU_ENTRY('Context'));
+      await user.press(MAIN_BUTTON('Remove from context'));
+      await user.see(none);
+      await user.press(MENU_ENTRY('Search'));
+
+      // The next read of the page goes out after the late one has come in.
+      gates[0].resolve();
+      await user.type(SEARCH_BOX, query);
+      await user.key('Enter');
+      await user.see(`${ROWS}.length === 2`);
+      assert.equal(await browser.evaluate(none), true);
+
+      await user.press(CARD_BUTTON('Close'));
+      await add(user);
+      await reads(3);
+      gates[2].resolve();
+      await user.see(`${COUNT(1)} && ${CARD_SAYS('Lines 3–4 are in context.')}`);
+    }, file.answer);
+  } finally {
+    for (const gate of gates) gate.resolve();
+  }
+});
+
 test('a delayed workbench.turn.read shows checking, keeps Search and Stop usable, ignores a late reply after Stop, and settles on reply', options, async () => {
   const firstRead = Promise.withResolvers();
   const secondRead = Promise.withResolvers();

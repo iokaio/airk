@@ -52,7 +52,9 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [route, setRoute] = useState(() => currentPage(props.route));
   const [items, setItems] = useState<ContextItem[]>([]);
   const itemsRef = useRef(items);
-  itemsRef.current = items;
+  // Every change starts from the items as they are now, also when several changes come before the next drawing.
+  const changeItems = (next: ContextItem[]) => { itemsRef.current = next; setItems(next); };
+  const removedAt = useRef(new Map<string, number>());
   const main = useRef<HTMLElement>(null);
   const projectSelect = useRef<HTMLSelectElement>(null);
   const [focusSearch, setFocusSearch] = useState(0);
@@ -74,7 +76,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   useEffect(() => onSessionChange(() => {
     lastScope.current = undefined;
     lastProject.current = undefined;
-    setItems([]);
+    changeItems([]);
     setRemovedNotice('');
     setSwitchTarget(undefined);
     setObservation(undefined);
@@ -104,7 +106,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (project.state === 'not_found') {
         lastScope.current = scope;
         lastProject.current = undefined;
-        setItems([]);
+        changeItems([]);
         setRemovedNotice('');
       } else {
         const sameProject = lastProject.current?.id === project.id && lastProject.current?.namespace === project.namespace;
@@ -116,7 +118,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             const prior = itemsRef.current;
             const gone = prior.filter(item => !item.evidence.removed && !stays(item));
             const screens = gone.filter(item => 'screen_context' in item.evidence.origin).length, files = gone.length - screens;
-            setItems(prior.filter(stays));
+            changeItems(prior.filter(stays));
             setRemovedNotice([
               files === 1 ? '1 item was removed from your context because its folder is no longer in this project.'
                 : files ? `${files} items were removed from your context because their folders are no longer in this project.` : '',
@@ -124,7 +126,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
                 : screens ? `${screens} screen items were removed from your context because the project changed. Add them again from their pages.` : '',
             ].filter(Boolean).join(' '));
           } else {
-            setItems([]);
+            changeItems([]);
             setRemovedNotice('');
           }
         }
@@ -194,14 +196,16 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   function navigate(id: WorkbenchDestinationId) { openPage(parseBrowserPath(workbenchPath(route.space, id))!); }
 
   function keepExcerpt(item: ContextItem): boolean {
-    if (itemsRef.current.length >= 128 && !itemsRef.current.some(row => row.key === item.key)) return false;
-    setItems(previous => {
-      const existing = previous.find(row => row.key === item.key);
-      if (!existing) return [...previous, item];
-      return previous.map(row => row === existing ? { ...row,
-        evidence: { ...row.evidence, removed: false, pinned: row.evidence.pinned || item.evidence.pinned } } : row);
-    });
+    const held = itemsRef.current, existing = held.find(row => row.key === item.key);
+    if (!existing && held.length >= 128) return false;
+    changeItems(existing ? held.map(row => row === existing ? { ...row,
+      evidence: { ...row.evidence, removed: false, pinned: row.evidence.pinned || item.evidence.pinned } } : row) : [...held, item]);
     return true;
+  }
+  function updateItem(item: ContextItem) {
+    const held = itemsRef.current;
+    if (item.evidence.removed && held.some(row => row.key === item.key && !row.evidence.removed)) removedAt.current.set(item.key, performance.now());
+    changeItems(held.map(row => row.key === item.key ? item : row));
   }
 
   const space = route.space;
@@ -337,7 +341,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
       onWaiting={setWaiting}
-      onContext={keepExcerpt} updateItem={item => setItems(previous => previous.map(row => row.key === item.key ? item : row))}
+      onContext={keepExcerpt} updateItem={updateItem}
+      removedSince={(key, asked) => (removedAt.current.get(key) ?? -1) > asked}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {
         if (project.members.some(member => member.id === id)) setSetup({ params: new URLSearchParams({ index: id }), seq: ++sequence.current });
       }} />;

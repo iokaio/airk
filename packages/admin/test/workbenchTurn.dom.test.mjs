@@ -550,3 +550,54 @@ test('a permission change that may have been saved is not used until the setting
     } finally { saving.resolve(); }
   }
 });
+
+test('Refresh agents without the permission of the agent keeps Preview and Send off and says why', options, async () => {
+  const review = (agent, revision, saved) => ({
+    policy: { agent, saved_level: saved, full_access_acknowledged: true, settings_revision: revision },
+    requested: { level: 'full_access', source: saved ? 'saved' : 'factory' }, effective: 'full_access', acknowledgement_required: false,
+    warning: 'Full access lets the agent edit files and run commands without asking.', action_token: revision + '-token' });
+  let mine = { edit_modes: ['full_access'], permission: review('codex', 'first', null) }, checks = 0, gate;
+  const service = turnService({ refuse: { 'workbench.permission.review': 'workbench_permission_policy_unavailable' } });
+  const answer = async (operation, body) => {
+    if (operation === 'workbench.capabilities') {
+      checks++;
+      await gate?.promise;
+      service.state.clients = [{ ...codex, ...mine }, { ...codex, adapter_id: 'claude', destination: 'Claude Code · Anthropic', edit_modes: ['full_access'],
+        permission: review('claude', 'other', null) }];
+      return { status: 'capabilities', owner_generation: service.state.generation, clients: service.state.clients };
+    }
+    return operation === 'workbench.permission.update' ? {} : service.answer(operation, body);
+  };
+  const preview = PANE_BUTTON('Preview outgoing turn'), refresh = PANE_BUTTON('Refresh agents');
+  const why = PANE_SAYS('Press Refresh agents to read the permission again.');
+  try {
+    await withTurns({ ...service, answer }, async ({ browser, user }) => {
+      await user.see(PANE_SAYS('Type a message.'));
+      await user.type(MESSAGE_BOX, question);
+      await user.open(`document.querySelector('.wk-conversation-options')`);
+      await user.press(PANE_BUTTON('Save for this agent'));
+      await user.see(PANE_SAYS('Press Refresh agents to read the permission again.'));
+
+      // The helper answers for the agent, but has no permission to show for it.
+      mine = { edit_modes: ['read_only'], permission: null };
+      gate = Promise.withResolvers();
+      await user.press(refresh);
+      await user.see(`${refresh}.disabled`);
+      gate.resolve();
+      await user.see(`!${refresh}.disabled`);
+      assert.deepEqual(await browser.evaluate(`[${why}, ${preview}.disabled, ${PANE_BUTTON('Send')}.disabled]`), [true, true, true]);
+
+      // Another agent can be used meanwhile, and the first one stays off.
+      await user.choose(PANE_MENU('Agent'), 'claude');
+      await user.see(`${preview}.disabled === false`);
+      await user.choose(PANE_MENU('Agent'), 'codex');
+      await user.see(`${why} && ${preview}.disabled`);
+
+      mine = { edit_modes: ['full_access'], permission: review('codex', 'second', 'full_access') };
+      await user.press(refresh);
+      await user.see(`${PANE_SAYS('Saved setting: Full access. In effect: Full access.')} && ${preview}.disabled === false`);
+      assert.equal(checks, 3);
+      assert.equal(service.of('workbench.prepare_turn').length, 0);
+    });
+  } finally { gate?.resolve(); }
+});
