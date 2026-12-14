@@ -183,4 +183,13 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     body: { workspace_scope_default: { folders: [pickedFolder], index_ids: [], index_set_ids: [] } } });
   await user.type(path, 'C:\\Second workspaces');
   assert.equal(await browser.evaluate(`Boolean(${button('Review removal')})`), false);
+
+  // A path that is not complete says what is wrong beside the button it holds back.
+  await user.check(toggler(indexIds[1]));
+  await user.see(button('Review folder default') + '.disabled === false');
+  await user.type(path, 'payments');
+  await user.see(panel + `.innerText.includes(${JSON.stringify(process.platform === 'win32'
+    ? 'Enter a full folder path, for example C:\\work\\payments.' : 'Enter a full folder path, for example /home/me/payments.')})`);
+  await user.see(panel + '.innerText.includes("To continue, enter a full folder path.")');
+  assert.equal(await browser.evaluate(button('Review folder default') + '.disabled'), true);
 });

@@ -89,15 +89,19 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
     };
     try {
       // 1. Every enabled source root of the index, whole.
-      const sourceResult = await runSources(OPS.catalogPage, body.catalogPage('sources', { indexId }, null, null));
-      if (!live()) return;
-      const sourcePage = sourceResult.kind === 'ok' ? rec(rec(sourceResult.envelope.result)?.page) : null;
-      let revision = num(sourcePage?.revision);
-      if (sourcePage === null || revision === null) return stop("AIRK could not read this index's folders.");
-      if (sourcePage.continuation !== null && sourcePage.continuation !== undefined) {
-        return stop('This index has more folders than this page can read. Add it to a project with the airk command.');
+      const sourceItems: unknown[] = [];
+      let revision: number | null = null;
+      let nextSource: unknown = null;
+      for (let read = 0; read === 0 || nextSource !== null; read++) {
+        const sourceResult = await runSources(OPS.catalogPage, body.catalogPage('sources', { indexId }, nextSource, revision));
+        if (!live()) return;
+        const sourcePage = sourceResult.kind === 'ok' ? rec(rec(sourceResult.envelope.result)?.page) : null;
+        revision = num(sourcePage?.revision);
+        if (sourcePage === null || revision === null || read >= MAX_SET_PAGES) return stop("AIRK could not read this index's folders.");
+        sourceItems.push(...arr(sourcePage.items));
+        nextSource = sourcePage.continuation ?? null;
       }
-      const enabledSources = arr(sourcePage.items)
+      const enabledSources = sourceItems
         .map(itemOf)
         .filter((item): item is Item => item !== null && item.kind === 'source')
         .filter((item) => item.value.enabled === true && str(item.value.index_id) === indexId);

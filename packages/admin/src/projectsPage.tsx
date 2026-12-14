@@ -5,16 +5,16 @@ import { type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
 import { observeBrowserIndexStatus, type CallResult } from './api';
-import { arr, describe, fromPreview, indexName, num, previewOf, rec, okResult, ReviewedChange, str, text, ui, type Rec } from './catalogChange';
+import { describe, fromPreview, indexName, num, previewOf, ReviewedChange, str, text, ui, type Rec } from './catalogChange';
 import { indexedFiles, IndexState, sourceFolder, indexTarget, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
-import { itemOf, type Item } from './catalogRequests';
+import { type Item } from './catalogRequests';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { readableFolderPath } from './folderPicker';
 import { indexActivity, indexStatusView } from './indexStatus';
-import { body, newProjectId, OPS, type ScopeAtom } from './operations';
+import { newProjectId, OPS, type ScopeAtom } from './operations';
 import { BackLink, FolderPath, LoadFailure, MoreDetails, PageHead } from './pageParts';
 import { PageVisible } from './pageVisibility';
-import { Field, Outcome, Panel, useCall } from './render';
+import { Field, Panel } from './render';
 import { concurrencyNote } from './scopeConcurrency';
 import { currentSession } from './session';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
@@ -83,19 +83,19 @@ function AddIndex({ project, indexes, onAdded, onAddFolder, onCancel }: {
   project: ProjectRow; indexes: readonly Item[]; onAdded(name: string): void; onAddFolder(): void; onCancel(): void;
 }): JSX.Element {
   const [indexId, setIndexId] = useState('');
-  const [sources, readSources] = useCall();
+  const [reload, setReload] = useState(0);
   const concurrency = useQueryConcurrency();
   const members = project.indexes.map(row => row.index_id);
   const choices = indexes.filter(item => item.kind === 'index' && item.value.tombstone !== true && !members.includes(item.value.id));
   const index = choices.find(item => item.value.id === indexId);
   const name = index ? indexName(index.value) : '';
-  const page = index ? rec(okResult(sources)?.page) : null;
-  const enabled = arr(page?.items).map(itemOf).filter((item): item is Item =>
-    item !== null && item.kind === 'source' && item.value.enabled === true && item.value.index_id === indexId);
+  const sources = useKeptPages({ kind: 'sources', indexId: indexId || null, reload, onRevision: () => undefined, skip: !index });
+  const read = index !== undefined && sources.settled;
+  const enabled = read ? sources.items.filter(item =>
+    item.kind === 'source' && item.value.enabled === true && item.value.index_id === indexId) : [];
   const scope: ScopeAtom[] = enabled.map(item => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
   const folders = enabled.map(item => readableFolderPath(str(item.value.canonical_path) ?? 'Folder unavailable'));
-  const more = page !== null && page.continuation != null;
-  const scopeRevision = num(project.value.scope_revision), revision = num(page?.revision);
+  const scopeRevision = num(project.value.scope_revision), revision = read ? sources.header?.revision ?? null : null;
   if (choices.length === 0) return <Panel title={`Add an index to ${project.name}`}>
     <p>{indexes.length ? 'Every index is already in this project.' : 'There is no index to add yet.'}</p>
     <div class="actions"><button type="button" onClick={onAddFolder}>{TERMS.addFolder}</button>
@@ -104,26 +104,21 @@ function AddIndex({ project, indexes, onAdded, onAddFolder, onCancel }: {
   return <Panel title={`Add an index to ${project.name}`}>
     <div class="form">
       <div class="row"><label class="field half">Index to add
-        <select value={indexId} onChange={event => {
-          const id = event.currentTarget.value;
-          setIndexId(id);
-          if (id) void readSources(OPS.catalogPage, body.catalogPage('sources', { indexId: id }, null, null));
-        }}>
+        <select value={indexId} onChange={event => setIndexId(event.currentTarget.value)}>
           <option value="">Choose an index…</option>
           {choices.map(item => <option key={text(item.value.id)} value={text(item.value.id)}>{indexName(item.value)}</option>)}
         </select>
       </label></div>
-      {index && sources.phase === 'pending' && <p role="status">Reading the folders in {name}…</p>}
-      {index && sources.phase === 'done' && sources.result.kind !== 'ok' && <Outcome state={sources} description={{
-        title: 'Read the folders in ' + name, pending: '', success: () => ({ title: '', status: '' }) }} />}
+      {index && (sources.failed || sources.problem !== null)
+        ? <LoadFailure what="folders" state={sources.state} problem={sources.problem} retry={() => setReload(value => value + 1)} />
+        : index && !read && <p role="status">Reading the folders in {name}…</p>}
       {folders.length === 1 && <p>{project.name} will be able to search this folder and its contents: <FolderPath value={folders[0]} /></p>}
       {folders.length > 1 && <><p>{project.name} will be able to search these folders and their contents:</p>
         <ul aria-label="Folders this project can search">{folders.map(folder => <li key={folder}><FolderPath value={folder} /></li>)}</ul></>}
-      {page !== null && folders.length === 0 && <p class="error">{name} has no folder that can be searched.</p>}
-      {more && <p class="error">{name} has more folders than this page can read. Add it with the airk command.</p>}
+      {read && folders.length === 0 && <p class="error">{name} has no folder that can be searched.</p>}
       {index && concurrency !== null && <ConcurrencyNote text={concurrencyNote({ indexes: members.length + 1, atLeast: false, concurrency, subject: 'set' })} />}
       <ReviewedChange key={indexId} reviewLabel="Review adding this index" why={indexId ? undefined : 'Choose an index first.'}
-        disabled={scope.length === 0 || more || scopeRevision === null || revision === null}
+        disabled={scope.length === 0 || scopeRevision === null || revision === null}
         draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Add to project" target={`${name} to ${project.name}`}
         makeDraft={() => scopeRevision === null ? null : previewOf(revision, {
           operation: 'set_membership', membership: { project_id: project.id, index_id: indexId, revision: 1, scope },

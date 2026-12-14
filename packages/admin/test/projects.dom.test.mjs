@@ -446,3 +446,115 @@ test('Sign out ends the browser session', options, () =>
     await press(`[...document.querySelectorAll('.wk-title-bar button')].find(node => node.textContent === 'Sign out')`);
     await see(`!document.querySelector('.sign-out') && document.querySelector('main[aria-label="Management session"]')`);
   }, projectsPage));
+
+/** The index's folders arrive in two pages, as they do when an index also remembers removed ones. */
+function twoPagesOfFolders(catalog) {
+  const second = 'src_' + '19'.repeat(16);
+  return { ...catalog, page: (kind, request) => {
+    if (kind !== 'sources') return catalog.page(kind, request);
+    const first = catalog.page('sources');
+    if (!request.after) return { ...first, page: { ...first.page, continuation: { namespace, revision: 13, after: 'second' } } };
+    return { ...first, page: { ...first.page, items: [{ kind: 'source', value: { id: second, index_id: indexId, canonical_path: 'C:\\Projects\\Invoices', enabled: true, owner: false, aliases: ['invoices'] } }] } };
+  } };
+}
+const bothFolders = [{ source_root_id: sourceId, kind: 'subtree', path: '' }, { source_root_id: 'src_' + '19'.repeat(16), kind: 'subtree', path: '' }];
+
+test('an index whose folders take two pages is added to a project with all of them', options, () => {
+  const empty = { ...catalogOf([[payments, 'Payments']], 13) };
+  const page = empty.page;
+  empty.page = (kind, request) => kind === 'memberships' ? { status: 'catalog_page', page: { namespace, revision: 13, items: [], continuation: null } }
+    : kind === 'projects' ? { status: 'catalog_page', page: { namespace, revision: 13, continuation: null,
+      items: [{ kind: 'project', value: { id: payments, name: 'Payments', scope_revision: 4 } }] } } : page(kind, request);
+  return withCatalog(twoPagesOfFolders(empty), async ({ browser, fixture, see, click, choose }) => {
+    await see(chosen(payments));
+    await click('Add index');
+    await choose(`document.querySelector('main select option[value="${indexId}"]').closest('select')`, indexId);
+    await see(shows('Payments will be able to search these folders and their contents:'));
+    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('[aria-label="Folders this project can search"] li')].map(row => row.innerText.trim())`),
+      ['C:\\Projects\\Field Notes', 'C:\\Projects\\Invoices']);
+    assert.equal(await browser.evaluate(shows('airk command')), false);
+    await click('Review adding this index');
+    const until = Date.now() + 5000;
+    while (!fixture.requests.some(call => call.operation === 'catalog.preview')) { assert.ok(Date.now() < until, 'the change was not reviewed'); await browser.evaluate('true'); }
+    assert.deepEqual(fixture.requests.find(call => call.operation === 'catalog.preview').body.catalog_preview.request.operation.membership.scope, bothFolders);
+  }, projectsPage);
+});
+
+test('Make this folder searchable reads every page of folders', options, () =>
+  withCatalog(twoPagesOfFolders(catalogOf([], 13)), async ui => {
+    const review = '02'.repeat(16);
+    let project;
+    ui.state.respond = (operation, body) => {
+      if (operation === 'catalog.preview') {
+        project ??= body.catalog_preview.request.operation.id;
+        return { envelope: { review, result: { status: 'catalog_preview', preview_digest: 'd4'.repeat(32), preview: { before: [], after: [], request_digest: 'd5'.repeat(32) } } } };
+      }
+      if (operation === 'catalog.apply') return { envelope: { request: { nonce: review, state: 'completed' }, result: { status: 'catalog_applied',
+        receipt: { operation_id: review, entity: { kind: 'project', id: project } } } } };
+      if (operation === 'catalog.detail' && body.catalog_detail.entity.kind === 'project') return { envelope: { result: { status: 'catalog_detail',
+        detail: { namespace, revision: 13, item: { kind: 'project', value: { id: project, name: 'Field Notes', scope_revision: 1 } } } } } };
+      return undefined;
+    };
+    await openIndex(ui);
+    await ui.click('Make this folder searchable');
+    await ui.see(shows('can search this folder in the project “Field Notes”'));
+    const [, added] = ui.fixture.requests.filter(call => call.operation === 'catalog.preview').map(call => call.body.catalog_preview.request.operation);
+    assert.deepEqual(added.membership.scope, bothFolders);
+    const reads = ui.fixture.requests.filter(call => call.operation === 'catalog.page' && call.body.catalog_page.request.kind === 'sources').map(call => call.body.catalog_page.request.after);
+    assert.ok(reads.some(after => after?.after === 'second'));
+  }));
+
+test('a source folder is chosen with Browse, and what is excluded is listed without another step', options, () =>
+  withCatalog(catalogOf([[payments, 'Payments']], 13), async ui => {
+    const { see, press, click, choose, browser, state } = ui;
+    const field = label => `[...document.querySelectorAll('main label.field')].find(node => node.checkVisibility() && node.firstChild.textContent.trim() === ${JSON.stringify(label)})`;
+    const rule = 'deny_' + '5d'.repeat(16);
+    const browsed = { status: 'folders', listing: { schema: 1, path: 'C:\\AIRK\\Indexes', entries: [], truncated: false, marks_complete: true,
+      breadcrumb: [{ name: 'C:', path: 'C:\\' }, { name: 'AIRK', path: 'C:\\AIRK' }, { name: 'Indexes', path: 'C:\\AIRK\\Indexes' }] } };
+    state.respond = (operation, body) => operation === 'files.browse' && body.folder_browse.path ? { envelope: { result: browsed } }
+      : operation === 'catalog.policy_status' ? { envelope: { result: { status: 'catalog_policy_status', index_id: indexId, snapshot: {
+      operation_id: '06'.repeat(16), application: { state: 'applied' }, policy: { roots: [{ id: sourceId, canonical_path: source }], positive_includes: null,
+        denies: [{ rule_id: rule, source_root_id: sourceId, path: 'drafts', kind: 'subtree' }] } } } } } : undefined;
+    await openIndex(ui);
+    await press(`[...document.querySelectorAll('[aria-label="Index views"] button')].find(node => node.textContent.trim() === 'Sources')`);
+    await click('Edit sources');
+    await click('Browse…');
+    const inPicker = name => `[...document.querySelectorAll('main [role=dialog] button')].find(node => node.checkVisibility() && node.textContent.trim() === ${JSON.stringify(name)})`;
+    await press(inPicker('AIRK data: Indexes'));
+    await press(inPicker('Use this folder'));
+    await see(`${field('Folder path')}.querySelector('input').value === 'C:\\\\AIRK\\\\Indexes'`);
+    assert.equal(await browser.evaluate(`${field('Folder name in this index')}.querySelector('input').value`), 'indexes');
+    await see(`!(${button('Review source change')}).disabled`);
+    await choose(`${field('Change')}.querySelector('select')`, 'unblock_path');
+    await see(`[...${field('Excluded path')}.querySelector('select').options].some(option => option.textContent === 'C:\\\\Projects\\\\Field Notes\\\\drafts')`);
+  }));
+
+test('Review setup names each thing that is still missing', options, () =>
+  withCatalog(noFolders, async ({ browser, see, click, fill }) => {
+    await click('Add a folder');
+    const off = () => browser.evaluate(`(${button('Review setup')}).disabled`);
+    await see(shows('To continue, choose a folder to index and enter a name.'));
+    assert.equal(await off(), true);
+    await fill('Name', 'Ledger');
+    await see(shows('To continue, choose a folder to index.'));
+    assert.equal(await off(), true);
+    await fill('Folder to index', 'C:\\Projects\\Ledger');
+    await see(`!(${button('Review setup')}).disabled && !${shows('To continue')}`);
+    await fill('Name', '');
+    await see(shows('To continue, enter a name.'));
+    assert.equal(await off(), true);
+  }));
+
+test('Load more adds to the list of indexes', options, () => {
+  const rows = Array.from({ length: 40 }, (_, at) => ({ kind: 'index', value: { id: 'idx_' + String(at).padStart(32, '0'), name: 'Archive ' + String(at).padStart(2, '0'),
+    tombstone: true, source_import: 'complete', backing: { root: 'C:\\Archive\\' + at, data_root: 'C:\\AIRK', collection: 'a' + at, binding: 'c7'.repeat(32) } } }));
+  const paged = { ...noFolders, page: (kind, request) => kind !== 'indexes' ? noFolders.page(kind) : request.after
+    ? { status: 'catalog_page', page: { namespace, revision: 12, items: rows.slice(32), continuation: null } }
+    : { status: 'catalog_page', page: { namespace, revision: 12, items: rows.slice(0, 32), continuation: { namespace, revision: 12, after: '32' } } } };
+  return withCatalog(paged, async ({ browser, see, click }) => {
+    await see(`${shows('Archive 31')} && !${shows('Archive 39')}`);
+    await click('Load more');
+    await see(`${shows('Archive 39')} && ${shows('Archive 00')}`);
+    assert.equal(await browser.evaluate(`!!(${button('Load more')})`), false);
+  });
+});
