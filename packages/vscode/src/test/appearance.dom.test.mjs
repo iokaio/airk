@@ -46,12 +46,12 @@ after(async () => { await browser?.close(); });
 const switchControl = 'document.querySelector(".wk-title-bar .airk-appearance-toggle")';
 const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '}));true');
 
-async function load(render) {
+async function load(render, setup = '') {
     await browser.call('Page.navigate', { url: 'about:blank' });
     const stub = 'window.posts=[];window.acquireVsCodeApi=()=>({postMessage:message=>posts.push(message)});';
     const script = '<script nonce="' + nonce + '">';
     const theme = '<style nonce="' + nonce + '">body{--vscode-editor-background:#112233;--vscode-titleBar-activeBackground:#213243;--vscode-titleBar-activeForeground:#e1d2c3;--vscode-foreground:#fedcba;--vscode-editorWidget-background:#223344;--vscode-sideBar-background:#345678;--vscode-panel-border:#465768;--vscode-contrastBorder:#abcd12;--vscode-focusBorder:#adefab;--vscode-button-background:#aabbcc;--vscode-button-foreground:#112233;--vscode-font-family:Arial,sans-serif;--vscode-editor-font-family:monospace;--vscode-font-size:13px}</style>';
-    const html = render().replace('</head>', theme + '</head>').replace(script, script + stub);
+    const html = render().replace('</head>', theme + '</head>').replace(script, script + stub + setup);
     const { frameTree } = await browser.call('Page.getFrameTree');
     await browser.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
     await browser.observed('window.posts?.some(message => message?.type === "appearance.ready")');
@@ -157,24 +157,40 @@ for (const [name, title, render] of rows) {
 }
 
 test('Workbench offers a retry when the host does not answer its initial read', { skip: browserSkip }, async () => {
-    await load(() => workbenchHtml(nonce, 'dark'));
+    await load(() => workbenchHtml(nonce, 'dark'), `
+        const normalTimer = window.setTimeout;
+        const normalClear = window.clearTimeout;
+        const deadlines = window.workbenchDeadlines = new Map();
+        let id = 0;
+        window.setTimeout = (callback, delay, ...args) => {
+            if (delay !== 15_000) return normalTimer(callback, delay, ...args);
+            deadlines.set(--id, callback);
+            return id;
+        };
+        window.clearTimeout = handle => {
+            if (!deadlines.delete(handle)) normalClear(handle);
+        };
+        window.expireWorkbenchDeadline = () => {
+            const [handle, callback] = deadlines.entries().next().value;
+            deadlines.delete(handle);
+            callback();
+        };
+    `);
     const user = person(browser);
     const shell = 'document.querySelector("#editorShell")';
     const readyPosts = 'posts.filter(message => message.type === "ready")';
     const retry = '[...document.querySelectorAll("#editorShell button")].find(button => button.textContent.trim() === "Try again")';
     await user.see(shell + '.innerText.includes("Connecting to the Workbench…") && ' + readyPosts + '.length === 1');
-    await browser.call('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending', budget: 16000 });
-    try {
-        await user.see(retry + '?.checkVisibility() && ' + retry + '?.disabled === false');
-        await user.see(shell + '.innerText.includes("AIRK Workbench did not respond.")');
-        assert.equal(await browser.evaluate(shell + '.innerText.includes("Connecting to the Workbench…")'), false);
-        await user.press(retry);
-        await user.see(readyPosts + '.length === 2 && ' + shell + '.innerText.includes("Connecting to the Workbench…")');
-        await emit({ type: 'state', state: initialState() });
-        await user.see('!(' + retry + ') && !' + shell + '.innerText.includes("Connecting to the Workbench…")');
-    } finally {
-        await browser.call('Emulation.setVirtualTimePolicy', { policy: 'advance' });
-    }
+    await user.see('workbenchDeadlines.size === 1');
+    await browser.evaluate('expireWorkbenchDeadline()');
+    await user.see(retry + '?.checkVisibility() && ' + retry + '?.disabled === false');
+    await user.see(shell + '.innerText.includes("AIRK Workbench did not respond.")');
+    assert.equal(await browser.evaluate(shell + '.innerText.includes("Connecting to the Workbench…")'), false);
+    await user.press(retry);
+    await user.see(readyPosts + '.length === 2 && ' + shell + '.innerText.includes("Connecting to the Workbench…")');
+    await user.see('workbenchDeadlines.size === 1');
+    await emit({ type: 'state', state: initialState() });
+    await user.see('workbenchDeadlines.size === 0 && !(' + retry + ') && !' + shell + '.innerText.includes("Connecting to the Workbench…")');
 });
 
 test('Management export menu preserves all eight exact complete and selected actions', { skip: browserSkip }, async () => {
