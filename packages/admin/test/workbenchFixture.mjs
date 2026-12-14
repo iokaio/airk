@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The browser Workbench of one project with two indexes, and how a person finds its controls.
 // A test passes `answer` for the replies that it changes or holds back.
+import assert from 'node:assert/strict';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
 import { indexes, project, respond, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { adminBundle } from './adminBundle.mjs';
@@ -155,7 +156,9 @@ export async function withWorkbench(path, exercise, answer = () => undefined, ex
   try {
     browser = await browserHarness();
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-    await browser.call('Page.navigate', { url: fixture.origin + path });
+    // The browser answers a navigation that it gave up with a reason, and then keeps the empty page.
+    const { errorText } = await browser.call('Page.navigate', { url: fixture.origin + path });
+    assert.equal(errorText, undefined, 'the page opens');
     await exercise({ browser, fixture, user: person(browser) });
   } finally {
     try { await browser?.close(); } finally { await fixture.close(); }
