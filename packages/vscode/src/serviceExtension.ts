@@ -187,6 +187,7 @@ interface SetupStatus {
     readonly action: string | undefined;
     readonly message: string;
     readonly rows?: readonly SetupRow[];
+    readonly folderOpen?: boolean;
     readonly nextAction?: { title: string; command: string };
     readonly complete?: boolean;
     readonly expanded?: boolean;
@@ -234,7 +235,7 @@ function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Ev
                     undefined, execution ? 'check' : 'shield'),
             ];
             const rows = (snapshot.rows ?? []).map(row => {
-                const label = row.id === 'R5' && row.state === 'next' ? 'No folder indexed'
+                const label = row.id === 'R5' && row.state === 'next' ? (snapshot.folderOpen ? 'No folder indexed' : 'No folder is open.')
                     : row.id === 'R6' && row.state === 'waiting' ? snapshot.outdated ? 'Indexing progress' : 'Text indexing is in progress'
                     : row.id === 'R8' && row.state === 'done' ? 'Project available'
                     : (row.state === 'done' ? row.label : row.sentence).replace(/[.]$/, '');
@@ -724,16 +725,17 @@ export class SplitExtension implements vscode.Disposable {
         const windowScopeReady = observed.indexId && scopeChecked
             ? Boolean(selection?.index_ids.includes(observed.indexId)
                 && selection.project_ids.some(id => observed.projectIds?.includes(id))) : undefined;
+        const folderOpen = Boolean(this.setupFolder());
         const rows = setupReadiness({ ...observed, host: 'vscode', installed: true, serviceRunning: true,
             workspaceTrusted: vscode.workspace.isTrusted, nativeExecution: nativeExecutionAllowed(),
-            indexCount: this.setupFolder() ? observed.indexCount : 0, windowScopeReady });
+            indexCount: folderOpen ? observed.indexCount : 0, windowScopeReady });
         const first = firstUnmet(rows);
         const commands: Partial<Record<SetupRow['id'], string>> = {
             R3: 'airk.manageWorkspaceTrust', R4: 'airk.enableNativeExecution', R5: 'airk.setupAddFolder',
             R6: 'airk.setupViewProgress', R8: 'airk.management2.workspace',
         };
         const command = first && commands[first.id];
-        const title = first?.id === 'R5' && !this.setupFolder() ? 'Add a folder' : first?.action?.label;
+        const title = first?.id === 'R5' && !folderOpen ? 'Add a folder' : first?.action?.label;
         const nextAction = command && title ? { title, command }
             : observed.outdated ? { title: 'Check again', command: 'airk.checkAgain' } : undefined;
         const indexing = first?.id === 'R6' && observed.textReady === 'building';
@@ -743,10 +745,10 @@ export class SplitExtension implements vscode.Disposable {
             ? 'Indexing progress may be out of date.' + (count ? ' Last reported: ' + count : '')
             : 'AIRK is reading this folder.' + (count ? ' ' + count : '');
         const message = !first ? 'AIRK is set up.' : indexing ? indexingMessage
-            : first.id === 'R5' && !this.setupFolder() ? 'AIRK Service is running. Add a folder to begin.'
+            : first.id === 'R5' && !folderOpen ? 'AIRK Service is running. Add a folder to begin.'
             : first.id === 'R8' && observed.projectHasIndex === false ? 'Text search is ready, but no project covers this folder.'
             : first.state === 'not_known' && observed.checking ? 'Checking AIRK Service and setup.' : first.sentence;
-        return { ...base, message, rows: rows.filter(row => row.id === 'R5' || row.id === 'R6' || row.id === 'R8'),
+        return { ...base, message, folderOpen, rows: rows.filter(row => row.id === 'R5' || row.id === 'R6' || row.id === 'R8'),
             action: !first ? 'airk.workbench2.open' : indexing ? 'airk.setupViewProgress' : 'airk.showSetup',
             complete: !first, expanded: this.setupExpanded, nextAction, checking: observed.checking, indexing,
             outdated: observed.outdated, recent: this.recentSetupRows, recentUnavailable: this.recentSetupUnavailable };

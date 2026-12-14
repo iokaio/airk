@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { observeSetupIndex, SetupObservationReader } from '../setupObservation';
 import { RecentSetupProjects } from '../recentSetupProjects';
+import { setupBinding, setupCatalogDetail, setupIndex, setupIndexProgress, setupIndexStatus } from './setupNativeFixtures';
 
 function deferred<T>() {
     let release!: (value: T) => void;
@@ -66,26 +67,78 @@ test('recent projects retain five IDs with current names and no paths across rel
     assert.deepEqual(await reloaded.validate(async () => assert.fail('Unreadable storage must not trigger service reads.'), () => true), []);
 });
 
-test('progress for the first index uses its catalog binding when the status read is refused', async () => {
-    const index = 'idx_' + '9'.repeat(32), binding = '8'.repeat(64);
-    const methods: unknown[] = [];
-    const result = await observeSetupIndex({
-        async json(argv) {
-            assert.deepEqual(argv, ['index', 'status', '--index', index]);
-            throw Error('The text index has not published.');
+test('CLI status and control distinguish published, building, failed and paused text indexes', async t => {
+    const cases = [
+        { name: 'published with idle progress', published: true, state: 'idle', expected: { textReady: 'ready' } },
+        { name: 'first build running without work in status', published: false, state: 'running',
+            expected: { textReady: 'building', textFilesDone: 96, textFilesTotal: 312 } },
+        { name: 'finished since last read even if progress is older', published: true, state: 'running', expected: { textReady: 'ready' } },
+        { name: 'failed on the first build', published: false, state: 'failed', expected: { textReady: 'failed' } },
+        { name: 'paused on the first build', published: false, state: 'paused', expected: {} },
+        { name: 'unpublished and no active build', published: false, state: 'idle', expected: {} },
+    ] as const;
+    for (const example of cases) await t.test(example.name, async () => {
+        const status = setupIndexStatus(example.published);
+        assert.equal(Object.hasOwn(status.structuredContent, 'work'), false);
+        const methods: unknown[] = [];
+        const facts = await observeSetupIndex({
+            async json(argv) {
+                assert.deepEqual(argv, ['index', 'status', '--index', setupIndex]);
+                return status;
+            },
+            async invoke() { return assert.fail('Progress uses control, with no additional CLI invocation.'); },
+            async control(method) {
+                methods.push(method);
+                return methods.length === 1 ? setupCatalogDetail(setupIndex) : setupIndexProgress(example.state);
+            },
+        }, setupIndex);
+        assert.deepEqual(facts, example.expected);
+        assert.deepEqual(methods, [
+            { catalog_detail: { entity: { kind: 'index', id: setupIndex }, expected_catalog_revision: null } },
+            ...(example.published ? [] : [{ progress: { project: setupBinding } }]),
+        ]);
+    });
+});
+
+test('Check again waits for a timer observation, then reads the index once', { timeout: 5000 }, async () => {
+    const entered = deferred<void>(), release = deferred<void>();
+    const first = deferred<void>();
+    let reads = 0;
+    let timer: (() => void) | undefined;
+    let now = 0;
+    const reader = new SetupObservationReader({
+        async folder() { return { indexId: setupIndex, indexCount: 1 }; },
+        async index() {
+            if (++reads === 2) {
+                entered.release();
+                await release.promise;
+            }
+            return reads === 3 ? { textReady: 'ready' } : { textReady: 'building', textFilesDone: reads, textFilesTotal: 3 };
         },
-        async invoke() { return assert.fail('Progress does not run a second CLI command.'); },
-        async control(method) {
-            methods.push(method);
-            return methods.length === 1 ? { status: 'catalog_detail', detail: {
-                item: { kind: 'index', value: { id: index, backing: { binding } } },
-            } } : { status: 'progress', observation: { job: { kind: 'index', state: 'running' },
-                progress: { captured_files: 96, total_files: 312 } } };
-        },
-    }, index);
-    assert.deepEqual(methods, [
-        { catalog_detail: { entity: { kind: 'index', id: index }, expected_catalog_revision: null } },
-        { progress: { project: binding } },
-    ]);
-    assert.deepEqual(result, { textReady: 'building', textFilesDone: 96, textFilesTotal: 312 });
+        agent: async () => false,
+        changed() { if (reader.observation.textFilesDone === 1) first.release(); },
+    }, { now: () => now, later(callback) { timer = callback; return () => { timer = undefined; }; } });
+    reader.setFocused(true);
+    reader.setVisible(true);
+    await reader.refresh('fixture', 'Harbor Atlas');
+    await first.promise;
+    assert.ok(timer);
+    now = 10_000;
+    timer();
+    await entered.promise;
+    const explicit = reader.refresh('fixture', 'Harbor Atlas', true);
+    const secondClick = reader.refresh('fixture', 'Harbor Atlas', true);
+    try {
+        // The folder and index reads resolve on successive microtasks, before this
+        // checkpoint, if an explicit refresh was started alongside the held timer.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(reads, 2);
+        assert.equal(reader.observation.textFilesDone, 1);
+    } finally {
+        release.release();
+        await Promise.all([explicit, secondClick]);
+        reader.dispose();
+    }
+    assert.equal(reads, 3);
+    assert.equal(reader.observation.textReady, 'ready');
 });

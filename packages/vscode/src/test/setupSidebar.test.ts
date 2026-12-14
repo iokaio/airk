@@ -6,6 +6,7 @@ import test from 'node:test';
 import { Airkctl as RealAirkctl, type AirkctlOptions } from '../airkctl';
 import type { AirkctlState } from '../airkctl/states';
 import { SetupObservationReader } from '../setupObservation';
+import { setupBinding, setupCatalogDetail, setupIndexProgress, setupIndexStatus } from './setupNativeFixtures';
 
 type Child = { label?: string; command?: { command: string }; iconPath?: { id: string } };
 type ViewProvider = { getChildren(item?: Child): readonly Child[] | PromiseLike<readonly Child[]> };
@@ -103,7 +104,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     agentRead?(): Promise<unknown>;
     clock?: ProgressClock;
     initialSidebarVisible?: boolean;
-    setup?: { folder: string; index: string; project: string; status(): Promise<unknown>;
+    setup?: { folder: string; index: string; project: string; status(): Promise<SetupIndexReply>;
         inScope?: boolean | (() => boolean); notCovered?(): boolean; noProject?(): boolean; removed?(): boolean };
 } = {}): Promise<void> {
     const disposable = () => ({ dispose() {} });
@@ -231,9 +232,19 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 get state() { return state; }
                 get checkingForCommand() { return this.commandChecks > 0; }
                 checkForCommand = RealAirkctl.prototype.checkForCommand;
+                private setupProgress = setupIndexProgress('idle');
                 session = {
-                    json: async (argv: readonly string[]) => argv[0] === 'index' ? options.setup!.status()
-                        : options.agentRead ? options.agentRead() : options.agentInventory,
+                    json: async (argv: readonly string[]) => {
+                        if (argv[0] !== 'index') {
+                            assert.equal(argv[0], 'agents');
+                            return options.agentRead ? options.agentRead() : options.agentInventory;
+                        }
+                        assert.deepEqual(argv, ['index', 'status', '--index', options.setup!.index]);
+                        this.setupProgress = setupIndexProgress('idle');
+                        const reply = await options.setup!.status();
+                        this.setupProgress = reply.progress;
+                        return reply.status;
+                    },
                     invoke: async () => {
                         const setup = options.setup!;
                         setupFolderReads++;
@@ -246,8 +257,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
                                 index_ids: [setup.index], project_ids: [setup.project] },
                         }) };
                     },
-                    control: async () => ({ status: 'catalog_detail', detail: { item: options.setup!.removed?.() ? null
-                        : { kind: 'index', value: { id: options.setup!.index } } } }),
+                    control: async (method: { progress?: unknown }) => {
+                        const setup = options.setup!;
+                        if (method.progress) {
+                            assert.deepEqual(method, { progress: { project: setupBinding } });
+                            return this.setupProgress;
+                        }
+                        assert.deepEqual(method, { catalog_detail: { entity: { kind: 'index', id: setup.index }, expected_catalog_revision: null } });
+                        return setupCatalogDetail(setup.index, setup.removed?.());
+                    },
                 };
                 async openAdmin(args: readonly string[]) {
                     browserOpens.push([...args]);
@@ -396,14 +414,15 @@ const checkedAgents = { findings: [], blockers: [], entries: [{
     serverKey: 'airk', transport: 'https', status: 'ok',
 }] };
 
-function indexReply(content: Record<string, unknown>) {
-    return { status: 'tool_result', result: { isError: false, structuredContent: content } };
-}
-
-function buildingReply(done: number, total: number) {
-    return indexReply({ index_state: 'unavailable', work: { progress: { job: { kind: 'index', state: 'running' },
-        progress: { captured_files: done, total_files: total } } } });
-}
+type SetupIndexReply = { status: unknown; progress: ReturnType<typeof setupIndexProgress> };
+const settledReply = (state: 'ready' | 'paused' | 'failed'): SetupIndexReply => ({
+    status: setupIndexStatus(state === 'ready'),
+    progress: setupIndexProgress(state === 'ready' ? 'idle' : state),
+});
+const buildingReply = (done: number, total: number): SetupIndexReply => ({
+    status: setupIndexStatus(false),
+    progress: setupIndexProgress('running', done, total),
+});
 
 const noAgentEntries = { entries: [], blockers: [], findings: [] };
 
@@ -508,8 +527,8 @@ test('losing focus stops progress and refocus reads once without using the old r
     } }, agentInventory: noAgentEntries });
 });
 
-test('failed or removed indexes stop the progress timer and leave both surfaces out of indexing', { timeout: 5000 }, async t => {
-    for (const end of ['failed', 'removed'] as const) await t.test(end, async () => {
+test('failed, paused or removed indexes stop the progress timer and leave both surfaces out of indexing', { timeout: 5000 }, async t => {
+    for (const end of ['failed', 'paused', 'removed'] as const) await t.test(end, async () => {
         const clock = new ProgressClock();
         let ended = false;
         await inExtension(ready, async host => {
@@ -524,7 +543,7 @@ test('failed or removed indexes stop the progress timer and leave both surfaces 
             assert.ok(host.status.tooltip?.startsWith(summary.label ?? 'missing setup summary'));
         }, { clock, setup: { ...atlasSetup, removed: () => ended && end === 'removed', async status() {
             if (!ended || end === 'removed') return buildingReply(7, 15);
-            return indexReply({ index_state: 'unavailable', work: { progress: { job: { kind: 'index', state: 'failed' } } } });
+            return settledReply(end);
         } }, agentInventory: noAgentEntries });
     });
 });
@@ -553,7 +572,7 @@ test('the first text publication rereads the project once before showing setup c
     }, { clock, setup: { ...atlasSetup, noProject: () => !projectExists, inScope: () => projectExists, async status() {
         if (++reads === 1) return buildingReply(11, 11);
         projectExists = true;
-        return indexReply({ index_state: 'available' });
+        return settledReply('ready');
     } }, agentInventory: noAgentEntries });
 });
 
@@ -569,7 +588,7 @@ test('a failed optional agent check leaves both setup surfaces ready', { timeout
         assert.deepEqual(rows.map(row => row.label), ['AIRK is set up.', 'Show setup']);
         assert.equal(host.context('airk.setup.agentConnected'), false);
         assert.equal(clock.due, undefined);
-    }, { clock, setup: { ...atlasSetup, inScope: true, async status() { return indexReply({ index_state: 'available' }); } },
+    }, { clock, setup: { ...atlasSetup, inScope: true, async status() { return settledReply('ready'); } },
         async agentRead() { agentReads++; throw Error('Fixture agent inventory refused.'); } });
 });
 
@@ -610,9 +629,7 @@ test('sidebar and status share the first text index, file counts and scoped prog
     }, { setup: { ...atlasSetup, inScope: true, async status() {
         entered.resolve();
         await delayed.promise;
-        return phase === 'ready' ? indexReply({ index_state: 'available' })
-            : indexReply({ index_state: 'unavailable', work: { progress: { job: { kind: 'index', state: 'running' },
-                progress: { captured_files: 96, total_files: 312 } } } });
+        return phase === 'ready' ? settledReply('ready') : buildingReply(96, 312);
     } }, agentInventory: checkedAgents });
 });
 
@@ -632,8 +649,7 @@ test('Add this folder opens the prefilled form and refocus reads the new index w
         assert.match(host.status.tooltip ?? '', /AIRK is reading this folder[.] 2 of 11 files[.]/);
     }, { setup: { ...atlasSetup, notCovered: () => unindexed, async status() {
         assert.equal(unindexed, false);
-        return indexReply({ index_state: 'unavailable', work: { progress: { job: { kind: 'index', state: 'running' },
-            progress: { captured_files: 2, total_files: 11 } } } });
+        return buildingReply(2, 11);
     } }, agentInventory: { entries: [], blockers: [], findings: [] } });
 });
 
@@ -657,8 +673,18 @@ test('published text without a current scope offers Choose folders and retains f
         assert.equal(host.context('airk.setup.searched'), undefined);
     }, { setup: { ...atlasSetup, async status() {
         if (failRead) throw Error('fixture read refused');
-        return indexReply({ index_state: 'available' });
+        return settledReply('ready');
     } }, agentInventory: { entries: [], blockers: [], findings: [] } });
+});
+
+test('the Setup sidebar distinguishes an empty window from an unindexed folder', async () => {
+    await inExtension(ready, async host => {
+        const rows = await sidebarRows(host.provider, 'Setup');
+        assert.ok(rows.some(row => row.label === 'No folder is open.'));
+        assert.ok(!rows.some(row => row.label === 'No folder indexed'));
+        assert.ok(rows.some(row => row.command?.command === 'airk.setupAddFolder' && row.label === 'Add a folder'));
+        assert.equal(host.setupFolderReads(), 0);
+    });
 });
 
 test('the AIRK sidebar shows setup and routes without opening or closing its editor', async () => {

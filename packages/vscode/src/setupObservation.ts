@@ -79,18 +79,11 @@ export async function observeSetupIndex(session: Session, indexId: string): Prom
     if (detail.status === 'fulfilled' && !detail.value) return { removed: true };
     let noPublicationObserved = false;
     if (status.status === 'fulfilled') {
-        const response = record(status.value), tool = record(response.result);
-        if (response.status === 'tool_result' && tool.isError === false) {
-            const content = record(tool.structuredContent);
-            const member = Array.isArray(content.members) ? content.members.map(record).find(row =>
-                row.index_id === indexId && row.outcome === 'complete' && row.is_error === false) : undefined;
-            const body = content.schema === 'airk.combined-read/1'
-                ? record(record(member?.result).structuredContent ?? member?.result) : content;
-            const publication = statusSummary(body).indexState;
+        const tool = record(status.value);
+        if (tool.isError === false) {
+            const publication = statusSummary(record(tool.structuredContent)).indexState;
             if (publication === 'available') return { textReady: 'ready' };
             noPublicationObserved = publication === 'unavailable';
-            const evidence = textWork(body.work);
-            if (evidence.textReady !== undefined) return evidence;
         }
     }
     const binding = detail.status === 'fulfilled' ? record(detail.value?.backing).binding : undefined;
@@ -154,7 +147,7 @@ export class SetupObservationReader {
     private folderReadFailed = false;
     private build?: { since: number; checkedAt: number; backedOff: boolean };
     private readOnFocus = false;
-    private pollInFlight = false;
+    private pollRequest?: { generation: number; done: Promise<void> };
     private cancelPoll?: () => void;
 
     constructor(private readonly reads: Reads, private readonly time: Timing = timing) {}
@@ -175,11 +168,12 @@ export class SetupObservationReader {
             this.reads.changed();
         }
         if (!key || !folder) return Promise.resolve();
-        if (this.request) {
-            if (!explicit) return this.request;
+        const active = this.request ?? (this.pollRequest?.generation === this.generation ? this.pollRequest.done : undefined);
+        if (active) {
+            if (!explicit) return active;
             // An explicit check after an edit needs observations newer than the read already in flight.
             if (!this.repeat) {
-                const pending: Promise<void> = this.request.then(() => {
+                const pending: Promise<void> = active.then(() => {
                     if (this.repeat !== pending || this.key !== key) return;
                     this.repeat = undefined;
                     return this.refresh(key, folder, true);
@@ -271,8 +265,7 @@ export class SetupObservationReader {
                 next.indexCount = next.indexId = next.projectHasIndex = next.projectIds = undefined;
                 this.applyText(next, {});
             } else {
-                // An inconclusive reply says nothing about the end of a build we already observed.
-                if (next.textReady === 'building' && text.textReady === undefined) return true;
+
                 this.applyText(next, text);
             }
             return false;
@@ -305,14 +298,18 @@ export class SetupObservationReader {
 
     private schedulePoll(): void {
         const build = this.build, folder = this.folder, index = this.observation.indexId;
-        if (!this.focused || this.cancelPoll || this.pollInFlight || !build || !folder || !index || this.observation.checking) return;
+        if (!this.focused || this.cancelPoll || this.pollRequest || !build || !folder || !index || this.observation.checking) return;
         const interval = build.backedOff || !this.visible ? BACKGROUND_PROGRESS_INTERVAL
             : build.checkedAt - build.since < FAST_PROGRESS_PERIOD ? FAST_PROGRESS_INTERVAL : SLOW_PROGRESS_INTERVAL;
         const delay = this.readOnFocus ? 0 : Math.max(0, build.checkedAt + interval - this.time.now());
         const generation = this.generation, focus = this.focusRevision;
         this.cancelPoll = this.time.later(() => {
             this.cancelPoll = undefined;
-            void this.poll(folder, index, generation, focus);
+            const done = this.poll(folder, index, generation, focus).finally(() => {
+                this.pollRequest = undefined;
+                this.schedulePoll();
+            });
+            this.pollRequest = { generation, done };
         }, delay);
     }
 
@@ -320,21 +317,15 @@ export class SetupObservationReader {
         const current = () => this.focused && this.focusRevision === focus && this.generation === generation
             && this.observation.indexId === index;
         if (!current()) return;
-        this.pollInFlight = true;
         this.readOnFocus = false;
-        try {
-            const next = { ...this.observation };
-            const indexFailed = await this.readIndex(next, index);
-            if (!current()) return;
-            let folderFailed = this.folderReadFailed;
-            const published = next.textReady === 'ready';
-            if (published) folderFailed = await this.readFolder(next, folder);
-            if (!current()) return;
-            this.publish(next, folderFailed, indexFailed, indexFailed || (published && folderFailed));
-        } finally {
-            this.pollInFlight = false;
-            this.schedulePoll();
-        }
+        const next = { ...this.observation };
+        const indexFailed = await this.readIndex(next, index);
+        if (!current()) return;
+        let folderFailed = this.folderReadFailed;
+        const published = next.textReady === 'ready';
+        if (published) folderFailed = await this.readFolder(next, folder);
+        if (!current()) return;
+        this.publish(next, folderFailed, indexFailed, indexFailed || (published && folderFailed));
     }
 
     private stopPoll(): void {

@@ -1,0 +1,95 @@
+{
+  "sources": {
+    "catalogDetail": "crates/airkctl/src/cli/tests.rs native inspect fixture: detail(index())",
+    "progress": "crates/airkctl/src/cli/workbench/tests.rs vector_index_status_distinguishes_live_build_phases response",
+    "idle": "crates/airk-core/src/service.rs LEGACY_REPLY"
+  },
+  "catalogDetail": {
+    "status": "catalog_detail",
+    "detail": {
+      "namespace": "04040404040404040404040404040404",
+      "revision": 1,
+      "item": {
+        "kind": "index",
+        "value": {
+          "id": "idx_01010101010101010101010101010101",
+          "name": "Fixture",
+          "backing": {
+            "binding": "0505050505050505050505050505050505050505050505050505050505050505",
+            "root": "/source",
+            "data_root": "/data",
+            "collection": "fixture"
+          },
+          "definition_revision": 1,
+          "source_revision": 1,
+          "policy": null,
+          "tombstone": false,
+          "source_import": "complete"
+        }
+      }
+    },
+    "capabilities": {
+      "maximum_registry_schema": 2,
+      "authority_contract": 1,
+      "policy_contract": 1,
+      "production_activation_enabled": true
+    }
+  },
+  "progress": {
+    "status": "progress",
+    "project": "1111111111111111111111111111111111111111111111111111111111111111",
+    "observation": {
+      "worker": {
+        "service": "22222222222222222222222222222222",
+        "worker": "33333333333333333333333333333333",
+        "project": "1111111111111111111111111111111111111111111111111111111111111111",
+        "fencing_generation": 1
+      },
+      "current_fencing_generation": 1,
+      "job": {
+        "id": "4444444444444444444444444444444444444444444444444444444444444444",
+        "project": "1111111111111111111111111111111111111111111111111111111111111111",
+        "kind": "vectors",
+        "state": "running",
+        "fencing_generation": 1,
+        "attempts": 1,
+        "outcome": null
+      },
+      "observed_unix_ms": 3723000,
+      "progress": {
+        "job": "4444444444444444444444444444444444444444444444444444444444444444",
+        "grant": "55555555555555555555555555555555",
+        "sequence": 2,
+        "phase": "embedding",
+        "paused": false,
+        "stalled": false,
+        "elapsed_ms": 3000,
+        "phase_elapsed_ms": 2000,
+        "phase_totals_ms": {},
+        "last_advance_age_ms": 1000,
+        "unpaused_idle_ms": 1000,
+        "captured_files": 0,
+        "extracted_files": 0,
+        "prepared_changes": 0,
+        "committed_changes": 0,
+        "publications": 0,
+        "verified_objects": 0,
+        "indexed_files": null,
+        "total_files": null,
+        "completed_semantic_units": null,
+        "publication": null
+      }
+    }
+  },
+  "idle": {
+    "status": "progress",
+    "project": "1111111111111111111111111111111111111111111111111111111111111111",
+    "observation": null,
+    "pending_job": null,
+    "queued_jobs": [],
+    "queue_truncated": null,
+    "project_paused": null,
+    "pending_paused": null,
+    "observed_unix_ms": null
+  }
+}
