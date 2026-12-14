@@ -4027,14 +4027,103 @@ fn airkctl_agent_connections_match_airk() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
+fn prepare_agent_settings_fixture(root: &Path) -> anyhow::Result<()> {
+    use airk_process::bounded_command::{Invocation, execute_with_timeout};
+    use anyhow::Context as _;
+    use std::time::Duration;
+
+    fn git_path(path: &Path) -> anyhow::Result<&str> {
+        let path = path.to_str().context("fixture path is not UTF-8")?;
+        Ok(path.strip_prefix(r"\\?\").unwrap_or(path))
+    }
+    // Eligibility is actual isolated Git/npm configuration, never an override
+    // of the user's environment or the production whole-file retention fence.
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|candidate| candidate.is_absolute() && candidate.is_file())
+        .ok_or_else(|| anyhow::anyhow!("Git is required for the retained-edit fixture"))?
+        .canonicalize()?;
+    let git_run = |arguments: &[&str]| -> anyhow::Result<()> {
+        let mut args = vec![
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-C",
+            git_path(root)?,
+        ];
+        args.extend_from_slice(arguments);
+        let output = execute_with_timeout(&Invocation::new(&git, &args), Duration::from_secs(5))?;
+        anyhow::ensure!(output.success, "fixture Git setup failed: {}", output.text);
+        Ok(())
+    };
+    git_run(&["init", "--quiet", "--template="])?;
+    let excludes = root.join("empty-excludes");
+    fs::write(&excludes, b"")?;
+    git_run(&["config", "core.excludesFile", git_path(&excludes)?])?;
+    fs::write(root.join(".gitignore"), b".airk/\n")?;
+    fs::write(root.join("package.json"), br#"{"name":"airk-agent-integration-fixture","version":"0.0.0","packageManager":"npm@11.12.1","files":["payload"],"main":"payload/main.js"}"#)?;
+    fs::create_dir(root.join("payload"))?;
+    fs::write(root.join("payload/main.js"), b"fixture\n")?;
+    Ok(())
+}
+
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
+fn retained_agent_settings(
+    report: &Value,
+    settings: &Path,
+    earlier: &[u8],
+) -> anyhow::Result<Value> {
+    use anyhow::Context as _;
+    let path = report["recovery"]["path"]
+        .as_str()
+        .context("missing retained settings copy")?;
+    let copy = Path::new(path);
+    let directory = copy.parent().context("missing retained transaction")?;
+    let canonical = copy.canonicalize()?;
+    let archive = settings
+        .parent()
+        .context("settings file has no parent")?
+        .join(".airk/agent-edits/v1")
+        .canonicalize()?;
+    let relative = canonical.strip_prefix(&archive)?;
+    anyhow::ensure!(relative.components().count() == 2);
+    let transaction = relative
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(std::ffi::OsStr::to_str)
+        .context("missing retained transaction name")?;
+    anyhow::ensure!(
+        transaction.len() == 32
+            && transaction
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    assert_eq!(
+        relative.file_name().and_then(std::ffi::OsStr::to_str),
+        Some(if cfg!(windows) { "before" } else { "prepared" })
+    );
+    anyhow::ensure!(
+        fs::read(&canonical)? == earlier,
+        "earlier settings differed"
+    );
+    Ok(json!({
+        "path": path,
+        "message": format!(
+            "The recovery copy at {path} holds your earlier settings. When you no longer need the copy, you can delete its folder at {}.",
+            directory.display(),
+        ),
+    }))
+}
+
 /// Current URL-only configuration on the real service, including all three
 /// native manual entries, retained repair/remove and refused legacy sources.
 #[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Result<()> {
     use airk_core::agent_manual::{ManualClient, ManualScope};
-    use airk_process::bounded_command::{Invocation, execute_with_timeout};
-    use std::time::Duration;
+    use anyhow::Context as _;
+    use std::collections::BTreeMap;
     // Ctl runs in-process. Isolate every user-level destination in a child and
     // exercise a documented hook refusal independently of any real installation.
     const CHILD: &str = "AIRK_TEST_PROJECT_CONNECT_HOME";
@@ -4118,34 +4207,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             .strip_prefix(r"\\?\")
             .unwrap_or(project.to_str().unwrap()),
     );
-    // Eligibility is actual isolated Git/npm configuration, never an override
-    // of the user's environment or the production whole-file retention fence.
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|directory| directory.join(if cfg!(windows) { "git.exe" } else { "git" }))
-        .find(|candidate| candidate.is_absolute() && candidate.is_file())
-        .ok_or_else(|| anyhow::anyhow!("Git is required for the retained-edit fixture"))?
-        .canonicalize()?;
-    let git_run = |arguments: &[&str]| -> anyhow::Result<()> {
-        let mut args = vec![
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            project.to_str().unwrap(),
-        ];
-        args.extend_from_slice(arguments);
-        let output = execute_with_timeout(&Invocation::new(&git, &args), Duration::from_secs(5))?;
-        anyhow::ensure!(output.success, "fixture Git setup failed: {}", output.text);
-        Ok(())
-    };
-    git_run(&["init", "--quiet", "--template="])?;
-    let excludes = project.join("empty-excludes");
-    fs::write(&excludes, b"")?;
-    git_run(&["config", "core.excludesFile", excludes.to_str().unwrap()])?;
-    fs::write(project.join(".gitignore"), b".airk/\n")?;
-    fs::write(project.join("package.json"), br#"{"name":"airk-agent-integration-fixture","version":"0.0.0","packageManager":"npm@11.12.1","files":["payload"],"main":"payload/main.js"}"#)?;
-    fs::create_dir(project.join("payload"))?;
-    fs::write(project.join("payload/main.js"), b"fixture\n")?;
+    prepare_agent_settings_fixture(&project)?;
     for directory in [".codex", ".vscode"] {
         airk_cli::local_ipc::prepare_root(&project.join(directory))?;
     }
@@ -4193,6 +4255,22 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     let endpoint = success(ctl(&["endpoint"])?);
     let url = endpoint["url"].as_str().unwrap();
     let folder = project.to_str().unwrap();
+
+    let action_recoveries =
+        |actions: &[Value], mut earlier: BTreeMap<_, String>| -> anyhow::Result<()> {
+            for action in actions {
+                let file = Path::new(action["file"].as_str().context("missing edited file")?)
+                    .canonicalize()?;
+                let source = earlier.remove(&file).context("unexpected edited file")?;
+                assert_eq!(
+                    action["recovery"],
+                    retained_agent_settings(action, &file, source.as_bytes())?
+                );
+            }
+            assert!(earlier.is_empty());
+            Ok(())
+        };
+
     let mut connected_files = Vec::new();
     for (client, name, report_name, relative, original) in originals {
         let file = config_file(relative);
@@ -4232,7 +4310,8 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             connected,
             json!({"schema":1,"client":report_name,"scope":"project", "file":file,
             "serverKey":"airk","url":url,"configuredScope":null,"changed":true,"manual":manual,
-            "hooks":{"skipped":format!("{flavor}'s user configuration requires an absolute home folder")}})
+            "hooks":{"skipped":format!("{flavor}'s user configuration requires an absolute home folder")},
+            "recovery":retained_agent_settings(&connected, &file, original.as_bytes())?})
         );
         assert!(!Path::new(HOOK_HOME).exists());
         let text = fs::read_to_string(&file)?;
@@ -4259,6 +4338,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         ])?);
         let mut expected = connected;
         expected["changed"] = json!(false);
+        expected.as_object_mut().unwrap().remove("recovery");
         assert_eq!(unchanged, expected);
         assert_eq!(fs::read_to_string(&file)?, text);
         connected_files.push((client, file, text));
@@ -4313,6 +4393,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     }
     // Stale endpoint and credential fields are recognized; repair preserves
     // every other field and removes the retired authority rather than re-enrolling.
+    let mut stale_inputs = BTreeMap::new();
     for (client, file, text) in &connected_files {
         let stale = if *client == ManualClient::Codex {
             text.replace(url, "https://127.0.0.1:1/mcp").replace(
@@ -4334,7 +4415,8 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             );
             serde_json::to_string_pretty(&value)?
         };
-        fs::write(file, stale)?;
+        fs::write(file, &stale)?;
+        stale_inputs.insert(file.canonicalize()?, stale);
     }
     let stale = list()?;
     let findings = stale["findings"].as_array().unwrap();
@@ -4357,6 +4439,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         assert_eq!(action["url"], url);
         assert_eq!(action["problem"], "https_unknown_connection");
     }
+    action_recoveries(actions, stale_inputs)?;
     for (client, file, text) in &connected_files {
         let repaired = fs::read_to_string(file)?;
         if *client == ManualClient::Codex {
@@ -4377,8 +4460,11 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     // https:// URL, no credential) is AIRK's, an endpoint mismatch, and repair
     // rewrites it to the live http:// endpoint.
     let legacy = url.replacen("http://", "https://", 1);
+    let mut legacy_inputs = BTreeMap::new();
     for (_, file, text) in &connected_files {
-        fs::write(file, text.replace(url, &legacy))?;
+        let legacy = text.replace(url, &legacy);
+        fs::write(file, &legacy)?;
+        legacy_inputs.insert(file.canonicalize()?, legacy);
     }
     let old = list()?;
     let findings = old["findings"].as_array().unwrap();
@@ -4398,18 +4484,23 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         assert_eq!(action["url"], url);
         assert_eq!(action["problem"], "https_endpoint_mismatch");
     }
+    action_recoveries(actions, legacy_inputs)?;
     for (_, file, text) in &connected_files {
         assert_eq!(fs::read_to_string(file)?, *text);
     }
     assert_eq!(list()?["findings"], json!([]));
     let no_op = success(ctl(&["repair", "--project-folder", folder, "--no-user"])?);
     assert_eq!(no_op, json!({"schema":1,"actions":[],"blockers":[]}));
+    let remove_inputs = connected_files
+        .iter()
+        .map(|(_, file, source)| Ok((file.canonicalize()?, source.clone())))
+        .collect::<std::io::Result<_>>()?;
     let removed = success(ctl(&["remove", "--project-folder", folder, "--no-user"])?);
-    assert_eq!(removed["actions"].as_array().unwrap().len(), 3, "{removed}");
+    let actions = removed["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 3, "{removed}");
+    action_recoveries(actions, remove_inputs)?;
     assert!(
-        removed["actions"]
-            .as_array()
-            .unwrap()
+        actions
             .iter()
             .all(|action| action["changed"] == true && action["error"].is_null()),
         "{removed}"
@@ -4488,16 +4579,19 @@ fn compare_isolated_hook_round_trip(
 
     let installation = service.installation();
     let control = &installation.control;
-    // Keep the vendor profile under the disposable Git/npm fixture so the
-    // actual retained-edit owner can protect its whole-file recovery copies.
-    let vendor_home = project.join("vendor-config");
-    airk_cli::local_ipc::prepare_root(&vendor_home)?;
+    // The attested console client accepts only its own disposable profile.
+    // Keep the same Git/npm recovery proof inside that private profile.
+    let vendor_home = installation.root.join("tmp").canonicalize()?;
+    prepare_agent_settings_fixture(&vendor_home)?;
     let config = vendor_home.join("settings.json");
-    fs::write(&config, br#"{"keep":"isolated-profile"}"#)?;
+    let original = br#"{"keep":"isolated-profile"}"#;
+    fs::write(&config, original)?;
     let hook = |action: &str| -> anyhow::Result<Value> {
         let output = std::process::Command::new(&installation.airkctl)
             .creation_flags(0x08000000)
             .env("CLAUDE_CONFIG_DIR", &vendor_home)
+            .env_remove("CODEX_HOME")
+            .env_remove("COPILOT_HOME")
             .args(["--output", "json", "--service-runtime-dir"])
             .arg(control)
             .args([
@@ -4520,10 +4614,12 @@ fn compare_isolated_hook_round_trip(
             .all(|event| event["installed"] == false)
     );
     let command = before["command"].clone();
+    let installed_edit = hook("install")?;
     assert_eq!(
-        hook("install")?,
+        installed_edit,
         json!({"schema": 1, "client": "claude", "file": config, "command": command,
-            "action": "install", "changed": true})
+            "action": "install", "changed": true,
+            "recovery": retained_agent_settings(&installed_edit, &config, original)?})
     );
     let installed = hook("status")?;
     assert!(
@@ -4556,10 +4652,13 @@ fn compare_isolated_hook_round_trip(
         success(applied)["digest"],
         serde_json::to_value(document.digest)?
     );
+    let before_repair = fs::read(&config)?;
+    let repaired_edit = hook("repair")?;
     assert_eq!(
-        hook("repair")?,
+        repaired_edit,
         json!({"schema": 1, "client": "claude", "file": config, "command": command,
-            "action": "repair", "changed": true})
+            "action": "repair", "changed": true,
+            "recovery": retained_agent_settings(&repaired_edit, &config, &before_repair)?})
     );
     assert_eq!(hook("status")?, installed);
     let value: Value = serde_json::from_slice(&fs::read(&config)?)?;
@@ -4585,9 +4684,12 @@ fn compare_isolated_hook_round_trip(
     assert!(!control.join("agent-sessions.json").try_exists()?);
     assert!(!control.join("workbench-records").try_exists()?);
 
+    let before_removal = fs::read(&config)?;
+    let removed_edit = hook("remove")?;
     assert_eq!(
-        hook("remove")?,
-        json!({"schema": 1, "client": "claude", "file": config, "action": "remove", "changed": true})
+        removed_edit,
+        json!({"schema": 1, "client": "claude", "file": config, "action": "remove", "changed": true,
+            "recovery": retained_agent_settings(&removed_edit, &config, &before_removal)?})
     );
     assert_eq!(hook("status")?, before);
     let value: Value = serde_json::from_slice(&fs::read(&config)?)?;

@@ -45,6 +45,12 @@ test-group = "storage-heavy"
 [test-groups.native-service]
 max-threads = 1
 
+# The retained-edit fixture counts real Git proofs against their native deadline.
+[[profile.ci.overrides]]
+filter = 'package(airk-cli) & binary(tools) & test(=airkctl_agents_connect_list_repair_remove_on_a_live_service)'
+test-group = "native-service"
+threads-required = "num-test-threads"
+
 # Linux CLI integration cases start independent native fixtures with short
 # wire deadlines. Use the same slot across those binaries to bound host load.
 [[profile.ci.overrides]]

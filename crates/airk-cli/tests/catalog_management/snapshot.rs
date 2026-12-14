@@ -45,6 +45,13 @@ pub(super) fn retained(
     let instance = observation.instance;
     let sample = Arc::new(envelope["result"].clone());
     let expected = Arc::new(input.clone());
+    // Both Admin transports request vector counts inside the shared route.
+    // The framed body and the separate CLI progress request keep their original shape.
+    let mut expected_dispatch = input.clone();
+    if matches!(read, Read::Progress) {
+        expected_dispatch["progress"]["include_vector_counts"] = true.into();
+    }
+    let expected_dispatch = Arc::new(expected_dispatch);
     let fixture = tempfile::tempdir()?;
     let control = fixture.path().join("sample");
     prepare_root(&control)?;
@@ -57,14 +64,14 @@ pub(super) fn retained(
             instance,
         );
         let dispatch: NativeDispatch = Arc::new({
-            let expected = expected.clone();
+            let expected = expected_dispatch;
             let sample = sample.clone();
             move |method, check| {
                 let response = (|| -> Result<ControlResponse> {
                     check().map_err(anyhow::Error::msg)?;
                     ensure!(
                         serde_json::to_value(method)? == *expected,
-                        "editor requested another observation"
+                        "editor {op} dispatched a different native request"
                     );
                     Ok(serde_json::from_value((*sample).clone())?)
                 })();
@@ -78,7 +85,7 @@ pub(super) fn retained(
             let (status, editor_view) = editor.call(op, &input)?;
             ensure!(
                 status == 200 && editor_view == envelope,
-                "editor changed the frozen HTTP envelope"
+                "editor changed the frozen HTTP {op} envelope"
             );
             let (args, projection): (Vec<&str>, &Value) = match read {
                 Read::Health => (vec!["service", "health"], &envelope["result"]),

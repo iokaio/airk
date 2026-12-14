@@ -773,8 +773,9 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 );
             }
             if args["topic"] == "commands" && args["max_bytes"] == 4096 {
-                // The 158 catalog entries plus the introduction and blank line.
-                assert_bounded_help_page(&body, 1, 160, 160, None)?;
+                // The 157 public commands plus the introduction and blank line.
+                // Standalone Workbench Send no longer appears in the catalog.
+                assert_bounded_help_page(&body, 1, 159, 159, None)?;
             } else if args["command"] == "airk" {
                 // The retained root parser guide still needs two pages at 4 KiB.
                 assert_bounded_help_page(&body, 1, 43, 89, Some(44))?;
