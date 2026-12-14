@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { admitAdminUiRequest, parseAdminUiRequest, type AdminUiContext, type AdminUiObservation, type Operation } from './adminUiContract';
-import { AirkctlSession, type AdminIdentity } from './airkctl/session';
+import { admitAdminUiRequest, parseAdminUiRequest, type AdminUiContext, type AdminUiObservation, type AdminUiReply, type Operation } from './adminUiContract';
+import { AirkctlSession, SessionError, type AdminIdentity } from './airkctl/session';
 import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
-import type { MutationPreparation, SuccessEnvelope } from './generated/i3';
+import type { FailureEnvelope, MutationPreparation, SuccessEnvelope } from './generated/i3';
 
 type Pending = { operation: Operation; body: unknown; acknowledgment: { kind: 'ok'; status: number; envelope: SuccessEnvelope }; preparation: MutationPreparation };
 const PREPARED = new Set<Operation>(['jobs.retry', 'catalog.policy_resume', 'recovery.plan_create', 'service.stop', 'service.restart']);
+/** The answer for a read, or a first request for a change, that never left VS Code. AIRK never saw it, so nothing changed. */
+const notSent = (cause: string): AdminUiReply => ({ httpStatus: 503, body: JSON.stringify({ schema: 'airk-admin/1', ok: false,
+    error: { code: 'admin_request_not_sent', class: 'unavailable', retryable: true, native: { code: cause } } } satisfies FailureEnvelope) });
 /** Private host custody, deliberately absent from Memento and renderer state. */
 export class AdminUiHost {
     private captured?: { identity: AdminIdentity; pending: Map<string, Pending>; preparingJobRetry: boolean };
@@ -94,8 +97,15 @@ export class AdminUiHost {
                     held.pending.delete(result.acknowledged);
             }
             return { epoch: request.epoch, current: context().epoch === request.epoch && this.captured === held, reply } satisfies AdminUiObservation;
-        } catch {
-            return { epoch: request.epoch, current: context().epoch === request.epoch && this.captured === held,
+        } catch (cause) {
+            const current = context().epoch === request.epoch && this.captured === held;
+            // After a first status the call has run, whatever became of a later read of its reply.
+            if (cause instanceof SessionError && !cause.sent && observedStatus === null) {
+                // A call about an earlier action says nothing about that action, which stays unresolved.
+                return { epoch: request.epoch, current, reply: handle === undefined ? notSent(cause.code)
+                    : { transport: true, httpStatus: null, message: 'AIRK did not send this request. The outcome of the original action is still unknown. Check the original request again.' } } satisfies AdminUiObservation;
+            }
+            return { epoch: request.epoch, current,
                 reply: { transport: true, httpStatus: observedStatus, message: 'The original native Admin outcome was not received. Recover the original prepared action; do not submit a replacement.' } } satisfies AdminUiObservation;
         } finally {
             if (preparingJobRetry) held.preparingJobRetry = false;
