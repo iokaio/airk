@@ -341,7 +341,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-03 VS Code Search and agent turn | 02, 10 | VS Code Workbench parts of WP-01, WP-02, WP-05, WP-07, WP-09, WP-10, WP-11, WP-13, WP-14 and WP-21 | S-106, S-107, S-108 | A | SCR-02 |
 | SCR-04 Evidence and Context, both hosts | 09 | WP-12; WP-15 except its terminal part | S-105 | A | SCR-03 |
 | SCR-05 Records and Activity, both hosts | 03 | The rest of WP-09, including the review forms and Help articles; WP-16 record lookup and export labels; WP-21 Help article wording | S-097, S-145 | C | SCR-03, SCR-08 |
-| SCR-06 Agents, both hosts, and VS Code Management | 04 | WP-08 consumers and visible parts; WP-20; WP-05, WP-06 and WP-21 for VS Code Management | S-123 | B | SCR-01, native agent catalog; its Overview checklist waits for the SCR-02 readiness module |
+| SCR-06 Agents, both hosts, and VS Code Management | 04 | WP-08 consumers and visible parts; WP-20; WP-05, WP-06 and WP-21 for VS Code Management | S-123 | C | SCR-01, SCR-10, native agent catalog; its Overview checklist waits for the SCR-02 readiness module |
 | SCR-07 VS Code status bar and setup | 06 | WP-04; WP-01 for VS Code Management, the side bar and the installer bootstrap | S-106 as built by SCR-03 | B | SCR-06, SCR-02 readiness module |
 | SCR-08 Browser Overview and other Management pages | 07 | The rest of WP-17; WP-01 browser Overview; WP-02 Management banners, exports and the 401 page; WP-18 display in every host; the local model check that SCR-01 removes from Add a folder, placed on Local scoring status (S-014, required before the candidate) | S-008; S-004 as built by SCR-01 | C | SCR-02, C-110 |
 | SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
@@ -349,7 +349,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 
 **Progress, 13 December 2026.** SCR-09 landed at `7d791281a`; its F4 key and `airk open` messages wait for SCR-01. SCR-10 is being built from approved drawings. SCR-01 is being finished for handoff. SCR-06 has approved drawings and waits for SCR-01.
 
-**Added on 13 December 2026: upgrade in place on Linux and macOS** (decision 131). Lane B, before SCR-06 stage 2. A person on the published 1.9.0 can install 1.9.1 over it and keep the indexes, settings and records. The proof starts from the real 1.9.0 packages and covers interruption and resume, a service that does not start, a refused downgrade, and foreign files. SCR-10 adds the matching text for both platforms after the native change is approved.
+**Added on 13 December 2026: upgrade in place on Linux and macOS** (decision 131). Lane B builds it (decision 132). SCR-06 moves to lane C, after SCR-10 and SCR-01, so that the Agents screens do not wait. A person on the published 1.9.0 can install 1.9.1 over it and keep the indexes, settings and records. The proof starts from the real 1.9.0 packages and covers interruption and resume, a service that does not start, a refused downgrade, and foreign files. SCR-10 adds the matching text for both platforms after the native change is approved.
 
 Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract, settings edits and hook command (landed), and WP-08a (Gemini CLI).
 
@@ -397,7 +397,7 @@ Serialize schema and generated declaration edits across all lanes. Review Rust c
 
 | Lane A in order | Lane B in order | Lane C in order | Checkpoint |
 | --- | --- | --- | --- |
-| SCR-03 | SCR-06 → SCR-07 | SCR-09 → SCR-10 | The same journey works in VS Code and the terminal, starting from an installer. |
+| SCR-03 | Linux and macOS upgrade → SCR-07 | SCR-09 → SCR-10 → SCR-06 | The same journey works in VS Code and the terminal, starting from an installer. |
 
 ### Wave 3 · Evidence, records, Management and Gemini
 
