@@ -441,7 +441,11 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ),
         (
             "workbench-terminal-chat",
-            vec!["workbench --console", "F1 to browse Actions", "F8 or Ctrl+C"],
+            vec![
+                "workbench --console",
+                "F1 to browse Actions",
+                "F8 or Ctrl+C",
+            ],
         ),
         (
             "workbench-terminal-send",
