@@ -614,3 +614,59 @@ async fn console_paints_search_notice_and_sends_w2_before_the_held_read_replies(
     )
     .await
 }
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn down_keeps_the_passage_list_visible_during_scope_check() -> anyhow::Result<()> {
+    use super::terminal::{Event, Input, Screen, plain_test_frame};
+    use std::sync::{Arc, Mutex};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("control");
+    let mut scope = Scope::fixture(root.clone(), Instant::now());
+    scope.renewal = Some(
+        LeaseRenewal::window(&root, scope.instance, scope.window, &scope.lease, 30_000).unwrap(),
+    );
+    let scope = Arc::new(scope);
+    let call = scope.clone();
+    let tick = scope.renewal.as_ref().unwrap().tick_handle();
+    let list = Screen::new(
+        "Search",
+        "Field notes",
+        "Indexed passages",
+        "1. Power relay\n2. Relay timing",
+    );
+    let frame = Arc::new(Mutex::new(plain_test_frame(&list, "")));
+    let screen = frame.clone();
+    crate::workbench::window::renewal_test::while_reading(
+        &root,
+        || {
+            // The service holds the scope request. The list must still be painted.
+            let frame = frame.lock().unwrap();
+            assert!(frame.contains("1. Power relay"));
+            assert!(frame.contains("2. Relay timing"));
+            assert!(!frame.contains("Checking project scope…"));
+            tick();
+        },
+        move || {
+            let pending = Screen::new(
+                "Search",
+                "Field notes",
+                "Workbench",
+                "Checking project scope…",
+            );
+            let event = Event::Key(Input::Down);
+            assert!(event.checks_scope());
+            event.before_scope_check(
+                Some(&pending),
+                |pending| {
+                    *screen.lock().unwrap() = plain_test_frame(pending, "");
+                    Ok(())
+                },
+                || call.tool("airk_status", call.selection_arguments.clone()),
+            )?
+        },
+        move || drop(scope),
+    )
+    .await
+}

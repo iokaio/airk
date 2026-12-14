@@ -248,6 +248,19 @@ impl Event {
         })
     }
 
+    pub fn before_scope_check<R>(
+        &self,
+        pending: Option<&Screen<'_>>,
+        paint: impl FnOnce(&Screen<'_>) -> Result<(), ErrorLine>,
+        read: impl FnOnce() -> R,
+    ) -> Result<R, ErrorLine> {
+        // Navigation keeps the current frame while the service checks its scope.
+        match (self, pending) {
+            (Self::Key(Input::Up | Input::Down | Input::Full), _) | (_, None) => Ok(read()),
+            (_, Some(screen)) => before_read(screen, paint, read),
+        }
+    }
+
     pub fn checks_scope(&self) -> bool {
         matches!(
             self,

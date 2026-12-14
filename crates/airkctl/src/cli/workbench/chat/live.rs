@@ -683,15 +683,17 @@ impl Chat {
                     // Periodic lease and scope maintenance leaves the current view in place.
                     terminal::Event::Refresh | terminal::Event::Idle => None,
                 };
-                let current = if let Some(notice) = notice {
-                    let text = match &event {
-                        terminal::Event::Run(line) => line,
-                        _ => filter.as_deref().unwrap_or(input),
-                    };
-                    self.scope_with_notice(terminal, view, notice, text)?
-                } else {
-                    self.scope.search_binding()
+                let text = match &event {
+                    terminal::Event::Run(line) => line,
+                    _ => filter.as_deref().unwrap_or(input),
                 };
+                let pending =
+                    notice.map(|notice| Screen::new(view, &self.project.name, "Workbench", notice));
+                let current = event.before_scope_check(
+                    pending.as_ref(),
+                    |screen| terminal.paint(screen, text, 0).map(|_| ()),
+                    || self.scope.search_binding(),
+                )?;
                 if let Err(error) = &current
                     && reconnect::drop_class(error).is_some()
                 {
