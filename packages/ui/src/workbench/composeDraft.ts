@@ -115,6 +115,13 @@ export function evidenceBytesLine(count: number, attached: boolean): string {
   return '0 bytes will be sent · ' + bytes(count) + ' kept in the draft';
 }
 
+/** The sign-in command that the service names in an agent's status, if it names one. */
+export function signInCommand(statusLabel: string | undefined): string | undefined {
+  return /\bRun `([^`]+)`/.exec(statusLabel ?? '')?.[1];
+}
+
+export const helperCommand = (projectId: string): string => 'airk workbench --web --project ' + projectId;
+
 export type ComposerFacts = {
   host: 'browser' | 'vscode';
   projectId: string;
@@ -148,13 +155,12 @@ export function composerReadiness(facts: ComposerFacts): ComposerReadiness {
   if (!facts.agentsChecked) return blocked('Checking agents…');
   if (facts.helperMissing) {
     return blocked('Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
-      'command', 'airk workbench --web --project ' + facts.projectId);
+      'command', helperCommand(facts.projectId));
   }
   if (!facts.agentCount) return blocked('Install an agent, then press Refresh agents.', 'agents');
   if (!facts.agent) return blocked('Choose an agent.');
   if (!facts.agent.available) {
-    // The service names the sign-in command. This page never supplies one of its own.
-    const command = /\bRun `([^`]+)`/.exec(facts.agent.statusLabel ?? '')?.[1];
+    const command = signInCommand(facts.agent.statusLabel);
     return command ? blocked('Sign in to ' + facts.agent.name + ' to preview this turn.', 'command', command)
       : blocked(facts.agent.statusLabel || facts.agent.name + ' is not available. Press Refresh agents.', 'refresh');
   }

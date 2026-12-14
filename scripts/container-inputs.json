@@ -329,6 +329,7 @@
     "packages/ui/src/resultPresenter.ts",
     "packages/ui/src/review.ts",
     "packages/ui/src/searchCounts.ts",
+    "packages/ui/src/setupReadiness.ts",
     "packages/ui/src/terms.ts",
     "packages/ui/src/usagePresentation.ts",
     "packages/ui/src/workbench/caseReview.ts",

@@ -573,6 +573,7 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/presentation.ts
 !packages/ui/src/resultPresenter.ts
 !packages/ui/src/searchCounts.ts
+!packages/ui/src/setupReadiness.ts
 !packages/ui/src/workbench/caseReview.ts
 !packages/ui/src/workbench/caseScreen.ts
 !packages/ui/src/workbench/composeDraft.ts

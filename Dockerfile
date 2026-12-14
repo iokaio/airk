@@ -433,6 +433,7 @@ COPY packages/ui/src/nativeHelp.ts ./packages/ui/src/nativeHelp.ts
 COPY packages/ui/src/presentation.ts ./packages/ui/src/presentation.ts
 COPY packages/ui/src/resultPresenter.ts ./packages/ui/src/resultPresenter.ts
 COPY packages/ui/src/searchCounts.ts ./packages/ui/src/searchCounts.ts
+COPY packages/ui/src/setupReadiness.ts ./packages/ui/src/setupReadiness.ts
 COPY packages/ui/src/workbench/caseReview.ts ./packages/ui/src/workbench/caseReview.ts
 COPY packages/ui/src/workbench/caseScreen.ts ./packages/ui/src/workbench/caseScreen.ts
 COPY packages/ui/src/workbench/composeDraft.ts ./packages/ui/src/workbench/composeDraft.ts
