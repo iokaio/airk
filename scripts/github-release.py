@@ -277,7 +277,7 @@ def interface_previews(version, commit, tag=None):
     screens = publication.listing_screen_urls(version)
     if screens:
         captions = ("AIRK Workbench in VS Code", "AIRK Workbench in the browser", "AIRK Workbench console",
-                    "AIRK Management in VS Code", "AIRK Admin in the browser")
+                    "AIRK Management in VS Code", "AIRK Management in the browser")
         return ("\n## Screenshots\n\n"
                 + "".join(f"![{caption}]({url})\n\n" for caption, url in zip(captions, screens))
                 + "Owner-approved 1.9 screens with fictional data, archived in docs/design/screens.\n")

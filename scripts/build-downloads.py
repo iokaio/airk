@@ -59,7 +59,7 @@ PLACEHOLDER = "screenshot-placeholder.svg"
 SCREENSHOTS = {
     "airk-admin-web.png": ("Admin in the browser",
                            "Index library, activity, scoring and service status, opened with airk open.",
-                           "AIRK Admin in the browser showing a fictional fixture index"),
+                           "AIRK Management in the browser showing a fictional fixture index"),
     "airk-workbench-web.png": ("Workbench in the browser",
                                "Search indexed evidence, preview exactly what an agent will receive, then Send.",
                                "AIRK Workbench in the browser with cited search results from a fictional fixture"),

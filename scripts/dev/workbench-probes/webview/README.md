@@ -7,7 +7,7 @@ contributions.
   stale cache repair and service absence.
 - `run.cjs` launches one private VS Code process with fresh user-data and extension
   directories, one isolated debug AIRK pair, and a loopback bundle fixture. The
-  real AIRK Admin static endpoints are also inspected to test whether a service
+  real AIRK Management static endpoints are also inspected to test whether a service
   manifest is actually available.
 
 The loopback bundle fixture is synthetic deliberately: if the native service

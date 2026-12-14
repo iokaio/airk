@@ -125,7 +125,7 @@ impl Unified {
     fn project_required(&self) -> Value {
         failure(
             "PROJECT_REQUIRED",
-            "This connection serves several projects and has no default. Ask the user to set a default project for this agent connection in AIRK Admin, or pass project from the CLI.",
+            "This connection serves several projects and has no default. Ask the user to set a default project for this agent connection in AIRK Management, or pass project from the CLI.",
         )
     }
     async fn help(&self, mut args: Map<String, Value>) -> Value {
