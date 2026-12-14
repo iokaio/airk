@@ -1191,8 +1191,8 @@ begin
     RaiseException('The installed ' + Relative + ' changed; its files were preserved.');
 end;
 
-{ Read the one native hook report. Only direct client and skipped fields
-  can leave the parser. Other fields are skipped by JSON structure. }
+{ Recognize the compact native hook report. The setup log records only
+  whether cleanup was incomplete and the exit code. }
 function HookRemovalComplete(Code: Integer; const Output: TExecOutput): Boolean;
 var
   Report, Suffix: String;
