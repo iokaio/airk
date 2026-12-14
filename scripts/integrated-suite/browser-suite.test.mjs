@@ -175,26 +175,23 @@ test('the browser runner opens the cited publication and recipe fixture and foll
         const path = 'fixture/payout.py';
         const index = 'idx_' + '7'.repeat(32);
         await page.setContent(`<li class="wb-citation"><code class="wb-locator">Fixture · ${path} · Lines 1–2</code>
-          <button data-help-action="open-citation" onclick="document.querySelector('.wk-source').hidden=false">Open citation</button></li>
-          <section class="wk-source" hidden>
-            <p>Fixture · ${path} · Lines 1–2</p>
-            <button onclick="document.querySelector('.wb-viewer').hidden=false">Inspect source →</button>
-            <section class="wb-viewer" hidden><p>Fixture · ${path} · Lines 1–2</p><pre>Indexed payout rules</pre>
-              <details><summary>Indexed publication</summary><code>${revision}</code></details></section>
-          </section>
-          <details><summary>Search options · scope and search tools</summary>
+          <button data-help-action="open-citation" onclick="document.querySelector('.passage').hidden=false">payout_rules</button>
+          <div class="passage" hidden><h3>Indexed passage</h3><pre>Indexed payout rules</pre>
+            <details><summary>Details</summary><p>Fixture</p>
+              <details><summary>Raw result</summary><pre>${JSON.stringify({revision})}</pre></details></details></div></li>
+          <details><summary>Saved searches and workflow guides</summary>
             <section aria-label="Saved searches and workflow guides">
-              <label>Recipe index<select onchange="document.querySelector('#recipes').hidden=false">
-                <option value="">Select an index</option><option value="${index}">Fixture</option>
+              <label>Folder for saved searches and guides<select onchange="document.querySelector('#recipes').hidden=false">
+                <option value="">Choose a folder</option><option value="${index}">Fixture</option>
               </select></label>
-              <details id="recipes" hidden><summary>Saved searches and plans</summary><button>List saved recipes</button></details>
+              <details id="recipes" hidden><summary>Saved searches and guides</summary><button>List saved recipes</button></details>
             </section>
           </details>`);
         const c = {page,capture:async () => {}};
         const packet = {ranking:[{origin:{source_relative_path:path,publication_ref:{member:0}}}],
           publication_vector:{members:[{publication:{token:revision}}]}};
         const viewer = await citeWorkbench(c,{path},'fixture',{packet});
-        assert.equal(await viewer.locator('details').getAttribute('open'),'');
+        assert.equal(await viewer.locator('details details').getAttribute('open'),'');
         const panel = await fixtureRecipePanel(c,index);
         assert.equal(await panel.getByRole('combobox').inputValue(),index);
         assert.equal(await panel.getByRole('button',{name:'List saved recipes',exact:true}).isVisible(),true);
@@ -202,9 +199,10 @@ test('the browser runner opens the cited publication and recipe fixture and foll
         await page.setContent(`<section aria-label="Service lifecycle">
           <p role="status">Stop accepted. Service restarted. Sign in again.</p>
         </section>
-        <details><summary>Exact outgoing attachment</summary>
-          <pre aria-label="Attachment text">{"items":[{"origin":{"index_id":"${index}"}}]}</pre>
-        </details>`);
+        <section aria-label="Outgoing message"><details><summary>Details</summary>
+          <details class="airk-technical-details"><summary>Prepared message as JSON</summary>
+            <pre>${JSON.stringify({outcome:{status:'ready',attachment_utf8:JSON.stringify({items:[{origin:{index_id:index}}]})}})}</pre>
+          </details></details></section>`);
         const status = restartedServiceStatus(page);
         const rendered = page.getByRole('region',{name:'Service lifecycle',exact:true}).getByRole('status');
         for (const outcome of [
@@ -226,7 +224,7 @@ test('the browser runner opens the cited publication and recipe fixture and foll
           await rendered.evaluate((node,text) => { node.textContent = text; }, other);
           assert.equal(await status.count(), 0, other);
         }
-        assert.equal(await page.getByLabel('Attachment text').isVisible(), false);
+        assert.equal(await page.locator('.airk-technical-details pre').isVisible(), false);
         const attachment = {items:[{origin:{index_id:index}}]};
         assert.deepEqual(await readPreviewAttachment(page), attachment);
         assert.deepEqual(await readPreviewAttachment(page), attachment);
@@ -272,11 +270,11 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
                   : {schema:'airk-admin/1',ok:true,result:{observation:{instance:'instance-' + generation}}}});
               }
               assert.equal(url.pathname,'/admin/spaces/service/manage/service');
-              const controls = [['stop','Stop'],['restart','Stop for restart']].map(([intent,label]) =>
-                `<label>Type ${intent} service <input oninput="this.parentElement.nextElementSibling.disabled=this.value!=='${intent} service'"></label>
-                <button disabled onclick="document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address. Start it with airk service start.'">${label}</button>`).join('');
+              const controls = [['stop','Stop','Stop AIRK Service'],['restart','Stop for restart','Stop for restart']].map(([intent,label,submit]) =>
+                `<button onclick="this.nextElementSibling.hidden=false">Review ${intent}</button><div hidden><label>Type ${intent} service <input oninput="this.parentElement.nextElementSibling.disabled=this.value!=='${intent} service'"></label>
+                <button disabled onclick="document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address. Start it with airk service start.'">${submit}</button></div>`).join('');
               return route.fulfill({contentType:'text/html',body:`<h1>Service</h1>
-                <details><summary>Restart or stop AIRK</summary>${controls}</details>
+                ${controls}
                 <section aria-label="Service lifecycle"><p role="status"></p></section>`});
             }));
             await step('run both Admin lifecycle actions', () => adminCases['5.8']({

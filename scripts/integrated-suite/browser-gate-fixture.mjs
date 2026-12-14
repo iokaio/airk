@@ -49,8 +49,9 @@ export async function runGateFixture({ project, client, control, folder, entry }
         const query = {id:'i4',query:'wb_probe',path:'api/probe.rs'};
         const search = await searchWorkbench(c,query,{member:index});
         await citeWorkbench(c,query,'i4-citation',search);
+        await visit(c.page, c.origin, '/admin/spaces/' + project + '/workbench/records');
         const recipes = await fixtureRecipePanel(c,index);
-        assert.equal(await recipes.getByRole('combobox',{name:'Recipe index',exact:true}).inputValue(),index);
+        assert.equal(await recipes.getByRole('combobox',{name:'Folder for saved searches and guides',exact:true}).inputValue(),index);
       });
     } finally {
       await context.close();

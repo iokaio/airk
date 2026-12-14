@@ -454,15 +454,11 @@ export const adminCases = {
     const actual = successful(await i3(c.page, 'workbench.scoring_status', {})).scoring;
     await c.compare('same', await c.record('cli-scoring', original), await c.record('i3-scoring', actual));
     const project = await munariumProject(c);
-    const chooser = c.page.getByRole('region', {name:'Choose a project to review scoring options', exact:true});
-    const link = chooser.getByRole('link', {name:project.name + ' scoring options', exact:true});
-    const linkPath = '/admin/spaces/' + project.id + '/workbench/search#local-scoring';
-    assert.equal(await link.getAttribute('href'), linkPath);
-    await link.click();
-    const projectScoring = c.page.locator('.wk-scoring-status:visible');
-    await show(projectScoring, 'CPU scorer Ready');
-    assert.deepEqual(await technicalDetails(projectScoring), original);
-    await c.capture('project-cpu-scorer');
+    // A project has no scoring card of its own. Its old address opens this page.
+    await c.page.goto(c.origin + '/admin/spaces/' + project.id + '/workbench/search#local-scoring');
+    await c.page.waitForURL(c.origin + '/admin/spaces/service/manage/scoring');
+    await exact(scoring, 'heading', 'Local scoring is ready').waitFor();
+    await c.capture('project-scoring-address');
     await open(c, 'scoring');
     await c.record('control-owner', { owner: 'cli', page: 'status' });
     try {
@@ -626,12 +622,21 @@ export const adminCases = {
   }, 90_000),
   '5.12': c => browserStep('Admin 5.12', async () => {
     const project = await munariumProject(c);
+    const rail = exact(c.page,'navigation','Workbench pages');
+    const shown = () => c.page.waitForFunction(([id,name]) => {
+      const menu = document.querySelector('select[data-help-action=choose-project]');
+      return menu?.value === id && menu.selectedOptions[0]?.textContent === name;
+    },[project.id,project.name]);
+    const addFolder = async () => {
+      await exact(rail,'link','Management').click();
+      await button(c.page,'Add a folder').click();
+      await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
+    };
     let signature;
     for (const view of ['overview','agents','logs']) {
       await visit(c.page,c.origin,'/admin/spaces/' + project.id + '/manage/' + view);
-      const rail = c.page.getByRole('navigation',{name:'Project navigation'});
-      await rail.getByRole('link',{name:'Indexes',exact:true}).waitFor();
-      await c.page.locator('.wk-breadcrumb strong').getByText(project.name,{exact:true}).first().waitFor();
+      await exact(rail,'link','Management').waitFor();
+      await shown();
       const current = await rail.evaluate(el => ({
         links:[...el.querySelectorAll('a')].map(a => a.innerText.trim()),
         font:getComputedStyle(el).fontFamily, color:getComputedStyle(el).color,
@@ -640,26 +645,23 @@ export const adminCases = {
       if (signature) assert.deepEqual(current,signature,'project_shell_changed');
       signature = current;
       await c.capture('project-' + view);
-      await rail.getByRole('link',{name:'Indexes',exact:true}).click();
-      await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
+      await addFolder();
       await c.record('shell-' + view,current);
     }
     const helpPath = '/admin/spaces/' + project.id + '/manage/help';
     await visit(c.page,c.origin,helpPath);
     await exact(c.page,'region','Help').waitFor();
     await c.capture('project-help');
-    // The standalone Help route has its own rail. Follow its Workbench link
-    // and verify the project Indexes action where that rail lives.
+    // Help has its own list of guides beside the Workbench menu. Follow its
+    // Workbench link, then add a folder from there.
     const helpRail = c.page.getByRole('region',{name:'Help',exact:true});
     const workbench = helpRail.getByRole('link',{name:'Workbench',exact:true});
     const route = '/admin/spaces/' + project.id + '/workbench/search';
     assert.equal(await workbench.getAttribute('href'),route);
     await workbench.click();
     await c.page.waitForURL(c.origin + route);
-    await c.page.locator('.wk-breadcrumb strong').getByText(project.name,{exact:true}).waitFor();
-    const indexes = c.page.getByRole('navigation',{name:'Project navigation'}).getByRole('link',{name:'Indexes',exact:true});
-    await indexes.click();
-    await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
+    await shown();
+    await addFolder();
   }, 90_000),
   '5.13': c => browserStep('Admin 5.13', async () => {
     const control = await exitEvidence.exitControl(c);

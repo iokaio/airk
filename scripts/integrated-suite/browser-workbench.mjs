@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { body, catalogRows, exact, HarnessFailure, MissingInput, visit, withScoring } from './browser-common.mjs';
+import { body, catalogRows, exact, HarnessFailure, MissingInput, technicalDetails, visit, withScoring } from './browser-common.mjs';
 import { navigateEntry } from './browser-signin.mjs';
 import { startProcessMonitor } from './browser-process-monitor.mjs';
 
@@ -26,20 +26,14 @@ const openView = async (c, name, base = boundProject(c)) => {
   c.action({page:base + name});
   await visit(c.page, c.origin, base + name);
 };
-const queryInput = page => page.locator('#wb-query:visible').first();
+const queryInput = page => page.getByRole('searchbox',{name:'Search this project',exact:true});
+const searchMenu = (page, name) => exact(page.getByRole('search'),'combobox',name);
 
 async function search(c, query, { suffix = query.id, member, compare = true } = {}) {
   const {page} = c, input = queryInput(page);
   await input.waitFor();
-  const options = page.getByText('Search options · scope and search tools',{exact:true});
-  if (await options.isVisible() && !await page.locator('#wb-search-index:visible').count()) await options.click();
-  const kind = page.locator('#wb-search-kind:visible');
-  if (await kind.count()) await kind.selectOption('passages');
-  const scope = page.locator('#wb-search-index:visible');
-  if (await scope.count()) {
-    if (member !== undefined) await scope.selectOption(member);
-    else await scope.selectOption({label:'munarium'});
-  }
+  await searchMenu(page,'Type').selectOption('passages');
+  await searchMenu(page,'Scope').selectOption(member ?? {label:'munarium'});
   await input.fill(query.query);
   const request = page.waitForResponse(response => {
     if (!response.url().endsWith('/search.call')) return false;
@@ -54,7 +48,7 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
   const original = packet.result?.result;
   assert.ok(original, 'Browser search response omitted the retained native read');
   const webReceipt = await c.record(suffix + '-web',original);
-  await page.locator('.wb-citations, #wb-results, .wk-selection-state').first().waitFor({state:'attached'});
+  await page.locator('.wk-task .wb-citations, .wk-task .empty').first().waitFor();
   await c.capture('search-' + suffix);
   if (compare) {
     const arguments_ = sent.method?.tools_call?.arguments;
@@ -76,27 +70,24 @@ async function cite(c, query, suffix, prior) {
   const locator = page.locator('.wb-locator').filter({hasText:' · ' + query.path + ' · '});
   const result = page.locator('.wb-citation:visible').filter({has:locator});
   await result.locator('[data-help-action=open-citation]').first().click();
-  // The graphical Workbench keeps the cited-revision viewer inside the current
-  // source card until Inspect source is chosen (889e03901, 3 December 2026).
-  const inspect = page.locator('.wk-source:visible').getByRole('button',{name:'Inspect source →',exact:true});
-  if (await inspect.count() && !await page.locator('.wb-viewer:visible').count()) {
-    await page.locator('.wk-source:visible').getByText(query.path,{exact:false}).first().waitFor();
-    await inspect.first().click();
-  }
-  const viewer = page.locator('.wb-viewer:visible').filter({has:page.locator('pre')}).first();
+  // The passage opens under its result.
+  const viewer = result.filter({has:page.getByRole('heading',{name:'Indexed passage',exact:true})}).first();
   await viewer.waitFor();
   const contents = await viewer.innerText();
-  assert.ok(contents.includes(query.path), 'Viewer did not render the expected cited path');
-  assert.match(await viewer.locator(':scope > pre').innerText(), /\S/, 'Viewer has no indexed lines');
+  assert.ok(contents.includes(query.path), 'The opened result did not name the expected cited path');
+  const passage = viewer.locator('.passage');
+  assert.match(await passage.locator(':scope > pre').innerText(), /\S/, 'The opened passage has no indexed lines');
   const payload = body(packet);
   const revisions = new Set(payload.ranking.filter(row => row.origin.source_relative_path === query.path)
     .map(row => payload.publication_vector.members[row.origin.publication_ref.member].publication.token));
-  const disclosure = viewer.locator('details.airk-technical-details:visible');
-  await disclosure.locator(':scope > summary').click();
-  const publication = disclosure.locator(':scope > pre');
+  const details = passage.locator(':scope > details');
+  await details.locator(':scope > summary').click();
+  const raw = details.locator(':scope > details');
+  await raw.locator(':scope > summary').click();
+  const publication = raw.locator(':scope > pre');
   await publication.waitFor({state:'visible'});
   const {revision} = JSON.parse(await publication.innerText());
-  assert.ok(revisions.has(revision), 'Viewer did not render the cited indexed publication');
+  assert.ok(revisions.has(revision), 'The opened passage did not come from the cited indexed publication');
   await c.capture('citation-' + suffix);
   return viewer;
 }
@@ -235,13 +226,14 @@ async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
   await c.capture(suffix);
 }
 
+/** Saved searches are kept on the Records page. */
 export async function fixtureRecipePanel(c, index) {
   const {page} = c;
-  const area = page.getByRole('region',{name:'Saved searches and workflow guides'});
-  if (!await area.isVisible()) await page.getByText('Search options · scope and search tools',{exact:true}).click();
-  await area.getByRole('combobox',{name:'Recipe index',exact:true}).selectOption(index);
+  const area = exact(page,'region','Saved searches and workflow guides');
+  if (!await area.isVisible()) await page.locator('summary').filter({hasText:/^Saved searches and workflow guides$/}).click();
+  await exact(area,'combobox','Folder for saved searches and guides').selectOption(index);
   if (!await button(area,'List saved recipes').isVisible()) {
-    await area.getByText('Saved searches and plans',{exact:true}).click();
+    await area.locator('summary').filter({hasText:/^Saved searches and guides$/}).click();
   }
   return area;
 }
@@ -281,9 +273,10 @@ async function fixtureRecipeList(c, area, project, index) {
 
 async function withFixtureSearchRecipe(c, fixture, project, base, exercise) {
   const title = 'AIRK integrated suite test search · ' + fixture.name;
+  await openView(c,'records',base);
   const area = await fixtureRecipePanel(c,fixture.index);
   await area.getByLabel('Record name',{exact:true}).fill(title);
-  await button(area,'Use current search text').click();
+  await area.getByLabel('Search query',{exact:true}).fill(fixture.query.query);
   const requestSeen = c.page.waitForRequest(request => recipeOperation(request,'save_query'));
   let id;
   try {
@@ -303,24 +296,24 @@ async function withFixtureSearchRecipe(c, fixture, project, base, exercise) {
     await exercise();
     if (saved.status === 'recording_off') throw new MissingInput('The fixture policy disables saved search recording');
     assert.equal(saved.status,'saved');
-    await openView(c,'search',base);
+    await openView(c,'records',base);
     const history = await fixtureRecipePanel(c,fixture.index);
     const listed = (await fixtureRecipeList(c,history,project,fixture.index)).find(row => row.ref.id === id);
     assert.equal(listed?.ref.class,'saved_query','The saved fixture search was absent after reopening Workbench');
     assert.equal(listed.record.title,title);
-    await history.getByText(title,{exact:true}).waitFor();
+    await button(history,title).waitFor();
     await c.record('search-history',{index_id:fixture.index,id,title,listed:true});
     await c.capture('reopened-search-history');
   } finally {
     if (id) await c.restore(async () => {
-      await openView(c,'search',base);
+      await openView(c,'records',base);
       const panel = await fixtureRecipePanel(c,fixture.index);
       const visible = (await fixtureRecipeList(c,panel,project,fixture.index)).find(row => row.ref.id === id);
       if (!visible) return;
       assert.equal(visible.ref.class,'saved_query');
       assert.equal(visible.record.title,title);
-      const row = panel.getByText(title,{exact:true}).locator('..');
-      const preview = await recipeMutation(c.page,'preview_removal',button(row,'Preview removal'));
+      await button(panel,title).click();
+      const preview = await recipeMutation(c.page,'preview_removal',button(panel,'Preview removal'));
       assert.equal(preview.preview?.id,id);
       assert.equal(preview.preview.title,title);
       const confirmation = panel.getByRole('group',{name:'Review recipe removal'});
@@ -347,16 +340,24 @@ async function persistFixtureNote(c) {
   assert.ok(state?.path,'Installed service state location is missing');
   const database = join(state.path,'workbench-records','records.sqlite3');
   const note = fixtureNotePrefix + ' · ' + fixture.name;
-  await openView(c,'search',base);
-  await search(c,fixture.query,{member:fixture.index,compare:false});
-  await withFixtureSearchRecipe(c,fixture,project,base,() => saveAndReopenFixtureNote(c,fixture,base,database,note));
+  await withFixtureSearchRecipe(c,fixture,project,base,async () => {
+    await openView(c,'search',base);
+    await search(c,fixture.query,{member:fixture.index,compare:false});
+    await saveAndReopenFixtureNote(c,fixture,base,database,note);
+  });
+}
+
+const workbenchMenu = page => page.getByRole('navigation',{name:'Workbench pages',exact:true});
+
+async function addToContext(result) {
+  await result.locator('[data-help-action=add-to-context]').click();
+  await result.locator('[data-help-action=add-to-context][aria-pressed=true]').waitFor();
 }
 
 async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
-  await c.page.locator('[data-help-action=open-citation]:visible').first().click();
-  const source = c.page.locator('.wk-source:visible').filter({hasText:fixture.query.path});
-  await source.locator('[data-help-action=graphical-add]').click();
-  await exact(c.page,'link','Local records').click();
+  const result = c.page.locator('.wb-citation:visible').filter({hasText:fixture.query.path}).first();
+  await addToContext(result);
+  await exact(workbenchMenu(c.page),'link','Records').click();
   await c.page.waitForURL(c.origin + base + 'records');
   await c.capture('fixture-note-form');
   const area = c.page.getByRole('region',{name:'Review decisions',exact:true});
@@ -397,14 +398,15 @@ async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
 
 export {search as searchWorkbench, cite as citeWorkbench};
 
+/** The exact attachment, from the whole preview that the review keeps under Details. */
 export async function readPreviewAttachment(page) {
-  const summary = page.locator('summary').filter({hasText: /^Exact outgoing attachment$/});
-  await summary.waitFor({state:'visible'});
-  const disclosure = summary.locator('..');
-  if (await disclosure.getAttribute('open') === null) await summary.click();
-  const packet = disclosure.getByLabel('Attachment text', {exact:true});
-  await packet.waitFor({state:'visible'});
-  return JSON.parse(await packet.textContent());
+  const review = exact(page,'region','Outgoing message');
+  await review.waitFor({state:'visible'});
+  const details = review.locator(':scope > details');
+  if (await details.getAttribute('open') === null) await details.locator(':scope > summary').click();
+  const preview = await technicalDetails(details);
+  assert.equal(preview.outcome.status, 'ready');
+  return JSON.parse(preview.outcome.attachment_utf8);
 }
 
 export const workbenchCases = {
@@ -455,19 +457,13 @@ export const workbenchCases = {
     const base = boundProject(c);
     for (const [role,prompt] of Object.entries(rolePrompts)) {
       await openView(c,'search',base);
-      await exact(c.page,'link','Workflow guide').click();
-      await button(c.page,'Use ' + role + ' search').click();
-      const viewer = await cite(c,c.queries[0],role.toLowerCase());
-      const add = viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first();
-      await add.click();
+      await addToContext(await cite(c,c.queries[0],role.toLowerCase()));
       const compose = c.page.locator('[data-help-action=message]:visible').first();
       await compose.fill(prompt);
       const send = c.page.locator('[data-help-action=send-turn]:visible');
       assert.equal(await send.isEnabled(), false, 'Send was available before preview');
       const client = c.page.locator('[data-help-action=client]:visible').first();
-      const settings = c.page.getByText('Client, folder and instructions',{exact:true});
       const refresh = c.page.locator('[data-help-action=check-helper]');
-      if (!await refresh.isVisible()) await settings.click();
       if (!await client.inputValue()) await refresh.click();
       await c.page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
       const folder = c.page.locator('[data-help-action=working-folder]').first();
@@ -488,10 +484,10 @@ export const workbenchCases = {
     const ids = fixture.indexes.map(index => index.id).sort();
     assert.equal(new Set(ids).size,2,'two_member_fixture_required');
     await openView(c,'search','/admin/spaces/' + fixture.project + '/workbench/');
-    const selected = c.page.locator('#wb-search-index option:checked');
+    const selected = searchMenu(c.page,'Scope').locator('option:checked');
     const query = {id:'member-scope',query:'brass telescope'};
     for (const [suffix, member, label, expected] of [
-      ['set','','Entire index set',ids],
+      ['set','','Entire project',ids],
       ['member',fixture.indexes[0].id,fixture.indexes[0].name,[fixture.indexes[0].id]],
     ]) {
       const result = await search(c,query,{suffix,member});
@@ -534,7 +530,7 @@ export const workbenchCases = {
       outageEnded = c.expectOutage([new URL(pending.url()).pathname]);
       stopping = c.cli(['service','stop'], {name:'stop'});
       await stopping;
-      const failure = page.getByRole('alert').filter({hasText:/Couldn’t search the selected folders\. Check your folders in Search options, then select Search again\.|retry|unavailable|interrupted|^The service did not answer\. If it is stopped, start it with airk service start/i});
+      const failure = page.getByRole('alert').filter({hasText:/^Search failed\. /});
       await failure.first().waitFor();
       const response = await pending.response();
       const transport = pending.failure();
@@ -559,7 +555,7 @@ export const workbenchCases = {
     await navigateEntry(page,ticket.entry,c.origin);
     await openView(c,'search',base);
     await search(c,query,{suffix:'recovered'});
-    assert.equal(await page.getByRole('alert').filter({hasText:/Couldn’t search the selected folders|retry|interrupted|The service did not answer/i}).count(),0);
+    assert.equal(await page.getByRole('alert').filter({hasText:/Search failed|retry|interrupted|The service did not answer/i}).count(),0);
   },
   '6.9': async c => {
     const base = boundProject(c);
