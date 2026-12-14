@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture the visible cells of a fresh, hidden Win32 console on the fixture service."""
 import ctypes
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
 
+import psutil
 import win32console
 import win32con
 import win32file
@@ -89,7 +92,8 @@ def wait_for(child, width, marker, *, heading=None, empty_composer=False):
             )
         )
         cleared = not empty_composer or any("▌ > Type a prompt or / for commands" in row for row in rows)
-        if title_matches and (marker is None or marker in frame) and cleared:
+        observed = marker(frame) if callable(marker) else marker is None or marker in frame
+        if title_matches and observed and cleared:
             return frame
         if child.poll() is not None:
             raise RuntimeError(f"Console exited with {child.returncode}: {frame}")
@@ -97,7 +101,7 @@ def wait_for(child, width, marker, *, heading=None, empty_composer=False):
     raise TimeoutError(f"Expected {marker!r} in {frame!r}")
 
 
-def key(code, character="\0"):
+def key(code, character="\0", control_state=0):
     record = win32console.PyINPUT_RECORDType(win32console.KEY_EVENT)
     record.KeyDown = True
     record.RepeatCount = 1
@@ -108,10 +112,19 @@ def key(code, character="\0"):
     record.VirtualKeyCode = code
     record.VirtualScanCode = ctypes.windll.user32.MapVirtualKeyW(code, 0)
     record.Char = character
+    record.ControlKeyState = control_state
     stream = win32console.GetStdHandle(win32console.STD_INPUT_HANDLE)
     stream.WriteConsoleInput([record])
     record.KeyDown = False
     stream.WriteConsoleInput([record])
+
+
+def type_and_observe(child, width, text):
+    """Send short key bursts and observe each non-space character being rendered."""
+    for length, letter in enumerate(text, 1):
+        key(0, letter)
+        if letter != " ":
+            wait_for(child, width, "> " + text[:length])
 
 
 def capture(client, control, source, output, catalog_root, width, explicit):
@@ -134,14 +147,12 @@ def capture(client, control, source, output, catalog_root, width, explicit):
             (output / filename).write_text(text, encoding="utf-8")
         save("picker", "Fictional Project", heading="Project picker")
         key(ord("3"), "3")
-        key(win32con.VK_RETURN)
+        key(win32con.VK_F2)
         save("scope", "Intended write folder", heading="Projects and scope")
         key(win32con.VK_F1)
         save("commands", "Type to filter commands", heading="Commands")
         key(win32con.VK_ESCAPE)
-        for ch in "/search settlement":
-            key(ord(ch.upper()), ch)
-        wait_for(child, width, "> /search settlement")
+        type_and_observe(child, width, "/search settlement")
         key(win32con.VK_RETURN)
         save("search", "Indexed passages", heading="Search")
         for ch in "/excerpt 1":
@@ -157,7 +168,115 @@ def capture(client, control, source, output, catalog_root, width, explicit):
             child.wait(timeout=10)
 
 
-if __name__ == "__main__":
+def capture_held_stop(client, control, source, output, project, width):
+    installation = Path(control).resolve(strict=True).parent
+    fixture_client_image(client, installation)
+    profile = installation / "tmp"
+    events_path = output / "held-stop-events.jsonl"
+    handle = win32console.GetStdHandle(win32console.STD_ERROR_HANDLE)
+    handle.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 39, 15))
+    handle.SetConsoleScreenBufferSize(win32console.PyCOORDType(width, 36))
+    handle.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, width - 1, 35))
+
+    def frame(label, text):
+        with (output / "held-stop.txt").open("a", encoding="utf-8") as receipt:
+            print(f"{label} · {width} columns\n{text}", file=receipt)
+
+    def slash(text, marker):
+        for letter in text:
+            key(0, letter)
+        wait_for(child, width, text[-min(24, len(text)):])
+        key(win32con.VK_F2)
+        return wait_for(child, width, marker)
+
+    def read_turn():
+        lines = events_path.read_bytes().split(b"\n")[:-1]
+        return next((row["turn"] for row in map(json.loads, reversed(lines))
+                     if isinstance(row, dict) and row.get("status") in {"turn", "turn_read"}), {})
+
+    args = [client, "--fixture-hold-interrupt", "workbench", "--console", "--project", project,
+            "--adapter", "claude", "--edit-mode", "read-only", "--output", "json"]
+    with events_path.open("xb") as events:
+        child = subprocess.Popen(args, cwd=source, stdout=events)
+    try:
+        wait_for(child, width, "Getting started")
+        type_and_observe(child, width, "/search boundaryneedle")
+        key(win32con.VK_RETURN)
+        frame("Search submitted by typed Enter", wait_for(child, width, "Indexed passages"))
+        slash("/draft Check the indexed policy.", "Outgoing preview")
+        slash("/evidence add 1", "Included evidence: 1")
+        review = slash("/send", "Type SEND")
+        challenge = re.search(r"Type SEND ([0-9a-f]{8})", review)
+        if not challenge:
+            raise AssertionError("No live Send challenge in the verified I4 fixture")
+        type_and_observe(child, width, "SEND " + challenge[1])
+        key(win32con.VK_F2)
+        agent_receipt = profile / "held-console-agent.json"
+
+        def vendor_running(_):
+            turn = read_turn()
+            return (turn.get("phase") == "admitted" and turn.get("stop_status") == "running"
+                    and agent_receipt.is_file())
+
+        running = wait_for(child, width, vendor_running)
+        agent = psutil.Process(json.loads(agent_receipt.read_text(encoding="utf-8"))["process_id"])
+        if Path(agent.exe()).resolve(strict=True) != Path(client).resolve(strict=True):
+            raise AssertionError("The active agent was not the I4 executable")
+        frame("Agent running", running)
+
+        key(ord("C"), "\x03", 8)
+        message = wait_for(child, width, "Stop requested.")
+        if child.poll() is not None:
+            raise AssertionError("Ctrl+C closed the console while stopping")
+        frame("First Ctrl+C left the console open", message)
+
+        def terminal_turn(_):
+            turn = read_turn()
+            return (turn.get("phase") == "terminal" and turn.get("stop_status") == "stopped"
+                    and turn.get("terminal_kind") == "cancelled")
+
+        settled = wait_for(child, width, terminal_turn)
+        if (profile / "held-console-interrupt-received").read_bytes() != b"one matching interrupt":
+            raise AssertionError("The I4 agent did not receive its matching interrupt")
+        try:
+            agent.wait(timeout=8)
+        except psutil.NoSuchProcess:
+            pass
+        frame("Native turn settled, agent process exited", settled)
+
+        start = time.monotonic()
+        key(ord("C"), "\x03", 8)
+        exit_notice = wait_for(child, width, "Press Ctrl+C again within two seconds")
+        if child.poll() is not None or time.monotonic() - start >= 2:
+            raise AssertionError("The first idle Ctrl+C did not leave a two-second repeat window")
+        key(ord("C"), "\x03", 8)
+        if child.wait(timeout=6) != 0:
+            raise AssertionError("The second idle Ctrl+C did not exit cleanly")
+        frame("Second idle Ctrl+C exited cleanly", exit_notice)
+    except Exception:
+        import traceback
+        (output / "held-stop-failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        last = re.sub(r"(?i)(SEND )[0-9a-f]{8}", r"\1[challenge]", cells(width, 36))
+        frame("Last fixture frame before failure", last)
+        raise
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=10)
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--held-stop"]:
+    cli, state, source_root, destination, project = sys.argv[2:7]
+    if len(sys.argv) == 8:
+        capture_held_stop(cli, state, source_root, Path(destination), project, int(sys.argv[7]))
+    else:
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 0
+        subprocess.run([sys.executable, "-B", __file__, *sys.argv[1:], "120"],
+                       creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup,
+                       check=True, timeout=90)
+elif __name__ == "__main__":
     cli, state, source_root, destination, catalog_root = sys.argv[1:6]
     fixture_client_image(cli, Path(state).resolve(strict=True).parent)
     if len(sys.argv) == 8:

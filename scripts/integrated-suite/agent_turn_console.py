@@ -21,7 +21,7 @@ import winerror
 from agent_turn_suite import EDIT_LINE, PAYOUT_PATH, event_rows, fixture_permission, output_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ui-review"))
-from console import cells, key, wait_for
+from console import cells, key, type_and_observe, wait_for
 from console_boards import save
 from console_theme import capture_width
 
@@ -240,9 +240,13 @@ class Console:
         raise TimeoutError("Timed out observing Workbench console")
 
     def command(self, command):
-        for character in command:
-            key(0, character)
-        wait_for(self.child, self.width, command[-min(32, len(command)):])
+        if command.startswith("SEND "):
+            # Confirmations must be typed. A bulk text burst cannot authorize Send.
+            type_and_observe(self.child, self.width, command)
+        else:
+            for character in command:
+                key(0, character)
+            wait_for(self.child, self.width, command[-min(32, len(command)):])
         submitted_at_ms = time.time_ns() // 1_000_000
         key(win32con.VK_F2)
         return submitted_at_ms

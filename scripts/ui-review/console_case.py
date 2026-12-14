@@ -28,7 +28,8 @@ def review_case(run, capture):
     run.command(f"/case accept {decision} Local QA | {note}", "before accepting.")
     view = qualify(fixture["build"], "Accept this case")
     for label in ("BLUE HARBOR", "Found", "AMBER LANTERN", "Absent", "Output inspected", "Qualified",
-                  "May be out of date", "Both observations recorded", "Typed receipt · Manuscript DOCX", "Accept case", "output.docx"):
+                  "May be out of date", "Both observations recorded", "Typed receipt · Manuscript DOCX",
+                  "A  Accept this case", "output.docx"):
         if label not in view:
             raise AssertionError(f"Missing witnessed case disclosure: {label}")
     if not any(row.get("status") == "case_qualified" and row["run_id"] == run_id and row.get("fixture_status") == "changed"
@@ -46,11 +47,14 @@ def review_case(run, capture):
     decision = re.search(r"Decision ([0-9a-f]{32})", form).group(1)
     for ch in note:
         key(0, ch)
-    key(win32con.VK_RETURN, "\r")
+    key(0, "\r")
     key(0, "x")
-    wait_for(run.child, run.width, "open.x", heading="Accept this case")
+    wait_for(run.child, run.width,
+             lambda frame: any(row.strip() == "x" for row in frame.splitlines()),
+             heading="Accept this case")
     if any(isinstance(row, dict) and row.get("status") == "case_accepted" for row in run.documents()):
         raise AssertionError("Text-bearing Return saved a case")
+    key(win32con.VK_BACK)
     key(win32con.VK_BACK)
     key(win32con.VK_F2)
     wait_for(run.child, run.width, "Case accepted")

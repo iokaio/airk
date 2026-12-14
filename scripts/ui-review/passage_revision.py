@@ -13,7 +13,7 @@ import psutil
 import win32con
 import win32console
 
-from console import cells, fixture_client_image, key, wait_for
+from console import cells, fixture_client_image, key, type_and_observe, wait_for
 
 
 def wait_for_composer(child, line):
@@ -49,8 +49,11 @@ def exercise(client, control, source, rendezvous):
         )
     try:
         def type_text(text):
-            for ch in text:
-                key(ord(ch.upper()), ch)
+            if text.startswith("SEND "):
+                type_and_observe(child, 120, text)
+            else:
+                for ch in text:
+                    key(ord(ch.upper()), ch)
 
         def run(line, expected):
             verb = line.split(maxsplit=1)[0]

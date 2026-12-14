@@ -136,10 +136,12 @@ def role_turn(run, board, save):
         frame = wait_for(run.child,run.width,"F2 confirms this save.")
         assert pending["decision_id"][:8] in frame
         save(frame, NAMES[board])
-        key(win32con.VK_RETURN,"\r")
-        key(0,"x")
-        wait_for(run.child,run.width,"> x")
+        key(0, "\r")
+        key(0, "x")
+        wait_for(run.child, run.width,
+                 lambda frame: any(row.strip() == "x" for row in frame.splitlines()))
         assert not any(isinstance(row,dict) and row.get("status") == "saved" and row.get("id") == pending["decision_id"] for row in run.documents())
+        key(win32con.VK_BACK)
         key(win32con.VK_BACK)
         wait_for(run.child,run.width,"Type a prompt or / for commands")
         key(win32con.VK_F2)

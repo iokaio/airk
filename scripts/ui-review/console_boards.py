@@ -15,7 +15,7 @@ import time
 import win32con
 import win32console
 
-from console import cells, fixture_client_image, key, public_scope, wait_for
+from console import cells, fixture_client_image, key, public_scope, type_and_observe, wait_for
 from console_theme import capture_width
 from console_case import review_case
 from console_turns import NAMES as TURN_BOARDS, exporter_checks, role_turn
@@ -53,18 +53,21 @@ class Journey:
         self.lane = lane
 
     def command(self, command, marker, *, heading=None):
-        for ch in command:
-            key(0, ch)
-        wait_for(self.child, self.width, "> " + command[-min(32, len(command)):] if len(command) <= 32 else command[-32:])
+        if command.startswith("SEND "):
+            type_and_observe(self.child, self.width, command)
+        else:
+            for ch in command:
+                key(0, ch)
+            wait_for(self.child, self.width, "> " + command if len(command) <= 32 else command[-32:])
         key(win32con.VK_F2)
         return wait_for(self.child, self.width, marker, heading=heading, empty_composer=True)
 
     def confirm_management(self, action, marker):
         # Windows paste supplies a text-bearing Return. The following character
         # witnesses that the console consumed it before a separate physical F2.
-        for ch in action:
-            key(0, ch)
-        key(win32con.VK_RETURN, "\r")
+        type_and_observe(self.child, self.width, action)
+        key(0, "\r")
+        key(win32con.VK_F3)
         key(0, "x")
         view = wait_for(self.child, self.width, "> " + action + "x", heading="Index management")
         if marker in view:
@@ -180,18 +183,18 @@ def check_start_coverage(frame, payout, missing_payments):
     names = ("Payments spec", "Exporter", "Importer") if payout else ("Contracts", "Manuscript", "QA exports")
     published = 0
     for name in names:
-        prefix = re.escape(name) + r"(?: @ ([0-9a-f]{8})\b| · (unpublished|could not verify)\b)"
+        prefix = re.escape(name) + r" · (?:Indexed version ([1-9][0-9]*)\b|(unpublished|could not verify)\b)"
         rows = re.findall(prefix, frame, re.IGNORECASE)
         if len(rows) != 1:
             raise AssertionError(f"Expected one publication disclosure for {name}")
-        revision, state = rows[0]
-        expected_missing = missing_payments and name == "Payments spec"
-        if revision:
-            if expected_missing:
-                raise AssertionError("Unpublished fixture member showed a revision")
+        version, state = rows[0]
+        if missing_payments and name == "Payments spec":
+            if state.casefold() != "unpublished":
+                raise AssertionError("Unpublished fixture member did not show an unpublished state")
+        elif not version:
+            raise AssertionError(f"Expected an indexed version for {name}, found {state}")
+        else:
             published += 1
-        elif state.casefold() == "unpublished" and not expected_missing:
-            raise AssertionError(f"Published fixture member {name} was reported unpublished")
     if (f"Index coverage: {published} of 3 published" not in frame
             or f"{published} ready · 3 selected indexes" not in frame):
         raise AssertionError("Coverage totals did not match the three member disclosures")
