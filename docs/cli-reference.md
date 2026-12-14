@@ -167,7 +167,6 @@ Run `airksvc --verify-model-smoke` to verify the two embedded models. Its schema
 - [`airk workbench agent wait`](#airk-workbench-agent-wait)
 - [`airk workbench clients`](#airk-workbench-clients)
 - [`airk workbench preview`](#airk-workbench-preview)
-- [`airk workbench send`](#airk-workbench-send)
 
 ## airk
 
@@ -7697,7 +7696,6 @@ Commands:
   clients  List adapter destinations, sign-in status and available edit modes
   agent    Control children under the live coordinating agent
   preview  Prepare a local 1B preview without sending or acquiring owner authority
-  send     Send a reviewed preview using a verified live terminal owner
 
 Options:
       --console
@@ -7713,7 +7711,7 @@ Options:
           The AIRK service's control directory
 
       --web
-          Open the browser Workbench using the existing project route
+          Open browser Workbench. Keep this terminal open while you use agent chat
 
       --index <INDEX>
           Included catalog index ID (repeatable)
@@ -7722,7 +7720,7 @@ Options:
           A registered project binding
 
       --adapter <ADAPTER>
-          Adapter ID from workbench clients (default: claude)
+          Adapter ID from workbench clients. Defaults to the first installed agent with verified permission, or opens Search only
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
@@ -8114,47 +8112,6 @@ Options:
 
       --draft
           Read a complete native TurnDraft JSON from stdin, including evidence and history
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk workbench send
-
-```text
-Send a reviewed preview using a verified live terminal owner
-
-Usage: airk workbench send [OPTIONS] --preview-file <PREVIEW_FILE>
-
-Options:
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --preview-file <PREVIEW_FILE>
-
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
