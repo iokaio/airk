@@ -370,7 +370,7 @@ Commands:
   list      Classify AIRK's entries in agent configuration files; read-only
   connect   Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110)
   repair    Rewrite AIRK entries that name another endpoint or still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var) to the URL-only form (U110)
-  hooks     AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airk and current limits; the installer runs it), remove, remove-all or status. Remove-all removes AIRK entries from every supported client, reports each result and needs no installation or service. Removal is refused when the settings folder is outside a Git worktree or when .airk/agent-edits is not ignored. Without --client, install is Claude Code's and the other actions run for Claude Code, Codex and Copilot
+  hooks     AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airk and current limits; the installer runs it), remove, remove-all or status. Remove-all removes AIRK entries from every supported client, reports each result and needs no installation or service. Without --client, install is Claude Code's and the other actions run for Claude Code, Codex and Copilot
   sessions  List retained Workbench trail sessions or preview and apply one Activity removal
   silence   Folders where AIRK's hooks add nothing: list them, add one, or --remove one
   remove    Remove AIRK entries, optionally selecting exact list rows or a connection
@@ -511,7 +511,7 @@ Options:
 ## airk agents hooks
 
 ```text
-AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airk and current limits; the installer runs it), remove, remove-all or status. Remove-all removes AIRK entries from every supported client, reports each result and needs no installation or service. Removal is refused when the settings folder is outside a Git worktree or when .airk/agent-edits is not ignored. Without --client, install is Claude Code's and the other actions run for Claude Code, Codex and Copilot
+AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airk and current limits; the installer runs it), remove, remove-all or status. Remove-all removes AIRK entries from every supported client, reports each result and needs no installation or service. Without --client, install is Claude Code's and the other actions run for Claude Code, Codex and Copilot
 
 Usage: airk agents hooks [OPTIONS] <ACTION>
 
