@@ -16,7 +16,13 @@ const live = { ...config, transport: 'https', serverKey: 'airk-project', status:
 const old = { ...config, transport: 'stdio', serverKey: 'airk-retired', status: 'stdio_retired', command: 'fictional-old' };
 const other = { ...old, serverKey: 'airk-legacy' };
 
+import { AirkctlCommandError } from '../airkctl/session';
+
 function fixture(picks: string[], confirmations: boolean[] = [], stale = false, legacyFailure = false) {
+    let connectFailure: AirkctlCommandError | undefined;
+    let warningChoice: string | undefined;
+    const warningActions: string[][] = [];
+    const clipboard: string[] = [];
     const nativeCalls: string[][] = [];
     const quickPickLabels: string[][] = [];
     const openAgentsDescriptions: (string | undefined)[] = [];
@@ -64,7 +70,11 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         },
         showWarningMessage: async (message: string, options: { modal: boolean; detail: string } | string, action: string | { title: string },
             dismiss?: { title: string; isCloseAffordance: boolean }) => {
-            if (typeof options === 'string') { warnings.push([message, options]); return options; }
+            if (typeof options === 'string') {
+                warnings.push([message, options]);
+                warningActions.push([options, ...(typeof action === 'string' ? [action] : [])]);
+                return warningChoice ?? options;
+            }
             assert.equal(options.modal, true);
             modals.push({ message, detail: options.detail, action: typeof action === 'string' ? action : action.title });
             if (dismiss) assert.deepEqual(dismiss, { title: 'Keep entries', isCloseAffordance: true });
@@ -81,7 +91,8 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const setupPanel: unknown[] = [];
     const editor = { window, ViewColumn: { Active: -1 }, workspace: { workspaceFolders: workspace, isTrusted: true,
         getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'mcp.registrationEnabled' ? registrationEnabled : fallback }) },
-        env: {}, commands: { executeCommand: async (command: string) => { commands.push(command); } },
+        env: { clipboard: { writeText: async (value: string) => { clipboard.push(value); } } },
+        commands: { executeCommand: async (command: string) => { commands.push(command); } },
         Uri: { parse: (value: string) => value },
         McpHttpServerDefinition: class {
             constructor(readonly label: string, readonly uri: string, readonly headers: unknown, readonly version: string) {}
@@ -123,6 +134,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                     case 'remove':
                         return { schema: 1, blockers: [], actions: [{ file, serverKey: old.serverKey, changed: true, error: null }] };
                     case 'connect':
+                        if (connectFailure) throw connectFailure;
                         return { schema: 1, blockers: [], actions: [] };
                     case 'endpoint':
                         return endpointReply();
@@ -147,6 +159,8 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     }) as import('../serviceExtension').SplitExtension;
     return { extension, nativeCalls, quickPickLabels, openAgentsDescriptions, modals, states, notices, information, warnings, commands,
         setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions,
+        warningActions, clipboard,
+        refuseConnect: (failure: AirkctlCommandError, choice: string) => { connectFailure = failure; warningChoice = choice; },
         setInformationChoice: (choice: string | (() => string | undefined)) => { informationChoice = choice; },
         setServiceState: (state: { kind: string }) => { serviceState = state; },
         copilot: { setTrust: (value: boolean) => { editor.workspace.isTrusted = value; },
@@ -515,6 +529,31 @@ test('Connect shows named workspaces and clients and writes only the selected pa
     const canceled = fixture(['Coastal Atlas']);
     await canceled.extension.connectAgent();
     assert.deepEqual(canceled.nativeCalls, []);
+});
+
+test('Connect offers the typed recovery refusal and can copy the exact native manual entry', async () => {
+    const file = folder + '/.codex/config.toml';
+    const text = '[mcp_servers.airk]\nurl = "http://127.0.0.1:9810/mcp"\n';
+    const detail = 'AIRK cannot keep a copy in this settings folder.';
+    const error = new AirkctlCommandError(['agents', 'connect'], {
+        exitCode: 1, class: 'refused', stdout: '', stderr: '',
+        error: { airkctl_error: 1, class: 'refused', code: 'agent_config_edit_refused', retryable: false,
+            message: 'AIRK refused the edit.', native: { reason: 'recovery_copy_unavailable', file, detail,
+                manual: { client: 'codex', scope: 'project', file, format: 'toml', text } } },
+    });
+    for (const choice of ['Copy entry', 'Open Agents']) {
+        const f = fixture(['Coastal Atlas', 'Codex']);
+        f.refuseConnect(error, choice);
+        await f.extension.connectAgent();
+        assert.deepEqual(f.warnings, [[
+            'Could not save a recovery copy. AIRK cannot keep a copy in this settings folder. '
+                + 'Save a copy of the configuration before editing it manually.', 'Copy entry',
+        ]]);
+        assert.deepEqual(f.warningActions, [['Copy entry', 'Open Agents']]);
+        assert.deepEqual(f.clipboard, choice === 'Copy entry' ? [text] : []);
+        assert.deepEqual(f.commands, choice === 'Open Agents' ? ['airk.management2.agents'] : []);
+        assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder]]);
+    }
 });
 
 test('Connect can save only the reviewed folder and unchanged window scope', async () => {

@@ -27,10 +27,12 @@ import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
 import {
     agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
     agentEntries, agentActionErrors, sameAgentEntry, removeAgentEntries, requireEntryRemoval,
-    retiredStdioWithoutIndex, sweepWithoutService, setWorkspaceDefault, workspaceDefaults, workspaceDefaultEntries,
+    retiredStdioWithoutIndex, sweepWithoutService, saveReviewedFolderDefault,
     type Client, type RemovedEntry,
 } from './airkctl/agents/index';
-import { samePath } from './airkctl/agents/recognizer';
+import { refusalOf } from './airkctl/features/windowAgents';
+import { agentConnectRefusalGuidance } from './management/pageState';
+import { AGENT_CATALOG } from './generated/i3.agent-catalog';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import { registerManagementVscode } from './management/index';
@@ -170,10 +172,9 @@ function installPrerequisitesHtml(rows: readonly PrerequisiteRow[], checking: bo
         + 'document.getElementById("recheck")?.addEventListener("click",()=>vscode.postMessage({type:"setup.recheck"}));'
         + 'document.getElementById("automatic").addEventListener("click",()=>vscode.postMessage({type:"setup.automatic"}));');
 }
-const agentLabels: Readonly<Record<string, string>> = {
-    claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', gemini: 'Gemini',
-    antigravity: 'Antigravity', cursor: 'Cursor', roo: 'Roo Code', junie: 'Junie',
-};
+const agentLabels: Readonly<Record<string, string>> = Object.fromEntries(
+    AGENT_CATALOG.windows.flatMap(agent => [agent.id, ...agent.aliases].map(id => [id, agent.display_name])),
+);
 
 function stateMessage(state: AirkctlState): string {
     switch (state.kind) {
@@ -1246,6 +1247,17 @@ export class SplitExtension implements vscode.Disposable {
         try {
             await connectAgent(this.airkctl, client.client, folder);
         } catch (error) {
+            const refusal = refusalOf(error);
+            const guidance = agentConnectRefusalGuidance(refusal?.reason);
+            if (refusal && guidance) {
+                const manual = refusal.reason === 'automatic_policy' || refusal.reason === 'recovery_copy_unavailable' ? refusal.manual : null;
+                const choice = await vscode.window.showWarningMessage(
+                    [guidance.title + '.', refusal.detail, guidance.nextStep].join(' '),
+                    ...(manual ? ['Copy entry', 'Open Agents'] : ['Open Agents']));
+                if (choice === 'Copy entry' && manual) await vscode.env.clipboard.writeText(manual.text);
+                if (choice === 'Open Agents') await vscode.commands.executeCommand('airk.management2.agents');
+                return;
+            }
             if (errorOf(error).code !== 'scope_required') throw error;
             this.notify('warning', 'Choose what the folder can search in Projects, then try connecting again.', scopeActions);
             return;
@@ -1271,11 +1283,7 @@ export class SplitExtension implements vscode.Disposable {
             return;
         }
         try {
-            await setWorkspaceDefault(this.airkctl, [folder], reviewed);
-            const receipt = workspaceDefaultEntries(await workspaceDefaults(this.airkctl));
-            const stored = receipt.find(entry => samePath(entry.folder, folder, process.platform === 'win32'));
-            if (stored && isDeepStrictEqual([...stored.index_ids].sort(), [...reviewed.index_ids].sort())
-                && isDeepStrictEqual([...stored.index_set_ids].sort(), [...reviewed.project_ids].sort())) {
+            if (await saveReviewedFolderDefault(this.airkctl, folder, reviewed)) {
                 this.notify('info', 'AIRK saved the default selection for this folder.', scopeActions);
                 return;
             }

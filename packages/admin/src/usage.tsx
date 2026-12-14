@@ -15,6 +15,7 @@ import { presentError } from '../../ui/src/errorCatalog';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import type { UsageTab } from '../../ui/src/usagePresentation';
+import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { browserPath } from './browserRoutes';
 import { CatalogObservation, useCatalogCall } from './CatalogObservation';
 import { ProjectSettingObservation, type SettingView } from './CatalogProjectSettings';
@@ -245,17 +246,13 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 const CLIENT_NAMES: Record<string, string> = {
+  ...Object.fromEntries(AGENT_CATALOG.windows.flatMap(agent =>
+    [agent.id, ...agent.aliases].map(id => [id, agent.display_name]))),
   unknown: 'Unknown client',
   native_scheduler: 'AIRK scheduler',
   cli: 'airk',
   vscode: 'VS Code',
-  claude_code: 'Claude Code',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  gemini: 'Gemini',
   cline: 'Cline',
-  roo: 'Roo',
-  junie: 'Junie',
   kilo: 'Kilo',
   windsurf: 'Windsurf',
   copilot_cli: 'Copilot CLI',
