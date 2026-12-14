@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The real shell and page in Edge over a scripted native session. The in-page fake service is test code
+// The real shell and page in Chromium over a scripted native session. The in-page fake service is test code
 // written from the documented behavior of agent_assist/settings.rs; it is not the Rust owner.
 import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
@@ -9,6 +9,7 @@ import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {browserAvailable, browserSkip,browserHarness} from '../../ui/test/browserHarness.mjs';
+import {person} from './person.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const css=await readFile(new URL('../src/app.css',import.meta.url),'utf8');
 let browser,server;
@@ -30,7 +31,10 @@ const fake=`(()=>{
   entries:specs.map(spec=>({...spec,value:spec.key in stored?stored[spec.key]:spec.default,stored:spec.key in stored})),sections:Object.keys(state.sections).map(name=>({name,kind:'profile',values:state.sections[name]})),problems:[]};};
  const ok=result=>({kind:'ok',status:200,envelope:{schema:'airk-admin/1',ok:true,operation:'x',result}});
  window.fakeCall=async(operation,body)=>{
-  if(operation==='agents.settings')return ok({status:'agent_settings',document:doc(body.agent_settings.section)});
+  if(operation==='agents.settings'){
+   await window.settingsRead?.promise;
+   return ok({status:'agent_settings',document:doc(body.agent_settings.section)});
+  }
   if(operation==='agents.settings_apply'){
    const request=body.agent_settings_apply.request;
    if(request.expected_revision!==state.revision)return {kind:'failed',status:422,envelope:{schema:'airk-admin/1',ok:false,error:{code:'settings_revision_changed',class:'refused',retryable:false,native:{status:'failure',code:'settings_revision_changed'}}}};
@@ -44,21 +48,33 @@ const fake=`(()=>{
  };
 })()`;
 async function reset(){await browser.evaluate(`window.unmount?.();document.body.innerHTML='<style>'+${JSON.stringify(css)}+'</style><div id="root"></div>';window.calls=[];`);await browser.evaluate(fake);await browser.evaluate(bundle.outputFiles[0].text);}
-const hasButton=label=>`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()===${JSON.stringify(label)})`;
-const clickButton=label=>browser.evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
-const settingsCalls=operation=>browser.evaluate(`window.calls.filter(c=>c.operation===${JSON.stringify(operation)}).map(c=>c.body)`);
-async function open(){
- await reset();await browser.evaluate(`window.startSession();window.mountShell()`);
- await browser.observed(`!!document.querySelector('nav button[aria-label="Agents"]')`);
- await browser.evaluate(`document.querySelector('nav button[aria-label="Agents"]').click()`);
- await browser.observed(hasButton('Agent settings'));
- await clickButton('Agent settings');
- await browser.observed(`!!document.querySelector('[data-key="model.blendWeight"]')`);
-}
-const edit=(key,value)=>browser.evaluate(`(()=>{const input=document.querySelector('[data-key="${key}"] input, [data-key="${key}"] select');input.value=${JSON.stringify(value)};input.dispatchEvent(new Event(input.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`);
+const button = label => `[...document.querySelectorAll('button')].find(node => node.checkVisibility() && node.textContent.trim() === ${JSON.stringify(label)})`;
+const hasButton = label => `!!(${button(label)})`;
+const clickButton = label => person(browser).press(button(label));
+const field = key => `document.querySelector('[data-key="${key}"] input')`;
+const settingsCalls = operation => browser.evaluate(`window.calls.filter(call => call.operation === ${JSON.stringify(operation)}).map(call => call.body)`);
 
-test('Agent settings is a view of the Agents destination, reads on open and renders each kind with real inputs',live,async()=>{
- await open();
+async function open({ hold = false } = {}) {
+  await reset();
+  if (hold) await browser.evaluate(`void (window.settingsRead = Promise.withResolvers())`);
+  await browser.evaluate(`window.startSession();window.mountShell()`);
+  await person(browser).press(`document.querySelector('nav button[aria-label="Agents"]')`);
+  await clickButton('Agent profiles');
+  if (hold) {
+    try {
+      await person(browser).see(hasButton('Reading settings…'));
+      await person(browser).see(button('Agents') + '?.disabled === false');
+      assert.equal(await browser.evaluate(field('model.blendWeight')), null);
+    } finally {
+      await browser.evaluate(`window.settingsRead.resolve()`);
+    }
+  }
+  await person(browser).see(field('model.blendWeight'));
+}
+const edit = (key, value) => person(browser).type(field(key), value);
+
+test('Agent profiles retains navigation during a native settings read and renders each input when it settles',live,async()=>{
+ await open({hold:true});
  assert.equal(await browser.evaluate(`document.querySelectorAll('nav[aria-label="AIRK main navigation"] button').length`),11);
  assert.equal(await browser.evaluate(`document.querySelector('nav button[aria-label="Agents"]').getAttribute('aria-current')`),'page');
  assert.deepEqual(await settingsCalls('agents.settings'),[{agent_settings:{section:''}}]);
@@ -81,7 +97,7 @@ test('an out-of-range number disables Apply and names the field; a valid set app
  await browser.observed(`document.querySelector('[data-key="hooks.deadlineMs.start"]').textContent.includes('Invalid: must be from 50 to 60000')`);
  assert.equal(await browser.evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Apply changes').disabled`),true);
  await edit('hooks.deadlineMs.start','7000');await edit('model.blendWeight','0.25');await edit('map.entryNames','a, b');
- await browser.evaluate(`document.querySelector('[data-key="hooks.events.sessionStart"] input').click()`);
+ await person(browser).check(field('hooks.events.sessionStart'), false);
  await browser.observed(`document.body.textContent.includes('4 unsaved changes.')`);
  await clickButton('Apply changes');
  await browser.observed(`document.body.textContent.includes('Applied 4 changes.')`);

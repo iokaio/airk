@@ -2125,10 +2125,11 @@ test('browser Send refuses an unacknowledged Full preview without dispatching ev
   const browser=await browserHarness(); t.after(()=>browser.close());
   await browser.call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+route});
   const button=text=>'[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(text)+')';
-  await browser.observed(button('Choose or refresh clients')); await browser.evaluate(button('Choose or refresh clients')+'.click()');
-  await browser.observed(button('I acknowledge the Full access risk'));
-  await browser.evaluate('(()=>{const e=document.querySelector("[data-help-action=message]");e.value="Fixture prompt";e.dispatchEvent(new Event("input",{bubbles:true}));})()');
-  await browser.observed(button('Preview outgoing turn')+'?.disabled===false'); await browser.evaluate(button('Preview outgoing turn')+'.click()');
+  const user = person(browser);
+  await user.press(button('Choose or refresh clients'));
+  await user.see(button('I acknowledge the Full access risk'));
+  await user.type('document.querySelector("[data-help-action=message]")', 'Fixture prompt');
+  await user.press(button('Preview outgoing turn'));
   await browser.observed('JSON.parse(document.querySelector(".wb-compose-preview .airk-technical-details pre")?.textContent ?? "{}").outcome?.receipt?.packet_sha256 === ' + JSON.stringify(previewCases.empty.receipt.packet_sha256));
   assert.equal(prepared,1); assert.equal(await browser.evaluate(button('Send')+'.disabled'),true);
   await browser.evaluate('(()=>{const e='+button('Send')+';e.disabled=false;e.click();})()');

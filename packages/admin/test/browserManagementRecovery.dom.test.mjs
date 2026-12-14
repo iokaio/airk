@@ -567,21 +567,20 @@ test('browser Stop shows its pending button and reads canonical health after a t
   }, async (browser, calls) => {
     const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('code')?.textContent === 'stop service')";
     const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Review stop')";
-    await browser.observed(review + '?.disabled === false');
-    await browser.evaluate(review + '.click()');
-    await browser.observed(stopForm);
+    const user = person(browser);
+    await user.press(review);
+    await user.see(stopForm);
     try {
-      await browser.evaluate("(() => { const form = " + stopForm + "; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
-      await browser.observed('!' + stopForm + ".querySelector('button').disabled");
-      await browser.evaluate(stopForm + ".querySelector('button').click()");
-      await browser.observed(stopForm + ".querySelector('button[aria-busy=true]')?.textContent==='Stopping AIRK…'");
+      await user.type('(' + stopForm + ").querySelector('input')", 'stop service');
+      await user.press('(' + stopForm + ").querySelector('button')");
+      await user.see('(' + stopForm + ").querySelector('button[aria-busy=true]')?.textContent==='Stopping AIRK…'");
     } finally { refusal.resolve(new Refusal(409, 'lifecycle_request_in_progress', 'refused')); }
     const receipt = 'document.querySelector(\'[aria-label="Service lifecycle"]\')';
     await browser.observed(receipt + '?.querySelector("[role=status]")?.textContent.trim() === "Stop refused."');
     await browser.observed('document.querySelector("main").innerText.includes("The service is running.")');
     const disclosure = receipt + '.querySelector(".airk-technical-details")';
     assert.equal(await browser.evaluate(disclosure + '.open'), false);
-    await browser.evaluate(disclosure + '.querySelector("summary").click()');
+    await user.open(disclosure);
     assert.equal(await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent).output.envelope.error.code'), 'lifecycle_request_in_progress');
     const submitted = calls.findIndex(call => call.operation === 'service.stop');
     assert.ok(submitted >= 0);

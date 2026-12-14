@@ -5,10 +5,11 @@ import test from 'node:test';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { renderedText, report } from '../../ui/test/oldNames.mjs';
 import { adminBundle } from './adminBundle.mjs';
+import { person } from './person.mjs';
 import { projectBase, projectShellFixture } from './projectShellFixture.mjs';
 
 const manage = '/admin/spaces/service/manage/';
-const press = name => `(() => { const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === ${JSON.stringify(name)} && node.checkVisibility()); if (!button) throw Error('No button ${name}'); button.click(); })()`;
+const buttonNamed = name => `[...document.querySelectorAll('button')].find(node => node.checkVisibility() && node.textContent.trim() === ${JSON.stringify(name)})`;
 const shows = text => `document.body.innerText.includes(${JSON.stringify(text)})`;
 
 // [screen, fixture, path, text that shows it has loaded, then clicks and their loaded text]
@@ -36,7 +37,6 @@ const screens = [
 // when that screen lands.
 const waiting = {
   'SCR-02': ['"workspaces" in "Workspaces"', '"read scope" in "Read scope"', '"index set" in "Entire index set"'],
-  'SCR-06': ['"workspaces" in "Use Workspaces to review the folders AIRK makes available."'],
 };
 
 const emptyCatalog = ({ operation }) => operation === 'catalog.page'
@@ -63,11 +63,11 @@ test('browser screens show no name that "project" replaced, except the listed on
         if (path.startsWith(manage)) await browser.observed(`document.querySelector('main[aria-label="Admin workspace"]')`);
         await see(path.endsWith('?index=') ? 'Exporter' : ready);
         if (path.endsWith('?index=')) {
-          await browser.evaluate(press('Exporter'));
+          await person(browser).press(buttonNamed('Exporter'));
           await see(ready);
         }
         for (const [name, next] of steps) {
-          await browser.evaluate(press(name));
+          await person(browser).press(buttonNamed(name));
           await see(next);
         }
         found.push([screen, await browser.evaluate(`(${renderedText})()`)]);
