@@ -1045,9 +1045,16 @@ async function exercise(port, fixture, host, results) {
   });
   await run('Agents / installed client inventory', browserHost ? 'workbench.client_inventory' : 'airk agents list', async () => {
     await port.goto('agents');
+    if (browserHost) {
+      await port.text('Installed agents');
+      return operation(port, 'workbench.client_inventory', () => port.click('Find installed agents'), async native => {
+        assert.ok(Array.isArray(native.clients));
+        const count = native.clients.length;
+        await port.text(count === 0 ? 'No supported agents found.'
+          : count === 1 ? '1 installed agent found.' : count + ' installed agents found.');
+      });
+    }
     await port.text('Agent connections');
-    if (browserHost) return operation(port, 'workbench.client_inventory', () => port.click('Find installed agents'),
-      async native => { assert.ok(Array.isArray(native.clients)); });
     return port.ownerObservation('agents.list');
   });
   let configuredAgent;
@@ -1083,6 +1090,26 @@ async function exercise(port, fixture, host, results) {
     assert.equal(new URL(entries.airk.url).hostname, '127.0.0.1');
     configuredAgent = config;
     return { preflightHooks, connected, reviews: port.agentReviews.slice() };
+  });
+  if (!browserHost && fixture.agentHomes) await run('Agents / check, pause and resume recording for the private folder', 'airk agents silence', async () => {
+    assert.ok(inside(fixture.scratch, await realpath(fixture.control)));
+    assert.ok(configuredAgent, 'The fixture must connect GitHub Copilot before checking its recording controls');
+    await port.click('Agent settings for GitHub Copilot');
+    await port.disclose('Activity recording');
+    await port.click('Check paused folders');
+    const before = await port.ownerObservation('agents.silence', value => Array.isArray(value.silent_folders));
+    assert.ok(!before.output.silent_folders.some(path => comparableFolder(path) === comparableFolder(fixture.folder)));
+    for (const [verb, paused] of [['Pause', true], ['Resume', false]]) {
+      await port.click(verb + ' activity for this folder…');
+      await port.click(verb + ' activity for this folder');
+      const reply = await port.ownerObservation('agents.silence',
+        value => value.silent_folders?.some(path => comparableFolder(path) === comparableFolder(fixture.folder)) === paused);
+      if (paused) await port.text(reply.output.silent_folders.find(path => comparableFolder(path) === comparableFolder(fixture.folder)));
+      else await port.text('No workspace folders have activity paused.');
+    }
+    await port.click('Back to Agents');
+    await port.text('Agent connections');
+    return { restored: true, folder: fixture.folder, reviews: port.agentReviews.slice() };
   });
   if (configuredAgent) await run('Agents / check existing project connections', 'airk agents repair', async () => {
     await port.click('Review repairs');
@@ -1130,22 +1157,7 @@ async function exercise(port, fixture, host, results) {
     assert.ok(JSON.parse(await readFile(join(archive, retained[0].name, 'before'), 'utf8')).servers?.airk);
     return { removed, recoveryCopyVerified: true, reviews: port.agentReviews.slice() };
   });
-  if (!browserHost) await run('Agents / check, pause and resume recording for the private folder', 'airk agents silence', async () => {
-    assert.ok(inside(fixture.scratch, await realpath(fixture.control)));
-    await port.disclose('Activity recording');
-    await port.click('Check paused folders');
-    const before = await port.ownerObservation('agents.silence', value => Array.isArray(value.silent_folders));
-    assert.ok(!before.output.silent_folders.some(path => comparableFolder(path) === comparableFolder(fixture.folder)));
-    for (const [verb, paused] of [['Pause', true], ['Resume', false]]) {
-      await port.click(verb + ' activity for this folder…');
-      await port.click(verb + ' activity for this folder');
-      const reply = await port.ownerObservation('agents.silence',
-        value => value.silent_folders?.some(path => comparableFolder(path) === comparableFolder(fixture.folder)) === paused);
-      if (paused) await port.text(reply.output.silent_folders.find(path => comparableFolder(path) === comparableFolder(fixture.folder)));
-      else await port.text('No workspace folders have activity paused.');
-    }
-    return { restored: true, folder: fixture.folder, reviews: port.agentReviews.slice() };
-  });
+
   await run('Appearance and active destination', 'Local appearance', () => navigationCheck(port, host));
   await run(browserHost ? 'Overview' : 'Back to Workbench', 'Local navigation', async () => {
     if (browserHost) {
