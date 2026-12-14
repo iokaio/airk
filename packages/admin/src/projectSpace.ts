@@ -13,6 +13,12 @@ export type ProjectSpace =
   | { id: string; state: 'catalogued' | 'unindexed' | 'partial'; name: string;
       namespace: string; revision: number | null; members: ProjectMember[]; truncated: boolean };
 
+/** Evidence stays with a project for as long as its folder does. */
+export function holdsFolder(project: Exclude<ProjectSpace, { state: 'not_found' }>, index: string, folder: string): boolean {
+  return project.members.some(member => member.state === 'catalogued' && member.id === index
+    && member.roots.some(root => !root.missing && root.id === folder));
+}
+
 export function browserResult(reply: CallResult): unknown {
   if (reply.kind === 'ok') return reply.envelope.result;
   if (reply.kind === 'failed') throw Error(reply.envelope.error.code);

@@ -18,7 +18,7 @@ import { array, fields, indexedVersion, publicationNotice, relativePath, string,
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { browserPath, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
-import { conversationCollapsed, rememberConversation } from './projectSpace';
+import { conversationCollapsed, holdsFolder, rememberConversation } from './projectSpace';
 import { currentSession, onSessionChange } from './session';
 import { BrowserContextPage } from './BrowserContextPage';
 import { CaseReview } from './CaseReview';
@@ -75,6 +75,7 @@ type UnindexedState = {
 };
 
 const FILE_CHUNK_LINES = 200;
+const FOLDER_GONE = 'Its folder is no longer in this project.';
 
 /** Why AIRK does not know whether an original file still matches its indexed copy. */
 function notCompared(verification: unknown): string {
@@ -135,6 +136,14 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const [watch,setWatch] = useState<Record<string,string>>({});
   const [watchError,setWatchError] = useState('');
   const treeProject=useRef(project);
+  const liveProject = useRef(project);
+  liveProject.current = project;
+  /** What the person asked to add, and could not be added after its place on the page had gone. */
+  const [notAdded, setNotAdded] = useState<readonly string[]>([]);
+  const reportNotAdded = (passage: string, index: string, folder: string, reason: string) => {
+    const text = `Not added to context: ${passage}. ${holdsFolder(liveProject.current, index, folder) ? reason : FOLDER_GONE}`;
+    setNotAdded(prior => [...prior.filter(row => row !== text), text]);
+  };
   const [source, setSource] = useState<{title:string; text:string; excerpt?:string; location?:string; technical?:unknown}>();
   const sequence = useRef(0), serial = useRef(0), mounted = useRef(false);
   const loads = useRef(new Set<string>());
@@ -224,6 +233,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     });
     return ()=>{active=false;};
   },[props.scopeKey,port,!!props.setup,openedIndexes.size>0]);
+  /** Adds what the person asked for, however late it was read, or gives the reason why it cannot be added. */
+  function addToContext(item: ContextItem): string | undefined {
+    const { origin } = item.evidence;
+    if ('index_id' in origin && !holdsFolder(liveProject.current, origin.index_id, origin.source_root_id)) return FOLDER_GONE;
+    return props.onContext(item) ? undefined : 'Agent chat context holds up to 128 items.';
+  }
   function currentCheck() {
     const session = currentSession(), generation = serial.current, selectedScope = props.scopeKey;
     return () => {
@@ -388,15 +403,16 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       target?.focus();
     }
   }
-  /** The person asked for these lines, so a new range or a closed file does not cancel the add. */
+  /** The person asked for these lines, so only the end of the session cancels the add. */
   async function addSelectedLines(fromLine: number, toLine: number) {
     if (!fileView || fileView.adding) return;
-    const ticket = fileTicket.current, check = currentCheck();
+    const ticket = fileTicket.current, session = currentSession();
+    const check = () => { if (session !== currentSession()) throw Error('The session ended.'); };
     const { file } = fileView;
     const named = fromLine === toLine ? `Line ${fromLine}` : `Lines ${fromLine}–${toLine}`, one = fromLine === toLine;
     const settle = (addMessage?: string, addError?: string) => {
       if (fileTicket.current === ticket) setFileView(prev => prev && { ...prev, adding: false, addMessage, addError });
-      else if (addError) setSource({ title: file.path, text: `${named} ${one ? 'was' : 'were'} not added. ${addError}` });
+      else if (addError) reportNotAdded(`${file.path}, ${named.toLowerCase()}`, file.origin.index_id, file.origin.source_root_id, addError);
     };
     setFileView(prev => prev ? { ...prev, adding: true, addMessage: undefined, addError: undefined } : prev);
     try {
@@ -404,9 +420,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       check();
       const key = JSON.stringify([origin.index_id, origin.source_root_id, file.path, origin.publication.token, fromLine, toLine, sourceHash ?? null]);
       const item = contextItem(key, file.path, origin, text, { first: fromLine, last: toLine });
-      const kept = props.onContext({ ...item, sourceHash, excerpt: text });
-      if (kept) settle(`${named} ${one ? 'is' : 'are'} in context.`);
-      else settle(undefined, 'Agent chat context holds up to 128 items.');
+      const refused = addToContext({ ...item, sourceHash, excerpt: text });
+      settle(refused ? undefined : `${named} ${one ? 'is' : 'are'} in context.`, refused);
     } catch (error) {
       try { check(); } catch { return; }
       settle(undefined, workbenchReadProblem(error, 'adding these lines'));
@@ -670,7 +685,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
           aboveResults={aboveResults}
           updateChatItem={props.updateItem} onIndexFolder={props.showIndexes}
           onManageProject={() => props.navigate('management')}
-          reportResult={setResult} onChatContext={props.onContext}/>
+          reportResult={setResult} onChatContext={addToContext} onNotAdded={reportNotAdded}/>
         {source && workbench.Source(source.title,<section aria-label="Indexed file details">
           {source.location && <p>{source.location}</p>}
           <p>{source.text}</p>
@@ -721,8 +736,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     else pane.current?.querySelector<HTMLElement>('.wk-agent-heading button')?.focus();
   }, [collapsed]);
   const earlierConversation = route.area === 'workbench' && route.view === 'compose' && Boolean(route.record);
-  const pageNotice = (props.notice || earlierConversation) ? <>
+  const pageNotice = (props.notice || earlierConversation || notAdded.length) ? <>
     {props.notice}
+    {notAdded.map(text => <Fragment key={text}>{workbench.Notice(<span role="alert">{text}</span>,
+      <button type="button" class="wk-link" onClick={() => setNotAdded(prior => prior.filter(row => row !== text))}>Close</button>)}</Fragment>)}
     {earlierConversation && workbench.Notice(
       'This conversation was not saved in this browser. Records has what AIRK kept of it.',
       <a href={workbenchPath(project.id, 'records')} onClick={event => {

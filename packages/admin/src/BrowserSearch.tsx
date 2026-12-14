@@ -60,7 +60,6 @@ type SearchFailureState = {
   result?: WorkbenchSearchResult;
 };
 
-const CONTEXT_FULL: RowError = { refused: true, message: 'Agent chat context holds up to 128 items.' };
 const SCORING_SETTINGS_PATH = '/admin/spaces/service/manage/scoring';
 
 function retainedKey(citation: SearchCitation): string {
@@ -117,7 +116,10 @@ export function BrowserSearch(props: {
   onManageProject(): void;
   aboveResults?: JSX.Element;
   reportResult?(result?: WorkbenchSearchResult): void;
-  onChatContext(item: ContextItem): boolean;
+  /** Gives the reason if the passage cannot be added. */
+  onChatContext(item: ContextItem): string | undefined;
+  /** Says what was not added, and why, when its row is no longer on view. */
+  onNotAdded(passage: string, index: string, folder: string, reason: string): void;
 }): JSX.Element {
   const readable = useMemo(
     () => props.project.members.filter(member => member.roots.length > 0),
@@ -359,7 +361,7 @@ export function BrowserSearch(props: {
   const settleRow = (key: string, action: RowAction, change: Partial<RowState>, error?: RowError) =>
     updateRow(key, previous => ({ ...previous, ...change, errors: { ...previous.errors, [action]: error } }));
 
-  /** Starts one action on a row. Only a newer one of the same kind, or another search, makes its answer late. */
+  /** Starts one action on a row. After a newer one of the same kind, or another search, the row no longer shows its answer. */
   function startRow(key: string, action: RowAction) {
     const name = action + ':' + key, searchTicket = serial.current, ticket = (rowSerial.current.get(name) ?? 0) + 1;
     rowSerial.current.set(name, ticket);
@@ -418,14 +420,17 @@ export function BrowserSearch(props: {
         retainedKey(currentHit), currentHit.title, origin, text,
         { first: currentHit.range.start, last: currentHit.range.end },
       );
-      return props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash }) ? undefined : CONTEXT_FULL;
+      const refused = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash });
+      return refused ? { refused: true, message: refused } : undefined;
     };
     const opened = rows[key]?.open;
     if (opened?.origin) {
       settleRow(key, 'add', {}, keep(opened.origin, opened.text));
       return;
     }
-    const { alive, check } = startRow(key, 'add');
+    // The person asked for this passage. Another search or project scope takes the row away, but does not cancel the add.
+    const { alive } = startRow(key, 'add'), asked = currentSession();
+    const check = () => { if (asked !== currentSession()) throw Error('The session ended.'); };
     settleRow(key, 'add', { adding: true });
     let error: RowError | undefined;
     try {
@@ -437,7 +442,11 @@ export function BrowserSearch(props: {
     } catch (problem) {
       error = { message: formatRowError(problem instanceof Error ? problem.message : undefined) };
     }
-    if (!alive()) return;
+    if (asked !== currentSession()) return;
+    if (!alive()) {
+      if (error) props.onNotAdded(`${currentHit.relative}, ${formatLocatorLabel(currentHit.label)}`, currentHit.indexId, currentHit.rootId, error.message);
+      return;
+    }
     settleRow(key, 'add', { adding: false }, error);
     setFocus({ key, to: 'add', settled: 'add' });
   }
@@ -457,9 +466,8 @@ export function BrowserSearch(props: {
       retainedKey(citation), citation.title, opened.origin, opened.text,
       { first: citation.range.start, last: citation.range.end }, true,
     );
-    if (!props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash })) {
-      settleRow(citation.key, 'add', {}, CONTEXT_FULL);
-    }
+    const refused = props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash });
+    if (refused) settleRow(citation.key, 'add', {}, { refused: true, message: refused });
   }
 
   const scopes = useMemo(() => {

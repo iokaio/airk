@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
-import { indexes, project, query as fixtureQuery, respond, settlement, worksheet } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, project, query as fixtureQuery, respond, settlement, worksheet } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { MENU_ENTRY, MESSAGE_BOX, NAME_OF, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
 
@@ -273,6 +273,125 @@ test('opening and adding the same passage do not cancel each other, whichever co
       assert.equal(asked.filter(call => call.tool === 'airk_read_file').length, 9, 'an open passage is added without another read');
     }, answer);
   } finally { for (const gate of held) gate.resolve(); }
+});
+
+/** Reads the project again from its page, and returns to Search when the page has the answer. */
+async function refreshProject(user, described) {
+  const before = described();
+  await user.press(MENU_ENTRY('Management'));
+  await user.press(BUTTON('Refresh project'));
+  for (const until = Date.now() + 15_000; described() === before;) {
+    assert.ok(Date.now() < until, 'the project is read again');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+test('a passage that is being added arrives after another search, Type or Scope and after a refresh, and leaves the new results alone', options, async () => {
+  const held = new Map();
+  let described = 0, revision;
+  const { answer } = service({ read: async (args, reply) => {
+    const gate = Promise.withResolvers();
+    held.set(args.path, gate);
+    return await gate.promise ?? reply;
+  } });
+  const arrive = async at => { while (!held.has('src/' + file(at))) await new Promise(resolve => setTimeout(resolve, 20)); held.get('src/' + file(at)).resolve(); };
+  try {
+    await withWorkbench(searchPage, async page => {
+      const { browser, user } = page;
+      await searched(page);
+
+      await user.press(IN_ROW(4, '+ Add to context'));
+      await user.see(IN_ROW(4, 'Adding…'));
+      await user.type(SEARCH_BOX, 'settlement');
+      await user.key('Enter');
+      await user.see(`${SAYS('32 matches · 2 of 2 indexes searched')} && !${IN_ROW(4, 'Adding…')} && !!${IN_ROW(4, '+ Add to context')}`);
+      const list = await browser.evaluate(`${ROWS}.map(node => node.querySelector('.wk-result-title').textContent)`);
+      await arrive(4);
+      await user.see(`${COUNTED(1)} && ${IN_ROW(4, '✓ In context · Remove')}`);
+      assert.deepEqual(await browser.evaluate(`${ROWS}.map(node => node.querySelector('.wk-result-title').textContent)`), list);
+
+      await user.press(IN_ROW(6, '+ Add to context'));
+      await user.see(IN_ROW(6, 'Adding…'));
+      await user.choose(MENU('Scope'), indexes[1].id);
+      await user.see(SAYS('32 matches · 1 of 1 index searched'));
+      await arrive(6);
+      await user.see(COUNTED(2));
+
+      await user.press(IN_ROW(8, '+ Add to context'));
+      await user.see(IN_ROW(8, 'Adding…'));
+      await user.choose(MENU('Type'), 'code');
+      await user.see(`!(${ROW(8)} && ${IN_ROW(8, 'Adding…')})`);
+      await arrive(8);
+      await user.see(COUNTED(3));
+
+      await user.choose(MENU('Type'), 'passages');
+      await user.see(IN_ROW(2, '+ Add to context'));
+      await user.press(IN_ROW(2, '+ Add to context'));
+      await user.see(IN_ROW(2, 'Adding…'));
+      await refreshProject(user, () => described);
+      await arrive(2);
+      await user.see(COUNTED(4));
+
+      // Another revision of the project that still has the folder takes the passage too.
+      await user.press(MENU_ENTRY('Search'));
+      await user.press(IN_ROW(1, '+ Add to context'));
+      await user.see(IN_ROW(1, 'Adding…'));
+      revision = 8;
+      await refreshProject(user, () => described);
+      await user.press(MENU_ENTRY('Search'));
+      await user.see(`${ROWS}.length === 0`);
+      await arrive(1);
+      await user.see(COUNTED(5));
+      assert.equal(await browser.evaluate(SAYS('Not added to context')), false);
+    }, async (operation, body) => {
+      if (operation === 'project.describe') { described++; return revision ? describe(undefined, { catalog_revision: revision }) : undefined; }
+      return answer(operation, body);
+    });
+  } finally { for (const gate of held.values()) gate.resolve(); }
+});
+
+test('a passage that cannot be added after its row has gone is named with the reason', options, async () => {
+  const held = new Map();
+  let described = 0, left = false;
+  const { answer } = service({ read: async (args, reply) => {
+    const gate = Promise.withResolvers();
+    held.set(args.path, gate);
+    return await gate.promise ?? reply;
+  } });
+  const arrive = async (at, reply) => { while (!held.has('src/' + file(at))) await new Promise(resolve => setTimeout(resolve, 20)); held.get('src/' + file(at)).resolve(reply); };
+  const gone = 'Not added to context: src/payout_04.rs, lines 40–41. The indexed text for this result is unavailable. Search again to find the current one.';
+  const moved = 'Not added to context: src/payout_06.rs, lines 60–61. Its folder is no longer in this project.';
+  try {
+    await withWorkbench(searchPage, async page => {
+      const { browser, user } = page;
+      await searched(page);
+      await user.press(IN_ROW(4, '+ Add to context'));
+      await user.see(IN_ROW(4, 'Adding…'));
+      await user.type(SEARCH_BOX, 'settlement');
+      await user.key('Enter');
+      await user.see(`${SAYS('32 matches · 2 of 2 indexes searched')} && !!${IN_ROW(4, '+ Add to context')}`);
+      await arrive(4, refused('not_found', 'Gone.'));
+      await user.see(SAYS(gone));
+      assert.equal(await browser.evaluate(`${ROWS}.length === 32 && !${ROW(4)}.querySelector('[role=alert]') && !!${IN_ROW(4, '+ Add to context')}`), true, 'the new list is as the search gave it');
+
+      // The folder leaves the project while the passage is read. The reason is on whichever page is open.
+      await user.press(IN_ROW(6, '+ Add to context'));
+      await user.see(IN_ROW(6, 'Adding…'));
+      left = true;
+      await refreshProject(user, () => described);
+      await user.see(SAYS('1 indexed folder') + ` || document.querySelector('aside').innerText.includes('1 indexed folder')`);
+      await arrive(6, refused('not_found', 'Gone.'));
+      await user.see(`${SAYS(moved)} && ${SAYS(gone)}`);
+      assert.equal(await browser.evaluate(`/\\d$/.test(${MENU_ENTRY('Context')}.innerText.trim())`), false, 'nothing was added');
+
+      // Each message goes when the person closes it.
+      await user.press(`[...document.querySelectorAll('main [role=alert]')].find(node => node.innerText.includes('payout_04')).parentElement.parentElement.querySelector('button')`);
+      await user.see(`!(${SAYS(gone)}) && (${SAYS(moved)})`);
+    }, async (operation, body) => {
+      if (operation === 'project.describe') { described++; return left ? describe(indexes.slice(1, 2), { catalog_revision: 8 }) : undefined; }
+      return answer(operation, body);
+    });
+  } finally { for (const gate of held.values()) gate.resolve(); }
 });
 
 test('the keyboard comes back to the control after a slow open or add, unless the person moved on', options, async () => {

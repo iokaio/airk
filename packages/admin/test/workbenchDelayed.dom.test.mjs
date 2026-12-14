@@ -270,9 +270,70 @@ test('delayed adding of file lines shows progress, keeps the page usable, and fi
       await user.see(`${CARD_SAYS('Adding lines…')}`);
       await user.press(CARD_BUTTON('Close'));
       addGate.resolve({ status: 'tool_result', result: { isError: true, structuredContent: { error: { code: 'not_found', message: 'Gone.' } }, content: [] } });
-      await user.see(MAIN_SAYS('Lines 3–4 were not added.'));
+      await user.see(MAIN_SAYS(`Not added to context: ${filePath}, lines 3–4.`));
       assert.equal(await browser.evaluate(COUNT(2)), true);
     }, file.answer);
+  } finally {
+    addGate?.resolve();
+  }
+});
+
+test('file lines that are being added arrive after another search and after a refresh, and say so if their folder has left the project', options, async () => {
+  let addGate, described = 0, left = false;
+  const file = indexedFile({ before: (kind, start, end) => start === 3 && end === 4 || start === 6 && end === 8 || start === 2 && end === 2 ? addGate?.promise : undefined });
+  // The list of files stays open after a search. A refresh empties a folder that is open, and opening it again reads its files.
+  const start = async (user, browser, from, to) => {
+    if (!await browser.evaluate(`!!${SIDE('Exporter')}`)) await user.press(SIDE('Browse files'));
+    await user.see(SIDE('Exporter'));
+    if (!await browser.evaluate(`!!${SIDE(filePath)}`)) {
+      if (await browser.evaluate(`${SIDE('Exporter')}.closest('details').open`)) await user.press(SIDE('Exporter'));
+      await user.press(SIDE('Exporter'));
+    }
+    await user.press(SIDE(filePath));
+    await user.see(CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;'));
+    await user.type(MAIN_FIELD('From line'), from);
+    await user.type(MAIN_FIELD('To line'), to);
+    addGate = Promise.withResolvers();
+    await user.press(CARD_BUTTON('+ Add lines to context'));
+    await user.see(CARD_SAYS('Adding lines…'));
+  };
+  const refresh = async user => {
+    const before = described;
+    await user.press(MENU_ENTRY('Management'));
+    await user.press(MAIN_BUTTON('Refresh project'));
+    for (const until = Date.now() + 15_000; described === before;) {
+      assert.ok(Date.now() < until, 'the project is read again');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await user.press(MENU_ENTRY('Search'));
+    await user.see(`!${CARD}`);
+  };
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await start(user, browser, '3', '4');
+      await user.type(SEARCH_BOX, query);
+      await user.key('Enter');
+      await user.see(`${ROWS}.length === 2`);
+      addGate.resolve();
+      await user.see(COUNT(1));
+
+      await start(user, browser, '6', '8');
+      await refresh(user);
+      addGate.resolve();
+      await user.see(COUNT(2));
+      assert.equal(await browser.evaluate(MAIN_SAYS('Not added to context')), false);
+
+      await start(user, browser, '2', '2');
+      left = true;
+      await refresh(user);
+      await user.see(SIDE_SAYS('1 indexed folder'));
+      addGate.resolve();
+      await user.see(MAIN_SAYS(`Not added to context: ${filePath}, line 2. Its folder is no longer in this project.`));
+      assert.equal(await browser.evaluate(MAIN_SAYS('2 items were removed from your context')), true);
+    }, async (operation, body) => {
+      if (operation === 'project.describe') { described++; if (left) return describe(indexes.slice(1, 2), { catalog_revision: 8 }); }
+      return file.answer(operation, body);
+    });
   } finally {
     addGate?.resolve();
   }

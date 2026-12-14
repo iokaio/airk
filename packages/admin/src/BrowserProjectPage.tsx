@@ -6,7 +6,7 @@ import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PRO
 import { BrowserFeedback } from './BrowserFeedback';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { describeProject, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
+import { describeProject, holdsFolder, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { AgentSettings } from './settings';
 import { AgentProfiles } from './AgentProfiles';
@@ -112,12 +112,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         if (scope !== lastScope.current) {
           lastScope.current = scope;
           if (sameProject) {
-            const stays = (item: ContextItem) => {
-              const origin = item.evidence.origin;
-              if (!('index_id' in origin)) return false;
-              return project.members.some(member => member.state === 'catalogued' && member.id === origin.index_id
-                && member.roots.some(root => !root.missing && root.id === origin.source_root_id));
-            };
+            const stays = ({ evidence: { origin } }: ContextItem) => 'index_id' in origin && holdsFolder(project, origin.index_id, origin.source_root_id);
             const prior = itemsRef.current;
             const gone = prior.filter(item => !item.evidence.removed && !stays(item));
             const screens = gone.filter(item => 'screen_context' in item.evidence.origin).length, files = gone.length - screens;
