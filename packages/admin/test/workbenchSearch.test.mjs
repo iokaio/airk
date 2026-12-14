@@ -44,12 +44,13 @@ test('Workbench retains an I3 worker refusal and presents the original restart g
     result: { isError: true, structuredContent: { error }, content: [{ type: 'text', text: JSON.stringify({ error }) }] } });
   const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project),
     async (operation, request) => ok(operation, respond(operation, request)), async () => response);
-  const result = await port.search(query, undefined, unchanged);
-  assert.equal(result.partial, true);
-  assert.deepEqual(result.citations, []);
-  assert.deepEqual(result.native.map(packet => packet.response), [response]);
-  assert.deepEqual(result.coverage[0].reasons,
-    ['worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.']);
+  await assert.rejects(port.search(query, undefined, unchanged), failure => {
+    assert.deepEqual(failure.cause, error);
+    assert.deepEqual(failure.result.native.map(packet => packet.response), [response]);
+    assert.deepEqual(failure.result.coverage[0].reasons,
+      ['worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.']);
+    return true;
+  });
 });
 
 test('Code search binds scores to their native locations and discloses ordinary fallback', async () => {
@@ -98,12 +99,13 @@ test('an unrelated project reply cannot surface in the bookmark or dispatch a st
     }
     return ok(operation, value);
   });
-  const result = await port.search(query, workspace, unchanged);
-  assert.equal(result.partial, true);
-  assert.deepEqual(result.missing.map(folder => folder.name), ['payments']);
-  assert.equal(result.citations.length, 0);
-  assert.equal(result.native.length, 0);
-  assert.ok(result.coverage.some(row => row.kind === 'Code' && row.state === 'unavailable'));
+  await assert.rejects(port.search(query, workspace, unchanged), ({ result }) => {
+    assert.deepEqual(result.missing.map(folder => folder.name), ['payments']);
+    assert.equal(result.citations.length, 0);
+    assert.equal(result.native.length, 0);
+    assert.ok(result.coverage.some(row => row.kind === 'Code' && row.state === 'unavailable'));
+    return true;
+  });
 
   calls = [];
   await assert.rejects(port.search(query, workspace, () => {
@@ -353,4 +355,149 @@ test('a tree excerpt requires the same file, root and publication as the listing
   const stale={...file,origin:{...origin,publication:indexes[1].publication}};
   file.origin=stale.origin;
   await assert.rejects(port.treeExcerpt(file,unchanged),/did not match the listed file/);
+});
+
+/** Passages of the first two indexes, with an origin that the project's grant accepts. */
+function passages(operation, request, change = () => {}) {
+  const value = respond(operation, request), body = value.result.structuredContent;
+  body.ranking = request.selection.index_ids.map((id, position) => {
+    const index = indexes.find(row => row.id === id), member = body.members[position].result.structuredContent;
+    member.scope_observation.members[0].source_root_ids = [index.rootId];
+    member.scope_observation.members[0].memberships = [{ project_id: project }];
+    return { index_id: id, result_pointer: '/members/' + position + '/result/structuredContent/hits/0',
+      origin: { index_id: id, source_root_id: index.rootId, project_ids: [project],
+        source_relative_path: member.hits[0].citation.path, publication_ref: { member: position } } };
+  });
+  change(body);
+  value.result.content = [{ type: 'text', text: JSON.stringify(body) }];
+  return value;
+}
+
+/** A search of the project whose replies the test writes. Outline reads for titles are refused and leave the passages as they are. */
+function searching(reply) {
+  const sent = [];
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (_id, operation, request) => {
+      const { tool, arguments: args } = request.method.tools_call;
+      if (tool === 'airk_outline') return { kind: 'transport', message: 'No outline in this test.' };
+      sent.push({ tool, args, selection: request.selection });
+      return ok(operation, reply(operation, request, sent.length));
+    });
+  return { port, sent };
+}
+
+test('the next page repeats the same question with the cursor and adds to the list', async () => {
+  const { port, sent } = searching((operation, request, at) => passages(operation, request, body => {
+    if (at === 1) Object.assign(body, { cursor: 'page-two', truncated: true });
+    else for (const member of body.members) member.result.structuredContent.hits[0].citation.start_line = 89;
+  }));
+  const first = await port.search(query, undefined, unchanged, undefined, 'passages');
+  assert.equal(first.citations.length, 2);
+  assert.equal(first.rest, 'more');
+  assert.deepEqual(first.notices.filter(note => note.startsWith('Truncated')), [], 'the status line says it');
+
+  const second = await port.more(first, unchanged);
+  const { cursor, ...question } = sent[1].args;
+  assert.equal(cursor, 'page-two');
+  assert.deepEqual(question, sent[0].args);
+  assert.deepEqual(sent[1].selection, sent[0].selection);
+  assert.deepEqual(second.citations.map(row => [row.indexName, row.range.start]),
+    [['Exporter', 88], ['Importer', 88], ['Exporter', 89], ['Importer', 89]]);
+  assert.equal(new Set(second.citations.map(row => row.key)).size, 4);
+  assert.equal(second.rest, undefined);
+  assert.equal(second.native.length, 2, 'the raw result keeps both replies');
+  assert.equal(first.citations.length, 2, 'the list on screen does not change until the reply is used');
+  await assert.rejects(port.more(second, unchanged), /no more results/i);
+});
+
+test('a later page that fails leaves the list, and the same page can be asked for again', async () => {
+  let fail = true;
+  const { port, sent } = searching((operation, request, at) => {
+    if (at === 2 && fail) return { status: 'tool_result', result: { isError: true, structuredContent: {
+      error: { code: 'deadline', message: 'The search reached its time limit.' } }, content: [] } };
+    return passages(operation, request, body => { if (at === 1) body.cursor = 'page-two'; });
+  });
+  const first = await port.search(query, undefined, unchanged, undefined, 'passages');
+  await assert.rejects(port.more(first, unchanged));
+  assert.equal(first.rest, 'more');
+  fail = false;
+  const second = await port.more(first, unchanged);
+  assert.deepEqual(sent.map(read => read.args.cursor), [undefined, 'page-two', 'page-two']);
+  assert.equal(second.citations.length, 4);
+});
+
+test('a passage that comes again on the next page keeps its own row', async () => {
+  const { port } = searching((operation, request, at) => passages(operation, request, body => { if (at === 1) body.cursor = 'page-two'; }));
+  const first = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const second = await port.more(first, unchanged);
+  assert.equal(second.citations.length, 4);
+  assert.equal(new Set(second.citations.map(row => row.key)).size, 4);
+});
+
+test('a search that never reached the service says so', async () => {
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async () => ({ kind: 'transport', status: null, message: 'No reply.' }));
+  for (const kind of ['code', 'documents', 'passages']) {
+    await assert.rejects(port.search(query, undefined, unchanged, undefined, kind), error => {
+      assert.equal(error.cause.transport, true, kind);
+      return true;
+    });
+  }
+});
+
+test('results that stop without a next page are cut short, and say so', async () => {
+  const { port } = searching((operation, request) => passages(operation, request, body => {
+    body.truncated = true;
+    body.continuation_unavailable = 'member_failure_or_budget_cutoff';
+  }));
+  const result = await port.search(query, undefined, unchanged, undefined, 'passages');
+  assert.equal(result.rest, 'cut');
+  await assert.rejects(port.more(result, unchanged), /no more results/i);
+});
+
+test('a search that no index could run fails with the reason, and keeps the reply for Details', async () => {
+  for (const kind of ['code', 'documents', 'passages']) {
+    const { port } = searching(() => ({ status: 'tool_result', result: { isError: true, structuredContent: {
+      error: { code: 'worker_start_exhausted', message: 'Read the startup log, then restart the project.' } }, content: [] } }));
+    await assert.rejects(port.search(query, undefined, unchanged, undefined, kind), error => {
+      assert.equal(error.cause.code, 'worker_start_exhausted', kind);
+      assert.equal(error.cause.message, 'Read the startup log, then restart the project.', kind);
+      assert.equal(error.result.native.length, 1, kind);
+      return true;
+    });
+  }
+  // Each index answered for itself, and each one failed.
+  const each = searching((operation, request) => passages(operation, request, body => {
+    body.ranking = [];
+    for (const member of body.members) Object.assign(member, { outcome: 'failed', is_error: true,
+      result: { structuredContent: { error: { code: 'root_unavailable', message: 'The folder could not be read.' } } } });
+  }));
+  await assert.rejects(each.port.search(query, undefined, unchanged, undefined, 'passages'), error => {
+    assert.equal(error.cause.code, 'root_unavailable');
+    assert.deepEqual(error.result.coverage.map(row => [row.name, row.state]), [['Exporter', 'unavailable'], ['Importer', 'unavailable']]);
+    return true;
+  });
+});
+
+test('a passage that cannot be attached says why', async () => {
+  let change = () => {};
+  const { port } = searching((operation, request) => request.method.tools_call.tool === 'airk_search'
+    ? passages(operation, request) : (() => { const value = respond(operation, request); change(value.result.structuredContent); return value; })());
+  const result = await port.search(query, undefined, unchanged, undefined, 'passages');
+  const [hit] = result.citations;
+  const whole = await port.open(result, hit, unchanged);
+  assert.equal(whole.refused, undefined);
+  assert.equal(whole.origin.index_id, indexes[0].id);
+
+  change = body => { body.members[0].result.structuredContent.hits[0].truncated = true; };
+  const long = await port.open(result, hit, unchanged);
+  assert.ok(long.content.text, 'the passage can still be read');
+  assert.equal(long.origin, undefined);
+  assert.equal(long.refused, 'This passage is too long to add whole. Open the file and choose fewer lines.');
+
+  change = body => { body.publication_vector.members[0].publication.collection = ''; };
+  const unknown = await port.open(result, hit, unchanged);
+  assert.equal(unknown.refused, 'AIRK could not confirm where this passage came from, so it cannot be added.');
 });

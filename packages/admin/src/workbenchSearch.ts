@@ -2,7 +2,7 @@
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
 import { combinedRows, projectScoredCode, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
-import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
+import { citationRead, continuationOf, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
 import { composerIndexes, projectSelection } from './projectSpace';
@@ -43,7 +43,7 @@ function resultOf(result: CallResult) {
       const guidance = workerStartRefusal(diagnostic);
       throw Error(guidance ?? workerStartRefusal(error) ?? error.code, { cause: guidance ? diagnostic : error });
     }
-    case 'transport': throw Error(result.message);
+    case 'transport': throw Error(result.message, { cause: { transport: true } });
     case 'no_session': throw Error('The project view has changed.');
   }
 }
@@ -238,6 +238,7 @@ export type WorkbenchSearchResult = {
   coverage: SearchCoverage[];
   missing: FolderCandidate[];
   partial: boolean;
+  rest?: 'more' | 'cut';
   notices: string[];
   titleReads?: NativePacket[];
   outlineEntries?: ReturnType<typeof outlineHeadings>;
@@ -245,10 +246,66 @@ export type WorkbenchSearchResult = {
   selection?: Selection;
   scoring?: WorkbenchSearchScoring;
   scoredCodeIds?: readonly string[];
+  scoredCount?: number;
 };
+
+type SearchContinuation = {
+  tool: string;
+  args: Record<string, unknown>;
+  selection: Selection;
+  indexes: SearchIndex[];
+  kind: 'code' | 'documents' | 'passages';
+  tree?: TreeSearch;
+  cursor: string;
+};
+
+function searchFailureError(message: string, cause: unknown, result: WorkbenchSearchResult): Error & { result: WorkbenchSearchResult } {
+  return Object.assign(Error(message, { cause }), { result });
+}
+
+function firstMemberError(raw: Record<string, unknown>): Record<string, unknown> | undefined {
+  for (const value of array(raw.members)) {
+    const member = fields(value);
+    const packet = fields(fields(member.result).structuredContent ?? member.result);
+    const error = fields(packet.error);
+    if (Object.keys(error).length) return error;
+  }
+  return undefined;
+}
+
+function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut' } {
+  const cursor = continuationOf(raw);
+  if (cursor) return { cursor, rest: 'more' };
+  const rows = [raw, ...array(raw.members).flatMap(value => {
+    const member = fields(value);
+    return [member, fields(fields(member.result).structuredContent ?? member.result)];
+  })];
+  const cut = rows.some(row => row.truncated === true || row.cutoff || row.cursor != null
+    || fields(row.page).cursor != null || row.continuation_unavailable);
+  return cut ? { rest: 'cut' } : {};
+}
+
+function mergeCoverage(previous: readonly SearchCoverage[], page: readonly SearchCoverage[]): SearchCoverage[] {
+  const byIndex = new Map(page.map(row => [row.indexId, row]));
+  const merged = previous.map(row => {
+    const next = byIndex.get(row.indexId);
+    if (!next) return row;
+    byIndex.delete(row.indexId);
+    const reasons = [...new Set([...row.reasons, ...next.reasons])];
+    if (row.state === 'complete' || row.state === 'partial') {
+      return next.state === 'complete' ? row : { ...row, state: 'partial' as const, reasons };
+    }
+    return next.state === 'complete' || next.state === 'partial'
+      ? { ...next, state: 'partial' as const, reasons }
+      : { ...row, reasons };
+  });
+  for (const extra of byIndex.values()) merged.push(extra);
+  return merged;
+}
 
 export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
   let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
+  const continuations = new WeakMap<WorkbenchSearchResult, SearchContinuation>();
 
   const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
       check: CheckCurrent, retain: (packet: NativePacket) => void,
@@ -388,21 +445,37 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         result.partial = true;
         return result;
       }
-      const discloseLimits = (raw: Record<string,unknown>) => {
-        const rows = [raw,...array(raw.members).flatMap(value=>{ const member=fields(value);return [member,fields(fields(member.result).structuredContent ?? member.result)]; })];
-        if (rows.some(row=>row.truncated === true || row.cutoff || row.cursor != null || fields(row.page).cursor != null || row.continuation_unavailable)) {
-          result.partial = true;
-          result.notices.push(raw.cursor || fields(raw.page).cursor ? 'Truncated · more results available' : 'Truncated · results are incomplete');
-        }
-      };
       const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
+      const toolInput = kind === 'passages'
+        ? { tool: 'airk_search', arguments: { query, limit: 32, max_bytes: 65536,
+          ...(tree?.root && { source_root_id: tree.root }),
+          ...(tree?.file && { exact_path: tree.file.indexedPath, origin_publication: tree.file.origin.publication.token }) } }
+        : kind === 'code' ? defaultCodeSearch(query)
+        : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
+      let raw: Record<string, unknown>;
+      let annotation: WorkbenchSearchScoring | undefined;
+      try {
+        raw = await read(selection, toolInput.tool, toolInput.arguments, check,
+          packet => result.native.push(packet),
+          kind === 'passages' ? scoring => { result.scoring = scoring; }
+            : kind === 'code' ? value => { annotation = value; } : undefined);
+      } catch (error) {
+        check();
+        const reason = error instanceof Error ? error.message : 'Search could not be completed.';
+        const coverageKind = kind === 'code' ? 'Code' as const : kind === 'documents' ? 'Documents' as const : 'Scope' as const;
+        result.coverage.push(...scope.indexes.map(index => ({
+          indexId: index.id, name: index.name, kind: coverageKind, state: 'unavailable' as const, reasons: [reason],
+        })));
+        result.partial = true;
+        throw searchFailureError(reason, error instanceof Error ? error.cause : undefined, result);
+      }
+      const { cursor, rest } = pageLimits(raw);
+      if (rest) { result.rest = rest; result.partial = true; }
+      const continuation: SearchContinuation | undefined = cursor
+        ? { tool: toolInput.tool, args: toolInput.arguments, selection, indexes: scope.indexes, kind, tree, cursor }
+        : undefined;
       if (kind === 'passages') {
-        const raw = await read(selection, 'airk_search', {query, limit:32, max_bytes:65536,
-          ...(tree?.root && {source_root_id:tree.root}),
-          ...(tree?.file && {exact_path:tree.file.indexedPath,origin_publication:tree.file.origin.publication.token})}, check,
-          packet => result.native.push(packet), scoring => { result.scoring = scoring; });
-        discloseLimits(raw);
         const projected = projectPassages(raw, scope.indexes, query);
         if(tree && projected.citations.some(hit=>hit.indexId!==tree.index || hit.projects.length!==1 || hit.projects[0]!==project.id
           || tree.root && hit.rootId!==tree.root || tree.file && (hit.path!==tree.file.indexedPath
@@ -412,6 +485,12 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         result.citations = projected.citations.map(hit => ({ ...hit, title: passageTitle(hit, []) }));
         result.coverage.push(...projected.coverage);
         result.partial ||= projected.partial;
+        if (result.scoring) result.scoredCount = result.citations.length;
+        if (!projected.coverage.some(row => row.state === 'complete' || row.state === 'partial') && !result.citations.length) {
+          const cause = firstMemberError(raw);
+          throw searchFailureError(string(cause?.message) || string(cause?.code) || 'Search could not be completed.', cause, result);
+        }
+        if (continuation) continuations.set(result, continuation);
         if (result.citations.length === 0) return result;
 
         // The validated passages are usable while optional same-publication titles load.
@@ -429,37 +508,63 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         }, current, ({ titles, outlineEntries, outlineNotes, titleReads }) => {
           enriched = { ...result, citations: result.citations.map((hit, i) => ({ ...hit, title: titles[i] })),
             notices: [...result.notices, ...outlineNotes], titleReads, outlineEntries };
+          if (continuation) continuations.set(enriched, continuation);
           showPassages?.(enriched);
         });
         return enriched;
       }
-      const input = kind === 'code' ? defaultCodeSearch(query)
-        : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
-      const projectResults = kind === 'code' ? projectCode : projectDocuments;
-      try {
-        let annotation: WorkbenchSearchScoring | undefined;
-        const raw = await read(selection, input.tool, input.arguments, check, packet => result.native.push(packet),
-          kind === 'code' ? value => { annotation = value; } : undefined);
-        discloseLimits(raw);
-        const projected = projectResults(raw, scope.indexes);
-        const citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
-        if (annotation) {
-          const mapped = projectScoredCode(raw, citations.map(row => ({ id: row.key, indexId: row.indexId, resultPointer: row.resultPointer })), annotation);
-          result.scoredCodeIds = mapped.scoredCodeIds;
-          result.scoring = annotation;
-        }
-        result.citations = citations;
-        result.coverage.push(...projected.coverage);
-        result.partial ||= projected.partial;
-      } catch (error) {
-        check();
-        const reason = error instanceof Error ? error.message : 'Search could not be completed.';
-        result.coverage.push(...scope.indexes.map(index => ({
-          indexId: index.id, name: index.name, kind: kind === 'code' ? 'Code' as const : 'Documents' as const, state: 'unavailable' as const, reasons: [reason],
-        })));
-        result.partial = true;
+      const projected = kind === 'code' ? projectCode(raw, scope.indexes) : projectDocuments(raw, scope.indexes);
+      const citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
+      if (annotation) {
+        const mapped = projectScoredCode(raw, citations.map(row => ({ id: row.key, indexId: row.indexId, resultPointer: row.resultPointer })), annotation);
+        result.scoredCodeIds = mapped.scoredCodeIds;
+        result.scoring = annotation;
+        result.scoredCount = citations.length;
       }
+      result.citations = citations;
+      result.coverage.push(...projected.coverage);
+      result.partial ||= projected.partial;
+      if (!projected.coverage.some(row => row.state === 'complete' || row.state === 'partial') && !result.citations.length) {
+        const cause = firstMemberError(raw);
+        throw searchFailureError(string(cause?.message) || string(cause?.code) || 'Search could not be completed.', cause, result);
+      }
+      if (continuation) continuations.set(result, continuation);
       return result;
+    },
+
+    async more(previous: WorkbenchSearchResult, check: CheckCurrent): Promise<WorkbenchSearchResult> {
+      const next = continuations.get(previous);
+      if (!next || previous.rest !== 'more') throw Error('No more results are available.');
+      const packets: NativePacket[] = [];
+      const raw = await read(next.selection, next.tool, { ...next.args, cursor: next.cursor }, check,
+        packet => packets.push(packet));
+      const { cursor, rest } = pageLimits(raw);
+      const projected = next.kind === 'passages'
+        ? projectPassages(raw, next.indexes, previous.query)
+        : next.kind === 'code' ? projectCode(raw, next.indexes) : projectDocuments(raw, next.indexes);
+      if (next.kind === 'passages' && next.tree && projected.citations.some(hit =>
+        hit.indexId !== next.tree!.index || hit.projects.length !== 1 || hit.projects[0] !== project.id
+        || next.tree!.root && hit.rootId !== next.tree!.root || next.tree!.file && (hit.path !== next.tree!.file.indexedPath
+        || hit.relative !== next.tree!.file.path || hit.revision !== next.tree!.file.origin.publication.token))) {
+        throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
+      }
+      const shown = previous.citations.length;
+      // A passage key ends with its position in the list, so a later page counts on from the rows before it.
+      const added = next.kind === 'passages'
+        ? projected.citations.map((hit, at) => ({ ...hit, title: passageTitle(hit, []),
+          key: hit.key.replace(/:\d+$/, ':' + (shown + at + 1)) }))
+        : [...new Map(projected.citations.map(citation => [citation.key, citation])).values()]
+          .filter(citation => !previous.citations.some(row => row.key === citation.key));
+      const combined: WorkbenchSearchResult = {
+        ...previous,
+        citations: [...previous.citations, ...added],
+        coverage: mergeCoverage(previous.coverage, projected.coverage),
+        native: [...previous.native, ...packets],
+        partial: previous.partial || projected.partial || rest !== undefined,
+        rest,
+      };
+      if (cursor) continuations.set(combined, { ...next, cursor });
+      return combined;
     },
 
     async treeExcerpt(file:TreeFile, check:CheckCurrent) {
@@ -494,7 +599,12 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         const raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
         const content = citedText(raw, citation);
         const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
-        return { content, native, origin, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+        const refused = content && !origin
+          ? content.truncated
+            ? 'This passage is too long to add whole. Open the file and choose fewer lines.'
+            : 'AIRK could not confirm where this passage came from, so it cannot be added.'
+          : undefined;
+        return { content, native, origin, refused, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
       } catch (error) {
         check();
         if (!native) throw error;
