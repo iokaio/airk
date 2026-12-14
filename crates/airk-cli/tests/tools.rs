@@ -3913,20 +3913,14 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
         state.path(),
         std::time::Instant::now() + std::time::Duration::from_secs(90),
     )?;
-    // Freeze a real empty usage population instead of hiding measured fields.
-    for line in [
-        vec!["usage", "configure", "--mode", "disabled"],
-        vec!["usage", "clear"],
-    ] {
-        let output = common::command(root.path(), state.path(), "ctl-usage")
-            .args(line)
-            .output()?;
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    // Settle the actual preparation jobs before reading either document.
+    // Each setup mutation has its own native receipt.
+    use airk_cli::service_configuration::Draft;
+    use airk_core::usage::RecordingMode;
+    service.configure(Draft::Usage {
+        mode: RecordingMode::Disabled,
+    });
+    service.configure(Draft::ClearUsage);
     let binding = service.project.binding.to_string();
     let reads = [
         (
@@ -3963,7 +3957,14 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
                     read,
                 },
             )?;
-            let actual = current_ctl(&service.control, &flags, line)?;
+            let mut command = common::ctl::Ctl::new();
+            command
+                .arg("--service-runtime-dir")
+                .arg(&service.control)
+                .args(["--output", "json"])
+                .args(flags)
+                .args(line);
+            let actual = common::read_retry::registry_observation(&mut command)?;
             match expected {
                 ControlResponse::UsageDocument { document } => {
                     assert!(

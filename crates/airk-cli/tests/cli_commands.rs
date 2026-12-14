@@ -31,7 +31,19 @@ fn ctl_run(args: &[&str]) -> Result<Output> {
 }
 
 fn ctl_json_ok(args: &[&str]) -> Result<Value> {
-    let output = ctl_run(args)?;
+    decode_cli_json(args, ctl_run(args)?)
+}
+
+fn ctl_json_observation(args: &[&str]) -> Result<Value> {
+    let mut command = common::ctl::Ctl::new();
+    command.args(args).env("AIRK_ERROR_FORMAT", "json");
+    decode_cli_json(
+        args,
+        common::read_retry::registry_observation(&mut command)?,
+    )
+}
+
+fn decode_cli_json(args: &[&str], output: Output) -> Result<Value> {
     ensure!(
         output.status.success(),
         "airk {} failed: {}{}",
@@ -449,8 +461,11 @@ fn standalone_uninstall_without_confirmation_preserves_the_explicit_installation
 /// Direct reads can return a typed busy/retry refusal while workers start.
 fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
     let mut command = common::evidence_command(root, data, "demo");
-    command.args(args).env_remove("AIRK_USAGE_MODE");
-    let output = common::read_retry::output(&mut command)?;
+    command
+        .args(args)
+        .env_remove("AIRK_USAGE_MODE")
+        .env("AIRK_ERROR_FORMAT", "json");
+    let output = common::read_retry::registry_observation(&mut command)?;
     ensure!(
         output.status.success(),
         "airk {} failed: {}{}",
@@ -459,6 +474,13 @@ fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
         String::from_utf8_lossy(&output.stdout)
     );
     command.decode_json(&output)
+}
+
+fn headless_owner_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
+    let mut command = common::command(root, data, "demo");
+    command.args(args).env("AIRK_ERROR_FORMAT", "json");
+    let output = common::read_retry::registry_observation(&mut command)?;
+    decode_cli_json(args, output)
 }
 
 /// `init` acknowledges compatibility registration; it cannot create a catalog
@@ -850,7 +872,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     let service = common::Service::reviewed(&source, &data, "demo");
     let control_text = service.control.to_string_lossy().into_owned();
     let binding = service.project.binding.to_string();
-    let prepared = common::call(&source, &data, "demo", &["service", "prepare-registration"])?;
+    let prepared = headless_owner_read(&source, &data, &["service", "prepare-registration"])?;
     assert_eq!(prepared["binding"], binding);
     // Compatibility registration acknowledges the existing exact mapping; the
     // fixture already created its Index through the actual reviewed setup path.
@@ -860,7 +882,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         "demo",
         &["service", "register", "--runtime-dir", &control_text],
     )?;
-    let projects = ctl_json_ok(&["projects", "--runtime-dir", &control_text])?;
+    let projects = ctl_json_observation(&["projects", "--runtime-dir", &control_text])?;
     ensure!(
         projects["projects"][0]["project"] == binding
             && projects["projects"][0]["collection"] == "demo",
@@ -901,26 +923,16 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     }
     // Settings are a per-project Usage document, read through the project
     // binding (the session route has no project to name).
-    let output = common::read_retry::output(common::command(&source, &data, "demo").args([
-        "settings",
-        "project",
-        "scan_limits",
-    ]))?;
-    ensure!(
-        output.status.success(),
-        "airk settings scan_limits failed: {}{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    serde_json::from_slice::<Value>(&output.stdout).context("settings scan_limits document")?;
+    headless_owner_read(&source, &data, &["settings", "project", "scan_limits"])?;
     for args in [
         &["usage", "policy"][..],
         &["usage", "report"],
         &["inspect"],
         &["index", "status"],
-        &["index", "pause"],
-        &["index", "resume"],
     ] {
+        headless_owner_read(&source, &data, args)?;
+    }
+    for args in [&["index", "pause"][..], &["index", "resume"]] {
         common::call(&source, &data, "demo", args)
             .with_context(|| format!("owner command airk {}", args.join(" ")))?;
     }
@@ -963,7 +975,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    ctl_json_ok(&[
+    ctl_json_observation(&[
         "service",
         "logs",
         "--runtime-dir",
@@ -971,7 +983,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         "--limit",
         "4",
     ])?;
-    ctl_json_ok(&["--service-runtime-dir", &control_text, "model-catalog"])?;
+    ctl_json_observation(&["--service-runtime-dir", &control_text, "model-catalog"])?;
     // Usage feedback needs a recorded request ID from a real response.
     common::call(
         &source,
@@ -997,6 +1009,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     // Durable client requests: prepare saves without submitting; list, forget and retry act on it.
     let requests = ["service", "requests", "--runtime-dir", &control_text];
     let request = |args: &[&str]| ctl_json_ok(&[&requests[..], args].concat());
+    let list = || ctl_json_observation(&[&requests[..], &["list"]].concat());
     let prepare = || {
         request(&[
             "prepare",
@@ -1012,9 +1025,9 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         .context("prepared nonce")?
         .to_owned();
     ensure!(saved["submitted"] == false, "{saved}");
-    ensure!(request(&["list"])?.to_string().contains(&nonce));
+    ensure!(list()?.to_string().contains(&nonce));
     request(&["forget", &nonce])?;
-    ensure!(!request(&["list"])?.to_string().contains(&nonce));
+    ensure!(!list()?.to_string().contains(&nonce));
     let again = prepare()?;
     request(&["retry", again["prepared"].as_str().context("nonce")?])?;
     service.settle_reviewed_index(&source, &data, Instant::now() + Duration::from_secs(90))?;

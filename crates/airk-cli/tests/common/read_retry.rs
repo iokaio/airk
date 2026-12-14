@@ -352,6 +352,46 @@ pub fn output_until<C: Invocation + ?Sized>(
     command: &mut C,
     deadline: Instant,
 ) -> std::io::Result<std::process::Output> {
+    output_with_retry(command, deadline, false)
+}
+
+/// An observation can ask again when the registry explicitly reports it is busy.
+pub fn registry_observation<C: Invocation + ?Sized>(
+    command: &mut C,
+) -> std::io::Result<std::process::Output> {
+    output_with_retry(command, Instant::now() + Duration::from_secs(60), true)
+}
+
+fn registry_busy_output(output: &std::process::Output, deadline: Instant) -> Option<Retry> {
+    use airkctl::contract::{ErrorLine, ExitClass};
+    if output.status.code() != Some(i32::from(ExitClass::Refused.code())) {
+        return None;
+    }
+    let line: ErrorLine = serde_json::from_slice(&output.stderr).ok()?;
+    line.validate().ok()?;
+    if line.class != ExitClass::Refused || !line.retryable || line.code != "registry_busy" {
+        return None;
+    }
+    let native = serde_json::from_value(line.native?).ok()?;
+    let delay = super::registry::busy_delay(&native)?;
+    if line
+        .retry_after_ms
+        .is_some_and(|ms| Duration::from_millis(ms) != delay)
+    {
+        return None;
+    }
+    (Instant::now().checked_add(delay)? < deadline).then_some(Retry {
+        delay,
+        fresh_brokerage: false,
+        publication: false,
+    })
+}
+
+fn output_with_retry<C: Invocation + ?Sized>(
+    command: &mut C,
+    deadline: Instant,
+    observe_registry: bool,
+) -> std::io::Result<std::process::Output> {
     let window = command
         .window_scope()
         .filter(|_| window_evidence_read(&*command));
@@ -375,6 +415,11 @@ pub fn output_until<C: Invocation + ?Sized>(
         } else {
             from_output(&output, deadline)
         };
+        let retry = retry.or_else(|| {
+            observe_registry
+                .then(|| registry_busy_output(&output, deadline))
+                .flatten()
+        });
         let Some(retry) = retry else {
             return Ok(output);
         };
