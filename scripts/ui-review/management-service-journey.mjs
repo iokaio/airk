@@ -875,7 +875,7 @@ async function exercise(port, fixture, host, results) {
       assert.equal(native.page.items.length, 1);
       const [item] = native.page.items;
       assert.equal(item.project, fixture.binding);
-      const table = 'document.querySelector(\'table[aria-label="Verification plan checks"] tbody\')';
+      const table = 'document.querySelector(\'table[aria-label="Last planned checks read"] tbody\')';
       await browser.observed(table + '?.rows.length === 1');
       const [index, stage, proposed, impact, outcome] = await browser.evaluate('[...(' + table + ').rows[0].cells].map(cell => cell.textContent)');
       assert.equal(index, fixture.indexName);
