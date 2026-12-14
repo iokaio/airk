@@ -240,7 +240,6 @@ fn same_build_cli_replacement(torn_legacy_reservation: bool) -> Result<()> {
     if torn_legacy_reservation {
         fs::write(reservations.join("r-torn-old"), b"{\"collection\":")?;
         fs::write(reservations.join("r-torn-old.lease"), [])?;
-    } else {
         fs::write(
             reservations.join("r-interrupted.pending"),
             b"{\"collection\":",
@@ -282,8 +281,8 @@ fn same_build_cli_replacement(torn_legacy_reservation: bool) -> Result<()> {
         "refused replacement changed owned state"
     );
     if !torn_legacy_reservation {
-        // Keep the live shutdown coverage separate from the torn-record case.
-        // Ordinary quota recovery on restart could remove the torn fixture.
+        // Keep the live shutdown coverage separate from the crash leftovers.
+        // Startup quota recovery can remove those files while planning reads them.
         cleanup.predecessor = Some(common::FixtureForeground::spawn(&install, &owner_path)?);
         cleanup.predecessor.as_mut().unwrap().wait_ready()?;
     }

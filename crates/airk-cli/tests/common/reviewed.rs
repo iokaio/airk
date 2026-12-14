@@ -400,10 +400,11 @@ fn inventory(root: &Path, entries: &mut BTreeMap<String, String>, directory: &Pa
     Ok(())
 }
 
-fn stage_external_payload(source: &Path, root: &Path, current_hash: &str) -> Result<()> {
-    regular(&source.join("airk-install.json"), 512 * 1024)?;
+fn payload_manifest(root: &Path) -> Result<airk_cli::runtime_install::InstallManifest> {
+    let path = root.join("airk-install.json");
+    regular(&path, 512 * 1024)?;
     let manifest: airk_cli::runtime_install::InstallManifest =
-        serde_json::from_slice(&fs::read(source.join("airk-install.json"))?)?;
+        serde_json::from_slice(&fs::read(path)?)?;
     ensure!(
         matches!(
             manifest.schema,
@@ -413,14 +414,36 @@ fn stage_external_payload(source: &Path, root: &Path, current_hash: &str) -> Res
             && manifest.arch == std::env::consts::ARCH,
         "external fixture target/version differs"
     );
+    Ok(manifest)
+}
+
+fn payload_service_name(root: &Path, schema: u32) -> Result<&'static str> {
+    if schema == 1 {
+        return Ok(airk_cli::install_files::main_name());
+    }
+    let metadata = root.join("airk-runtime.json");
+    regular(&metadata, 4096)?;
+    let split = airk_core::runtime_metadata::SplitRuntimeMetadata::decode(&fs::read(metadata)?)?;
+    split.validate_target(
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )?;
+    split.service_relative_path()
+}
+
+fn payload_service(root: &Path) -> Result<PathBuf> {
+    let manifest = payload_manifest(root)?;
+    Ok(root.join(payload_service_name(root, manifest.schema)?))
+}
+
+fn stage_external_payload(source: &Path, root: &Path, current_hash: &str) -> Result<()> {
+    let manifest = payload_manifest(source)?;
+    let service = payload_service_name(source, manifest.schema)?;
     ensure!(
         manifest.files.len() <= 2048
-            && manifest
-                .files
-                .get(airk_cli::install_files::main_name())
-                .map(String::as_str)
-                == Some(current_hash),
-        "external fixture does not contain current Cargo main"
+            && manifest.files.get(service).map(String::as_str) == Some(current_hash),
+        "external fixture does not contain the current Cargo service"
     );
     for (name, hash) in &manifest.files {
         let path = Path::new(name);
@@ -452,25 +475,58 @@ fn reviewed_payload_admits_only_legacy_and_split_install_inventory_schemas() -> 
     let owner = tempfile::tempdir()?;
     let source = owner.path().join("candidate");
     fs::create_dir(&source)?;
-    let image = airk_cli::install_files::main_name();
+    let legacy = if cfg!(windows) {
+        "airk.exe"
+    } else if cfg!(target_os = "macos") {
+        "AIRK.app/Contents/MacOS/airk"
+    } else {
+        "airk"
+    };
+    let split = if cfg!(windows) {
+        "airksvc.exe"
+    } else if cfg!(target_os = "macos") {
+        "AIRK.app/Contents/MacOS/airksvc"
+    } else {
+        "airksvc"
+    };
     let contents = b"fictional externally supplied service image";
-    let image_path = source.join(image);
-    fs::create_dir_all(
-        image_path
-            .parent()
-            .context("fixture service image parent missing")?,
-    )?;
-    fs::write(image_path, contents)?;
     let current_hash = format!("{:x}", Sha256::digest(contents));
-    for (schema, admitted) in [(1, true), (2, true), (3, false)] {
+    let cli = b"fictional CLI, not the Cargo service image";
+    let cli_hash = format!("{:x}", Sha256::digest(cli));
+    let metadata = serde_json::to_vec(&json!({
+        "schema": 4, "version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "airk_sha256": current_hash, "airkctl_sha256": cli_hash,
+        "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "a".repeat(64),
+    }))?;
+    fs::write(source.join("airk-runtime.json"), &metadata)?;
+    let metadata_hash = format!("{:x}", Sha256::digest(&metadata));
+    for image in [legacy, split] {
+        let path = source.join(image);
+        fs::create_dir_all(path.parent().context("fixture image parent missing")?)?;
+        fs::write(path, contents)?;
+    }
+    for (schema, image, admitted) in [(1, legacy, true), (2, split, true), (3, legacy, false)] {
         let destination = owner.path().join(format!("copy-{schema}"));
         fs::create_dir(&destination)?;
+        let mut files = BTreeMap::from([(image, current_hash.clone())]);
+        if schema == 2 {
+            fs::write(source.join(legacy), cli)?;
+            files.insert(legacy, cli_hash.clone());
+            files.insert("airk-runtime.json", metadata_hash.clone());
+            let refusal = stage_external_payload_with_wrong_service(
+                &source,
+                &destination,
+                schema,
+                legacy,
+                &current_hash,
+            )?;
+            assert!(refusal.contains("does not contain the current Cargo service"));
+            assert!(fs::read_dir(&destination)?.next().is_none());
+        }
         let inventory = serde_json::to_vec(&json!({
-            "schema": schema,
-            "version": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS,
-            "arch": std::env::consts::ARCH,
-            "files": { (image): current_hash }
+            "schema": schema, "version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "files": files
         }))?;
         fs::write(source.join("airk-install.json"), &inventory)?;
         let result = stage_external_payload(&source, &destination, &current_hash);
@@ -491,6 +547,26 @@ fn reviewed_payload_admits_only_legacy_and_split_install_inventory_schemas() -> 
     Ok(())
 }
 
+#[cfg(test)]
+fn stage_external_payload_with_wrong_service(
+    source: &Path,
+    destination: &Path,
+    schema: u32,
+    wrong_image: &str,
+    hash: &str,
+) -> Result<String> {
+    fs::write(
+        source.join("airk-install.json"),
+        serde_json::to_vec(&json!({
+            "schema": schema, "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH, "files": { (wrong_image): hash }
+        }))?,
+    )?;
+    Ok(stage_external_payload(source, destination, hash)
+        .unwrap_err()
+        .to_string())
+}
+
 fn payload(owner: &Path) -> Result<(PathBuf, String)> {
     let root = owner.join("payload");
     fs::create_dir(&root)?;
@@ -500,13 +576,17 @@ fn payload(owner: &Path) -> Result<(PathBuf, String)> {
         stage_external_payload(&PathBuf::from(source).canonicalize()?, &root, &current_hash)?;
     } else {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()?;
+            .parent()
+            .and_then(Path::parent)
+            .context("the Cargo fixture crate has no repository root")?
+            .canonicalize()
+            .context("resolve single-image fixture repository")?;
         copy_file(
             current,
             &root.join(airk_cli::install_files::main_name()),
             2 * 1024 * 1024 * 1024,
-        )?;
+        )
+        .context("copy the current single-image Cargo service")?;
         for name in ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"] {
             copy_file(&repository.join(name), &root.join(name), 2 * 1024 * 1024)?;
         }
@@ -541,17 +621,15 @@ fn payload(owner: &Path) -> Result<(PathBuf, String)> {
             })?,
         )?;
     }
-    airk_cli::runtime_pair::verify_installed_pair(
-        &root.join(airk_cli::install_files::main_name()),
-        env!("CARGO_PKG_VERSION"),
-    )?;
+    let service = payload_service(&root)?;
+    airk_cli::runtime_pair::verify_installed_pair(&service, env!("CARGO_PKG_VERSION"))?;
     let manifest = root.join("airk-runtime.json");
     regular(&manifest, 4096)?;
     let pair: airk_cli::runtime_pair::RuntimePair = serde_json::from_slice(&fs::read(&manifest)?)?;
     pair.validate_target(env!("CARGO_PKG_VERSION"))?;
     ensure!(
         pair.is_single_executable() && pair.airk_sha256 == current_hash,
-        "fixture is not current single image"
+        "fixture runtime pair does not match the current Cargo service"
     );
     let digest = airk_cli::runtime_pair::digest_file(&root.join("airk-install.json"))?;
     Ok((root, digest))
@@ -913,7 +991,7 @@ pub(super) fn start(
         "reviewed payload sealed at {} ms",
         started.elapsed().as_millis()
     ));
-    let executable = payload.join(airk_cli::install_files::main_name());
+    let executable = payload_service(&payload)?;
     let install = owner.join("install");
     let state = owner.join("state");
     let path = |path: &Path| {
@@ -1003,7 +1081,7 @@ pub(super) fn installed_runtime(owner: &Path) -> Result<(PathBuf, PathBuf, PathB
     let owner = owner.canonicalize()?;
     git_configuration(&owner)?;
     let (payload, digest) = payload(&owner)?;
-    let executable = payload.join(airk_cli::install_files::main_name());
+    let executable = payload_service(&payload)?;
     let install = owner.join("install");
     let state = owner.join("state");
     let path = |value: &Path| {
@@ -1089,9 +1167,7 @@ impl FixtureForeground {
             "foreground install escaped fixture"
         );
         let (control, executable) = installed_paths(
-            &owner
-                .join("payload")
-                .join(airk_cli::install_files::main_name()),
+            &payload_service(&owner.join("payload"))?,
             install,
             &owner.join("state"),
             &owner,
@@ -1296,9 +1372,7 @@ pub(super) fn observe_empty_installed_fixture(
     );
     let owner = owner.canonicalize()?;
     let (control, executable) = installed_paths(
-        &owner
-            .join("payload")
-            .join(airk_cli::install_files::main_name()),
+        &payload_service(&owner.join("payload"))?,
         install,
         &owner.join("state"),
         &owner,
@@ -1679,9 +1753,7 @@ pub(super) fn shutdown_installed_fixture(install: &Path, owner: &Path) -> Result
         install.canonicalize()? == owner.join("install").canonicalize()?,
         "shutdown installation escaped exact fixture owner"
     );
-    let payload = owner
-        .join("payload")
-        .join(airk_cli::install_files::main_name());
+    let payload = payload_service(&owner.join("payload"))?;
     let (control, executable) = installed_paths(&payload, install, &owner.join("state"), &owner)?;
     let inspected = cli(
         &executable,
