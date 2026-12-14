@@ -2,7 +2,7 @@
 import { h, render, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { presentResult } from '../../../ui/src/resultPresenter';
-import { AgentActivityHooks, Agents, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
+import { AgentActivityHooks, Agents, agentRecordingClient, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
 import { AgentProfiles, type EditorAgentProfiles } from '../../../admin/src/AgentProfiles';
 import { ServiceWorkspace } from '../../../admin/src/service';
 import { indexStatusView, READINESS_LABEL } from '../../../admin/src/indexStatus';
@@ -157,7 +157,7 @@ async function indexStatus(id: string, send: SharedProps['send']): Promise<CallR
       retry_after_ms: error?.retry_after_ms, native: observed.output } } };
 }
 
-function agentView(state: SharedState, send: SharedProps['send'], openSettings: (agent: string) => void): AgentConnectionView {
+function agentView(state: SharedState, send: SharedProps['send'], openSettings: (agent: AgentCli) => void): AgentConnectionView {
   const find = (operation: string) => [...state.observations].reverse().find(row => row.operation === operation && row.ok)?.output;
   const checkResult = [...state.observations].reverse().find(row => row.operation === 'workbench.clients');
   const checks = (find('workbench.clients') as { clients?: AgentConnectionView['checks'] } | undefined)?.clients;
@@ -232,12 +232,12 @@ function agentActivity(state: SharedState, send: SharedProps['send']): AgentActi
   const latest = [...state.observations].reverse();
   const hooks = latest.find(row => row.operation === 'agents.hooks');
   const args = (hooks?.input as { argv?: string[] } | undefined)?.argv;
-  const action = args?.[2], client = args?.[4];
+  const action = args?.[2], client = args?.[4] && agentRecordingClient(args[4]);
   const silence = latest.find(row => row.operation === 'agents.silence');
   return {
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready' && !state.busy,
     folders: state.workspaceFolders,
-    hooks: hooks && (client === 'claude' || client === 'codex' || client === 'copilot')
+    hooks: hooks && client
       && (action === 'status' || action === 'install' || action === 'repair' || action === 'remove')
         ? { client, action, ok: hooks.ok, output: hooks.output } : undefined,
     silence: silence && { ok: silence.ok, output: silence.output },
@@ -248,16 +248,12 @@ function agentActivity(state: SharedState, send: SharedProps['send']): AgentActi
 
 function EditorAgents({ state, send }: SharedProps): JSX.Element {
   const [selectedAgent, setSelectedAgent] = useState<AgentCli>();
-  const openSettings = (agent: string) => {
-    if (agent === 'claude' || agent === 'codex' || agent === 'copilot'
-      || agent === 'grok' || agent === 'agy' || agent === 'gemini') setSelectedAgent(agent);
-  };
   if (selectedAgent) return <>
     <button type="button" class="secondary" onClick={() => setSelectedAgent(undefined)}>Back to Agents</button>
     <AgentProfiles key={selectedAgent} selectedAgent={selectedAgent} editor={editorProfiles(state, send)} />
     <AgentActivityHooks key={`hooks-${selectedAgent}`} selectedAgent={selectedAgent} owner={agentActivity(state, send)} />
   </>;
-  return <Agents editor={agentView(state, send, openSettings)} personal={
+  return <Agents editor={agentView(state, send, setSelectedAgent)} personal={
     <SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
       folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.busy || state.recordActivityPending === true}
       observations={state.observations} scope={state.recordActivityScope}

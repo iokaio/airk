@@ -438,7 +438,7 @@ export type AgentConnectionView = {
   copilotCanStart?: boolean;
   readConnections(): void;
   openService(): void;
-  openSettings(agent: string): void;
+  openSettings(agent: AgentCli): void;
   openFolder(): void;
   check(): void;
   copilotStatus(): void;
@@ -693,10 +693,10 @@ function Connections({ editor }: { editor: AgentConnectionView }): JSX.Element {
         { label: 'Connection', cell: connectionOf },
         { label: 'Sign-in', cell: checkLabel },
         ...(editor ? [{ label: 'Settings', cell: (id: string) => {
-          const agent = settingsAgent(id);
-          return agent === 'gemini' || agentName(agent) === 'Installed agent' ? null
-            : <button type="button" aria-label={`Agent settings for ${agentName(agent)}`}
-              onClick={() => editor.openSettings(agent)}>Agent settings</button>;
+          const agent = agentDefinition(settingsAgent(id));
+          return !agent?.detect_installed || agent.id === 'gemini' ? null
+            : <button type="button" aria-label={`Agent settings for ${agent.display_name}`}
+              onClick={() => editor.openSettings(agent.id as AgentCli)}>Agent settings</button>;
         } }] : []),
       ],
     }) : null}
@@ -742,8 +742,13 @@ function Connections({ editor }: { editor: AgentConnectionView }): JSX.Element {
 }
 
 
-type HookClient = 'claude' | 'codex' | 'copilot';
+type HookClient = Exclude<import('../../contracts-gen/i3').HookClient, 'claude-code'> | 'claude';
 type HookAction = 'status' | 'install' | 'repair' | 'remove';
+
+export function agentRecordingClient(agent: string): HookClient | undefined {
+  const client = agentDefinition(agent)?.hook_client;
+  return client === 'claude-code' ? 'claude' : client ?? undefined;
+}
 type HookObservation = { client: HookClient; action: HookAction; ok: boolean; output: unknown };
 export type AgentActivityOwner = {
   ready: boolean;
@@ -763,11 +768,9 @@ const hookEventNames: Readonly<Record<string, string>> = {
 
 export function AgentActivityHooks({ owner, selectedAgent }: {
   owner: AgentActivityOwner;
-  selectedAgent?: AgentCli;
+  selectedAgent: AgentCli;
 }): JSX.Element {
-  const selectedClient: HookClient | undefined = selectedAgent === 'claude' ? 'claude'
-    : selectedAgent === 'codex' ? 'codex' : selectedAgent === 'copilot' ? 'copilot' : undefined;
-  const [client, setClient] = useState<HookClient>(selectedClient ?? 'codex');
+  const client = agentRecordingClient(selectedAgent);
   const [folder, setFolder] = useState('');
   const [review, setReview] = useState<'install' | 'repair' | 'remove' | 'silence' | 'resume'>();
   const trigger = useRef<HTMLButtonElement>();
@@ -786,7 +789,7 @@ export function AgentActivityHooks({ owner, selectedAgent }: {
   const routes = Object.entries(actions) as [keyof typeof actions, string][];
   const folderAction = review === 'silence' || review === 'resume';
   const silent = obj(owner.silence?.output)?.silent_folders;
-  if (selectedAgent && !selectedClient) return <details class="panel">
+  if (!client) return <details class="panel">
     <summary>Activity recording</summary>
     <p>AIRK does not manage hooks for this agent.</p>
   </details>;
@@ -794,9 +797,6 @@ export function AgentActivityHooks({ owner, selectedAgent }: {
     <summary>Activity recording</summary>
     <p>Activity hooks let AIRK record supported agent events for later review.</p>
     <div class="row">
-      {!selectedAgent && <label class="field">Agent <select value={client} onChange={event => { setClient(event.currentTarget.value as HookClient); close(); }}>
-        {(['claude', 'codex', 'copilot'] as const).map(id => <option value={id} key={id}>{agentName(id)}</option>)}
-      </select></label>}
       <button type="button" class="secondary" disabled={!owner.ready} onClick={() => owner.read(client, 'status')}>Check recording hooks</button>
     </div>
     {hooks && (hooks.ok

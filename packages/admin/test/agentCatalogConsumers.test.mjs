@@ -88,7 +88,7 @@ const retained = [
   'packages/ui/src/workbench/roleSurface.ts map: claude, codex, copilot, grok',
   'packages/vscode/src/airkctl/agents/management.ts array: claude, codex, copilot, grok, agy, gemini',
   'packages/vscode/src/airkctl/agents/managementHost.ts map: claude, codex, vscode, copilot',
-  'packages/vscode/src/airkctl/agents/recognizer.ts array: codex, claude, copilot, gemini, antigravity, cursor, roo, junie',
+  'packages/vscode/src/airkctl/agents/locations.ts array: codex, claude, copilot, gemini, antigravity, cursor, roo, junie',
   'packages/vscode/src/airkctl/features/windowAgents.ts array: claude, codex, vscode',
   'packages/vscode/src/airkctl/features/windowAgents.ts array: claude, codex, vscode',
   'packages/vscode/src/airkctl/features/windowAgents.ts map: claude, codex, copilot',
