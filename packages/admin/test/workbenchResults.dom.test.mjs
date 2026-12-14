@@ -200,6 +200,130 @@ test('adding a passage changes its row and the Context count, and a refusal stay
   }, answer);
 });
 
+const COUNTED = number => `/^Context${number ? ' ' + number : ''}$/.test(${MENU_ENTRY('Context')}.innerText.replace(/\\s+/g, ' ').trim())`;
+const PASSAGE = at => `${ROW_TEXT(at)}.includes('Indexed passage') && !!${ROW(at)}.querySelector('pre')`;
+
+test('opening and adding the same passage do not cancel each other, whichever comes first', options, async () => {
+  // Each read of a held passage waits here, in the order in which it was asked for.
+  const held = [];
+  const hold = new Set([7, 5, 3, 9].map(at => 'src/' + file(at)));
+  const { asked, answer } = service({ read: async (args, reply) => {
+    if (!hold.has(args.path)) return reply;
+    const gate = Promise.withResolvers();
+    held.push(gate);
+    return await gate.promise ?? reply;
+  } });
+  const next = async count => { while (held.length < count) await new Promise(resolve => setTimeout(resolve, 20)); return held[count - 1]; };
+  try {
+    await withWorkbench(searchPage, async page => {
+      const { browser, user } = page;
+      await searched(page);
+
+      // Open, then Add. The add comes back first.
+      await user.press(IN_ROW(7, file(7)));
+      const opened = await next(1);
+      await user.see(`${ROW_TEXT(7)}.includes('Opening…')`);
+      await user.press(IN_ROW(7, '+ Add to context'));
+      const added = await next(2);
+      added.resolve();
+      await user.see(`${IN_ROW(7, '✓ In context · Remove')} && ${COUNTED(1)}`);
+      assert.equal(await browser.evaluate(`${ROW_TEXT(7)}.includes('Opening…')`), true, 'the passage is still on its way');
+      opened.resolve();
+      await user.see(PASSAGE(7));
+
+      // Add, then Open. Both answers come late, the first one last.
+      await user.press(IN_ROW(5, '+ Add to context'));
+      const addedLast = await next(3);
+      await user.see(IN_ROW(5, 'Adding…'));
+      await user.press(IN_ROW(5, file(5)));
+      (await next(4)).resolve();
+      await user.see(PASSAGE(5));
+      assert.equal(await browser.evaluate(`!!${IN_ROW(5, 'Adding…')} && ${COUNTED(1)}`), true, 'the add is still under way');
+      addedLast.resolve();
+      await user.see(`${IN_ROW(5, '✓ In context · Remove')} && ${COUNTED(2)}`);
+      assert.equal(await browser.evaluate(PASSAGE(5)), true);
+
+      // Closing the passage does not cancel an add that is under way.
+      await user.press(IN_ROW(3, '+ Add to context'));
+      const addedAfterClose = await next(5);
+      await user.press(IN_ROW(3, file(3)));
+      (await next(6)).resolve();
+      await user.see(PASSAGE(3));
+      await user.press(IN_ROW(3, 'Close'));
+      await user.see(`!${ROW(3)}.querySelector('pre')`);
+      addedAfterClose.resolve();
+      await user.see(`${IN_ROW(3, '✓ In context · Remove')} && ${COUNTED(3)}`);
+      assert.equal(await browser.evaluate(`!!${ROW(3)}.querySelector('pre')`), false, 'a closed passage stays closed');
+
+      // When both fail, each says so, and trying one again leaves the other message.
+      await user.press(IN_ROW(9, '+ Add to context'));
+      const addFails = await next(7);
+      await user.press(IN_ROW(9, file(9)));
+      const openFails = await next(8);
+      addFails.resolve(refused('not_found', 'Gone.'));
+      await user.see(`${ROW_TEXT(9)}.includes('Could not add this passage.')`);
+      openFails.resolve(refused('not_found', 'Gone.'));
+      await user.see(`${ROW_TEXT(9)}.includes('Could not open this passage.') && ${ROW_TEXT(9)}.includes('Could not add this passage.')`);
+      hold.clear();
+      await user.press(`[...${ROW(9)}.querySelectorAll('[role=alert]')].find(node => node.innerText.includes('Could not open')).querySelector('button')`);
+      await user.see(PASSAGE(9));
+      assert.equal(await browser.evaluate(`${ROW_TEXT(9)}.includes('Could not add this passage.')`), true);
+      await user.press(IN_ROW(9, 'Try again'));
+      await user.see(`${COUNTED(4)} && ${ALERTS}.length === 0`);
+      assert.equal(asked.filter(call => call.tool === 'airk_read_file').length, 9, 'an open passage is added without another read');
+    }, answer);
+  } finally { for (const gate of held) gate.resolve(); }
+});
+
+test('the keyboard comes back to the control after a slow open or add, unless the person moved on', options, async () => {
+  let gate;
+  const { answer } = service({ read: async (_args, reply) => await gate?.promise ?? reply });
+  const gone = refused('not_found', 'Gone.');
+  const focused = control => `document.activeElement === ${control}`;
+  try {
+    await withWorkbench(searchPage, async page => {
+      const { browser, user } = page;
+      await searched(page);
+      const start = async control => {
+        gate = Promise.withResolvers();
+        await browser.evaluate(`${control}.focus()`);
+        await user.key('Enter');
+      };
+
+      await start(IN_ROW(2, file(2)));
+      await user.see(`${ROW_TEXT(2)}.includes('Opening…')`);
+      gate.resolve(gone);
+      await user.see(`${ROW_TEXT(2)}.includes('Could not open this passage.')`);
+      await user.see(focused(IN_ROW(2, file(2))));
+
+      await start(IN_ROW(4, '+ Add to context'));
+      await user.see(IN_ROW(4, 'Adding…'));
+      gate.resolve(gone);
+      await user.see(`${ROW_TEXT(4)}.includes('Could not add this passage.')`);
+      await user.see(focused(IN_ROW(4, '+ Add to context')));
+      // Closing the message leaves the keyboard on the control that it was about.
+      await user.press(IN_ROW(4, 'Close'));
+      await user.see(`${ALERTS}.length === 1 && ${focused(IN_ROW(4, '+ Add to context'))}`);
+
+      await start(IN_ROW(4, '+ Add to context'));
+      await user.see(IN_ROW(4, 'Adding…'));
+      gate.resolve();
+      await user.see(`${IN_ROW(4, '✓ In context · Remove')} && ${focused(IN_ROW(4, '✓ In context · Remove'))}`);
+
+      // The person writes a message meanwhile, and the answers do not take the keyboard away.
+      for (const [at, control, reply, shown] of [
+        [6, file(6), gone, 'Could not open this passage.'], [8, '+ Add to context', gone, 'Could not add this passage.'], [10, file(10), undefined, 'Indexed passage'],
+      ]) {
+        await start(IN_ROW(at, control));
+        await user.type(MESSAGE_BOX, 'Meanwhile');
+        gate.resolve(reply);
+        await user.see(`${ROW_TEXT(at)}.includes(${JSON.stringify(shown)})`);
+        assert.equal(await browser.evaluate(focused(MESSAGE_BOX)), true, shown);
+      }
+    }, answer);
+  } finally { gate?.resolve(); }
+});
+
 /** Document facts in two pages: one cell of the workbook on each. */
 function cells(request) {
   const reply = respond('search.call', request, true), raw = reply.result.structuredContent;

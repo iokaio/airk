@@ -33,19 +33,24 @@ type OpenedPassage = {
   native?: NativePacket;
 };
 
+type RowAction = 'open' | 'add';
+
 type RowError = {
-  action: 'open' | 'add';
   message: string;
   refused?: boolean;
   native?: NativePacket;
 };
 
+/** Opening and adding are separate: each has its own progress and its own message. */
 type RowState = {
   opening?: boolean;
   adding?: boolean;
   open?: OpenedPassage;
-  error?: RowError;
+  errors?: Partial<Record<RowAction, RowError>>;
 };
+
+/** Where the keyboard goes next. `settled` says that an answer arrived, which must not take the keyboard from elsewhere. */
+type FocusRequest = { key: string; to: RowAction | 'passage'; settled?: RowAction };
 
 type SearchFailureState = {
   query: string;
@@ -55,6 +60,7 @@ type SearchFailureState = {
   result?: WorkbenchSearchResult;
 };
 
+const CONTEXT_FULL: RowError = { refused: true, message: 'Agent chat context holds up to 128 items.' };
 const SCORING_SETTINGS_PATH = '/admin/spaces/service/manage/scoring';
 
 function retainedKey(citation: SearchCitation): string {
@@ -139,12 +145,12 @@ export function BrowserSearch(props: {
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
   const [indexingJobs, setIndexingJobs] = useState<ReadonlyMap<string, string>>(new Map());
-  const [focusRow, setFocusRow] = useState<{ key: string; seq: number }>();
-  const [focusOpened, setFocusOpened] = useState<{ key: string; seq: number }>();
+  const [focus, setFocus] = useState<FocusRequest>();
 
   const localInput = useRef<HTMLInputElement | null>(null);
   const inputRef = props.inputRef ?? localInput;
   const titleButtons = useRef(new Map<string, HTMLButtonElement>());
+  const addButtons = useRef(new Map<string, HTMLButtonElement>());
   const passageHeadings = useRef(new Map<string, HTMLHeadingElement>());
   const mounted = useRef(false);
   const session = useRef(currentSession());
@@ -199,14 +205,13 @@ export function BrowserSearch(props: {
   }, [props.reportResult, result]);
 
   useLayoutEffect(() => {
-    if (!focusRow) return;
-    titleButtons.current.get(focusRow.key)?.focus();
-  }, [focusRow]);
-
-  useLayoutEffect(() => {
-    if (!focusOpened) return;
-    passageHeadings.current.get(focusOpened.key)?.focus();
-  }, [focusOpened]);
+    if (!focus) return;
+    const buttons = { open: titleButtons, add: addButtons, passage: passageHeadings };
+    // A control that is at work is disabled, and the browser then drops the keyboard to the page.
+    const at = document.activeElement;
+    if (focus.settled && at && at !== document.body && at !== buttons[focus.settled].current.get(focus.key)) return;
+    buttons[focus.to].current.get(focus.key)?.focus();
+  }, [focus]);
 
   useLayoutEffect(() => {
     const command = props.command;
@@ -351,15 +356,26 @@ export function BrowserSearch(props: {
     setRows(previous => ({ ...previous, [key]: change(previous[key] ?? {}) }));
   }
 
-  function closeRow(key: string) {
-    rowSerial.current.set(key, (rowSerial.current.get(key) ?? 0) + 1);
-    updateRow(key, previous => ({ ...previous, opening: false, open: undefined }));
-    setFocusRow(previous => ({ key, seq: (previous?.seq ?? 0) + 1 }));
+  const settleRow = (key: string, action: RowAction, change: Partial<RowState>, error?: RowError) =>
+    updateRow(key, previous => ({ ...previous, ...change, errors: { ...previous.errors, [action]: error } }));
+
+  /** Starts one action on a row. Only a newer one of the same kind, or another search, makes its answer late. */
+  function startRow(key: string, action: RowAction) {
+    const name = action + ':' + key, searchTicket = serial.current, ticket = (rowSerial.current.get(name) ?? 0) + 1;
+    rowSerial.current.set(name, ticket);
+    const alive = () => current(searchTicket) && rowSerial.current.get(name) === ticket;
+    return { alive, check: () => { if (!alive()) throw Error('Row read superseded.'); } };
   }
 
-  function dismissRowError(key: string) {
-    updateRow(key, previous => ({ ...previous, error: undefined }));
-    setFocusRow(previous => ({ key, seq: (previous?.seq ?? 0) + 1 }));
+  function closeRow(key: string) {
+    startRow(key, 'open');
+    updateRow(key, previous => ({ ...previous, opening: false, open: undefined }));
+    setFocus({ key, to: 'open' });
+  }
+
+  function dismissRowError(key: string, action: RowAction) {
+    settleRow(key, action, {});
+    setFocus({ key, to: action });
   }
 
   async function openRow(citation: SearchCitation, forceOpen = false) {
@@ -371,38 +387,19 @@ export function BrowserSearch(props: {
       return;
     }
     const currentHit = active.citations.find(row => row.key === key) ?? citation;
-    const searchTicket = serial.current;
-    const ticket = (rowSerial.current.get(key) ?? 0) + 1;
-    rowSerial.current.set(key, ticket);
-    const alive = () => current(searchTicket) && rowSerial.current.get(key) === ticket;
-    const check = () => { if (!alive()) throw Error('Row read superseded.'); };
-    updateRow(key, previous => ({ ...previous, opening: true, error: undefined }));
+    const { alive, check } = startRow(key, 'open');
+    settleRow(key, 'open', { opening: true });
+    let content: OpenedPassage | undefined, error: RowError | undefined;
     try {
       const next = await port.open(active, currentHit, check);
-      if (!alive()) return;
-      if (next.content) {
-        updateRow(key, previous => ({
-          ...previous,
-          opening: false,
-          error: undefined,
-          open: { text: next.content!.text, truncated: next.content!.truncated, origin: next.origin, native: next.native },
-        }));
-        setFocusOpened(previous => ({ key, seq: (previous?.seq ?? 0) + 1 }));
-      } else {
-        updateRow(key, previous => ({
-          ...previous,
-          opening: false,
-          error: { action: 'open', message: formatRowError(next.error), native: next.native },
-        }));
-      }
-    } catch (error) {
-      if (!alive()) return;
-      updateRow(key, previous => ({
-        ...previous,
-        opening: false,
-        error: { action: 'open', message: formatRowError(error instanceof Error ? error.message : undefined) },
-      }));
+      if (next.content) content = { text: next.content.text, truncated: next.content.truncated, origin: next.origin, native: next.native };
+      else error = { message: formatRowError(next.error), native: next.native };
+    } catch (problem) {
+      error = { message: formatRowError(problem instanceof Error ? problem.message : undefined) };
     }
+    if (!alive()) return;
+    settleRow(key, 'open', { opening: false, ...(content && { open: content }) }, error);
+    setFocus({ key, to: content ? 'passage' : 'open', settled: 'open' });
   }
 
   async function toggleContext(citation: SearchCitation) {
@@ -413,66 +410,36 @@ export function BrowserSearch(props: {
     const collected = props.chatItems.find(row => row.key === retainedKey(currentHit) && !row.evidence.removed);
     if (collected) {
       props.updateChatItem({ ...collected, evidence: { ...collected.evidence, removed: true } });
-      updateRow(key, previous => (previous.error?.action === 'add' ? { ...previous, error: undefined } : previous));
+      settleRow(key, 'add', {});
       return;
     }
-    const opened = rows[key]?.open;
-    if (opened?.origin) {
+    const keep = (origin: QualifiedOrigin, text: string): RowError | undefined => {
       const item = contextItem(
-        retainedKey(currentHit), currentHit.title, opened.origin, opened.text,
+        retainedKey(currentHit), currentHit.title, origin, text,
         { first: currentHit.range.start, last: currentHit.range.end },
       );
-      if (!props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash })) {
-        updateRow(key, previous => ({
-          ...previous,
-          error: { action: 'add', refused: true, message: 'Agent chat context holds up to 128 items.' },
-        }));
-      } else {
-        updateRow(key, previous => ({ ...previous, error: undefined }));
-      }
+      return props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash }) ? undefined : CONTEXT_FULL;
+    };
+    const opened = rows[key]?.open;
+    if (opened?.origin) {
+      settleRow(key, 'add', {}, keep(opened.origin, opened.text));
       return;
     }
-    const searchTicket = serial.current;
-    const ticket = (rowSerial.current.get(key) ?? 0) + 1;
-    rowSerial.current.set(key, ticket);
-    const alive = () => current(searchTicket) && rowSerial.current.get(key) === ticket;
-    const check = () => { if (!alive()) throw Error('Row read superseded.'); };
-    updateRow(key, previous => ({ ...previous, adding: true, error: undefined }));
+    const { alive, check } = startRow(key, 'add');
+    settleRow(key, 'add', { adding: true });
+    let error: RowError | undefined;
     try {
       const next = await port.open(active, currentHit, check);
-      if (!alive()) return;
-      if (next.refused) {
-        updateRow(key, previous => ({
-          ...previous,
-          adding: false,
-          error: { action: 'add', refused: true, message: next.refused!, native: next.native },
-        }));
-      } else if (next.content && next.origin) {
-        const item = contextItem(
-          retainedKey(currentHit), currentHit.title, next.origin, next.content.text,
-          { first: currentHit.range.start, last: currentHit.range.end },
-        );
-        const kept = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash });
-        updateRow(key, previous => ({
-          ...previous,
-          adding: false,
-          error: kept ? undefined : { action: 'add', refused: true, message: 'Agent chat context holds up to 128 items.' },
-        }));
-      } else {
-        updateRow(key, previous => ({
-          ...previous,
-          adding: false,
-          error: { action: 'add', message: formatRowError(next.error), native: next.native },
-        }));
-      }
-    } catch (error) {
-      if (!alive()) return;
-      updateRow(key, previous => ({
-        ...previous,
-        adding: false,
-        error: { action: 'add', message: formatRowError(error instanceof Error ? error.message : undefined) },
-      }));
+      check();
+      if (next.refused) error = { refused: true, message: next.refused, native: next.native };
+      else if (next.content && next.origin) error = keep(next.origin, next.content.text);
+      else error = { message: formatRowError(next.error), native: next.native };
+    } catch (problem) {
+      error = { message: formatRowError(problem instanceof Error ? problem.message : undefined) };
     }
+    if (!alive()) return;
+    settleRow(key, 'add', { adding: false }, error);
+    setFocus({ key, to: 'add', settled: 'add' });
   }
 
   function togglePin(citation: SearchCitation, opened: OpenedPassage) {
@@ -491,10 +458,7 @@ export function BrowserSearch(props: {
       { first: citation.range.start, last: citation.range.end }, true,
     );
     if (!props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash })) {
-      updateRow(citation.key, previous => ({
-        ...previous,
-        error: { action: 'add', refused: true, message: 'Agent chat context holds up to 128 items.' },
-      }));
+      settleRow(citation.key, 'add', {}, CONTEXT_FULL);
     }
   }
 
@@ -590,24 +554,27 @@ export function BrowserSearch(props: {
         ? ' · Original moved'
         : ['indexed_only', 'unchecked'].includes(citation.sourceState) ? ' · Original not verified' : '');
 
-    const problem = state.error ? <>
-      <div class="alert" role="alert">
-        <p><strong>{state.error.action === 'add' && state.error.refused ? 'Could not add this passage.' : 'Could not open this passage.'}</strong> {state.error.message}</p>
-        <div class="row-actions">
-          {!state.error.refused && <button type="button" onClick={() => {
-            if (state.error?.action === 'add') void toggleContext(citation);
-            else void openRow(citation, true);
-          }}>Try again</button>}
-          {!state.error.refused && <button type="button" onClick={() => void runSearch()}>Search again</button>}
-          <button type="button" class="wk-link" onClick={() => dismissRowError(citation.key)}>Close</button>
+    const problems = (['open', 'add'] as const).flatMap(action => {
+      const error = state.errors?.[action];
+      return error ? [<div key={action}>
+        <div class="alert" role="alert">
+          <p><strong>{action === 'add' ? 'Could not add this passage.' : 'Could not open this passage.'}</strong> {error.message}</p>
+          <div class="row-actions">
+            {!error.refused && <button type="button" onClick={() => {
+              if (action === 'add') void toggleContext(citation);
+              else void openRow(citation, true);
+            }}>Try again</button>}
+            {!error.refused && <button type="button" onClick={() => void runSearch()}>Search again</button>}
+            <button type="button" class="wk-link" onClick={() => dismissRowError(citation.key, action)}>Close</button>
+          </div>
         </div>
-      </div>
-      {state.error.native && <details>
-        <summary>Details</summary>
-        <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(citation.revision)}</p>
-        <pre>{JSON.stringify(state.error.native, null, 2)}</pre>
-      </details>}
-    </> : undefined;
+        {error.native && <details>
+          <summary>Details</summary>
+          <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(citation.revision)}</p>
+          <pre>{JSON.stringify(error.native, null, 2)}</pre>
+        </details>}
+      </div>] : [];
+    });
 
     const opened = state.open ? <>
       <div class="passage-head">
@@ -646,10 +613,14 @@ export function BrowserSearch(props: {
       opening: state.opening,
       adding: state.adding,
       opened,
-      problem,
+      problem: problems.length ? <>{problems}</> : undefined,
       titleRef: node => {
         if (node) titleButtons.current.set(citation.key, node);
         else titleButtons.current.delete(citation.key);
+      },
+      addRef: node => {
+        if (node) addButtons.current.set(citation.key, node);
+        else addButtons.current.delete(citation.key);
       },
       open: () => { void openRow(citation); },
       close: () => { closeRow(citation.key); },
