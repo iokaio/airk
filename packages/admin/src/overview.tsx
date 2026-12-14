@@ -9,7 +9,7 @@ import { callProject, observeBrowserIndexStatus, observeBrowserScoring, observed
 import { composerApi } from './composerApi';
 import { setupReadiness, type SetupFacts } from '../../ui/src/setupReadiness';
 import { CopyButton } from './agents';
-import { statusBody } from './indexStatus';
+import { indexActivity, statusBody } from './indexStatus';
 import { PageVisible } from './pageVisibility';
 import { projectsForIndex, rememberedProject } from './projectSpace';
 import { useIndexes } from './activity';
@@ -71,7 +71,7 @@ export function Overview(props: {
   const names = useIndexes();
   const [indexes, runIndexes, indexesInput] = useCatalogCall();
   const [progress, setProgress] = useState('');
-  const [kept, setKept] = useState<{ rows: unknown[]; page: ReturnType<typeof fields> }>();
+  const [kept, setKept] = useState<{ rows: unknown[]; page: ReturnType<typeof fields>; checkedAt: number }>();
   const listTicket = useRef(0);
   useLayoutEffect(() => () => { listTicket.current++; }, [visible]);
   const [continuationInvalid, setContinuationInvalid] = useState(false);
@@ -115,7 +115,7 @@ export function Overview(props: {
       const binding = string(fields(fields(row).registration).binding);
       if (isDigest(binding)) byBinding.set(binding, row);
     }
-    setKept({ rows: [...byBinding.values()], page: fetched });
+    setKept({ rows: [...byBinding.values()], page: fetched, checkedAt: after === null ? Date.now() : kept!.checkedAt });
   };
   const refresh = () => {
     void runHealth(OPS.health, body.health());
@@ -143,11 +143,15 @@ export function Overview(props: {
     void observeBrowserIndexStatus(focusedIndex).then(reply => {
       if (!live) return;
       const status = statusBody(reply);
-      if (status?.index_state !== 'available') return;
+      if (!status) return;
+      const activity = indexActivity(reply);
       const semantic = fields(status.semantic_readiness).state;
-      const freshness = fields(status.freshness).state;
+      const { done, total } = activity.work ?? {};
       const facts: Partial<SetupFacts> = {
-        textReady: freshness === 'failed' ? 'failed' : 'ready',
+        textReady: activity.searchable ? 'ready' : activity.changes === 'failed' ? 'failed'
+          : activity.changes === 'running' || activity.changes === 'pending' ? 'building' : undefined,
+        textFilesDone: done != null && total != null && done <= total ? done : undefined,
+        textFilesTotal: total ?? undefined,
         vectorsReady: semantic === 'ready' ? 'ready' : semantic === 'pending' || semantic === 'partial' ? 'building' : undefined,
       };
       setSetupSample(previous => ({ index: focusedIndex, facts: { ...(previous?.index === focusedIndex ? previous.facts : {}), ...facts } }));
@@ -179,6 +183,9 @@ export function Overview(props: {
   const required = setupRows.filter(row => !row.optional);
   const next = required.find(row => row.state === 'next');
   const ready = required.every(row => row.state === 'done');
+  const openSetup = setupExpanded ?? !ready;
+  const primary = openSetup && next && (next.id === 'R5' && props.onAddFolder ||
+    next.id === 'R8' && focusedIndex && props.onOpenIndex) ? next.id : undefined;
   const reason = indexesBusy || indexFailed || health.phase !== 'done' || observedInstance(health.result) === null
     ? undefined : setupRows.find(row => (row.id === 'R5' || row.id === 'R8') && row.state === 'next')?.sentence;
   useLayoutEffect(() => {
@@ -188,9 +195,9 @@ export function Overview(props: {
   return <div class="admin-overview">
     <Panel title="Setup checklist">
       <p>{ready ? 'AIRK is set up.' : next?.sentence ?? 'Check the steps that AIRK has observed.'}</p>
-      <button type="button" class="secondary" aria-expanded={setupExpanded ?? !ready}
-        onClick={() => setSetupExpanded(!(setupExpanded ?? !ready))}>{(setupExpanded ?? !ready) ? 'Hide setup' : 'Show setup'}</button>
-      {(setupExpanded ?? !ready) && <ul class="overview-checklist" aria-label="Setup steps">
+      <button type="button" class="secondary" aria-expanded={openSetup}
+        onClick={() => setSetupExpanded(!openSetup)}>{openSetup ? 'Hide setup' : 'Show setup'}</button>
+      {openSetup && <ul class="overview-checklist" aria-label="Setup steps">
         {setupRows.map(row => {
           const run = row.id === 'R5' ? props.onAddFolder : row.id === 'R6' ? props.onActivity
             : row.id === 'R8' && focusedIndex ? () => props.onOpenIndex?.(focusedIndex)
@@ -198,7 +205,7 @@ export function Overview(props: {
           return <li key={row.id}><span>{row.label}{row.optional ? ' (optional)' : ''}</span>
             <span class="muted">{row.state === 'done' ? <strong class="overview-done">Done</strong> : row.sentence}</span>
             <span>{row.action?.command ? <><code>{row.action.command}</code><CopyButton text={row.action.command} label={row.action.label} /></>
-              : row.action && run ? <button class="secondary" type="button" onClick={run}>{row.action.label}</button> : null}</span>
+              : row.action && run ? <button class={row.id === primary ? undefined : 'secondary'} type="button" onClick={run}>{row.action.label}</button> : null}</span>
           </li>;
         })}
       </ul>}
@@ -207,12 +214,13 @@ export function Overview(props: {
     <ServiceStatus state={health} input={healthInput} onService={props.onService} />
     <Panel title="Indexes">
       {ui.Toolbar({ label: 'Index list actions', items: [
-        <button type="button" disabled={indexesBusy || health.phase === 'pending'} onClick={refresh}>Refresh</button>,
+        <button type="button" class={primary ? 'secondary' : undefined} disabled={indexesBusy || health.phase === 'pending'} onClick={refresh}>Refresh</button>,
         ...(props.onIndexes ? [<button type="button" class="link" onClick={props.onIndexes}>Indexes and sources</button>] : []),
       ] })}
       {indexesBusy && ui.LoadingState({ message: rows.length ? 'Checking indexes… Showing the last page read.' : 'Checking indexes…' })}
       {indexFailed && <p role="alert">{continuationInvalid ? 'The index list changed. Refresh to read it again.'
         : 'AIRK couldn’t read the index list.'}{rows.length ? ' Showing the last indexes read.' : ''}</p>}
+      {kept && <p class="muted">Index list first checked {new Date(kept.checkedAt).toLocaleString()}.</p>}
       {rows.length > 0 && ui.CompactTable({ label: 'Registered indexes', rows, key: row => row.binding, columns: [
         { label: 'Index', cell: row => <Text value={indexLabel(row.binding)} /> },
         { label: 'Source folder', cell: row => <Text value={row.folder || 'Folder unavailable'} /> },

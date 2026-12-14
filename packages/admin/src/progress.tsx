@@ -20,6 +20,7 @@ const ui = presentationComponents<JSX.Element>(h);
 
 /** The refresh interval while work is running or queued. */
 const POLL_MS = 2000;
+const documentHidden = () => document.visibilityState === 'hidden';
 
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec | null =>
@@ -226,7 +227,7 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
   };
   const refresh = async (binding: string): Promise<void> => {
     stopTimer();
-    if (!visibleNow.current || document.visibilityState === 'hidden') {
+    if (!visibleNow.current || documentHidden()) {
       stoppedHidden.current = true;
       setLive('hidden');
       return;
