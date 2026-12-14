@@ -143,7 +143,8 @@ pub(super) fn select(
                         )
                     });
                     notice = match opened {
-                        Ok(()) => "Opened Add a folder in AIRK Management.".into(),
+                        Ok(Some(address)) => format!("Opened:\n{address}"),
+                        Ok(None) => "Opened Add a folder in AIRK Management.".into(),
                         Err(error) => error.message,
                     };
                 }

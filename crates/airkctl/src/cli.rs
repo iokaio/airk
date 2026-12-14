@@ -3780,6 +3780,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                 }
                 crate::admin::endpoint(&root, VERSION)
                     .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
+                    .map(|()| None)
             } else {
                 crate::admin::open(
                     &root,
@@ -3789,10 +3790,13 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     page.for_folder.as_deref(),
                     page.show_index.as_deref(),
                 )
-                .map(|_| ())
             };
             match opened {
-                Ok(()) => 0,
+                Ok(Some(address)) if matches!(cx.output, Output::Text) => {
+                    let result = writeln!(cx.io.stdout, "Opened:\n{address}");
+                    written(cx, result)
+                }
+                Ok(_) => 0,
                 Err(error) => fail(cx, &error),
             }
         }

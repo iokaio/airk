@@ -750,9 +750,12 @@ The editor checks consent again after asynchronous image verification and
 before spawning a one-shot. A gated discovery invalidates its retained
 editor session.
 
-Browser handoff runs through `airk admin open`. The CLI requests entry on
+Browser handoff runs through `airk open`. The CLI requests entry on
 the verified local listener and passes the resulting short-lived proof URL to
-the OS handler. The editor receives no proof or credential. The cookie and
+the OS handler. The editor receives no proof or credential. In text mode
+`airk open` prints the clean bookmark after opening it and includes it in
+desktop refusals. The clean bookmark carries the same page and optional
+prefill or selected index as `airk admin url`. The cookie and
 clean bookmark redirect follow the
 [Admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
 

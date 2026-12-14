@@ -167,8 +167,13 @@ pub fn url(
 ) -> Result<String, ErrorLine> {
     let path = bookmark(project, page)?;
     let fragment = fragment(project, page, folder, index)?;
-    let port = endpoint(control, version)?.url.port();
-    Ok(format!("http://127.0.0.1:{port}{path}{fragment}"))
+    let endpoint = endpoint(control, version)?;
+    Ok(clean_bookmark(&endpoint, &path, &fragment))
+}
+
+fn clean_bookmark(endpoint: &EndpointDescriptor, path: &str, fragment: &str) -> String {
+    let port = endpoint.url.port();
+    format!("http://127.0.0.1:{port}{path}{fragment}")
 }
 
 pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
@@ -264,7 +269,7 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
     }
 }
 
-/// Open the current bookmark in a local graphical session.
+/// Open the current bookmark and report its clean address after desktop admission.
 pub fn open(
     control: &Path,
     version: &str,
@@ -272,10 +277,42 @@ pub fn open(
     page: Option<&str>,
     folder: Option<&Path>,
     index: Option<&str>,
-) -> Result<(), ErrorLine> {
+) -> Result<Option<String>, ErrorLine> {
     let path = bookmark(project, page)?;
     let fragment = fragment(project, page, folder, index)?;
-    open_entry(control, &endpoint(control, version)?, &path, &fragment)
+    let endpoint = endpoint(control, version)?;
+    let address = clean_bookmark(&endpoint, &path, &fragment);
+    let has_options = project.is_some() || page.is_some();
+    open_feedback(address, has_options, || {
+        open_entry(control, &endpoint, &path, &fragment)
+    })
+}
+
+fn open_feedback(
+    address: String,
+    has_options: bool,
+    launch: impl FnOnce() -> Result<bool, ErrorLine>,
+) -> Result<Option<String>, ErrorLine> {
+    match launch() {
+        Ok(true) => Ok(Some(address)),
+        // The private pipe fixture already delivered the launch entry.
+        Ok(false) => Ok(None),
+        Err(mut error) => {
+            if matches!(
+                error.code.as_str(),
+                "admin_open_failed" | "admin_no_local_desktop"
+            ) {
+                let hint = if has_options {
+                    "Open it in a browser, or run airk admin url with the same options to print it again."
+                } else {
+                    "Open it in a browser, or run airk admin url to print it again."
+                };
+                error.message =
+                    format!("Could not open AIRK Management on this desktop.\n{address}\n{hint}");
+            }
+            Err(error)
+        }
+    }
 }
 
 pub(crate) fn open_path(
@@ -283,7 +320,7 @@ pub(crate) fn open_path(
     endpoint: &EndpointDescriptor,
     path: &str,
 ) -> Result<(), ErrorLine> {
-    open_entry(control, endpoint, path, "")
+    open_entry(control, endpoint, path, "").map(|_| ())
 }
 
 fn open_entry(
@@ -291,7 +328,7 @@ fn open_entry(
     endpoint: &EndpointDescriptor,
     path: &str,
     prefill: &str,
-) -> Result<(), ErrorLine> {
+) -> Result<bool, ErrorLine> {
     let entry = browser_entry(control, endpoint, path)? + prefill;
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
     if FIXTURE_BROWSER_ENTRY.load(std::sync::atomic::Ordering::Relaxed) {
@@ -300,6 +337,7 @@ fn open_entry(
         let mut output = output.lock();
         return writeln!(output, "{entry}")
             .and_then(|()| output.flush())
+            .map(|()| false)
             .map_err(|_| {
                 failed(
                     "admin_fixture_entry_write_failed",
@@ -307,7 +345,7 @@ fn open_entry(
                 )
             });
     }
-    browse(&entry)
+    browse(&entry).map(|()| true)
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -512,6 +550,36 @@ mod tests {
                 "admin_folder_unavailable"
             );
         }
+    }
+
+    #[test]
+    fn opening_reports_the_clean_bookmark_and_keeps_other_refusals() {
+        let address = "http://127.0.0.1:49152/admin/spaces/service/manage/index-library".to_owned();
+        assert_eq!(
+            open_feedback(address.clone(), false, || Ok(true)).unwrap(),
+            Some(address.clone())
+        );
+        assert_eq!(
+            open_feedback(address.clone(), false, || Ok(false)).unwrap(),
+            None
+        );
+        let rejected = open_feedback(address.clone(), false, || {
+            Err(failed(
+                "admin_open_failed",
+                "could not start the desktop handler",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(rejected.code, "admin_open_failed");
+        assert_eq!(
+            rejected.message,
+            "Could not open AIRK Management on this desktop.\nhttp://127.0.0.1:49152/admin/spaces/service/manage/index-library\nOpen it in a browser, or run airk admin url to print it again."
+        );
+        let unavailable = failed("admin_peer_refused", "The local connection was refused.");
+        assert_eq!(
+            open_feedback(address, false, || Err(unavailable.clone())).unwrap_err(),
+            unavailable
+        );
     }
 
     #[test]

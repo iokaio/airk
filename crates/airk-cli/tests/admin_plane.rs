@@ -182,6 +182,71 @@ fn management_cli(control: &Path, arguments: &[&str]) -> (u8, String, String) {
 }
 
 #[test]
+fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let folder = source.path().join("Orchard Notes");
+    std::fs::create_dir(&folder)?;
+    let service = common::Service::reviewed(source.path(), data.path(), "open-feedback");
+    let ControlResponse::HttpEndpoint {
+        endpoint: Some(endpoint),
+    } = service.request(ControlMethod::HttpEndpoint)
+    else {
+        anyhow::bail!("fixture has no local HTTP endpoint");
+    };
+    let default = format!(
+        "http://127.0.0.1:{}/admin/spaces/service/manage/index-library",
+        endpoint.url.port()
+    );
+    let folder = folder.to_str().context("fixture folder path is UTF-8")?;
+    for (flags, configured) in [
+        (&[][..], false),
+        (
+            &["--page", "index-library", "--for-folder", folder][..],
+            true,
+        ),
+    ] {
+        let output = service
+            .reviewed_program()
+            .arg("--service-runtime-dir")
+            .arg(&service.control)
+            .arg("open")
+            .args(flags)
+            .env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0")
+            .output()?;
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr)?;
+        let mut lines = stderr.lines();
+        assert_eq!(
+            lines.next(),
+            Some("airk: Could not open AIRK Management on this desktop.")
+        );
+        let bookmark = lines.next().context("missing copyable bookmark")?;
+        let hint = if configured {
+            let mut url_args = vec!["admin", "url"];
+            url_args.extend_from_slice(flags);
+            let (code, same_bookmark, stderr) = management_cli(&service.control, &url_args);
+            assert_eq!(code, 0, "{stderr}");
+            assert_eq!(bookmark, same_bookmark.trim_end());
+            assert!(bookmark.starts_with(&format!("{default}#index-library?root=")));
+            assert!(bookmark.ends_with(if cfg!(windows) {
+                "%5COrchard%20Notes"
+            } else {
+                "%2FOrchard%20Notes"
+            }));
+            "Open it in a browser, or run airk admin url with the same options to print it again."
+        } else {
+            assert_eq!(bookmark, default);
+            "Open it in a browser, or run airk admin url to print it again."
+        };
+        assert_eq!(lines.next(), Some(hint));
+        assert_eq!(lines.next(), None);
+    }
+    service.shutdown_reviewed()
+}
+
+#[test]
 fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Result<()> {
     use airk_core::{
         identity::Incarnation,
