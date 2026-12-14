@@ -132,7 +132,7 @@ Each block lists the simplification recommendations the package carries from the
 - **Pair and skill.** C, producer with `peer-review`: a contained installer change. **Cargo:** none for installer source and packaging checks.
 - **Acceptance.** A packaging test finds the `[Run]` entry with `postinstall`, `skipifsilent` and the failure check; a failed finalization offers no launch; a silent install opens nothing; a fresh install shows "Review the installation plan" without the checkbox, and a predecessor fixture shows it; Unix PATH advice names the folder that holds `airk`, with and without `~/.local/bin`; both README first lines are valid single-encoded text; no user-visible "AIRK Admin" remains. The installed checks run in the release stage.
 - **Commands.** K-SCRIPTS, K-DOCS.
-- **Owner decisions.** Workbench Start-menu shortcut: Management shortcut only for 1.9.1 (recommend) or a new `airk open --page workbench` route. Offer to create `~/.local/bin` (recommend no). The uninstall file-in-use issue stays a known issue unless the owner adds it.
+- **Owner decisions.** Settled by decision 128: one "AIRK Management" shortcut, no offer to create `~/.local/bin`, and the uninstall file-in-use issue stays a known issue.
 
 ### WP-04 · VS Code entry points
 
@@ -344,7 +344,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-06 Agents, both hosts, and VS Code Management | 04 | WP-08 consumers and visible parts; WP-20; WP-05, WP-06 and WP-21 for VS Code Management | S-123 | B | SCR-01, native agent catalog; its Overview checklist waits for the SCR-02 readiness module |
 | SCR-07 VS Code status bar and setup | 06 | WP-04; WP-01 for VS Code Management, the side bar and the installer bootstrap | S-106 as built by SCR-03 | B | SCR-06, SCR-02 readiness module |
 | SCR-08 Browser Overview and other Management pages | 07 | The rest of WP-17; WP-01 browser Overview; WP-02 Management banners, exports and the 401 page; WP-18 display in every host; the local model check that SCR-01 removes from Add a folder, placed on Local scoring status (S-014, required before the candidate) | S-008; S-004 as built by SCR-01 | C | SCR-02, C-110 |
-| SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
+| SCR-09 Terminal | landed at `7d791281a`; F4 key and `airk open` messages wait for SCR-01 | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
 | SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
 
 Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract, settings edits and hook command (landed), and WP-08a (Gemini CLI).
