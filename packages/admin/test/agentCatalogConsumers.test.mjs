@@ -47,9 +47,14 @@ test('the generated inventory, connection, recording and sign-in menus have the 
       ['agy', 'agy acp --login'], ['codex', 'codex login'],
     ], platform);
     assert.deepEqual(rows.filter(row => !row.detect_installed && !row.launch_workbench).map(row => row.id), other, platform);
+    const cannotStart = 'Workbench cannot start this agent.';
     assert.deepEqual(rows.filter(row => row.workbench_unavailable_reason)
       .map(row => [row.id, row.workbench_unavailable_reason]), [
+      ...(platform === 'windows' ? [] : [['grok', cannotStart], ['agy', cannotStart]]),
       ['gemini', 'Gemini CLI is awaiting Workbench qualification.'],
+      ['cursor', cannotStart],
+      ['roo', cannotStart],
+      ['junie', cannotStart],
     ], platform);
   }
 });
