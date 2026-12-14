@@ -1,0 +1,127 @@
+04  Picker with projects
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Projects
+Search   [Chat]   Sub-agents   Records   Help
+Select a project
+Up/Down selects · Enter opens · Type a project number and press F2. F10 exits.
+> 1  Orchard Notes  (prj_11111111111111111111111111111111)
+  2  Seed Library   (prj_22222222222222222222222222222222)
+
+>
+
+FINISHED · 120 columns
+Project picker
+
+> 1  Orchard Notes  (prj_11111111111111111111111111111111)
+  2  Seed Library   (prj_22222222222222222222222222222222)
+
+Type a project number and press Enter. Type refresh or next and press F2.
+
+>
+Up/Down select · Enter open · F2 run · Ctrl+C twice to exit · Ctrl+Q exit · F10 exit
+
+FINISHED · 80 columns
+Project picker
+
+> 1  Orchard Notes  (prj_11111111111111111111111111111111)
+  2  Seed Library   (prj_22222222222222222222222222222222)
+
+Type a project number and press Enter. Type refresh or next and press F2.
+
+>
+Up/Down select · Enter open · F2 run
+Ctrl+C twice to exit · Ctrl+Q exit · F10 exit
+
+05  Invalid picker entry
+
+CURRENT · 120 columns · source reconstruction
+> 9
+[After F2, the entry clears and the existing list remains.]
+
+FINISHED · 120 columns
+Project picker
+
+> 1  Orchard Notes  (prj_11111111111111111111111111111111)
+  2  Seed Library   (prj_22222222222222222222222222222222)
+
+No project numbered 9. Type a number from 1 to 2.
+
+>
+Up/Down select · Enter open · F2 run · Ctrl+C twice to exit · Ctrl+Q exit · F10 exit
+
+Use “There is no next page.” when next is submitted on the last page.
+Use “Type a project number, next, or refresh.” for other unrecognized entries.
+
+FINISHED · 80 columns
+Project picker
+
+> 1  Orchard Notes  (prj_11111111111111111111111111111111)
+  2  Seed Library   (prj_22222222222222222222222222222222)
+
+No project numbered 9. Type a number from 1 to 2.
+
+>
+Up/Down select · Enter open · F2 run
+Ctrl+C twice to exit · Ctrl+Q exit · F10 exit
+
+06  Picker with no projects
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Projects
+Search   [Chat]   Sub-agents   Records   Help
+No projects are available. Configure a project and its indexed scope first.
+Run airk service start. F10 exits.
+
+FINISHED · 120 columns
+Project picker
+
+Service: Running
+Projects: None
+
+Add a folder in your browser with F4, or run:
+  airk open --page index-library --for-folder "C:\Demo\Orchard"
+Set up and index this folder from the terminal:
+  airk library setup --root "C:\Demo\Orchard" --apply
+
+Type refresh and press F2 when a project is ready.
+
+>
+F4 Add a folder · F2 run · Ctrl+C twice to exit · Ctrl+Q exit · F10 exit
+
+FINISHED · 80 columns
+Project picker
+
+Service: Running
+Projects: None
+
+Add a folder in your browser with F4, or run:
+airk open --page index-library --for-folder "C:\Demo\Orchard"
+Set up and index this folder from the terminal:
+airk library setup --root "C:\Demo\Orchard" --apply
+
+Type refresh and press F2 when a project is ready.
+
+>
+F4 Add a folder · F2 run
+Ctrl+C twice to exit · Ctrl+Q exit · F10 exit
+
+07  Selected project has no default indexes
+
+CURRENT · 120 columns · source reconstruction
+This project has no default read indexes. Configure its indexed scope or select an index with --index.
+
+FINISHED · 120 columns
+Orchard Notes has no default read indexes.
+Configure its indexed scope:
+  airk open --project prj_11111111111111111111111111111111 --page index-library
+Or select an index explicitly with --index.
+
+FINISHED · 80 columns
+Orchard Notes has no default read indexes.
+Configure its indexed scope:
+airk open --project prj_11111111111111111111111111111111 --page index-library
+Or select an index explicitly with --index.
+
+Command examples stay on a single copyable line.
+Ctrl+C uses the two-press idle behavior in 10 during project selection.

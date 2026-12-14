@@ -1,0 +1,158 @@
+14  airk workbench --web · stopped service or missing installation
+
+CURRENT · 120 columns · source reconstruction
+Could not register a local Workbench helper. Open from a catalog project or name it with --project.
+[The implicit installed-runtime path can also refuse before helper registration.]
+
+FINISHED · 120 columns
+The AIRK service is not running. Run airk service start, then try airk workbench --web again.
+
+If the runtime cannot find an installation:
+Install the AIRK service, then run airk service start and try airk workbench --web again.
+
+15  airk workbench --web · project selection
+
+CURRENT · 120 columns · source reconstruction
+Could not register a local Workbench helper. Open from a catalog project or name it with --project.
+
+FINISHED · 120 columns
+Choose a project with --project <id>:
+  Orchard Notes  prj_11111111111111111111111111111111
+  Seed Library   prj_22222222222222222222222222222222
+
+An explicit unknown ID, with the same available-project list:
+The requested project was not found. Choose a project with --project <id>:
+
+When the catalog is empty:
+No projects are available. Add a folder in Indexes and sources:
+  airk open --page index-library
+
+A single available project opens directly. A matching current folder still
+selects its project when several projects exist.
+
+16  airk workbench --web · helper registration and identity failures
+
+CURRENT · 120 columns · source reconstruction
+Could not register a local Workbench helper. Open from a catalog project or name it with --project.
+[The Linux peer-proof failure already prints its specific reason.]
+
+FINISHED · 120 columns
+Another Workbench helper is already open for Orchard Notes. Use it or close its terminal and try again.
+
+The AIRK service refused Workbench helper registration (workbench_helper_unavailable).
+Check airk service status, then try again.
+
+The AIRK loopback listener is unavailable. Run airk service status to check the service.
+
+Could not verify the AIRK service identity. Run airk service status, then try again.
+
+The Workbench listener changed during setup. Try airk workbench --web again.
+
+The Linux kernel cannot attest to the browser helper's socket peer.
+
+The working folder is unavailable. Open a terminal in an accessible folder and try again.
+If the folder path cannot be represented as UTF-8:
+The agent working folder needs a UTF-8 path. Open a terminal in a different folder and try again.
+
+The service refused browser entry. Run airk service status, then try again.
+
+The browser access token is unavailable or invalid. Check the AIRK service and try again.
+
+The connection to the Workbench helper ended before setup completed. Check airk service status, then try again.
+
+Each row is a distinct outcome. Keep the refusal code in the existing structured
+diagnostic. Registration refusals carry the specific service code when available.
+
+17  airk workbench --web · desktop launch failure
+
+CURRENT · 120 columns · source reconstruction
+Could not register a local Workbench helper. Open from a catalog project or name it with --project.
+
+FINISHED · 120 columns
+Could not open Workbench on this desktop. Use this URL in a browser signed in to AIRK:
+http://127.0.0.1:49152/admin/spaces/prj_11111111111111111111111111111111/workbench/compose
+Keep this terminal open while you use agent chat. Press Ctrl+C to stop.
+
+At 80 columns the terminal wraps the URL visually. Its bytes remain a single
+copyable line. Keep the helper alive when the validated URL is usable manually.
+
+18  airk workbench --web · success
+
+CURRENT · 120 columns · source reconstruction
+[The browser opens. The terminal prints no banner.]
+
+FINISHED · 120 columns · stderr after opening
+Workbench is open in your browser for Orchard Notes. Keep this terminal open while you use agent chat.
+Press Ctrl+C to stop. Agent working folder: C:\Demo\Orchard.
+
+FINISHED · 80 columns · stderr after opening
+Workbench is open in your browser for Orchard Notes.
+Keep this terminal open while you use agent chat. Press Ctrl+C to stop.
+Agent working folder: C:\Demo\Orchard.
+
+19  airk open · default success and desktop failure
+
+CURRENT · 120 columns · source reconstruction
+[Success opens Indexes and sources and prints nothing.]
+the desktop could not open the AIRK Admin bookmark
+
+FINISHED · 120 columns
+Opened:
+http://127.0.0.1:49152/admin/spaces/service/manage/index-library
+
+Could not open AIRK Management on this desktop.
+http://127.0.0.1:49152/admin/spaces/service/manage/index-library
+Open it in a browser, or run airk admin url to print it again.
+
+The same feedback applies when F4 opens Add a folder with the current folder
+prefilled. The URL is a single copyable line at either width.
+
+20  airk workbench send · refused outside a live console
+
+CURRENT · 120 columns · source reconstruction
+The host has not admitted a live terminal owner. A local preview grants no Send authority.
+
+FINISHED · 120 columns
+The host has not admitted a live terminal owner. A local preview grants no Send authority.
+Run airk workbench, then use /preview and /send to send a reviewed turn.
+
+The direct command remains callable and is absent from Workbench command help.
+
+21  airk index status · before the first published vector batch
+
+CURRENT · 120 columns · source reconstruction of relevant output
+[The canonical status body is printed as JSON. It has no vector build heading.]
+  "semantic_readiness": { "state": "pending", "completed_artifacts": 0 }
+
+FINISHED · 120 columns · text output, relevant rows
+Building vectors · started 10:14:02 · last activity 10:14:17
+[The native index status follows; this drawing omits its remaining fields.]
+
+22  airk index status · while later vector batches are building
+
+CURRENT · 120 columns · source reconstruction of relevant output
+[The canonical status body is printed as JSON. It has no vector file progress row.]
+  "semantic_readiness": { "state": "partial", "completed_artifacts": 240 }
+
+FINISHED · 120 columns · text output, relevant rows
+Vectors: 240 of 640 files
+[The native index status follows.]
+
+23  airk index status · once the build has finished
+
+CURRENT · 120 columns · source reconstruction of relevant output
+  "semantic_readiness": { "state": "ready", "completed_artifacts": 640 }
+
+FINISHED · 120 columns · text output, relevant rows
+  "semantic_readiness": { "state": "ready", "completed_artifacts": 640 }
+[No running-job heading. The status still includes native readiness and coverage.]
+
+The 21–23 status rows also fit at 80 columns. Preserve the native JSON response
+for machine output. The running-job headings are the copy for later screens.
+
+When a scope includes several indexes, label each observed build:
+Field Notes
+Vectors: 240 of 640 files
+
+Water Schedule
+Building vectors · started 10:16:01 · last activity 10:16:05

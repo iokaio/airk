@@ -1,0 +1,117 @@
+01  First open
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Projects and scope
+Search   [Chat]   Sub-agents   Records   Help
+Project and client                                                       Index coverage
+Project: Orchard Notes                                                  Field Notes · Text ready
+Client: Claude Code
+Edit mode: Read-only
+Allow sub-agents: Off
+Enter previews a draft. F6 opens Send confirmation.
+
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn
+
+FINISHED · 120 columns
+Orchard Notes / Projects and scope
+
+Project and client                                                       Index coverage
+Client: Copilot                                                          Field Notes · Text ready
+Edit mode: Read-only
+Allow sub-agents: Off
+
+Getting started
+/search orchard water       Find indexed passages.
+/excerpt 1                  Read passage 1.
+/evidence add 1             Keep passage 1 in the draft.
+/preview                    Review the outgoing message and evidence.
+/send                       Review Send confirmation.
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+FINISHED · 80 columns
+Orchard Notes / Projects and scope
+
+Project and client
+Client: Copilot
+Edit mode: Read-only
+Allow sub-agents: Off
+
+Getting started
+/search orchard water       Find indexed passages.
+/excerpt 1                  Read passage 1.
+/evidence add 1             Keep passage 1 in the draft.
+/preview                    Review the outgoing message and evidence.
+/send                       Review Send confirmation.
+
+Index coverage
+Field Notes · Text ready
+
+>
+Enter: run /command or preview text · F5 preview
+Ctrl+C stop/exit · F1 commands
+
+02  Search results
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Search
+[Search]   Chat   Sub-agents   Records   Help
+Search results                                                           Index coverage
+> 1  Irrigation notes                                                   Field Notes · Text ready
+     field/irrigation.md:12–18
+  2  Weekly checks
+     field/checks.md:4–9
+
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn
+
+FINISHED · 120 columns
+Orchard Notes / Search
+
+Search results                                                           Index coverage
+> 1  Irrigation notes                                                   Field Notes · Text ready
+     field/irrigation.md:12–18
+  2  Weekly checks
+     field/checks.md:4–9
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+FINISHED · 80 columns
+Orchard Notes / Search
+
+Search results
+> 1  Irrigation notes
+     field/irrigation.md:12–18
+  2  Weekly checks
+     field/checks.md:4–9
+
+Index coverage
+Field Notes · Text ready
+
+>
+Enter: run /command or preview text · F5 preview
+Ctrl+C stop/exit · F1 commands
+
+03  Search without an installed or verified agent
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Projects and scope
+Search   [Chat]   Sub-agents   Records   Help
+Client: Claude Code
+
+> /preview
+The selected agent has no verified permission level. Check /mode or choose another client.
+
+FINISHED · 120 columns
+Orchard Notes / Projects and scope
+
+No agent is installed or signed in. Search works now; run /clients to see why.
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+At 80 columns the two-line footer from 01 applies. The project and coverage
+panels stack, and the notice wraps when it exceeds the available width.

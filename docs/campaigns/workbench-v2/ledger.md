@@ -15424,3 +15424,19 @@ The tracker rows name the commit but stay Open until their closing check.
 - **Real run.** The coordinator recorded munarium twice and compared the records: 1,094 tracked files, 8,055 ignored files and 4,339 nested worktree files, about 3 seconds for a record, no unexpected difference. The tool only read the project. Save and restore have run only on test repositories.
 
 **Saved decisions that cite several folders (coordinator, 14 December 2026).** Lane A's run against a private service found a fault that 1.9.0 also has: "Find saved decisions" does not find a decision whose sources are in more than one folder, or in another folder than the one it was saved under. The page asks AIRK for one folder, and AIRK leaves such a record out. Ruling: the page asks for the folders of the open project and shows the decisions saved under the chosen folder. AIRK's scope check does not change. Lane A corrects the browser with SCR-02 and VS Code with SCR-03.
+
+**SCR-08 drawings approved with corrections (coordinator, 14 December 2026).** The coordinator looked at all 55 drawings in dark. The built pages must:
+- keep the Light/Dark switch and the menu icons, also on the sign-in pages;
+- show one primary button on a page, and offer the start command once;
+- keep Open Workbench usable while a check runs or has failed, and disable it only for a known unmet step;
+- take the setup words from the shared list;
+- name the Start menu only on Windows;
+- say what a command changes before they offer to copy it, and show only commands that the program accepts;
+- put the count of semantic units in Details, and call the model button "Check local models";
+- use real links and the real project ID, and show no address fragments;
+- claim that the log export includes older entries only if that is proved;
+- keep the present name of the Impact panel, and show the reason that AIRK reports when it is off.
+
+S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. The coordinator had asked lane C for them by mistake and withdrew that. Lane C builds the parts that do not touch SCR-02 first: indexing progress, the 401 page, Service and recovery, Usage, Local scoring and Record settings.
+
+**Approved drawings are kept in the repository (owner, 14 December 2026).** The owner agreed. The final drawings of SCR-01 to SCR-03 and SCR-06 to SCR-10 are in [docs/roadmap/1.9.1/drawings](../../roadmap/1.9.1/drawings/README.md). Until now they were only in the lanes' ignored folders, and earlier entries name those folders. New sets are added when they are approved.

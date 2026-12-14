@@ -1,0 +1,177 @@
+SCR-10 Windows installer drawings
+Baseline 88c2813e2d437e249cfc466c8f1b9b8e46c38625
+Text is from the current source and proposed, not an installed capture.
+All paths below are fictional.
+
+01 · Plan on a fresh installation
+
+TODAY
+Earlier AIRK installations
+Review what this installation changes before anything is changed.
+
+No earlier AIRK installation was found.
+
+                         [Back] [Next] [Cancel]
+
+FINISHED
+Review the installation plan
+Setup has not changed anything yet. Read what it will do, then click Next.
+
+No earlier AIRK installation was found.
+
+                         [Back] [Next] [Cancel]
+
+Back returns to the preceding setup page. Next accepts the plan for this
+run and moves to confirmation. Cancel closes the wizard. The plan comes
+from the native setup role's read-only --plan request. No reset checkbox
+is shown.
+
+02 · Plan on an in-place upgrade
+
+TODAY
+Earlier AIRK installations
+Review what this installation changes before anything is changed.
+
+AIRK Service 1.9.0 is installed in C:\Example\AIRK\program.
+This setup upgrades it in place and keeps its indexes, state, cache and logs.
+
+                         [Back] [Next] [Cancel]
+
+FINISHED
+Review the installation plan
+Setup has not changed anything yet. Read what it will do, then click Next.
+
+AIRK Service 1.9.0 is installed in C:\Example\AIRK\program.
+This setup upgrades it in place and keeps its indexes, state, cache and logs.
+
+                         [Back] [Next] [Cancel]
+
+The actions match 01. The native plan owns the detailed version and
+location text. No reset checkbox is shown. An in-place repair uses the
+same title and shows the repair plan.
+
+03 · Plan with a predecessor that must be removed
+
+TODAY
+Earlier AIRK installations
+Review what this installation changes before anything is changed.
+
+Setup will stop and remove these earlier AIRK installations, including
+their indexes. Indexes must be rebuilt afterwards; no source file is
+read, changed or deleted; coding agents must be reconnected:
+  - C:\Example\Legacy AIRK
+
+[ ] I accept the removals and the loss of index data described above.
+                         [Back] [Next: disabled] [Cancel]
+
+FINISHED
+Earlier AIRK installations
+Review what this installation changes before anything is changed.
+
+Setup will stop and remove these earlier AIRK installations, including
+their indexes. Indexes must be rebuilt afterwards; no source file is
+read, changed or deleted; coding agents must be reconnected:
+  - C:\Example\Legacy AIRK
+
+[ ] I accept the removals and the loss of index data described above.
+                         [Back] [Next: disabled] [Cancel]
+
+Ticking the checkbox enables Next. It records consent for the removals
+in this plan. Next moves to confirmation. Until the person confirms the
+installation, this page only reads the plan. In silent setup, the
+existing /ACKNOWLEDGE-RESET=1 flag supplies that consent when required.
+
+04 · Finish after successful finalization
+
+TODAY
+Completing the AIRK Service Setup Wizard
+Setup has finished installing AIRK Service on your computer.
+The application may be launched by selecting the installed shortcuts.
+Click Finish to exit Setup.
+
+                                        [Finish]
+
+FINISHED
+Completing the AIRK Service Setup Wizard
+AIRK Service is installed and running.
+
+Add a folder to index in AIRK Management, then search it in the Workbench.
+For VS Code, install the AIRK extension from the Marketplace.
+
+Open a new terminal to use airk.
+  (With the fictional alias chosen: Open a new terminal to use airk or rk.)
+
+[x] Open AIRK Management to add your first folder
+                                        [Finish]
+
+04b · After an in-place upgrade or repair
+
+AIRK Service is installed and running.
+Your indexes and settings were kept.
+
+Open a new terminal to use airk.
+
+[x] Open AIRK Management
+                                        [Finish]
+
+04c · After a reset that removed the indexes
+
+Show the fresh-install finish in 04, including the first-folder guidance.
+
+04d · Success with no verified start or command path
+
+AIRK Service is installed.
+
+                                        [Finish]
+
+The “and running” phrase and launch option require verified startup.
+Show the new-terminal instruction when the installer added the command
+folder to PATH or verified that PATH already contains it. Mention an alias
+only when the installed alias note records one.
+
+With the box ticked, Finish runs "{app}\bin\airk.exe" open --page overview
+as the installing user, with the console hidden. Clearing it makes Finish
+close the wizard directly. A silent setup opens nothing.
+
+05 · Finish after failed finalization
+
+TODAY
+AIRK setup needs recovery
+AIRK Service files are installed, but setup did not complete:
+<the native failure detail>
+
+Recovery request and verified setup image: C:\Example\Setup recovery
+Resume this exact installer with --silent /AIRKOPERATION="C:\Example\Setup recovery\operation-request.json".
+Do not add location or option overrides.
+
+                                        [Finish]
+
+FINISHED
+AIRK setup needs recovery
+AIRK Service files are installed, but setup did not complete:
+<the native failure detail>
+
+Recovery request and verified setup image: C:\Example\Setup recovery
+Resume this exact installer with --silent /AIRKOPERATION="C:\Example\Setup recovery\operation-request.json".
+Do not add location or option overrides.
+
+                                        [Finish]
+
+Finish closes the wizard. The recovery command resumes the existing
+request with the exact installer and does not create a new request.
+No Management launch option is shown.
+
+06 · Start menu
+
+TODAY
+AIRK Admin
+Open the AIRK admin pages in your browser
+
+FINISHED
+AIRK Management
+Open AIRK Management in your browser
+
+The single Start menu entry runs "{app}\bin\airk.exe" open. The bare
+open command owns the default destination. Overview is selected explicitly
+only by the finish option above. Installed launch and window flash remain
+release-stage checks.
