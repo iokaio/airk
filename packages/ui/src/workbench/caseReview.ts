@@ -18,15 +18,25 @@ export const caseReason: Record<CaseRefusal, string> = {
 export const validSha = (s:string) => /^[0-9a-f]{64}$/.test(s);
 export type ReviewedInputs = { build:string; fixture:string; present:string; absent:string };
 const encoder = new TextEncoder();
-const validLiteral = (text: string) => !!text && encoder.encode(text).length <= 128 && !/\p{Cc}/u.test(text);
+function expectedTextProblem(text: string, requirement: string): string | undefined {
+  if (!text) return `Enter the text the output ${requirement}, up to 128 characters on one line.`;
+  if (/\p{Cc}/u.test(text)) return `Remove line breaks, tabs or other hidden characters from the text the output ${requirement}.`;
+  if (encoder.encode(text).length > 128) {
+    return `Shorten the text the output ${requirement}. Some characters take up more space.`;
+  }
+}
 
 function missingExpectedInputs(inputs: ReviewedInputs): string[] {
   const missing: string[] = [];
   if (!validSha(inputs.build)) missing.push('Enter the full expected executable SHA-256.');
   if (!validSha(inputs.fixture)) missing.push('Enter the full expected fixture SHA-256.');
-  if (!validLiteral(inputs.present)) missing.push('Enter expected present text of 1 to 128 UTF-8 bytes without control characters.');
-  if (!validLiteral(inputs.absent)) missing.push('Enter expected absent text of 1 to 128 UTF-8 bytes without control characters.');
-  else if (validLiteral(inputs.present) && inputs.present === inputs.absent) missing.push('Enter different text for the present and absent checks.');
+  const presentProblem = expectedTextProblem(inputs.present, 'must contain');
+  const absentProblem = expectedTextProblem(inputs.absent, 'must not contain');
+  if (presentProblem) missing.push(presentProblem);
+  if (absentProblem) missing.push(absentProblem);
+  if (!presentProblem && !absentProblem && inputs.present === inputs.absent) {
+    missing.push('Enter different text for the present and absent checks.');
+  }
   return missing;
 }
 

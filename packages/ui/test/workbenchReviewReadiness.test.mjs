@@ -10,18 +10,19 @@ const output = await build({
     resolveDir: fileURLToPath(new URL('../src/workbench', import.meta.url)),
     contents: [
       "export { blankReview, missingEditorialInputs } from './editorialReview';",
-      "export { emptyRunDraft, missingRunInputs } from './runReview';",
+      "export { createEditorialReview } from './editorialScreen';",
+      "export { emptyRunDraft, missingRunInputs, runLabels } from './runReview';",
       "export { missingCaseAcceptInputs, missingCaseCheckInputs } from './caseReview';",
     ].join('\n'),
   },
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
 const {
-  blankReview, missingEditorialInputs, emptyRunDraft, missingRunInputs, missingCaseCheckInputs, missingCaseAcceptInputs,
+  blankReview, missingEditorialInputs, createEditorialReview, emptyRunDraft, missingRunInputs, runLabels, missingCaseCheckInputs, missingCaseAcceptInputs,
 } = await import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64'));
 
 test('editorial readiness lists exactly the required text, source and save destination', () => {
-  assert.deepEqual(missingEditorialInputs(blankReview, false, false), [
+  assert.deepEqual(missingEditorialInputs('decision', blankReview, false, false), [
     'Enter the question or section.',
     'Describe the first option or current wording.',
     'Describe the alternative or proposed wording.',
@@ -35,12 +36,54 @@ test('editorial readiness lists exactly the required text, source and save desti
     ...blankReview, subject: 'Retry interval', firstText: 'use configuration', secondText: 'use a default',
     owner: 'Operations', rationale: 'The job has no interactive input.', author: 'D. Quinn',
   };
-  assert.deepEqual(missingEditorialInputs(draft, true, true), []);
-  assert.deepEqual(missingEditorialInputs({ ...draft, author: '   ' }, true, true), ['Enter who is recording the review.']);
-  assert.deepEqual(missingEditorialInputs(draft, false, true), ['Choose a governing source from this project.']);
+  assert.deepEqual(missingEditorialInputs('decision', draft, true, true), []);
+  assert.deepEqual(missingEditorialInputs('decision', { ...draft, author: '   ' }, true, true), ['Enter who is recording the review.']);
+  assert.deepEqual(missingEditorialInputs('decision', draft, false, true), ['Choose a governing source from this project.']);
+  assert.deepEqual(missingEditorialInputs('draft', { ...draft, author: '' }, true, false), []);
+  assert.deepEqual(missingEditorialInputs('draft', blankReview, false, false), [
+    'Enter the question or section.',
+    'Describe the first option or current wording.',
+    'Describe the alternative or proposed wording.',
+    'Enter the decision owner or evidence summary.',
+    'Describe the rationale or scope of the evidence.',
+    'Choose a governing source from this project.',
+  ]);
+});
+
+test('both editorial drafts show their missing inputs beside a disabled review action', () => {
+  const h = (tag, props, ...children) => ({ tag, props, children });
+  const EditorialReview = createEditorialReview({
+    h, fragment: (...children) => children,
+    workbench: { Review: props => props, Source: () => undefined },
+    hooks: {
+      useState: initial => [initial, () => {}],
+      useRef: current => ({ current }),
+      useLayoutEffect: () => {},
+    },
+    composerIndexes: () => [],
+  });
+  for (const flow of ['architecture', 'wording']) {
+    const [review] = EditorialReview({
+      project: { id: 'test-project' }, flow, step: 'draft', items: [],
+    });
+    const button = review.action.find(child => child?.props?.['data-review-action'] === 'draft');
+    assert.equal(button.props.disabled, true);
+    assert.deepEqual(button.children, ['Review draft']);
+    const missing = review.feedback.find(child => child?.props?.['aria-label'] === 'Required inputs');
+    assert.deepEqual(missing.children.flat().map(item => item.children[0]), [
+      'Enter the question or section.',
+      'Describe the first option or current wording.',
+      'Describe the alternative or proposed wording.',
+      'Enter the decision owner or evidence summary.',
+      'Describe the rationale or scope of the evidence.',
+      'Choose a governing source from this project.',
+    ]);
+  }
 });
 
 test('change and run reviews require distinct selected evidence and the worksheet only opens a log', () => {
+  assert.equal(runLabels.patch.action, 'Record change review');
+  assert.equal(runLabels.hold.action, 'Record run review');
   assert.deepEqual(missingRunInputs('patch', emptyRunDraft, { saveIndex: false }), [
     'Enter a review title.',
     'Choose the governing source.',
@@ -74,14 +117,17 @@ test('case qualification requires independently supplied hashes and valid distin
     'Choose a witnessed run with an available receipt.',
     'Enter the full expected executable SHA-256.',
     'Enter the full expected fixture SHA-256.',
-    'Enter expected present text of 1 to 128 UTF-8 bytes without control characters.',
-    'Enter expected absent text of 1 to 128 UTF-8 bytes without control characters.',
+    'Enter the text the output must contain, up to 128 characters on one line.',
+    'Enter the text the output must not contain, up to 128 characters on one line.',
   ]);
   const expected = { build: 'a'.repeat(64), fixture: 'b'.repeat(64), present: 'Lumière', absent: 'Timeout' };
   assert.deepEqual(missingCaseCheckInputs(expected, true, true), []);
-  assert.deepEqual(missingCaseCheckInputs({ ...expected, present: 'é'.repeat(65), absent: 'Not\nready' }, true, true), [
-    'Enter expected present text of 1 to 128 UTF-8 bytes without control characters.',
-    'Enter expected absent text of 1 to 128 UTF-8 bytes without control characters.',
+  assert.deepEqual(missingCaseCheckInputs({ ...expected, present: 'é'.repeat(64) }, true, true), []);
+  assert.deepEqual(missingCaseCheckInputs({ ...expected, present: 'é'.repeat(65) }, true, true), [
+    'Shorten the text the output must contain. Some characters take up more space.',
+  ]);
+  assert.deepEqual(missingCaseCheckInputs({ ...expected, absent: 'Not\nready' }, true, true), [
+    'Remove line breaks, tabs or other hidden characters from the text the output must not contain.',
   ]);
   assert.deepEqual(missingCaseCheckInputs({ ...expected, absent: 'Lumière' }, true, true), [
     'Enter different text for the present and absent checks.',

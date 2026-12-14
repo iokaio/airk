@@ -49,7 +49,7 @@ export function createEditorialReview<N, Project extends {
             return origin && 'index_id' in origin ? members.find(member => member.id === origin.index_id)?.name : undefined;
         }
         const sourceRoot = rootName(source);
-        const missing = missingEditorialInputs(draft, !!rootName(governing), !!index);
+        const missing = missingEditorialInputs(step, draft, !!rootName(governing), !!index);
         const ready = missing.length === 0;
         function edit<K extends keyof ReviewDraft>(field: K, value: ReviewDraft[K]) {
             setDraft(prior => ({ ...prior, [field]: value }));
@@ -118,11 +118,11 @@ export function createEditorialReview<N, Project extends {
         const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),
-                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (step === 'decision' && !ready), onClick: () => step === 'draft' ? props.next() : void save() }, labels.action)),
+                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || !ready, onClick: () => step === 'draft' ? props.next() : void save() }, labels.action)),
                 feedback: fragment(editor,
                     message && h("p", { role: "status" }, message),
                     confirmed && savedDecisionOutcome(h, confirmed),
-                    step === 'decision' && reviewMissingInputs(h, missing)) }),
+                    reviewMissingInputs(h, missing)) }),
             workbench.Source(source?.title ?? (redline ? 'Choose the guide passage' : 'Choose a governing source'), source
                 ? h("p", null,
                     sourceRoot,

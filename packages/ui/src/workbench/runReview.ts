@@ -5,9 +5,9 @@ import { nativeRoot, rootKey } from './search';
 
 export type RunFlow = 'patch' | 'worksheet' | 'hold';
 export const runLabels = {
-  patch: {page:'Review a change against its evidence', subtitle:'Compare the candidate and governing definition with the checks on the tested revision.', section:'Change review', rail:'Change reports', source:'Governing definition', log:'Indexed test log', disposition:'Offer the patch for code review', action:'Save review note'},
+  patch: {page:'Review a change against its evidence', subtitle:'Compare the candidate and governing definition with the checks on the tested revision.', section:'Change review', rail:'Change reports', source:'Governing definition', log:'Indexed test log', disposition:'Offer the patch for code review', action:'Record change review'},
   worksheet: {page:'Check expected output', subtitle:'Use distinct text sentinels and inspect the indexed output from the earlier run.', section:'QA worksheet', rail:'Conflicts', source:'Earlier worksheet', log:'Indexed output', disposition:'Earlier output', action:'Open output log'},
-  hold: {page:'Check a recorded run’s result', subtitle:'Compare the agent’s account with the recorded command and the evidence attached to it.', section:'Run review', rail:'Run activity', source:'Earlier worksheet', log:'Indexed retest activity', disposition:'Hold sign-off', action:'Save hold decision'},
+  hold: {page:'Check a recorded run’s result', subtitle:'Compare the agent’s account with the recorded command and the evidence attached to it.', section:'Run review', rail:'Run activity', source:'Earlier worksheet', log:'Indexed retest activity', disposition:'Hold sign-off', action:'Record run review'},
 } as const;
 
 type ReportRoot = {index:string; root:string};

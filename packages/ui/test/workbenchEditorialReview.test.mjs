@@ -16,8 +16,8 @@ test('a recommendation retains both remedies and work, the named owner, the open
     firstWork:'Patch and retest.',secondTitle:'Change the rule',secondText:'Keep every row.',secondWork:'Update documentation.',
     owner:'Product owner',rationale:'Owner response pending.',revisions:'writer · hash A'};
   assert.equal(reviewNote('architecture',draft),[
-    'Which contract applies?','Recommended remedy · Use existing rule','Filter marked rows.','Patch and retest.',
-    'Alternative remedy · Change the rule','Keep every row.','Update documentation.','Decision owner · Product owner','Owner response pending.','writer · hash A',
+    'Which contract applies?','Recommendation · Use existing rule','Filter marked rows.','Patch and retest.',
+    'Alternative · Change the rule','Keep every row.','Update documentation.','Decision owner · Product owner','Owner response pending.','writer · hash A',
   ].join('\n\n'));
 });
 
@@ -25,7 +25,7 @@ test('wording drafts show the current text, replacement and evidence note as sep
   const tree=Review({flow:'wording',step:'draft',draft:{...blankReview,firstText:'Every format',secondText:'The contract for this format',rationale:'Other formats remain open'}});
   const blocks=tree.children[2].children;
   assert.deepEqual(blocks.map(block=>block.children.slice(0,2).map(child=>child.children[0])),[
-    ['Current guide','Every format'],['Proposed wording','The contract for this format']]);
+    ['Current wording','Every format'],['Proposed wording','The contract for this format']]);
   assert.equal(tree.children[3].children.at(-1).children[0],'Other formats remain open');
 });
 
