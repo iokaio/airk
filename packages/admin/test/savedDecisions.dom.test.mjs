@@ -135,3 +135,52 @@ test('when the chosen folder is refused too, the page says that the list could n
     assert.equal(asked.length, 2);
   }, answer);
 });
+
+test('a decision that is being saved still reports, and does not replace what the person chose meanwhile', options, async () => {
+  const base = airk([[decision(1, 'Keep the payout date', exporter), decision(2, 'Check the worksheet', exporter)]]);
+  let gate, fails = false;
+  const saves = [];
+  const answer = async (operation, request) => {
+    if (operation !== 'workbench.record.disposition') return base.answer(operation, request);
+    saves.push(request);
+    await gate.promise;
+    return fails ? { status: 'recording_off' } : { status: 'saved', id: request.id, evidence: [], evidence_omitted: false };
+  };
+  const SAVE = `${AREA}.querySelector('form button')`;
+  try {
+    await withWorkbench(records, async ({ browser, user }) => {
+      await user.press(FIND);
+      await user.see(`${TITLES}.length === 2`);
+      await user.type(`([...${AREA}.querySelectorAll('input')].find(node => ${NAME_OF}(node) === 'Reviewer'))`, 'Harbor QA');
+      await user.type(`${AREA}.querySelector('textarea')`, 'Hold the export');
+
+      gate = Promise.withResolvers();
+      await user.press(SAVE);
+      await user.see(`${SAVE}.disabled`);
+      await user.choose(SAVED, '2'.repeat(32));
+      gate.resolve();
+      await user.see(`${HAS('Decision saved.')} && !${SAVE}.disabled`);
+      assert.equal(await browser.evaluate(`${SAVED}.value`), '2'.repeat(32));
+      assert.deepEqual(await browser.evaluate(TITLES), ['Hold the export', 'Keep the payout date', 'Check the worksheet']);
+
+      // Another folder is chosen while a save fails. The person still learns that nothing was saved.
+      await user.type(`${AREA}.querySelector('textarea')`, 'Hold the import');
+      gate = Promise.withResolvers();
+      fails = true;
+      await user.press(SAVE);
+      await user.see(`${SAVE}.disabled`);
+      await user.choose(FOLDER, importer.id);
+      gate.resolve();
+      await user.see(`${HAS('Recording is off for review notes.')} && !${SAVE}.disabled`);
+      assert.equal(await browser.evaluate(`${FOLDER}.value`), importer.id);
+      assert.deepEqual(saves.map(row => [row.index_id, row.request.text]), [[exporter.id, 'Hold the export'], [exporter.id, 'Hold the import']]);
+
+      // With nothing else chosen, the new decision is the chosen one.
+      fails = false;
+      gate = Promise.withResolvers();
+      await user.press(SAVE);
+      gate.resolve();
+      await user.see(`${HAS('Decision saved.')} && ${SAVED}?.selectedOptions[0].textContent === 'Hold the import'`);
+    }, answer);
+  } finally { gate?.resolve(); }
+});

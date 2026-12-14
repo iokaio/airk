@@ -119,13 +119,20 @@ export function createProjectDispositions<N, Project extends {
             content: string;
             id: string;
         }>();
-        const generation = useRef(0);
+        const generation = useRef(0), picked = useRef(0), saving = useRef(false);
         function clear() {
             generation.current++;
+            saving.current = false;
             setBusy(false);
             setMessage('');
             setSummary(undefined);
             setSavedEvidence(undefined);
+        }
+        /** Another choice ends the read of the one before it. A save goes on and still says what came of it. */
+        function leave() {
+            picked.current++;
+            if (saving.current) setSummary(undefined);
+            else clear();
         }
         useLayoutEffect(() => {
             window.addEventListener('pagehide', clear);
@@ -142,7 +149,8 @@ export function createProjectDispositions<N, Project extends {
             if (busy || !index)
                 return;
             clear();
-            const ticket = generation.current;
+            const ticket = generation.current, choice = picked.current;
+            saving.current = action === 'save';
             setBusy(true);
             try {
                 let result: ProjectDispositionOutcome;
@@ -160,7 +168,7 @@ export function createProjectDispositions<N, Project extends {
                     return;
                 switch (result.status) {
                     case 'saved':
-                        setRecord(result.id);
+                        if (choice === picked.current) setRecord(result.id);
                         setSaved({ index, id: result.id, title: note.trim().split('\n')[0].slice(0, 80) });
                         setSavedEvidence(result);
                         break;
@@ -181,8 +189,10 @@ export function createProjectDispositions<N, Project extends {
                     setMessage(problem(error));
             }
             finally {
-                if (ticket === generation.current)
+                if (ticket === generation.current) {
+                    saving.current = false;
                     setBusy(false);
+                }
             }
         }
         async function load(next?: string) {
@@ -210,7 +220,7 @@ export function createProjectDispositions<N, Project extends {
             h("h2", null, "Review decisions"),
             h("label", null,
                 "Folder ",
-                h("select", { value: index, onChange: event => { clear(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
+                h("select", { value: index, onChange: event => { leave(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
             h("form", { onSubmit: event => { event.preventDefault(); void invoke('save'); } },
                 h("label", null,
                     "Disposition ",
@@ -236,7 +246,7 @@ export function createProjectDispositions<N, Project extends {
             list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
             cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
             choices.length > 0 && h("label", null, "Saved decision",
-                h("select", { value: record, onChange: event => { clear(); setRecord(event.currentTarget.value); } },
+                h("select", { value: record, onChange: event => { leave(); setRecord(event.currentTarget.value); } },
                     h("option", { value: "" }, "Choose a saved decision"),
                     choices.map(row => h("option", { key: row.id, value: row.id }, row.title)))),
             choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
