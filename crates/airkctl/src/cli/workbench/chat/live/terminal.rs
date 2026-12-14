@@ -100,6 +100,33 @@ impl Editor {
     }
 }
 
+pub(super) fn compose_key(key: Input, pasted: bool, text: &str) -> Input {
+    match key {
+        Input::Enter => Input::Preview,
+        Input::Command if pasted && !super::typed_slash_command(text) => Input::Preview,
+        other => other,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_physical_f2_runs_a_single_line_slash_command_with_pasted_text() {
+    let text = "/trail pasted-id";
+    assert_eq!(compose_key(Input::Enter, true, text), Input::Preview);
+    assert_eq!(compose_key(Input::Command, true, text), Input::Command);
+    assert_eq!(
+        compose_key(Input::Command, true, "/search x\n/send"),
+        Input::Preview
+    );
+    for key in [Input::Enter, Input::Command] {
+        assert_eq!(compose_key(key, true, "SEND 07070707"), Input::Preview);
+    }
+    assert_eq!(
+        compose_key(Input::Command, false, "SEND 07070707"),
+        Input::Command
+    );
+}
+
 pub(super) fn edit_filter(filter: &mut String, key: &Input) -> bool {
     match key {
         Input::Character(_) | Input::Backspace => {}

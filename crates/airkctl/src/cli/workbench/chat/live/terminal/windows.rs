@@ -32,6 +32,11 @@ use windows_sys::Win32::{
     },
 };
 
+// Allow a short gap between the console's writes for one text burst. A
+// standalone Return after that gap is still a normal physical Enter.
+const INPUT_BURST_GAP_MS: u32 = 6;
+const MAX_BURST_UNITS: usize = 2 * super::super::INPUT_LIMIT + 2;
+
 static EXIT: AtomicBool = AtomicBool::new(false);
 static INPUT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 static OUTPUT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -103,7 +108,7 @@ fn pasted_text(keys: &[KEY_EVENT_RECORD]) -> Option<Input> {
     }
     let mut text = String::new();
     let mut previous_cr = false;
-    let mut limited = false;
+    let mut limited = keys.len() == MAX_BURST_UNITS;
     for ch in char::decode_utf16(keys.iter().filter_map(paste_unit))
         .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
     {
@@ -148,6 +153,100 @@ fn buffered_windows_text_converts_return_into_literal_newlines() {
         })
     );
     assert_eq!(pasted_text(&[event(VK_RETURN, 13)]), None);
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+
+    fn key_pair(code: u16, unit: u16, shift: bool) -> [KEY_EVENT_RECORD; 2] {
+        let key = KEY_EVENT_RECORD {
+            bKeyDown: 1,
+            wRepeatCount: 1,
+            wVirtualKeyCode: code,
+            wVirtualScanCode: code,
+            uChar: windows_sys::Win32::System::Console::KEY_EVENT_RECORD_0 { UnicodeChar: unit },
+            dwControlKeyState: if shift { SHIFT_PRESSED } else { 0 },
+        };
+        [key, KEY_EVENT_RECORD { bKeyDown: 0, ..key }]
+    }
+
+    fn terminal() -> Terminal {
+        // The decoder needs no console handles. Drop skips suspension.
+        Terminal {
+            input: null_mut(),
+            output: null_mut(),
+            input_mode: 0,
+            output_mode: 0,
+            entered: false,
+            high_surrogate: None,
+            input_events: VecDeque::new(),
+            last_frame: String::new(),
+            theme: Theme::Dark,
+        }
+    }
+
+    #[test]
+    fn paired_paste_with_shift_and_unicode_cannot_submit_a_slash_command() {
+        let mut records = Vec::new();
+        for unit in "/send\r/search x\rCafé Ω".encode_utf16() {
+            let code = match unit {
+                13 => VK_RETURN,
+                0x00e9 | 0x03a9 => VK_PACKET,
+                _ => u16::from((unit as u8).to_ascii_uppercase()),
+            };
+            let shift = unit == u16::from(b'C');
+            if shift {
+                records.push(key_pair(VK_SHIFT, 0, true)[0]);
+            }
+            records.extend(key_pair(code, unit, shift));
+            if shift {
+                records.push(key_pair(VK_SHIFT, 0, false)[1]);
+            }
+        }
+        let mut console = terminal();
+        let mut text = Vec::new();
+        for key in records {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(
+            console.input_events,
+            [Input::Paste {
+                text: "/send\n/search x\nCafé Ω".into(),
+                limited: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn return_at_start_of_the_next_console_read_remains_literal() {
+        let mut console = terminal();
+        let mut text = Vec::new();
+        for _ in 0..128 {
+            for key in key_pair(u16::from(b'A'), u16::from(b'a'), false) {
+                console.queue_key(key, &mut text);
+            }
+        }
+        assert!(console.input_events.is_empty());
+        for key in key_pair(VK_RETURN, 13, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(
+            console.input_events.pop_front(),
+            Some(Input::Paste {
+                text: format!("{}\n", "a".repeat(128)),
+                limited: false,
+            })
+        );
+        for key in key_pair(VK_RETURN, 13, false) {
+            console.queue_key(key, &mut text);
+        }
+        console.queue_text(&mut text);
+        assert_eq!(console.input_events.pop_front(), Some(Input::Enter));
+    }
 }
 
 fn background(output: HANDLE) -> Option<Theme> {
@@ -283,50 +382,63 @@ impl Terminal {
             _ => return Err(input_error()),
         }
         let mut records: [INPUT_RECORD; 256] = unsafe { zeroed() };
-        let mut count = 0;
-        if unsafe {
-            ReadConsoleInputW(
-                self.input,
-                records.as_mut_ptr(),
-                records.len() as u32,
-                &mut count,
-            )
-        } == 0
-            || count == 0
-        {
-            return Err(input_error());
-        }
         let mut text = Vec::new();
-        for record in &records[..count as usize] {
-            if record.EventType == KEY_EVENT as u16 {
-                let key = unsafe { record.Event.KeyEvent };
-                if key.bKeyDown == 0 {
-                    if text.last().is_some_and(|pressed: &KEY_EVENT_RECORD| {
-                        pressed.wVirtualScanCode != 0
-                            && pressed.wVirtualScanCode == key.wVirtualScanCode
-                            && pressed.wVirtualKeyCode == key.wVirtualKeyCode
-                            && !matches!(pressed.wVirtualKeyCode, 0 | VK_PACKET)
-                    }) {
-                        self.queue_text(&mut text);
-                    }
-                    continue;
+        let mut resized = false;
+        loop {
+            let mut count = 0;
+            if unsafe {
+                ReadConsoleInputW(
+                    self.input,
+                    records.as_mut_ptr(),
+                    records.len() as u32,
+                    &mut count,
+                )
+            } == 0
+                || count == 0
+            {
+                return Err(input_error());
+            }
+            for record in &records[..count as usize] {
+                if record.EventType == KEY_EVENT as u16 {
+                    self.queue_key(unsafe { record.Event.KeyEvent }, &mut text);
+                } else if record.EventType == WINDOW_BUFFER_SIZE_EVENT as u16 {
+                    resized = true;
                 }
-                if paste_unit(&key).is_some() {
-                    text.push(key);
-                    continue;
-                }
-                self.queue_text(&mut text);
-                if let Some(event) = self.key(key) {
-                    self.input_events.push_back(event);
-                }
-            } else if record.EventType == WINDOW_BUFFER_SIZE_EVENT as u16 {
-                self.queue_text(&mut text);
-                self.last_frame.clear();
-                self.input_events.push_back(Input::Resize);
+            }
+            let wait = if text.is_empty() {
+                0
+            } else {
+                INPUT_BURST_GAP_MS
+            };
+            match unsafe { WaitForSingleObject(self.input, wait) } {
+                WAIT_TIMEOUT => break,
+                WAIT_OBJECT_0 => {}
+                _ => return Err(input_error()),
             }
         }
         self.queue_text(&mut text);
+        if resized {
+            self.last_frame.clear();
+            self.input_events.push_back(Input::Resize);
+        }
         Ok(self.input_events.pop_front())
+    }
+
+    fn queue_key(&mut self, key: KEY_EVENT_RECORD, text: &mut Vec<KEY_EVENT_RECORD>) {
+        // Both conhost and ConPTY can pair pasted characters with key-up
+        // records and emit modifier keys. Neither marks the end of a burst.
+        if key.bKeyDown == 0 {
+            return;
+        }
+        if paste_unit(&key).is_some() {
+            if text.len() < MAX_BURST_UNITS {
+                text.push(key);
+            }
+        } else if let Some(event) = self.key(key) {
+            self.queue_text(text);
+            self.high_surrogate = None;
+            self.input_events.push_back(event);
+        }
     }
 
     fn queue_text(&mut self, keys: &mut Vec<KEY_EVENT_RECORD>) {

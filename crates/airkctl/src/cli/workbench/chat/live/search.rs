@@ -10,6 +10,11 @@ use airk_core::{
 use serde_json::Value;
 use std::fmt::Write;
 
+pub(super) fn selected_index_count(count: usize) -> String {
+    let noun = if count == 1 { "index" } else { "indexes" };
+    format!("{count} selected {noun}")
+}
+
 #[derive(Clone)]
 pub(super) struct SearchBinding {
     pub scope: SelectedScopeObservation,
@@ -219,9 +224,9 @@ impl SearchBinding {
         let rich = super::terminal::color_mode();
         let (ready, total) = self.published();
         let mut out = if rich {
-            format!("{ready} ready · {total} selected indexes\n")
+            format!("{ready} ready · {}\n", selected_index_count(total))
         } else {
-            format!("{total} selected indexes\n")
+            format!("{}\n", selected_index_count(total))
         };
         for member in &self.publications.members {
             let name = self.name(member.index_id);

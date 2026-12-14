@@ -643,7 +643,7 @@ fn feedback_console_posts_reviewed_bytes_and_preserves_the_active_turn() {
     );
 }
 
-fn console_with_active_turn(
+pub(super) fn console_with_active_turn(
     root: &Path,
     cursor: &WorkbenchTurnCursor,
     packet: Incarnation,
@@ -707,6 +707,75 @@ fn console_with_active_turn(
             cursor: Some(cursor.clone()),
             recorded: false,
         }),
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn search_only_reports_the_available_agent_state_in_startup_mode_and_preview() {
+    use airk_core::workbench_owner::WorkbenchClientCapability;
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    chat.active = None;
+    chat.adapter.clear();
+    for (available, message) in [
+        (
+            false,
+            "No agent is installed or signed in. Search works now; run /clients to see why.",
+        ),
+        (
+            true,
+            "No installed agent is ready to use. Search works now; run /clients to see why.",
+        ),
+    ] {
+        chat.clients = vec![WorkbenchClientCapability {
+            permission: None,
+            vendor_version: None,
+            adapter_id: "codex".into(),
+            adapter_version: "fixture".into(),
+            destination: "fixture agent".into(),
+            executable: available.then(|| "fixture.exe".to_owned()),
+            available,
+            edit_modes: Vec::new(),
+            status_label: None,
+            write_root_enforced: false,
+            children_available: false,
+            billing: WorkbenchBilling::Unknown,
+        }];
+        chat.startup_notice = available.then(|| "Codex: permission check refused".into());
+        let introduction = chat.introduction(false);
+        assert!(introduction.contains(message));
+        assert_eq!(
+            introduction.contains("Codex: permission check refused"),
+            available,
+        );
+
+        let mut stdin = Cursor::new([]);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        assert_eq!(chat.prepare(&mut cx).unwrap_err().message, message);
+        assert_eq!(
+            chat.permission_mode(&mut cx, "").unwrap_err().message,
+            message
+        );
     }
 }
 

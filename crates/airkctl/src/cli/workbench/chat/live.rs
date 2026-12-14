@@ -362,6 +362,8 @@ impl Chat {
         let clients = crate::workbench::client_routes();
         let mut selected = None;
         let mut startup_notice = None;
+        // An empty retained adapter explicitly keeps Search only across a
+        // reconnect or index setup, even if a new agent becomes available.
         for client in &clients {
             let explicit = options.adapter.as_deref();
             if explicit.map_or(!client.available, |id| id != client.adapter_id) {
@@ -606,6 +608,11 @@ impl Chat {
                     .disclosures
                     .push_str("\nInput limit reached (64 KiB). Additional text was dropped.");
             }
+            if filter.is_none() && case_note.is_none() && *pasted && typed_slash_command(input) {
+                screen
+                    .disclosures
+                    .push_str("\nPasted text: F2 runs the command; Enter previews it.");
+            }
             if idle_exit.armed(std::time::Instant::now()) {
                 screen.disclosures.push('\n');
                 screen.disclosures.push_str(terminal::EXIT_NOTICE);
@@ -807,19 +814,23 @@ impl Chat {
                 match &key {
                     Input::Clear => {
                         input.clear();
+                        *pasted = false;
+                        *limited = false;
                         case_note = None;
                         panels = self.cases.panel();
                         view = "QA case review";
                         scroll = 0;
                         continue;
                     }
-                    Input::Command if !*pasted => {
+                    Input::Command => {
                         let note = submitted.as_deref().unwrap_or(input).trim();
                         if note.is_empty() {
                             continue;
                         }
                         submitted = Some(format!("/case accept {decision} Local QA | {note}"));
                         input.clear();
+                        *pasted = false;
+                        *limited = false;
                         case_note = None;
                     }
                     Input::Character(_)
@@ -842,9 +853,7 @@ impl Chat {
                         continue;
                     }
                 }
-                Input::Enter | Input::Command if *pasted => Input::Preview,
-                Input::Enter => Input::Preview,
-                other => other,
+                other => terminal::compose_key(other, *pasted, input),
             };
             match key {
                 Input::Enter | Input::Interrupt => {
@@ -921,6 +930,7 @@ impl Chat {
                     let mut command = String::new();
                     if matches!(key, Input::Command) {
                         command = submitted.unwrap_or_else(|| std::mem::take(input));
+                        *pasted = false;
                         *limited = false;
                     } else if matches!(key, Input::Send) && input.is_empty() {
                         command.push_str("/send");
@@ -1136,6 +1146,14 @@ impl Chat {
         }
     }
 
+    fn search_only_guidance(&self) -> &'static str {
+        if self.clients.iter().any(|client| client.available) {
+            "No installed agent is ready to use. Search works now; run /clients to see why."
+        } else {
+            "No agent is installed or signed in. Search works now; run /clients to see why."
+        }
+    }
+
     fn introduction(&self, compact: bool) -> String {
         let project = if compact {
             self.project.name.clone()
@@ -1152,7 +1170,9 @@ impl Chat {
             detail.push_str(&permissions::label(review));
         }
         if self.adapter.is_empty() {
-            detail.push_str("\nNo agent is installed or signed in. Search works now; run /clients to see why.\n");
+            detail.push('\n');
+            detail.push_str(self.search_only_guidance());
+            detail.push('\n');
         }
         if let Some(notice) = &self.startup_notice {
             detail.push_str(notice);
@@ -1160,10 +1180,11 @@ impl Chat {
         }
         if !compact && !self.indexes.is_empty() {
             use std::fmt::Write;
+            let total = self.indexes.len();
             let _ = writeln!(
                 detail,
-                "Read scope: {} selected indexes",
-                self.indexes.len()
+                "Read scope: {}",
+                search::selected_index_count(total)
             );
         }
         detail.push_str("\nGetting started\n/search <query>  Find indexed passages.\n/excerpt 1  Read the first passage.\n/evidence add 1  Keep the first passage in the draft.\n/preview  Review the outgoing message and evidence.\n/send  Review Send confirmation.");
@@ -1911,16 +1932,16 @@ impl Chat {
                 "Wait for the current turn to settle or use /stop.",
             ));
         }
-        let read_binding = self.scope.search_binding()?;
-        let captured_scope = &read_binding.scope;
-        self.draft.read_scope_id = captured_scope.selection.scope_identity;
         let help = is_help_draft(&self.draft);
         if !help && self.adapter.is_empty() {
             return Err(owner_error(
                 "workbench_edit_mode_unavailable",
-                "No agent is installed or signed in. Search works now; run /clients to see why.",
+                self.search_only_guidance(),
             ));
         }
+        let read_binding = self.scope.search_binding()?;
+        let captured_scope = &read_binding.scope;
+        self.draft.read_scope_id = captured_scope.selection.scope_identity;
         let edit_mode = if help {
             EditMode::ReadOnly
         } else {

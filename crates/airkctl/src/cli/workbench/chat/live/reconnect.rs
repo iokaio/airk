@@ -185,6 +185,7 @@ impl Chat {
             web: false,
             project: Some(project.id),
             index: self.indexes.clone(),
+            // An empty retained ID keeps this window in Search only.
             adapter: Some(self.adapter.clone()),
             edit_mode: mode,
         };
@@ -305,6 +306,60 @@ mod tests {
                 assert!(editor.composer.is_empty());
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn search_only_reconnect_retains_the_draft_and_the_unsent_composer() {
+        use super::super::{WorkbenchTurnCursor, tests::console_with_active_turn};
+        use airk_core::identity::Incarnation;
+
+        let root = tempfile::tempdir().unwrap();
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut past =
+            console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        past.active = None;
+        past.adapter.clear();
+        past.draft.destination = "Search only".into();
+        past.draft.prompt = "Keep the indexed orchard notes".into();
+        let mut editor = Editor {
+            composer: "Unsent extra detail".into(),
+            ..Default::default()
+        };
+        let mut fresh = recover(
+            None,
+            &mut editor,
+            Instant::now,
+            |_, shown| {
+                assert_eq!(shown, "Unsent extra detail");
+                Ok(None)
+            },
+            || {
+                let mut fresh = console_with_active_turn(
+                    root.path(),
+                    &cursor,
+                    Incarnation::from_bytes([6; 16]),
+                );
+                fresh.active = None;
+                fresh.adapter.clear();
+                fresh.draft.destination = "Search only".into();
+                fresh.draft.prompt.clear();
+                Ok(fresh)
+            },
+        )
+        .unwrap()
+        .unwrap();
+        past.restore_local(&mut fresh).unwrap();
+        assert!(fresh.adapter.is_empty());
+        assert_eq!(fresh.draft.destination, "Search only");
+        assert_eq!(fresh.draft.prompt, "Keep the indexed orchard notes");
+        assert_eq!(editor.composer, "Unsent extra detail");
+        assert!(editor.resuming);
     }
 
     #[test]

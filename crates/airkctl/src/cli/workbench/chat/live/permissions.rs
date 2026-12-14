@@ -106,6 +106,12 @@ impl Chat {
                 "Finish the active turn before changing its draft.",
             ));
         }
+        if self.adapter.is_empty() {
+            return Err(owner_error(
+                "workbench_edit_mode_unavailable",
+                self.search_only_guidance(),
+            ));
+        }
         let id = agent(&self.adapter)?;
         let current = self.permission.as_ref();
         let change = match arg {

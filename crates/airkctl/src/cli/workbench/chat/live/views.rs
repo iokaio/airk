@@ -1326,7 +1326,8 @@ impl Panels {
                 page.query
             )
         } else {
-            format!("Query: {}\n{count} selectable passages", page.query)
+            let noun = if count == 1 { "passage" } else { "passages" };
+            format!("Query: {}\n{count} selectable {noun}", page.query)
         };
         if let Some(scoring) = &page.scoring {
             let _ = write!(

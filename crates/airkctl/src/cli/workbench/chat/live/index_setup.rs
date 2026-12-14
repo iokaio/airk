@@ -74,6 +74,7 @@ impl Chat {
             web: false,
             project: Some(project.id),
             index: retained.index_ids,
+            // Keep Search only if the prior window had no selected agent.
             adapter: Some(self.adapter.clone()),
             edit_mode: mode,
         };
