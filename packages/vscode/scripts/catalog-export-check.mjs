@@ -1,26 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 
-export async function editorExports({ browser, observed, state, waitForReply, clipboard, seen, projections, pages, expected, revision }) {
-  const list = '[...document.querySelectorAll("#shared-management .catalog-list")].find(node => node.getClientRects().length)';
+export async function editorExports({ browser, user, observed, state, waitForReply, clipboard, seen, projections, pages, expected, revision }) {
+  const list = '[...document.querySelectorAll("#shared-management section.panel")].find(node => node.checkVisibility() && node.querySelector("h2")?.textContent === "Member indexes")';
   const exportControls = '(' + list + ').querySelector(".wb-export")';
   const button = (label, scope = 'document') => '[...(' + scope + ').querySelectorAll("button")].find(node => node.textContent.trim() === '
-    + JSON.stringify(label) + ' && !node.disabled && node.getClientRects().length)';
-  async function click(label, scope) {
-    const target = button(label, scope);
-    await observed(target);
-    await browser.evaluate(target + '.click()');
-  }
+    + JSON.stringify(label) + ' && !node.disabled && node.checkVisibility())';
+  const { press, type, choose, open, check } = user;
+  const click = (label, scope) => press(button(label, scope));
 
-  await click('Index sets');
+  await click('Projects');
   const pageReads = () => seen.filter(row => row.operation === 'catalog.page' && row.input.catalog_page.request.kind === 'projects');
-  await click('Load more', list);
   await observed(exportControls);
   assert.equal(pageReads().length, pages.length);
   for (const [index, page] of pages.entries()) {
     assert.deepEqual(pageReads()[index], { operation: 'catalog.page', input: page.request, status: 200, output: page.response.envelope });
   }
-  await browser.evaluate(exportControls + '.querySelector("summary").click()');
+  await open(exportControls + '.closest("details.airk-technical-details")');
+  await open(exportControls);
 
   const assertProjection = (last, bytes, scope, format) => {
     assert.deepEqual(Buffer.from(bytes, 'utf8'), expected.get(scope + '-' + format));
@@ -33,13 +30,10 @@ export async function editorExports({ browser, observed, state, waitForReply, cl
     for (const scope of ['complete', 'subset']) {
       if (scope === 'subset') {
         await click('Select rows', exportControls);
-        const filter = exportControls + '.querySelector("input[type=search]")';
-        await observed(filter);
-        await browser.evaluate(`{ const field = ${filter}; field.value = 'keep'; field.dispatchEvent(new Event('input', { bubbles: true })); }`);
+        await type(exportControls + '.querySelector("input[type=search]")', 'keep');
       }
       for (const format of ['json', 'markdown']) {
-        await browser.evaluate(`{ const field = ${exportControls}.querySelector('select'); field.value = ${JSON.stringify(format)};
-          field.dispatchEvent(new Event('change', { bubbles: true })); }`);
+        await choose(exportControls + '.querySelector("select")', format);
         const count = await browser.evaluate('window.copied.length');
         await click('Copy ' + (scope === 'subset' ? 'selected' : 'complete') + ' export', exportControls);
         await observed('window.copied.length === ' + (count + 1));
@@ -62,21 +56,24 @@ export async function editorExports({ browser, observed, state, waitForReply, cl
   const reviewed = state().observations.filter(row => row.operation === 'catalog.page' && row.ok
     && row.input.catalog_page.request.kind === 'projects');
   assert.equal(reviewed.length, pages.length);
-  await browser.evaluate('document.getElementById("management-export").open = true');
+  const section = 'document.getElementById("management-export")';
+  await open(section);
   for (const selected of [false, true]) {
     const current = state(), observations = selected ? reviewed : current.observations;
     const ids = observations.map(row => row.id);
     if (selected) {
       const chosen = current.observations.flatMap((row, index) => ids.includes(row.id) ? [index] : []);
-      await browser.evaluate(`document.querySelectorAll('#management-export-items input').forEach((box, index) => {
-        if (${JSON.stringify(chosen)}.includes(index) !== box.checked) box.click();
-      })`);
+      await open(section);
+      for (const index of current.observations.keys()) await check(`document.querySelectorAll('#management-export-items input')[${index}]`, chosen.includes(index));
     }
-    const evidence = { schema: 'airk.management.export/1', screen: 'indexes', readiness: current.ready,
-      selection: selected ? ids : 'complete', complete: !selected, omitted_observations: current.observations.length - observations.length, observations };
+    // JSON has no undefined, and the host keeps a read that failed with fields it could not fill.
+    const evidence = JSON.parse(JSON.stringify({ schema: 'airk.management.export/1', screen: 'indexes', readiness: current.ready,
+      selection: selected ? ids : 'complete', complete: !selected, omitted_observations: current.observations.length - observations.length, observations }));
     for (const format of ['JSON', 'Markdown']) {
       const count = clipboard.length;
-      await click('Copy ' + (selected ? 'selected ' : 'complete ') + format, 'document.getElementById("management-export")');
+      // Each copy closes this section.
+      await open(section);
+      await click('Copy ' + (selected ? 'selected' : 'all') + (format === 'Markdown' ? ' as Markdown' : ''), section);
       // The fixture clipboard runs through VS Code's host rather than the renderer.
       await observed('window.outbox.length === 0');
       assert.equal(clipboard.length, count + 1);

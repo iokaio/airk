@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { person } from '../../admin/test/person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const require = createRequire(import.meta.url);
@@ -101,8 +102,8 @@ async function checkNarrowManagement(t, browser, scene, origin) {
   const observations = [];
   const paths = [];
   async function setMode(mode) {
-    await browser.evaluate('if (' + appearance + ' !== ' + JSON.stringify(mode) + ') ' + toggle + '.click()');
-    await browser.observed(appearance + ' === ' + JSON.stringify(mode));
+    if (await browser.evaluate(appearance) !== mode) await person(browser).press(toggle);
+    await person(browser).see(appearance + ' === ' + JSON.stringify(mode));
   }
   assert.equal(await browser.evaluate('location.origin'), origin);
   try {
@@ -136,13 +137,14 @@ test('Opening Management clears on direct entry and refresh in every editor dest
   t.after(() => new Promise(resolve => server.close(resolve)));
   const browser = await browserHarness();
   t.after(() => browser.close());
+  const { see } = person(browser);
   const origin = 'http://127.0.0.1:' + server.address().port;
   for (const [screen, title] of [
     ['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'],
     ['agents', 'Agents'], ['workspace', 'Workspaces'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
   ]) {
     await browser.call('Page.navigate', { url: origin + '/' + screen });
-    await browser.observed('location.pathname === ' + JSON.stringify('/' + screen)
+    await see('location.pathname === ' + JSON.stringify('/' + screen)
       + ' && window.fixtureMessages?.some(message => message.type === "ready")');
     assert.equal(await browser.evaluate('document.querySelector("#management-bootstrap")?.textContent'), 'Opening Management…');
     const state = { screen, busy: false, ready: { trusted: true, nativeEnabled: true, service: 'stopped' },
@@ -169,10 +171,11 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
     try { await browser.close(); }
     finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
   });
+  const { see, press } = person(browser);
 
   const origin = 'http://127.0.0.1:' + server.address().port;
   await browser.call('Page.navigate', { url: origin });
-  await browser.observed('window.fixtureMessages.some(message => message.type === "ready")');
+  await see('window.fixtureMessages.some(message => message.type === "ready")');
   assert.equal(await browser.evaluate('document.querySelectorAll("#navigation button").length'), 9);
   assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
   const state = {
@@ -202,43 +205,43 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
   }
 
   await show({});
-  await browser.observed(includes('Checking local scoring…'));
+  await see(includes('Checking local scoring…'));
   await captureScoring('editor-scoring-loading');
   assert.equal(await browser.evaluate(page + '.querySelectorAll("input").length'), 0);
 
   const missing = { ...fixture.status, ...fixture.readiness.find(row => row.verification === 'missing') };
   await show({ busy: false, observations: [read(missing)] });
-  await browser.observed(includes('Search is available in ordinary order.'));
+  await see(includes('Search is available in ordinary order.'));
   assert.equal(await browser.evaluate(page + '.querySelector("details.airk-technical-details").open'), false);
   assert.equal(await browser.evaluate(includes(missing.model_revision)), false);
   await captureScoring('editor-scoring-unavailable');
-  await browser.evaluate(page + '.querySelector(".airk-technical-details summary").click()');
+  await press(page + '.querySelector(".airk-technical-details summary")');
   const details = await browser.evaluate(page + '.querySelector(".airk-technical-details pre").textContent');
   assert.deepEqual(JSON.parse(details).output, missing);
-  await browser.evaluate(page + '.querySelector(".airk-technical-details summary").click()');
+  await press(page + '.querySelector(".airk-technical-details summary")');
 
   const ready = { ...fixture.status, search_enabled: true, verification: 'verified', availability: 'verified' };
   await show({ observations: [read(ready)] });
-  await browser.observed(includes('Local scoring is ready'));
+  await see(includes('Local scoring is ready'));
   assert.deepEqual(await browser.evaluate('[...' + page + '.querySelectorAll("input[type=checkbox]")].map(node => node.checked)'),
     [ready.search_enabled, ready.screen_context_enabled]);
   await captureScoring('editor-scoring');
-  await browser.evaluate(page + '.querySelector(".airk-scoring-choice button").click()');
-  await browser.observed(includes('Turn off sort passage search results'));
+  await press(page + '.querySelector(".airk-scoring-choice button")');
+  await see(includes('Turn off sort passage search results'));
   await captureScoring('editor-scoring-review');
   const apply = '[aria-label="Review Sort passage search results"] button';
-  await browser.evaluate(page + '.querySelector(' + JSON.stringify(apply) + ').click()');
+  await press(page + '.querySelector(' + JSON.stringify(apply) + ')');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.find(message => message.type === "scoring-setting")'),
     { type: 'scoring-setting', setting: 'search', enabled: false, expectedRevision: ready.configuration_revision });
 
   await show({ observations: [read({ code: 'scoring_owner_required' }, false)] });
-  await browser.observed(page + '.querySelector("[role=alert]") !== null');
+  await see(page + '.querySelector("[role=alert]") !== null');
   assert.equal(await browser.evaluate(includes('scoring_owner_required')), false);
   assert.equal(await browser.evaluate(page + '.querySelector(".airk-technical-details").open'), false);
   await captureScoring('editor-scoring-error');
 
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
-  await browser.observed('window.innerWidth === 600');
+  await see('window.innerWidth === 600');
   assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#navigation button')].map(button => ({
     label: button.getAttribute('aria-label'), tooltip: button.title,
     compact: getComputedStyle(button.querySelector('.mgmt-nav-label')).display === 'none'
@@ -248,9 +251,9 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
     'Record settings', 'Local scoring status', 'Back to Workbench', 'Help',
   ].map(label => ({ label, tooltip: label, compact: true })), 'the 600 px rail shows icons and retains the complete destination names');
   assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Local scoring status');
-  await browser.evaluate('document.querySelector(\'#navigation [aria-label="Back to Workbench"]\').click()');
+  await press('document.querySelector(\'#navigation [aria-label="Back to Workbench"]\')');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
-  await browser.evaluate('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help").click()');
+  await press('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help")');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
   assert.equal(await browser.evaluate('document.querySelector("[placeholder*=Topic]")'), null);
   assert.deepEqual(narrowFailures, [], 'all scoring states fit at 600 px');
@@ -450,9 +453,10 @@ window.adminReply = function(message) {
     try { await browser.close(); }
     finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
   });
+  const { see, press, type, choose } = person(browser);
   const origin = 'http://127.0.0.1:' + server.address().port;
   await browser.call('Page.navigate', { url: origin });
-  await browser.observed('window.fixtureMessages.some(message => message.type === "ready")');
+  await see('window.fixtureMessages.some(message => message.type === "ready")');
   const observation = (operation, output) => ({
     id: operation, operation, output, input: {}, ok: true, retryable: false, capturedAt: new Date(timestamp).toISOString(),
   });
@@ -465,16 +469,9 @@ window.adminReply = function(message) {
     await browser.evaluate('window.dispatchEvent(new MessageEvent("message", {data: {type: "state", state: '
       + JSON.stringify({ ...baseline, screen, ...state }) + '}}))');
   }
-  async function contains(text) {
-    try { await browser.observed(panel + '?.innerText.includes(' + JSON.stringify(text) + ')'); }
-    catch (error) { assert.fail('Missing ' + text + ' in ' + await browser.evaluate(panel + '?.innerText') + '\n' + error.message); }
-  }
-  async function click(label, selector = '#shared-management button') {
-    const expression = '[...document.querySelectorAll(' + JSON.stringify(selector)
-      + ')].find(button => !button.closest("[hidden]") && !button.disabled && button.textContent.trim() === ' + JSON.stringify(label) + ')';
-    await browser.observed(expression + ' != null');
-    await browser.evaluate(expression + '.click()');
-  }
+  const contains = text => see(panel + '?.innerText.includes(' + JSON.stringify(text) + ')');
+  const click = (label, selector = '#shared-management button') => press('[...document.querySelectorAll(' + JSON.stringify(selector)
+    + ')].find(button => button.checkVisibility() && !button.disabled && button.textContent.trim() === ' + JSON.stringify(label) + ')');
   const narrowFailures = [];
   async function capture(scene, expandedTechnicalDetails = false, focusText) {
     if (!expandedTechnicalDetails) assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(index) + ')'), false);
@@ -518,14 +515,14 @@ window.adminReply = function(message) {
   await contains('Recent jobs');
   await contains('Coastal Atlas');
   await capture('editor-jobs');
-  await browser.evaluate('document.querySelector(\'table[aria-label="Recent jobs"] tbody button\').click()');
+  await press('document.querySelector(\'table[aria-label="Recent jobs"] tbody button\')');
   await click('View job logs');
   await contains('Clear job filter');
   await click('Clear job filter');
-  await browser.observed('!' + panel + '.innerText.includes("Clear job filter")');
+  await see('!' + panel + '.innerText.includes("Clear job filter")');
   await click('Jobs');
   await click('Logs');
-  await browser.observed('!' + panel + '.innerText.includes("Clear job filter")');
+  await see('!' + panel + '.innerText.includes("Clear job filter")');
   await click('Events');
   await contains('Recent events');
   await contains('1 event shown');
@@ -548,23 +545,22 @@ window.adminReply = function(message) {
   await contains(previousNotice);
   const logDetails = '[...document.querySelectorAll("#shared-management details.airk-technical-details")]'
     + '.find(node => node.querySelector("pre")?.textContent.includes("previous_exit"))';
-  await browser.observed(logDetails);
+  await see(logDetails);
   assert.equal(await browser.evaluate('(' + logDetails + ').open'), false);
-  await browser.evaluate('(' + logDetails + ').querySelector("summary").click()');
+  await press('(' + logDetails + ').querySelector("summary")');
   assert.deepEqual(await browser.evaluate('JSON.parse((' + logDetails + ').querySelector("pre").textContent).result.envelope.result.page.records'),
     [exitRecord]);
-  await browser.evaluate('(' + logDetails + ').querySelector("summary").click()');
+  await press('(' + logDetails + ').querySelector("summary")');
   const folderPicker = '[...document.querySelectorAll("#shared-management label")].find(node => node.firstChild?.textContent.trim() === "Folder")?.querySelector("select")';
   await browser.evaluate('window.managementFixture.replies["indexes.list"].page.projects = ' +
     JSON.stringify([{ registration: { binding, root: folder, collection: 'coastal-atlas' }, paused: false }]));
   await show('agents');
   await show('jobs');
   await click('Logs');
-  await browser.observed(folderPicker + '?.options.length > 1');
+  await see(folderPicker + '?.options.length > 1');
   await browser.evaluate('window.managementFixture.replies["logs.project_recent"] = ' +
     JSON.stringify({ status: 'scoped_logs', page: { project: binding, records: [] } }));
-  await browser.evaluate('{ const field = ' + folderPicker + '; field.value = ' + JSON.stringify(binding)
-    + '; field.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await choose(folderPicker, binding);
   await click('Check folder logs');
   await contains('No recent log entries for Coastal Atlas.');
   assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(previousNotice) + ')'), false);
@@ -577,9 +573,9 @@ window.adminReply = function(message) {
   await contains(previousNotice);
   const healthDetails = '[...document.querySelectorAll("#shared-management details.airk-technical-details")]'
     + '.find(node => node.querySelector("pre")?.textContent.includes("previous_exit"))';
-  await browser.observed(healthDetails);
+  await see(healthDetails);
   assert.equal(await browser.evaluate('(' + healthDetails + ').open'), false);
-  await browser.evaluate('(' + healthDetails + ').querySelector("summary").click()');
+  await press('(' + healthDetails + ').querySelector("summary")');
   assert.deepEqual(await browser.evaluate('JSON.parse((' + healthDetails + ').querySelector("pre").textContent).result.envelope.result.observation.previous_exit'),
     previous);
   await browser.evaluate('window.managementFixture.replies["service.health"] = ' + JSON.stringify({ observation: { instance } }));
@@ -593,7 +589,7 @@ window.adminReply = function(message) {
   await browser.evaluate('window.managementFixture.indexRow.value.backing.root = ' + JSON.stringify('\\\\?\\' + longSource));
   await click('Refresh');
   const sourceCell = 'document.querySelector(\'table[aria-label="Indexes"] .folder-path\')';
-  await browser.observed(sourceCell + '?.innerText === ' + JSON.stringify(longSource));
+  await see(sourceCell + '?.innerText === ' + JSON.stringify(longSource));
   await capture('editor-indexes-long-source');
   await browser.evaluate('window.managementFixture.indexRow.value.backing.root = ' + JSON.stringify(folder));
   await click('Refresh');
@@ -602,7 +598,7 @@ window.adminReply = function(message) {
   await contains('Load more folders');
   await capture('editor-jobs-partial-folders');
   await click('Load more folders');
-  await browser.observed('!' + panel + '.innerText.includes("Load more folders")');
+  await see('!' + panel + '.innerText.includes("Load more folders")');
   assert.equal(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.page").payload.body.catalog_page.request.expected_catalog_revision'), 1);
   await browser.evaluate('window.managementFixture.partialNames = false');
   await show('indexes');
@@ -616,19 +612,15 @@ window.adminReply = function(message) {
   assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management a[href]")].some(link => link.getAttribute("href").startsWith("/admin"))'), false);
   await click('Add index');
   const pickIndex = '[...document.querySelectorAll("#shared-management label")].find(node => node.getClientRects().length && node.firstChild?.textContent.trim() === "Index to add")?.querySelector("select")';
-  await browser.observed(pickIndex);
-  await browser.evaluate(`{
-    const options = ${pickIndex};
-    options.value = ${JSON.stringify(index)};
-    options.dispatchEvent(new Event('change', { bubbles: true }));
-  }`);
+  await see(pickIndex);
+  await choose(pickIndex, index);
   await contains('Field guides will be able to search this folder and its contents: ' + folder);
   await capture('editor-audit-member-folders', false, 'will be able to search this folder');
   await click('Cancel');
   await click('← Indexes and sources');
   const listDetails = '[...document.querySelectorAll("#shared-management summary")].find(node => node.textContent === "Details" && node.checkVisibility())';
-  await browser.evaluate(listDetails + '.click()');
-  await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
+  await press(listDetails);
+  await press('document.querySelector("#shared-management .wb-export > summary")');
   await click('Select rows', '#shared-management .wb-export button');
   await contains('Filter rows on export');
   const exported = await browser.evaluate('window.fixtureMessages.findLast(message => message.type === "management.catalog-export").capture');
@@ -636,10 +628,10 @@ window.adminReply = function(message) {
   assert.deepEqual(exported.selection, { mode: 'complete' });
   assert.equal(exported.pages[0].request.catalog_page.request.kind, 'indexes');
   assert.deepEqual(exported.pages[0].response.envelope.result.page.items, [indexRow]);
-  await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
-  await browser.evaluate(listDetails + '.click()');
+  await press('document.querySelector("#shared-management .wb-export > summary")');
+  await press(listDetails);
   const filter = '#shared-management .filter-row input[type=search]';
-  await browser.evaluate('(() => { const input = document.querySelector(' + JSON.stringify(filter) + '); input.value = "no match"; input.dispatchEvent(new Event("input", { bubbles: true })); })()');
+  await type('document.querySelector(' + JSON.stringify(filter) + ')', 'no match');
   await contains('No index has a name like that');
   await capture('editor-indexes-filtered');
   await click('Clear filter');
@@ -656,8 +648,7 @@ window.adminReply = function(message) {
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   const openFold = async name => {
     const summary = '[...document.querySelectorAll("#shared-management summary")].find(node => node.textContent === ' + JSON.stringify(name) + ' && node.checkVisibility())';
-    await browser.observed(summary);
-    await browser.evaluate(summary + '.click()');
+    await press(summary);
   };
   await capture('editor-indexes-selected');
   for (const [label, expected] of [
@@ -671,14 +662,8 @@ window.adminReply = function(message) {
       await contains(folder + '\\drafts');
       await contains('Excluded · folder and its contents');
       await click('Edit sources');
-      const setField = async (label, value) => {
-        await browser.evaluate(`{
-          const label = [...document.querySelectorAll('#shared-management label')].find(item => item.firstChild?.textContent.trim() === ${JSON.stringify(label)});
-          const input = label.querySelector('input');
-          input.value = ${JSON.stringify(value)};
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-        }`);
-      };
+      const setField = (label, value) => type(`[...document.querySelectorAll('#shared-management label')]
+        .find(item => item.checkVisibility() && item.firstChild?.textContent.trim() === ${JSON.stringify(label)})?.querySelector('input')`, value);
       await setField('Folder name in this index', 'archive');
       await setField('Folder path', additional);
       await click('Review source change');
@@ -687,11 +672,7 @@ window.adminReply = function(message) {
       await contains('Included after indexing');
       await contains(additional);
       await capture('editor-audit-source-review', false, 'This folder is outside the index');
-      await browser.evaluate(`{
-        const input = document.querySelector('#shared-management form.confirm input');
-        input.value = 'Coastal Atlas';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      }`);
+      await type("document.querySelector('#shared-management form.confirm input')", 'Coastal Atlas');
       await click('Apply source change');
       await contains('AIRK recorded the source change.');
       await click('Check original request');
@@ -705,7 +686,7 @@ window.adminReply = function(message) {
       await contains('The configuration job finished. The folder update has yet to be confirmed.');
       await click('Resolve');
       await contains('AIRK confirmed the folder update.');
-      await browser.observed('![...document.querySelectorAll("button")].some(node => node.textContent.trim() === "Resolve" || node.textContent.trim() === "Apply source change")');
+      await see('![...document.querySelectorAll("button")].some(node => node.textContent.trim() === "Resolve" || node.textContent.trim() === "Apply source change")');
       assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Configuration job: Running|has yet to be confirmed|The change is still pending/);
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_resolve").payload.body'),
         { catalog_source_change_resolve: { begin_operation: operationId } });
@@ -716,14 +697,10 @@ window.adminReply = function(message) {
       await setField('Folder name in this index', 'archive');
       await setField('Folder path', additional);
       await click('Review source change');
-      await browser.observed('!!document.querySelector("#shared-management form.confirm input")');
-      await browser.evaluate(`{
-        const input = document.querySelector('#shared-management form.confirm input');
-        input.value = 'Coastal Atlas';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      }`);
+      await see('!!document.querySelector("#shared-management form.confirm input")');
+      await type("document.querySelector('#shared-management form.confirm input')", 'Coastal Atlas');
       await click('Apply source change');
-      await browser.observed('!document.body.innerText.includes("AIRK confirmed the folder update.")');
+      await see('!document.body.innerText.includes("AIRK confirmed the folder update.")');
       await click('Check original source change');
       await contains('The configuration job finished. The folder update has yet to be confirmed.');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_observation").payload.body'),
@@ -749,7 +726,7 @@ window.adminReply = function(message) {
         status.snapshot.application = { no_index: false, physical_cleanup_pending: false, observed_unix_ms: ${timestamp} };
       }`);
       await click('Check source policy');
-      await browser.observed('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Current source policy for Coastal Atlas") && node.innerText.includes("The policy was applied."))');
+      await see('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Current source policy for Coastal Atlas") && node.innerText.includes("The policy was applied."))');
       await contains('The resumed policy job failed.');
       assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Review resuming|Resume policy change|Check the current source policy before trying again/);
       assert.equal(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "catalog.policy_resume").length'), 1);
@@ -757,7 +734,7 @@ window.adminReply = function(message) {
       await browser.evaluate('window.managementFixture.replies["catalog.policy_status"].snapshot.application.physical_cleanup_pending = true');
       await click('Check source policy');
       await contains('The policy was applied. Storage cleanup is still pending.');
-      await browser.observed('[...document.querySelectorAll(\'[aria-label="Source policy actions"] button\')].some(button => button.textContent.trim() === "Resume policy change" && !button.disabled)');
+      await see('[...document.querySelectorAll(\'[aria-label="Source policy actions"] button\')].some(button => button.textContent.trim() === "Resume policy change" && !button.disabled)');
       await browser.evaluate(`{
         const receipt = window.managementFixture.replies['catalog.policy_resume_receipt'].receipt;
         receipt.job.state = 'succeeded';
@@ -771,7 +748,7 @@ window.adminReply = function(message) {
       const row = name => '[...document.querySelectorAll("#shared-management .setting")].find(node => node.checkVisibility() && node.querySelector("strong").textContent === ' + JSON.stringify(name) + ')';
       const shown = name => '(() => { const row = ' + row(name) + '; return row && [row.children[1].textContent, ...[...row.querySelectorAll("button")].map(button => button.textContent)].join(" | "); })()';
       // A service that refuses this read leaves its row unreported and the rest of the page as it was.
-      await browser.observed(shown('Watch for file changes') + ' === "Not reported | Stop watching… | Start watching… | Refresh"');
+      await see(shown('Watch for file changes') + ' === "Not reported | Stop watching… | Start watching… | Refresh"');
       assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("#shared-management [role=alert]")].filter(node => node.checkVisibility()).map(node => node.textContent)'), []);
       assert.equal(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "indexes.watch_state").payload.body.watch.project'), binding);
       const document = { primary_root: folder, configured: {}, indexed: {}, generation: 8, pending_index: false };
@@ -785,8 +762,7 @@ window.adminReply = function(message) {
         + 'label.firstChild?.textContent.trim() === "Setting to check")?.querySelector("select")';
       const chooseSetting = async (value, document) => {
         await browser.evaluate('window.managementFixture.replies["usage.document"] = ' + JSON.stringify({ status: 'usage_document', document }));
-        await browser.evaluate('{ const field = ' + setting + '; field.value = ' + JSON.stringify(value)
-          + '; field.dispatchEvent(new Event("change", { bubbles: true })); }');
+        await choose(setting, value);
         await click('Check settings');
       };
       const matches = 'document.querySelector(\'table[aria-label="Configured matching rules"] tbody\')';
@@ -794,7 +770,7 @@ window.adminReply = function(message) {
         policy: { rules: [{ adapter_id: 'cpp', case_sensitive: true,
           selector: { kind: 'scoped', prefix: 'manual', basename: 'shared.h', suffix: '.h' } }] },
         adapters: [{ profile: { adapter_id: 'cpp', language: 'cpp' } }] });
-      await browser.observed(matches + '?.rows.length === 1');
+      await see(matches + '?.rows.length === 1');
       assert.deepEqual(await browser.evaluate('[...(' + matches + ').querySelectorAll("li")].map(row => row.textContent)'),
         ['Folder: manual', 'File name: shared.h', 'File ending: .h', 'Case-sensitive match']);
       await contains('Extract as C++');
@@ -803,7 +779,7 @@ window.adminReply = function(message) {
         exclusions: [{ id: 'internal-exclusion', path_prefix: 'drafts', suffix: '.txt', language: 'text' }],
         inclusions: [{ id: 'internal-inclusion', basename: 'overview.md' }],
       } });
-      await browser.observed(matches + '?.rows.length === 2');
+      await see(matches + '?.rows.length === 2');
       assert.deepEqual(await browser.evaluate('[...(' + matches + ').rows].map(row => row.cells[1].textContent)'),
         ['Exclude from meaning-based search', 'Include in meaning-based search']);
       assert.equal(await browser.evaluate(matches + '.innerText.includes("internal-")'), false);
@@ -817,7 +793,7 @@ window.adminReply = function(message) {
       await click('Turn on…');
       await contains('Turn on meaning-based search');
       await contains('This applies the next time AIRK indexes this folder.');
-      await browser.observed('[...document.querySelectorAll("#shared-management button")].some(button => button.textContent === "Apply setting")');
+      await see('[...document.querySelectorAll("#shared-management button")].some(button => button.textContent === "Apply setting")');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "indexes.prepare_configuration").payload.body'),
         { prepare_configuration: { project: binding, draft: { operation: 'vectors', enabled: true } } });
       await capture('editor-audit-semantic-review', false, 'This applies the next time AIRK indexes this folder.');
@@ -833,11 +809,11 @@ window.adminReply = function(message) {
         { enqueue: { project: binding, kind: 'index' } });
       // A service that answers shows one state and its one action, read again after each change.
       await browser.evaluate('window.managementFixture.watching = true');
-      await browser.evaluate('[...' + row('Watch for file changes') + '.querySelectorAll("button")].at(-1).click()');
-      await browser.observed(shown('Watch for file changes') + ' === "On | Stop watching…"');
+      await press('[...' + row('Watch for file changes') + '.querySelectorAll("button")].at(-1)');
+      await see(shown('Watch for file changes') + ' === "On | Stop watching…"');
       await click('Stop watching…');
       await click('Stop watching');
-      await browser.observed(shown('Watch for file changes') + ' === "Off | Start watching…"');
+      await see(shown('Watch for file changes') + ' === "Off | Start watching…"');
       await openFold('Advanced');
       await contains('Retiring this index removes it from every project and keeps its history.');
       await click('Check what will change');
@@ -922,7 +898,7 @@ window.adminReply = function(message) {
   await capture('editor-service-storage');
   await click('Review purge plan');
   const cleanupFiles = 'document.querySelector(\'table[aria-label="Files in this cleanup"] tbody\')';
-  await browser.observed(cleanupFiles + '?.rows.length === 2');
+  await see(cleanupFiles + '?.rows.length === 2');
   assert.deepEqual(await browser.evaluate('[...(' + cleanupFiles + ').rows].map(row => [...row.cells].map(cell => cell.textContent))'), [
     ['reviewed.tmp', '12 bytes', 'Remove file'], ['cleanup.tmp', '8 bytes', 'Remove file'],
   ]);
@@ -933,16 +909,15 @@ window.adminReply = function(message) {
   await contains('Verification and recovery');
   await capture('editor-service-verification');
   const verificationFolder = '[...document.querySelectorAll("#shared-management label")].find(node => node.firstChild?.textContent.trim() === "Folder")?.querySelector("select")';
-  await browser.observed(verificationFolder + '?.options.length > 1');
-  await browser.evaluate('{ const select = ' + verificationFolder + '; select.value = ' + JSON.stringify(binding)
-    + '; select.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await see(verificationFolder + '?.options.length > 1');
+  await choose(verificationFolder, binding);
   await click('Review verification plan');
   await click('Prepare plan');
   await contains('The verification plan is available');
   await click('View planned checks');
   await contains('1 check shown.');
   const checks = 'document.querySelector(\'table[aria-label="Verification plan checks"] tbody\')';
-  await browser.observed(checks + '?.rows.length === 1');
+  await see(checks + '?.rows.length === 1');
   assert.deepEqual(await browser.evaluate('[...(' + checks + ').rows[0].cells].map(cell => cell.textContent)'),
     ['Coastal Atlas', 'Inspection queued', 'Not proposed yet', 'Not reported', 'Not recorded']);
   await capture('editor-service-verification-checks');
@@ -1011,14 +986,14 @@ window.adminReply = function(message) {
   const unique = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'River Notes';
   await show('agents', { workspaceFolders: [atlasA, atlasB, unique] });
   const workspaceSelect = 'document.querySelector("#shared-management .agent-workspace-folder select")';
-  await browser.observed(workspaceSelect + '?.options.length === 3');
+  await see(workspaceSelect + '?.options.length === 3');
   assert.deepEqual(await browser.evaluate('[...' + workspaceSelect + '.options].map(node => [node.text, node.value, node.title])'), [
     ['Coastal Atlas — North', atlasA, atlasA], ['Coastal Atlas — South', atlasB, atlasB], ['River Notes', unique, unique],
   ]);
-  await browser.evaluate('{const select = ' + workspaceSelect + '; select.selectedIndex = 1; select.dispatchEvent(new Event("change", {bubbles:true}));}');
+  await choose(workspaceSelect, atlasB);
   assert.equal(await browser.evaluate(workspaceSelect + '.title'), atlasB);
   await capture('editor-agents-long-folder');
-  await browser.evaluate(workspaceSelect + '.closest(".agent-workspace-folder").querySelector("summary").click()');
+  await press(workspaceSelect + '.closest(".agent-workspace-folder").querySelector("summary")');
   await contains(atlasB);
   await capture('editor-agents-long-folder-path');
 
@@ -1030,7 +1005,7 @@ window.adminReply = function(message) {
   await contains('Field guides');
   await contains('No folder defaults are saved.');
   await capture('editor-workspace');
-  await browser.evaluate('document.querySelector(' + JSON.stringify('#shared-management input[value="' + set + '"]') + ').click()');
+  await press('document.querySelector(' + JSON.stringify('#shared-management input[value="' + set + '"]') + ')');
   await click('Review selection');
   await contains('Apply to this window');
   await capture('editor-workspace-review');
@@ -1063,7 +1038,7 @@ window.adminReply = function(message) {
   await contains('Conversation records');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Access by other local programs")'), false);
   const activity = '#shared-management details.panel';
-  await browser.evaluate('document.querySelector(' + JSON.stringify(activity + ' > summary') + ').click()');
+  await press('document.querySelector(' + JSON.stringify(activity + ' > summary') + ')');
   await contains('Choose a folder to read saved activity');
   await capture('editor-records-activity-empty');
   const savedSession = '6a'.repeat(16);
@@ -1085,7 +1060,7 @@ window.adminReply = function(message) {
   };
   const activitySettings = observation('workbench.records.settings', settings);
   await show('records', { ...activityState, observations: [activitySettings] });
-  await browser.evaluate('document.querySelector(' + JSON.stringify(activity + ' > summary') + ').click()');
+  await press('document.querySelector(' + JSON.stringify(activity + ' > summary') + ')');
   await contains('Check saved sessions');
   await click('Check saved sessions');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-sessions', index });
@@ -1095,9 +1070,8 @@ window.adminReply = function(message) {
   const activityMetadata = { ...trail, input: { ...trail.input, request: { arguments: { ...trail.input.request.arguments, limit: 1 } } } };
   await show('records', { ...activityState, observations: [activitySettings, activityList, activityMetadata] });
   const sessionSelector = activity + ' label:nth-of-type(1) select';
-  await browser.observed('document.querySelectorAll(' + JSON.stringify(sessionSelector) + ').length === 2');
-  await browser.evaluate('(() => { const select = [...document.querySelectorAll(' + JSON.stringify(sessionSelector) + ')].at(-1); select.value = '
-    + JSON.stringify(savedSession) + '; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  await see('document.querySelectorAll(' + JSON.stringify(sessionSelector) + ').length === 2');
+  await choose('[...document.querySelectorAll(' + JSON.stringify(sessionSelector) + ')].at(-1)', savedSession);
   await click('Read activity');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'run-activity', index, session: savedSession });
   await show('records', { ...activityState, observations: [activitySettings, activityList, activityMetadata, trail] });
@@ -1120,9 +1094,7 @@ window.adminReply = function(message) {
     hooks: { skipped: 'private diagnostic' } }), input: { argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] } };
   await show('agents', { observations: [connectionList] });
   const clientChoice = 'document.querySelector("#shared-management select:has(option[value=\\"vscode\\"])")';
-  await browser.observed(clientChoice + ' != null');
-  await browser.evaluate('{ const field = ' + clientChoice + '; field.value = "vscode";'
-    + ' field.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await choose(clientChoice, 'vscode');
   await click('Review connection');
   await contains('user settings');
   await capture('editor-agents-connection-review');
@@ -1132,7 +1104,7 @@ window.adminReply = function(message) {
   await contains('AIRK could not install the recording hooks');
   await contains('AIRK could not check the current connections.');
   const connectionOutcome = 'document.querySelector("[aria-label=\\"Connection result\\"]")';
-  await browser.observed(connectionOutcome + '?.querySelector("details")?.open === false');
+  await see(connectionOutcome + '?.querySelector("details")?.open === false');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("private diagnostic")'), false);
   await capture('editor-agents-connection-confirmed');
   await click('Check connections again');
@@ -1149,7 +1121,7 @@ window.adminReply = function(message) {
   await contains('1 connection removed. 1 configuration needs follow-up.');
   await contains('Last checked connections.');
   const outcomes = 'document.querySelector("table[aria-label=\\"Connection outcomes\\"]")';
-  await browser.observed(outcomes + '?.rows.length === 3');
+  await see(outcomes + '?.rows.length === 3');
   assert.deepEqual(await browser.evaluate('[...(' + outcomes + ').tBodies[0].rows].map(row => [row.cells[0].textContent, row.cells[2].textContent])'),
     [['GitHub Copilot', 'Removed'], ['Codex', 'Could not change']]);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("private refusal")'), false);
@@ -1168,7 +1140,7 @@ window.adminReply = function(message) {
   await show('agents', { observations: [connectionList, uncertain] });
   await contains('Change could not be confirmed');
   await contains('Last checked connections.');
-  await browser.observed('document.querySelector("[aria-label=\\"Connection result\\"] button").textContent === "Check status"');
+  await see('document.querySelector("[aria-label=\\"Connection result\\"] button").textContent === "Check status"');
   assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management button")].find(button => button.textContent === "Review connection").disabled'), true);
   await capture('editor-agents-connection-unknown');
   await click('Check status', '[aria-label="Connection result"] button');
@@ -1180,13 +1152,12 @@ window.adminReply = function(message) {
   const openDetail = async label => {
     const target = '[...document.querySelectorAll("#shared-management summary")].find(summary => summary.textContent.trim() === '
       + JSON.stringify(label) + ')';
-    await browser.observed(target + ' != null');
-    await browser.evaluate(target + '.click()');
+    await press(target);
   };
   await openDetail('Activity recording');
   await contains('1 activity hook installed for Codex.');
   const hookTable = 'document.querySelector(\'table[aria-label="Agent recording hooks"] tbody\')';
-  await browser.observed(hookTable + '?.rows.length === 1');
+  await see(hookTable + '?.rows.length === 1');
   assert.deepEqual(await browser.evaluate('[...(' + hookTable + ').rows[0].cells].map(cell => cell.textContent)'),
     ['Session ended', 'Installed']);
   await click('Pause activity for this folder…');
@@ -1196,9 +1167,7 @@ window.adminReply = function(message) {
   await openDetail('Activity recording');
   await openDetail('Browse saved run activity');
   const agentsSession = 'document.querySelector(' + JSON.stringify('select:has(option[value="' + savedSession + '"])') + ')';
-  await browser.observed(agentsSession + ' !== null');
-  await browser.evaluate('(() => { const select = ' + agentsSession + '; select.value = ' + JSON.stringify(savedSession)
-    + '; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  await choose(agentsSession, savedSession);
   await click('Review session removal');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-sessions', index, session: savedSession });
   const removal = { ...observation('agents.sessions.preview', { index_id: index, review: 'ca'.repeat(16), plan: { session_id: savedSession, event_count: 4 } }),
@@ -1212,13 +1181,8 @@ window.adminReply = function(message) {
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'),
     { type: 'agent-sessions', index, session: savedSession, review: 'ca'.repeat(16) });
 
-  async function fill(label, value) {
-    const selector = '[...document.querySelectorAll("#shared-management label.field")].find(node => !node.closest("[hidden]") && node.textContent.trim() === '
-      + JSON.stringify(label) + ')?.querySelector("input")';
-    await browser.observed(selector + ' != null');
-    await browser.evaluate('(() => { const field = ' + selector + '; field.value = ' + JSON.stringify(value)
-      + '; field.dispatchEvent(new Event("input", { bubbles: true })); })()');
-  }
+  const fill = (label, value) => type('[...document.querySelectorAll("#shared-management label.field")].find(node => node.checkVisibility() && node.textContent.trim() === '
+    + JSON.stringify(label) + ')?.querySelector("input")', value);
 
   for (const [phase, notice] of [
     ['submitted', 'Folder request sent'],
@@ -1233,6 +1197,7 @@ window.adminReply = function(message) {
     await show('indexes');
     await click('Add a folder');
     await fill('Folder to index', folder);
+    await openFold('Advanced');
     await fill('Index storage folder', 'C:/AIRK Fixture/Indexes/Coastal Atlas');
     await click('Review setup');
     await contains('Your original files stay in place.');
@@ -1247,7 +1212,7 @@ window.adminReply = function(message) {
       await browser.evaluate('window.completeSetup()');
     }
     const outcome = '#shared-management > div:not([hidden]) .airk-outcome';
-    await browser.observed('document.querySelector(' + JSON.stringify(outcome)
+    await see('document.querySelector(' + JSON.stringify(outcome)
       + ')?.innerText.includes(' + JSON.stringify(notice) + ')');
     assert.equal(await browser.evaluate('document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details') + ').open'), false);
     await capture('editor-add-folder-' + phase);

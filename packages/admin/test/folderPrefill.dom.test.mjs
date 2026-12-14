@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { person } from './person.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { indexLibrary, projectBase, projectShellFixture } from './projectShellFixture.mjs';
 
@@ -23,7 +24,7 @@ async function withBrowser(exercise) {
 async function open(browser, url) {
   await browser.call('Page.navigate', { url: 'about:blank' });
   await browser.call('Page.navigate', { url });
-  await browser.observed(`(${field}) && [...document.querySelectorAll('main h1')].some(heading => heading.checkVisibility())`);
+  await person(browser).see(`(${field}) && [...document.querySelectorAll('main h1')].some(heading => heading.checkVisibility())`);
 }
 // The page that is open, by its own heading.
 const heading = `[...document.querySelectorAll('main h1')].find(node => node.checkVisibility())?.textContent`;
@@ -44,10 +45,10 @@ test('a folder in the address fills in Add a folder, leaves the address and star
     for (const [encoded, folder, name] of folders) {
       fixture.requests.length = 0;
       await open(browser, fixture.origin + indexLibrary + '#index-library?root=' + encoded);
-      await browser.observed(`(${field}).value === ${JSON.stringify(folder)}`);
+      await person(browser).see(`(${field}).value === ${JSON.stringify(folder)}`);
       assert.equal(await browser.evaluate(heading), 'Add a folder');
       assert.equal(await browser.evaluate(`[...document.querySelectorAll('label')].find(label => label.textContent === 'Name').querySelector('input').value`), name);
-      await browser.observed('location.hash === ""');
+      await person(browser).see('location.hash === ""');
       assert.equal(await browser.evaluate('location.href'), fixture.origin + indexLibrary);
       assert.equal(await browser.evaluate('JSON.stringify(history.state ?? null)'), 'null');
       const sent = fixture.requests.map(call => call.operation);
@@ -76,7 +77,7 @@ test('a malformed, empty, repeated or accompanied folder is dropped',
     for (const route of ['/admin/spaces/service/manage/overview', projectBase + '/manage/index-library']) {
       await browser.call('Page.navigate', { url: 'about:blank' });
       await browser.call('Page.navigate', { url: fixture.origin + route + '#index-library?root=C%3A%5Cone' });
-      await browser.observed(`location.pathname === ${JSON.stringify(route)} && document.querySelector('main') && location.hash === ''`);
+      await person(browser).see(`location.pathname === ${JSON.stringify(route)} && document.querySelector('main') && location.hash === ''`);
     }
   }));
 
@@ -87,9 +88,9 @@ test('a page that could not reach the service keeps the folder for its reload',
     const url = fixture.origin + indexLibrary + '#index-library?root=C%3A%5Cwork%5CMy%20Docs';
     await browser.call('Page.navigate', { url });
     const retry = `[...document.querySelectorAll('button')].find(button => button.textContent === 'Check again')`;
-    await browser.observed(retry);
+    await person(browser).see(retry);
     assert.equal(await browser.evaluate('location.href'), url);
     await browser.call('Network.setBlockedURLs', { urls: [] });
-    await browser.evaluate(retry + '.click()');
-    await browser.observed(`(${field})?.value === 'C:\\\\work\\\\My Docs' && location.hash === ''`);
+    await person(browser).press(retry);
+    await person(browser).see(`(${field})?.value === 'C:\\\\work\\\\My Docs' && location.hash === ''`);
   }));

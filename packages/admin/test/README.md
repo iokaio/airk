@@ -16,6 +16,14 @@ The browser management recovery cases use the production Admin shell and a
 disposable loopback fixture. They compare installed client rows and simulate a
 dropped Stop reply followed by a replacement service at the same address.
 
+`person.mjs` uses a page as a person does: real pointer and key events at a
+human pace, on controls that are visible, enabled and uncovered. It waits up to
+15 seconds for what the page shows. Use it in every test that acts as a user. A
+test must not expect a reply by its next line, and a fixed pause does not count
+as waiting. `slowReplies.dom.test.mjs` holds back one page read at a time and
+checks that the page says what it waits for, stays usable and settles when the
+reply comes. Add a case there for each new page read.
+
 The index status cases cover the Indexes page. `indexStatus.test.mjs` checks
 what one `indexes.status` reply shows. `indexStatus.dom.test.mjs` runs the
 production shell against a loopback fixture with ready, indexing, failed,

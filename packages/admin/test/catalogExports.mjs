@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, watch } from 'node:fs/promises';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { openPage } from './catalogSetup.mjs';
 import { editorJourney } from '../../vscode/scripts/catalog-management-journey.mjs';
 
 async function terminal(fixture, args, input) {
@@ -19,7 +20,7 @@ async function terminal(fixture, args, input) {
   return Buffer.concat(stdout);
 }
 
-export async function download(browser, button, file, directory) {
+export async function download(press, button, file, directory) {
   const events = watch(directory,{signal:AbortSignal.timeout(15000)});
   const result = (async () => {
     for await (const event of events) {
@@ -30,30 +31,29 @@ export async function download(browser, button, file, directory) {
     throw Error('Download ended before '+file);
   })();
   try {
-    await browser.evaluate(button+'.click()');
+    await press(button);
     const bytes = await result;
     await rm(join(directory,file));
     return bytes;
   } finally { await events.return(); }
 }
 
-export async function catalogExports(browser, fixture) {
+export async function catalogExports(ui, fixture) {
+  const {browser, see, press, choose, type, open} = ui;
   const directory = await mkdtemp(join(process.env.TEMP,'airk-catalog-exports-'));
-  const list = "[...document.querySelectorAll('.catalog-list')].find(node=>node.closest('section')?.querySelector('h2')?.textContent==='Index sets')";
+  // The project list is exported from Details in the Member indexes panel. The
+  // page reads every page of the list by itself.
+  const list = "[...document.querySelectorAll('section.panel')].find(node=>node.checkVisibility() && node.querySelector('h2')?.textContent==='Member indexes')";
   const control = list+".querySelector('.wb-export')";
   const select = (scope,tag,label) => "[...("+scope+").querySelectorAll('"+tag+"')].find(el=>el.textContent.trim()==="+JSON.stringify(label)+")";
-  const button = label => select(list,'button',label);
+  const button = label => "[...document.querySelectorAll('main button')].find(el=>el.checkVisibility() && el.textContent.trim()==="+JSON.stringify(label)+")";
   const wire = "window.wire.filter(row=>row.operation==='catalog.page' && row.input.catalog_page.request.kind==='projects')";
   const projected = "window.wire.filter(row=>row.operation==='workbench.result.export')";
   const filter = 'keep';
   try {
     await browser.call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
-    await browser.evaluate(select("document.querySelector('[aria-label=\"Index library views\"]')",'button','Index sets')+'.click()');
-    await browser.observed(list);
-    await browser.evaluate(button('Reload')+'.click()');
-    await browser.observed(wire+'.length===1 && !'+button('Load more')+'.disabled');
-    await browser.evaluate(button('Load more')+'.click()');
-    await browser.observed(wire+'.length===2 && '+button('Load more')+'.disabled');
+    await openPage(ui,'Projects');
+    await see(wire+'.length===2 && '+control);
     const calls = await browser.evaluate(wire);
     const catalog = JSON.parse((await terminal(fixture,['--output','json','library','list','--kind','projects','--all'])).toString());
     assert.equal(catalog.status,'catalog_list');
@@ -77,22 +77,21 @@ export async function catalogExports(browser, fixture) {
     const rowIds = native.flatMap((result,index)=>result.page.items.map((_,row)=>
       (index+1)+':/page/items/'+row));
     const expected = new Map();
-    await browser.evaluate(control+'.open=true');
     const compare = async () => {
+      await open(control+".closest('details.airk-technical-details')");
+      await open(control);
       for (const scope of ['complete','subset']) {
         const subset = scope==='subset';
         if (subset) {
-          await browser.evaluate(select(control,'button','Select rows')+'.click()');
-          await browser.observed(control+".querySelectorAll('input[type=checkbox]').length==="+retainedItems.length);
-          const field = control+".querySelector('input[type=search]')";
-          await browser.evaluate('{const el='+field+';el.value="keep";el.dispatchEvent(new Event("input",{bubbles:true}));}');
+          await press(select(control,'button','Select rows'));
+          await see(control+".querySelectorAll('input[type=checkbox]').length==="+retainedItems.length);
+          await type(control+".querySelector('input[type=search]')",filter);
         }
         const selection = subset ? {mode:'subset',filter,rows:rowIds} : {mode:'complete'};
         for (const format of ['json','markdown']) {
-          const pick = control+".querySelector('select')";
-          await browser.evaluate('{const el='+pick+';el.value='+JSON.stringify(format)+';el.dispatchEvent(new Event("change",{bubbles:true}));}');
+          await choose(control+".querySelector('select')",format);
           const observed = await browser.evaluate(projected+'.length');
-          const bytes = await download(browser,select(control,'button','Save '+(subset?'selected':'complete')+' export'),
+          const bytes = await download(press,select(control,'button','Save '+(subset?'selected':'complete')+' export'),
             'airk-workbench-catalog.'+(format==='json'?'json':'md'),directory);
           const records = await browser.evaluate(projected+'.slice('+observed+')');
           assert.equal(records.length,1);
@@ -119,7 +118,7 @@ export async function catalogExports(browser, fixture) {
             if (!subset) assert.deepEqual(doc.pages.map(page=>page.response),native);
           }
         }
-        if (subset) await browser.evaluate(select(control,'button','Use complete result')+'.click()');
+        if (subset) await press(select(control,'button','Use complete result'));
       }
     };
     await compare();
@@ -127,11 +126,16 @@ export async function catalogExports(browser, fixture) {
     const network = offline=>browser.call('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1});
     await network(true);
     try {
-      await browser.evaluate(button('Reload')+'.click()');
-      await browser.observed(list + ".querySelector('details.airk-technical-details:not([open])') && " + list + ".querySelector('[role=alert],.error')");
+      await press(button('Refresh'));
+      await see("[...document.querySelectorAll('[role=alert] h3')].some(el=>el.checkVisibility() && el.textContent==='Could not load your projects')");
+      assert.equal(await browser.evaluate(wire+'.length'),2);
     } finally { await network(false); }
+    // The failure takes the place of the list, so the list is read again first.
+    await press(button('Try again'));
+    await see(wire+'.length===4 && '+control);
+    assert.deepEqual((await browser.evaluate(wire)).slice(2).map(call=>call.input),calls.map(call=>call.input));
     await compare();
-    assert.equal(await browser.evaluate(wire+'.length'),2);
+    assert.equal(await browser.evaluate(wire+'.length'),4);
     await editorJourney(fixture,new Map(),false,{pages,expected});
     console.log('Browser, VS Code and CLI delivered identical projector bytes for complete/filtered JSON and Markdown before and after a failed reload at revision '+fixture.exportRevision+'.');
   } finally { await rm(directory,{recursive:true,force:true}); }

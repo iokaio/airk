@@ -56,11 +56,9 @@ async function withCatalog(catalog, exercise, page = indexLibrary) {
   try {
     browser = await browserHarness();
     const ui = catalogControls(browser, button);
-    const see = expression => browser.observed(expression).catch(async () => assert.fail(`Waiting for ${expression}; the page shows: `
-      + (await browser.evaluate(`document.querySelector('main')?.innerText ?? ''`)).slice(0, 1500)));
     await browser.call('Page.navigate', { url: fixture.origin + page });
-    await see(`document.querySelector('main h1')?.textContent === ${JSON.stringify(page === projectsPage ? 'Projects' : 'Indexes and sources')}`);
-    await exercise({ browser, fixture, state, see, ...ui });
+    await ui.see(`document.querySelector('main h1')?.textContent === ${JSON.stringify(page === projectsPage ? 'Projects' : 'Indexes and sources')}`);
+    await exercise({ fixture, state, ...ui });
   } finally {
     try { await browser?.close(); } finally { await fixture.close(); }
   }
@@ -84,7 +82,7 @@ async function openIndex({ see, click }) {
 }
 
 test('adding a folder shows its project without a reload and leads to the Workbench', options, () =>
-  withCatalog(noFolders, async ({ browser, fixture, state, see, click, fill }) => {
+  withCatalog(noFolders, async ({ browser, fixture, state, see, press, click, fill }) => {
     const review = '01'.padStart(32, '0');
     let draft;
     state.respond = (operation, body) => {
@@ -127,7 +125,7 @@ test('adding a folder shows its project without a reload and leads to the Workbe
     const folder = `[...document.querySelectorAll('label.field')].find(node => node.checkVisibility() && node.textContent.trim() === 'Folder to index').querySelector('input').value`;
     assert.equal(await browser.evaluate(folder), '');
     assert.equal(await browser.evaluate(shows('Folder added')), false);
-    await browser.evaluate(`(${menu('Projects')}).click()`);
+    await press(menu('Projects'));
     await see(`document.querySelector('main select[aria-label="Project"]')?.selectedOptions[0].textContent === 'Field Notes'`);
   }));
 
@@ -207,11 +205,11 @@ test('a project list of several pages is read to its end', options, () => {
 });
 
 test('the project selector changes what the page shows and which Workbench opens', options, () =>
-  withCatalog(twoProjects, async ({ browser, see, set, click }) => {
+  withCatalog(twoProjects, async ({ browser, see, choose, click }) => {
     await see(chosen(notes));
     assert.deepEqual(await browser.evaluate(`[...document.querySelector('main select[aria-label="Project"]').options].map(node => node.textContent)`),
       ['Field Notes · 1 index', 'Payments · 1 index']);
-    await set(`document.querySelector('main select[aria-label="Project"]')`, payments, 'change');
+    await choose(`document.querySelector('main select[aria-label="Project"]')`, payments);
     await see(`(${control('Open Workbench')})?.getAttribute('href') === '${workbenchOf(payments)}'`);
     await see(`document.querySelector('table[aria-label="Member indexes"]')?.innerText.includes(${JSON.stringify(source)})`);
     await click('Field Notes');
@@ -219,9 +217,9 @@ test('the project selector changes what the page shows and which Workbench opens
   }, projectsPage));
 
 test('Open Workbench in the menu opens the last project, the only project, or the Projects page', options, async () => {
-  const opened = async (catalog, last, expected) => withCatalog(catalog, async ({ browser, see }) => {
+  const opened = async (catalog, last, expected) => withCatalog(catalog, async ({ browser, press }) => {
     if (last) await browser.evaluate(`localStorage.setItem('airk.browser.project', '${last}')`);
-    await browser.evaluate(`(${menu('Open Workbench')}).click()`);
+    await press(menu('Open Workbench'));
     await arrives(browser, expected);
   });
   await opened(twoProjects, payments, workbenchOf(payments));
@@ -253,7 +251,7 @@ test('a link names one project or one index, opens it and leaves the address', o
   }));
 
 test('creating, renaming and deleting a project are each reviewed before they are sent', options, () =>
-  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill }) => {
+  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill, type }) => {
     const review = '02'.repeat(16), digest = 'd4'.repeat(32);
     state.respond = (operation, body) => operation === 'catalog.preview' ? { envelope: { review, result: { status: 'catalog_preview', preview_digest: digest,
         preview: { before: [], after: [] } } } }
@@ -280,7 +278,7 @@ test('creating, renaming and deleting a project are each reviewed before they ar
     await see(confirm);
     assert.equal(sent('catalog.preview').at(-1).catalog_preview.request.operation.operation, 'delete_project');
     assert.equal(await browser.evaluate(`(${button('Delete project')}).disabled`), true);
-    await browser.evaluate(`{ const input = ${confirm}; input.value = 'Field Notes'; input.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await type(confirm, 'Field Notes');
     await click('Delete project');
     await see(shows('Field Notes was deleted.'));
     assert.deepEqual(sent('catalog.apply'), [{ review, confirm_text: 'Field Notes', method: { catalog_apply: {
@@ -288,7 +286,7 @@ test('creating, renaming and deleting a project are each reviewed before they ar
   }, projectsPage));
 
 test('Sign out ends the browser session', options, () =>
-  withCatalog(twoProjects, async ({ browser, see }) => {
-    await browser.evaluate(`[...document.querySelectorAll('.wk-title-bar button')].find(node => node.textContent === 'Sign out').click()`);
+  withCatalog(twoProjects, async ({ see, press }) => {
+    await press(`[...document.querySelectorAll('.wk-title-bar button')].find(node => node.textContent === 'Sign out')`);
     await see(`!document.querySelector('.sign-out') && document.querySelector('main[aria-label="Management session"]')`);
   }, projectsPage));

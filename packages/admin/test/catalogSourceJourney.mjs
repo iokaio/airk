@@ -20,15 +20,15 @@ async function settleProject(fixture, project) {
 }
 
 export async function changeSources(ui, fixture, indexId) {
-  const {browser, click, after, fill, selector, set} = ui;
-  await click('View index details');
+  const {browser, click, after, fill, selector, see, choose, type} = ui;
+  await click('Follow progress');
   await click('Sources');
-  const sourceButton = "[...document.querySelectorAll('h3')].find(el=>el.getClientRects().length && el.textContent==='Sources').parentElement.querySelector('.catalog-list button')";
+  await click('Edit sources');
   const refresh = async () => {
     const rows = "window.wire.filter(row=>row.operation==='catalog.page' && row.input.catalog_page.request.kind==='sources' && row.input.catalog_page.request.index_id==="+JSON.stringify(indexId)+")";
     const n = await browser.evaluate(rows+'.length');
-    await browser.evaluate(sourceButton+'.click()');
-    await browser.observed(rows+'.length > '+n);
+    await click('Refresh');
+    await see(rows+'.length > '+n);
     const page = await browser.evaluate(rows+'.at(-1)');
     assert.equal(page.status,200,JSON.stringify(page.output));
     return page.output.result.page;
@@ -38,15 +38,15 @@ export async function changeSources(ui, fixture, indexId) {
   const owner = (await refresh()).items.find(item=>item.value.owner);
   assert.equal(owner.value.index_id,indexId);
   for (const change of [{operation:'add_root',alias,path},{operation:'remove_root',alias}]) {
-    const select = "[...document.querySelectorAll('select')].find(el=>el.getClientRects().length && el.querySelector('option[value=add_root]'))";
-    await set(select,change.operation,'change');
+    const select = "[...document.querySelectorAll('select')].find(el=>el.checkVisibility() && el.querySelector('option[value=add_root]'))";
+    await choose(select,change.operation);
     if (change.path) {
       await fill('Folder name in this index',alias);
       await fill('Folder path',change.path);
     } else {
       await refresh();
-      const source = "[...document.querySelectorAll('select')].find(el=>el.getClientRects().length && el.querySelector('option[value=" + alias + "]'))";
-      await set(source,alias,'change');
+      const source = "[...document.querySelectorAll('select')].find(el=>el.checkVisibility() && el.querySelector('option[value=" + alias + "]'))";
+      await choose(source,alias);
     }
     let review, apply;
     const admissionDeadline = Date.now()+60000;
@@ -54,14 +54,14 @@ export async function changeSources(ui, fixture, indexId) {
     // or transport error is final. Re-read progress and create a fresh review.
     while (!apply) {
       assert.ok(Date.now()<admissionDeadline,'source admission stayed busy during '+change.operation);
-      const detail = await after('Reload details','catalog.detail');
+      const detail = await after('Refresh','catalog.detail');
       await settleProject(fixture,detail.output.result.detail.item.value.backing.binding);
       review = await after('Review source change','catalog.source_draft',indexId);
       if (!review) continue;
       const revision = review.input.catalog_source_mutation_draft.selection.expected_catalog_revision;
       assert.deepEqual(review.input,{catalog_source_mutation_draft:{selection:{index_id:indexId,expected_catalog_revision:revision,change}}});
       const form = selector('Apply source change') + ".closest('form')";
-      await set(form+".querySelector('input')",'Browser management index');
+      await type(form+".querySelector('input')",'Browser management index');
       apply = await after('Apply source change','catalog.apply',indexId);
     }
     const draft = review.output.result.draft;
@@ -87,5 +87,5 @@ export async function changeSources(ui, fixture, indexId) {
     const page = await refresh();
     assert.equal(page.items.some(item=>item.value.enabled && item.value.aliases.includes(alias)),change.operation==='add_root');
   }
-  console.log('Index Library added and removed a source and compared the original receipts and source listings.');
+  console.log('Management added and removed a source and compared the original receipts and source listings.');
 }

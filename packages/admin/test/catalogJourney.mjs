@@ -19,7 +19,7 @@ async function run(fixture) {
   }
   const browser = await browserHarness();
   const inputs = new Map();
-  const selector = text => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)} && b.getClientRects().length)`;
+  const selector = text => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)} && b.checkVisibility())`;
   let step = 'browser launch';
   try {
     const launch = new URL(fixture.launch);
@@ -42,36 +42,51 @@ async function run(fixture) {
     const navigation = await browser.call('Page.navigate', { url: launch.href });
     assert.equal(navigation.errorText, undefined, 'Authenticated launch navigation failed');
     step = 'open the fixture index';
-    await browser.observed('document.querySelector("[aria-label=\\"Index library views\\"]")');
+    const ui = catalogControls(browser, selector);
+    const { see, press, choose, open } = ui;
+    await see(`[...document.querySelectorAll('main h1')].some(node => node.checkVisibility() && node.textContent === 'Indexes and sources')`);
+    await see(`${selector('Refresh')} && !${selector('Refresh')}.disabled`);
     await browser.evaluate(observeCalls);
-    await browser.evaluate(`${selector('Reload')}.click()`);
+    await ui.click('Refresh');
     const namedFixture = `window.wire.filter(row => row.operation === 'catalog.page').flatMap(row => row.output.result?.page.items ?? [])
       .find(item => item.kind === 'index' && item.value.id === ${JSON.stringify(fixture.index)})?.value`;
-    await browser.observed(namedFixture);
-    const known = await browser.evaluate(namedFixture);
+    const known = await see(namedFixture);
     assert.equal(known.backing.binding, fixture.binding);
-    const entry = `[...document.querySelectorAll('main tbody tr')].find(row => row.cells[0]?.innerText.trim() === ${JSON.stringify(known.name)})`;
-    await browser.observed(entry);
+    const entry = `[...document.querySelectorAll('table[aria-label="Indexes"] tbody tr')].find(row => row.cells[0]?.innerText.trim() === ${JSON.stringify(known.name)})`;
+    await see(entry);
     if (fixture.exportRevision != null) {
       step = 'catalog downloads';
-      await catalogExports(browser,fixture);
+      await catalogExports(ui,fixture);
       return;
     }
-    await browser.evaluate(`${entry}.querySelector('button').click()`);
-    const ui = catalogControls(browser, selector);
-    await browser.observed(selector('Settings'));
-    await browser.evaluate(`${selector('Settings')}.click()`);
-    const section = `[...document.querySelectorAll('h3')].find(h => h.textContent === 'Index settings')?.parentElement`;
+    await press(`${entry}?.querySelector('button')`);
+    // The sidebar has its own Settings entry, so the tab is found in its group.
+    const settingsTab = `[...document.querySelectorAll('[aria-label="Index views"] button')].find(b => b.textContent === 'Settings' && b.checkVisibility())`;
+    await press(settingsTab);
+    const section = `[...document.querySelectorAll('section.panel')].find(panel => panel.checkVisibility() && panel.querySelector('h2')?.textContent === 'Index settings')`;
+    // Each row shows what the service reports and only the action that applies to it.
+    const row = name => `[...(${section}?.querySelectorAll('.setting') ?? [])].filter(node => node.querySelector('strong').textContent === ${JSON.stringify(name)})
+      .map(node => [node.children[1].textContent, ...[...node.querySelectorAll('button')].map(button => button.textContent)].join(' | '))[0]`;
+    const shows = async (name, expected) => {
+      step = `browser ${name} as ${expected}`;
+      // A saved setting waits for its job, and the page says so meanwhile.
+      await see(`${row(name)} === ${JSON.stringify(expected)}`, { patience: 30_000 });
+    };
+    await shows('Indexing', 'On | Pause indexing\u2026');
+    await shows('Watch for file changes', 'Off | Start watching\u2026');
+    await shows('Meaning-based search', 'On | Turn off\u2026');
+    // One saved setting at a time is read under Details on the same tab.
+    const chosen = `[...document.querySelectorAll('select')].find(field => field.querySelector('option[value=extraction_policy]'))`;
+    const details = `${chosen}?.closest('details')`;
+    await open(details);
     for (const view of views) {
       step = 'browser settings ' + view;
-      await browser.observed(`${section}?.querySelector('select')`);
-      await browser.evaluate(`{const select = ${section}.querySelector('select'); select.value = ${JSON.stringify(view)}; select.dispatchEvent(new Event('change', {bubbles:true}));}`);
-      await browser.evaluate(`${selector('Check settings')}.click()`);
-      const observation = `[...(${section}?.querySelectorAll('.airk-technical-details pre') ?? [])]
+      await choose(chosen, view);
+      await ui.click('Check settings');
+      const observation = `[...(${details}?.querySelectorAll('.airk-technical-details pre') ?? [])]
         .find(node => JSON.parse(node.textContent).input?.usage_document?.read?.settings?.view === ${JSON.stringify(view)})`;
-      await browser.observed(`${observation} && JSON.parse(${observation}.textContent).input.usage_document.read.settings.view === ${JSON.stringify(view)}`);
-      const shown = await browser.evaluate(`JSON.parse(${observation}.textContent)`);
-      const raw = await browser.evaluate(`window.wire.filter(row => row.operation === 'usage.document').at(-1)`);
+      const shown = await see(`JSON.parse(${observation}.textContent)`);
+      const raw = await browser.evaluate(`window.wire.filter(row => row.input.usage_document?.read.settings?.view === ${JSON.stringify(view)}).at(-1)`);
       assert.deepEqual(raw.input, {usage_document:{project:fixture.binding,read:{settings:{view}}}});
       assert.deepEqual(shown.input, raw.input);
       assert.equal(raw.status, 200);
@@ -80,17 +95,17 @@ async function run(fixture) {
     }
     for (const [label, paused] of [['Pause indexing', true], ['Resume indexing', false]]) {
       step = 'browser ' + label;
-      await browser.evaluate(`${selector(label + '\u2026')}.click()`);
-      await browser.evaluate(`${selector(label)}.click()`);
+      await ui.click(label + '\u2026');
+      await ui.click(label);
       const original = `[...(${section}?.querySelectorAll('.airk-technical-details pre') ?? [])]
         .find(node => JSON.parse(node.textContent).input?.pause?.paused === ${paused})`;
-      await browser.observed(`${original} && JSON.parse(${original}.textContent).input.pause?.paused === ${paused}`);
-      const shown = await browser.evaluate(`JSON.parse(${original}.textContent)`);
+      const shown = await see(`JSON.parse(${original}.textContent)`);
       const raw = await browser.evaluate("window.wire.filter(row => row.operation === 'indexes.pause').at(-1)");
       assert.deepEqual(raw.input, {pause:{project:fixture.binding,paused}});
       assert.equal(raw.status, 200);
       assert.equal(raw.output.result.project.paused, paused);
       assert.deepEqual(shown.result.envelope, raw.output);
+      await shows('Indexing', paused ? 'Paused | Resume indexing\u2026' : 'On | Pause indexing\u2026');
     }
     step = 'editor management';
     await editorJourney(fixture, inputs);
@@ -99,9 +114,8 @@ async function run(fixture) {
         JSON.stringify(JSON.parse(node.textContent).input) === ${JSON.stringify(JSON.stringify(method))})`;
       step = 'browser ' + label;
       const baseline = await browser.evaluate('window.wire.length');
-      await browser.observed(`${selector(label)} && !${selector(label)}.disabled`);
-      await browser.evaluate(`${selector(label)}.click()`);
-      await browser.observed(`${original} && window.wire.slice(${baseline}).some(row => row.operation === ${JSON.stringify(operation)}) && JSON.stringify(JSON.parse(${original}.textContent).input) === ${JSON.stringify(JSON.stringify(method))}`);
+      await ui.click(label);
+      await see(`${original} && window.wire.slice(${baseline}).some(row => row.operation === ${JSON.stringify(operation)}) && JSON.stringify(JSON.parse(${original}.textContent).input) === ${JSON.stringify(JSON.stringify(method))}`);
       const shown = await browser.evaluate(`JSON.parse(${original}.textContent)`);
       const calls = await browser.evaluate(`window.wire.slice(${baseline}).filter(row => row.operation === ${JSON.stringify(operation)})`);
       assert.deepEqual(calls[0].input, method);
@@ -110,33 +124,41 @@ async function run(fixture) {
       return shown.result.envelope.result;
     };
     for (const enabled of [true, false]) {
-      const label = enabled ? 'Watch for source changes' : 'Stop watching for source changes';
-      await browser.evaluate(`${selector(label + '\u2026')}.click()`);
+      const label = enabled ? 'Start watching' : 'Stop watching';
+      await ui.click(label + '\u2026');
       await action(label, 'indexes.watch', {configure_watch:{project:fixture.binding,enabled}});
+      await shows('Watch for file changes', enabled ? 'On | Stop watching\u2026' : 'Off | Start watching\u2026');
     }
-    step = 'review project configuration';
-    const draft = {operation:'vectors', enabled:true};
-    await browser.evaluate(`{const field=${section}.querySelectorAll('select')[1];field.value='true';field.dispatchEvent(new Event('change',{bubbles:true}));}`);
-    await browser.evaluate(`${selector('Review change')}.click()`);
-    await browser.observed(selector('Apply setting'));
-    const review = await browser.evaluate("window.wire.filter(row => row.operation === 'indexes.prepare_configuration').at(-1)");
-    assert.deepEqual(review.input, {prepare_configuration:{project:fixture.binding,draft}});
-    assert.equal(review.output.result.status, 'configuration_prepared');
-    const configured = await action('Apply setting','indexes.configure',
-      {configure_project:{project:fixture.binding,request:review.output.result.request}});
-    assert.match(configured.job.id, /^[0-9a-f]{64}$/);
-    await browser.evaluate(`${selector('Update the index' + '\u2026')}.click()`);
+    for (const enabled of [false, true]) {
+      step = 'review project configuration';
+      const draft = {operation:'vectors', enabled};
+      await ui.click(enabled ? 'Turn on\u2026' : 'Turn off\u2026');
+      await see(selector('Apply setting'));
+      const review = await browser.evaluate("window.wire.filter(row => row.operation === 'indexes.prepare_configuration').at(-1)");
+      assert.deepEqual(review.input, {prepare_configuration:{project:fixture.binding,draft}});
+      assert.equal(review.output.result.status, 'configuration_prepared');
+      const configured = await action('Apply setting','indexes.configure',
+        {configure_project:{project:fixture.binding,request:review.output.result.request}});
+      assert.match(configured.job.id, /^[0-9a-f]{64}$/);
+      // The saved setting changes when its job ends, without a reload of the page.
+      await shows('Meaning-based search', enabled ? 'On | Turn off\u2026' : 'Off | Turn on\u2026');
+    }
+    await ui.click('Update the index\u2026');
     const queued = await action('Update the index', 'jobs.enqueue', {enqueue:{project:fixture.binding,kind:'index'}});
     assert.match(queued.job.id, /^[0-9a-f]{64}$/);
-    step = 'Index Library set and index setup';
+    await shows('Saved source changes', 'None waiting | Update the index\u2026');
+    step = 'create a project, add a folder and change its sources';
     await createCatalogEntries(ui,fixture);
   } catch (error) {
     const snapshot = await browser.evaluate(`({
       path: location.pathname,
       ready: document.readyState,
       headings: [...document.querySelectorAll('h1, h2')].map(node => node.textContent.trim()),
-      visibleIndexIds: [...document.querySelectorAll('li.item')].filter(node => node.getClientRects().length)
-        .map(node => node.querySelector('code')?.textContent),
+      visibleIndexIds: [...document.querySelectorAll('[data-index-id]')].filter(node => node.checkVisibility())
+        .map(node => node.dataset.indexId + ' ' + node.dataset.indexStatus),
+      alerts: [...document.querySelectorAll('[role=alert]')].filter(node => node.checkVisibility()).map(node => node.textContent),
+      buttons: [...document.querySelectorAll('main button')].filter(node => node.checkVisibility())
+        .map(node => node.textContent.trim() + (node.disabled ? ' (disabled)' : '')),
       calls: (window.wire ?? []).map(({operation, status}) => ({operation, status})),
       navigationStatus: performance.getEntriesByType('navigation')[0]?.responseStatus,
     })`).catch(() => null);

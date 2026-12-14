@@ -9,6 +9,7 @@ import Module, { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { editorExports } from './catalog-export-check.mjs';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
+import { person } from '../../admin/test/person.mjs';
 
 const require = createRequire(import.meta.url);
 const subscription = () => ({ dispose() {} });
@@ -40,10 +41,10 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
   const digest = async () => createHash('sha256').update(await readFile(fixture.cli)).digest('hex');
   const imageHash = await digest();
   session.bind({ path: fixture.cli, version: fixture.version, sha256: imageHash });
-  const projections = [], seen = [];
+  const projections = [], seen = [], lost = [];
   const oneShot = async (args, options) => {
-    assert.deepEqual(args, ['result', 'export', 'retained', '--output', 'json']);
     assert.equal(await digest(), imageHash);
+    assert.deepEqual(args, ['result', 'export', 'retained', '--output', 'json']);
     const result = await spawnBounded(fixture.cli, args, { env: airkctlEnvironment(), input: options.input,
       timeoutMs: 60_000, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024 });
     assert.equal(result.exitCode, 0, result.stderr.toString());
@@ -51,9 +52,18 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
     projections.push({ capture: JSON.parse(options.input), bytes: result.stdout });
     return { class: exitClass(result.exitCode), stdout: result.stdout.toString('utf8') };
   };
+  // The page reads each index's status through the command, against the same private service.
+  const oneShotJson = async args => {
+    assert.deepEqual(args.slice(0, 3), ['index', 'status', '--index']);
+    const result = await spawnBounded(fixture.cli, ['--service-runtime-dir', fixture.control, ...args, '--output', 'json'], { env: airkctlEnvironment(),
+      timeoutMs: 60_000, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024 });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    return JSON.parse(result.stdout.toString('utf8'));
+  };
   const call = session.adminCall.bind(session);
   session.adminCall = async (identity, operation, input, options) => {
-    const reply = await call(identity, operation, input, options);
+    const reply = await call(identity, operation, input, options)
+      .catch(error => { lost.push({ operation, input, error: String(error?.stack ?? error) }); throw error; });
     seen.push({ operation, input, output: JSON.parse(reply.body), status: reply.httpStatus });
     return reply;
   };
@@ -83,7 +93,7 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
   };
   try {
     controller = new Controller({ subscriptions: [] }, { windowScope: { onDidChange: subscription } },
-      { session, state: { kind: 'ready', health: { instance: fixture.instance } }, onDidChangeState: subscription, oneShot }, async () => {});
+      { session, state: { kind: 'ready', health: { instance: fixture.instance } }, onDidChangeState: subscription, oneShot, oneShotJson }, async () => {});
     const webview = { html: '', onDidReceiveMessage(handler) { receive = handler; return subscription(); }, postMessage(message) {
       if (message.type === 'state') state = message.state;
       waiter?.(message);
@@ -141,44 +151,46 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
     browserReady = true;
     await webview.postMessage({ type: 'state', state: { ...state, serviceInstance: fixture.instance } });
 
-    async function observed(condition) {
-      const deadline = Date.now() + 25_000;
-      while (Date.now() < deadline) {
-        for (const message of await browser.evaluate('outbox.splice(0)')) receive(message);
-        await delivery;
-        if (await browser.evaluate('Boolean(' + condition + ')')) return;
-        await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
-      }
-      assert.fail('Editor Management did not reach ' + condition);
-    }
+    // The page's messages reach the editor, and its answers reach the page, at each look.
+    const user = person(browser, { async between() {
+      for (const message of await browser.evaluate('outbox.splice(0)')) receive(message);
+      await delivery;
+    } });
+    const { press, choose, open } = user;
+    const observed = condition => user.see(condition).catch(error => { throw Error(error.message
+      + '\nReads without an answer: ' + JSON.stringify(lost) + '\nRefused reads: ' + JSON.stringify(seen.filter(row => row.status !== 200)), { cause: error }); });
     const button = (label, scope = 'main') => '[...document.querySelectorAll(' + JSON.stringify(scope + ' button')
       + ')].find(node => node.getClientRects().length && !node.disabled && node.textContent.trim() === ' + JSON.stringify(label) + ')';
     await observed(button('Help', 'nav'));
     if (pages) {
-      await editorExports({ browser, observed, state: () => state, waitForReply, clipboard, seen, projections, pages: pages.pages,
+      await editorExports({ browser, user, observed, state: () => state, waitForReply, clipboard, seen, projections, pages: pages.pages,
         expected: pages.expected, revision: fixture.exportRevision });
       return;
     }
 
-    await observed(button('Open details'));
+    await observed('document.querySelector(\'table[aria-label="Indexes"] tbody tr\')');
     const index = seen.filter(row => row.operation === 'catalog.page').flatMap(row => row.output.result.page.items)
       .find(entry => entry.kind === 'index' && entry.value.id === fixture.index);
     assert.equal(index.value.backing.binding, fixture.binding);
-    const pick = '[...document.querySelectorAll("main tbody tr")].find(row => row.cells[0]?.innerText.trim() === '
+    const pick = '[...document.querySelectorAll("main table[aria-label=\\"Indexes\\"] tbody tr")].find(row => row.cells[0]?.innerText.trim() === '
       + JSON.stringify(index.value.name) + ')?.querySelector("button")';
-    await observed(pick);
-    await browser.evaluate('(' + pick + ').click()');
-    await observed(button('Settings'));
-    await browser.evaluate(button('Settings') + '.click()');
-    const setting = '[...document.querySelectorAll("main h3")].find(node => node.textContent === "Index settings").parentElement';
+    // The list shows this index as the browser does.
+    await observed('[...document.querySelectorAll("main table[aria-label=\\"Indexes\\"] tbody tr")].find(row => row.cells[0]?.innerText.trim() === '
+      + JSON.stringify(index.value.name) + ')?.cells[2].innerText.trim() === "Ready"');
+    await press(pick);
+    await press(button('Settings', '[aria-label="Index views"]'));
+    // One saved setting at a time is read under Details on this tab.
+    const setting = '[...document.querySelectorAll("main select")].find(field => field.querySelector("option[value=extraction_policy]")).closest("details")';
+    await open(setting);
     const publicResult = view => '[...(' + setting + ').querySelectorAll("details.airk-technical-details pre")]'
       + '.map(node => JSON.parse(node.textContent)).find(result => result.input?.usage_document?.read?.settings?.view === ' + JSON.stringify(view) + ')';
     for (const [view, http] of inputs) {
       await observed(button('Check settings'));
-      await browser.evaluate('{ const field = (' + setting + ').querySelector("select"); field.value = ' + JSON.stringify(view)
-        + '; field.dispatchEvent(new Event("change", { bubbles: true })); ' + button('Check settings') + '.click(); }');
+      await choose('(' + setting + ').querySelector("select")', view);
+      await press(button('Check settings'));
       await observed(publicResult(view));
-      const shown = await browser.evaluate(publicResult(view)), wire = seen.at(-1);
+      const shown = await browser.evaluate(publicResult(view));
+      const wire = seen.findLast(row => row.input?.usage_document?.read?.settings?.view === view);
       assert.deepEqual(shown.input, http.input);
       assert.deepEqual(shown.input, wire.input);
       assert.equal(wire.status, 200);

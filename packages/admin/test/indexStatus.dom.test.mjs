@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { person } from './person.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = await build({
@@ -73,7 +74,13 @@ const shown = index => `(() => {
 
 const list = 'table[aria-label="Indexes"]';
 const tableStatus = index => `document.querySelector('${list} [data-index-id="${index}"]')?.firstElementChild.textContent`;
-const backToList = browser => browser.evaluate(`[...document.querySelectorAll('.back-link button')].find(button => !button.closest('[hidden]'))?.click()`);
+const users = new WeakMap();
+const userOf = browser => { if (!users.has(browser)) users.set(browser, person(browser)); return users.get(browser); };
+const backToList = async browser => {
+  const back = "[...document.querySelectorAll('.back-link button')].find(button => button.checkVisibility())";
+  if (await browser.evaluate(`!!(${back})`)) await userOf(browser).press(back);
+  await until(browser, `document.querySelector('${list}')?.checkVisibility()`, 'the list of indexes');
+};
 const openStatus = async (browser, index, name) => {
   await backToList(browser);
   await clickButton(browser, name, `${list} tr:has([data-index-id="${index}"]) button`);
@@ -81,12 +88,8 @@ const openStatus = async (browser, index, name) => {
 };
 
 async function until(browser, expression, label) {
-  const deadline = Date.now() + 20_000;
-  for (;;) {
-    if (await browser.evaluate(expression)) return;
-    if (Date.now() > deadline) throw Error('Deadline: ' + label);
-    await browser.observed('true');
-  }
+  // A state that changes by itself is read again after a few seconds.
+  await userOf(browser).see(expression, { patience: 20_000 }).catch(error => { throw Error(label + ': ' + error.message, { cause: error }); });
 }
 
 async function withStatusPage(t, answer, exercise, hash = '') {
@@ -379,13 +382,12 @@ test('legacy index labels use their source folder in the list, filter and detail
   };
   await withStatusPage(t, answer, async browser => {
     await until(browser, `${tableStatus(READY)} === 'Ready'`, 'legacy index list');
-    await browser.evaluate(`{ const search = document.querySelector('input[type="search"]'); search.value = 'field notes';
-      search.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await userOf(browser).type(`document.querySelector('input[type="search"]')`, 'field notes');
     await openStatus(browser, READY, 'Field notes');
     assert.equal((await browser.evaluate(shown(READY))).item, 'Field notes');
     await until(browser, '[...document.querySelectorAll("main .make-searchable h3")].some(node => !node.closest("[hidden]") && node.textContent === "Not in a project")', 'the offer to make the folder searchable');
     const details = '[...document.querySelectorAll("main details.airk-technical-details")].find(node => '
-      + 'node.querySelector("pre")?.textContent.includes(' + JSON.stringify(nativeName) + '))';
+      + '!node.closest("[hidden]") && node.querySelector("pre")?.textContent.includes(' + JSON.stringify(nativeName) + '))';
     await until(browser, '!!(' + details + ')', 'retained original index observation');
     assert.equal(await browser.evaluate('(' + details + ').open'), false);
     const visible = await browser.evaluate(`(() => {
@@ -402,8 +404,7 @@ test('legacy index labels use their source folder in the list, filter and detail
       return output.join(' ');
     })()`);
     assert.equal(visible.includes(nativeName), false, visible);
-    await browser.evaluate('(' + details + ').querySelector("summary").click()');
-    assert.equal(await browser.evaluate('(' + details + ').open'), true);
+    await userOf(browser).open(details);
     assert.ok((await browser.evaluate('(' + details + ').querySelector("pre").textContent')).includes(nativeName));
   });
 });
@@ -446,13 +447,12 @@ test('a previous-engine index starts one replacement only after its named rebuil
     assert.equal(await browser.evaluate(`(${rebuild}).querySelector('.airk-outcome details').open`), false);
     assert.deepEqual(queued, [{ enqueue: { project: binding, kind: 'rebuild' } }]);
     await clickButton(browser, 'View job');
-    await browser.observed('document.querySelector("main")?.innerText.includes("Rebuild · retained index")');
+    await until(browser, 'document.querySelector("main")?.innerText.includes("Rebuild · retained index")', 'the rebuild job');
     assert.equal(await browser.evaluate('location.hash'), '#activity?job=' + rebuildJob);
     await browser.evaluate('history.back()');
-    await until(browser, `${tableStatus(READY)} === 'Ready'`, 'return to the index library');
+    await until(browser, `document.querySelector('${list}')?.checkVisibility() && ${tableStatus(READY)} === 'Ready'`, 'return to the index library');
 
     await openStatus(browser, READY, 'ready-index');
-    await browser.observed("[...document.querySelectorAll('button')].some(button => button.textContent === 'Settings')");
     await clickButton(browser, 'Settings', '[aria-label="Index views"] button');
     await clickButton(browser, 'Update the index\u2026');
     assert.equal(queued.length, 1);
@@ -561,14 +561,12 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
 // Open one disclosure of the page in view.
 const openFold = async (browser, name) => {
   const summary = `[...document.querySelectorAll('main summary')].find(node => node.textContent === ${JSON.stringify(name)} && node.checkVisibility())`;
-  await browser.observed(`!!(${summary})`);
-  await browser.evaluate(`(${summary}).click()`);
+  await userOf(browser).open(`(${summary})?.parentElement`);
 };
 const clickButton = async (browser, label, selector = 'button') => {
   const target = `[...document.querySelectorAll(${JSON.stringify(selector)})]
-    .find(button => !button.closest('[hidden]') && button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled)`;
-  await browser.observed(`!!(${target})`);
-  await browser.evaluate(`(${target}).click()`);
+    .find(button => button.checkVisibility() && button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled)`;
+  await userOf(browser).press(target);
 };
 
 test('retiring an open index does not send status reads for the selected tombstone', edge, async t => {
@@ -607,12 +605,7 @@ test('retiring an open index does not send status reads for the selected tombsto
     await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Review retirement' && !button.disabled)", 'retirement evidence');
     await clickButton(browser, 'Review retirement');
     await until(browser, "!!document.querySelector('form.confirm input')", 'reviewed retirement');
-    await browser.evaluate(`(() => {
-      const input = document.querySelector('form.confirm input');
-      input.value = 'ready-index';
-      input.dispatchEvent(new Event('input'));
-      return true;
-    })()`);
+    await userOf(browser).type("document.querySelector('form.confirm input')", 'ready-index');
     await clickButton(browser, 'Retire index', 'form.confirm button');
     await until(browser, "document.querySelector('main').textContent.includes('This index is retired')", 'retirement details');
     await until(browser, `${tableStatus(INDEXING)} === 'Indexing'`, 'refreshed live status');

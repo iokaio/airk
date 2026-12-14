@@ -2,27 +2,18 @@
 import assert from 'node:assert/strict';
 
 import { basename } from 'node:path';
+import { person } from './person.mjs';
 import { changeSources } from './catalogSourceJourney.mjs';
 
 export function catalogControls(browser, selector) {
-  const click = async label => {
-    const button = selector(label);
-    await browser.observed(`${button} && !${button}.disabled`);
-    await browser.evaluate(button+'.click()');
-  };
-  const set = async (field,value,event='input') => {
-    await browser.observed(field);
-    await browser.evaluate(`{const element=${field};element.value=${JSON.stringify(value)};element.dispatchEvent(new Event(${JSON.stringify(event)},{bubbles:true}));}`);
-  };
-  const fill = async (label,value) => {
-    const field = `[...document.querySelectorAll('label.field')].find(el => el.getClientRects().length && el.textContent.trim() === ${JSON.stringify(label)})?.querySelector('input')`;
-    await set(field,value);
-  };
+  const user = person(browser);
+  const click = label => user.press(selector(label));
+  const fill = (label,value) => user.type(`[...document.querySelectorAll('label.field')].find(el => el.checkVisibility() && el.textContent.trim() === ${JSON.stringify(label)})?.querySelector('input')`,value);
   const after = async (label,operation, busyIndex) => {
     const rows = 'window.wire.filter(row => row.operation === '+JSON.stringify(operation)+')';
     const count = await browser.evaluate(rows+'.length');
     await click(label);
-    await browser.observed(rows+'.length > '+count);
+    await user.see(rows+'.length > '+count);
     const call = await browser.evaluate(rows+'.at(-1)');
     if (busyIndex && call.status === 409) {
       const native = call.output.error?.native;
@@ -33,35 +24,53 @@ export function catalogControls(browser, selector) {
     return call;
   };
 
-  return {browser, selector, click, set, fill, after};
+  return {browser, selector, click, fill, after, ...user};
+}
+
+/** Send one read through the page's own session. The page closes a form after a
+ * confirmed change, so these reads no longer have a button there. */
+export async function pageCall({browser, see}, operation, input) {
+  const rows = 'window.wire.filter(row => row.operation === '+JSON.stringify(operation)+')';
+  const count = await browser.evaluate(rows+'.length');
+  await browser.evaluate(`void fetch('/admin/api/v1/call/${operation}', { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-AIRK-Request': '1' }, body: ${JSON.stringify(JSON.stringify(input))} })`);
+  await see(rows+'.length > '+count);
+  const call = await browser.evaluate(rows+'.at(-1)');
+  assert.equal(call.status,200, operation+' returned '+JSON.stringify(call.output));
+  return call;
+}
+
+/** Open a Management page from its sidebar. */
+export async function openPage({see, press}, name) {
+  const entry = `[...document.querySelectorAll('#console-navigation a, #console-navigation button')].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
+  await press(entry);
+  await see(`[...document.querySelectorAll('main h1')].some(el => el.checkVisibility() && el.textContent === ${JSON.stringify(name)})`);
 }
 
 export async function createCatalogEntries(ui, fixture) {
-  const {browser, click, fill, after} = ui;
-  await click('Index sets');
-  const name = 'Browser management set';
-  await fill('Index set name',name);
-  const review = await after('Review new index set','catalog.preview');
+  const {click, fill, after, see, open, check} = ui;
+  await openPage(ui,'Projects');
+  await click('Create project');
+  const name = 'Browser management project';
+  await fill('Project name',name);
+  const review = await after('Review new project','catalog.preview');
   assert.equal(review.input.catalog_preview.request.operation.name,name);
-  const apply = await after('Create index set','catalog.apply');
+  const apply = await after('Create project','catalog.apply');
   assert.deepEqual(apply.input,{review:review.output.review,method:{catalog_apply:{
     request:review.input.catalog_preview.request,preview_digest:review.output.result.preview_digest}}});
-  const receipt = await after('Check original request','catalog.receipt');
-  assert.equal(receipt.input.review,review.output.review);
+  await see(`[...document.querySelectorAll('[role=status]')].some(el => el.checkVisibility() && el.textContent.startsWith(${JSON.stringify(name+' was created.')}))`);
+  const receipt = await pageCall(ui,'catalog.receipt',{review:review.output.review,method:{catalog_receipt:{}}});
   assert.deepEqual(receipt.output.result.receipt,apply.output.result.receipt);
 
+  await openPage(ui,'Indexes and sources');
   await click('Add a folder');
-  const disclosure = "[...document.querySelectorAll('summary')].find(s=>s.textContent==='Check local models')";
-  await browser.observed(disclosure); await browser.evaluate(disclosure+'.parentElement.open=true');
-  const model = await after('Read model catalog','models.catalog');
-  assert.deepEqual(model.input,{model_catalog:{}});
+  const model = await pageCall(ui,'models.catalog',{model_catalog:{}});
   assert.equal(model.output.result.status,'model_catalog');
   await fill('Folder to index',fixture.setup.source);
   await fill('Name','Browser management index');
+  await open("[...document.querySelectorAll('summary')].find(el => el.checkVisibility() && el.textContent === 'Advanced')?.parentElement");
   await fill('Index storage folder',fixture.setup.data);
-  const watch = "[...document.querySelectorAll('label.check')].find(el => el.getClientRects().length && el.textContent.includes('watch sources'))?.querySelector('input')";
-  await browser.observed(watch);
-  await browser.evaluate(`if (${watch}.checked) ${watch}.click()`);
+  await check("[...document.querySelectorAll('label.check')].find(el => el.checkVisibility() && el.textContent.trim() === 'Watch for file changes and keep the index current')?.querySelector('input')",false);
   const draft = await after('Review setup','catalog.index_setup_draft');
   const selection = draft.input.catalog_index_setup_draft.selection;
   assert.ok(Number.isInteger(selection.expected_catalog_revision));
@@ -69,16 +78,21 @@ export async function createCatalogEntries(ui, fixture) {
     primary_root:fixture.setup.source,data_root:fixture.setup.data,collection:basename(fixture.setup.source).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'index',additional_roots:[],setup_watch:false});
   const accepted = await after('Add folder','catalog.index_setup_apply');
   assert.deepEqual(accepted.input,{review:draft.output.review,method:{catalog_index_setup_apply:{draft:draft.output.result.draft}}});
+  // The page offers the original request only while setup is unconfirmed. Its
+  // saved receipt must still answer after the folder is ready.
+  let ready = accepted.output.result.receipt.stage==='ready';
   const until = Date.now()+30000;
   for (;;) {
-    const checked = await after('Check original request','catalog.index_setup_receipt');
+    const checked = ready ? await pageCall(ui,'catalog.index_setup_receipt',{review:draft.output.review,method:{catalog_index_setup_receipt:{}}})
+      : await after('Check original request','catalog.index_setup_receipt');
     assert.deepEqual(checked.input,{review:draft.output.review,method:{catalog_index_setup_receipt:{}}});
     const receipt = checked.output.result.receipt;
     assert.equal(receipt.operation_id,accepted.output.result.receipt.operation_id);
     assert.equal(receipt.request_digest,accepted.output.result.receipt.request_digest);
-    if(receipt.stage==='ready') break;
+    if(receipt.stage==='ready') { ready = true; break; }
     assert.ok(Date.now() < until,'original setup receipt still at '+receipt.stage);
   }
-  console.log('Index Library reviewed and created a set and an index and recovered both original receipts.');
+  await see("[...document.querySelectorAll('[role=status] h3')].some(el => el.checkVisibility() && el.textContent === 'Folder added')");
+  console.log('Management reviewed and created a project and an index and recovered both original receipts.');
   await changeSources(ui, fixture, accepted.output.result.receipt.index_id);
 }
