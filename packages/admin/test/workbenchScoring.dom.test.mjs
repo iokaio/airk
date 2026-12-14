@@ -15,7 +15,7 @@ test('Workbench shows the two effective settings and opens local scoring without
     const stubs = {
       './session': 'export const currentSession=()=>window.fixtureSession;export const onSessionChange=()=>()=>{};',
       './api': 'export const observeBrowserScoring=async()=>{window.calls.push("status");return structuredClone(window.fixtureStatus);};',
-      './workbenchSearch': 'export const browserWorkbenchSearch=()=>({search:async query=>({query,citations:[],native:[],notices:[],missing:[],coverage:[{indexId:"idx_fixture",name:"Fixture",kind:"Scope",state:"complete",reasons:[]}],partial:false})});',
+      './workbenchSearch': 'export const withOutlines=pages=>pages;export const browserWorkbenchSearch=()=>({search:async query=>({query,citations:[],native:[],notices:[],missing:[],coverage:[{indexId:"idx_fixture",name:"Fixture",kind:"Scope",state:"complete",reasons:[]}],partial:false})});',
       './WorkbenchExportControls': 'export const WorkbenchExportControls=()=>null;',
     };
     const bundle = await build({
