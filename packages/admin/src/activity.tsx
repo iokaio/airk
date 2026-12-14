@@ -654,18 +654,14 @@ function JobDetail(props: {
     && str(acceptedTransition.job.id) === id) {
     actionState = { phase: 'done', operation: OPS.jobsRetry, result: acceptedTransition.result, at: acceptedTransition.at };
   }
-  const binding = str(view.record?.project) ?? undefined;
-  return <>
-    {props.onLogs && view.record && <button type="button" class="secondary"
-      onClick={() => props.onLogs?.({ job: id, project: binding })}>View job logs</button>}
-    <JobCard id={id} record={view.record} state={view.detailCurrent ? job : { phase: 'idle' }} action={actionState}
+  return <JobCard id={id} record={view.record} state={view.detailCurrent ? job : { phase: 'idle' }} action={actionState}
+    onLogs={props.onLogs}
     retryBlocked={retry?.pending ? 'pending' : retry?.unknown ? 'unknown' : retry?.capacity ? 'capacity' : undefined}
     actionOrigin={acceptedTransition?.origin} timeline={props.timeline} nameOf={props.nameOf}
     onOrigin={() => { if (acceptedTransition) props.onSelect(acceptedTransition.origin); }}
     onReload={() => void requests.openJob(id, context)}
     onRecover={retry?.unknown && retry.result && preparationOf(retry.result) ? () => void requests.recoverRetry(context) : undefined}
-    onChange={kind => { const acceptedId = str(requests.snapshot().record?.id); if (acceptedId !== null) void requests.jobChange(acceptedId, kind, context); }} />
-  </>;
+    onChange={kind => { const acceptedId = str(requests.snapshot().record?.id); if (acceptedId !== null) void requests.jobChange(acceptedId, kind, context); }} />;
 }
 
 function JobCard(props: {
@@ -679,6 +675,7 @@ function JobCard(props: {
   timeline: Timeline | null;
   nameOf: (binding: string) => string;
   onReload: () => void;
+  onLogs?(target: LogTarget): void;
   onRecover?: () => void;
   onChange: (kind: 'retry' | 'cancel') => void;
 }): JSX.Element {
@@ -704,6 +701,8 @@ function JobCard(props: {
     <div class="job-card">
       <div class="row">
         {r && <h3>{jobKind(r.kind)} · {props.nameOf(project)}</h3>}
+        {r && props.onLogs && <button type="button" class="secondary"
+          onClick={() => props.onLogs?.({ job: props.id, project: project || undefined })}>View job logs</button>}
         <button type="button" class="small" disabled={props.state.phase === 'pending'} onClick={props.onReload}>
           Check again
         </button>
