@@ -83,6 +83,15 @@ fn vector_index_status_distinguishes_live_build_phases() -> anyhow::Result<()> {
         vector_status_heading(&during).as_deref(),
         Some("Vectors: 9 of 32 files")
     );
+    response["vector_counts"] = serde_json::json!({
+        "vector_selected_files": 0,
+        "vector_completed_files": 0
+    });
+    let empty = serde_json::from_value(response.clone())?;
+    assert_eq!(
+        vector_status_heading(&empty).as_deref(),
+        Some("Building vectors · started 01:02:00 UTC · last activity 01:02:02 UTC")
+    );
     response["observation"]["job"]["state"] = serde_json::json!("succeeded");
     let settled = serde_json::from_value(response)?;
     assert_eq!(vector_status_heading(&settled), None);

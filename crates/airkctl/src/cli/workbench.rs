@@ -351,7 +351,10 @@ fn vector_status_heading(response: &airk_core::service::ControlResponse) -> Opti
         .as_ref()
         .filter(|row| row.job.kind == JobKind::Vectors && row.job.state == JobState::Running)
     {
-        if let Some(counts) = vector_counts {
+        if let Some(counts) = vector_counts.as_ref().filter(|counts| {
+            counts.vector_selected_files > 0
+                && counts.vector_completed_files <= counts.vector_selected_files
+        }) {
             return Some(format!(
                 "Vectors: {} of {} files",
                 counts.vector_completed_files, counts.vector_selected_files
