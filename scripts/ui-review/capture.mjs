@@ -7,6 +7,7 @@ import path from 'node:path';
 import { observeWorkbenchPage } from './web-diagnosis.mjs';
 import { projectFixtureLabels } from './projection.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { person } from '../../packages/admin/test/person.mjs';
 
 const [project, client, control, folder, catalogRoot] = process.argv.slice(2);
 const entry = new URL(process.env.AIRK_UI_REVIEW_ENTRY);
@@ -33,7 +34,7 @@ const roots = [{ directory: path.resolve(catalogRoot), label: 'fixture' },
 const browser = await browserHarness();
 
 async function capture(name, ready) {
-  await browser.observed(ready);
+  await browser.observed(ready).catch(async error => { throw Error('Not ready for ' + name + '. The page shows: ' + (await browser.evaluate('location.pathname + " " + document.body.innerText')).slice(0, 3000), { cause: error }); });
   await browser.evaluate('document.fonts.ready.then(() => true)');
   if (name === 'web-search-results' || name === 'web-composer') await observeWorkbenchPage(browser, raw, name);
   const original = await browser.call('Page.captureScreenshot', { format: 'png' });
@@ -68,7 +69,8 @@ async function captureAdminDestinations() {
   const projectLink = target => 'document.querySelector(' + JSON.stringify('a[href="' + base + target + '"]') + ')';
   const reads = () => browser.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('/call/')).map(p=>p.split('/').at(-1))");
   await visit('/admin/spaces/service/manage/records', 'admin-records', projectLink('records'));
-  assert.deepEqual([...new Set(await reads())].sort(), ['catalog.page', 'service.health']);
+  // This page shows how long records are kept, which it reads from the agent settings.
+  assert.deepEqual([...new Set(await reads())].sort(), ['agents.settings', 'catalog.page', 'service.health']);
   const surface = () => browser.evaluate(`(() => {
     const card = document.querySelector('.admin-projects').closest('section');
     const colors = [card, card.querySelector('a')].map(node => {
@@ -87,14 +89,14 @@ async function captureAdminDestinations() {
   } finally {
     await chooseAppearance('light');
   }
-  const options = projectLink('search#local-scoring');
   await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
-    options + ' && document.body.innerText.includes("Search reranking")');
-  assert.deepEqual([...new Set(await reads())].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
+    '["Local scoring is ready", "Sort passage search results", "Select screen context"].every(text => document.body.innerText.includes(text))');
+  // The page no longer lists projects, so it reads no catalog.
+  assert.deepEqual([...new Set(await reads())].sort(), ['service.health', 'workbench.scoring_status']);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("button, a")].some(node=>/download/i.test(node.innerText))'), false);
-  await browser.evaluate(options + '.click()');
-  await browser.observed('document.querySelector("h1")?.innerText === "Local scoring"');
-  assert.equal(await browser.evaluate('location.hash'), '#local-scoring');
+  await browser.call('Page.navigate', { url: entry.origin + '/admin/spaces/' + project + '/workbench/search#local-scoring' });
+  // The old address moves to this page, so the first document ends while this looks at it.
+  await person(browser).see('location.pathname === "/admin/spaces/service/manage/scoring" && ["Local scoring status", "Local scoring is ready"].every(text => document.querySelector("main").innerText.includes(text))');
 }
 
 async function captureAdminLibraryAndHelp() {
@@ -103,12 +105,13 @@ async function captureAdminLibraryAndHelp() {
 }
 
 async function searchFixture(query = 'wb_probe') {
-  await browser.evaluate('document.querySelector("#wb-query").focus()');
+  const field = 'document.querySelector(\'form[role=search] input[type=search]\')';
+  await browser.evaluate(field + '.focus()');
   await browser.call('Input.insertText', { text: query });
-  await browser.observed('document.querySelector("#wb-query").value === ' + JSON.stringify(query));
-  await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
-  await browser.observed('document.querySelector("#wb-results, .wb-search [role=alert]")');
-  const result = await browser.evaluate('document.querySelector("#wb-results")?.parentElement.innerText || document.querySelector(".wb-search [role=alert]").innerText');
+  await browser.observed(field + '.value === ' + JSON.stringify(query));
+  await browser.evaluate(field + '.form.requestSubmit()');
+  await browser.observed('document.querySelector(\'ul[aria-label="Search results"], .wk-work [role=alert]\')');
+  const result = await browser.evaluate('document.querySelector(\'ul[aria-label="Search results"]\')?.parentElement.innerText || document.querySelector(".wk-work [role=alert]").innerText');
   assert.ok(result.includes(query), 'Expected an indexed fixture result, got ' + result);
 }
 
@@ -116,39 +119,41 @@ async function captureScoring() {
   await browser.observed("document.querySelector('table[aria-label=\"Indexes\"]')?.checkVisibility()");
   const search = '/admin/spaces/' + project + '/workbench/search';
   await browser.call('Page.navigate', { url: entry.origin + search });
-  await browser.observed('document.querySelector("#wb-query")');
+  await browser.observed('document.querySelector(\'form[role=search] input[type=search]\')');
   await browser.evaluate(`(() => {
-    const type = document.querySelector('#wb-search-kind');
+    const type = document.querySelector('select[data-help-action="search-type"]');
     type.value = 'passages';
     type.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await searchFixture('boundaryneedle');
-  const passageOutcome = 'document.querySelector(".wk-scoring-status [role=status]")?.innerText';
+  await browser.evaluate('document.querySelector("main section.wk-task > details > summary")?.click()');
+  const passageOutcome = '[...document.querySelectorAll("main section.wk-task > details .detail-list li")].map(node => node.innerText).find(line => /^[0-9]+ of [0-9]+ passages scored\\.|^Showing ordinary order because local scoring/.test(line))';
   await capture('project-passage-scoring', passageOutcome);
   const outcome = await browser.evaluate(passageOutcome);
-  assert.match(outcome, /^Local scoring .* passages scored\.|^Showing ordinary order because local scoring/);
+  assert.match(outcome, /^[0-9]+ of [0-9]+ passages scored\.|^Showing ordinary order because local scoring/);
   const fingerprint = "Verified: matches this build's fingerprints";
+  await capture('project-local-scoring', 'document.querySelector(\'main section.wk-task > details section[aria-label="Local scoring"]\')?.innerText.includes(' + JSON.stringify(fingerprint) + ')');
+  const text = await browser.evaluate('document.querySelector(\'main section.wk-task > details section[aria-label="Local scoring"]\').innerText');
   await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
-    'document.querySelector("dl.admin-scoring")?.innerText.includes(' + JSON.stringify(fingerprint) + ')');
-  const facts = await browser.evaluate('Object.fromEntries([...document.querySelectorAll("dl.admin-scoring dt")].map(node=>[node.innerText,node.nextElementSibling.innerText]))');
-  assert.equal(facts['Built-in model'], 'Alibaba-NLP/gte-reranker-modernbert-base');
-  assert.equal(facts.Revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
-  assert.equal(facts['CPU scorer'], 'Ready');
-  assert.equal(facts['Search reranking'], 'on (default on)');
-  assert.equal(facts['Screen context selection'], 'on (default on)');
-  await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + search + '#local-scoring"]') + ').click()');
-  await capture('project-local-scoring', 'document.querySelector(".wk-scoring-status details[open]")?.innerText.includes(' + JSON.stringify(fingerprint) + ')');
-  const text = await browser.evaluate('document.querySelector(".wk-scoring-status details").innerText');
-  for (const [key, value] of Object.entries(facts)) assert.ok(text.includes(key + ' ' + value), key);
+    'document.body.innerText.includes("Local scoring is ready")');
+  const { scoring } = JSON.parse(await browser.evaluate('[...document.querySelectorAll("main pre")].map(node => node.textContent).find(text => text.includes("workbench.scoring_status"))')).result;
+  assert.equal(scoring.model, 'Alibaba-NLP/gte-reranker-modernbert-base');
+  assert.equal(scoring.model_revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
+  assert.deepEqual([scoring.verification, scoring.availability, scoring.search_enabled, scoring.screen_context_enabled], ['verified', 'verified', true, true]);
+  for (const fact of ['Built-in model Alibaba-NLP/gte-reranker-modernbert-base', 'CPU scorer Ready',
+    'Search reranking on (default on)', 'Screen context selection on (default on)']) assert.ok(text.includes(fact), fact);
+  await browser.call('Page.navigate', { url: entry.origin + search + '#local-scoring' });
+  await person(browser).see('location.pathname === "/admin/spaces/service/manage/scoring"');
 }
 
 async function captureBrowserReview() {
   const projectRoute = '/admin/spaces/' + project;
   await captureAdminLibraryAndHelp();
-  await visit(projectRoute + '/workbench/search', 'web-search', 'document.querySelector("#wb-query")');
+  await visit(projectRoute + '/workbench/search', 'web-search', 'document.querySelector(\'form[role=search] input[type=search]\')');
   await searchFixture();
-  await capture('web-search-results', 'document.querySelector("#wb-results")');
-  await visit(projectRoute + '/workbench/compose', 'web-composer', 'document.querySelector("[data-help-action=prepare-turn]")');
+  await capture('web-search-results', 'document.querySelector(\'ul[aria-label="Search results"]\')');
+  // This address opens Search with the conversation beside it. This run has no helper, so the conversation says how to start one.
+  await visit(projectRoute + '/workbench/compose', 'web-composer', 'document.querySelector("[aria-label=\\"Agent conversation\\"]")?.innerText.includes("airk workbench --web --project ' + project + '")');
   await visit(projectRoute + '/workbench/records', 'web-records', 'document.querySelector("#project-records")');
 }
 
@@ -195,7 +200,7 @@ if (!adminOnly && !scoringOnly) {
   if (ide.error) throw ide.error;
   assert.equal(ide.status, 0, 'VS Code capture failed');
 }
-const audit = spawnSync(path.join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+const audit = spawnSync(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
   ['-NoProfile', '-NonInteractive', '-File', 'scripts/ui-review/audit.ps1', '-CaptureDirectory', output, ...(scoringOnly ? ['-Scoring'] : adminOnly ? ['-AdminDestinations'] : [])],
   { env, encoding: 'utf8', windowsHide: true, timeout: 30000 });
 if (audit.error) throw audit.error;

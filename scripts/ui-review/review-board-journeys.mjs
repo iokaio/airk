@@ -7,8 +7,49 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,configureClient,useRole,indexedSource,addSource,
-  read,interact,until,input,click,navigation,selector,reviewSource,refreshWitnessedActivity,publishExporter,capture,confirmSave}) {
+  read,interact,until,input,click,navigation,selector,reviewSource,refreshWitnessedActivity,publishExporter,capture,confirmSave,browser = false}) {
   const q=JSON.stringify;
+  async function openDisclosure(summaryText) {
+    const details='[...document.querySelectorAll("main details")].find(d=>d.querySelector(":scope > summary")?.textContent.trim()==='+q(summaryText)+')';
+    await until(details);
+    if (!await read(details+'.open')) await interact(details+'.querySelector(":scope > summary").click()');
+  }
+  async function readBrowserAttachmentItems() {
+    const review=selector('section[aria-label="Outgoing message"]');
+    await until(review);
+    const outer=review+'.querySelector(":scope > details")';
+    await until(outer);
+    const wasOpen=await read(outer+'.open');
+    if (!wasOpen) await interact(outer+'.querySelector(":scope > summary").click()');
+    const tech=outer+'.querySelector("details.airk-technical-details")';
+    await until(tech);
+    if (!await read(tech+'.open')) await interact(tech+'.querySelector("summary").click()');
+    await until(tech+'.querySelector("pre")?.textContent');
+    const preview=JSON.parse(await read(tech+'.querySelector("pre").textContent'));
+    if (!wasOpen) await interact(outer+'.querySelector(":scope > summary").click()');
+    return JSON.parse(preview.outcome.attachment_utf8).items;
+  }
+  // Reads what the save said, then finds the one saved decision again in Records. Its note stays closed until it is asked for.
+  async function reopenSavedDecision(status,citations,closed,shown) {
+    await until(selector(status)+'?.textContent.startsWith("Decision saved")');
+    assert.equal(await read(selector(status)+'.textContent.trim()'),'Decision saved with '+citations+' citations.');
+    await navigation('Local records');
+    const form=selector('section[aria-label="Review decisions"]');
+    const button=label=>'[...'+form+'.querySelectorAll("button")].find(x=>x.textContent.trim()==='+q(label)+')';
+    await until(form+' && '+button('Find saved decisions')+' && !'+button('Find saved decisions')+'.disabled');
+    await interact(button('Find saved decisions')+'.click()');
+    const choice='[...'+form+'.querySelectorAll("label")].find(x=>x.firstChild.textContent==="Saved decision")?.querySelector("select")';
+    await until(choice);
+    const saved=await read('[...('+choice+').options].map(x=>x.value).filter(Boolean)');
+    assert.equal(saved.length,1,'This fixture has one saved decision');
+    await interact('{const node='+choice+';node.value='+q(saved[0])+';node.dispatchEvent(new Event("change",{bubbles:true}));}');
+    await until(button('Open saved decision')+' && !'+button('Open saved decision')+'.disabled');
+    await interact(button('Open saved decision')+'.click()');
+    await until(form+'?.innerText.includes("Show note text")');
+    assert.ok(!await read(form+'.innerText.includes('+q(closed)+')'),'Opening a saved decision must leave its note closed');
+    await interact('[...'+form+'.querySelectorAll("label")].find(x=>x.textContent.includes("Show note text")).querySelector("input").click()');
+    for(const text of shown) await until(form+'?.innerText.includes('+q(text)+')');
+  }
   async function editorialBoard(flow,stage,code) {
     const architect=flow==='architecture', deciding=stage==='decision';
     await projectPage(manuscript);
@@ -20,8 +61,13 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     const prompt=architect?'Compare the remedies and identify who can decide.':"Revise the guide's claim and show its source.";
     await input('[data-help-action=message]',prompt);
     await click('[data-help-action=prepare-turn]');
-    await until(selector('[aria-label="Attachment text"]')+'?.textContent');
-    const packetItems=JSON.parse(await read(selector('[aria-label="Attachment text"]')+'.textContent')).items;
+    let packetItems;
+    if (browser) {
+      packetItems = await readBrowserAttachmentItems();
+    } else {
+      await until(selector('[aria-label="Attachment text"]')+'?.textContent');
+      packetItems=JSON.parse(await read(selector('[aria-label="Attachment text"]')+'.textContent')).items;
+    }
     assert.ok(packetItems.length>0,'The fixture must send an actual indexed passage');
     const expectedContext='Sent with this turn · '+packetItems.length+(packetItems.length===1?' item':' items')+' · '
       +packetItems.map(item=>item.origin.source_relative_path.split('/').at(-1)).join(', ')+' (from the packet receipt)';
@@ -31,11 +77,19 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     if(architect){
       await indexedSource('QA exports','QA-17','runs/qa-17.md');
       await indexedSource('QA exports','AMBER LANTERN','out/manuscript-old.docx');
-      await navigation('Conflicts');
+      await navigation(browser?'Context':'Conflicts');
+      if (browser) await openDisclosure('Compare sources');
+      await click('.wk-review-launch');
     } else {
       await indexedSource('QA exports','QA-18','runs/qa-18.md');
+      if (browser) {
+        await navigation('Records');
+        await openDisclosure('New review');
+        await interact('[...document.querySelectorAll(".wk-review-launch")].find(x=>x.textContent.includes("Review guide wording")).click()');
+      } else {
+        await click('.wk-review-launch');
+      }
     }
-    await click('.wk-review-launch');
     await click('.wk-review-controls .wk-link');
     const draft=architect ? {
       subject:'How should Manuscript DOCX handle Cut scenes?',firstTitle:'Restore omission',firstText:'Filter scenes marked Cut in the DOCX writer. Keep §4 as written. Verify the patch against the two-scene fixture.',
@@ -64,31 +118,25 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     if(deciding)await click('[data-review-action=draft]');
     await input('[data-help-action=message]',architect?'Ask about the governing passage.':'Check the scope of the guide sentence.');
     const activity = await refreshWitnessedActivity();
-    assert.equal(await read(activity+'.querySelector(".wk-packet-summary")?.textContent'),expectedContext);
-    assert.equal(await read(activity+'.querySelector("ul")?.textContent.includes("Sent with this turn")'),false);
-    assert.equal(await read(activity+'.querySelectorAll("li small").length'),0);
-    const route=architect || !deciding?'Conflicts':'Change reports';
-    assert.equal(await read('document.querySelector(".wk-rail [aria-current=page]")?.textContent.trim()'),route);
+    if (browser) {
+      assert.ok(await read(activity+'.querySelector(":scope > details")?.textContent.includes('+q(expectedContext)+')'),'Missing sent context receipt in Tool activity details');
+      assert.equal(await read(activity+'.querySelector("ol.events")?.textContent.includes("Sent with this turn")'),false);
+      assert.equal(await read(activity+'.querySelectorAll("ol.events li small").length'),0);
+      const route=architect?'Context':'Records';
+      assert.equal(await read('document.querySelector("nav[aria-label=\\"Workbench pages\\"] [aria-current=page] .wk-nav-label")?.textContent.trim()'),route);
+    } else {
+      assert.equal(await read(activity+'.querySelector(".wk-packet-summary")?.textContent'),expectedContext);
+      assert.equal(await read(activity+'.querySelector("ul")?.textContent.includes("Sent with this turn")'),false);
+      assert.equal(await read(activity+'.querySelectorAll("li small").length'),0);
+      const route=architect || !deciding?'Conflicts':'Change reports';
+      assert.equal(await read('document.querySelector(".wk-rail [aria-current=page]")?.textContent.trim()'),route);
+    }
     if(!architect)assert.ok(await read('document.querySelector(".wk-source").textContent.includes('+q(deciding?'export-contract.docx':'docs/compatibility.md')+')'));
     if(deciding)assert.equal(await read('document.querySelector(".wk-review-status").textContent'),architect?'Awaiting owner':'Ready for editorial approval');
     await capture(code,true);
     if(deciding){
       await click('[data-review-action=decision]'); await confirmSave();
-      await until('document.querySelector(".wk-review [role=status]")');
-      const receipt=await read('document.querySelector(".wk-review [role=status]").innerText');
-      const match=/^Saved (\S+) with ([1-9]\d*) citations\./.exec(receipt);
-      assert.ok(match,receipt);
-      await navigation('Local records');
-      const form='[aria-label="Project dispositions"]';
-      await until(selector(form));
-      const record=selector(form)+'.querySelectorAll("input")';
-      await interact('{const node=[...'+record+'].find(x=>x.parentElement.textContent.includes("Saved record ID"));node.value='+q(match[1])+';node.dispatchEvent(new Event("input",{bubbles:true}));}');
-      await interact('[...'+selector(form)+'.querySelectorAll("button")].find(x=>x.textContent==="Reopen disposition").click()');
-      await until(selector(form)+'?.innerText.includes("Show note text")');
-      assert.ok(!await read(selector(form)+'.innerText.includes('+q(draft.rationale)+')'),'Reopen must leave saved note details closed');
-      await interact('[...'+selector(form)+'.querySelectorAll("label")].find(x=>x.textContent.includes("Show note text")).querySelector("input").click()');
-      await until(selector(form)+'?.innerText.includes('+q(draft.secondText)+')');
-      assert.ok(await read(selector(form)+'.innerText.includes('+q(draft.revisions.split('\n')[0])+')'),'The record must retain its cited fixture revision');
+      await reopenSavedDecision('.wk-review [role=status]',architect?4:3,draft.rationale,[draft.secondText,draft.revisions.split('\n')[0]]);
     }
   }
 
@@ -112,7 +160,7 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       ?'Inspect the earlier two-scene worksheet and the exported DOCX.':'Compare the patched retest report with its recorded activity.';
     await input('[data-help-action=message]',prompt);
     await click('[data-help-action=prepare-turn]');
-    await until(selector('[aria-label="Attachment text"]')+'?.textContent');
+    await until(browser?selector('section[aria-label="Outgoing message"]'):selector('[aria-label="Attachment text"]')+'?.textContent');
     await click('[data-help-action=send-turn]');
     await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("Completed") || '+selector('[aria-label="Current turn"]')+'?.textContent.includes("Failed")');
     const report=await read(selector('[aria-label="Agent reply"]')+'?.textContent');
@@ -127,6 +175,10 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       await publishExporter();
       await indexedSource('Exporter','Exporter test log','reviews/exporter-tests.txt');
       await indexedSource('Exporter','write_payout_row_v2','reviews/candidate-v2.rs','code');
+    }
+    if (browser) {
+      await navigation('Records');
+      await openDisclosure('New review');
     }
     await click('[data-run-open='+flow+']');
     await click('.wk-run-review .wk-review-controls .wk-link');
@@ -148,32 +200,22 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       assert.equal(await read('document.querySelector(".wk-worksheet .wk-case-error")?.textContent'),'Failed');await click('[data-run-action=worksheet]');await until('document.querySelector(".wk-inspector")?.innerText.includes("AMBER LANTERN")');
       await click('[data-run-action=worksheet]');}
     if(!worksheet)assert.equal(await read(selector('[data-run-action='+flow+']')+'.disabled'),false);
-    await refreshWitnessedActivity();
+    await refreshWitnessedActivity(patch?['Added · reviews/exporter-tests.txt']:[]);
     await capture(code,true);
     if(patch){
       const logDigests=await read('[...document.querySelectorAll(".wk-run-log code")].map(x=>[x.textContent,x.title])');
       assert.ok(logDigests.length && logDigests.every(([short,full])=>/^[a-f0-9]{64}$/i.test(full) && short===full.slice(0,12)+'…'));
       // Exercise a trail taller than its viewport after preserving the accepted capture.
-      await interact('document.querySelector(".wk-inline-activity").style.minHeight="150vh"');
-      await until('(()=>{const block=document.querySelector(".wk-inline-activity").getBoundingClientRect(),body=document.querySelector(".wk-agent-body").getBoundingClientRect();return block.bottom>body.bottom && block.top>=body.top-1 && block.top<body.top+2})()');
-      await interact('document.querySelector(".wk-inline-activity").style.removeProperty("min-height")');
+      const trailSelector = browser ? '.wk-agent .activity' : '.wk-inline-activity';
+      await interact('document.querySelector('+q(trailSelector)+').style.minHeight="150vh"');
+      // In the browser the list has its own tab. It starts under the tabs, and the page scrolls to the rest of it.
+      if (browser) await until('(()=>{const block=document.querySelector('+q(trailSelector)+').getBoundingClientRect(),tabs=document.querySelector(".wk-agent-tabs").getBoundingClientRect();return block.bottom>innerHeight && block.top>=tabs.bottom && block.top<tabs.bottom+24 && block.top<innerHeight})()');
+      else await until('(()=>{const block=document.querySelector('+q(trailSelector)+').getBoundingClientRect(),body=document.querySelector(".wk-agent-body").getBoundingClientRect();return block.bottom>body.bottom && block.top>=body.top-1 && block.top<body.top+2})()');
+      await interact('document.querySelector('+q(trailSelector)+').style.removeProperty("min-height")');
     }
     if(!worksheet){
       await click('[data-run-action='+flow+']'); await confirmSave();
-      await until('document.querySelector(".wk-run-review [role=status]")');
-      const status=await read('document.querySelector(".wk-run-review [role=status]").textContent');
-      const match=/^Saved (\S+) with ([1-9]\d*) citations\./.exec(status);
-      assert.ok(match,status);
-      assert.equal(Number(match[2]),patch?3:2);
-      await navigation('Local records');
-      const form='[aria-label="Project dispositions"]';
-      await until(selector(form));
-      await interact('{const node=[...'+selector(form)+'.querySelectorAll("input")].find(el=>el.parentElement.textContent.includes("Saved record ID"));node.value='+q(match[1])+';node.dispatchEvent(new Event("input",{bubbles:true}));}');
-      await interact('[...'+selector(form)+'.querySelectorAll("button")].find(el=>el.textContent==="Reopen disposition").click()');
-      await until(selector(form)+'?.innerText.includes("Show note text")');
-      assert.ok(!await read(selector(form)+'.innerText.includes('+q(draft.followup)+')'));
-      await interact('[...'+selector(form)+'.querySelectorAll("label")].find(el=>el.textContent.includes("Show note text")).querySelector("input").click()');
-      await until(selector(form)+'?.innerText.includes('+q(draft.followup)+')');
+      await reopenSavedDecision('.wk-run-review [role=status]',patch?3:2,draft.followup,[draft.followup]);
     }
   }
 
@@ -186,6 +228,10 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     await configureClient('codex',2,'Qa');
     await useRole('QA');
     await addSource('two-scene fixture','fixtures/two-scene.fixture.json');
+    if (browser) {
+      await navigation('Records');
+      await openDisclosure('New review');
+    }
     await click(action('launch'));
     await input(field('index'),run.index,'change');
     await input(field('run'),'f'.repeat(32));
@@ -208,7 +254,7 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     assert.ok(await read(selector(action('accept'))+'.disabled'));
     await input(field('build'),run.build); await click(action('qualify'));
     await until('!'+selector(action('accept'))+'.disabled');
-    await interact('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Tool activity").click()');
+    await interact('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent.trim()==="Tool activity" || x.textContent.trim().startsWith("Tool activity (")).click()');
     assert.deepEqual(await read('[...document.querySelectorAll(".wk-case-result code")].map(x=>x.textContent)'),['BLUE HARBOR','AMBER LANTERN']);
     assert.deepEqual(await read('[...document.querySelectorAll(".wk-case-result .wk-badge")].map(x=>x.textContent)'),['Found','Absent']);
     await capture('11-qa-reopen-receipt');

@@ -689,6 +689,9 @@ async function quietUsage(browser, origin, { cli, fixture, control, binding }, c
   }
 }
 
+const workbenchRail = name =>
+  '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(node => node.querySelector(".wk-nav-label")?.textContent.trim() === ' + JSON.stringify(name) + ')';
+
 async function workbenchSearch(browser, project) {
   const path = '/admin/spaces/' + project + '/workbench/search';
   await browser.call('Page.navigate', { url: new URL(adminRoot + 'search', await browser.evaluate('location.origin')).href });
@@ -697,61 +700,63 @@ async function workbenchSearch(browser, project) {
   assert.ok((await browser.evaluate(target + '.innerText')).trim(), 'The named Workbench link needs visible text');
   const beforeProject = observations.length;
   await browser.evaluate(target + '.click()');
-  await browser.observed(`location.pathname===${JSON.stringify(path)} && document.querySelector('#wb-query')`);
+  await browser.observed(`location.pathname===${JSON.stringify(path)} && !!document.querySelector('form[role=search] input[type=search]')`);
   const described = await waitFor('project.describe', beforeProject);
   assert.equal(described.envelope.result.project_id, project);
   await browser.evaluate(`(() => {
-    const options = document.querySelector('.wk-search-options');
-    if (options) options.open = true;
-    const kind = document.querySelector('#wb-search-kind');
+    const kind = document.querySelector('select[data-help-action="search-type"]');
     kind.value = 'passages';
     kind.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await browser.evaluate('document.querySelector("#wb-query").focus()');
+  await browser.evaluate('document.querySelector(\'form[role=search] input[type=search]\').focus()');
   await browser.call('Input.insertText', { text: 'wb_probe' });
   const beforeSearch = observations.length;
-  await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
+  await browser.evaluate('document.querySelector(\'form[role=search]\').requestSubmit()');
   const search = await waitFor('search.call', beforeSearch, row => row.input?.method?.tools_call?.tool === 'airk_search');
   const packet = body(search.envelope.result.result);
   assert.ok(packet.ranking.length, 'Native search did not return a fixture passage');
   const rootPublication = packet.publication_vector.members.find(member => member.publication?.generation != null)?.publication;
   assert.ok(rootPublication, 'Native search did not identify an indexed version');
-  const summaries = 'document.querySelector(\'[aria-label="Searched and skipped folders"]\')';
+  const summaries = 'document.querySelector("main section.wk-task > details")';
+  await browser.observed(summaries);
+  await browser.evaluate('if (!' + summaries + '.open) ' + summaries + '.querySelector("summary").click()');
   await browser.observed(summaries + `?.innerText.includes(${JSON.stringify('Indexed version ' + rootPublication.generation)})`);
-  const result = 'document.querySelector(".wb-citations")';
+  const result = 'document.querySelector(\'ul[aria-label="Search results"]\')';
   await browser.observed(result + '?.innerText.includes("api/probe.rs")');
-  const cite = action(result, 'Inspect passage');
+  const cite = result + '.querySelector("[data-help-action=open-citation]")';
   await browser.observed(cite);
   const beforeCitation = observations.length;
   await browser.evaluate(cite + '.click()');
   const read = await waitFor('search.call', beforeCitation, row => row.input?.method?.tools_call?.tool === 'airk_read_file');
   assert.equal(read.envelope.ok, true);
-  await browser.observed('document.querySelector(".wk-source")?.innerText.includes("wb_probe")');
+  await browser.observed(result + '?.querySelector(".passage")?.innerText.includes("wb_probe")');
   return observeBrowserControls(browser);
 }
 
 async function workbenchEvidence(browser, origin, project, statuses, toolsEnabled = false, checks) {
-  const rail = name => 'document.querySelector(' + JSON.stringify('.wk-rail nav [aria-label="' + name + '"]') + ')';
+  const rail = workbenchRail;
   await browser.call('Page.navigate', { url: origin + adminRoot + 'search#review/changes' });
   const bookmark = '/admin/spaces/' + project + '/workbench/search#review/changes';
+  const expectedRoute = '/admin/spaces/' + project + '/workbench/activity#review/changes';
   const link = 'document.querySelector(' + JSON.stringify('main a[href="' + bookmark + '"]') + ')';
   await browser.observed(link);
   const beforeProject = observations.length;
   await browser.evaluate(link + '.click()');
   const panel = 'document.querySelector(".wk-main .project-impact")';
-  await browser.observed(rail('Evidence desk') + '?.getAttribute("aria-current")==="page" && ' + panel);
-  assert.equal(await browser.evaluate('location.pathname+location.hash'), bookmark);
+  await browser.observed(rail('Activity') + '?.getAttribute("aria-current")==="page" && ' + panel);
+  assert.equal(await browser.evaluate('location.pathname+location.hash'), expectedRoute);
   assert.equal(await browser.evaluate(rail('Search') + '.getAttribute("aria-current")'), null);
   const describe = await waitFor('project.describe', beforeProject);
   assert.equal(describe.envelope.result.project_id, project);
   if (checks) {
     const impact = action('document.querySelector("main")', 'Impact and agent facts');
+    const runActivity = action('document.querySelector("main")', 'Run activity');
     await browser.observed(impact + '?.getAttribute("aria-pressed")==="true"');
+    await browser.evaluate(runActivity + '.click()');
+    await browser.observed(impact + '?.getAttribute("aria-pressed")==="false" && ' + runActivity + '?.getAttribute("aria-pressed")==="true"');
     await browser.evaluate(impact + '.click()');
-    await browser.observed(impact + '?.getAttribute("aria-pressed")==="false" && !' + panel);
-    await browser.evaluate(impact + '.click()');
-    await browser.observed(panel);
-    checks.push({ scope: 'Workbench shell', label: 'Impact and agent facts', witness: 'Switched between the project’s evidence and impact tools' });
+    await browser.observed(impact + '?.getAttribute("aria-pressed")==="true" && ' + panel);
+    checks.push({ scope: 'Workbench shell', label: 'Impact and agent facts', witness: 'Switched between the project’s run activity and impact tools' });
   }
   statuses.handoff = { passed: true, operation: 'project.describe', controls: await observeBrowserControls(browser) };
   const formField = (label, selector) => `[...${panel}.querySelectorAll('fieldset label')]
@@ -948,7 +953,7 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
   }
   await browser.observed(rail('Search'));
   await browser.evaluate(rail('Search') + '.click()');
-  await browser.observed(rail('Search') + '?.getAttribute("aria-current")==="page" && !!document.querySelector("#wb-query")');
+  await browser.observed(rail('Search') + '?.getAttribute("aria-current")==="page" && !!document.querySelector(\'form[role=search] input[type=search]\')');
 }
 
 async function reconnectSession(browser, origin, checks) {
@@ -1191,7 +1196,7 @@ async function recordedActivity(browser, { client, control, folder, project, own
   const diagnostics = createInterface({ input: owner.stderr });
   const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
   const button = label => action('document', label);
-  const rail = label => element('.wk-rail nav [aria-label="' + label + '"]');
+  const rail = workbenchRail;
   const act = async selector => {
     await browser.observed(selector + ' && !(' + selector + ').disabled');
     await browser.evaluate(selector + '.click()');
@@ -1209,9 +1214,10 @@ async function recordedActivity(browser, { client, control, folder, project, own
       if (line === 'scope-browser-helper-ready') break;
     }
 
-    await act(rail('Conversation'));
+    const collapsed = element('.chat-closed button');
+    if (await browser.evaluate('Boolean(' + collapsed + ')')) await act(collapsed);
     const beforeClients = observations.length;
-    await act(button('Choose or refresh clients'));
+    await act(element('[data-help-action=check-helper]'));
     const capabilities = successful(await waitFor('workbench.capabilities', beforeClients), 'capabilities');
     const recipient = capabilities.clients.find(candidate => candidate.adapter_id === 'claude');
     assert.equal(recipient?.executable, client, 'The selected client must be the verified fixture companion');
@@ -1219,16 +1225,12 @@ async function recordedActivity(browser, { client, control, folder, project, own
     const picker = element('select[data-help-action=client]');
     await browser.observed(`${picker}?.querySelector('option[value=claude]')`);
     await choose(picker, JSON.stringify('claude'));
-    const permissions = element('.wk-permissions');
-    if (await browser.evaluate(permissions + ' && !' + permissions + '.open')) {
-      await act(permissions + '.querySelector("summary")');
-    }
-    const edit = element('[data-help-action=permission-level], [data-help-action=edit-mode]');
+    const edit = element('[data-help-action=permission-level]');
     await browser.observed(edit);
     await choose(edit, JSON.stringify('ask_before_editing'));
     const directory = element('[data-help-action=working-folder]');
-    await browser.observed(directory + '?.options.length > 1');
-    await choose(directory, directory + '.options[1].value');
+    await browser.observed(`[...(${directory}?.options ?? [])].some(option => Boolean(option.value))`);
+    await choose(directory, `[...${directory}.options].find(option => Boolean(option.value)).value`);
     const message = element('textarea[data-help-action=message]');
     await browser.evaluate(`(() => {
       const field = ${message};
@@ -1243,8 +1245,11 @@ async function recordedActivity(browser, { client, control, folder, project, own
       const preview = (await waitFor('workbench.prepare_turn', beforePrepare, row => row.envelope.ok)).envelope.result;
       assert.equal(await realpath(preview.binding.working_directory), await realpath(folder));
       assert.equal(await realpath(preview.binding.intended_write_folder), await realpath(folder));
+      await browser.observed('document.querySelector(".wk-agent dl.reviewed")?.innerText.includes("Working folder")');
+      const browse = element('[data-help-action=browse-files]');
+      if (await browser.evaluate(browse + '?.getAttribute("aria-expanded") === "false"')) await act(browse);
       const tree = 'document.querySelector(".wk-project-tree")';
-      const summary = '[...(' + tree + ').querySelectorAll("summary")].find(node => node.querySelector(".wk-badge.wk-write")?.textContent === "intended")';
+      const summary = tree + '?.querySelector("details.wk-tree-node > summary")';
       await browser.observed(summary);
       assert.equal(await browser.evaluate('(() => {const summary=' + summary + '; const node=summary.parentElement; const before=node.open; summary.click(); return node.open!==before;})()'), true);
       checks.push({ scope: 'Export folder tree', label: 'Intended folder', witness: 'Checked the exact native work and intended-write folder, then toggled its named tree section' });
@@ -1254,11 +1259,11 @@ async function recordedActivity(browser, { client, control, folder, project, own
     await browser.observed(turn + '?.innerText.includes("fixture cwd verified")');
     const stop = element('[data-help-action=stop-turn]');
     await act(stop);
-    await browser.observed(stop + '?.disabled');
+    await browser.observed('!(' + stop + ') || (' + stop + ').disabled');
 
-    await act(rail('Run activity'));
-    await browser.observed(rail('Run activity') + '?.getAttribute("aria-current") === "page"');
-    assert.equal(await browser.evaluate('location.pathname'), '/admin/spaces/' + project + '/workbench/search');
+    await act(rail('Activity'));
+    await browser.observed(rail('Activity') + '?.getAttribute("aria-current") === "page"');
+    assert.equal(await browser.evaluate('location.pathname'), '/admin/spaces/' + project + '/workbench/activity');
     const index = element('.project-impact [aria-label="Task inputs"] label:nth-of-type(2) select');
     await browser.observed(index + '?.options.length > 1');
     const selected = await browser.evaluate(index + '.options[1].value');
@@ -1409,7 +1414,7 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
       await workbenchEvidence(browser, entry.origin, project, inventory.evidence, true, inventory.reachable?.checks);
       if (ownerSha256) {
         await browser.call('Page.navigate', { url: entry.origin + '/admin/spaces/' + project + '/workbench/search' });
-        await browser.observed('document.querySelector("#wb-query")');
+        await browser.observed('document.querySelector("form[role=search] input[type=search]")');
         inventory.runActivity = await recordedActivity(browser, { client, control, folder, project, ownerSha256, checks: inventory.reachable?.checks });
       }
     }

@@ -18,7 +18,7 @@ export async function observeWorkbenchPage(browser, folder, name) {
       resources: [document.URL, ...[...document.querySelectorAll('link[rel=stylesheet],script[src]')].map(node => node.href || node.src)]
         .map(url => ({ url, status: timing.find(entry => entry.name === url)?.responseStatus, pathname: new URL(url).pathname })),
       stylesheets: [...document.styleSheets].map(sheet => ({ path: new URL(sheet.href).pathname, rules: sheet.cssRules.length })),
-      boxes: visible('body,.wb-project-shell,.wb-project-shell > header,.wb-project-shell > main,.wb-project-coverage,.wb-compose,#wb-results,.wk-shell,.wk-rail,.wk-header,.wk-columns,.wk-composer').map(box),
+      boxes: visible('body,.wb-project-shell,.wb-project-shell > header,.wb-project-shell > main,.wb-project-coverage,.wb-compose,.wk-task,ul[aria-label="Search results"],.wk-agent,.wk-shell,.wk-rail,.wk-header,.wk-columns,.wk-composer').map(box),
       headings: visible('h1,h2,h3').map(node => node.innerText),
       navigation: visible('nav').map(node => ({label: node.getAttribute('aria-label'), links: [...node.querySelectorAll('a')].map(a => a.innerText)})),
       landmarks: visible('aside,main,header,footer,[role=tablist]').map(box),

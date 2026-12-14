@@ -179,7 +179,7 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     report.checks.push({ control: 'Original receipt still answers after the add', operation: 'catalog.index_setup_receipt', status: readback.status });
     report.stage = 'evidence names and list';
     await visit(entry.origin + '/admin/spaces/' + project + '/workbench/search', 'AIRK Workbench');
-    const evidence = 'document.querySelector(\'nav[aria-label="Project navigation"] [aria-label="Evidence desk"]\')';
+    const evidence = 'document.querySelector(\'nav[aria-label="Workbench pages"] a[href$="/workbench/evidence"]\')';
     await browser.observed(evidence);
     await browser.evaluate(evidence + '.click()');
     const folderChoice = 'document.querySelector(\'select[aria-label="Evidence folder"]\')';

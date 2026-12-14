@@ -64,54 +64,63 @@ const impact = (needle, does) => use(admin + 'impact/BrowserImpact.tsx', needle,
 const local = 'local';
 const projectSurface = surface => surface === 'Browser project' || surface.startsWith('Browser Workbench');
 const projectRail = new Set([
-  'Workflow guide', 'Search', 'Evidence desk', 'Briefs', 'Conflicts', 'Run activity', 'Change reports', 'Assignments',
-  'Query records', 'Indexes', 'Agents', 'Service', 'Jobs and logs', 'Conversation', 'Local records', 'Workspaces',
-  'Local model', 'Policy settings', 'Help',
+  'Search', 'Evidence', 'Context', 'Activity', 'Records', 'Management', 'Help',
 ]);
 const copied = 'shared disclosure';
 
 const composerNeedles = {
-  'Agent client': 'data-help-action="client"', 'Client, folder and instructions': '<summary>Client, folder and instructions',
-  'Curate messages': 'class="wk-curate"', 'Edit': 'onClick={editContext}', 'Message': 'data-help-action="message"',
-  'Propose Options': 'Compare the available options and cite', 'Send screen context': 'Send screen context</label>',
-  'Allow sub-agents': 'Sub-agents are off for browser turns', 'Preview outgoing turn': 'data-help-action="prepare-turn"',
-  Send: 'data-help-action="send-turn"',
+  Agent: [ui + 'workbench/conversation.ts', "field('Agent', 'client'"],
+  'Refresh agents': [ui + 'workbench/conversation.ts', "action('Refresh agents'"],
+  'Working folder': [ui + 'workbench/conversation.ts', "field('Working folder', 'working-folder'"],
+  Permission: [ui + 'workbench/conversation.ts', "field('Permission', 'permission-level'"],
+  'Instructions and saved permission': [admin + 'BrowserComposer.tsx', '<summary>Instructions and saved permission'],
+  'Curate messages': [admin + 'BrowserComposer.tsx', 'class="wk-curate"'],
+  Edit: [admin + 'BrowserComposer.tsx', 'onClick={editContext}'],
+  Message: [ui + 'workbench/conversation.ts', "'data-help-action': 'message'"],
+  'Attach selected evidence': [ui + 'workbench/conversation.ts', 'Attach selected evidence'],
+  'Preview outgoing turn': [ui + 'workbench/conversation.ts', "help: 'prepare-turn'"],
+  Send: [ui + 'workbench/conversation.ts', "help: 'send-turn'"],
 };
 const workbenchChrome = {
-  'Global project search': 'aria-label="Global project search"', 'Switch project': '{TERMS.switchProject}</a>',
-  'Project actions': "'wk-project-actions'", 'Impact and agent facts': 'Impact and agent facts',
+  'Search this project': [ui + 'workbench/searchPage.ts', "'aria-label': 'Search this project'"],
+  Project: [admin + 'BrowserProjectPage.tsx', 'aria-label="Project"'],
+  'Browse files': [admin + 'BrowserWorkbench.tsx', 'data-help-action="browse-files"'],
+  'Add a folder': [admin + 'BrowserProjectPage.tsx', 'data-help-action="project-index-library"'],
+  'Impact and agent facts': [admin + 'BrowserWorkbench.tsx', 'Impact and agent facts'],
+  'Run activity': [admin + 'BrowserWorkbench.tsx', "'Run activity', false"],
 };
 const evidenceCases = {
   'Changed files': 'changes', 'Impact candidates': 'impact', 'Test candidates': 'tests',
   'Related code': 'related', 'Session map': 'map', 'Covering tests': 'covering',
 };
 const claimNeedles = {
-  'Inspect source →': 'setInspect(!inspect)', 'Pin to brief': 'Unpin from brief', '+ Add to context': 'claim?props.onContext(claim)',
-  '+ Attach source': "attachSource={()=>go('Search')}",
+  'Choose cited source': [admin + 'BrowserContextPage.tsx', 'setInspect(!inspect)'],
+  'Inspect source →': [admin + 'BrowserContextPage.tsx', 'setInspect(!inspect)'],
+  'Pin to brief': [admin + 'BrowserContextPage.tsx', 'Unpin from brief'],
+  'Remove from context': [admin + 'BrowserContextPage.tsx', 'data-help-action="remove-from-context"'],
+  '+ Add to context': [ui + 'workbench/searchPage.ts', "'+ Add to context'"],
 };
 
 function owner({ screen, surface, state, node }) {
   const { label, region, destination, element } = node;
-  if (projectSurface(surface) && region === 'Project navigation') {
-    return use(admin + 'BrowserWorkbench.tsx', 'function go(item:', 'Open the selected Workbench destination within its current project', tests.impact);
+  if (projectSurface(surface) && region === 'Workbench pages') {
+    return use(admin + 'BrowserProjectPage.tsx', 'function navigate(', 'Open the selected Workbench destination within its current project', tests.impact);
   }
   if (projectSurface(surface) && region === 'Agent views') {
-    return use(label === 'Curate messages' ? admin + 'BrowserComposer.tsx' : ui + 'workbench/shell.ts',
-      label === 'Curate messages' ? composerNeedles[label] : 'options.select(tab)', 'Open the chosen view of the current conversation', tests.impact);
+    return use(label === 'Curate messages' ? admin + 'BrowserComposer.tsx' : ui + 'workbench/conversation.ts',
+      label === 'Curate messages' ? composerNeedles[label][1] : 'options.selectTab(tab)', 'Open the chosen view of the current conversation', tests.impact);
   }
   if (projectSurface(surface) && composerNeedles[label]) {
-    return use(admin + 'BrowserComposer.tsx', composerNeedles[label], 'Apply the scoped conversation control', tests.impact);
+    return use(composerNeedles[label][0], composerNeedles[label][1], 'Apply the scoped conversation control', tests.impact);
   }
   if (projectSurface(surface) && workbenchChrome[label]) {
-    const file = label === 'Project actions' ? ui + 'workbench/shell.ts'
-      : label === 'Impact and agent facts' ? admin + 'WorkbenchSearchScreen.tsx' : admin + 'BrowserWorkbench.tsx';
-    return use(file, workbenchChrome[label], 'Operate the shared Workbench shell for the current project', tests.impact);
+    return use(workbenchChrome[label][0], workbenchChrome[label][1], 'Operate the shared Workbench shell for the current project', tests.impact);
   }
-  if (projectSurface(surface) && region === 'Project, indexes, roots and files' && element === 'summary' && label.endsWith(' intended')) {
-    return use(ui + 'workbench/shell.ts', "node.state==='intended folder'", 'Toggle the named folder’s tree and show its intended working scope', tests.impact);
+  if (projectSurface(surface) && region === 'Project files' && element === 'summary') {
+    return use(ui + 'workbench/shell.ts', 'onToggle:', 'Toggle the named folder’s tree in the project file list', tests.impact);
   }
   if (projectSurface(surface) && claimNeedles[label]) {
-    return use(admin + 'BrowserWorkbench.tsx', claimNeedles[label], 'Inspect or curate the indexed source selected for the claim', tests.impact);
+    return use(claimNeedles[label][0], claimNeedles[label][1], 'Inspect or curate the indexed source selected for the claim', tests.impact);
   }
   if (label === 'Dark appearance') return use(ui + 'appearance.ts', 'export function bindAppearanceControl', 'Toggle and persist appearance in the current host', tests.settings, 'overview');
   if (label === 'Details' || label === 'Copy JSON' || label === 'Download JSON') {
@@ -272,12 +281,12 @@ for (const row of rows) {
   for (const raw of [...observed.controls, ...observed.fields, ...observed.status]) {
     const node = { ...raw, label: raw.role === 'status' || raw.role === 'alert' ? fieldKey(raw.label, state) : raw.label };
     if (projectSurface(surface) && node.element === 'a' && !node.region && projectRail.has(node.label) && node.destination?.startsWith('/admin/spaces/')) {
-      node.region = 'Project navigation';
+      node.region = 'Workbench pages';
     }
     if (projectSurface(surface) && node.region === 'Agent conversation' && node.element === 'button'
-        && ['Conversation', 'Context', 'Tool activity', 'Curate messages'].includes(node.label)) node.region = 'Agent views';
-    const common = ['Manage', 'Open', 'Investigate', 'Help', 'Project navigation', 'Agent views', 'Agent conversation',
-      'Project, indexes, roots and files', 'Workbench navigation'].includes(node.region)
+        && (['Conversation', 'Curate messages'].includes(node.label) || /^(?:Context|Tool activity)(?: \(\d+\))?$/.test(node.label))) node.region = 'Agent views';
+    const common = ['Manage', 'Open', 'Investigate', 'Help', 'Workbench pages', 'Agent views', 'Agent conversation',
+      'Project files', 'Workbench menu'].includes(node.region)
       || (projectSurface(surface) && (composerNeedles[node.label] || claimNeedles[node.label] || workbenchChrome[node.label]))
       || node.label === 'Dark appearance' || node.label === 'Read offline Help';
     const key = [common ? surface : screen, node.region, node.element ?? raw.role, node.label,
@@ -301,7 +310,7 @@ function matchingJourney({ screen, surface, state, node }, check) {
     if (node.element === 'input' && node.region === 'Folders to check') return true;
   }
   if (check.scope === 'Export folder tree') {
-    return projectSurface(surface) && node.element === 'summary' && node.region === 'Project, indexes, roots and files' && node.label.endsWith(' intended');
+    return projectSurface(surface) && node.element === 'summary' && node.region === 'Project files';
   }
   if (check.label === 'Part of the review could not be read' && node.label.startsWith('Some files could not be read in ')) {
     return projectSurface(surface) && check.scope === 'Evidence task ' + evidenceCases[screen];
@@ -313,7 +322,7 @@ function matchingJourney({ screen, surface, state, node }, check) {
   }
   if (check.scope === node.region) return true;
   if (check.scope === 'Overview') return screen === 'Overview';
-  if (check.scope === 'Project fallback') return screen === 'Project Management' && ['Choose a project', 'Switch project', 'Help'].includes(node.label);
+  if (check.scope === 'Project fallback') return screen === 'Project Management' && ['Choose a project', 'Project', 'Help'].includes(node.label);
   if (check.scope === 'Usage') return screen === 'Usage';
   if (check.scope === 'Activity views') return screen === 'Usage' && ['Jobs and logs', 'Logs', 'Usage'].includes(node.label)
     && !['Manage', 'Open', 'Investigate'].includes(node.region);
@@ -329,8 +338,7 @@ function matchingJourney({ screen, surface, state, node }, check) {
   if (check.scope === 'Workbench task') return projectSurface(surface) && Object.hasOwn(claimNeedles, node.label);
   if (check.scope === 'Projects') return screen === 'Projects' && node.label === 'Open Workbench';
   if (check.scope === 'Project picker') {
-    return screen === 'Record settings' && node.label === 'View records'
-      || screen === 'Local scoring status' && node.label === 'Scoring options';
+    return screen === 'Record settings' && node.label === 'View records';
   }
   return false;
 }
@@ -357,7 +365,7 @@ function assessment(record, binding) {
       return { result: witness + ' in ' + path, status: change ? 'fixed in ' + change : 'works' };
     }
   }
-  if (activity?.inventory?.runActivity?.passed && projectSurface(record.surface) && ['Message', 'Agent client', 'Preview outgoing turn', 'Send'].includes(record.node.label)) {
+  if (activity?.inventory?.runActivity?.passed && projectSurface(record.surface) && ['Message', 'Agent', 'Preview outgoing turn', 'Send'].includes(record.node.label)) {
     return { result: 'The deterministic recording journey exercised the exact draft, preview and admitted Send in ' + activityPath, status: 'works' };
   }
   if (record.node.label === 'Load more activity' && activity?.inventory?.runActivity?.passed && !activity.inventory.runActivity.pageContinued) {

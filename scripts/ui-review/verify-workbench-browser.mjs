@@ -16,6 +16,7 @@ import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { captureFixturePage } from './capture-fixture.mjs';
 import { privateWorkbenchClientEnvironment } from './private-workbench-client.mjs';
 import { seedSweepFiles, verifyBrowserControls } from './workbench-browser-control-sweep.mjs';
+import { verifyConversationControls } from './workbench-conversation-controls.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 
 const expression = value => JSON.stringify(value);
@@ -78,6 +79,7 @@ async function startFixtureOwner(peer, expectedHash, { control, project, folder 
       AIRK_TEST_SCOPE_BROWSER_FOLDER: folder, AIRK_TEST_UI_PARITY_PERMISSIONS: '1' },
   });
   const closed = new Promise(resolve => child.once('close', () => resolve()));
+  const said = [];
   const lines = createInterface({ input: child.stderr });
   const close = async () => {
     lines.close();
@@ -93,7 +95,8 @@ async function startFixtureOwner(peer, expectedHash, { control, project, folder 
         lines.on('line', () => {});
         return { close, pid: child.pid, sha256: expectedHash };
       }
-      if (!line) throw Error('The deterministic owner exited before it registered');
+      if (!line) throw Error('The deterministic owner exited before it registered: ' + said.slice(-6).join(' '));
+      said.push(line.slice(0, 300));
     }
   } catch (error) {
     await close();
@@ -189,7 +192,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     }
     if (event === 'Network.requestWillBeSent' && data.request.url.startsWith(entry.origin + '/admin/api/v1/spaces/')) {
       const target = new URL(data.request.url);
-      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(project\.describe|search\.call|workbench\.record\.recipe|workbench\.record\.details|workbench\.record\.disposition|workbench\.result\.export)$/.exec(target.pathname)?.[1];
+      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(project\.describe|search\.call|workbench\.record\.recipe|workbench\.record\.details|workbench\.record\.disposition|workbench\.result\.export|workbench\.prepare_turn)$/.exec(target.pathname)?.[1];
       if (operation && typeof data.request.postData === 'string') {
         const row = { id: data.requestId, operation, payload: data.request.postData };
         requests.push(row);
@@ -220,20 +223,23 @@ export async function run({ entry, project, client, control, folder, catalogRoot
   };
   const shown = (selector, value) =>
     wait('(' + selector + ')?.innerText.includes(' + expression(value) + ')');
+  const navLink = label =>
+    '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(node => node.getClientRects().length && node.querySelector(".wk-nav-label")?.textContent.trim() === ' + expression(label) + ')';
   const nav = async label => {
-    await click(textButton(label, '.wk-rail nav a, .wk-rail nav button'));
-    await wait(element('.wk-rail nav [aria-current=page][aria-label=' + expression(label) + ']'));
+    await click(navLink(label));
+    await wait('(' + navLink(label) + ')?.getAttribute("aria-current") === "page"');
     checks.push({ action: 'Rail to ' + label });
   };
   const publicCase = (action, fields = {}) => checks.push({ action, ...fields });
-  const searchField = element('#wb-query');
+  const searchField = element('form[role=search] input[type=search]');
   const source = 'api/probe.rs';
   const needle = 'wb_probe';
   const missing = 'no-such-airk-workbench-control-marker';
   async function search(query) {
     await fill(searchField, query);
-    await browser.evaluate(searchField + '.form.requestSubmit()');
-    await wait('!document.querySelector(".wb-search [aria-busy=true]") && !!document.querySelector("#wb-results, .wk-selection-state, .wb-search [role=alert]")');
+    // The page draws the start of a search in the next frame. Until then it still shows the previous answer.
+    await browser.evaluate(searchField + '.form.requestSubmit(); new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+    await wait('!document.querySelector("[data-help-action=search]:disabled") && !!document.querySelector(\'ul[aria-label="Search results"], .wk-task .empty, .wk-work [role=alert]\')');
   }
   async function compareRead(action, requestMatch, sentinel, after = 0) {
     const signal = AbortSignal.timeout(5000);
@@ -264,7 +270,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const visible = await browser.evaluate('({ title: document.title, path: location.pathname, headings: ' +
         '[...document.querySelectorAll("h1")].map(node => node.textContent), alerts: ' +
         '[...document.querySelectorAll("[role=alert]")].map(node => node.textContent.slice(0, 400)), tree: ' +
-        'document.querySelector(".wk-project-tree")?.innerText.slice(0, 1200) })').catch(() => undefined);
+        'document.querySelector(".wk-project-tree")?.innerText.slice(0, 1200), menu: document.querySelector("nav[aria-label=\\"Workbench pages\\"]")?.innerText })').catch(() => undefined);
       const native = await Promise.all(requests.filter(row => row.ready).slice(-3).map(async row => {
         const answer = await browser.call('Network.getResponseBody', { requestId: row.id }).catch(() => undefined);
         if (!answer || answer.base64Encoded) return undefined;
@@ -274,12 +280,19 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         return { tool: tool?.tool, arguments: tool?.arguments, status: row.http_status,
           is_error: value.result?.result?.isError, code: failure?.code, message: failure?.message };
       })).catch(() => undefined);
-      failures.push({ action, name: error.name, message: withoutEntry(error.message).slice(0, 1200), predicate, visible, native });
+      // A person's failed wait ends with what the page shows, so a long message keeps both ends.
+      const message = withoutEntry(error.message);
+      failures.push({ action, name: error.name, message: message.length > 2400 ? message.slice(0, 400) + ' … ' + message.slice(-2000) : message,
+        predicate, visible, native });
     }
   }
   try {
+    const sweep = sweepModes ?? new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
     const peer = process.env.AIRK_VERIFY_OWNER_PEER;
-    if (peer && startAgent) owner = await startFixtureOwner(peer, process.env.AIRK_VERIFY_OWNER_SHA256, { control, project, folder });
+    const startOwner = async () => { owner = await startFixtureOwner(peer, process.env.AIRK_VERIFY_OWNER_SHA256, { control, project, folder }); };
+    // The conversation journey first sees the page without a helper, and starts the owner itself.
+    if (sweep.has('conversation')) assert.ok(peer, 'The conversation journey needs the deterministic owner');
+    else if (peer && startAgent) await startOwner();
     await browser.call('Network.enable');
     await browser.call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
     await browser.call('Fetch.enable', { patterns: [
@@ -291,8 +304,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await wait('location.origin === ' + expression(entry.origin) + ' && /index-library/.test(location.pathname)');
     const searchRoute = '/admin/spaces/' + project + '/workbench/search';
     await browser.call('Page.navigate', { url: entry.origin + searchRoute });
-    await wait(element('#wb-query'));
-    await wait(element('.wk-rail [aria-current=page][aria-label=Search]'));
+    await wait(searchField);
+    await wait('(' + navLink('Search') + ')?.getAttribute("aria-current") === "page"');
 
     const switcher = element('button.airk-appearance-toggle[role=switch]');
     await wait(switcher + '?.getAttribute("aria-checked") === "true"');
@@ -302,56 +315,56 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await wait('document.body.dataset.airkAppearance === "dark"');
     publicCase('Appearance switch changes both palettes on the authenticated page');
 
-    const sweep = sweepModes ?? new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
     if (sweep.size) {
-      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'recipe-details', 'evidence', 'conflicts'].includes(mode));
-      if (sweep.has('tree') || sweep.has('evidence')) {
+      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'recipe-details', 'evidence', 'conflicts', 'conversation'].includes(mode));
+      if (sweep.has('tree') || sweep.has('evidence') || sweep.has('conversation')) {
         await check('Seed and queue the scoped fixture source pages', async () => {
-          publicCase('Immutable test source pages and native indexing request', await seedSweepFiles({ client, control, folder, project }));
+          publicCase('Immutable test source pages and native indexing request', await seedSweepFiles({ client, control, folder, project, notes: sweep.has('conversation') }));
         });
       }
       await verifyBrowserControls(sweep, { browser, entry, project, client, control, folder, click, fill, wait, shown, check,
         compareRead, requests, publicCase, search, source, needle });
+      if (sweep.has('conversation')) await verifyConversationControls({ browser, entry, project, folder, check, compareRead, requests, publicCase,
+        source, needle, startOwner });
       if (failures.length) throw Error('The Workbench control sweep recorded failed operations.');
       return;
     }
 
     await check('Search and indexed source', async () => {
       await search(needle);
-      await shown(element('[aria-labelledby=wb-results]'), source);
-      await shown(element('[aria-labelledby=wb-results]'), needle);
+      const resultsList = element('ul[aria-label="Search results"]');
+      await shown(resultsList, source);
+      await shown(resultsList, needle);
       await compareRead('Search and rendered passage locator', '"query":"' + needle + '"', source);
-      const firstPassage = element('[aria-labelledby=wb-results] [data-help-action=open-citation]');
+      const firstPassage = element('ul[aria-label="Search results"] [data-help-action=open-citation]');
       await click(firstPassage);
-      await click(textButton('Inspect source →'));
-      await shown(element('.wb-viewer'), needle);
-      await shown(element('.wb-viewer'), source);
+      await shown(element('ul[aria-label="Search results"] .passage'), needle);
       await compareRead('Inspect passage and its indexed lines', '"airk_read_file"', needle);
-      await click(textButton('Close viewer'));
+      await click(textButton('Close', 'ul[aria-label="Search results"] .passage button'));
 
       await search(missing);
-      await shown(element('.wb-search'), 'No matches');
+      await shown(element('.wk-task .empty'), missing);
       await compareRead('Search without matches', '"query":"' + missing + '"');
       assert.equal(await browser.evaluate(searchField + '.value'), missing, 'An empty read preserves the query');
 
     });
     await check('Evidence desk', async () => {
-      await nav('Evidence desk');
-      const evidence = element('.wk-work');
+      await nav('Evidence');
+      const evidence = element('[aria-label="Project evidence"]');
       await shown(evidence, 'Evidence task');
       const readForm = element('[aria-label="Project evidence"] form:has(input)');
       await fill(readForm + '?.querySelector("input")', needle);
       await browser.evaluate(readForm + '.requestSubmit()');
       await shown(evidence, source);
       await compareRead('Evidence search shows the matching indexed source', '"airk_search"', source);
-      const technical = element('.wk-work details.airk-technical-details');
+      const technical = element('[aria-label="Project evidence"] details.airk-technical-details');
       await wait(technical + ' && !' + technical + '.open');
       await click(technical + '.querySelector("summary")');
       await wait(technical + '.open');
       await click(technical + '.querySelector("summary")');
-      const exports = element('.wk-work details.wb-export');
+      const exports = element('[aria-label="Project evidence"] details.wb-export');
       await click(exports + '?.querySelector("summary")');
-      await click(textButton('Select rows', '.wk-work details.wb-export button'));
+      await click(textButton('Select rows', '[aria-label="Project evidence"] details.wb-export button'));
       const checked = exports + '?.querySelector("fieldset input[type=checkbox]:checked")';
       await wait(checked);
       await fill(exports + '?.querySelector("input[type=search]")', source);
@@ -361,7 +374,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         format.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       const document = await downloaded('airk-workbench-evidence.md',
-        () => click(textButton('Save selected export', '.wk-work details.wb-export button')));
+        () => click(textButton('Save selected export', '[aria-label="Project evidence"] details.wb-export button')));
       const native = requests.findLast(row => row.ready && row.operation === 'workbench.result.export');
       assert.ok(native, 'A selected export requires a native export result');
       const request = JSON.parse(native.payload);
@@ -374,12 +387,12 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       assert.match(document.bytes.toString('utf8'), /1 of 1 loaded rows exported/);
       assert.ok(document.bytes.includes(source));
       publicCase('Download a filtered native Markdown evidence export', { sha256: digestBytes(document.bytes) });
-      await click(textButton('Use complete result', '.wk-work details.wb-export button'));
+      await click(textButton('Use complete result', '[aria-label="Project evidence"] details.wb-export button'));
       await wait('!(' + checked + ')');
       if (finalControls && process.env.AIRK_VERIFY_DESKTOP_CLIPBOARD === '1') {
         const after = requests.length;
         await browser.call('Browser.setPermission', { origin: entry.origin, permission: { name: 'clipboard-read' }, setting: 'granted' });
-        await click(textButton('Copy complete export', '.wk-work details.wb-export button'));
+        await click(textButton('Copy complete export', '[aria-label="Project evidence"] details.wb-export button'));
         await shown(exports, 'Copied the export.');
         const exact = await compareRead('Browser copied the complete native document', '"mode":"complete"', source, after);
         assert.equal(await browser.evaluate('navigator.clipboard.readText()'), exact.document);
@@ -390,8 +403,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await check('Native Evidence task picker and citation verification', async () => {
       await nav('Search');
       await search(needle);
-      await shown(element('[aria-labelledby=wb-results]'), source);
-      await nav('Evidence desk');
+      await shown(element('ul[aria-label="Search results"]'), source);
+      await nav('Evidence');
       const evidence = element('[aria-label="Project evidence"]');
       const choose = async (select, value) => {
         await wait(select + ' && !' + select + '.disabled && [...' + select + '.options].some(option => option.text === ' + expression(value) + ')');
@@ -428,9 +441,9 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const startReport = requests.length;
       await click(textButton('Check citations'));
       const citations = element('[aria-label="Citation checks"]');
-      async function compareCitationCheck(label, start) {
+      async function compareCitationCheck(label, start, line) {
         const native = await compareRead(label, '"airk_file_info"', source, start);
-        await shown(citations, source + ':2');
+        await shown(citations, source + ':' + line);
         const observation = await browser.evaluate(citations + '.innerText');
         const member = native.members?.[0]?.result;
         const info = member?.structuredContent ?? member ?? {};
@@ -448,7 +461,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         if (verified) assert.match(observation, /Verified against the original/);
         else assert.match(observation, /Could not verify (?:the original|this citation)/);
       }
-      await compareCitationCheck('Evidence checks the cited report path in the admitted folder', startReport);
+      await compareCitationCheck('Evidence checks the cited report path in the admitted folder', startReport, 2);
       await shown(citations, 'Outside the selected folders');
       const passage = evidence + '?.querySelector("form:has(textarea) select")';
       await wait(passage + '?.options.length > 1');
@@ -456,11 +469,12 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await choose(passage, first);
       const startPassage = requests.length;
       await click(textButton('Check citations'));
-      await compareCitationCheck('Evidence checks a selected indexed passage with its retained revision', startPassage);
+      // Search starts with Passages, and this passage starts at the first line of the file.
+      await compareCitationCheck('Evidence checks a selected indexed passage with its retained revision', startPassage, 1);
       await nav('Search');
     });
     await check('Local records and saved searches', async () => {
-      await nav('Local records');
+      await nav('Records');
       const transfer = element('[aria-label="Record transfer"]');
       await click(textButton('Review portable downloads'));
       await shown(transfer, 'available for transfer');
@@ -560,12 +574,10 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await check('Selected and saved decision citations', async () => {
       await nav('Search');
       await search(needle);
-      await click(element('[aria-labelledby=wb-results] [data-help-action=open-citation]'));
-      await click(textButton('Inspect source →'));
-      await shown(element('.wb-viewer'), needle);
-      await click(element('button[data-help-action="graphical-add"]:enabled'));
-      await click(textButton('Close viewer'));
-      await nav('Local records');
+      const addButton = element('ul[aria-label="Search results"] [data-help-action=add-to-context]');
+      await click(addButton);
+      await wait(addButton + '?.getAttribute("aria-pressed") === "true"');
+      await nav('Records');
       const decision = element('[aria-label="Review decisions"]');
       const wanted = element('[aria-label="Citations selected for this decision"]');
       await shown(wanted, '1 selected citation');
@@ -632,25 +644,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       publicCase('Review and save the named indexed citation', { path: source, evidence: 1, native_body_sha256: digestBytes(body) });
       await nav('Search');
     });
-    if (finalControls) await check('Use current search text in a saved search', async () => {
-      await nav('Search');
-      await search(needle);
-      const options = element('.wk-search-options');
-      if (!await browser.evaluate(options + '?.open')) await click(options + '?.querySelector("summary")');
-      const area = element('[aria-label="Saved searches and workflow guides"]');
-      const picker = area + '?.querySelector("select")';
-      await wait(picker + '?.options.length > 1');
-      await browser.evaluate('(() => { const select = ' + picker + '; select.selectedIndex = 1;'
-        + 'select.dispatchEvent(new Event("change",{bubbles:true})); })()');
-      await click(textButton('Saved searches and guides', '.wk-work summary'));
-      const query = '[...document.querySelectorAll(".wk-work label")].find(item => item.textContent.trim() === "Search query")?.querySelector("input")';
-      await fill(query, 'temporary draft');
-      await click(textButton('Use current search text'));
-      assert.equal(await browser.evaluate(query + '?.value'), needle);
-      publicCase('Use current search text replaces the saved-search draft with the executed query');
-    });
     await check('Workflow guide', async () => {
-      await nav('Local records');
+      await nav('Records');
       await click(textButton('Saved searches and workflow guides', '.wk-work summary'));
       const folderPicker = element('[aria-label="Saved searches and workflow guides"] select');
       await wait(folderPicker + '?.options.length > 1');
@@ -709,18 +704,17 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await nav('Search');
     });
     if (owner) await check('Deterministic browser turn and access policy', async () => {
-      await nav('Conversation');
-      await click(textButton('Choose or refresh clients'));
+      const collapsed = element('.chat-closed button');
+      if (await browser.evaluate('Boolean(' + collapsed + ')')) await click(collapsed);
+      await click(element('[data-help-action=check-helper]'));
       const picker = element('select[data-help-action=client]');
-      await wait(picker + '?.options.length >= 3');
+      await wait('[...(' + picker + '?.options ?? [])].map(option => option.value).join() === "claude,codex"');
       await browser.evaluate(`(() => {
         const select = ${picker};
         select.value = 'claude';
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-      const settings = element('.wk-permissions');
-      if (await browser.evaluate('!!' + settings) && !await browser.evaluate(settings + '.open')) await click(settings + '.querySelector("summary")');
-      const editPolicy = element('[data-help-action=permission-level], [data-help-action=edit-mode]');
+      const editPolicy = element('select[data-help-action=permission-level]');
       await wait(editPolicy);
       await browser.evaluate(`(() => {
         const select = ${editPolicy};
@@ -728,27 +722,26 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       const folderControl = element('[data-help-action=working-folder]');
-      await wait(folderControl + '?.options.length > 1');
+      await wait(`[...(${folderControl}?.options ?? [])].some(option => Boolean(option.value))`);
       await browser.evaluate(`(() => {
         const select = ${folderControl};
-        select.value = select.options[1].value;
+        select.value = [...select.options].find(option => Boolean(option.value)).value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
+      const settings = element('details.wk-conversation-options');
       if (finalControls) {
-        await wait(settings + '?.textContent.includes("Effective: Ask before editing.")');
-        if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
-        await click(textButton('Save for this agent', '.wk-permissions button'));
-        const clear = textButton('Clear saved level', '.wk-permissions button');
+        if (!await browser.evaluate(settings + '?.open')) await click(settings + '.querySelector("summary")');
+        await wait(settings + '?.textContent.includes("In effect: Ask before editing.")');
+        await click(textButton('Save for this agent', '.wk-conversation-options button'));
+        const clear = textButton('Clear saved level', '.wk-conversation-options button');
         await wait(settings + '?.textContent.includes("Clear saved level")');
-        if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
         publicCase('Save this editing level into the deterministic client native policy');
         await click(clear);
         await wait('!' + settings + '?.textContent.includes("Clear saved level")');
         publicCase('Clear the stored editing level from the deterministic client native policy');
-        if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
         await browser.evaluate('(() => { const field = ' + editPolicy + '; field.value = "ask_before_editing";'
           + 'field.dispatchEvent(new Event("change",{bubbles:true})); })()');
-        await wait(settings + '?.textContent.includes("Effective: Ask before editing.")');
+        await wait(settings + '?.textContent.includes("In effect: Ask before editing.")');
         publicCase('Native editing level picker applies Ask before editing');
       }
       await fill(element('textarea[data-help-action=message]'), 'Check the isolated fixture.');
@@ -757,33 +750,34 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await wait(send + '?.disabled');
       await click(prepare);
       await wait(send + ' && !' + send + '.disabled');
-      const preview = element('.wk-preview-inspector');
-      await shown(preview, 'Ready to send');
-      await click(element('[data-help-action=open-packet]'));
-      await shown(element('.wk-work'), 'Check the isolated fixture.');
+      await shown(element('section[aria-label="Outgoing message"]'), 'Check the isolated fixture.');
+      if (finalControls) {
+        await shown(element('.wk-agent dl.reviewed'), 'Off. The terminal Workbench can allow them with /subagents on.');
+        publicCase('Browser turns keep sub-agents off and state the terminal command in the review');
+      }
       publicCase('Inspect the deterministic recipient and frozen outgoing message');
       await click(send);
       await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
       publicCase('Send launches only the verified deterministic peer in the selected folder');
       if (finalControls) {
-        await click(textButton('Tool activity', '.wk-agent button'));
+        const agentTab = label =>
+          '[...document.querySelectorAll(".wk-agent-tabs button")].find(node => node.getClientRects().length && (node.textContent.trim() === '
+          + expression(label) + ' || node.textContent.trim().startsWith(' + expression(label + ' (') + ')))';
+        await click(agentTab('Tool activity'));
+        await wait(element('section[aria-label="Recorded tool activity"]'));
+        await click(agentTab('Conversation'));
         await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
         const check = element('[data-help-action=check-turn]');
         await click(check);
         await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
         publicCase('Tool activity and Check turn status retain the current deterministic turn');
-        const child = '[...document.querySelectorAll("label")].find(label => label.innerText.trim() === "Allow sub-agents")?.querySelector("input")';
-        assert.deepEqual(await browser.evaluate('({ disabled: (' + child + ')?.disabled, checked: (' + child + ')?.checked })'),
-          { disabled: true, checked: false });
-        publicCase('Browser turns keep the unsupported Allow sub-agents control unavailable');
       }
-      await click(element('[data-help-action=stop-turn]'));
-      await wait(element('[data-help-action=stop-turn]') + '?.disabled');
+      const stop = element('[data-help-action=stop-turn]');
+      await click(stop);
+      await wait('!(' + stop + ') || (' + stop + ').disabled');
       publicCase('Stop settles the addressed deterministic turn');
 
-      const policy = element('.wk-permissions');
-      if (!await browser.evaluate(policy + '?.open')) await click(policy + '.querySelector("summary")');
-      const level = element('[data-help-action=permission-level]');
+      const level = element('select[data-help-action=permission-level]');
       await wait(level);
       await browser.evaluate(`(() => {
         const select = ${level};
@@ -791,9 +785,10 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       await click(textButton('I acknowledge the Full access risk'));
-      await wait('!!(' + textButton('Revoke Full access acknowledgement') + ')');
+      if (!await browser.evaluate(settings + '?.open')) await click(settings + '.querySelector("summary")');
+      await wait('!!(' + textButton('Revoke Full access acknowledgement', '.wk-conversation-options button') + ')');
       publicCase('Acknowledge Full access on the deterministic client policy');
-      await click(textButton('Revoke Full access acknowledgement'));
+      await click(textButton('Revoke Full access acknowledgement', '.wk-conversation-options button'));
       await wait('!!(' + textButton('I acknowledge the Full access risk') + ')');
       publicCase('Revoke Full access acknowledgement from the deterministic client policy');
       await nav('Search');

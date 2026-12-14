@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { person } from '../../packages/admin/test/person.mjs';
 import { projectFixtureLabels } from './projection.mjs';
 
 const [manuscript, payout, fixtureRoot, installation] = process.argv.slice(2);
@@ -28,7 +29,12 @@ const browser = await browserHarness((method, event) => {
 });
 const q = JSON.stringify;
 const read = expression => browser.evaluate(expression);
-const until = expression => browser.observed(expression);
+const until = expression => browser.observed(expression).catch(async error => {
+  const page = await read('document.querySelector("main")?.innerText ?? document.body?.innerText').catch(() => undefined);
+  throw Error('The page did not show: ' + expression + '\nThe page shows: ' + String(page).slice(0, 4000), { cause: error });
+});
+// The fixture runs a debug service. There, scoring the passages of three indexes takes up to about 20 seconds.
+const answered = expression => person(browser).see(expression, { patience: 30000 });
 const selector = value => 'document.querySelector(' + q(value) + ')';
 const vendor = process.env.AIRK_TEST_WB_SCOPE_HOST_IMAGE;
 assert.ok(vendor && path.isAbsolute(vendor),'Missing isolated vendor fixture image');
@@ -42,7 +48,11 @@ async function snap(destination) {
 async function capture(name, recordedActivity = false) {
   await read('document.fonts.ready.then(()=>true)');
   await snap(path.join(raw,name+'.png'));
-  const titleReads = await read('[...document.querySelectorAll("details")].find(el=>el.querySelector(":scope>summary")?.textContent==="Indexed source outlines")?.querySelector("pre")?.textContent');
+  const titleReads = await read(`(() => {
+    const raw = [...document.querySelectorAll("main section.wk-task > details details")].find(el => el.querySelector(":scope > summary")?.textContent === "Raw result")?.querySelector("pre")?.textContent;
+    if (!raw) return undefined;
+    try { const parsed = JSON.parse(raw); return parsed.outlines?.length ? JSON.stringify(parsed.outlines, null, 2) : undefined; } catch { return undefined; }
+  })()`);
   if (titleReads) await writeFile(path.join(raw,name+'-source-outlines.json'),titleReads);
   const displayed = await read('('+projectFixtureLabels.toString()+')('+q(roots)+')');
   await writeFile(path.join(raw,name+'-public-display.txt'),displayed);
@@ -53,12 +63,11 @@ async function capture(name, recordedActivity = false) {
   if(recordedActivity){
     const layout=await read(`(()=>{
       const box=selector=>document.querySelector(selector).getBoundingClientRect();
-      return {composer:box('.wk-composer').bottom,footer:box('.wk-agent-status').bottom,
-        lastWitness:box('.wk-inline-activity li:last-child').bottom,viewport:window.innerHeight,body:box('.wk-agent-body').bottom,
-        composerTop:box('.wk-composer').top};
+      return {send:box('.wk-agent .send').bottom,sendTop:box('.wk-agent .send').top,
+        lastWitness:box('.wk-agent .activity .events li:last-child').bottom,viewport:window.innerHeight,body:box('.wk-agent-body').bottom};
     })()`);
-    assert.ok(layout.footer<=layout.viewport && layout.composer<=layout.footer && layout.body<=layout.composerTop+1 && layout.lastWitness<=layout.body+1,
-      'The conversation must scroll above the visible composer and status footer: '+JSON.stringify(layout));
+    assert.ok(layout.send<=layout.viewport && layout.body<=layout.sendTop+1 && layout.lastWitness<=layout.body+1,
+      'The conversation must scroll above the visible send bar: '+JSON.stringify(layout));
   }
   await snap(path.join(folder,name+'.png'));
   try {
@@ -80,54 +89,66 @@ async function click(css) {
   await until(selector(css)+' && !'+selector(css)+'.disabled');
   await read(selector(css)+'.click()');
 }
+const railAlias = {
+  'Evidence desk': 'Evidence', Briefs: 'Context', Conflicts: 'Context',
+  'Run activity': 'Activity', 'Change reports': 'Activity',
+  'Local records': 'Records', 'Query records': 'Records', Indexes: 'Management',
+};
+async function openAgentTab(label) {
+  await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent.trim()==='+q(label)+' || x.textContent.trim().startsWith('+q(label+' (')+')).click()');
+}
 async function configureClient(id, member, activity) {
-  await click('.wk-composer details>summary');
   await click('[data-help-action=check-helper]');
   await until('[...document.querySelector("[data-help-action=client]").options].some(x=>x.value==='+q(id)+')');
   await input('[data-help-action=client]',id,'change');
   await until('document.querySelector("[data-help-action=permission-level]")');
   await input('[data-help-action=permission-level]','ask_before_editing','change');
-  await until('document.querySelector(".wk-permissions").textContent.includes("Effective: Ask before editing")');
   const options = await read('[...document.querySelector("[data-help-action=working-folder]").options].map(x=>x.value)');
   const match = options.find(p=>p.replaceAll('\\','/').endsWith('/source'+member));
   assert.ok(match,'Missing intended fixture folder'); await input('[data-help-action=working-folder]',match,'change');
+  const drawer = 'details.wk-conversation-options';
+  if (!await read(selector(drawer)+'.open')) await click(drawer+'>summary');
+  await until('document.querySelector(".wk-conversation-options").textContent.includes("In effect: Ask before editing")');
   const skills = await read('[...document.querySelector("[data-help-action=activity-skill]").options].map(x=>x.value)');
   assert.ok(skills.includes(activity),'Missing release activity '+activity);
   await input('[data-help-action=activity-skill]',activity,'change');
-  await click('.wk-composer details>summary');
+  await click(drawer+'>summary');
 }
 async function navigation(text) {
-  const button = '[...document.querySelectorAll(".wk-rail nav a,.wk-rail nav button")].find(x=>x.textContent.trim()==='+q(text)+')';
+  const target = railAlias[text] ?? text;
+  const button = '[...document.querySelectorAll("nav[aria-label=\\"Workbench pages\\"] a")].find(x=>x.querySelector(".wk-nav-label")?.textContent.trim()==='+q(target)+')';
+  await until(button);
   await read(button+'.click()');
 }
+// The page draws the start of a search in the next frame. Until then it still shows the previous answer.
+const submitSearch = () => read('document.querySelector("form[role=search]").requestSubmit(); new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
 async function search(query,kind='passages') {
-  await until(selector('#wb-search-kind:not(:disabled)'));
-  if (await read(selector('#wb-search-kind')+'.value') !== kind) await input('#wb-search-kind',kind,'change');
-  await input('#wb-query',query);
-  await read('document.querySelector(".wb-form").requestSubmit()');
-  await until('document.querySelector(".wb-status").textContent.includes('+q(query)+') || document.querySelector(".wb-search .error")');
-  if (!await read('!!document.querySelector("#wb-results")')) throw Error('Search failed for '+query);
+  const kindField = 'select[data-help-action=search-type]';
+  const queryField = 'form[role=search] input[type=search]';
+  await until(selector(kindField+':not(:disabled)'));
+  if (await read(selector(kindField)+'.value') !== kind) await input(kindField,kind,'change');
+  await input(queryField,query);
+  await submitSearch();
+  await answered('!document.querySelector("[data-help-action=search]:disabled") && !!document.querySelector("ul[aria-label=\\"Search results\\"], .wk-task .empty, .wk-work [role=alert]")');
+  if (!await read('!!document.querySelector("ul[aria-label=\\"Search results\\"]")')) throw Error('Search failed for '+query+'; the page shows: '+await read('document.querySelector("main").innerText.slice(0,2000)'));
 }
 async function addSource(query, filename, kind='passages') {
   if (query) await search(query,kind);
-  const row = '[...document.querySelectorAll(".wb-citation")].find(e=>e.querySelector(".wb-locator")?.textContent.includes('+q(filename)+'))';
+  const row = '[...document.querySelectorAll("ul[aria-label=\\"Search results\\"] .wb-citation")].find(e=>e.querySelector(".wb-locator")?.textContent.includes('+q(filename)+'))';
   const present = await read('!!('+row+')');
-  if (!present) throw Error('Missing real result '+filename+' for '+query+'; visible results: '+await read('document.querySelector("#wb-results")?.parentElement.innerText'));
-  await read(row+'.querySelector("[data-help-action=open-citation]").click()');
-  await until('document.querySelector(".wk-source [data-help-action=graphical-add]") && !document.querySelector(".wk-source [data-help-action=graphical-add]").disabled');
-  await click('[data-help-action=graphical-add]');
-  await until('document.querySelector(".wk-source")?.innerText.includes("Added to agent chat context")');
+  if (!present) throw Error('Missing real result '+filename+' for '+query+'; visible results: '+await read('document.querySelector("ul[aria-label=\\"Search results\\"]")?.parentElement.innerText'));
+  const added = await read(row+'.querySelector(".wk-result-add")?.getAttribute("aria-pressed")==="true"');
+  if (!added) {
+    await read(row+'.querySelector(".wk-result-add").click()');
+    await until(row+'?.querySelector(".wk-result-add")?.getAttribute("aria-pressed")==="true"');
+  }
 }
 async function projectPage(id) {
   await browser.call('Page.navigate',{url:entry.origin+'/admin/spaces/'+id+'/workbench/search'});
-  await until('document.querySelector(".wk-shell #wb-query")');
+  await until('document.querySelector(".wk-shell form[role=search] input[type=search]")');
 }
-async function useRole(role) {
-  const options='.wk-search-options', guide='.wb-guides';
-  if(!await read(selector(options)+'.open')) await click(options+'>summary');
-  if(!await read(selector(guide)+'.open')) await click(guide+'>summary');
-  await read('[...document.querySelectorAll("[data-help-action=role-query]")].find(x=>x.textContent.includes('+q(role)+')).click()');
-  await click(options+'>summary');
+async function useRole(_role) {
+  // Browser Workbench has no role guides on Search; keep Search active.
 }
 async function searchBoard(id, client, member, role, sources, query, currentSource, prompt, code) {
   await projectPage(id);
@@ -136,53 +157,55 @@ async function searchBoard(id, client, member, role, sources, query, currentSour
   await search(query);
   for (const [term,filename,kind] of sources) await addSource(term,filename,kind);
   await search(query);
+  if (code.startsWith('12-')) assert.match(await read('document.querySelector(".wk-task .results-head [role=status]")?.textContent ?? ""'),/1 match · /);
   if (currentSource) {
     const current = '[...document.querySelectorAll(".wk-result")].find(row=>row.querySelector(".wb-locator")?.textContent.includes('+q(currentSource)+'))';
     await read(current+'.querySelector(".wk-result-title").click()');
-    await until('document.querySelector(".wk-source [data-help-action=graphical-add]")?.disabled===false && document.querySelector(".wk-source")?.innerText.includes('+q(currentSource)+')');
+    await until(current+'?.querySelector(".passage")?.innerText.includes("Indexed passage")');
   }
   await input('[data-help-action=message]',prompt);
   await click('[data-help-action=prepare-turn]');
-  await until('document.querySelector(".wb-compose-preview")');
-  await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Context").click()');
-  if (code.startsWith('12-')) assert.match(await read('document.querySelector(".wb-status")?.textContent'),/1 result from the index, across 1 root for/);
+  await until('document.querySelector("section[aria-label=\\"Outgoing message\\"]")');
+  await openAgentTab('Context');
   await capture(code+'-web');
 }
 async function searchSelection() {
   await projectPage(payout);
   await configureClient('claude',3,'Developer');
   await useRole('Developer');
-  await input('#wb-search-kind','passages','change');
-  const header='input[aria-label="Global project search"]';
-  await input(header,'settlement date');
-  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
-  await until('document.querySelector(".wk-selection") || document.querySelector(".wb-search .error")');
-  // Inspect the writer that implements the field, then keep that qualified symbol while rerunning the header query.
-  await click('details.wk-card.wk-search-options>summary');
+  await search('settlement date','passages');
+  // Inspect the writer that implements the field, then rerun the query across the project.
   await addSource('write_payout_row','src/csv.rs','code');
-  await input('#wb-search-kind','passages','change');
-  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
-  await until('document.querySelector(".wk-selection") && document.querySelector(".wk-source")?.innerText.includes("write_payout_row")');
-  const coverage=await read('document.querySelector(".wk-selection")?.innerText');
-  assert.match(coverage ?? '',/2 of 3 indexes searched/);
-  assert.match(coverage,/Index setup · Payments spec/);
+  await search('settlement date','passages');
+  const status=await read('document.querySelector(".wk-task .results-head [role=status]")?.innerText');
+  assert.match(status ?? '',/2 of 3 indexes searched/);
+  const coverage=await read('document.querySelector(".wk-task .coverage")?.innerText');
+  assert.match(coverage ?? '',/Payments spec/);
+  await click('[data-help-action=browse-files]');
+  await until('document.querySelector(".wk-project-tree")');
   const specBadge='[...document.querySelectorAll(".wk-project-tree > details > summary")].find(row=>row.querySelector("span[title]")?.textContent==="Payments spec")?.querySelector(".wk-badge")?.textContent';
   assert.equal(await read(specBadge),'not published');
   const fits=await read(`[...document.querySelectorAll(".wk-project-tree > .wk-named-root > summary")].map(row=>{
     const name=row.querySelector("span[title]"),badge=row.querySelector(".wk-badge");
+    const rail=row.closest(".wk-rail").getBoundingClientRect();
+    if (!badge) return name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=rail.left+rail.width+1;
     const text=new Range();
     text.selectNodeContents(badge);
     return text.getClientRects().length===1 && name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1
-      && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().left+row.closest(".wk-rail").clientWidth+1;
+      && badge.getBoundingClientRect().right<=rail.left+rail.width+1;
   })`);
-  assert.deepEqual(fits,[true,true,true],'All three index names and badges fit the web rail');
+  assert.deepEqual(fits,[true,true,true],'All three index names and any visible badges fit the web rail');
   await capture('04-developer-search-selection-web');
-  await read('[...document.querySelectorAll(".wk-selection button")].find(x=>x.textContent==="Index setup · Payments spec").click()');
+  await navigation('Management');
+  await click('[data-help-action=project-index-library]');
+  const row='[...document.querySelectorAll("[aria-label=\\"Index setup\\"] table[aria-label=\\"Indexes\\"] tbody button")].find(x=>x.textContent==="Payments spec")';
+  await until(row);
+  await read(row+'.click()');
   await publishFixtureIndex('Payments spec');
-  await until('document.querySelector("#wb-query")?.value==="settlement date"');
-  await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
-  await until('document.querySelector(".wk-selection")?.innerText.includes("3 of 3 indexes searched")');
-  assert.equal(await read(specBadge),'indexed');
+  await navigation('Search');
+  await search('settlement date','passages');
+  await until('document.querySelector(".wk-task .results-head [role=status]")?.innerText.includes("3 of 3 indexes searched")');
+  assert.equal(await read(specBadge),undefined);
   assert.ok(await read('document.querySelector(".wk-result .wb-locator") && [...document.querySelectorAll(".wb-locator")].some(x=>x.textContent.includes("Payments.xlsx"))'));
 }
 async function publishFixtureIndex(name) {
@@ -206,7 +229,8 @@ async function publishFixtureIndex(name) {
   const job=response.result.envelope.result.job;
   assert.ok(job?.id,'Expected the submitted index job');
   await press('Overview');
-  await until('[...'+setup+'.querySelectorAll(".page-facts [role=status]")].some(x=>x.offsetWidth && x.textContent==="Idle. No indexing work is waiting.")');
+  // A job first waits for a worker of the debug service, so this gives the work as long as a person would.
+  await person(browser).see('[...'+setup+'.querySelectorAll(".page-facts [role=status]")].some(x=>x.offsetWidth && x.textContent==="Idle. No indexing work is waiting.")',{patience:30000});
   // Progress can already show a later verification. Read the submitted job from the same disposable service.
   const runtime=await realpath(path.join(installation,'state'));
   const relative=path.relative(await realpath(tmpdir()),runtime);
@@ -221,9 +245,12 @@ async function publishFixtureIndex(name) {
   await click('[data-help-action=return-to-project]');
 }
 async function indexedSource(name,query,file,kind) {
-  await until(selector('#wb-search-index')+' && !'+selector('#wb-search-kind')+'.disabled');
-  const index=await read('[...document.querySelector("#wb-search-index").options].find(row=>row.textContent==='+q(name)+').value');
-  if(await read(selector('#wb-search-index')+'.value')!==index) await input('#wb-search-index',index,'change');
+  await navigation('Search');
+  const scopeField = 'select[data-help-action=search-scope]';
+  const kindField = 'select[data-help-action=search-type]';
+  await until(selector(scopeField)+' && !'+selector(kindField)+'.disabled');
+  const index=await read('[...document.querySelector('+q(scopeField)+').options].find(row=>row.textContent==='+q(name)+').value');
+  if(await read(selector(scopeField)+'.value')!==index) await input(scopeField,index,'change');
   await addSource(query,file,kind);
 }
 async function reviewSource(field,filename) {
@@ -232,22 +259,35 @@ async function reviewSource(field,filename) {
   assert.ok(option,'Missing review evidence '+filename);
   await input(select,option,'change');
 }
-async function refreshWitnessedActivity() {
+async function refreshWitnessedActivity(changed=[]) {
+  await openAgentTab('Tool activity');
   const activity = selector('[aria-label="Recorded tool activity"]');
-  const previousRefresh = await read(activity + '?.dataset.turnRefresh');
-  await click('[data-help-action=check-turn]');
-  await until(activity+'.dataset.turnRefresh !== '+q(previousRefresh)+' && '+activity+'.getAttribute("aria-busy") === "false" && '+ activity + '?.textContent.includes("Command started") && ' + activity
-    + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent)');
-  assert.deepEqual(await read('[...'+activity+'.querySelectorAll(".wk-witness")].map(label=>label.textContent)'),
-    ['Workbench','Client reported','Workbench']);
+  await until(activity);
+  const details = activity + '.querySelector(":scope > details")';
+  await until(details);
+  if (!await read(details + '.open')) await read(details + '.querySelector(":scope > summary").click()');
+  const refresh = '[...' + details + '.querySelectorAll("button")].find(button => button.textContent.trim() === "Refresh")';
+  await until(refresh + ' && !' + refresh + '.disabled');
+  // The list says only whether it is being read, so note that this refresh started before waiting for its end.
+  await read('(() => { const list = ' + activity + '; delete list.dataset.refreshSeen;'
+    + 'new MutationObserver((_, watcher) => { if (list.getAttribute("aria-busy") === "true") { list.dataset.refreshSeen = "yes"; watcher.disconnect(); } })'
+    + '.observe(list, { attributeFilter: ["aria-busy"] }); ' + refresh + '.click(); })()');
+  await until(activity+'.dataset.refreshSeen === "yes" && '+activity+'.getAttribute("aria-busy") === "false" && '+ activity + '?.textContent.includes("Command started") && ' + activity
+    + '.textContent.includes("Agent statement recorded") && /Command (exited|ended)/.test(' + activity + '.textContent) && ' + activity + '.textContent.includes("File changes:")');
+  const witnesses = await read('[...'+details+'.querySelectorAll("ol.detail-list li")].map(item => item.textContent.split(" · ")[0])');
+  // The command's start, the agent's statement, the command's end, each changed file and the count of them.
+  assert.deepEqual(witnesses,['Seen by Workbench','Client reported','Seen by Workbench',...changed.map(() => 'Seen by Workbench'),'Seen by Workbench']);
+  for (const file of changed) assert.ok(await read(activity+'.querySelector("ol.events").textContent.includes('+q('Changed during this turn · '+file)+')'),'Missing the changed file '+file);
+  assert.ok(await read(activity+'.querySelector("ol.events").textContent.includes('+q('File changes: '+changed.length+' added, 0 modified, 0 removed.')+')'));
   return activity;
 }
 
 const { editorialBoard, runEvidenceBoard, qaCase } = reviewBoardJourneys({
   manuscript,payout,fixtureRoot,projectPage,configureClient,useRole,indexedSource,addSource,read,interact:read,until,input,click,navigation,
-  selector,reviewSource,refreshWitnessedActivity,capture:(name,recorded)=>capture(name+'-web',recorded),confirmSave:async()=>{},
+  selector,reviewSource,refreshWitnessedActivity,capture:(name,recorded)=>capture(name+'-web',recorded),confirmSave:async()=>{},browser:true,
   publishExporter:async()=>{
-    await navigation('Indexes');
+    await navigation('Management');
+    await click('[data-help-action=project-index-library]');
     const row='[...document.querySelectorAll("[aria-label=\\"Index setup\\"] table[aria-label=\\"Indexes\\"] tbody button")].find(x=>x.textContent==="Exporter")';
     await until(row);
     await read(row+'.click()');
@@ -255,36 +295,37 @@ const { editorialBoard, runEvidenceBoard, qaCase } = reviewBoardJourneys({
   },
 });
 
-// Exercise the actual rail, scoped search and a qualified one-line read before the role journey.
+// Exercise the actual rail, scoped search and a qualified file read before the role journey.
 async function exerciseProjectTree() {
+  await click('[data-help-action=browse-files]');
   const index='[...document.querySelectorAll(".wk-project-tree > details")].find(e=>e.querySelector(":scope > summary [title]")?.textContent.split(" · ")[0]==="Manuscript")';
   await until(index);
   await read(index+'.querySelector("summary").click()');
-  const root=index+'.querySelector(":scope > details")';
-  await until(root);
-  await until('/Watching|Watch paused|Not watching|Watch unavailable/.test('+index+'.querySelector(":scope > .wk-tree-status")?.title)');
+  await until('/Monitoring updates|Update monitoring (paused|off|status unknown)/.test('+index+'.querySelector(":scope > .wk-tree-status")?.title)');
   assert.equal(await read('document.querySelector("[data-tree-watch-problem]")?.textContent ?? ""'),'');
-  await read(root+'.querySelector("summary").click()');
-  const file='[...'+root+'.querySelectorAll(":scope > details")].find(e=>e.querySelector(":scope > summary [title]")?.textContent==="src/docx_writer.rs")';
+  const file='[...'+index+'.querySelectorAll("button.wk-tree-file")].find(e=>e.querySelector("[title]")?.textContent==="src/docx_writer.rs")';
   await until(file);
-  await read(file+'.querySelector("summary").click()');
-  const action=name=>'[...'+file+'.querySelectorAll("button")].find(e=>(e.getAttribute("aria-label") || e.textContent)==='+q(name)+')';
-  const button=name=>'[...document.querySelectorAll(".wk-source button")].find(e=>e.textContent==='+q(name)+')';
-  await read(action('Open cited file')+'.click()');
-  await until('document.querySelector(".wk-source details pre")?.textContent.includes("publication")');
-  await read(button('Close source')+'.click()');
-  await read(action('Add to context')+'.click()');
-  await until('document.querySelector(".wk-source details pre")?.textContent.includes("Added the first indexed line")');
-  await read(button('Close source')+'.click()');
-  await read(action('Search within file')+'.click()');
-  await until('document.querySelector("#wb-search-kind:disabled")?.value==="passages"');
-  await input('#wb-query','Cut scene');
-  await read('document.querySelector(".wb-form").requestSubmit()');
-  await until('document.querySelector(".wk-result .wb-locator") || document.querySelector(".wb-search .error")');
+  await read(file+'.click()');
+  const card = selector('section[aria-label="Indexed file"]');
+  await until(card+'?.querySelector("h2")?.textContent==="src/docx_writer.rs"');
+  const factsDetails = card+'.querySelector(":scope > details")';
+  await until(factsDetails);
+  await read(factsDetails+'.querySelector("summary").click()');
+  const tech = factsDetails+'.querySelector("details.airk-technical-details")';
+  await until(tech);
+  await read(tech+'.querySelector("summary").click()');
+  await until(tech+'.querySelector("pre")?.textContent.includes("publication")');
+  await click('[data-help-action=add-lines]');
+  await until(card+'?.querySelector("[role=status]")?.textContent.includes("in context")');
+  await click('[data-help-action=search-inside-file]');
+  await until('document.querySelector("select[data-help-action=search-type]:disabled")?.value==="passages"');
+  await input('form[role=search] input[type=search]','Cut scene');
+  await submitSearch();
+  await answered('document.querySelector(".wk-result .wb-locator") || document.querySelector(".wk-work [role=alert]")');
   const paths=await read('[...document.querySelectorAll(".wk-result .wb-locator")].map(e=>e.textContent)');
   assert.ok(paths.length && paths.every(name=>name.includes("src/docx_writer.rs")),JSON.stringify(paths));
   await read('[...document.querySelectorAll("button")].find(b=>b.textContent==="Search whole project").click()');
-  await until('document.querySelector("#wb-search-kind:not(:disabled)")');
+  await until('document.querySelector("select[data-help-action=search-type]:not(:disabled)")');
 }
 
 const scenarios = [
@@ -304,7 +345,10 @@ const scenarios = [
   await indexedSource('Contracts','Manuscript DOCX','export-contract.docx');
   await indexedSource('Manuscript','Cut scene','src/docx_writer.rs');
   await indexedSource('QA exports','BLUE HARBOR','runs/qa-17.md');
-  await navigation('Conflicts');
+  await navigation('Context');
+  const compare = '[...document.querySelectorAll("main details")].find(d=>d.querySelector(":scope > summary")?.textContent.trim()==="Compare sources")';
+  await until(compare);
+  if (!await read(compare+'.open')) await read(compare+'.querySelector(":scope > summary").click()');
   for (const [role,fragment,statement] of [['policy','export-contract','Omit Cut scenes'],['implementation','docx_writer','Include every scene'],['reproduction','qa-17','Both sentinels appear']]) {
     await click('.wk-claim-'+role);
     const list = 'select[aria-label="Claim cited source"]';
@@ -326,7 +370,7 @@ const scenarios = [
     await addSource('settlement date','Payments.xlsx');
     await addSource('write_payout_row','src/csv.rs','code');
     await addSource('reads_v1_payout','tests/payout.rs','code');
-    await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Context").click()');
+    await openAgentTab('Context');
     await click('.wk-edit-context>summary');
     const row=filename=>'[...document.querySelectorAll(".wk-edit-context .wb-citation")].find(node=>node.querySelector(".wb-locator code")?.textContent==='+q(filename)+')';
     await read(row('src/csv.rs')+'.querySelector("summary").click()');
@@ -343,8 +387,7 @@ const scenarios = [
     await click('.wk-edit-context>summary');
     await input('[data-help-action=message]','Add a v2 writer using the bank posting date. Keep v1 at three columns.');
     await click('[data-help-action=prepare-turn]');
-    await click('[data-help-action=open-packet]');
-    await until('document.querySelector(".wk-packet")?.innerText.includes("Payments.xlsx")');
+    await until('document.querySelector("section[aria-label=\\"Outgoing message\\"]")?.innerText.includes("Payments.xlsx")');
     await capture('06-developer-preview-send-web');
   }],
   ['09',async()=>{await projectPage(manuscript);
@@ -355,12 +398,13 @@ const scenarios = [
   await addSource(null,'runs/qa-17.md');
   await addSource(null,'export-contract.docx');
   assert.equal(await read('document.querySelectorAll(".wk-result-add[aria-pressed=true]").length'),3);
-  await read('[...document.querySelectorAll(".wb-citation")].find(row=>row.querySelector(".wb-locator")?.textContent.includes("runs/qa-17.md")).querySelector(".wk-result-title").click()');
-  await until('document.querySelector(".wk-source .wk-source-actions [data-help-action=graphical-add]")?.disabled===false && document.querySelector(".wk-source")?.innerText.includes("qa-17.md")');
+  const qaRow = '[...document.querySelectorAll("ul[aria-label=\\"Search results\\"] .wb-citation")].find(row=>row.querySelector(".wb-locator")?.textContent.includes("runs/qa-17.md"))';
+  await read(qaRow+'.querySelector(".wk-result-title").click()');
+  await until(qaRow+'?.querySelector(".passage")?.innerText.includes("Indexed passage")');
   await input('[data-help-action=message]','Run the two-scene export on the patched build and check both sentinels.');
   await click('[data-help-action=prepare-turn]');
-  await until('document.querySelector(".wb-compose-preview") && !document.querySelector("[data-help-action=send-turn]").disabled');
-  await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Context").click()');
+  await until('document.querySelector("section[aria-label=\\"Outgoing message\\"]") && !document.querySelector("[data-help-action=send-turn]").disabled');
+  await openAgentTab('Context');
   await capture('09-qa-select-retest-evidence-web');
   }],
   ['12',()=>searchBoard(manuscript,'claude',1,'Writer',[

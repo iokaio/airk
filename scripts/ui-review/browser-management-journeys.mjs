@@ -151,11 +151,9 @@ export async function managementJourneys({ browser, origin, project, observation
     await sent('workbench.scoring_status', query('button', 'Check again'));
     await browser.observed('document.querySelector(\'main [aria-label="Local scoring settings"]\')');
     record('Local scoring status', 'Check again', 'Received and displayed the native scoring settings');
-    const scoring = element('a[href="/admin/spaces/' + project + '/workbench/search#local-scoring"]');
-    await click(scoring);
-    await browser.observed('location.hash==="#local-scoring" && document.querySelector(".wk-rail [aria-current=page][aria-label=\\"Local model\\"]")');
-    record('Project picker', 'Scoring options', 'Opened Local model for the matching project');
-
+    await browser.call('Page.navigate', { url: origin + '/admin/spaces/' + project + '/workbench/search#local-scoring' });
+    await arrived('location.pathname==="/admin/spaces/service/manage/scoring" && document.querySelector(\'main [aria-label="Local scoring settings"]\')');
+    record('Local scoring status', 'Scoring bookmark redirect', 'The old project #local-scoring address opened Local scoring status');
   });
   await step('Project fallback navigation', async () => {
     const absent = project.replace(/[a-f0-9](?=[a-f0-9]*$)/, digit => digit === 'a' ? 'b' : 'a');
@@ -168,9 +166,11 @@ export async function managementJourneys({ browser, origin, project, observation
     await browser.observed(projectsOpen);
     record('Project fallback', 'Choose a project', 'The absent project directed back to the real Projects page');
     await browser.call('Page.navigate', { url: origin + fallback });
-    await click(byText(element('.wk-header'), 'a', TERMS.switchProject));
-    await browser.observed(projectsOpen);
-    record('Project fallback', TERMS.switchProject, 'The unavailable project header opened the real Projects page');
+    const projectMenu = element('.project-pick select[aria-label="Project"]');
+    await browser.observed(projectMenu + ' && [...(' + projectMenu + ').options].some(option => option.value === ' + JSON.stringify(project) + ')');
+    await user.pick(projectMenu, project);
+    await arrived('location.pathname===' + JSON.stringify('/admin/spaces/' + project + '/workbench/search') + ' && !!document.querySelector(".wk-rail")');
+    record('Project fallback', 'Project', 'The unavailable project menu opened the chosen real project');
     await browser.call('Page.navigate', { url: origin + fallback });
     await click(element('a[data-help-action=help]'));
     await browser.observed('location.pathname.endsWith("/manage/help") && document.querySelector(".help-screen")');
@@ -248,51 +248,51 @@ export async function managementJourneys({ browser, origin, project, observation
   await overview();
 }
 
+const workbenchNav = label =>
+  '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(node => node.getClientRects().length && node.querySelector(".wk-nav-label")?.textContent.trim() === ' + JSON.stringify(label) + ')';
+
 export async function workbenchRailJourney({ browser, origin, project, observations, waitFor, checks, failures }) {
   const user = person(browser);
   const base = '/admin/spaces/' + project;
   const search = base + '/workbench/search';
-  const button = label => element('.wk-rail [aria-label=' + JSON.stringify(label) + ']');
+  const button = label => workbenchNav(label);
   try {
     await browser.call('Page.navigate', { url: origin + search });
     await browser.observed(button('Search') + '?.getAttribute("aria-current")==="page"');
-    const global = element('input[aria-label="Global project search"]');
+    const searchField = element('form[role=search] input[type=search]');
     const before = observations.length;
-    await user.type(global, 'wb_probe');
+    await user.type(searchField, 'wb_probe');
     await user.key('Enter');
     const result = await waitFor('search.call', before, row => row.input?.method?.tools_call?.arguments?.query === 'wb_probe');
     assert.equal(result.status, 200);
-    await browser.observed('document.querySelector(".wk-work")?.innerText.includes("api/probe.rs")');
-    checks.push({ scope: 'Workbench shell', label: 'Global project search', witness: 'The header submitted the scoped native query and rendered its fixture citation' });
-    const actions = element('.wk-project-actions summary');
-    await user.press(actions);
-    await browser.observed(actions + '?.parentElement.open');
-    checks.push({ scope: 'Workbench shell', label: 'Project actions', witness: 'Expanded the current project’s available actions' });
-    await user.press(byText(element('.wk-header'), 'a', TERMS.switchProject));
-    await browser.observed(projectsOpen);
-    checks.push({ scope: 'Workbench shell', label: TERMS.switchProject, witness: 'Returned to the Projects page without mutating project selection' });
+    await browser.observed('document.querySelector(\'ul[aria-label="Search results"]\')?.innerText.includes("api/probe.rs")');
+    checks.push({ scope: 'Workbench shell', label: 'Search this project', witness: 'Submitted the scoped native query and rendered its fixture citation' });
+    const browse = element('[data-help-action=browse-files]');
+    await user.press(browse);
+    await browser.observed('document.querySelector(".wk-project-tree") && document.querySelector("[data-help-action=find-unindexed-folders]")');
+    checks.push({ scope: 'Workbench shell', label: 'Browse files', witness: 'Expanded the current project’s file tree and unindexed folder finder' });
+    const projectMenu = element('.project-pick select[aria-label="Project"]');
+    await browser.observed(projectMenu + '?.value === ' + JSON.stringify(project));
+    checks.push({ scope: 'Workbench shell', label: 'Project', witness: 'The rail project selector retained the admitted project without mutating selection' });
   } catch (error) { failures.push({ name: 'Workbench header and workspace controls', message: error.message }); }
   const expected = [
-    ['Search', search, 'Search'], ['Evidence desk', search, 'Evidence desk'],
-    ['Run activity', search, 'Run activity'], ['Briefs', search, 'Briefs'],
-    ['Conflicts', search, 'Conflicts'], ['Change reports', search, 'Change reports'],
-    ['Workflow guide', search, 'Workflow guide'],
-    ['Conversation', base + '/workbench/compose', 'Conversation'],
-    ['Query records', base + '/workbench/records', 'Query records'], ['Local records', base + '/workbench/records', 'Local records'],
-    ['Local model', search + '#local-scoring', 'Local model'],
-    ['Agents', base + '/manage/agents', 'Agents'], ['Assignments', base + '/manage/agents', 'Agents'],
-    ['Policy settings', base + '/manage/agent-settings', 'Policy settings'],
-    ['Workspaces', base + '/manage/overview', 'Workspaces'],
-    ['Service', serviceRoot + 'service', null], ['Jobs and logs', base + '/manage/logs', 'Jobs and logs'],
+    ['Search', search, 'Search'],
+    ['Evidence', base + '/workbench/evidence', 'Evidence'],
+    ['Context', base + '/workbench/context', 'Context'],
+    ['Activity', base + '/workbench/activity', 'Activity'],
+    ['Records', base + '/workbench/records', 'Records'],
+    ['Management', base + '/manage/overview', 'Management'],
     ['Help', base + '/manage/help', 'Help'],
   ];
   try {
-    await browser.call('Page.navigate', { url: origin + search });
-    await browser.observed(button('Search') + '?.getAttribute("aria-current")==="page" && !!document.querySelector("#wb-query")');
-    await user.press(button('Indexes'));
+    await browser.call('Page.navigate', { url: origin + base + '/manage/overview' });
+    await browser.observed(button('Management') + '?.getAttribute("aria-current")==="page"');
+    await user.press(element('[data-help-action=project-index-library]'));
     await browser.observed(element('[data-help-action=return-to-project]'));
-    checks.push({ scope: 'Project navigation', label: 'Indexes', witness: 'Opened index setup within the current project' });
-  } catch (error) { failures.push({ name: 'Workbench navigation: Indexes', message: error.message }); }
+    checks.push({ scope: 'Workbench shell', label: 'Add a folder', witness: 'Opened index setup within the current project from Management' });
+    await user.press(element('[data-help-action=return-to-project]'));
+    await browser.observed(button('Management') + '?.getAttribute("aria-current")==="page"');
+  } catch (error) { failures.push({ name: 'Workbench navigation: Add a folder', message: error.message }); }
   for (const [name, path, selected] of expected) {
     try {
       await browser.call('Page.navigate', { url: origin + search });
@@ -300,9 +300,8 @@ export async function workbenchRailJourney({ browser, origin, project, observati
       const control = button(name);
       await user.press(control);
       await browser.observed('location.pathname+location.hash===' + JSON.stringify(path) +
-        (selected ? ' && ' + button(selected) + '?.getAttribute("aria-current")==="page"' :
-          ' && document.querySelector("#console-navigation [aria-current=page]")?.getAttribute("aria-label")==="Service and recovery"'));
-      checks.push({ scope: 'Project navigation', label: name, witness: 'Activated and reached the expected native browser route' });
+        ' && ' + button(selected) + '?.getAttribute("aria-current")==="page"');
+      checks.push({ scope: 'Workbench pages', label: name, witness: 'Activated and reached the expected native browser route' });
     } catch (error) {
       failures.push({ name: 'Workbench navigation: ' + name, message: error.message,
         path: await browser.evaluate('location.pathname').catch(() => '') });
@@ -315,82 +314,44 @@ export async function workbenchContextJourney({ browser, checks, failures }) {
   const mark = (scope, label, witness) => checks.push({ scope, label, witness });
   const click = selector => user.press(selector);
   const scope = element('.wk-agent');
-  const tab = label => byText(element('.wk-agent-tabs'), 'button', label);
-  const agent = label => byText(scope, 'button', label);
   const step = async (name, work) => {
     try { await work(); } catch (error) { failures.push({ name, message: error.message }); }
   };
   await step('Native citation to conversation context', async () => {
-    await click(byText(element('main'), 'button', 'Inspect source →'));
-    await click(element('[data-help-action=add-excerpt]'));
-    mark('Indexed source', 'Add excerpt to chat', 'Added the source read through the current project to the conversation context');
-    await click(tab('Context'));
-    await browser.observed(scope + '?.innerText.includes("api/probe.rs")');
-    mark('Agent views', 'Context', 'The context showed the named indexed passage');
-    await click(agent('Edit'));
-    await browser.observed(element('.wk-edit-context') + '?.open');
-    mark('Agent conversation', 'Edit', 'Opened the context editor with the selected passage');
-    await click(tab('Tool activity'));
-    await browser.observed(tab('Tool activity') + '?.getAttribute("aria-pressed")==="true"');
-    mark('Agent views', 'Tool activity', 'Selected activity in the scoped conversation');
-    await click(tab('Conversation'));
-    await browser.observed(tab('Conversation') + '?.getAttribute("aria-pressed")==="true"');
-    mark('Agent views', 'Conversation', 'Returned to the scoped conversation');
-  });
-  await step('Conversation draft controls', async () => {
-    const curate = agent('Curate messages');
-    await click(curate);
-    await browser.observed(curate + '?.getAttribute("aria-expanded")==="true" && !!document.querySelector("[aria-label=\\"Curate messages\\"]")');
-    mark('Agent views', 'Curate messages', 'Opened the draft history panel');
-    await click(curate);
-    const instructions = byText(scope, 'summary', 'Client, folder and instructions');
-    await click(instructions);
-    await browser.observed(instructions + '?.parentElement.open');
-    mark('Agent conversation', 'Client, folder and instructions', 'Opened the scoped draft fields');
-    await click(agent('Propose Options'));
-    const prompt = element('textarea[data-help-action=message]');
-    await browser.observed(prompt + '?.value.includes("Compare the available options and cite the evidence for each.")');
-    mark('Agent conversation', 'Propose Options', 'Added the promised instructions to the current draft');
-    mark('Agent conversation', 'Message', 'Draft receives the local prompt edit');
-    const checkbox = element('.wk-composer input[type=checkbox]:not(:disabled)');
-    await browser.observed(checkbox);
-    const before = await browser.evaluate(checkbox + '.checked');
-    await click(checkbox);
-    await browser.observed(checkbox + '?.checked===' + !before);
-    assert.equal(await browser.evaluate(checkbox + '.labels[0].textContent.trim()'), 'Send screen context');
-    mark('Agent conversation', 'Send screen context', 'Toggled the exact context choice without sending a turn');
-    const disabled = 'Array.from(document.querySelectorAll(".wk-composer label")).find(node => node.textContent.trim()==="Allow sub-agents")?.querySelector("input")?.disabled';
-    assert.equal(await browser.evaluate(disabled), true);
-    mark('Agent conversation', 'Allow sub-agents', 'Browser turns keep the documented sub-agent control disabled');
-  });
-  await step('Conversation source attachment', async () => {
-    await click(element('.wk-rail [aria-label="Evidence desk"]'));
-    await click(agent('+ Attach source'));
-    await browser.observed(element('.wk-rail [aria-label=Search]') + '?.getAttribute("aria-current")==="page" && !!document.querySelector("#wb-query")');
-    mark('Workbench task', '+ Attach source', 'Returned to the indexed project search from the conversation’s source action');
+    const add = element('ul[aria-label="Search results"] [data-help-action=add-to-context]');
+    await click(add);
+    await browser.observed(add + '?.getAttribute("aria-pressed")==="true"');
+    mark('Workbench task', '+ Add to context', 'Added the source read through the current project to the conversation context');
+    await click(workbenchNav('Context'));
+    await browser.observed('document.querySelector("main")?.innerText.includes("api/probe.rs")');
+    mark('Workbench pages', 'Context', 'The Context page showed the named indexed passage');
+    // This run has no Workbench helper, so the conversation shows how to start one. The run
+    // AIRK_WORKBENCH_SWEEP=conversation uses its message, views, instructions and evidence switch.
+    await browser.observed(scope + '?.innerText.includes("airk workbench --web --project ")');
+    for (const label of ['Copy command', 'Check again']) await browser.observed(byText(scope, 'button', label));
+    mark('Agent conversation', 'Check again', 'The conversation named the command that starts its helper');
   });
   await step('Scoped claim source and brief actions', async () => {
-    await click(element('.wk-rail [aria-label=Conflicts]'));
-    await browser.observed(element('.wk-rail [aria-label=Conflicts]') + '?.getAttribute("aria-current")==="page"');
-    const source = '[...document.querySelectorAll(".wk-source-actions")].find(node => node.getClientRects().length)';
-    await click(byText(source, 'button', 'Choose cited source'));
+    await click(workbenchNav('Context'));
+    await browser.observed(workbenchNav('Context') + '?.getAttribute("aria-current")==="page"');
+    const compare = byText(element('main'), 'summary', 'Compare sources');
+    await click(compare);
+    await browser.observed(compare + '?.parentElement.open');
+    const container = compare + '.parentElement';
+    await click(byText(container, 'button', 'Choose cited source'));
     await browser.observed(element('.wk-inspector'));
     const selector = element('select[aria-label="Claim cited source"]');
     await browser.observed(selector + '?.options.length > 1');
     await user.choose(selector, await browser.evaluate(selector + '.options[1].value'));
     await browser.observed('document.querySelector(".wk-inspector")?.innerText.includes("api/probe.rs")');
     // The same button names the inspector once the claim has its source.
-    await click(byText(source, 'button', 'Inspect source →'));
+    await click(byText(container, 'button', 'Inspect source →'));
     await browser.observed('!' + element('.wk-inspector'));
-    await click(byText(source, 'button', 'Inspect source →'));
+    await click(byText(container, 'button', 'Inspect source →'));
     await browser.observed(element('.wk-inspector'));
     mark('Workbench task', 'Inspect source →', 'Opened the actual current project’s claim source inspector');
-    await click(byText(source, 'button', 'Pin to brief'));
-    await browser.observed(byText(source, 'button', 'Unpin from brief'));
+    await click(byText(container, 'button', 'Pin to brief'));
+    await browser.observed(byText(container, 'button', 'Unpin from brief'));
     mark('Workbench task', 'Pin to brief', 'Pinned the selected source and observed the resulting unpin action');
-    await click(byText(source, 'button', '+ Add to context'));
-    await click(tab('Context'));
-    await browser.observed(scope + '?.innerText.includes("api/probe.rs")');
-    mark('Workbench task', '+ Add to context', 'The selected native passage remains present in the scoped context');
   });
 }

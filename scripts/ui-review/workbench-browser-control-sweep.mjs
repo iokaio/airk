@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the browser Workbench in a real authenticated I4 fixture.
 import assert from 'node:assert/strict';
+import { person } from '../../packages/admin/test/person.mjs';
 import { exerciseClaimSelections, nativeClaimPassages } from './workbench-claims-journey.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -8,37 +9,24 @@ import { watch } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { TERMS } from '../../packages/ui/src/terms.ts';
 
 const run = promisify(execFile);
 const q = JSON.stringify;
 const element = selector => 'document.querySelector(' + q(selector) + ')';
 const named = (selector, name) => '[...document.querySelectorAll(' + q(selector) + ')].find(node => '
   + 'node.getClientRects().length && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + q(name) + ')';
-const rail = name => named('.wk-rail nav a, .wk-rail nav button', name);
-const active = name => element('.wk-rail nav [aria-current=page][aria-label=' + q(name) + ']');
+const rail = name => '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(node => '
+  + 'node.getClientRects().length && node.querySelector(".wk-nav-label")?.textContent.trim() === ' + q(name) + ')';
+const active = name => '(' + rail(name) + ')?.getAttribute("aria-current") === "page"';
 const pageNames = [
-  ['Workflow guide', 'Choose a role and a starting question'],
-  ['Search', 'Search the project'],
-  ['Evidence desk', 'Evidence desk'],
-  ['Briefs', 'Prepare a brief'],
-  ['Conflicts', 'Compare cited claims'],
-  ['Run activity', 'Run activity'],
-  ['Change reports', 'Review the change report'],
-  ['Assignments', 'Agent sessions'],
-  ['Query records', 'Reopen project records'],
-  ['Indexes', 'Index Library'],
-  ['Agents', 'Agent sessions'],
-  ['Service', 'Service'],
-  ['Jobs and logs', 'Logs'],
-  ['Conversation', 'Review the next turn'],
-  ['Local records', 'Reopen project records'],
-  ['Workspaces', 'Project overview'],
-  ['Local model', 'Local scoring'],
-  ['Policy settings', 'Policy settings'],
+  ['Search', 'Search'],
+  ['Evidence', 'Evidence'],
+  ['Context', 'Context'],
+  ['Activity', 'Activity'],
+  ['Records', 'Records'],
+  ['Management', 'Management'],
   ['Help', 'Help'],
 ];
-const outside = new Set(['Assignments', 'Agents', 'Service', 'Jobs and logs', 'Workspaces', 'Policy settings', 'Help']);
 
 async function choose(browser, wait, selector, text) {
   await wait('!!(' + selector + ') && [...(' + selector + ').options].some(option => option.text.trim() === ' + q(text) + ')');
@@ -46,13 +34,16 @@ async function choose(browser, wait, selector, text) {
     + q(text) + ').value; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
 }
 
-export async function seedSweepFiles({ client, control, folder, project }) {
+export async function seedSweepFiles({ client, control, folder, project, notes = false }) {
   const fixture = join(folder, 'workbench-sweep');
   await mkdir(fixture);
   const files = 104;
   await Promise.all(Array.from({ length: files }, (_, number) =>
     writeFile(join(fixture, 'passage-' + String(number).padStart(3, '0') + '.rs'),
       '// AIRK isolated control verification\npub fn wb_page() { }\n', { flag: 'wx' })));
+  // More headings than one page of a Documents search holds.
+  if (notes) await writeFile(join(fixture, 'steps.md'), '# Fictional checklist\n\n'
+    + Array.from({ length: 40 }, (_, number) => '## Checklist step ' + String(number + 1).padStart(2, '0') + '\n\nFictional work.\n').join('\n'), { flag: 'wx' });
   const options = { cwd: folder, windowsHide: true, timeout: 30000, maxBuffer: 1048576 };
   const registry = await run(client, ['projects', '--runtime-dir', control, '--output', 'json'], options);
   const projects = JSON.parse(registry.stdout).projects;
@@ -89,31 +80,39 @@ export async function seedSweepFiles({ client, control, folder, project }) {
 
 export async function verifyBrowserControls(modes, ctx) {
   const { browser, entry, project, click, fill, wait, shown, check, compareRead, requests, publicCase, search, source, needle } = ctx;
+  const user = person(browser);
   const searchPath = '/admin/spaces/' + project + '/workbench/search';
   const reset = async () => {
     await browser.call('Page.navigate', { url: entry.origin + searchPath });
-    await wait(active('Search') + ' && !!document.querySelector("#wb-query")');
+    await wait(active('Search') + ' && !!document.querySelector(\'form[role=search] input[type=search]\')');
   };
-  const projectTitle = element('.wk-breadcrumb strong');
-  const projectList = element('main select[aria-label="Project"]');
-  // The Projects page opens the Workbench of the project chosen in its list.
-  async function openProject(label) {
-    await choose(browser, wait, projectList, label);
-    const open = named('main a', 'Open Workbench');
-    await wait('(' + open + ')?.pathname.includes(' + projectList + '.value)');
-    const link = { path: await browser.evaluate('(' + open + ').pathname'), name: label.replace(/ · [^·]+$/, '') };
-    await click(open);
-    return link;
+  const projectMenu = element('.project-pick select[aria-label="Project"]');
+  const projectTitle = '(' + projectMenu + ')?.selectedOptions[0]?.textContent.trim()';
+  async function switchProject(target) {
+    await wait(projectMenu + '?.options.length > 1');
+    const chosen = await browser.evaluate(`(() => {
+      const select = ${projectMenu};
+      const match = [...select.options].find(option => ${target});
+      if (!match) return null;
+      select.value = match.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return { id: match.value, name: match.text.trim(), path: '/admin/spaces/' + match.value + '/workbench/search' };
+    })()`);
+    assert.ok(chosen, 'Expected another project in the project selector');
+    await wait('location.pathname === ' + q(chosen.path) + ' && ' + active('Search'));
+    await wait(projectTitle + ' === ' + q(chosen.name));
+    return chosen;
   }
   if (modes.has('conflicts')) {
     await check('Browser compares only selected native citations', async () => {
       await reset();
-      const admitted = await browser.evaluate(projectTitle + '.innerText');
-      await click(rail('Conflicts'));
-      await wait(active('Conflicts'));
-      const emptyAction = element('.wk-claims .airk-empty-state button');
-      await click(emptyAction);
+      const admitted = await browser.evaluate(projectTitle);
+      await click(rail('Context'));
+      await wait(active('Context'));
+      await click(named('.wk-work button', 'Search the project'));
       await wait(active('Search'));
+      // A Code result has the name of the definition as its title. A passage has the name of its file.
+      await choose(browser, wait, element('select[data-help-action=search-type]'), 'Code');
       for (const { query, path } of nativeClaimPassages) {
         const after = requests.length;
         await search(query);
@@ -125,77 +124,53 @@ export async function verifyBrowserControls(modes, ctx) {
         await wait(row + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"');
         await compareRead('Indexed lines collected from ' + path, '"airk_read_file"', path, after);
       }
-      await click(rail('Conflicts'));
-      await wait(active('Conflicts'));
+      await click(rail('Context'));
+      await wait(active('Context'));
+      const compare = named('main summary', 'Compare sources');
+      await click(compare);
+      await wait('(' + compare + ')?.parentElement.open');
       const titles = await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate },
         nativeClaimPassages.map(({ path }) => path));
       assert.deepEqual(titles, nativeClaimPassages.map(({ query }) => query));
-      await click(emptyAction);
+      await click(element('.wk-claims .airk-empty-state button'));
       await wait(active('Search'));
-      assert.equal(await browser.evaluate(projectTitle + '.innerText'), admitted);
+      assert.equal(await browser.evaluate(projectTitle), admitted);
       publicCase('Browser zero, partial, complete and cleared claim selections', { titles, project: admitted });
     });
   }
   if (modes.has('navigation')) {
     await check('Browser navigation roster', async () => {
-      const labels = await browser.evaluate('[...document.querySelectorAll(".wk-rail nav a, .wk-rail nav button")].map(item => item.getAttribute("aria-label"))');
+      const labels = await browser.evaluate('[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a .wk-nav-label\')].map(item => item.textContent.trim())');
       assert.deepEqual(labels, pageNames.map(([name]) => name));
       publicCase('All browser project rail entries are present', { labels });
     });
     for (const [name, title] of pageNames) await check('Browser route ' + name, async () => {
       await reset();
-      const admitted = await browser.evaluate(projectTitle + '?.innerText');
+      const admitted = await browser.evaluate(projectTitle);
       await click(rail(name));
-      if (name === 'Indexes') {
-        await wait(element('[aria-label="Index setup"]') + '?.querySelector("[data-help-action=return-to-project]")');
-      } else {
-        const heading = outside.has(name) ? 'h1' : '.wk-header h1';
-        await wait('[...document.querySelectorAll(' + q(heading) + ')].some(node => node.getClientRects().length && node.innerText.includes(' + q(title) + '))');
-        if (!outside.has(name)) await wait(active(name));
-      }
+      await wait('[...document.querySelectorAll(".wk-header h1")].some(node => node.getClientRects().length && node.innerText.includes(' + q(title) + '))');
+      await wait(active(name));
       const path = await browser.evaluate('location.pathname');
-      if (name !== 'Service') {
-        assert.notEqual(await browser.evaluate(projectTitle + '?.innerText'), project, 'The loading shell exposes a native project ID');
-        await wait(projectTitle + '?.innerText === ' + q(admitted));
-      }
-      const nameShown = await browser.evaluate(projectTitle + '?.innerText');
-      if (name === 'Service') assert.match(path, /^\/admin\/spaces\/service\//);
-      else {
-        assert.ok(path.startsWith('/admin/spaces/' + project + '/'), 'Destination changed the admitted project');
-        assert.equal(nameShown, admitted, 'Destination should retain the admitted project name');
-      }
-      if (outside.has(name)) {
-        if (await browser.evaluate('!!(' + rail('Search') + ')')) await click(rail('Search'));
-        else {
-          const history = await browser.call('Page.getNavigationHistory');
-          const previous = history.entries[history.currentIndex - 1];
-          assert.equal(new URL(previous.url).pathname, searchPath, 'Back should target the same scoped Workbench');
-          await browser.call('Page.navigateToHistoryEntry', { entryId: previous.id });
-        }
-        await wait(active('Search'));
-        await wait(projectTitle + '?.innerText === ' + q(admitted));
-      }
+      assert.notEqual(await browser.evaluate(projectTitle), project, 'The loading shell exposes a native project ID');
+      await wait(projectTitle + ' === ' + q(admitted));
+      const nameShown = await browser.evaluate(projectTitle);
+      assert.ok(path.startsWith('/admin/spaces/' + project + '/'), 'Destination changed the admitted project');
+      assert.equal(nameShown, admitted, 'Destination should retain the admitted project name');
       publicCase('Browser opens ' + name, { heading: title, project: nameShown, path });
     });
-    await check('Browser Switch project changes the admitted project', async () => {
+    await check('Browser Project selector changes the admitted project', async () => {
       await reset();
-      await click(named('a', TERMS.switchProject));
-      await wait(projectList + '?.options.length > 1');
-      const label = await browser.evaluate('[...' + projectList + '.options].find(option => option.value !== ' + q(project) + ').text');
-      const link = await openProject(label);
+      const link = await switchProject('option.value !== ' + q(project));
       assert.ok(!link.path.includes(project));
-      await wait(active('Search'));
-      await wait('location.pathname === ' + q(link.path));
-      await wait(projectTitle + '?.innerText === ' + q(link.name));
-      publicCase('Switch project opens the selected native catalog project', link);
+      publicCase('Project selector opens the selected native catalog project', link);
       await reset();
     });
   }
   if (modes.has('recipes')) {
     await check('Browser named recipes and native continuation', async () => {
       await reset();
-      await click(rail('Local records'));
-      await wait(active('Local records'));
+      await click(rail('Records'));
+      await wait(active('Records'));
       const area = element('[aria-label="Saved searches and workflow guides"]');
       await click(named('.wk-work summary', 'Saved searches and workflow guides'));
       await choose(browser, wait, area + '?.querySelector("select")', 'combined2');
@@ -300,8 +275,8 @@ export async function verifyBrowserControls(modes, ctx) {
     await check('Browser project records browse, filters and permalink', async () => {
       await reset();
       const opened = requests.length;
-      await click(rail('Local records'));
-      await wait(active('Local records'));
+      await click(rail('Records'));
+      await wait(active('Records'));
       const section = element('[aria-labelledby="browse-project-records"]');
       const list = element('[aria-label="Project record results"]');
       const request = row => row.payload.includes('"view":"project_list"');
@@ -361,8 +336,8 @@ export async function verifyBrowserControls(modes, ctx) {
   if (modes.has('evidence')) {
     await check('Browser native partial evidence and continuation', async () => {
       await reset();
-      await click(rail('Evidence desk'));
-      await wait(active('Evidence desk'));
+      await click(rail('Evidence'));
+      await wait(active('Evidence'));
       const area = element('[aria-label="Project evidence"]');
       await choose(browser, wait, area + '?.querySelector("select")', 'combined2');
       const form = area + '?.querySelector("form:has(input)")';
@@ -389,70 +364,61 @@ export async function verifyBrowserControls(modes, ctx) {
   if (modes.has('tree')) {
     await check('Browser native project tree, status and continuation', async () => {
       await reset();
+      await click(element('[data-help-action=browse-files]'));
       const tree = element('.wk-project-tree');
       const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
-      await click(index + '?.querySelector("summary")');
-      const root = index + '?.querySelector(":scope > details.wk-tree-node")';
-      await wait(root);
-      await shown(index, 'Update monitoring');
       const start = requests.length;
-      await click(root + '.querySelector("summary")');
-      const item = named('.wk-project-tree details > summary span', source);
+      await click(index + '?.querySelector("summary")');
+      await shown(index, 'Update monitoring');
+      const item = '[...document.querySelectorAll(".wk-project-tree button.wk-tree-file:not(.wk-tree-action)")].find(node => node.getClientRects().length && node.textContent.trim() === ' + q(source) + ')';
       const listing = await compareRead('Browser tree root lists native indexed files', '"airk_list_files"', source, start);
       assert.ok(listing.ranking.length, 'The native root should return at least one indexed file');
       await wait(item);
       const more = named('.wk-project-tree button', 'Load more files');
       await wait(more);
-      const before = await browser.evaluate(root + '.querySelectorAll(":scope > details").length');
+      const before = await browser.evaluate(index + '.querySelectorAll("button.wk-tree-file:not(.wk-tree-action)").length');
       const next = requests.length;
       await click(more);
       const second = await compareRead('Browser tree reads the next qualified file page', '"airk_list_files"', 'workbench-sweep/', next);
       assert.ok(second.ranking.length);
 
       assert.deepEqual(second.publication_vector.members, listing.publication_vector.members);
-      await wait(root + '.querySelectorAll(":scope > details").length > ' + before);
-      await click(item + '?.closest("summary")');
-      const open = '[...(' + item + ')?.closest("details")?.querySelectorAll("button") ?? []]'
-        + '.find(button => button.textContent.trim() === "Open cited file")';
+      await wait(index + '.querySelectorAll("button.wk-tree-file:not(.wk-tree-action)").length > ' + before);
       const opened = requests.length;
-      await click(open);
+      await click(item);
       await compareRead('Browser tree opens and verifies the chosen original', '"airk_file_info"', source, opened);
-      await shown(element('.wk-work'), 'Original matches the indexed copy');
-      const tools = element('.wk-project-actions');
-      await click(tools + '?.querySelector("summary")');
+      await shown(element('section[aria-label="Indexed file"]'), 'Original matches the indexed copy');
+      await click(rail('Management'));
+      await wait(active('Management'));
       const refresh = requests.length;
       await click(element('[data-help-action="refresh-project"]'));
       const refreshed = await compareRead('Browser Refresh project rereads the native project',
         row => row.operation === 'project.describe', project, refresh);
       assert.equal(refreshed.project_id, project);
-      await wait(index);
       publicCase('Refresh project reopens the same admitted indexed project', { project });
     });
   }
   if (modes.has('search')) {
-    await check('Browser Global search and scope picker', async () => {
+    await check('Browser Search shortcut and scope picker', async () => {
       await reset();
-      const header = element('input[aria-label="Global project search"]');
+      const searchBox = element('form[role=search] input[type=search]');
       await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', modifiers: 2 });
-      await wait('document.activeElement === ' + header);
-      await fill(header, needle);
+      await wait('document.activeElement === ' + searchBox);
+      await fill(searchBox, needle);
       const from = requests.length;
-      await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-      await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-      await compareRead('Global search routes to scoped native search', '"query":"' + needle + '"', source, from);
-      await shown(element('[aria-labelledby=wb-results]'), source);
-      const options = element('.wk-search-options');
-      await click(options + '?.querySelector("summary")');
-      const index = element('#wb-search-index');
+      await user.key('Enter');
+      await compareRead('Search shortcut routes to scoped native search', '"query":"' + needle + '"', source, from);
+      await shown(element('ul[aria-label="Search results"]'), source);
+      const index = element('select[data-help-action=search-scope]');
       await choose(browser, wait, index, 'combined2');
-      const select = element('#wb-search-kind');
+      const select = element('select[data-help-action=search-type]');
       const choices = await browser.evaluate('[...(' + select + ').options].map(option => option.text.trim())');
       assert.ok(choices.length >= 3);
       for (const kind of choices) {
         await choose(browser, wait, select, kind);
         const start = requests.length;
         await search(needle);
-        const term = kind === 'Documents' ? 'name' : 'query';
+        const term = kind === 'Document facts by name' ? 'name' : 'query';
         const operation = q(term) + ':' + q(needle);
         await compareRead('Browser scoped Search kind ' + kind, operation, undefined, start);
         const call = requests.slice(start).find(row => row.payload.includes(operation));
@@ -460,48 +426,36 @@ export async function verifyBrowserControls(modes, ctx) {
       }
       publicCase('Browser search kind and folder pickers retain the chosen native index', { choices });
     });
-    await check('Browser role guide, folder observations and original source', async () => {
+    await check('Browser folder observations and original source', async () => {
       await reset();
-      await click(rail('Workflow guide'));
-      const applyRole = named('.wk-work button', 'Use Developer search');
-      await click(applyRole);
-      assert.ok((await browser.evaluate(element('#wb-query') + '?.value'))?.trim());
-      await click(rail('Search'));
       await search(needle);
-      await shown(element('[aria-labelledby=wb-results]'), source);
-      const card = element('[aria-labelledby=wb-results] [data-help-action=open-citation]');
+      await shown(element('ul[aria-label="Search results"]'), source);
+      const card = element('ul[aria-label="Search results"] [data-help-action=open-citation]');
       const read = requests.length;
       await click(card);
-      await click(named('.wk-work button', 'Inspect source →'));
       await compareRead('Browser opens the verified indexed source and its original-source check', '"airk_read_file"', source, read);
-      await shown(element('.wb-viewer'), needle);
-      await shown(element('.wb-viewer'), source);
-      await click(named('button', 'Close viewer'));
-      const coverage = named('.wk-work summary', 'Searched and skipped folders');
-      await click(coverage);
-      await shown('(' + coverage + ')?.parentElement', 'combined2');
-      publicCase('Browser displays the selected role, actual source and scoped folder summary');
+      await shown(element('ul[aria-label="Search results"] .passage'), needle);
+      await click(named('ul[aria-label="Search results"] .passage button', 'Close'));
+      const details = element('main section.wk-task > details');
+      await click(details + '?.querySelector("summary")');
+      await shown(details, 'combined2');
+      publicCase('Browser displays the actual source and scoped folder summary');
     });
     await check('Browser explicitly scoped multi-folder search', async () => {
       await reset();
-      await click(named('a', TERMS.switchProject));
-      await wait('[...(' + projectList + '?.options ?? [])].some(option => option.text.startsWith("Fictional Project 0 · "))');
-      await openProject(await browser.evaluate('[...' + projectList + '.options].find(option => option.text.startsWith("Fictional Project 0 · ")).text'));
-      await wait(active('Search'));
-      const options = element('.wk-search-options');
-      await click(options + '?.querySelector("summary")');
-      await choose(browser, wait, element('#wb-search-index'), 'Entire index set');
+      await switchProject('option.text.trim() === "Fictional Project 0"');
+      await choose(browser, wait, element('select[data-help-action=search-scope]'), 'Entire project');
       const start = requests.length;
       await search(needle);
       await compareRead('Browser searches both native folder members in the selected project', q(needle), source, start);
       const request = JSON.parse(requests.slice(start).find(row => row.payload.includes(q(needle))).payload);
       assert.equal(request.selection.index_ids.length, 2);
-      const summary = named('.wk-work summary', 'Searched and skipped folders');
-      if (!await browser.evaluate('(' + summary + ')?.parentElement.open')) await click(summary);
-      await shown('(' + summary + ')?.parentElement', 'combined0');
-      await shown('(' + summary + ')?.parentElement', 'combined1');
+      const details = element('main section.wk-task > details');
+      if (!await browser.evaluate('(' + details + ')?.open')) await click(details + '?.querySelector("summary")');
+      await shown(details, 'combined0');
+      await shown(details, 'combined1');
       const after = requests.length;
-      await choose(browser, wait, element('#wb-search-index'), 'combined0');
+      await choose(browser, wait, element('select[data-help-action=search-scope]'), 'combined0');
       await search(needle);
       await compareRead('Browser narrows the native read to one of the project folders', q(needle), source, after);
       const narrowed = JSON.parse(requests.slice(after).find(row => row.payload.includes(q(needle))).payload);
@@ -512,13 +466,18 @@ export async function verifyBrowserControls(modes, ctx) {
     });
     await check('Browser Local scoring loads the real service status', async () => {
       await reset();
-      await click(rail('Local model'));
-      await wait(active('Local model'));
-      await wait(element('.wk-scoring-status details[open]'));
-      const status = await browser.evaluate(element('.wk-scoring-status details[open]') + '.innerText');
+      await search(needle);
+      const details = element('main section.wk-task > details');
+      if (!await browser.evaluate('(' + details + ')?.open')) await click(details + '?.querySelector("summary")');
+      const section = details + '?.querySelector(\'section[aria-label="Local scoring"]\')';
+      await wait(section);
+      const status = await browser.evaluate(section + '.innerText');
       assert.match(status, /scor/i);
       assert.doesNotMatch(status, /Local scoring status is unavailable/);
-      publicCase('Browser renders admitted local scoring details', { status });
+      await browser.call('Page.navigate', { url: entry.origin + searchPath + '#local-scoring' });
+      // The old address loads another page, so the look can end with the first page.
+      await user.see('location.pathname === "/admin/spaces/service/manage/scoring"');
+      publicCase('Browser renders admitted local scoring details and redirects the old bookmark', { status });
     });
   }
 }

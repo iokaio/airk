@@ -292,7 +292,14 @@ passage locators and the titles displayed for the selected roles. No agent
 turn is needed. For the Code recipe journey, set
 `AIRK_WORKBENCH_EDITOR_RECIPE_SEED_RECEIPT` to a fresh checked sibling of the
 editor receipt and set `AIRK_VERIFY_ASSET_COMMIT` for the headless recipe seed.
-The tree and evidence sweeps index 104 disposable files through the verified
+Run `AIRK_WORKBENCH_SWEEP=conversation` to use the Search and conversation
+controls at a person's pace: the missing helper, Collapse, passages, file lines,
+the outgoing review, the Project menu, Find unindexed folders, and a search, a
+passage and an added row that fail and recover. It needs the deterministic owner
+below, starts it after the page has shown that the helper is missing, and reads
+each result back from the request or reply of the service.
+The tree, evidence and conversation sweeps index 104 disposable
+files through the verified
 private `airk` executable and pause the fixture index after publication.
 The Code profile redirects each agent configuration home under its owned
 scratch folder before opening the window. The browser and headless owner
