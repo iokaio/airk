@@ -135,12 +135,12 @@
       {
         "id": "airk.gettingStarted",
         "title": "Get Started with AIRK",
-        "description": "Set up AIRK Service, add a folder in AIRK Management and search it from VS Code.",
+        "description": "Install and start AIRK Service, then index a folder and search it from VS Code.",
         "steps": [
           {
             "id": "airk.installServiceStep",
             "title": "Install and start AIRK Service",
-            "description": "AIRK Service keeps the indexes on this computer. [Install AIRK Service](command:airk.downloadService) if it is missing, or [Start AIRK Service](command:airk.serviceStart) if it is stopped.",
+            "description": "AIRK Service runs locally. Install it, then wait for this window to connect.\n[Install AIRK Service](command:airk.downloadService)\n[Start AIRK Service](command:airk.serviceStart)",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "AIRK Service indexes saved files on this computer."
@@ -152,7 +152,7 @@
           {
             "id": "airk.trustWorkspaceStep",
             "title": "Trust this workspace",
-            "description": "Trust the workspace and allow AIRK to run on this computer. [Manage Workspace Trust](command:airk.manageWorkspaceTrust) or [Enable Native Execution](command:airk.enableNativeExecution) in your user settings.",
+            "description": "AIRK can search this workspace after you trust it and allow native execution.\n[Manage Workspace Trust](command:airk.manageWorkspaceTrust)\n[Enable Native Execution](command:airk.enableNativeExecution)",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "AIRK works with saved files in a trusted workspace."
@@ -164,7 +164,7 @@
           {
             "id": "airk.indexStep",
             "title": "Add a folder",
-            "description": "[Open Indexes and Sources](command:airk.management2.indexes) and add the folder. Wait until text search is ready.",
+            "description": "Choose a source folder in AIRK Management. Wait for the text index to be ready.\n[Add a folder](command:airk.management2.indexes)",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "AIRK makes saved files searchable in a local index."
@@ -176,7 +176,7 @@
           {
             "id": "airk.searchStep",
             "title": "Search it",
-            "description": "[Open Workbench](command:airk.workbench2.open) and search the folder. Each result points back to its source.",
+            "description": "Search the indexed project in Workbench. Open a result to read the passage it cites.\n[Open Workbench](command:airk.workbench2.open)",
             "media": {
               "image": "images/local-evidence.png",
               "altText": "Search uses local files and points back to the source."
@@ -187,8 +187,8 @@
           },
           {
             "id": "airk.setupAgentStep",
-            "title": "Connect an agent (optional)",
-            "description": "[Connect Coding Agent](command:airk.setupAgent) to use AIRK with Claude Code, Codex or Copilot Chat. [Open Agents](command:airk.management2.agents) for Google Antigravity and other agents or to check a connection.",
+            "title": "Connect an agent",
+            "description": "Optional. Connect Claude Code, Codex or GitHub Copilot Chat. Set the folder default when prompted so your agent can search it. See Agents for Grok, Google Antigravity and other connection options.\n[Connect Coding Agent…](command:airk.setupAgent)\n[Open Agents](command:airk.management2.agents)",
             "media": {
               "image": "images/local-evidence.png",
               "altText": "Coding agents can use the same local AIRK Service."
@@ -219,7 +219,6 @@
       {
         "command": "airk.openAdmin",
         "title": "Open Management in Browser",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution",
         "category": "AIRK"
       },
       {
@@ -275,8 +274,7 @@
       {
         "command": "airk.setupAgent",
         "category": "AIRK",
-        "title": "Connect Coding Agent…",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        "title": "Connect Coding Agent…"
       },
       {
         "command": "airk.reconnectAgents",
@@ -286,8 +284,7 @@
       {
         "command": "airk.manageVscodeMcp",
         "category": "AIRK",
-        "title": "VS Code / Copilot MCP Controls",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        "title": "VS Code / Copilot MCP Controls"
       },
       {
         "category": "AIRK",
@@ -364,8 +361,7 @@
         "category": "AIRK",
         "command": "airk.workbench2.searchSelection",
         "title": "Search Selection in Workbench",
-        "shortTitle": "Search Selection in AIRK Workbench",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        "shortTitle": "Search Selection in AIRK Workbench"
       }
     ],
     "configuration": [

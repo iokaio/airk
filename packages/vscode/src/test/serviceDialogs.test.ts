@@ -29,17 +29,22 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     let repaired = false;
     let definitions = 0;
     let setupHtml = '';
+    const reviewTabs: string[] = [];
+    let reveals = 0;
     const window = {
         showInformationMessage: async (...args: string[]) => { information.push(args); return undefined; },
-        createWebviewPanel: () => ({
-            reveal() {},
+        createWebviewPanel: (_type: string, title: string) => {
+            reviewTabs.push(title);
+            return {
+            reveal() { reveals++; },
             dispose() {},
             onDidDispose: () => ({ dispose() {} }),
             webview: {
                 set html(value: string) { setupHtml = value; },
                 onDidReceiveMessage: () => ({ dispose() {} }),
             },
-        }),
+            };
+        },
         showQuickPick: async (items: { label: string }[]) => {
             quickPickLabels.push(items.map(item => item.label));
             const choice = picks.shift();
@@ -113,7 +118,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         agentReport: (_severity: string, _title: string, summary: { status: string }) => notices.push(summary.status),
         ...(!legacyFailure ? { notify: (_severity: string, message: string) => notices.push(message) } : {}),
     }) as import('../serviceExtension').SplitExtension;
-    return { extension, nativeCalls, quickPickLabels, modals, states, notices, information, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, definitions: () => definitions };
+    return { extension, nativeCalls, quickPickLabels, modals, states, notices, information, warnings, commands, setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions };
 }
 
 test('the old terminal command failure warns and opens local recovery without interrupting service refresh',
@@ -154,7 +159,7 @@ test('a recorded setup failure offers direct plain review in Service and recover
     ]]);
     assert.deepEqual(f.commands, ['airk.reviewSetupAttempt']);
     await f.extension.reviewSetupAttempt();
-    assert.match(f.setupHtml(), /Setup completed\. AIRK could not confirm that the installed service is ready\./);
+    assert.match(f.setupHtml(), /AIRK Service was not confirmed ready after installation[.]/);
     assert.match(f.setupHtml(), /Check again/);
     assert.match(f.setupHtml(), /Install manually/);
 });
@@ -216,7 +221,7 @@ test('a failed setup attempt retains exact exit evidence across reload', async t
                 check: async () => ({ kind: 'not_installed', predecessor: false }),
             });
             await reloaded.extension.reviewSetupAttempt();
-            assert.match(reloaded.setupHtml(), /Setup completed\. AIRK could not confirm that the installed service is ready\./);
+            assert.match(reloaded.setupHtml(), installerExited ? /AIRK Service was not confirmed ready after installation[.]/ : /The setup attempt stays recorded[.]/);
             assert.match(reloaded.setupHtml(), /Check again/);
         });
     }
@@ -265,7 +270,8 @@ test('Clear this attempt explains why it is disabled and removes the waiting not
                 assert.doesNotMatch(html, waiting);
             } else {
                 assert.match(clear[1] ?? '', /(^| )disabled( |$)/);
-                assert.match(html, waiting);
+                assert.doesNotMatch(html, waiting);
+                assert.match(html, /The setup attempt stays recorded[.]/);
             }
         });
     }
@@ -360,10 +366,28 @@ test('an older setup mark stays visible with the reason it cannot be cleared', a
     const f = fixture([]);
     Object.assign(f.extension, { context: { globalState: { get: () => true } } });
     await f.extension.reviewSetupAttempt();
-    assert.match(f.setupHtml(), /could not be|unavailable/);
+    assert.match(f.setupHtml(), /Setup outcome unknown/);
     assert.match(f.setupHtml(), /<button [^>]*disabled>Clear this attempt/);
-    assert.match(f.setupHtml(), /AIRK confirms the installer has exited/);
+    assert.match(f.setupHtml(), /The setup attempt stays recorded[.]/);
+    assert.doesNotMatch(f.setupHtml(), /becomes available/);
     assert.match(f.setupHtml(), /Install manually/);
+});
+
+test('the setup review reuses one tab and distinguishes a running installer from an unknown exit', async () => {
+    const f = fixture([]);
+    const id = 'fictional-attempt';
+    const live = { id, installerExited: false };
+    Object.assign(f.extension, { setupAttemptId: id, context: { globalState: { get: () => live } } });
+    await f.extension.reviewSetupAttempt();
+    assert.match(f.setupHtml(), /An AIRK installer is still running[.] Wait for it to finish, then check again[.]/);
+    assert.match(f.setupHtml(), /<button class="primary" id="check-again">Check again/);
+
+    Object.assign(f.extension, { setupAttemptId: undefined });
+    await f.extension.reviewSetupAttempt();
+    assert.deepEqual(f.reviewTabs, ['Review Setup Attempt']);
+    assert.equal(f.reveals(), 1);
+    assert.match(f.setupHtml(), /The setup attempt stays recorded[.]/);
+    assert.doesNotMatch(f.setupHtml(), /still running|becomes available/);
 });
 
 test('status bar command and tooltip match every base service state', () => {

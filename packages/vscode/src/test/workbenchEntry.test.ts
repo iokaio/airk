@@ -7,7 +7,20 @@ import test from 'node:test';
 
 test('the walkthrough completes on setup facts and Search Selection is editor-context only', () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
-    const steps = manifest.contributes.walkthroughs[0].steps as { completionEvents: string[]; description: string }[];
+    const walkthrough = manifest.contributes.walkthroughs[0];
+    const steps = walkthrough.steps as { title: string; completionEvents: string[]; description: string }[];
+    assert.equal(walkthrough.description, 'Install and start AIRK Service, then index a folder and search it from VS Code.');
+    assert.deepEqual(steps.map(step => step.title), [
+        'Install and start AIRK Service', 'Trust this workspace', 'Add a folder', 'Search it', 'Connect an agent',
+    ]);
+    assert.deepEqual(steps.map(step => step.description.split('\n').slice(1)), [
+        ['[Install AIRK Service](command:airk.downloadService)', '[Start AIRK Service](command:airk.serviceStart)'],
+        ['[Manage Workspace Trust](command:airk.manageWorkspaceTrust)', '[Enable Native Execution](command:airk.enableNativeExecution)'],
+        ['[Add a folder](command:airk.management2.indexes)'],
+        ['[Open Workbench](command:airk.workbench2.open)'],
+        ['[Connect Coding Agent…](command:airk.setupAgent)', '[Open Agents](command:airk.management2.agents)'],
+    ]);
+    assert.match(steps[4].description, /^Optional[.]/);
     assert.deepEqual(steps.map(step => step.completionEvents[0]), [
         'onContext:airk.serviceState == ready',
         'onContext:isWorkspaceTrusted && config.airk.runtime.nativeExecution',
@@ -20,6 +33,26 @@ test('the walkthrough completes on setup facts and Search Selection is editor-co
         .some(item => item.command === 'airk.workbench2.searchSelection' && item.when === 'editorHasSelection'));
     assert.ok(!(manifest.contributes.keybindings ?? []).some(
         (item: { command: string }) => item.command === 'airk.workbench2.searchSelection'));
+});
+
+test('the untrusted Command Palette has all 28 reviewed AIRK commands', () => {
+    const { contributes } = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    const hidden = contributes.menus.commandPalette as { command: string; when: string }[];
+    assert.deepEqual(hidden, [{ command: 'airk.workbench2.runRecordRequest', when: 'false' }]);
+    const visible = (contributes.commands as { command: string; title: string; category: string; enablement?: string }[])
+        .filter(item => item.command !== 'airk.workbench2.runRecordRequest');
+    assert.ok(visible.every(item => item.enablement === undefined));
+    assert.deepEqual(visible.map(item => item.category + ': ' + item.title).sort(), [
+        'AIRK: Show Setup', 'AIRK: Open Workbench', 'AIRK: Open Management', 'AIRK: Open Management in Browser',
+        'AIRK: Install AIRK Service', 'AIRK: Start AIRK Service', 'AIRK: Connect / Reconnect Service',
+        'AIRK: Check for AIRK Service Again', 'AIRK: AIRK Service Installation Instructions', 'AIRK: Review Setup Attempt',
+        'AIRK: Manage Service and Recovery', 'AIRK: Manage Workspace Trust', 'AIRK: Enable Native Execution',
+        'AIRK: Show Extension Output', 'AIRK: Manage Indexes and Sources', 'AIRK: Manage Jobs and Logs',
+        'AIRK: Choose Folders for This Window', 'AIRK: Review Changes and Agent Facts', 'AIRK: Open Agents',
+        'AIRK: Connect Coding Agent…', 'AIRK: Repair Agent Connections…', 'AIRK: VS Code / Copilot MCP Controls',
+        'AIRK: Search Selection in Workbench', 'AIRK: Read and Export Workbench Records', 'AIRK: Manage Record Settings',
+        'AIRK: Local Scoring Status', 'AIRK: Open Help', 'AIRK: Feedback and Issue Reporting',
+    ].sort());
 });
 
 test('the AIRK entry opens the editor and reports a corrective action for the launcher failure', async () => {

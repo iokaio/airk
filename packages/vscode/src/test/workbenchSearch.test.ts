@@ -523,10 +523,51 @@ test('tree search sends exact native node filters and refuses foreign hits befor
     } finally {panel.dispose();}
 });
 
+test('Search Selection explains a closed gate or missing editor and never searches an empty or cancelled prompt', async () => {
+    const f = vscodeFixture();
+    const notifications: string[][] = [];
+    let prompts = 0;
+    const window = f.stub.window as typeof f.stub.window & {
+        showInformationMessage(...args: string[]): Promise<undefined>;
+        showInputBox(options: { prompt: string; value?: string }): Promise<string | undefined>;
+    };
+    window.showInformationMessage = async (...args) => { notifications.push(args); return undefined; };
+    window.showInputBox = async options => {
+        prompts++;
+        assert.equal(options.prompt, 'Search AIRK for…');
+        assert.equal(options.value, 'settlement');
+        return prompts === 1 ? undefined : '  ';
+    };
+    const editor = window.activeTextEditor;
+    const { api } = loadWithVscode(f.stub);
+    const owner = api.registerWorkbenchVscode(f.context, f.host, { session: f.session, state: { kind: 'ready' } } as any, { appendLine() {} });
+    try {
+        const search = f.commands.get('airk.workbench2.searchSelection')!;
+        f.stub.workspace.isTrusted = false;
+        await search();
+        assert.deepEqual(notifications.shift(), ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust']);
+        f.stub.workspace.isTrusted = true;
+        Object.assign(window, { activeTextEditor: undefined });
+        await search();
+        assert.deepEqual(notifications.shift(), ['Open a file to search from its selection.', 'Open Workbench']);
+        Object.assign(window, { activeTextEditor: {
+            ...editor, selection: { active: {} }, document: {
+                getWordRangeAtPosition: () => ({}),
+                getText: (range: unknown) => range === window.activeTextEditor.selection ? '' : 'settlement',
+            },
+        } });
+        await search();
+        await search();
+        assert.equal(prompts, 2);
+        assert.equal(f.invocations.length, 0);
+        assert.equal(f.panels.length, 0);
+    } finally { owner.dispose(); }
+});
+
 test('Workbench 2 commands open the editor panel and carry the selected query through one read only', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const output: string[] = [];
-    const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session } as any, { appendLine: (line: string) => output.push(line) });
+    const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session, state: { kind: 'ready' } } as any, { appendLine: (line: string) => output.push(line) });
     assert.deepEqual([...f.commands.keys()], [
         'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open',
         'airk.workbench2.searchSelection', 'airk.feedback',

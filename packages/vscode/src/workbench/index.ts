@@ -8,6 +8,8 @@ import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
 import { presentError } from '../errorCatalog';
+import { nativeExecutionAllowed } from '../nativeGate';
+import { ACTION_LABELS, guidance } from '../airkctl/status/guidance';
 import { resultWorkbenchDestinations } from '../management/impact/resultData';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
@@ -48,15 +50,46 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         };
         return routed.openDestination ? routed.openDestination(destination) : panel.open();
     };
+    const canSearchSelection = async (): Promise<boolean> => {
+        const state: AirkctlState = !vscode.workspace.isTrusted ? { kind: 'gated', reason: 'workspace_untrusted' }
+            : !nativeExecutionAllowed() ? { kind: 'gated', reason: 'native_execution_disabled' }
+            : airkctl.state;
+        if (state.kind === 'ready') return true;
+        const advice = guidance(state);
+        const action = advice.actions.at(0);
+        const label = action ? ACTION_LABELS[action] : 'Show Setup';
+        if (await vscode.window.showInformationMessage('AIRK: ' + advice.message, label) === label) {
+            await vscode.commands.executeCommand(action ?? 'airk.showSetup');
+        }
+        return false;
+    };
     const searchSelection = async () => {
+        if (!await canSearchSelection()) return;
         const editor = vscode.window.activeTextEditor;
-        const selected = editor?.document.getText(editor.selection) ?? '';
-        const query = normalizeSelection(selected);
+        if (!editor) {
+            const action = 'Open Workbench';
+            const choice = await vscode.window.showInformationMessage('Open a file to search from its selection.', action);
+            if (choice === action) await vscode.commands.executeCommand('airk.workbench2.open');
+            return;
+        }
+        const selected = editor.document.getText(editor.selection);
+        let query = normalizeSelection(selected);
         if (selected.trim() && !query) {
             await vscode.window.showWarningMessage('Select a search query of up to 4,096 UTF-8 bytes.');
             return;
         }
-        await panel.open(query, editor?.document.uri);
+        if (!query) {
+            const word = editor.document.getWordRangeAtPosition(editor.selection.active);
+            const value = word ? editor.document.getText(word) : undefined;
+            const entered = await vscode.window.showInputBox({
+                prompt: 'Search AIRK for…',
+                value,
+                validateInput: input => input.trim() && !normalizeSelection(input) ? 'Use up to 4,096 UTF-8 bytes.' : undefined,
+            });
+            query = entered === undefined ? undefined : normalizeSelection(entered);
+            if (!query || !await canSearchSelection()) return;
+        }
+        await panel.open(query, editor.document.uri);
     };
     const openRecords = () => vscode.commands.executeCommand('airk.management2.records');
     const exportRecords = async () => {

@@ -6,8 +6,14 @@ import test from 'node:test';
 import type { AirkctlState } from '../airkctl/states';
 
 type Child = { label?: string; command?: { command: string } };
-type ViewProvider = { getChildren(): readonly Child[] | PromiseLike<readonly Child[]> };
+type ViewProvider = { getChildren(item?: Child): readonly Child[] | PromiseLike<readonly Child[]> };
 type Command = (...args: unknown[]) => unknown;
+
+async function sidebarRows(provider: ViewProvider, section: string): Promise<readonly Child[]> {
+    const group = (await provider.getChildren()).find(item => item.label === section);
+    assert.ok(group, section + ' belongs in the sidebar.');
+    return provider.getChildren(group);
+}
 
 async function inExtension(state: AirkctlState, verify: (host: {
     provider: ViewProvider;
@@ -20,6 +26,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
     holdCheck(error?: Error): { entered: Promise<void>; release(): void };
     emitState(state: AirkctlState): void;
     nativeStarts(): number;
+    discoveryReads(): number;
+    installTabs(): number;
+    reveals(): number;
     modals: { message: string; detail: string }[];
     output: string[];
     installerDownloads(): number;
@@ -30,6 +39,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     check?: Error;
     start?: Error;
     blockedSetup?: boolean;
+    untrusted?: boolean;
     offer?: import('../airkctl/bootstrap/controller').InstallerOffer;
 } = {}): Promise<void> {
     const disposable = () => ({ dispose() {} });
@@ -40,6 +50,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
     const output: string[] = [];
     let workbenchOpens = 0;
     let nativeStarts = 0;
+    let discoveryReads = 0;
+    let installTabs = 0;
+    let reveals = 0;
     let provider: ViewProvider | undefined;
     let stateListener: ((state: AirkctlState) => void) | undefined;
     let startEntered: (() => void) | undefined;
@@ -70,8 +83,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
         window: {
             createOutputChannel: () => ({ ...disposable(), appendLine: (line: string) => { output.push(line); } }),
             createStatusBarItem: () => status,
-            createWebviewPanel: () => ({
-                ...disposable(),
+            createWebviewPanel: () => {
+                installTabs++;
+                return {
+                ...disposable(), reveal: () => { reveals++; },
                 onDidDispose: disposable,
                 webview: {
                     set html(value: string) { setupHtml = value; },
@@ -80,7 +95,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
                         return disposable();
                     },
                 },
-            }),
+                };
+            },
             createTreeView(view: string, options: { treeDataProvider: typeof provider }) {
                 assert.equal(view, 'airk.workbenchLauncher');
                 provider = options.treeDataProvider;
@@ -103,7 +119,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
         },
         workspace: {
             workspaceFolders: [],
-            isTrusted: !options.blockedSetup,
+            isTrusted: !options.blockedSetup && !options.untrusted,
             getConfiguration: () => ({ inspect: () => ({ defaultValue: true, globalValue: !options.blockedSetup }), get: (key: string) => key !== 'mcp.registrationEnabled' }),
             onDidChangeWorkspaceFolders: disposable,
             onDidGrantWorkspaceTrust: disposable,
@@ -124,6 +140,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
             Airkctl: class {
                 get state() { return state; }
                 async check() {
+                    discoveryReads++;
                     checkEntered?.();
                     if (checkGate) await checkGate;
                     const heldError = checkError;
@@ -178,6 +195,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
             assert.ok(provider, 'Activation must register the AIRK view.');
             await verify({
                 provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
+                discoveryReads: () => discoveryReads, installTabs: () => installTabs, reveals: () => reveals,
                 modals, output, installerDownloads: () => installerDownloads,
                 releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
                 sendSetupMessage: async message => { await setupMessage?.(message); },
@@ -206,10 +224,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
 
 test('the AIRK sidebar shows setup and routes without opening or closing its editor', async () => {
     await inExtension({ kind: 'not_installed', predecessor: false }, async host => {
-        const labels = (await host.provider.getChildren()).map(item => item.label);
-        for (const expected of ['AIRK Service is not installed', 'Open Workbench', 'Open Management', 'Recent projects']) {
-            assert.ok(labels.includes(expected), expected + ' belongs in the sidebar.');
-        }
+        assert.deepEqual((await host.provider.getChildren()).map(item => item.label), ['Setup', 'Open', 'Recent projects']);
+        assert.deepEqual((await sidebarRows(host.provider, 'Setup')).map(item => item.label),
+            ['AIRK Service is not installed', 'Workspace is trusted', 'Native execution is on']);
+        assert.deepEqual((await sidebarRows(host.provider, 'Open')).map(item => item.label),
+            ['Open Workbench', 'Open Management', 'Help']);
+        assert.equal((await sidebarRows(host.provider, 'Recent projects'))[0].label,
+            'Recent projects appear when AIRK Service is running.');
+        host.emitState({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' });
+        assert.equal((await sidebarRows(host.provider, 'Recent projects'))[0].label, 'No recent projects.');
         assert.equal(host.workbenchOpens(), 0);
         assert.ok(!host.commands.includes('workbench.action.closeSidebar'));
     });
@@ -219,7 +242,7 @@ test('a command refused while the service is stopped produces one actionable not
     await inExtension({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false }, async host => {
         const connect = host.registered.get('airk.setupAgent');
         assert.ok(connect, 'Activate the actual Connect Coding Agent command.');
-        await assert.rejects(async () => connect(), /AIRK Service is installed but not running/);
+        await connect();
         assert.deepEqual(host.notifications, [[
             'AIRK: AIRK Service is installed but not running.',
             'Start', 'Check again',
@@ -238,7 +261,7 @@ test('Start AIRK Service reports starting and removes its own action while the n
         assert.match(host.status.text ?? '', /starting/i);
         assert.equal(host.status.command, undefined);
         assert.match(String(host.status.tooltip), /Wait for the service check to finish/);
-        const row = (await host.provider.getChildren()).find(item => item.label === 'AIRK Service is starting');
+        const row = (await sidebarRows(host.provider, 'Setup')).find(item => item.label === 'AIRK Service is starting');
         assert.ok(row);
         assert.equal(row.command, undefined);
         await start();
@@ -259,7 +282,7 @@ test('a failed Start restores the stopped status action', async () => {
         await assert.rejects(async () => start(), /fictional start failure/);
         assert.equal(host.status.command, 'airk.serviceStart');
         assert.match(String(host.status.tooltip), /Click to start AIRK Service/);
-        const row = (await host.provider.getChildren()).find(item => item.label === 'AIRK Service is not running');
+        const row = (await sidebarRows(host.provider, 'Setup')).find(item => item.label === 'AIRK Service is not running');
         assert.equal(row?.command?.command, 'airk.serviceStart');
     }, { start: Error('fictional start failure') });
 });
@@ -321,7 +344,13 @@ test('automatic setup shows every blocked prerequisite and its action before dis
         assert.equal(host.releaseDiscoveries(), 0);
         assert.equal(host.installerDownloads(), 0);
         assert.equal(host.modals.length, 0);
+        await install();
+        assert.equal(host.installTabs(), 1);
+        assert.equal(host.reveals(), 1);
         const html = host.setupHtml();
+        assert.match(html, /Automatic installation needs these changes before it can continue[.]/);
+        assert.match(html, /<h2>Use manual installation on this host<[/]h2>/);
+        assert.equal(html.match(/>Check again<[/]button>/g)?.length, 1);
         for (const control of ['Manage Workspace Trust', 'Enable Native Execution', 'Install manually', 'Check again', 'Review Setup Attempt']) {
             assert.ok(html.includes(control), 'Show the recovery action ' + control + '.');
         }
@@ -359,4 +388,21 @@ test('a gated window gives one notification for each observed prerequisite', asy
             ['AIRK: Native execution is off. AIRK cannot run on this computer from this window.', 'Enable Native Execution'],
         ]);
     });
+});
+
+test('palette commands explain workspace trust without starting discovery', async () => {
+    await inExtension({ kind: 'ready', version: '1.9.1', capabilities: [], disabled: [], signature: 'signed' }, async host => {
+        const readers = host.discoveryReads();
+        for (const id of ['airk.openAdmin', 'airk.setupAgent', 'airk.manageVscodeMcp']) {
+            const command = host.registered.get(id);
+            assert.ok(command);
+            await command();
+        }
+        assert.deepEqual(host.notifications, [
+            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
+            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
+            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
+        ]);
+        assert.equal(host.discoveryReads(), readers);
+    }, { untrusted: true });
 });

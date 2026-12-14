@@ -51,7 +51,7 @@ def main():
                          "AIRK indexes your files; your chosen agent decides how to use the results.")
     card(draw, (56, 279, 405, 466), "Your workspace", ["Source code and configuration", "Markdown, PDF, DOCX, PPTX", "XLSX requirements and tables"])
     card(draw, (495, 279, 880, 466), "AIRK on your machine", ["Native extraction and indexing", "Isolated workspace collection", "Bounded retrieval with citations"], True)
-    card(draw, (970, 279, 1384, 466), "Your coding agents", ["Claude Code  /  Codex", "Google Antigravity  /  VS Code", "Other local stdio MCP clients"])
+    card(draw, (970, 279, 1384, 466), "Your coding agents", ["Claude Code  /  Codex", "Google Antigravity  /  VS Code", "Other local MCP clients"])
     arrow(draw, (413, 370), (483, 370))
     arrow(draw, (889, 370), (958, 370))
     draw.text((893, 329), "MCP", font=font(17, True), fill=TEAL)
