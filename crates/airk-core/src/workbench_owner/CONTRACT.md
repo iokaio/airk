@@ -62,12 +62,17 @@ Unix uses its bin directory.
 
 Search at most 64 folders. An overflow reports one folder_limit with a null
 folder. A filesystem scan waits up to two seconds. Windows .cmd inputs have
-a 16 KiB and 32-line cap. Only recognized npm cmd-shim templates and a
-canonical, existing package entry inside the prefix's node_modules tree
-qualify. AIRK prefers native executables for Workbench launch. An unknown
-wrapper or absent target leaves the name unfound, with the wrapper's folder
-included in the report. [npm folders](https://docs.npmjs.com/cli/v11/configuring-npm/folders/) ·
-[npm cmd-shim](https://github.com/npm/cmd-shim/blob/main/lib/index.js)
+a 16 KiB and 32-line cap. AIRK matches the direct executable wrapper and
+the two Node templates exactly, including their indentation, blank lines
+and launch spacing. In cmd-shim 6 through 9.0.1, the Node wrapper adjusts
+PATHEXT in the ELSE block. In 9.0.2 and main it adjusts PATHEXT in the
+launch line. The wrapper must identify a canonical, existing package
+entry inside the prefix's node_modules tree. AIRK prefers native executables
+for Workbench launch. An unknown wrapper or absent target leaves the name
+unfound, with the wrapper's folder included in the report.
+[npm folders](https://docs.npmjs.com/cli/v11/configuring-npm/folders/) ·
+[cmd-shim 9.0.1](https://github.com/npm/cmd-shim/blob/v9.0.1/lib/index.js) ·
+[cmd-shim 9.0.2](https://github.com/npm/cmd-shim/blob/v9.0.2/lib/index.js)
 
 ## Login-shell observation
 

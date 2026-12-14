@@ -472,8 +472,7 @@ pub fn resolve_windows_candidate(
 }
 
 /// Recognize the data entry in a bounded npm CMD launcher. The header, Node
-/// setup and invocation must match the published cmd-shim templates.
-/// https://github.com/npm/cmd-shim/blob/main/lib/index.js
+/// setup and invocation must match a known cmd-shim template exactly.
 pub fn npm_shim_target(adapter: &str, contents: &str) -> Option<PathBuf> {
     const HEADER: [&str; 8] = [
         "@ECHO off",
@@ -486,13 +485,13 @@ pub fn npm_shim_target(adapter: &str, contents: &str) -> Option<PathBuf> {
         "CALL :find_dp0",
     ];
     const NODE_SETUP: [&str; 5] = [
+        "",
         r#"IF EXIST "%dp0%\node.exe" ("#,
-        r#" SET "_prog=%dp0%\node.exe""#,
+        r#"  SET "_prog=%dp0%\node.exe""#,
         ") ELSE (",
-        r#" SET "_prog=node""#,
-        ")",
+        r#"  SET "_prog=node""#,
     ];
-    const NODE_LAUNCH: &str = r#"endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%""#;
+    const NODE_LAUNCH: &str = "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ";
     if contents.len() > MAX_SHIM_BYTES || !contents.is_ascii() {
         return None;
     }
@@ -501,24 +500,24 @@ pub fn npm_shim_target(adapter: &str, contents: &str) -> Option<PathBuf> {
         return None;
     }
     let (launch, setup) = lines.strip_prefix(&HEADER)?.split_last()?;
-    let (target, extension) = if let Some(arguments) = launch.strip_prefix(NODE_LAUNCH) {
-        if !setup
-            .iter()
-            .copied()
-            .filter(|line| !line.is_empty())
-            .eq(NODE_SETUP)
-        {
-            return None;
-        }
-        (arguments.trim_start_matches(' '), "js")
+    let (target, suffix, extension) = if let Some(end) = setup.strip_prefix(&NODE_SETUP) {
+        let invocation = launch.strip_prefix(NODE_LAUNCH)?;
+        let invocation = match end {
+            // cmd-shim v6.0.0 through v9.0.1 adjust PATHEXT in the ELSE branch.
+            ["  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", ""] => invocation,
+            // cmd-shim v9.0.2 and main adjust PATHEXT on the launch line.
+            [")", ""] => invocation.strip_prefix("set PATHEXT=%PATHEXT:;.JS;=;% & ")?,
+            _ => return None,
+        };
+        (invocation.strip_prefix(r#""%_prog%"  "#)?, " %*", ".js")
     } else {
         if !setup.is_empty() {
             return None;
         }
-        (*launch, "exe")
+        (*launch, "   %*", ".exe")
     };
     let (target, tail) = target.strip_prefix(r#""%dp0%\"#)?.split_once('"')?;
-    if tail.trim_start_matches(' ') != "%*" || !target.ends_with(&format!(".{extension}")) {
+    if tail != suffix || !target.ends_with(extension) {
         return None;
     }
     let relative = target.replace('\\', "/");
@@ -745,39 +744,63 @@ mod tests {
 
     #[test]
     fn npm_shim_resolves_only_the_expected_package_entry() {
-        // Current npm Node wrapper, including its blank lines and spaces.
-        // https://github.com/google-gemini/gemini-cli/blob/main/packages/cli/package.json
-        let shim = [
-            "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b",
-            ":start", "SETLOCAL", "CALL :find_dp0", "",
-            r#"IF EXIST "%dp0%\node.exe" ("#,
-            r#" SET "_prog=%dp0%\node.exe""#,
-            ") ELSE (",
-            r#" SET "_prog=node""#,
-            ")", "",
-            r#"endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"  "%dp0%\node_modules\@google\gemini-cli\dist\index.js" %*"#,
-        ].join("\r\n");
-        assert_eq!(
-            npm_shim_target("gemini", &shim),
-            Some(PathBuf::from(
-                "node_modules/@google/gemini-cli/dist/index.js"
-            ))
+        let setup = concat!(
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n",
+            ":start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n",
+            "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n",
+            ") ELSE (\r\n  SET \"_prog=node\"\r\n",
         );
-        assert!(npm_shim_target("codex", &shim).is_none());
-        assert!(
-            npm_shim_target("gemini", &shim.replace("dist\\index.js", "..\\outside.js")).is_none()
-        );
-        assert!(
-            npm_shim_target(
-                "gemini",
-                &shim.replace("CALL :find_dp0", "CALL :find_dp0\r\nECHO unexpected")
+        let published = format!(
+            "{setup}{}",
+            concat!(
+                // https://github.com/npm/cmd-shim/blob/v6.0.0/lib/index.js
+                // https://github.com/npm/cmd-shim/blob/v7.0.0/lib/index.js
+                // https://github.com/npm/cmd-shim/blob/v8.0.0/lib/index.js
+                // https://github.com/npm/cmd-shim/blob/v9.0.0/lib/index.js
+                // https://github.com/npm/cmd-shim/blob/v9.0.1/lib/index.js
+                "  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n",
+                "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ",
+                "\"%_prog%\"  \"%dp0%\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n",
             )
-            .is_none()
         );
+        let launch_pathext = format!(
+            "{setup}{}",
+            concat!(
+                // https://github.com/npm/cmd-shim/blob/v9.0.2/lib/index.js
+                // https://github.com/npm/cmd-shim/blob/main/lib/index.js
+                ")\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ",
+                "set PATHEXT=%PATHEXT:;.JS;=;% & ",
+                "\"%_prog%\"  \"%dp0%\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n",
+            )
+        );
+        for (template, shim) in [
+            ("earlier releases", published),
+            ("v9.0.2 and main", launch_pathext),
+        ] {
+            assert_eq!(
+                npm_shim_target("gemini", &shim),
+                Some(PathBuf::from(
+                    "node_modules/@google/gemini-cli/dist/index.js"
+                )),
+                "{template}"
+            );
+            assert!(npm_shim_target("codex", &shim).is_none());
+            for changed in [
+                shim.replace("dist\\index.js", "..\\outside.js"),
+                shim.replace("CALL :find_dp0", "CALL :find_dp0\r\nECHO unexpected"),
+                shim.replace("CALL :find_dp0", "CALL :find_dp0\r\n"),
+                shim.replace(r#"  SET "_prog=node""#, r#" SET "_prog=node""#),
+                shim.replace(r#""%_prog%"  "#, r#""%_prog%" "#),
+                shim.replace("\" %*", "\"  %*"),
+            ] {
+                assert!(npm_shim_target("gemini", &changed).is_none(), "{template}");
+            }
+        }
     }
 
     #[test]
     fn npm_shim_resolves_a_direct_native_package_target() {
+        // https://github.com/npm/cmd-shim/blob/v9.0.2/lib/index.js
         let shim = [
             "@ECHO off",
             "GOTO start",
@@ -788,6 +811,7 @@ mod tests {
             "SETLOCAL",
             "CALL :find_dp0",
             r#""%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe"   %*"#,
+            "",
         ]
         .join("\r\n");
         assert_eq!(
