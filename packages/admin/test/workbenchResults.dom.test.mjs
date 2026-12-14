@@ -186,6 +186,15 @@ test('a search that cannot reach AIRK says how to start it, and the same questio
     await user.see(SAYS('Search failed. AIRK could not reach its local service.'));
     await user.see(SAYS('airk service start'));
     assert.deepEqual(await browser.evaluate(`[...${ALERTS}[0].querySelectorAll('button')].map(${NAME_OF})`), ['Try again', 'Copy command']);
+    // A browser that refuses the clipboard leaves the command selected.
+    await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw Error('refused'); } } })`);
+    await user.press(BUTTON('Copy command'));
+    await user.see(SAYS('Could not copy. The command is selected, so press your copy key.'));
+    assert.equal(await browser.evaluate('getSelection().toString()'), 'airk service start');
+    await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copied = text; } } })`);
+    await user.press(BUTTON('Copy command'));
+    await user.see(SAYS('Copied.'));
+    assert.equal(await browser.evaluate('window.copied'), 'airk service start');
     assert.equal(await browser.evaluate(SAYS('No matches')), false, 'a failure is not an empty result');
 
     await browser.call('Network.setBlockedURLs', { urls: [] });

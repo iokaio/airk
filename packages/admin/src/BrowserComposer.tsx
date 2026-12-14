@@ -17,7 +17,7 @@ import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { composerApi, type ComposerClient } from './composerApi';
-import { workbenchPresentation } from './WorkbenchPresentation';
+import { copyCommand as copyText, workbenchPresentation } from './WorkbenchPresentation';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotWarningText } from '../../ui/src/workbench/disposition';
@@ -296,14 +296,7 @@ export function BrowserComposer(props: {
     invalidate();
   }
 
-  const copyCommand = (text: string): ConversationCommand => ({ text, copied, copy: () => {
-    void (async () => {
-      try {
-        await navigator.clipboard.writeText(text);
-        setCopied('Copied.');
-      } catch { setCopied('Could not copy. Select the command and copy it.'); }
-    })();
-  } });
+  const copyCommand = (text: string): ConversationCommand => ({ text, copied, copy: event => { void copyText(text, event).then(setCopied); } });
 
   useEffect(() => {
     if (!address || !props.visible || historyScope.current !== selectedScope) return;

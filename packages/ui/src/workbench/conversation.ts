@@ -19,7 +19,7 @@ export type ConversationMenu = {
 };
 
 /** A command that the person runs in a terminal. */
-export type ConversationCommand = { text: string; copy(): void; /** What came of the copy. */ copied: string };
+export type ConversationCommand = { text: string; copy(event: Event): void; /** What came of the copy. */ copied: string };
 
 /** The recorded events of the turn on view. */
 export type ConversationActivity = {
@@ -89,7 +89,7 @@ export function agentState(agent: { available: boolean; statusLabel?: string }):
 }
 
 export function conversationComponents<N>(h: View<N>) {
-  const action = (label: string, run: () => void, options: { primary?: boolean; disabled?: boolean; help?: string } = {}) =>
+  const action = (label: string, run: (event: Event) => void, options: { primary?: boolean; disabled?: boolean; help?: string } = {}) =>
     h('button', { type: 'button', class: options.primary ? 'wk-primary' : undefined, disabled: options.disabled,
       'data-help-action': options.help, onClick: run }, label);
 

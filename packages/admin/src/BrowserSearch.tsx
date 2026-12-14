@@ -21,7 +21,7 @@ import type { KnownSpace } from './recordBrowser';
 import { currentSession, onSessionChange } from './session';
 import { evidenceExportPages } from './WorkbenchEvidenceScreen';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
-import { workbenchReadProblem } from './WorkbenchPresentation';
+import { copyCommand, workbenchReadProblem } from './WorkbenchPresentation';
 import { browserWorkbenchSearch, type NativePacket, type WorkbenchSearchResult } from './workbenchSearch';
 
 export type SearchCommand = { tree?: TreeSearch; sequence: number };
@@ -132,6 +132,7 @@ export function BrowserSearch(props: {
   const [validation, setValidation] = useState('');
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [failure, setFailure] = useState<SearchFailureState>();
+  const [copied, setCopied] = useState<{ failure: SearchFailureState; said: string }>();
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
@@ -744,9 +745,10 @@ export function BrowserSearch(props: {
           </>}
           <div class="row-actions">
             <button type="button" class="wk-primary" onClick={() => void runSearch(failure.query, failure.kind, failure.scope)}>Try again</button>
-            {info.command && <button type="button" onClick={() => {
-              void navigator.clipboard?.writeText(info.command!).catch(() => {});
+            {info.command && <button type="button" onClick={event => {
+              void copyCommand(info.command!, event).then(said => setCopied({ failure, said }));
             }}>Copy command</button>}
+            {copied?.failure === failure && <span class="muted" role="status">{copied.said}</span>}
           </div>
         </div>
         <details>
