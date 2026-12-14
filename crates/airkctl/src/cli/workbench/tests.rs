@@ -267,6 +267,20 @@ fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
 
 #[test]
 fn workbench_preview_file_cannot_supply_send_authority() {
+    let (exit, help, stderr) = invoke(&["workbench", "--help"], &[], true);
+    assert_eq!(exit, 0);
+    assert!(stderr.is_empty());
+    let help = std::str::from_utf8(&help).unwrap();
+    assert!(
+        help.lines()
+            .any(|line| line.trim_start().starts_with("preview "))
+    );
+    assert!(
+        !help
+            .lines()
+            .any(|line| line.trim_start().starts_with("send "))
+    );
+
     let (exit, stdout, stderr) = invoke(
         &[
             "workbench",

@@ -139,6 +139,7 @@ pub(crate) enum Command {
         draft: bool,
     },
     /// Send a reviewed preview using a verified live terminal owner.
+    #[command(hide = true)]
     Send {
         #[arg(long)]
         preview_file: std::path::PathBuf,
@@ -633,7 +634,7 @@ pub(crate) struct ConsoleOptions {
     /// Explicitly open the interactive terminal console.
     #[arg(long, conflicts_with = "web")]
     pub console: bool,
-    /// Open the browser Workbench using the existing project route.
+    /// Open browser Workbench. Keep this terminal open while you use agent chat.
     #[arg(long)]
     pub web: bool,
     /// Catalog project supplied by the global selector.
@@ -642,7 +643,7 @@ pub(crate) struct ConsoleOptions {
     /// Included catalog index ID (repeatable).
     #[arg(long, conflicts_with = "web")]
     pub index: Vec<airk_core::index_catalog::IndexId>,
-    /// Adapter ID from workbench clients (default: claude).
+    /// Adapter ID from workbench clients. Defaults to the first installed agent with verified permission, or opens Search only.
     #[arg(long, conflicts_with = "web")]
     pub adapter: Option<String>,
     /// Override the selected agent's saved or factory permission for this conversation.
