@@ -466,7 +466,7 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [app]: ../../../packages/admin/src/BrowserProjectPage.tsx
 [service-pages]: ../../../packages/admin/src/app.tsx
 [ar]: ../../../packages/admin/src/browserRoutes.ts
-[aw]: ../../../packages/admin/src/WorkbenchSearchScreen.tsx
+[aw]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx
 [ae]: ../../../packages/admin/src/WorkbenchEvidenceScreen.tsx
 [ai]: ../../../packages/admin/src/impact/BrowserImpact.tsx
 [ac]: ../../../packages/admin/src/BrowserComposer.tsx
@@ -568,7 +568,7 @@ The [paired captures](design/ui-review/parity/README.md) show the live project, 
 
 | Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| 04 · Search while one index has no publication | [Implemented](../../../packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](../../../packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
+| 04 · Search while one index has no publication | [Implemented](../../../packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
 
 The web fixture submits the header query before Payments spec has a publication, requests indexing for that existing member and repeats the query after publication. The native passage read reports an unavailable member as a failed read. The page preserves that reason and the truncated-result notice. [Board 04 comparison](design/ui-review/parity/04-developer-search-selection-web.png)
 

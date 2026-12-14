@@ -2220,7 +2220,7 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 [app]: ../../../packages/admin/src/BrowserProjectPage.tsx
 [service-pages]: ../../../packages/admin/src/app.tsx
 [ar]: ../../../packages/admin/src/browserRoutes.ts
-[aw]: ../../../packages/admin/src/WorkbenchSearchScreen.tsx
+[aw]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx
 [ae]: ../../../packages/admin/src/WorkbenchEvidenceScreen.tsx
 [ai]: ../../../packages/admin/src/impact/BrowserImpact.tsx
 [ac]: ../../../packages/admin/src/BrowserComposer.tsx
