@@ -3,7 +3,6 @@
 use super::*;
 #[cfg(unix)]
 const FD_ENV: &str = "AIRK_SETUP_WRAPPER_LEASE_FD";
-#[cfg(unix)]
 const LOCK: &str = "wrapper.lock";
 
 pub(super) fn name() -> Result<String> {
@@ -111,6 +110,25 @@ pub(super) fn protect_inherited() -> Result<()> {
     Ok(())
 }
 
+pub(super) fn acquire() -> Result<airk_ipc::private_record::PrivateLock> {
+    let pointer = files::pointer_path()?;
+    let authority_path = pointer.parent().context("authority parent missing")?;
+    airk_ipc::endpoint::prepare_root(authority_path)?;
+    let authority = airk_process::directory::OpenedDirectory::open(authority_path)?;
+    let lock = airk_ipc::private_record::lock_at(
+        &authority,
+        LOCK,
+        "installation_in_progress: another outer installer owns placement/finalization",
+    )?;
+    let named = authority.open_regular_file(std::ffi::OsStr::new(LOCK))?;
+    ensure!(
+        airk_process::directory::identity(lock.as_file())?
+            == airk_process::directory::identity(&named)?,
+        "the installer lock changed during acquisition"
+    );
+    Ok(lock)
+}
+
 pub(super) fn exec_script(request: &SetupRequest, clock: Clock) -> Result<()> {
     #[cfg(windows)]
     {
@@ -140,15 +158,7 @@ pub(super) fn exec_script(request: &SetupRequest, clock: Clock) -> Result<()> {
             ))),
             "wrapper script must remain outside tracked program"
         );
-        let pointer = files::pointer_path()?;
-        let authority_path = pointer.parent().context("authority parent")?;
-        airk_ipc::endpoint::prepare_root(authority_path)?;
-        let authority = airk_process::directory::OpenedDirectory::open(authority_path)?;
-        let lock = airk_ipc::private_record::lock_at(
-            &authority,
-            LOCK,
-            "installation_in_progress: another outer installer owns placement/finalization",
-        )?;
+        let lock = acquire()?;
         setup.bind_alias_intent(request)?;
         let fd = lock.as_file().as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };

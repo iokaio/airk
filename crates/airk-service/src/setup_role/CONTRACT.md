@@ -232,6 +232,56 @@ the restarted service endpoint. If a local process still holds an installed exec
 the user to close it before retrying. The wrapper uses the original operation
 for verified placement, publication, service startup and recovery.
 
+### Standalone Linux and macOS replacement (decision 131)
+
+An admitted shell installer or disk image repair or upgrade keeps the exact
+original operation even if it expires or setup records a failure. Under the
+existing outer wrapper lease and native installation lock, setup retains the
+canonical original request, raw approved inventory and verified payload in an
+owner-private `program/.airk-replacement-<operation-id>` folder. The temporary
+`.partial` sibling belongs to the same operation. Setup may rebuild an empty
+private partial folder or one with the exact original request. Setup syncs the
+verified copy and publishes the ready name before draining the service. A
+later run reuses an authenticated ready folder.
+
+Linux checks every candidate destination before publication. It admits an
+absent file or bytes from the exact old or new inventory. For a changed
+destination it preserves the file and gives the recovery action. Setup copies
+each approved replacement to a file in the same opened parent, verifies the
+copy and renames it into place. Exact new bytes allow a repeat after a partial
+placement. Setup removes an old-only file only when its bytes still match
+the approved predecessor. It reports changed and unlisted entries and leaves
+empty folders.
+
+macOS checks that the original program volume supports an atomic app exchange
+before admitting or draining the operation. Setup copies the app with its
+extended attributes inside the process that holds the installer lease and
+verifies the complete bundle against the signed candidate and inventory.
+The placement exchanges the verified new bundle with the verified previous
+bundle on the same volume. A repeat recognizes a complete candidate app
+in the program folder and combines it with the remaining staged files.
+The displaced app stays private until the new service is healthy. An explicit
+no-start choice retains it and reports its path. A failed start keeps the
+published pair and retained files, so the original request can retry startup.
+
+Setup verifies the placed inventory before publishing the record and pointer.
+The original install ID and five roots stay bound. Login startup, existing
+aliases and the canonical command link retain their original registration.
+
+An authenticated later installer plan reports the retained operation before
+reading a possibly mixed installed pair. An intact stage gives one exact
+command for the verified staged or placed setup image and original request.
+If the stage is missing or damaged, setup identifies the exact package
+required. When that package is present, setup copies the original request and
+approved inventory into its retained private plan work folder and prints the
+exact recovery command. A damaged ready folder must be moved aside and
+preserved before rebuilding it. A direct Complete holds the same private
+`wrapper.lock` before taking the native lock and verifies the exact owner and
+image location. An inherited original wrapper lease remains valid. Setup
+adds no fields, phases or digest inputs to the operation, receipt or record.
+
+### Replacement verification and program cleanup
+
 The Windows repair and interrupted-upgrade regressions use a private I4
 pointer and an activated catalog with a searchable index. They run native
 plan, prepare, recovery projections, completion, sealing and startup
@@ -278,8 +328,8 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   published candidate becomes the existing installation. A settled owner, the
   same operation, an unfinished removal and a live owner are unchanged. `--plan` only reports it
   (`takeover`). The new receipt records a `superseded:` leftover.
-  A Linux shell or macOS disk image replacement keeps its owner once the
-  owner is prepared. Placement may already have changed the program by then.
+  A Linux shell or macOS disk image replacement keeps its exact admitted
+  owner to protect retained staging and allow interrupted placement to resume.
   Expiry and a failed receipt still require the exact original operation,
   including after publication if the new service does not start.
 - **Current-format Windows reinstall.** Plan can reuse the original private

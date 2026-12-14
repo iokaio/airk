@@ -24,6 +24,7 @@ mod predecessor_roster;
 mod recovery;
 mod shortcuts;
 mod transaction;
+mod unix_replacement;
 mod wrapper_lease;
 pub use recovery::RecoveryField;
 pub(crate) mod plan;
@@ -172,6 +173,9 @@ pub async fn run(request: SetupRequest) -> Result<()> {
 }
 
 async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
+    let host = Host::current();
+    #[cfg(all(test, windows))]
+    let host = in_place_journey::host().unwrap_or(host);
     wrapper_lease::protect_inherited()?;
     if let SetupMode::RecoveryField(field) = request.mode {
         return recovery::emit(&request, field, clock);
@@ -244,6 +248,15 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         .unwrap_or_else(clock);
     let operation = SetupOperation::decode(&bytes, admitted_at)
         .map_err(|refusal| anyhow::anyhow!("setup_operation_refused: {}", refusal.code()))?;
+    let unix_outer = matches!(request.mode, SetupMode::Prepare | SetupMode::Complete)
+        && in_place::is_replacement_request(&operation)
+        && in_place::is_unix_installer_request(host, &operation);
+    let inherited = unix_outer && wrapper_lease::inherited()?;
+    let _outer_lock = if unix_outer && !inherited {
+        Some(wrapper_lease::acquire()?)
+    } else {
+        None
+    };
     // Local trust plan C: the trust option is decoded only so an HTTPS build's
     // persisted records verify; this build never runs an operation naming it.
     ensure!(
@@ -310,6 +323,41 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         inventory_path
     };
     let inventory = files::read_inventory(&inventory_path, operation.payload_inventory_sha256)?;
+    let unix_plan =
+        request.mode == SetupMode::Plan && in_place::is_unix_installer_request(host, &operation);
+    if unix_plan {
+        let (image, digest) = own_image()?;
+        authorize_image(
+            &operation,
+            &inventory,
+            None,
+            request.mode,
+            &image,
+            digest,
+            false,
+        )?;
+        if let Some(pending) = unix_replacement::pending(
+            &pointer_path,
+            host,
+            &operation,
+            &inventory,
+            &request.operation,
+            &image,
+        )? {
+            let image = Setup::posix_quote(&pending.setup_image.display().to_string());
+            let operation = Setup::posix_quote(&pending.operation.display().to_string());
+            let guidance = pending
+                .recovery_note
+                .as_deref()
+                .unwrap_or("To finish it, run:");
+            bail!(
+                "An unfinished AIRK {} replacement still owns setup. {guidance}\n\
+                 {image} __airk_role setup --operation {operation}\n\
+                 installation_in_progress",
+                pending.version
+            );
+        }
+    }
     let _lock = if read_only {
         None
     } else {
@@ -407,16 +455,24 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     if let (Some(fixture), Some(installed)) = (airk_ipc::portable_fixture::selected(), &existing) {
         fixture.require_record(&installed.record)?;
     }
-    let (own_path, own_digest) = own_image()?;
-    authorize_image(
-        &operation,
-        &inventory,
-        existing.as_ref(),
-        request.mode,
-        &own_path,
-        own_digest,
-        owner.is_some(),
-    )?;
+    if !unix_plan {
+        let (own_path, own_digest) = own_image()?;
+        authorize_image(
+            &operation,
+            &inventory,
+            existing.as_ref(),
+            request.mode,
+            &own_path,
+            own_digest,
+            owner.is_some(),
+        )?;
+        if unix_outer && !inherited && request.mode == SetupMode::Complete {
+            let owner = owner.as_ref().context(
+                "role_admission_refused: no exact original replacement owns this operation",
+            )?;
+            unix_replacement::require_direct_image(owner, host, &inventory, &own_path)?;
+        }
+    }
     let mut setup = Setup {
         receipt: receipt.unwrap_or_else(|| SetupReceipt {
             schema: SETUP_RECEIPT_SCHEMA.into(),
@@ -436,7 +492,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         inventory,
         existing,
         clock,
-        host: Host::current(),
+        host,
         readiness: None,
         owner,
         purge_control: None,
@@ -572,6 +628,9 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     }
     if !plan::removes(setup.operation.kind) && setup.receipt.reached(SetupPhase::Placed) {
         setup.verify_payload()?;
+    }
+    if setup.owner.is_none() && setup.unix_replacement() {
+        unix_replacement::preflight_swap(&setup)?;
     }
     if setup.owner.is_none() {
         let (problems, set_aside) =
@@ -722,6 +781,17 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 &setup.receipt.leftovers,
                 Path::new(&files_receipt_path(&state, setup.operation.operation_id)),
             )?;
+            if setup.unix_replacement()
+                && let Err(error) = unix_replacement::discard_stage(&setup)
+            {
+                eprintln!(
+                    "AIRK kept the setup files at {}. {error:#}",
+                    setup
+                        .program()
+                        .join(unix_replacement::stage_name(&setup.operation))
+                        .display()
+                );
+            }
         }
     }
     let status = if setup.receipt.closed {
@@ -942,6 +1012,14 @@ impl Setup {
             !phase.is_legacy_trust(),
             "setup receipt phase belongs to legacy trust history"
         );
+        if self.unix_replacement()
+            && matches!(
+                phase,
+                SetupPhase::Locked | SetupPhase::ServiceDrained | SetupPhase::Started
+            )
+        {
+            self.receipt.steps.retain(|step| step.phase != phase);
+        }
         ensure!(
             self.receipt.steps.len() < airk_core::install_record::MAX_SETUP_STEPS,
             "setup receipt step budget exhausted"
@@ -1019,6 +1097,7 @@ impl Setup {
             Action::VerifyPlacement => self.verify_placement(),
             Action::WriteRecord => self.write_record(),
             Action::WritePointer => self.write_pointer(),
+            Action::RegisterLogin if self.unix_replacement() => Ok(()),
             Action::RegisterLogin => self.register_login(),
             Action::Start => self.start(),
             Action::RetireLegacyTrust => self.retire_legacy_trust(),
@@ -1241,6 +1320,16 @@ impl Setup {
     }
 
     fn posix_quote(text: &str) -> String {
+        let text = {
+            #[cfg(windows)]
+            {
+                text.strip_prefix(r"\\?\").unwrap_or(text)
+            }
+            #[cfg(not(windows))]
+            {
+                text
+            }
+        };
         format!("'{}'", text.replace('\'', "'\"'\"'"))
     }
 
@@ -1577,6 +1666,10 @@ impl Setup {
     }
 
     async fn drain(&mut self) -> Result<()> {
+        let unix = self.unix_replacement();
+        if unix {
+            unix_replacement::prepare(self)?;
+        }
         let mut controls = vec![self.state()];
         let mut images = vec![self.inventory.files[&self.inventory.executables.airk].sha256];
         let mut paths = vec![
@@ -1598,7 +1691,7 @@ impl Setup {
         controls.dedup();
         paths.sort();
         paths.dedup();
-        let replacing = self.mode == Mode::Prepare || plan::removes(self.operation.kind);
+        let replacing = self.mode == Mode::Prepare || unix || plan::removes(self.operation.kind);
         if replacing && paths.iter().any(|path| path.is_file()) {
             // Before the service stops: editor windows end their sessions on
             // the installed images instead of waiting to reconnect (§9.6.2).
@@ -1628,7 +1721,7 @@ impl Setup {
         }
         // Before files are overwritten or removed, every process running an
         // installed image must have exited by itself (§9.6.2).
-        if self.mode == Mode::Prepare || plan::removes(self.operation.kind) {
+        if replacing {
             details.push(effects::await_sessions(&paths)?);
             // The admitted setup operation fences compliant starts until the
             // replacement or removal has settled. Certify the stopped registry
@@ -1637,9 +1730,10 @@ impl Setup {
                 effects::checkpoint_stopped_registry(control)?;
             }
         }
-        if self.mode == Mode::Prepare && in_place::is_replacement_request(&self.operation) {
+        if (self.mode == Mode::Prepare || unix) && in_place::is_replacement_request(&self.operation)
+        {
             in_place::verify_state(&self.state())?;
-            // The wrapper will replace the on-disk inventory during placement.
+            // Retain the ownership proof before replacing the program inventory.
             in_place::retain_prior_inventory(self)?;
         }
         if self.mode != Mode::Prepare
@@ -1728,12 +1822,25 @@ impl Setup {
         Ok(signatures)
     }
 
+    fn unix_replacement(&self) -> bool {
+        in_place::is_unix_installer_request(self.host, &self.operation)
+            && self.existing.as_ref().is_some_and(|installed| {
+                in_place::is_unix_replacement(&self.operation, &installed.record)
+            })
+    }
+
     fn verify_placement(&mut self) -> Result<()> {
-        let signatures = self.verify_payload()?;
-        let (files, folders) = if in_place::is_replacement_request(&self.operation) {
-            in_place::retire_prior_payload(self)?
+        let unix = self.unix_replacement();
+        let placement = if unix {
+            unix_replacement::install(self)?
         } else {
             (0, 0)
+        };
+        let signatures = self.verify_payload()?;
+        let (files, folders) = if !unix && in_place::is_replacement_request(&self.operation) {
+            in_place::retire_prior_payload(self)?
+        } else {
+            placement
         };
         let retired = if files > 0 || folders > 0 {
             format!(
@@ -1839,6 +1946,9 @@ impl Setup {
     }
 
     fn write_record(&mut self) -> Result<()> {
+        if self.unix_replacement() {
+            unix_replacement::verify_inventory_destination(self)?;
+        }
         let record = self
             .owner
             .as_ref()
@@ -2547,6 +2657,9 @@ impl Setup {
     }
 
     fn bind_alias_intent(&mut self, request: &SetupRequest) -> Result<()> {
+        if self.unix_replacement() {
+            return Ok(());
+        }
         if self.operation.options.skip_path_alias_check {
             ensure!(
                 request.cli_alias.is_none() && request.cli_alias_search_path.is_none(),
@@ -2598,6 +2711,9 @@ impl Setup {
     }
 
     fn complete_alias(&mut self) -> Result<()> {
+        if self.unix_replacement() {
+            return Ok(());
+        }
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         if airk_ipc::portable_fixture::selected().is_some() {
             return Ok(());
@@ -2672,6 +2788,9 @@ impl Setup {
     }
 
     fn close(&mut self) -> Result<()> {
+        if self.unix_replacement() {
+            unix_replacement::finish_app(self);
+        }
         if !plan::removes(self.operation.kind)
             && self.readiness.is_none()
             && self.receipt.failure.is_none()

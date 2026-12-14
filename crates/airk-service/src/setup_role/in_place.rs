@@ -120,7 +120,7 @@ pub(super) fn unix_package_metadata_allowed(
     is_file && uid == effective_uid && links == 1 && mode & 0o022 == 0
 }
 
-fn require_replacement_payload(path: &Path) -> Result<()> {
+pub(super) fn require_replacement_payload(path: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         airk_ipc::endpoint::require_owner_private(path)
@@ -152,7 +152,10 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     for (_, path) in plan::roles(&installed.record.locations) {
         files::owned_folder(&path)?;
     }
-    files::list_files(program)?;
+    let unix = is_unix_installer_request(setup.host, &setup.operation);
+    if !unix {
+        files::list_files(program)?;
+    }
     verify_existing(&pointer_path)?;
     let image = InstallationImage {
         pointer: installed.pointer.clone(),
@@ -169,11 +172,14 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
             && original.executables.airkctl == record.executables.airkctl.path,
         "in_place_payload_unverified: the original inventory names a different installed pair"
     );
+    if setup.host == plan::Host::Macos && unix {
+        super::unix_replacement::verify_original_app(program, &original)?;
+    }
     let replaced = setup.inventory.files.keys();
     let retired = original
         .files
         .keys()
-        .filter(|relative| !setup.inventory.files.contains_key(*relative));
+        .filter(|relative| !unix && !setup.inventory.files.contains_key(*relative));
     for relative in replaced.chain(retired) {
         let path = plan::program_file(program, relative);
         for parent in path
@@ -190,9 +196,10 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
             Err(error) => return Err(error.into()),
             Ok(_) => {}
         }
-        let known = original.files.get(relative).with_context(|| {
-            format!("in_place_payload_unverified: {relative} belongs to no verified payload")
-        })?;
+        let known = original.files.get(relative);
+        if !unix && known.is_none() {
+            bail!("in_place_payload_unverified: {relative} belongs to no verified payload");
+        }
         let inspect = || {
             require_replacement_payload(&path)?;
             files::digest_file(&path)
@@ -204,6 +211,18 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
         } else {
             inspect()?
         };
+        if unix
+            && setup
+                .inventory
+                .files
+                .get(relative)
+                .is_some_and(|entry| actual == (entry.sha256, entry.bytes))
+        {
+            continue;
+        }
+        let known = known.with_context(|| {
+            format!("in_place_payload_unverified: {relative} belongs to no verified payload")
+        })?;
         ensure!(
             actual == (known.sha256, known.bytes),
             "in_place_payload_unverified: {relative} changed since installation"
@@ -212,7 +231,7 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     verify_state(Path::new(&installed.record.locations.state))
 }
 
-fn retained_prior_inventory(
+pub(super) fn retained_prior_inventory(
     setup: &Setup,
 ) -> Result<(PayloadInventory, airk_process::directory::OpenedDirectory)> {
     let owner = setup.owner.as_ref().context("setup owner missing")?;

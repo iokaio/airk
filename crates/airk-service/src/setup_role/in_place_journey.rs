@@ -28,8 +28,10 @@ struct FixturePlatform {
     root: PathBuf,
     image: RefCell<PathBuf>,
     version: Cell<&'static str>,
+    host: Cell<Host>,
     signing: Signing,
     starts: Cell<usize>,
+    refuse_start: Cell<bool>,
     reinstall_time: Cell<u64>,
 }
 
@@ -58,8 +60,10 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
                 .to_path_buf(),
             image: RefCell::new(image),
             version: Cell::new(VERSION),
+            host: Cell::new(Host::Windows),
             signing: fixture.original.record.signing.clone(),
             starts: Cell::new(0),
+            refuse_start: Cell::new(false),
             reinstall_time: Cell::new(clock()),
         });
     });
@@ -76,6 +80,10 @@ pub(super) fn home() -> Option<PathBuf> {
 
 pub(super) fn build_version() -> Option<&'static str> {
     PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.version.get()))
+}
+
+pub(super) fn host() -> Option<Host> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.host.get()))
 }
 
 pub(super) fn own_image() -> Option<PathBuf> {
@@ -104,7 +112,12 @@ pub(super) fn verify_signed_fixture(
             let verify = || -> Result<Verdict> {
                 ensure!(signing == &fixture.signing, "fixture signer differs");
                 for image in images {
-                    files::digest_file(&fixture_file(fixture, image)?)?;
+                    let mut image = fixture_file(fixture, image)?;
+                    if matches!(signing, Signing::Macos { .. }) && image.is_dir() {
+                        ensure!(image.file_name().is_some_and(|name| name == "AIRK.app"));
+                        image = image.join("Contents/MacOS/airksvc");
+                    }
+                    files::digest_file(&image)?;
                 }
                 Ok(Verdict::Signed)
             };
@@ -145,6 +158,10 @@ pub(super) fn start(airkctl: &Path) -> Option<Result<String>> {
                 "published candidate must start under the completing owner"
             );
             fixture.starts.set(fixture.starts.get() + 1);
+            ensure!(
+                !fixture.refuse_start.get(),
+                "fixture candidate failed to start"
+            );
             Ok("fixture startup admitted".into())
         })
     })
@@ -275,24 +292,26 @@ fn seed_installed(
     files::write_pointer(owner.authority(), &original.pointer)?;
     owner.advance(Stage::PairPublished)?;
 
-    let executable = |name: &str, contents: &[u8]| -> Result<Executable> {
-        write(&program.join(name), contents)?;
-        Ok(Executable {
-            path: name.into(),
-            sha256: files::digest_bytes(contents),
-            bytes: contents.len() as u64,
-        })
-    };
-    let handoff = InnoHandoff {
-        schema: HANDOFF_SCHEMA.into(),
-        install_id: original.record.install_id,
-        operation_id: seeded.operation.operation_id,
-        version: original.record.version.clone(),
-        capability: ORIGINAL_OPERATION.into(),
-        uninstaller: executable("unins000.exe", b"fixture uninstaller")?,
-        data: executable("unins000.dat", b"fixture uninstall log")?,
-    };
-    write(&program.join(HANDOFF_FILE), &canonical(&handoff))?;
+    if original.record.installed_by.installer == Installer::Inno {
+        let executable = |name: &str, contents: &[u8]| -> Result<Executable> {
+            write(&program.join(name), contents)?;
+            Ok(Executable {
+                path: name.into(),
+                sha256: files::digest_bytes(contents),
+                bytes: contents.len() as u64,
+            })
+        };
+        let handoff = InnoHandoff {
+            schema: HANDOFF_SCHEMA.into(),
+            install_id: original.record.install_id,
+            operation_id: seeded.operation.operation_id,
+            version: original.record.version.clone(),
+            capability: ORIGINAL_OPERATION.into(),
+            uninstaller: executable("unins000.exe", b"fixture uninstaller")?,
+            data: executable("unins000.dat", b"fixture uninstall log")?,
+        };
+        write(&program.join(HANDOFF_FILE), &canonical(&handoff))?;
+    }
 
     seeded.owner = Some(owner);
     for (phase, outcome) in [
@@ -1968,6 +1987,580 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
     journey.finish().await?;
     assert!(!program.join(old_notice).try_exists()?);
     assert_eq!(fs::read(program.join(shared_notice))?, b"shared notice");
+    Ok(())
+}
+
+#[tokio::test]
+async fn unix_plan_points_to_the_expired_prepared_package_without_its_download() -> Result<()> {
+    check_retained_unix_plan(true).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_prepare_retains_exact_verified_stage_before_drain() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let package_dir = fixture.pointer.with_file_name("candidate-stage");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.0",
+        fixture.operation.operation_id,
+        OperationKind::Repair,
+        &[],
+    )?;
+    let _scope = scoped_platform(
+        &fixture,
+        package_dir.join(&original.record.executables.airk.path),
+    );
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+    let stage = Path::new(&original.record.locations.program)
+        .join(format!(".airk-replacement-{}", operation.operation_id));
+    let partial = stage.with_extension("partial");
+    airk_ipc::endpoint::prepare_root(&partial)?;
+    run_unix_request(request, SetupMode::Prepare).await?;
+    assert!(!partial.exists());
+
+    let retained = files::read_bounded(
+        &stage.join("operation-request.json"),
+        airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+        true,
+    )?;
+    assert_eq!(retained, canonical(&operation));
+    let raw = fs::read(stage.join("payload-inventory.json"))?;
+    assert_eq!(
+        files::digest_bytes(&raw),
+        operation.payload_inventory_sha256
+    );
+    for relative in ["service/airksvc.exe", "bin/airk.exe"] {
+        assert!(stage.join("payload").join(relative).is_file());
+    }
+    let candidate = stage.join("payload/service/airksvc.exe");
+    fs::remove_file(package_dir.join("service/airksvc.exe"))?;
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().image.replace(candidate));
+    run_unix_request(stage.join("operation-request.json"), SetupMode::Prepare).await?;
+    assert_eq!(fs::read(stage.join("operation-request.json"))?, retained);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_complete_publishes_the_exact_prepared_stage() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let package_dir = fixture.pointer.with_file_name("candidate-complete");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.0",
+        fixture.operation.operation_id,
+        OperationKind::Repair,
+        &[],
+    )?;
+    let executable = &original.record.executables.airk.path;
+    let original_image = package_dir.join(executable);
+    let _scope = scoped_platform(&fixture, original_image.clone());
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+    run_unix_request(request, SetupMode::Prepare).await?;
+
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
+    let stage_image = stage.join("payload").join(executable);
+    fs::remove_file(original_image)?;
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().image.replace(stage_image));
+    run_unix_request(stage.join("operation-request.json"), SetupMode::Complete).await?;
+
+    assert_eq!(
+        fs::read(program.join(executable))?,
+        b"replacement service 1.9.0"
+    );
+    let installed = files::read_installation()?.context("replacement installation missing")?;
+    assert_eq!(installed.record.install_id, original.record.install_id);
+    assert_eq!(installed.record.version, "1.9.0");
+    Ok(())
+}
+
+async fn run_unix_request(operation: PathBuf, mode: SetupMode) -> Result<()> {
+    run_with(
+        SetupRequest {
+            operation,
+            mode,
+            wrapper_script: None,
+            wrapper_silent: true,
+            cli_alias: None,
+            cli_alias_search_path: None,
+        },
+        clock,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_direct_complete_refuses_wrapper_lock_contention() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let package_dir = fixture.pointer.with_file_name("locked-complete-package");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.0",
+        fixture.operation.operation_id,
+        OperationKind::Repair,
+        &[],
+    )?;
+    let executable = &original.record.executables.airk.path;
+    let image = package_dir.join(executable);
+    let _scope = scoped_platform(&fixture, image);
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+    run_unix_request(request, SetupMode::Prepare).await?;
+
+    let held = super::wrapper_lease::acquire()?;
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
+    let refusal = run_unix_request(stage.join("operation-request.json"), SetupMode::Complete)
+        .await
+        .expect_err("direct Complete must wait behind the outer wrapper lock")
+        .to_string();
+    drop(held);
+    assert!(
+        refusal.contains("another outer installer owns placement/finalization"),
+        "{refusal}"
+    );
+    assert_eq!(fs::read(program.join(executable))?, b"original service");
+    let installed = files::read_installation()?.context("original installation missing")?;
+    assert_eq!(installed.record, original.record);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_direct_complete_refuses_an_unbound_image() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let package_dir = fixture.pointer.with_file_name("wrong-image-package");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.0",
+        fixture.operation.operation_id,
+        OperationKind::Repair,
+        &[],
+    )?;
+    let executable = &original.record.executables.airk.path;
+    let source = package_dir.join(executable);
+    let _scope = scoped_platform(&fixture, source);
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+    run_unix_request(request, SetupMode::Prepare).await?;
+
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
+    let wrong = package_dir.join("unbound-service.exe");
+    write(&wrong, b"replacement service 1.9.0")?;
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().image.replace(wrong));
+    let refusal = run_unix_request(stage.join("operation-request.json"), SetupMode::Complete)
+        .await
+        .expect_err("the exact request cannot authorize an unbound executable");
+    assert!(format!("{refusal:#}").contains("role_admission_refused"));
+    assert_eq!(fs::read(program.join(executable))?, b"original service");
+    let installed = files::read_installation()?.context("original installation missing")?;
+    assert_eq!(installed.record, original.record);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_failed_start_keeps_the_new_installation_and_retries_the_exact_stage() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let retained = seed_retained(&fixture)?;
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let package_dir = fixture.pointer.with_file_name("failed-start-package");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.1",
+        fixture.operation.operation_id,
+        OperationKind::Upgrade,
+        &[],
+    )?;
+    let executable = &original.record.executables.airk.path;
+    let _scope = scoped_platform(&fixture, package_dir.join(executable));
+    PLATFORM.with_borrow(|selected| {
+        let selected = selected.as_ref().unwrap();
+        selected.host.set(Host::Linux);
+        selected.version.set("1.9.1");
+        selected.refuse_start.set(true);
+    });
+    run_unix_request(request, SetupMode::Prepare).await?;
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
+    let stage_image = stage.join("payload").join(executable);
+    PLATFORM.with_borrow(|selected| selected.as_ref().unwrap().image.replace(stage_image));
+    let stage_request = stage.join("operation-request.json");
+    let failure = run_unix_request(stage_request.clone(), SetupMode::Complete)
+        .await
+        .expect_err("the first start was refused by the fixture");
+    assert!(format!("{failure:#}").contains("fixture candidate failed to start"));
+    let installed = files::read_installation()?.context("candidate was rolled back")?;
+    assert_eq!(installed.record.install_id, original.record.install_id);
+    assert_eq!(installed.record.version, "1.9.1");
+    assert_eq!(
+        fs::read(program.join(executable))?,
+        b"replacement service 1.9.1"
+    );
+    assert!(stage_request.is_file());
+    retained.assert_preserved()?;
+
+    PLATFORM.with_borrow(|selected| selected.as_ref().unwrap().refuse_start.set(false));
+    run_unix_request(stage_request, SetupMode::Complete).await?;
+    let receipt = files::read_receipt(
+        Path::new(&operation.locations.state),
+        &operation.operation_id,
+    )?
+    .context("the exact retry's receipt is missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(receipt.reached(SetupPhase::Healthy));
+    assert!(!stage.exists());
+    retained.assert_preserved()?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_mixed_placement_refuses_a_foreign_destination_and_keeps_unlisted_files() -> Result<()>
+{
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(
+        &fixture,
+        "1.9.0",
+        &[
+            ("notices/edited.txt", b"old notice"),
+            ("notices/obsolete/once.txt", b"retired notice"),
+        ],
+    )?;
+    let package_dir = fixture.pointer.with_file_name("mixed-placement");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.1",
+        fixture.operation.operation_id,
+        OperationKind::Upgrade,
+        &[("notices/new.txt", b"replacement notice")],
+    )?;
+    let service = &original.record.executables.airk.path;
+    let client = &original.record.executables.airkctl.path;
+    let _scope = scoped_platform(&fixture, package_dir.join(service));
+    PLATFORM.with_borrow(|selected| {
+        let selected = selected.as_ref().unwrap();
+        selected.host.set(Host::Linux);
+        selected.version.set("1.9.1");
+    });
+    run_unix_request(request, SetupMode::Prepare).await?;
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
+    let image = stage.join("payload").join(service);
+    PLATFORM.with_borrow(|selected| selected.as_ref().unwrap().image.replace(image));
+    let stage_request = stage.join("operation-request.json");
+
+    write(
+        &program.join(client),
+        b"airk 1.9.1
+",
+    )?;
+    write(&program.join("notices/edited.txt"), b"local edits")?;
+    write(&program.join("notices/new.txt"), b"foreign destination")?;
+    write(&program.join("local-file.txt"), b"other local content")?;
+    let refused = run_unix_request(stage_request.clone(), SetupMode::Complete)
+        .await
+        .expect_err("the upgrade cannot replace the foreign notice");
+    assert!(format!("{refused:#}").contains("notices/new.txt"));
+    assert_eq!(fs::read(program.join(service))?, b"original service");
+    assert_eq!(
+        fs::read(program.join("notices/new.txt"))?,
+        b"foreign destination"
+    );
+    fs::rename(
+        program.join("notices/new.txt"),
+        fixture.pointer.with_file_name("saved-notice"),
+    )?;
+
+    run_unix_request(stage_request, SetupMode::Complete).await?;
+    assert_eq!(
+        fs::read(program.join(service))?,
+        b"replacement service 1.9.1"
+    );
+    assert_eq!(
+        fs::read(program.join(client))?,
+        b"airk 1.9.1
+"
+    );
+    assert_eq!(
+        fs::read(program.join("notices/edited.txt"))?,
+        b"local edits"
+    );
+    assert_eq!(
+        fs::read(program.join("local-file.txt"))?,
+        b"other local content"
+    );
+    assert_eq!(
+        fs::read(program.join("notices/new.txt"))?,
+        b"replacement notice"
+    );
+    assert!(!program.join("notices/obsolete/once.txt").exists());
+    assert!(program.join("notices/obsolete").is_dir());
+    let receipt = files::read_receipt(
+        Path::new(&operation.locations.state),
+        &operation.operation_id,
+    )?
+    .context("completed replacement receipt missing")?;
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|item| Path::new(&item.item) == program.join("local-file.txt"))
+    );
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|item| Path::new(&item.item) == program.join("notices/edited.txt"))
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_same_package_plan_can_recover_a_missing_stage() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let source = fixture.pointer.with_file_name("matching-package");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &source,
+        "1.9.1",
+        fixture.operation.operation_id,
+        OperationKind::Upgrade,
+        &[],
+    )?;
+    let executable = &original.record.executables.airk.path;
+    let image = source.join(executable);
+    let _scope = scoped_platform(&fixture, image.clone());
+    PLATFORM.with_borrow(|selected| {
+        let selected = selected.as_ref().unwrap();
+        selected.host.set(Host::Linux);
+        selected.version.set("1.9.1");
+    });
+    run_unix_request(request, SetupMode::Prepare).await?;
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
+    fs::rename(
+        &stage,
+        fixture.pointer.with_file_name("missing-stage-fixture"),
+    )?;
+
+    let preview_work = fixture.pointer.with_file_name("later-plan");
+    airk_ipc::endpoint::prepare_root(&preview_work)?;
+    let raw = fs::read(source.join(INVENTORY_FILE))?;
+    write(&preview_work.join(INVENTORY_FILE), &raw)?;
+    let mut preview = operation_for(&fixture, OperationKind::Install, &raw);
+    preview.operation_id = Incarnation::from_bytes([0x98; 16]);
+    let preview_request = preview_work.join("operation.json");
+    write(&preview_request, &canonical(&preview))?;
+
+    let recovery = preview_work
+        .join("retained-replacement")
+        .join("operation-request.json");
+    let error = run_unix_request(preview_request, SetupMode::Plan)
+        .await
+        .expect_err("the later invocation must finish the retained operation");
+    let response = format!("{error:#}");
+    let expected_image = image.canonicalize()?;
+    let display = expected_image.to_string_lossy();
+    let expected_image = display.strip_prefix(r"\\?\").unwrap_or(&display);
+    let command = format!(
+        "'{}' __airk_role setup --operation '{}'",
+        expected_image,
+        recovery.display()
+    );
+    assert!(
+        response.lines().any(|line| line == command),
+        "a matching package must give a complete recovery command: {response}",
+    );
+    assert_eq!(fs::read(&recovery)?, canonical(&operation));
+    assert_eq!(fs::read(program.join(executable))?, b"original service");
+
+    run_unix_request(recovery, SetupMode::Complete).await?;
+    assert_eq!(
+        fs::read(program.join(executable))?,
+        b"replacement service 1.9.1"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unix_plan_recovers_a_verified_stage_before_service_drain() -> Result<()> {
+    check_retained_unix_plan(false).await
+}
+
+async fn check_retained_unix_plan(prepared: bool) -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let installed = Installed {
+        record: original.record.clone(),
+        pointer: original.pointer.clone(),
+    };
+
+    let id = fixture.operation.operation_id;
+    let program = Path::new(&original.record.locations.program);
+    let stage = program.join(format!(".airk-replacement-{id}"));
+    let payload = stage.join("payload");
+    let ready_image = payload.join(&original.record.executables.airk.path);
+    airk_ipc::endpoint::prepare_root(&stage)?;
+    airk_ipc::endpoint::prepare_root(&payload)?;
+    let raw = package(
+        &payload,
+        &original.record,
+        "1.9.1",
+        b"replacement service 1.9.1",
+        &[],
+    )?;
+    fs::remove_file(payload.join(INVENTORY_FILE))?;
+    write(&stage.join(INVENTORY_FILE), &raw)?;
+    let mut operation = operation_for(&fixture, OperationKind::Upgrade, &raw);
+    operation.created_unix_ms = clock() - 60_000;
+    operation.expires_unix_ms = clock() - 1;
+    let operation_path = stage.join("operation-request.json");
+    write(&operation_path, &canonical(&operation))?;
+    let preparation = Setup {
+        receipt: new_receipt(&operation),
+        inventory: PayloadInventory::decode(&raw, operation.payload_inventory_sha256)?,
+        operation,
+        operation_path: operation_path.clone(),
+        mode: Mode::Prepare,
+        existing: Some(installed),
+        clock,
+        host: Host::Linux,
+        readiness: None,
+        owner: None,
+        purge_control: None,
+        takeover: None,
+    };
+    assert!(transaction::Owner::load(&fixture.pointer, &preparation.operation)?.is_none());
+    let mut owner = transaction::Owner::admit(
+        &fixture.pointer,
+        &preparation.operation,
+        preparation.operation.created_unix_ms,
+        preparation.existing.as_ref(),
+        Some(preparation.candidate_image()?),
+        None,
+        None,
+    )?;
+    owner.ensure_roots()?;
+    if prepared {
+        owner.advance(Stage::Prepared)?;
+    }
+    drop(owner);
+
+    let _scope = scoped_platform(&fixture, ready_image.clone());
+    for (incoming, byte) in [("1.9.1", 0xb1), ("1.9.2", 0xb2)] {
+        let package_dir = fixture.pointer.with_file_name(incoming);
+        let (_, preview) = stage_candidate(
+            &fixture,
+            &original.record,
+            &package_dir,
+            incoming,
+            Incarnation::from_bytes([byte; 16]),
+            OperationKind::Install,
+            &[],
+        )?;
+        PLATFORM.with_borrow(|platform| {
+            let profile = platform.as_ref().unwrap();
+            profile.host.set(Host::Linux);
+            profile.version.set(incoming);
+            profile
+                .image
+                .replace(package_dir.join(&original.record.executables.airk.path));
+        });
+        let refusal = run_with(
+            SetupRequest {
+                operation: preview,
+                mode: SetupMode::Plan,
+                wrapper_script: None,
+                wrapper_silent: false,
+                cli_alias: None,
+                cli_alias_search_path: None,
+            },
+            clock,
+        )
+        .await
+        .expect_err("the prepared upgrade must control a later installer run")
+        .to_string();
+        let command = format!(
+            "'{}' __airk_role setup --operation '{}'",
+            ready_image.display(),
+            operation_path.display(),
+        );
+        assert!(
+            refusal.lines().any(|line| line == command),
+            "Expected only the retained image and operation to finish the upgrade: {refusal}",
+        );
+        assert!(refusal.contains("1.9.1"), "{refusal}");
+    }
+
+    if !prepared {
+        return Ok(());
+    }
+
+    let unlisted = "notices/unlisted-package-note.txt";
+    let extra = payload.join(unlisted);
+    fs::create_dir_all(extra.parent().unwrap())?;
+    fs::write(&extra, b"foreign staged file")?;
+    let package_dir = fixture.pointer.with_file_name("1.9.3");
+    let (_, preview) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        "1.9.3",
+        Incarnation::from_bytes([0xb3; 16]),
+        OperationKind::Install,
+        &[],
+    )?;
+    PLATFORM.with_borrow(|platform| {
+        let profile = platform.as_ref().unwrap();
+        profile.version.set("1.9.3");
+        profile
+            .image
+            .replace(package_dir.join(&original.record.executables.airk.path));
+    });
+    let refusal = run_with(
+        SetupRequest {
+            operation: preview,
+            mode: SetupMode::Plan,
+            wrapper_script: None,
+            wrapper_silent: false,
+            cli_alias: None,
+            cli_alias_search_path: None,
+        },
+        clock,
+    )
+    .await
+    .expect_err("unlisted staged content must not enter the verified package")
+    .to_string();
+    assert!(refusal.contains(unlisted), "{refusal}");
+    assert!(
+        !refusal
+            .lines()
+            .any(|line| line.contains("__airk_role setup")),
+        "A damaged stage must not print a direct resume command: {refusal}",
+    );
     Ok(())
 }
 

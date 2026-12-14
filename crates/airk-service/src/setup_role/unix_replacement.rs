@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Custody of the verified Unix installer payload across setup invocations.
+use super::*;
+use airk_core::install_record::setup_recovery::active::{Stage, Target};
+use airk_process::directory::OpenedDirectory;
+use std::ffi::OsStr;
+
+mod place;
+
+#[cfg(all(test, windows))]
+mod tests;
+
+pub(super) use place::{install, preflight_swap};
+
+const REQUEST: &str = "operation-request.json";
+const PAYLOAD: &str = "payload";
+const APP: &str = "AIRK.app";
+const PARTIAL: &str = "partial";
+
+pub(super) fn stage_name(operation: &SetupOperation) -> String {
+    format!(".airk-replacement-{}", operation.operation_id)
+}
+
+pub(super) struct Pending {
+    pub version: String,
+    pub setup_image: PathBuf,
+    pub operation: PathBuf,
+    pub recovery_note: Option<String>,
+}
+
+fn package_payload(inventory: &PayloadInventory, image: &Path) -> Option<PathBuf> {
+    let relative = Path::new(&inventory.executables.airk);
+    let root = image.ancestors().nth(relative.components().count())?;
+    (root.join(relative) == image).then(|| root.to_owned())
+}
+
+fn source_inventory(
+    inventory: &PayloadInventory,
+    expected: Sha256Digest,
+    image: &Path,
+    allow_wrapper: bool,
+) -> Result<(PathBuf, Vec<u8>)> {
+    let running_payload = package_payload(inventory, image);
+    let wrapper_payload = if allow_wrapper {
+        Some(std::env::current_dir()?.join(PAYLOAD))
+    } else {
+        None
+    };
+    for source in running_payload.into_iter().chain(wrapper_payload) {
+        if !source.try_exists()? {
+            continue;
+        }
+        let _root = OpenedDirectory::open(&source)?;
+        let inventory_file = source.join(INVENTORY_FILE);
+        if !inventory_file.try_exists()? {
+            continue;
+        }
+        let raw = files::read_bounded(
+            &inventory_file,
+            airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+            false,
+        )?;
+        if files::digest_bytes(&raw) != expected {
+            continue;
+        }
+        let (names, _) = files::list_program(&source)?;
+        let exact = names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| {
+                *name != INVENTORY_FILE && !(cfg!(all(test, windows)) && *name == REQUEST)
+            })
+            .eq(inventory.files.keys().map(String::as_str));
+        if !exact {
+            continue;
+        }
+        for (relative, listed) in &inventory.files {
+            let file = source.join(relative);
+            ensure!(
+                files::digest_file(&file)? == (listed.sha256, listed.bytes),
+                "installer payload file {relative} changed"
+            );
+        }
+        let signing = inventory
+            .signing
+            .as_ref()
+            .context("package signing identity missing")?;
+        let service = source.join(&inventory.executables.airk);
+        let client = source.join(&inventory.executables.airkctl);
+        verify_signature(signing, &[&service, &client])
+            .map_err(|refusal| anyhow::anyhow!("{}: {}", refusal.code, refusal.message))?;
+        if matches!(signing, Signing::Macos { .. }) {
+            verify_signature(signing, &[&source.join(APP)])
+                .map_err(|refusal| anyhow::anyhow!("{}: {}", refusal.code, refusal.message))?;
+        }
+        return Ok((source, raw));
+    }
+    bail!("the verified installer payload is unavailable or its file roster changed")
+}
+
+fn remove_partial(
+    program: &OpenedDirectory,
+    path: &Path,
+    operation: &SetupOperation,
+) -> Result<()> {
+    let name = path.file_name().context("partial stage name missing")?;
+    let partial = match program.open_child(name) {
+        Ok(partial) => partial,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    airk_ipc::endpoint::require_private_directory_handle(partial.as_file())?;
+    let request = airk_ipc::private_record::read_private_at(
+        &partial,
+        REQUEST,
+        airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+    )?;
+    ensure!(
+        match request {
+            Some(request) => request == canonical(operation),
+            None => std::fs::read_dir(path)?.next().is_none(),
+        },
+        "the incomplete staging folder does not belong to this replacement"
+    );
+    drop(partial);
+    std::fs::remove_dir_all(path)
+        .context("could not remove the exact incomplete replacement stage")?;
+    program.sync_all()?;
+    Ok(())
+}
+
+pub(super) fn prepare(setup: &Setup) -> Result<()> {
+    let operation = &setup.operation;
+    let program = Path::new(&operation.locations.program);
+    let stage_name = stage_name(operation);
+    let final_path = program.join(&stage_name);
+    let owner = setup.owner.as_ref().context("placement owner missing")?;
+    if std::fs::symlink_metadata(&final_path).is_ok() {
+        load_stage(owner, setup.host)?;
+        return Ok(());
+    }
+    let program_pin = owner
+        .pinned_root("program")?
+        .context("program root not pinned")?;
+    let (image, _) = own_image()?;
+    let (source, raw_inventory) = source_inventory(
+        &setup.inventory,
+        operation.payload_inventory_sha256,
+        &image,
+        true,
+    )?;
+    let partial_name = format!("{stage_name}.{PARTIAL}");
+    let partial_path = program.join(&partial_name);
+    remove_partial(&program_pin, &partial_path, operation)?;
+    let partial = private_directory(&program_pin, OsStr::new(&partial_name))?;
+    program_pin.sync_all()?;
+    airk_ipc::private_record::write_private_at(
+        &partial,
+        REQUEST,
+        &canonical(operation),
+        airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+        false,
+    )?;
+    airk_ipc::private_record::write_private_at(
+        &partial,
+        INVENTORY_FILE,
+        &raw_inventory,
+        airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+        false,
+    )?;
+    private_directory(&partial, OsStr::new(PAYLOAD))?;
+    let payload = partial_path.join(PAYLOAD);
+    if setup.host == plan::Host::Macos {
+        copy_app(&source, &payload, &setup.inventory)?;
+    }
+    for relative in setup.inventory.files.keys() {
+        if setup.host == plan::Host::Macos && inside_app(relative) {
+            continue;
+        }
+        let from = source.join(relative);
+        let to = payload.join(relative);
+        std::fs::create_dir_all(to.parent().context("staged payload parent missing")?)?;
+        std::fs::copy(&from, &to).with_context(|| format!("could not stage {relative}"))?;
+    }
+    verify_stage(setup.host, &payload, program, &setup.inventory)?;
+    sync_payload(&payload)?;
+    partial.sync_all()?;
+    drop(partial);
+    program_pin
+        .publish_new_to(
+            OsStr::new(&partial_name),
+            &program_pin,
+            OsStr::new(&stage_name),
+        )
+        .context("could not publish the exact replacement stage")?;
+    program_pin.sync_all()?;
+    Ok(())
+}
+
+fn sync_payload(payload: &Path) -> Result<()> {
+    let (files, dirs) = files::list_program(payload)?;
+    for relative in files {
+        let path = payload.join(relative);
+        #[cfg(unix)]
+        let file = std::fs::File::open(path)?;
+        #[cfg(windows)]
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        file.sync_all()?;
+    }
+    for relative in dirs.into_iter().rev() {
+        OpenedDirectory::open(&payload.join(relative))?.sync_all()?;
+    }
+    OpenedDirectory::open(payload)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn copy_app(source: &Path, destination: &Path, inventory: &PayloadInventory) -> Result<()> {
+    use std::{
+        ffi::CString,
+        os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    };
+    let from = source.join(APP);
+    let to = destination.join(APP);
+    let native_from = CString::new(from.as_os_str().as_bytes())?;
+    let native_to = CString::new(to.as_os_str().as_bytes())?;
+    // Copy within the setup process so no copy can outlive its outer lease.
+    // SAFETY: both terminated paths are live, the target is absent in the private
+    // partial stage, and a null state selects the call's temporary default state.
+    let result = unsafe {
+        libc::copyfile(
+            native_from.as_ptr(),
+            native_to.as_ptr(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_RECURSIVE
+                | libc::COPYFILE_EXCL
+                | libc::COPYFILE_NOFOLLOW
+                | libc::COPYFILE_DATA
+                | libc::COPYFILE_XATTR,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error()).context("could not copy signed AIRK.app");
+    }
+    for name in files::list_files(&to)? {
+        let mode = std::fs::metadata(from.join(&name))?.permissions().mode() & 0o755;
+        std::fs::set_permissions(to.join(name), std::fs::Permissions::from_mode(mode))?;
+    }
+    let signing = inventory
+        .signing
+        .as_ref()
+        .context("missing application signing identity")?;
+    verify_app(&to, inventory, signing)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy_app(_source: &Path, _destination: &Path, _inventory: &PayloadInventory) -> Result<()> {
+    bail!("AIRK.app staging requires macOS")
+}
+
+fn private_directory(parent: &OpenedDirectory, name: &OsStr) -> Result<OpenedDirectory> {
+    let directory = parent.create_child_directory(name, 0o700, |path| {
+        airk_ipc::endpoint::prepare_root(path).map_err(std::io::Error::other)
+    })?;
+    airk_ipc::endpoint::require_private_directory_handle(directory.as_file())?;
+    Ok(directory)
+}
+
+pub(super) fn pending(
+    pointer: &Path,
+    host: plan::Host,
+    incoming: &SetupOperation,
+    inventory: &PayloadInventory,
+    request: &Path,
+    image: &Path,
+) -> Result<Option<Pending>> {
+    if !in_place::is_unix_installer_request(host, incoming) {
+        return Ok(None);
+    }
+    let Some(owner) = transaction::Owner::observe(pointer)? else {
+        return Ok(None);
+    };
+    if !matches!(
+        owner.active.stage,
+        Stage::Admitted | Stage::Prepared | Stage::PairPublished
+    ) {
+        return Ok(None);
+    }
+    let Target::Place { publication } = &owner.active.target else {
+        return Ok(None);
+    };
+    let Some(prior) = &publication.prior else {
+        return Ok(None);
+    };
+    let operation = &owner.active.operation;
+    if !in_place::same_package(host, operation, &prior.record)
+        || !in_place::is_unix_replacement(operation, &prior.record)
+    {
+        return Ok(None);
+    }
+    let stage_error = match load_stage(&owner, host) {
+        Ok(staged) => return Ok(Some(staged)),
+        Err(error) => error,
+    };
+    let version = &publication.candidate.record.version;
+    let unavailable = || {
+        anyhow::anyhow!(
+            "AIRK {version} replacement is pending, but its retained files could not be verified. {stage_error:#}\n\
+             Keep the installation folders. Get the exact AIRK {version} installer and run it again.\n\
+             in_place_recovery_unverified"
+        )
+    };
+    if incoming.payload_inventory_sha256 != operation.payload_inventory_sha256 {
+        return Err(unavailable());
+    }
+    let (source, raw) =
+        source_inventory(inventory, operation.payload_inventory_sha256, image, true)
+            .map_err(|_| unavailable())?;
+    let work = request
+        .parent()
+        .context("installation plan folder missing")?;
+    let work = OpenedDirectory::open(work)?;
+    airk_ipc::endpoint::require_private_directory_handle(work.as_file())?;
+    let folder = request
+        .parent()
+        .context("installation plan folder missing")?
+        .join("retained-replacement");
+    if std::fs::symlink_metadata(&folder)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        private_directory(&work, OsStr::new("retained-replacement"))?;
+    }
+    let recovery = work.open_child(OsStr::new("retained-replacement"))?;
+    airk_ipc::endpoint::require_private_directory_handle(recovery.as_file())?;
+    for (name, bytes, limit) in [
+        (
+            REQUEST,
+            canonical(operation),
+            airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+        ),
+        (
+            INVENTORY_FILE,
+            raw,
+            airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+        ),
+    ] {
+        if let Some(existing) = airk_ipc::private_record::read_private_at(&recovery, name, limit)? {
+            ensure!(existing == bytes, "the retained recovery request changed");
+        } else {
+            airk_ipc::private_record::write_private_at(&recovery, name, &bytes, limit, false)?;
+        }
+    }
+    let stage = Path::new(&operation.locations.program).join(stage_name(operation));
+    let recovery_note = if std::fs::symlink_metadata(&stage).is_ok() {
+        format!(
+            "The staging folder {} could not be verified. Move it outside the AIRK program folder and keep it. To restore the staged files and finish, run:",
+            stage.display()
+        )
+    } else {
+        "The staging folder is missing. To restore the staged files and finish, run:".into()
+    };
+    Ok(Some(Pending {
+        version: version.clone(),
+        setup_image: canonical_or_same(&source.join(&inventory.executables.airk)),
+        operation: folder.join(REQUEST),
+        recovery_note: Some(recovery_note),
+    }))
+}
+
+pub(super) fn require_direct_image(
+    owner: &transaction::Owner,
+    host: plan::Host,
+    inventory: &PayloadInventory,
+    image: &Path,
+) -> Result<()> {
+    if let Ok(staged) = load_stage(owner, host) {
+        ensure!(
+            canonical_or_same(&staged.setup_image) == image,
+            "role_admission_refused: use the verified setup executable retained for this replacement"
+        );
+    } else {
+        source_inventory(
+            inventory,
+            owner.active.operation.payload_inventory_sha256,
+            image,
+            false,
+        )
+        .context("role_admission_refused: this image is not from the exact original package")?;
+    }
+    Ok(())
+}
+
+fn load_stage(owner: &transaction::Owner, host: plan::Host) -> Result<Pending> {
+    let operation = &owner.active.operation;
+    let candidate = &owner.candidate()?.record;
+    let program = Path::new(&operation.locations.program);
+    let stage_name = stage_name(operation);
+    let stage = program.join(&stage_name);
+    let pin = owner
+        .pinned_root("program")?
+        .context("the retained program folder is missing")?
+        .open_child(OsStr::new(&stage_name))
+        .context("the staging folder is missing or unavailable")?;
+    airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
+    let raw_operation = airk_ipc::private_record::read_private_at(
+        &pin,
+        REQUEST,
+        airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+    )?
+    .context("the retained operation request is missing")?;
+    ensure!(
+        raw_operation == canonical(operation)
+            && files::digest_bytes(&raw_operation) == owner.active.operation_sha256,
+        "the retained operation request changed"
+    );
+    let operation_path = stage.join(REQUEST);
+    let inventory = files::read_inventory(
+        &stage.join(INVENTORY_FILE),
+        operation.payload_inventory_sha256,
+    )?;
+    ensure!(
+        inventory.version == candidate.version
+            && inventory.executables.airk == candidate.executables.airk.path
+            && inventory.executables.airkctl == candidate.executables.airkctl.path
+            && inventory.signing.as_ref() == Some(&candidate.signing),
+        "the retained payload inventory names a different installation"
+    );
+    pin.open_child(OsStr::new(PAYLOAD))?;
+    let payload = stage.join(PAYLOAD);
+    let setup_image = verify_stage(host, &payload, program, &inventory)?;
+    Ok(Pending {
+        version: candidate.version.clone(),
+        setup_image,
+        operation: operation_path,
+        recovery_note: None,
+    })
+}
+
+/// After a Mac swap the staged app is the predecessor. Only the app's
+/// candidate files then come from the live program; other files still come
+/// from the retained candidate's stage.
+fn verify_stage(
+    host: plan::Host,
+    payload: &Path,
+    program: &Path,
+    inventory: &PayloadInventory,
+) -> Result<PathBuf> {
+    let signing = inventory
+        .signing
+        .as_ref()
+        .context("the staged package has no signing information")?;
+    let app_is_live =
+        host == plan::Host::Macos && verify_app(&program.join(APP), inventory, signing).is_ok();
+    let (staged_files, _) = files::list_program(payload).context("cannot read staged payload")?;
+    for relative in staged_files {
+        if app_is_live && inside_app(&relative) {
+            continue;
+        }
+        ensure!(
+            inventory.files.contains_key(&relative),
+            "the staging folder contains an unlisted file: {relative}"
+        );
+    }
+    let source = |relative: &str| {
+        if app_is_live && inside_app(relative) {
+            program
+        } else {
+            payload
+        }
+        .join(relative)
+    };
+    for (relative, entry) in &inventory.files {
+        verify_file(&source(relative), entry)
+            .with_context(|| format!("could not verify retained file {relative}"))?;
+    }
+    if host == plan::Host::Macos && !app_is_live {
+        verify_app(&payload.join(APP), inventory, signing)?;
+    }
+    let service = source(&inventory.executables.airk);
+    let client = source(&inventory.executables.airkctl);
+    verify_signature(signing, &[&service, &client])
+        .map_err(|refusal| anyhow::anyhow!("{}: {}", refusal.code, refusal.message))?;
+    Ok(service)
+}
+
+pub(super) fn finish_app(setup: &mut Setup) {
+    if setup.host != plan::Host::Macos || setup.readiness.is_some() {
+        return;
+    }
+    let stage = setup.program().join(stage_name(&setup.operation));
+    let app = stage.join(PAYLOAD).join(APP);
+    if !app.exists() {
+        return;
+    }
+    if !setup.receipt.reached(SetupPhase::Healthy) {
+        setup.leave(
+            app.display().to_string(),
+            "AIRK kept the previous app because the replacement service was not started.",
+            false,
+        );
+        return;
+    }
+    let retire = || -> Result<()> {
+        let (original, _) = in_place::retained_prior_inventory(setup)?;
+        let signing = original
+            .signing
+            .as_ref()
+            .context("original signing identity missing")?;
+        verify_app(&app, &original, signing)?;
+        std::fs::remove_dir_all(&app)?;
+        OpenedDirectory::open(&stage.join(PAYLOAD))?.sync_all()?;
+        Ok(())
+    };
+    if let Err(error) = retire() {
+        setup.leave(
+            app.display().to_string(),
+            format!(
+                "AIRK preserved the displaced app because it could not remove it safely. {error:#}"
+            ),
+            false,
+        );
+    }
+}
+
+pub(super) fn discard_stage(setup: &Setup) -> Result<()> {
+    if setup.host == plan::Host::Macos && !setup.receipt.reached(SetupPhase::Healthy) {
+        return Ok(());
+    }
+    let owner = setup.owner.as_ref().context("placement owner missing")?;
+    let program = owner
+        .pinned_root("program")?
+        .context("program root not pinned")?;
+    let pending = load_stage(owner, setup.host)?;
+    let stage = pending.operation.parent().context("stage parent missing")?;
+    let payload = stage.join(PAYLOAD);
+    if setup.host == plan::Host::Macos && std::fs::symlink_metadata(payload.join(APP)).is_ok() {
+        return Ok(());
+    }
+    // Leave reports beside the original request on direct recovery.
+    if setup.operation_path.parent() == Some(stage) && !setup.receipt.leftovers.is_empty() {
+        std::fs::remove_dir_all(payload)?;
+        OpenedDirectory::open(stage)?.sync_all()?;
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(stage)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if ![
+            REQUEST,
+            INVENTORY_FILE,
+            PAYLOAD,
+            "error.txt",
+            "leftovers.txt",
+            "leftovers-summary.txt",
+        ]
+        .contains(&name.to_str().unwrap_or_default())
+        {
+            bail!(
+                "the staging folder contains an unrecognized entry: {}",
+                entry.path().display()
+            );
+        }
+    }
+    std::fs::remove_dir_all(stage)?;
+    program.sync_all()?;
+    Ok(())
+}
+
+fn inside_app(relative: &str) -> bool {
+    relative.starts_with("AIRK.app/")
+}
+
+pub(super) fn verify_original_app(program: &Path, original: &PayloadInventory) -> Result<()> {
+    let signing = original
+        .signing
+        .as_ref()
+        .context("original application signing identity missing")?;
+    verify_app(&program.join(APP), original, signing)
+        .context("in_place_payload_unverified: AIRK.app could not be verified")
+}
+
+pub(super) fn verify_inventory_destination(setup: &Setup) -> Result<()> {
+    let owner = setup.owner.as_ref().context("placement owner missing")?;
+    let Target::Place { publication } = &owner.active.target else {
+        bail!("replacement program is missing");
+    };
+    let prior = publication
+        .prior
+        .as_ref()
+        .context("replacement has no predecessor")?;
+    let approved = airk_ipc::install_reader::completed_inventory(&files::pointer_path()?, prior)?
+        .context("the original program inventory is unverified")?;
+    let path = setup.program().join(INVENTORY_FILE);
+    if let Err(error) = std::fs::symlink_metadata(&path) {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            return Ok(());
+        }
+        return Err(error.into());
+    }
+    in_place::require_replacement_payload(&path)?;
+    let raw = files::read_bounded(
+        &path,
+        airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+        false,
+    )?;
+    let digest = files::digest_bytes(&raw);
+    ensure!(
+        digest == approved || digest == setup.operation.payload_inventory_sha256,
+        "AIRK will not replace {INVENTORY_FILE} because it cannot recognize the file. Restore it from the installed AIRK package and run the installer again."
+    );
+    Ok(())
+}
+
+fn verify_app(app: &Path, inventory: &PayloadInventory, signing: &Signing) -> Result<()> {
+    let root = OpenedDirectory::open(app).context("the application bundle is unavailable")?;
+    let expected: Vec<_> = inventory
+        .files
+        .iter()
+        .filter_map(|(relative, entry)| {
+            relative.strip_prefix("AIRK.app/").map(|name| (name, entry))
+        })
+        .collect();
+    ensure!(
+        !expected.is_empty(),
+        "the inventory does not list an application bundle"
+    );
+    let actual = files::list_files(app)?;
+    ensure!(
+        actual
+            .iter()
+            .map(String::as_str)
+            .eq(expected.iter().map(|(name, _)| *name)),
+        "the application bundle's files differ from the inventory"
+    );
+    for (name, entry) in expected {
+        verify_file(&app.join(name), entry)
+            .with_context(|| format!("could not verify application file {name}"))?;
+    }
+    verify_signature(signing, &[app])
+        .map_err(|refusal| anyhow::anyhow!("{}: {}", refusal.code, refusal.message))?;
+    ensure!(
+        OpenedDirectory::open(app)?.identity()? == root.identity()?,
+        "the application bundle changed during verification"
+    );
+    Ok(())
+}
+
+fn verify_file(
+    path: &Path,
+    entry: &airk_core::install_record::payload_inventory::InventoryFile,
+) -> Result<()> {
+    in_place::require_replacement_payload(path)?;
+    ensure!(
+        files::digest_file(path)? == (entry.sha256, entry.bytes),
+        "its bytes differ from the payload inventory"
+    );
+    Ok(())
+}

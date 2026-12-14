@@ -115,10 +115,9 @@ pub(super) fn abandoned_owner(
     {
         return Ok(None);
     }
-    // Unix placement can already have changed the program after Prepare.
-    // An expired operation or a failed start must keep its original owner.
-    if matches!(active.stage, Stage::Prepared | Stage::PairPublished)
-        && let Target::Place { publication } = &active.target
+    // A Unix replacement enters custody before it drains the old installation.
+    // Its original request remains recoverable even if staging was interrupted.
+    if let Target::Place { publication } = &active.target
         && publication
             .prior
             .as_ref()
