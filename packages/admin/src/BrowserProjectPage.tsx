@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pageName, WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { BrowserFeedback } from './BrowserFeedback';
+import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProject, holdsFolder, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
@@ -14,11 +15,13 @@ import { AgentTrailSessions } from './AgentTrailSessions';
 import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
 import { IndexLibrary } from './indexLibrary';
 import { folderLabels } from './folderPicker';
+import { isCatalogId, isDigest } from './operations';
 import { Logs } from './pages';
 import { currentSession, onSessionChange } from './session';
 import { fields } from '../../ui/src/workbench/search';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { workbench } from './graphicalWorkbench';
+import { workbenchReadProblem } from './WorkbenchPresentation';
 
 const manage = (view: 'overview' | 'activity' | 'service' | 'agents') => browserPath({ space: 'service', area: 'manage', view });
 /** The pages that manage the whole installation. Each opens in a new tab, so a message in progress stays here. */
@@ -68,8 +71,9 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [switchTarget, setSwitchTarget] = useState<KnownProject>();
   const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
   const [logIndex, setLogIndex] = useState<string>();
-  const [help, setHelp] = useState({ params: new URLSearchParams(), seq: 0 });
-  const [report, setReport] = useState(false);
+  const [logJob, setLogJob] = useState<string>();
+  const [help, setHelp] = useState(() => ({ params: new URLSearchParams(window.location.search), seq: 0 }));
+  const [report, setReport] = useState(() => new URLSearchParams(window.location.search).get('report') === '1');
   const sequence = useRef(0);
   const lastScope = useRef<string>();
   const lastProject = useRef<{ id: string; namespace: string }>();
@@ -145,7 +149,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     }, error => {
       if (live) {
         // A project that is already on view stays, with its search and the message in progress.
-        setProblem(error instanceof Error ? error.message : 'This project could not be loaded.');
+        setProblem(workbenchReadProblem(error, 'opening this project'));
       }
     });
     return () => { live = false; };
@@ -169,6 +173,17 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (browserPath(next) !== window.location.pathname) window.history.replaceState(null, '', browserPath(next) + anchor);
       setRoute(next);
       setSetup(undefined);
+      if (next.area === 'manage' && next.view === 'logs') {
+        const params = new URLSearchParams(window.location.search);
+        const index = params.get('index'), job = params.get('job');
+        setLogIndex(index && isCatalogId('idx_', index) ? index : undefined);
+        setLogJob(job && isDigest(job) ? job : undefined);
+      }
+      if (next.area === 'manage' && next.view === 'help') {
+        const params = new URLSearchParams(window.location.search);
+        setHelp(previous => ({ params, seq: previous.seq + 1 }));
+        setReport(params.get('report') === '1');
+      }
     };
     open();
     window.addEventListener('popstate', open);
@@ -187,8 +202,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
 
   function openPage(next: BrowserRoute, nextLogIndex?: string) {
     const path = browserPath(next);
-    if (path !== window.location.pathname || window.location.hash) window.history.pushState(null, '', path);
-    setLogIndex(next.area === 'manage' && next.view === 'logs' ? nextLogIndex : undefined);
+    const logs = next.area === 'manage' && next.view === 'logs';
+    const url = path + (logs && nextLogIndex ? '?' + new URLSearchParams({ index: nextLogIndex }) : '');
+    if (url !== window.location.pathname + window.location.search || window.location.hash) window.history.pushState(null, '', url);
+    setLogIndex(logs ? nextLogIndex : undefined);
+    setLogJob(undefined);
     setRoute(next);
     setSetup(undefined);
     main.current?.focus();
@@ -239,6 +257,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const folderNames = folderLabels(project?.members.flatMap(member => member.roots.map(root => root.path)) ?? []);
   const projectFolders = project && (<section aria-label="Folders in this project" class="wk-card">
           <h2>{project.name}</h2>
+          <dl class="summary">
+            <dt>Coverage</dt><dd>{project.members.filter(member => member.state === 'catalogued').length} of {project.members.length}
+              {' '}listed indexes are registered and available to the project.</dd>
+            <dt>Indexing activity</dt><dd><a href={manage('activity') + '?from=' + space}>Check Jobs and logs</a></dd>
+          </dl>
           {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
             {member.name}{member.state !== 'catalogued' ? ' · ' + member.state : ''}
             {member.roots.length ? <ul>{member.roots.map(root => <li key={root.id}>
@@ -252,8 +275,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           <div class="row-actions">
             <button type="button" class="wk-primary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Add a folder</button>
             <button type="button" class="secondary" data-help-action="refresh-project" onClick={() => setReload(n => n + 1)}>Refresh project</button>
-            <button type="button" onClick={() => openPage({ space, area: 'manage', view: 'logs' })}>Project logs</button>
-            <button type="button" onClick={() => openPage({ space, area: 'manage', view: 'agent-settings' })}>Policy settings</button>
+            <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'logs' })}>Project logs</button>
+            <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'agent-settings' })}>Policy settings</button>
+            <ProjectScoringLink project={space} />
+            {project.state === 'unindexed' ? <span>Index a folder before opening Workbench.</span>
+              : <a class="admin-action secondary" href={workbenchPath(space, 'search')}>Open Workbench</a>}
           </div>
         </section>);
   const setupView = setup ? <section class="wk-card" aria-label="Index setup">
@@ -268,7 +294,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           }} />
         </section> : undefined;
   const helpPage = <BrowserServiceHelp params={help.params} seq={help.seq}
-    onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))}
+    onNavigate={(params, replace) => {
+      const next = new URLSearchParams(params);
+      if (report) next.set('report', '1');
+      const url = browserPath({ space, area: 'manage', view: 'help' }) + (next.size ? '?' + next : '');
+      if (replace) window.history.replaceState(null, '', url);
+      else window.history.pushState(null, '', url);
+      setHelp(previous => ({ params: next, seq: previous.seq + 1 }));
+    }}
     destinations={{ ...browserHelpDestinations(space), report: project ? { open: () => {
       setReport(true);
       requestAnimationFrame(() => document.getElementById('project-help-report')?.focus());
@@ -281,13 +314,16 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const other = route.area !== 'manage' ? undefined
     : route.view === 'help' ? { title: 'Help', content: helpPage }
     : !project ? undefined
-    : route.view === 'logs' ? { title: 'Logs', content: <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} initialIndexId={logIndex} /> }
+    : route.view === 'logs' ? { title: 'Logs', content: <>
+      <p><a href={browserPath({ space, area: 'manage', view: 'overview' })}>Back to {project.name}</a></p>
+      <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} initialIndexId={logIndex} target={{ job: logJob }} />
+    </> }
     : route.view === 'agents' ? { title: 'Agent sessions', content: <AgentTrailSessions project={project} /> }
     : route.view === 'agent-settings' ? { title: 'Policy settings', content: <><AgentProfiles project={space} /><AgentSettings readOnly /></> }
     : { title: 'Management', content: <><section class="wk-card" aria-label="AIRK Management">
       <h2>Manage this installation</h2>
       <p>These pages cover every project. Each opens in a new tab, so your work here stays open.</p>
-      <ul class="detail-list">{MANAGEMENT_PAGES.map(([label, href]) => <li key={label}><a href={href} target="_blank" rel="noopener">{label}</a></li>)}</ul>
+      <ul class="detail-list">{MANAGEMENT_PAGES.map(([label, href]) => <li key={label}><a href={href.replace(/(#.*)?$/, '?from=' + space + '$1')} target="_blank" rel="noopener">{label}</a></li>)}</ul>
     </section>{projectFolders}</> };
   const folderCount = project?.members.reduce((count, member) => count + member.roots.filter(root => !root.missing).length, 0) ?? 0;
   const folders = !project ? '' : !folderCount ? 'No indexed folders' : folderCount === 1 ? '1 indexed folder' : folderCount + ' indexed folders';
