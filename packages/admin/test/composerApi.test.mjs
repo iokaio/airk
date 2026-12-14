@@ -155,3 +155,28 @@ test('browser preserves the complete Rust permission review on every qualified a
     assert.deepEqual(await api.reviewPermission(query.agent, query.draft), review);
   }
 });
+
+test('reads of a turn go to the helper one at a time, and an action does not wait for them', async () => {
+  const sent = [], waiting = [];
+  const call = (_, operation) => { sent.push(operation); return new Promise(resolve => waiting.push(resolve)); };
+  const address = { owner_generation: '1a'.repeat(16), conversation_id: '2b'.repeat(16), click_id: '3c'.repeat(16) };
+  const gone = { kind: 'failed', envelope: { error: { code: 'workbench_helper_unavailable', class: 'refused' } } };
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  // The conversation and the activity list each have their own connection to the helper.
+  const reads = [composerApi(project, call), composerApi(project, call)].flatMap(api => [api.read(address), api.read(address)]);
+  for (const read of reads) read.catch(() => {});
+  composerApi(project, call).reviewPermission('claude', 'full_access').catch(() => {});
+  await settled();
+  assert.deepEqual(sent, ['workbench.permission.review', 'workbench.turn.read']);
+
+  // A read that fails lets the next one go.
+  waiting[1](gone);
+  await assert.rejects(reads[0]);
+  await settled();
+  assert.deepEqual(sent, ['workbench.permission.review', 'workbench.turn.read', 'workbench.turn.read']);
+
+  // Another project has its own helper.
+  composerApi('prj_' + '4d'.repeat(16), call).read(address).catch(() => {});
+  await settled();
+  assert.equal(sent.length, 4);
+});

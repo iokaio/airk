@@ -108,8 +108,19 @@ function turnObservation(value: unknown, address: BrowserTurnAddress): TurnObser
   return { turn, events: events.filter(event => event !== undefined), gap: row.gap === true };
 }
 
+// The helper has room for three requests of a project and refuses a fourth. Several parts of the page read
+// the same turn at once, so their reads wait for one another and leave room for what the person does.
+const turnReads = new WeakMap<ComposerCall, Map<string, Promise<unknown>>>();
+
 export function composerApi(project: string, invoke: ComposerCall) {
   const operation = async (op: ComposerOperation, request: Request) => browserResult(await invoke(project, op, request));
+  function readTurn(address: BrowserTurnAddress): Promise<unknown> {
+    const projects = turnReads.get(invoke) ?? new Map<string, Promise<unknown>>();
+    turnReads.set(invoke, projects);
+    const read = (projects.get(project) ?? Promise.resolve()).then(() => operation('workbench.turn.read', address));
+    projects.set(project, read.catch(() => undefined));
+    return read;
+  }
   async function scopeIdentity(selection: WindowScopeSelection): Promise<string> {
     const scope = fields(await operation('workbench.scope', selection));
     const observed = fields(scope.selection);
@@ -195,7 +206,7 @@ export function composerApi(project: string, invoke: ComposerCall) {
       const result = fields(browserResult(reply));
       if (result.status !== 'permission_relayed' || result.permission_id !== request.permission_id) throw invalid();
     },
-    async read(address: BrowserTurnAddress) { return turnObservation(await operation('workbench.turn.read', address), address); },
+    async read(address: BrowserTurnAddress) { return turnObservation(await readTurn(address), address); },
     async stop(address: BrowserTurnAddress) { return turnObservation(await operation('workbench.turn.stop', address), address); },
   };
 }
