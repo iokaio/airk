@@ -153,13 +153,22 @@ export async function withWorkbench(path, exercise, answer = () => undefined, ex
     },
   });
   let browser;
+  const violations = [];
   try {
-    browser = await browserHarness();
+    browser = await browserHarness((method, params) => {
+      if (method === 'Runtime.bindingCalled' && params.name === 'reportViolation') violations.push(params.payload);
+    });
+    // Every page that opens from here on reports what its Content Security Policy refused.
+    await browser.call('Runtime.enable');
+    await browser.call('Runtime.addBinding', { name: 'reportViolation' });
+    await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `addEventListener('securitypolicyviolation',
+      event => reportViolation(event.violatedDirective + ' ' + event.blockedURI + ' ' + event.sourceFile + ':' + event.lineNumber));` });
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     // The browser answers a navigation that it gave up with a reason, and then keeps the empty page.
     const { errorText } = await browser.call('Page.navigate', { url: fixture.origin + path });
     assert.equal(errorText, undefined, 'the page opens');
     await exercise({ browser, fixture, user: person(browser) });
+    assert.deepEqual(violations, [], 'the page stays within its Content Security Policy');
   } finally {
     try { await browser?.close(); } finally { await fixture.close(); }
   }

@@ -41,7 +41,14 @@ test('Send starts one turn, its request is answered once, and Stop works while t
     await withTurns(service, async ({ browser, user }) => {
       await addPassages(user);
       await user.see(`${PANE_MENU('Agent')}?.value === 'codex'`);
-      await send(user);
+      // Send is reached and pressed with the keyboard, and shows where the keyboard is.
+      await user.type(MESSAGE_BOX, question);
+      await user.press(PANE_BUTTON('Preview outgoing turn'));
+      await user.see(`${PANE_BUTTON('Send')}?.disabled === false`);
+      for (let tabs = 0; tabs < 12 && !await browser.evaluate(`document.activeElement === ${PANE_BUTTON('Send')}`); tabs++) await user.key('Tab');
+      assert.deepEqual(await browser.evaluate(`[document.activeElement === ${PANE_BUTTON('Send')}, getComputedStyle(document.activeElement).outlineStyle]`), [true, 'solid']);
+      await user.key('Enter');
+      await user.see(PANE_SAYS('You ' + question));
       const started = service.of('workbench.admission.claim');
       const { conversation_id } = service.prepared(), click_id = service.state.click;
       assert.deepEqual(started, [{ conversation_id, click_id }]);
