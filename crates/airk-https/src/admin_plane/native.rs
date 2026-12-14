@@ -19,6 +19,11 @@ pub type NativeDispatch = Arc<
         + Sync,
 >;
 
+/// Request IDs remembered until their own deadline, across all native sessions.
+/// A finished entry holds no lease, timer or reply bytes, only its identity,
+/// session permit and read context. Running calls are bounded by `charged`.
+const MAX_REMEMBERED_REQUESTS: usize = 1_024;
+
 type RequestId = ([u8; 32], Incarnation);
 #[derive(Default)]
 pub(super) struct Requests {
@@ -262,7 +267,9 @@ impl AdminPlane {
             if requests.entries.contains_key(&key) {
                 return failure("admin_native_outcome_unknown");
             }
-            if requests.entries.len() >= 128 || requests.charged.load(Ordering::Acquire) >= 2 {
+            if requests.entries.len() >= MAX_REMEMBERED_REQUESTS
+                || requests.charged.load(Ordering::Acquire) >= 2
+            {
                 return failure("admin_native_busy");
             }
             requests.charged.fetch_add(1, Ordering::AcqRel);
@@ -479,7 +486,7 @@ impl AdminPlane {
             cancel_entry(entry);
             entry.body = None;
             entry.reservation = None;
-        } else if requests.entries.len() < 128 {
+        } else if requests.entries.len() < MAX_REMEMBERED_REQUESTS {
             // The I2 client deadline is at most 120 s. Cancellation can race
             // owner-pipe delivery, so keep a no-dispatch tombstone for that span.
             requests.entries.insert(

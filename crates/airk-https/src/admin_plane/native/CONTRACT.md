@@ -26,7 +26,7 @@ At most two pending or buffered responses occupy these slots, each bounded by
 the existing 32 MiB public response limit. Responses stream in 64 KiB chunks;
 status, total and exact increasing offset remain fixed. A read after the final
 chunk, a duplicate call, or an incorrect offset refuses. Completed and cancelled
-request IDs remain tombstones until the original deadline; at most 128 IDs are
+request IDs remain tombstones until the original deadline; at most 1,024 IDs are
 retained. Capacity exhaustion refuses before dispatch.
 An RAII reservation is shared by the actual producer and buffered reply.
 Cancel, expiry and session close cannot release the producer's capacity before
