@@ -101,7 +101,10 @@ export function LocalScoring({ observation, readOnlyInBrowser, pending, refresh,
       {ui.CompactList({ label: 'Local scoring settings', items: settings.map(setting => ({
         key: setting.id,
         content: <div class="airk-scoring-choice">
-          <strong>{setting.label} · {setting.read(status) ? 'On' : 'Off'}</strong>
+          <label>
+            <input type="checkbox" checked={setting.read(status)} disabled aria-describedby={'scoring-' + setting.id} />
+            {setting.label}
+          </label>
           <span id={'scoring-' + setting.id}>{setting.description}</span>
           {change && <button type="button" class="secondary" disabled={pending || applying} onClick={event => {
             trigger.current = event.currentTarget;
