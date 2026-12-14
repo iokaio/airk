@@ -35,6 +35,10 @@ export interface ManagementReadiness {
     readonly service: string;
 }
 
+export type ManagementSetupAction = 'install-service' | 'start-service' | 'trust-workspace' | 'enable-native-execution';
+
+export type ManagementSetupRequest = { readonly type: 'setup-action'; readonly action: ManagementSetupAction };
+
 export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
     | { readonly phase: 'preparing' | 'pending' }
     | { readonly phase: 'review'; readonly preparation: string; readonly instance: string; readonly input: unknown }

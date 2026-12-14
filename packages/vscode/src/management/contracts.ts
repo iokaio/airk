@@ -146,6 +146,7 @@ export type ManagementMessage =
     | { readonly type: 'feedback' }
     | { readonly type: 'catalog-watch-status'; readonly project: string }
     | { readonly type: 'service-command' }
+    | import('./pageState').ManagementSetupRequest
     | { readonly type: 'copilot-status' | 'copilot-manage' | 'copilot-trust' | 'copilot-settings' }
     | { readonly type: 'service-reconnect' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
@@ -178,6 +179,9 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
         || row.type === 'copilot-status' || row.type === 'copilot-manage' || row.type === 'copilot-trust' || row.type === 'copilot-settings'
         || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes')
         return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'setup-action' && Object.keys(row).length === 2
+        && (row.action === 'install-service' || row.action === 'start-service'
+            || row.action === 'trust-workspace' || row.action === 'enable-native-execution')) return { type: row.type, action: row.action };
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'catalog-watch-status') return Object.keys(row).length === 2 && typeof row.project === 'string' && /^[0-9a-f]{64}$/.test(row.project)
         ? { type: row.type, project: row.project } : undefined;

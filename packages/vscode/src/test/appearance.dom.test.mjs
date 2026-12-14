@@ -417,6 +417,43 @@ test('Management Overview waits for health and keeps the separate Help action us
         { schema: 'airk-admin/1', ok: true, operation: 'service.health', result: { observation: { instance: identity.serviceInstance } } });
 });
 
+test('Management keeps Agents visible and runs the current setup action', { skip: browserSkip }, async t => {
+    for (const [gate, expected, command] of [
+        ['untrusted', 'Trust this workspace so that AIRK can work in it.', 'workbench.trust.manage'],
+        ['native disabled', 'Turn on native execution so that VS Code can use AIRK Service.', 'airk.enableNativeExecution'],
+        ['missing', 'Install AIRK Service to index and search your folders.', 'airk.downloadService'],
+        ['stopped', 'Start AIRK Service to search and manage your indexes.', 'airk.serviceStart'],
+    ]) await t.test(gate, async step => {
+        await load(management);
+        const workspace = vscode.workspace;
+        const { isTrusted, getConfiguration } = workspace;
+        workspace.isTrusted = gate !== 'untrusted';
+        workspace.getConfiguration = () => ({ inspect: () => ({ globalValue: gate !== 'native disabled' }), get: () => undefined });
+        step.after(() => Object.assign(workspace, { isTrusted, getConfiguration }));
+        const opened = [];
+        commands.executeCommand = candidate => { opened.push(candidate); return false; };
+        const windowScope = { onDidChange: eventSubscription,
+            managementSelection: () => undefined, searchScopeChoices: () => undefined };
+        const controller = new ManagementController({ subscriptions: [] }, { windowScope }, {
+            state: { kind: gate === 'missing' ? 'not_installed' : gate === 'stopped' ? 'stopped' : 'gated' },
+            onDidChangeState: eventSubscription,
+            session: { async adminCall() { assert.fail('Management must wait for service readiness'); } },
+        }, async () => {});
+        step.after(() => controller.dispose());
+        const f = connectManagement(controller);
+        const user = person(browser, { between: f.pump });
+        await user.press('document.querySelector("#navigation button[aria-label=Agents]")');
+        const setup = 'document.querySelector(\'[aria-label="Set up AIRK"]\')';
+        await user.see(setup + '?.textContent.includes(' + JSON.stringify(expected) + ')');
+        await user.see(managementContent + '.innerText.includes("Agent connections")');
+        await user.press(setup + '?.querySelector("button")');
+        await f.wait(state => opened.length === 1 && state.lifecycle === undefined && !state.busy, 'finished setup action');
+        assert.deepEqual(opened, [command]);
+        assert.equal(f.state.screen, 'agents');
+        assert.equal(await browser.evaluate(managementContent + '.innerText.includes("Start AIRK Service accepted.")'), false);
+    });
+});
+
 test('Management Start displays busy, then the canonical status and the result without manual Refresh', { skip: browserSkip }, async t => {
     await load(management);
     const listeners = new Set(), reads = [];

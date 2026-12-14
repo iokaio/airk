@@ -14,6 +14,7 @@ import { parseEnvelope } from '../../../admin/src/envelope';
 import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
+import { setupReadiness } from '../../../ui/src/setupReadiness';
 import type { AdminUiRequest } from '../adminUiContract';
 import { PROJECT_FILES } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
@@ -22,7 +23,7 @@ import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate,
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import { focusedIndexIsPaused, type CatalogExportRequest, type IndexStatusRequest, type LifecycleState,
-  type PublicManagementObservation, type ScoringChange, type ScoringPanelState } from '../management/pageState';
+  type ManagementSetupRequest, type PublicManagementObservation, type ScoringChange, type ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
 
@@ -123,6 +124,7 @@ type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect
   | { type: 'agent-sessions'; index: string; after?: string; session?: string; review?: string }
   | { type: 'run-activity'; index: string; session: string; cursor?: string };
 type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage
+  | ManagementSetupRequest
   | { type: 'refresh' | 'open-workbench' | 'open-guides'; }
   | { type: 'screen'; screen: 'jobs' | 'workspace' | 'service' | 'agents' }
   | { type: 'copilot-status' | 'copilot-manage' | 'copilot-trust' | 'copilot-settings' };
@@ -267,16 +269,12 @@ function EditorAgents({ state, send }: SharedProps): JSX.Element {
 
 function Overview({ state, send }: SharedProps) {
   const health = [...state.observations].reverse().find(row => row.operation === 'service.health');
-  const status = !state.ready.trusted ? 'Trust this workspace in VS Code to use AIRK.'
-    : !state.ready.nativeEnabled ? 'Enable native execution in VS Code settings to use AIRK Service.'
-    : state.ready.service === 'stopped' ? 'AIRK Service has stopped.'
-    : state.ready.service === 'not_installed' ? 'Install AIRK Service before checking this window.'
-    : state.ready.service !== 'ready' ? 'AIRK Service is unavailable.'
-    : health?.ok ? 'AIRK Service is ready.'
-    : 'AIRK could not check the service.';
+  const setup = firstManagementSetupAction(state);
+  const status = health?.ok && state.ready.service === 'ready' ? 'AIRK Service is ready.' : 'AIRK could not check the service.';
   return <section class="panel" aria-label="Setup">
     <h2>Setup</h2>
-    {state.busy ? ui.LoadingState({ message: 'Checking AIRK Service…' }) : <p role="status">{status}</p>}
+    {setup ? <SetupNotice row={setup} state={state} send={send} />
+      : state.busy ? ui.LoadingState({ message: 'Checking AIRK Service…' }) : <p role="status">{status}</p>}
     <div class="actions">
       <button type="button" disabled={state.busy} onClick={() => send({ type: 'refresh' })}>Check again</button>
       <button type="button" class="secondary" onClick={() => send({ type: 'screen', screen: 'service' })}>Service and recovery</button>
@@ -286,20 +284,52 @@ function Overview({ state, send }: SharedProps) {
   </section>;
 }
 
+const setupActions = {
+  R1: 'install-service', R2: 'start-service',
+  R3: 'trust-workspace', R4: 'enable-native-execution',
+} as const;
+
+function firstManagementSetupAction(state: SharedState) {
+  const ready = state.ready;
+  const installed = ['ready', 'stopped', 'refused'].includes(ready.service) ? true
+    : ['not_installed', 'unverified', 'incompatible'].includes(ready.service) ? false : undefined;
+  const canCheckService = ready.trusted && ready.nativeEnabled;
+  return setupReadiness({
+    host: 'vscode', installed: canCheckService ? installed : undefined,
+    workspaceTrusted: ready.trusted, nativeExecution: ready.nativeEnabled,
+    serviceRunning: canCheckService && ready.service === 'stopped' ? false : undefined,
+  }).find(candidate => candidate.state === 'next' && Object.hasOwn(setupActions, candidate.id));
+}
+
+function SetupNotice({ row, state, send }: SharedProps & { row: ReturnType<typeof firstManagementSetupAction> }) {
+  if (!row?.action) return null;
+  const action = setupActions[row.id as keyof typeof setupActions];
+  const starting = action === 'start-service' && state.lifecycle?.phase === 'pending';
+  return <section class="panel" aria-label="Set up AIRK">
+    <p role="status">{starting ? 'Starting AIRK Service…' : row.sentence}</p>
+    <button type="button" disabled={starting} onClick={() => send({ type: 'setup-action', action })}>{row.action.label}</button>
+  </section>;
+}
+
 function showPage(root: HTMLElement, { state, send }: SharedProps) {
+  const present = (page: JSX.Element) => render(<>
+    {state.screen !== 'service' && state.screen !== 'overview'
+      && <SetupNotice row={firstManagementSetupAction(state)} state={state} send={send} />}
+    {page}
+  </>, root);
   if (state.screen === 'overview') {
-    render(<Overview state={state} send={send} />, root);
+    present(<Overview state={state} send={send} />);
     return;
   }
   if (state.screen === 'agents') {
-    render(<EditorAgents state={state} send={send} />, root);
+    present(<EditorAgents state={state} send={send} />);
     return;
   }
   if (state.screen === 'service') {
     if (!owner.isOpen() && owner.pending()) render(ui.LoadingState({ message: 'Checking the service…' }), root);
     else {
       const start = state.lifecycle?.action === 'start' ? state.lifecycle : undefined;
-      render(<>
+      present(<>
         {start?.phase === 'pending' && ui.LoadingState({ message: 'Starting AIRK Service…' })}
         {start?.phase === 'done' && ui.Outcome({ phase: start.failed ? 'error' : 'accepted',
           title: start.failed ? 'Service could not start' : start.outcome,
@@ -312,40 +342,40 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
             owner.bind(undefined, send);
             send({ type: 'service-reconnect' });
           } : undefined} />
-      </>, root);
+      </>);
     }
     return;
   }
   if (state.screen === 'workspace') {
-    render(<>
+    present(<>
       <div class="panel">
         <p>Open a folder in VS Code. Project scope is reviewed in the new window.</p>
         <button type="button" class="secondary" onClick={() => send({ type: 'open-folder' })}>Open folder</button>
       </div>
       <WorkspaceDefaults live={workspaceWindow(state, send)} />
-    </>, root);
+    </>);
     return;
   }
   if (owner.isOpen()) {
     if (state.screen === 'indexes') {
-      render(<NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
+      present(<NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
         <IndexLibrary params={libraryParams} seq={0} onActivity={job => {
           selectedJob = job;
           send({ type: 'screen', screen: 'jobs' });
         }}
           workbench={{ open: () => send({ type: 'open-workbench' }) }} onSetupGuide={() => send({ type: 'open-guides' })}
           readIndexStatus={id => indexStatus(id, send)} />
-      </NativeCatalogExport.Provider>, root);
+      </NativeCatalogExport.Provider>);
     } else {
-      render(<JobsAndLogs initialJob={selectedJob} usage={<Usage />} />, root);
+      present(<JobsAndLogs initialJob={selectedJob} usage={<Usage />} />);
       selectedJob = undefined;
     }
   } else {
     const indexes = state.screen === 'indexes';
-    render(owner.pending() || state.busy ? ui.LoadingState({ message: indexes ? 'Checking your indexes…' : 'Checking recent jobs…' })
+    present(owner.pending() || state.busy ? ui.LoadingState({ message: indexes ? 'Checking your indexes…' : 'Checking recent jobs…' })
       : ui.EmptyState({ title: indexes ? 'Indexes are unavailable' : 'Jobs are unavailable',
         description: 'Check the local service to read this page.',
-        action: { label: 'Check again', run: () => { owner.reset(); send({ type: 'refresh' }); } } }), root);
+        action: { label: 'Check again', run: () => { owner.reset(); send({ type: 'refresh' }); } } }));
   }
 }
 

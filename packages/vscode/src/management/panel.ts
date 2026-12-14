@@ -240,6 +240,22 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
+        if (message.type === 'setup-action') {
+            if (this.state.screen === 'service') return;
+            const ready = this.native.readiness();
+            if (message.action === 'trust-workspace' && !ready.trusted) {
+                await vscode.commands.executeCommand('workbench.trust.manage');
+            } else if (message.action === 'enable-native-execution' && ready.trusted && !ready.nativeEnabled) {
+                await vscode.commands.executeCommand('airk.enableNativeExecution');
+            } else if (ready.trusted && ready.nativeEnabled) {
+                if (message.action === 'install-service' && ['not_installed', 'unverified', 'incompatible'].includes(ready.service)) {
+                    await vscode.commands.executeCommand('airk.downloadService');
+                } else if (message.action === 'start-service' && ready.service === 'stopped') {
+                    await this.startService();
+                }
+            }
+            return;
+        }
         if (message.type === 'service-command') {
             const ready = this.native.readiness();
             const copilotCanStart = this.state.screen === 'agents' && this.state.copilotRegistration?.state === 'service_not_ready'
@@ -529,7 +545,7 @@ export class ManagementController implements vscode.Disposable {
             } catch (error) {
                 if (!this.disposed) this.lifecycleNotice('start', 'AIRK could not start the service. Check the service status before trying again.', true, errorOf(error));
             }
-            if (!this.disposed && (this.state.screen === 'service' || this.state.screen === 'agents')) await this.read();
+            if (!this.disposed) await this.read();
         } finally {
             this.finishLifecycle();
         }
