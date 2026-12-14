@@ -148,6 +148,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     return { extension, nativeCalls, quickPickLabels, openAgentsDescriptions, modals, states, notices, information, warnings, commands,
         setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions,
         setInformationChoice: (choice: string | (() => string | undefined)) => { informationChoice = choice; },
+        setServiceState: (state: { kind: string }) => { serviceState = state; },
         copilot: { setTrust: (value: boolean) => { editor.workspace.isTrusted = value; },
             setRegistration: (value: boolean) => { registrationEnabled = value; },
             setRunning: (value: boolean) => { serviceState = value ? readyState : { kind: 'stopped' }; },
@@ -475,7 +476,7 @@ test('Not now suppresses the install offer only in the current window', { skip: 
             sweep: async () => {},
             bootstrap: { choose: async (choice: unknown) => assert.equal(choice, 'defer') },
         });
-        Object.assign(f.extension.airkctl, { state: absent, check: async () => absent });
+        f.setServiceState(absent);
         const changed = Reflect.get(f.extension, 'stateChanged');
         return { ...f, status, reportAbsence: () => changed.call(f.extension, absent) };
     };
@@ -500,7 +501,10 @@ test('Connect shows named workspaces and clients and writes only the selected pa
     assert.deepEqual(f.quickPickLabels, [['Northwind', 'Coastal Atlas'],
         ['Claude Code', 'Codex', 'VS Code / GitHub Copilot Chat', 'Open Agents']]);
     assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder]]);
-    assert.deepEqual(f.notices, ['Codex is configured for Coastal Atlas.']);
+    assert.deepEqual(f.notices, [
+        'Codex is configured for C:/fictional/coastal-atlas. Restart the agent to connect.'
+            + ' Open Projects to choose what AIRK searches by default for this folder.',
+    ]);
     const agents = fixture(['Coastal Atlas', 'Open Agents']);
     await agents.extension.connectAgent();
     assert.deepEqual(agents.openAgentsDescriptions, [
