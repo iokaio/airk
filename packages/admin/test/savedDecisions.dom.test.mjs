@@ -72,22 +72,28 @@ test('a decision with sources in three folders is found under its own folder onl
 
 test('a page that holds only decisions of other folders is not the end of the list', options, async () => {
   const { asked, answer } = airk([[decision(1, 'Accept the importer wording', importer)],
-    [decision(2, 'Keep the payout date', exporter)], [decision(3, 'Hold the importer', importer)]]);
+    [decision(2, 'Keep the payout date', exporter)], [decision(3, 'Hold the importer', importer)],
+    [decision(4, 'Reopen the importer', importer)]]);
   await withWorkbench(records, async ({ browser, user }) => {
     await user.press(FIND);
-    await user.see(HAS('No saved decisions in this folder yet. Choose “Show more decisions” to look further.'));
+    await user.see(HAS('No saved decisions in this folder on this page. Choose “Show more decisions” to look further.'));
     assert.equal(await browser.evaluate(`${SAVED} === undefined`), true);
     await user.press(MORE);
     await user.see(ONLY('Keep the payout date'));
-    assert.equal(await browser.evaluate(HAS('No saved decisions in this folder yet')), false);
+    assert.equal(await browser.evaluate(HAS('No saved decisions in this folder')), false);
+    await user.press(MORE);
+    await user.see(HAS('No saved decisions in this folder on this page. Choose “Show more decisions” to look further.'));
+    assert.equal(await browser.evaluate(ONLY('Keep the payout date')), true);
     await user.press(MORE);
     await user.see(HAS('No more saved decisions in this folder.'));
     assert.equal(await browser.evaluate(`${MORE} === undefined && ${ONLY('Keep the payout date')}`), true);
-    assert.deepEqual(asked.map(call => call.cursor), [undefined, 'page 1', 'page 2']);
+    assert.deepEqual(asked.map(call => call.cursor), [undefined, 'page 1', 'page 2', 'page 3']);
     await user.choose(FOLDER, payments.id);
     await user.press(FIND);
     await user.press(MORE);
-    await user.see(`${FIND}.disabled === false && ${HAS('No saved decisions in this folder yet.')}`);
+    await user.see(`${FIND}.disabled === false && ${HAS('No saved decisions in this folder on this page.')}`);
+    await user.press(MORE);
+    await user.see(`${FIND}.disabled === false`);
     await user.press(MORE);
     await user.see(HAS('No saved decisions in this folder.'));
   }, answer);

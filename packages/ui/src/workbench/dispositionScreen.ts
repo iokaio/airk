@@ -196,7 +196,7 @@ export function createProjectDispositions<N, Project extends {
                 setCursor(page.next ?? undefined);
                 setListPages(prior => next ? [...prior, page] : [page]);
                 // A page can hold only records of other folders, so an empty page is not the end while another one follows.
-                if (!page.rows.length) setMessage(page.next ? 'No saved decisions in this folder yet. Choose “Show more decisions” to look further.'
+                if (!page.rows.length) setMessage(page.next ? 'No saved decisions in this folder on this page. Choose “Show more decisions” to look further.'
                     : next && choiceList.length ? 'No more saved decisions in this folder.' : 'No saved decisions in this folder.');
             } catch {
                 if (ticket === generation.current) setMessage('Could not list saved decisions. Check the folder and try again.');
