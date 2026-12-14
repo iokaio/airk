@@ -33,17 +33,25 @@ export function WorkbenchExportControls(props: {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const generation = useRef(0);
+  const [copyFallback, setCopyFallback] = useState<string>();
+  const copyField = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (copyFallback !== undefined) {
+      copyField.current?.focus();
+      copyField.current?.select();
+    }
+  }, [copyFallback]);
   useLayoutEffect(() => {
     generation.current++;
     showChoices(undefined); choose(new Set()); setFilter(props.filter ?? '');
-    setMessage(''); setBusy(false);
+    setMessage(''); setCopyFallback(undefined); setBusy(false);
     return () => { generation.current++; };
   }, [props.project, props.pages, props.filter]);
 
   async function action(mode: 'select' | 'copy' | 'save') {
     const ticket = ++generation.current, session = currentSession();
     const current = () => generation.current === ticket && currentSession() === session;
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); setCopyFallback(undefined);
     try {
       const selection: WorkbenchExportSelection = mode === 'select' || choices === undefined
         ? { mode: 'complete' }
@@ -59,8 +67,12 @@ export function WorkbenchExportControls(props: {
         const rows = document.pages.flatMap(page => page.rows);
         showChoices(rows); choose(new Set(rows.map(row => row.id)));
       } else if (mode === 'copy') {
-        await navigator.clipboard.writeText(text);
-        if (current()) setMessage('Copied the export.');
+        try {
+          await navigator.clipboard.writeText(text);
+          if (current()) setMessage('Copied the export.');
+        } catch {
+          if (current()) setCopyFallback(text);
+        }
       } else {
         const url = URL.createObjectURL(new Blob([text], { type: format === 'json' ? 'application/json' : 'text/markdown' }));
         try {
@@ -70,6 +82,7 @@ export function WorkbenchExportControls(props: {
           link.rel = 'noopener noreferrer';
           link.click();
         } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
+        if (current()) setMessage('Download started.');
       }
     } catch (error) {
       if (current()) setMessage(workbenchReadProblem(error, 'exporting the retained results'));
@@ -99,6 +112,10 @@ export function WorkbenchExportControls(props: {
       <button type="button" disabled={busy || !props.pages.length} onClick={() => void action('copy')}>Copy {choices ? 'selected' : 'complete'} export</button>
       <button type="button" disabled={busy || !props.pages.length} onClick={() => void action('save')}>Save {choices ? 'selected' : 'complete'} export</button>
     </div>
+    {copyFallback !== undefined && <>
+      <p role="alert">Could not copy the export. Use your copy shortcut on the selected text or save the export.</p>
+      <textarea ref={copyField} aria-label="Export text" readOnly value={copyFallback} />
+    </>}
     {message ? <p role="status">{message}</p> : null}
   </details>;
 }

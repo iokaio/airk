@@ -9,7 +9,7 @@
 // other formats. Every read keeps its complete native result in a collapsed JSON
 // block.
 import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { body, isDigest, OPS, type UsageRead } from './operations';
 import { presentError } from '../../ui/src/errorCatalog';
 import { createNameResolver } from '../../ui/src/nameResolver';
@@ -231,7 +231,7 @@ function PolicyView({ policy: p }: { policy: Obj }): JSX.Element {
       ['Size limit for its data folder', bytes(p.max_data_root_bytes)],
     ]} />
     <p>Manage recording from a local terminal in the index’s source folder.</p>
-    <a href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Open Help for usage reporting</a>
+    <a href={browserPath({ space: 'service', area: 'manage', view: 'help' }) + '?guide=usage-report&library=installed'}>Open Help for usage reporting</a>
   </>;
 }
 
@@ -717,13 +717,24 @@ type ExportFormat = 'markdown' | 'csv';
 const FORMATS: Record<ExportFormat, string> = { markdown: 'Markdown', csv: 'CSV' };
 
 function ReportExport({ text, format }: { text: string; format: ExportFormat }): JSX.Element {
-  const [problem, setProblem] = useState(false);
+  const [copyResult, setCopyResult] = useState<{ text: string; state: 'copying' | 'copied' | 'failed' }>();
+  const latest = useRef(0);
+  const fallback = useRef<HTMLTextAreaElement>(null);
+  const state = copyResult?.text === text ? copyResult.state : undefined;
+  useLayoutEffect(() => {
+    if (state === 'failed') {
+      fallback.current?.focus();
+      fallback.current?.select();
+    }
+  }, [state, text]);
   const copy = async () => {
+    const attempt = ++latest.current;
+    setCopyResult({ text, state: 'copying' });
     try {
       await navigator.clipboard.writeText(text);
-      setProblem(false);
+      if (latest.current === attempt) setCopyResult({ text, state: 'copied' });
     } catch {
-      setProblem(true);
+      if (latest.current === attempt) setCopyResult({ text, state: 'failed' });
     }
   };
   const save = () => {
@@ -736,9 +747,13 @@ function ReportExport({ text, format }: { text: string; format: ExportFormat }):
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
   return <>
-    <button type="button" onClick={() => void copy()}>Copy {FORMATS[format]}</button>
-    <button type="button" onClick={save}>Download {FORMATS[format]}</button>
-    {problem && <p role="alert">Couldn’t copy the report. Download it to save a copy.</p>}
+    <button type="button" class="secondary" disabled={state === 'copying'} onClick={() => void copy()}>Copy {FORMATS[format]}</button>
+    <button type="button" class="secondary" onClick={save}>Download {FORMATS[format]}</button>
+    {state === 'copied' && <p role="status">Copied</p>}
+    {state === 'failed' && <>
+      <p role="alert">Could not copy the report. Use your copy shortcut on the selected text or download it.</p>
+      <textarea ref={fallback} aria-label="Report text" readOnly value={text} />
+    </>}
   </>;
 }
 

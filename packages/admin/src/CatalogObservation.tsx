@@ -30,14 +30,20 @@ export function CatalogObservation({ state, input, label, extraActions }: {
   label: string;
   extraActions?: JSX.Element;
 }) {
-  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<{ observation: CallState; failed: boolean }>();
+  const current = useRef(state);
+  current.current = state;
   if (state.phase !== 'done' || input === undefined) return null;
   const record = { operation: state.operation, observation: label, observedAt: state.at, input, output: state.result };
   const name = 'airk-' + state.operation;
   const markdown = () => completeEvidenceMarkdown({ operation: state.operation, observation: label, output: state.result }, input);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(markdown()); setError(''); }
-    catch { setError('Couldn’t copy the observation. Export Markdown to save it.'); }
+    try {
+      await navigator.clipboard.writeText(markdown());
+      if (current.current === state) setNotice({ observation: state, failed: false });
+    } catch {
+      if (current.current === state) setNotice({ observation: state, failed: true });
+    }
   };
   const save = () => {
     const url = URL.createObjectURL(new Blob([markdown()], { type: 'text/markdown' }));
@@ -55,7 +61,9 @@ export function CatalogObservation({ state, input, label, extraActions }: {
       <button type="button" onClick={() => void copy()}>Copy Markdown</button>
       <button type="button" onClick={save}>Export Markdown</button>
       {extraActions}
-      {error && <p role="alert">{error}</p>}
+      {notice?.observation === state && (notice.failed ?
+        <p role="alert">Could not copy the observation. Choose Export Markdown to save it.</p>
+        : <p role="status">Copied the observation.</p>)}
     </>,
   };
   return ui.TechnicalDetails(details);
