@@ -35,11 +35,11 @@ function inspectNarrowManagement() {
   const main = root.querySelector('main');
   const navigation = root.querySelector('#navigation');
   const visible = node => Boolean(node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden');
-  const items = [...navigation.querySelectorAll('button')];
+  const items = [...navigation.querySelectorAll(':scope > section > button')];
   const failures = [];
   const checked = { navigation: items.length, tabs: 0, placeholders: 0, selections: 0, actions: 0 };
   const active = items.filter(node => node.getAttribute('aria-current') === 'page');
-  const back = items.find(node => node.getAttribute('aria-label') === 'Back to Workbench');
+  const back = items.find(node => ['Open Workbench', 'Back to Workbench'].includes(node.getAttribute('aria-label')));
   if (active.length !== 1 || !visible(active[0]) || !getComputedStyle(active[0]).boxShadow.includes('inset')) {
     failures.push('The active destination is missing or unmarked');
   }
@@ -248,11 +248,11 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
       && button.querySelector('svg').getBoundingClientRect().width > 0,
   }))`), [
     'Overview', 'Projects', 'Indexes and sources', 'Jobs and logs', 'Service and recovery',
-    'Agents', 'Settings', 'Back to Workbench', 'Help',
+    'Agents', 'Settings', 'Folder defaults', 'Record settings', 'Local scoring status', 'Open Workbench', 'Help',
   ].map(label => ({ label, tooltip: label, compact: true })), 'the 600 px rail shows icons and retains the complete destination names');
   assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Settings');
   assert.equal(await browser.evaluate('document.querySelector("#management-settings [aria-current=page]").textContent'), 'Local scoring status');
-  await press('document.querySelector(\'#navigation [aria-label="Back to Workbench"]\')');
+  await press('document.querySelector(\'#navigation [aria-label="Open Workbench"]\')');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   await press('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help")');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
@@ -493,10 +493,31 @@ window.adminReply = function(message) {
         if (rules) await browser.evaluate('document.querySelector(\'table[aria-label="Configured matching rules"]\').scrollIntoView({block: "center"})');
         else await browser.evaluate(`[...document.querySelectorAll('#shared-management h3, #shared-management h4, #shared-management p, #shared-management label, #shared-management dd')].find(node => node.getClientRects().length && node.textContent.includes(${JSON.stringify(focusText)}))?.scrollIntoView({ block: 'center' })`);
       }
-      try { t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) })); }
+      const fullPage = /^editor-(agents|overview|settings-rail)/.test(scene);
+      try { t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene, fullPage }) })); }
       finally { if (rules || focusText) await browser.evaluate('window.scrollTo(0, 0)'); }
     }
   }
+
+  await show('overview', { observations: [observation('service.health', {})] });
+  await contains('AIRK Service is ready.');
+  await capture('editor-overview-ready');
+  await show('overview', { ready: { ...baseline.ready, service: 'stopped' } });
+  await contains('Start service');
+  await capture('editor-overview-stopped');
+  await show('indexes');
+  await press('document.querySelector(\'#navigation button[aria-label="Settings"]\')');
+  await see('document.querySelector("#management-settings")?.checkVisibility()');
+  await see('document.querySelector(\'#navigation button[aria-current="page"]\')?.getAttribute("aria-label") === "Indexes and sources"');
+  await see('[...document.querySelectorAll("#management-settings button")].map(button => button.textContent).join(", ") === "Folder defaults, Record settings, Local scoring status"');
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("#navigation button svg")].every(icon => icon.checkVisibility())'), true);
+  await capture('editor-settings-rail');
+  await click('Folder defaults', '#management-settings button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'screen', screen: 'workspace' });
+  await show('workspace');
+  await see('document.activeElement?.id === "workspace-defaults-heading"');
+  await press('document.querySelector(\'#navigation button[aria-label="Settings"]\')');
+  await see('!document.querySelector("#management-settings")');
 
   await browser.evaluate('window.managementFixture.empty = true');
   await show('indexes');
@@ -983,63 +1004,68 @@ window.adminReply = function(message) {
   assert.deepEqual(JSON.parse(await browser.evaluate(panel + '.querySelector(".airk-outcome pre").textContent')), startError);
   await capture('editor-service-start-failed');
   const connectionCheck = '[aria-label="Agent check"]';
+  const codexRow = 'li[aria-label="Codex"]';
+  const copilotRow = 'li[aria-label="GitHub Copilot"]';
+  const workspaceSelect = 'document.querySelector("#shared-management .agent-workspace-folder select")';
+  const secondFolder = 'C:\\Projects\\Tide Almanac';
+  const agentsList = observation('agents.list', { entries: [
+    { agent: 'claude', file: folder + '\\.mcp.json', scope: 'project', status: 'ok' },
+  ], checked: [folder + '\\.gemini\\settings.json'] });
+  const checkedAgents = (codexSignIn = null) => observation('workbench.clients', { clients: [
+    { adapter_id: 'codex', executable: 'C:\\Fixture\\codex.exe', available: !codexSignIn, status_label: codexSignIn },
+    { adapter_id: 'claude', executable: 'C:\\Fixture\\claude.exe', available: true, status_label: null },
+    { adapter_id: 'grok', executable: null, available: false, status_label: 'Client executable unavailable' },
+  ] });
+  const multiAgentState = { workspaceFolders: [folder, secondFolder], copilotRegistration: 'not_enabled',
+    observations: [agentsList, checkedAgents()] };
   const checkButton = '[...document.querySelectorAll(' + JSON.stringify(connectionCheck + ' button')
     + ')].find(button => button.textContent.trim() === "Check installed agents and sign-in")';
+  const rowConnect = (row = codexRow) => 'document.querySelector(' + JSON.stringify(row + ' button') + ')';
   const checkFailure = {
     ...observation('workbench.clients', null), ok: false,
     error: 'The fixture could not check its agent. Try again.',
     nativeError: { airkctl_error: 1, class: 'refused', code: 'fixture_agents_unavailable',
       message: 'The fixture could not check its agent. Try again.', retryable: false },
   };
-  await show('agents', {
-    agentCheckPending: true,
-    observations: [observation('agents.list', { entries: [{ agent: 'codex', status: null }] })],
-  });
-  await browser.observed('document.querySelector(' + JSON.stringify(connectionCheck) + ') != null');
-  assert.equal(await browser.evaluate(checkButton + '?.disabled'), true);
-  await contains('Checking installed agents and sign-in…');
-  assert.ok(await browser.evaluate('!!(document.querySelector(' + JSON.stringify(connectionCheck)
-    + ').compareDocumentPosition(document.querySelector(\'[aria-label="Detected agents"]\')) & Node.DOCUMENT_POSITION_FOLLOWING)'));
-  assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management button")].find(button => '
-    + 'button.textContent.trim() === "Review connection")?.disabled'), true);
-  await show('agents', { observations: [
-    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
-    checkFailure,
-  ] });
-  await contains(checkFailure.nativeError.message);
-  const retry = '[...document.querySelectorAll(' + JSON.stringify(connectionCheck + ' button')
-    + ')].find(button => button.textContent.trim() === "Try again")';
-  await browser.observed(retry + ' != null');
-  await browser.evaluate(retry + '.click()');
+  await show('agents', multiAgentState);
+  await see(checkButton + '?.disabled === false');
+  await press(checkButton);
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-clients' });
-  await show('agents', { observations: [
-    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
-    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
-  ] });
-  await contains('Ready to use');
+  await show('agents', { ...multiAgentState, agentCheckPending: true });
+  await see(checkButton + '?.disabled === true');
+  await contains('Checking installed agents and sign-in…');
+  await contains('Wait for the check to finish.');
+  await contains('Connected · Signed in');
+  await see(rowConnect() + '?.disabled === true');
+  await see(workspaceSelect + '?.options.length === 2');
+  await choose(workspaceSelect, secondFolder);
+  await see(workspaceSelect + '.value === ' + JSON.stringify(secondFolder));
+  await contains('Checking installed agents and sign-in…');
+  await choose(workspaceSelect, folder);
+  await see(workspaceSelect + '.value === ' + JSON.stringify(folder));
+  await capture('editor-agents-checking');
+
+  await show('agents', { ...multiAgentState, observations: [...multiAgentState.observations, checkFailure] });
+  await contains(checkFailure.nativeError.message);
+  await contains('Connected · Signed in');
+  await capture('editor-agents-check-failed');
+  await click('Try again', connectionCheck + ' button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-clients' });
+  await show('agents', { ...multiAgentState, observations: [agentsList, checkedAgents('Sign in with codex login')] });
+  await contains('Not connected · Sign-in needed');
+  await contains('Run codex login in a terminal, then check again.');
+  await see('document.querySelector(' + JSON.stringify(codexRow + ' code') + ')?.textContent === "codex login"');
+  await capture('editor-agents-sign-in');
+  await show('agents', multiAgentState);
+  await contains('Not connected · Signed in');
   assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(checkFailure.nativeError.message) + ')'), false);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Checking installed agents and sign-in…")'), false);
+  const other = '[...document.querySelectorAll("#shared-management summary")].find(summary => summary.textContent.trim() === "Other agents")';
+  await press(other);
+  await contains('Grok · Not found');
+  await contains('The agent may still be installed. In AIRK Management in the browser, open Agents, select Find installed agents, then open Folders searched.');
+  await press(other);
 
-  const missingAgentDirections = 'The agent may still be installed. In AIRK Management in the browser, open Agents, select Find installed agents, then open Folders searched.';
-  assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(missingAgentDirections) + ')'), false);
-  await show('agents', { observations: [
-    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
-    observation('workbench.clients', { clients: [
-      { adapter_id: 'codex', executable: 'C:\\Fixture\\codex.exe', available: true, status_label: null },
-      { adapter_id: 'grok', executable: null, available: false, status_label: 'Client executable unavailable' },
-    ] }),
-  ] });
-  await contains(missingAgentDirections);
-  const agentRows = '[aria-label="Detected agents"] tbody tr';
-  const statuses = await browser.evaluate('[...document.querySelectorAll(' + JSON.stringify(agentRows)
-    + ')].map(row => [row.cells[0].innerText, row.cells[2].innerText])');
-  assert.deepEqual(statuses, [['Codex', 'Ready to use'], ['Grok', 'Not found']]);
-  await show('agents', { observations: [
-    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
-    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
-  ] });
-  await contains('Codex');
-  await contains('Ready to use');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("127.0.0.1")'), false);
   await capture('editor-agents');
   const codexSettings = 'document.querySelector("#shared-management button[aria-label=\\"Agent settings for Codex\\"]")';
@@ -1050,6 +1076,7 @@ window.adminReply = function(message) {
   await contains('Activity recording');
   await contains('Policy');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Agent connections")'), false);
+  await capture('editor-agents-codex-settings');
   await click('Check skills and permissions', '#shared-management button');
   const profileRequests = 'window.fixtureMessages.filter(message => message.type === "agent-skills" || message.type === "agent-level")';
   await browser.observed(profileRequests + '.length >= 2');
@@ -1095,14 +1122,13 @@ window.adminReply = function(message) {
     change: { agent: 'codex', skill: skill.skill, expected_revision: 'installed', action: 'remove' } });
   await click('Back to Agents', '#shared-management button');
   await contains('Agent connections');
-  assert.equal(await browser.evaluate(panel + '.innerText.includes("Gemini CLI")'), false);
   await show('agents', { observations: [
     observation('agents.list', { entries: [], checked: [folder + '\\.gemini\\settings.json'], findings: [], blockers: [] }),
     observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
   ] });
   const geminiReason = 'Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).';
   await contains(geminiReason);
-  const geminiRow = '[...document.querySelectorAll("#shared-management tr")].find(row => row.cells[0]?.textContent.includes("Gemini CLI"))';
+  const geminiRow = 'document.querySelector(\'li[aria-label="Gemini CLI"]\')';
   await see(geminiRow + ' != null');
   assert.equal(await browser.evaluate(geminiRow + '.querySelectorAll("button, select, a[href]").length'), 0);
   await show('agents', { observations: [
@@ -1110,10 +1136,25 @@ window.adminReply = function(message) {
     observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
   ] });
   await see(geminiRow + ' == null');
-  await click('Review connection');
-  await contains('Add the AIRK connection to the selected client configuration.');
+  await show('agents', multiAgentState);
+  await click('Connect', codexRow + ' button');
+  await contains('Add the AIRK entry to the Codex configuration.');
+  await see('document.querySelector(\'li[aria-label="Codex"] [aria-label="Connect Codex"]\')?.checkVisibility()');
   await capture('editor-agents-review');
-  await click('Cancel');
+  await click('Cancel', codexRow + ' button');
+  await see('document.activeElement === ' + rowConnect());
+  await click('Connect', codexRow + ' button');
+  await contains('Add the AIRK entry to the Codex configuration.');
+  await choose(workspaceSelect, secondFolder);
+  await see(workspaceSelect + '.value === ' + JSON.stringify(secondFolder)
+    + ' && !document.querySelector(\'[aria-label="Connect Codex"]\')');
+  await click('Connect', codexRow + ' button');
+  await contains('Workspace folder: ' + secondFolder);
+  await click('Connect', '[aria-label="Connect Codex"] button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), {
+    type: 'agent-connect', client: 'codex', project: secondFolder,
+  });
+  await choose(workspaceSelect, folder);
   await click('Review repairs');
   await contains('Check and repair AIRK entries');
   await capture('editor-agents-repair-review');
@@ -1124,35 +1165,58 @@ window.adminReply = function(message) {
   await click('Cancel');
 
   const copilotRegistration = '[aria-label="Copilot in this window"]';
-  const copilotSwitch = copilotRegistration + ' button[role="switch"]';
-  await show('agents', { copilotRegistrationPending: true, observations: [
-    observation('agents.list', { entries: [] }),
-  ] });
+  const copilotSwitch = copilotRegistration + ' input[role="switch"]';
+  await show('agents', { ...multiAgentState, copilotRegistration: undefined });
+  await contains('AIRK has not checked Copilot registration in this window.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Off. Make AIRK available")'), false);
+  await capture('editor-agents-copilot-unobserved');
+  await show('agents', { ...multiAgentState, copilotRegistration: undefined, copilotRegistrationPending: true });
   await browser.observed('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.disabled === true');
   await contains('Checking the Copilot connection…');
-  await show('agents', { copilotRegistration: 'untrusted',
-    ready: { ...baseline.ready, trusted: false }, observations: [observation('agents.list', { entries: [] })] });
+  await capture('editor-agents-copilot-checking');
+  await show('agents', { ...multiAgentState, copilotRegistration: 'untrusted',
+    ready: { ...baseline.ready, trusted: false } });
   await contains('This workspace must be trusted');
+  await capture('editor-agents-copilot-untrusted');
   await click('Manage Workspace Trust');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'trust-workspace' });
-  await show('agents', { copilotRegistration: 'registration_disabled', observations: [observation('agents.list', { entries: [] })] });
+  await show('agents', { ...multiAgentState, copilotRegistration: 'registration_disabled' });
+  await contains('AIRK registration is disabled in VS Code settings.');
+  await capture('editor-agents-copilot-registration-off');
   await click('Open Settings');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-settings' });
-  await show('agents', { copilotRegistration: 'service_not_ready',
-    ready: { ...baseline.ready, service: 'stopped' }, observations: [observation('agents.list', { entries: [] })] });
+  await show('agents', { ...multiAgentState, copilotRegistration: 'service_not_ready',
+    ready: { ...baseline.ready, service: 'stopped' } });
+  await contains('AIRK Service must be ready before it can be offered to Copilot.');
+  await capture('editor-agents-copilot-service-stopped');
   const start = '[...document.querySelectorAll("#shared-management button")].filter(button => button.textContent === "Start service")';
   assert.equal(await browser.evaluate(start + '.length'), 1);
   await click('Start service');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'start-service' });
-  await show('agents', { copilotRegistration: 'ready', observations: [observation('agents.list', { entries: [] })] });
-  await see('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.getAttribute("aria-checked") === "true"');
+  await show('agents', { ...multiAgentState, copilotRegistration: 'installation_changed' });
+  await contains('The AIRK installation changed. Enable Copilot again for this window.');
+  await capture('editor-agents-copilot-installation-changed');
+  await show('agents', { ...multiAgentState, copilotRegistration: 'endpoint_unavailable' });
+  await contains('AIRK could not verify the Copilot endpoint.');
+  await capture('editor-agents-copilot-endpoint');
+  await show('agents', { ...multiAgentState, copilotRegistration: 'ready' });
+  await see('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.checked === true');
   await contains('AIRK is available to Copilot in this window.');
+  await capture('editor-agents-copilot-ready');
+  await press('document.querySelector(' + JSON.stringify(copilotSwitch) + ')');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-manage' });
+  await show('agents', { ...multiAgentState, workspaceFolders: [] });
+  await contains('Open a workspace folder to connect an agent');
+  await contains('Open a folder first.');
+  await capture('editor-agents-no-folder');
+  await show('agents', { ...multiAgentState, ready: { ...baseline.ready, nativeEnabled: false } });
+  await contains('Enable native execution before changing agent connections.');
+  await see(rowConnect() + '?.disabled === true');
 
   const atlasA = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'North\\Coastal Atlas';
   const atlasB = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'South\\Coastal Atlas';
   const unique = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'River Notes';
   await show('agents', { workspaceFolders: [atlasA, atlasB, unique] });
-  const workspaceSelect = 'document.querySelector("#shared-management .agent-workspace-folder select")';
   await see(workspaceSelect + '?.options.length === 3');
   assert.deepEqual(await browser.evaluate('[...' + workspaceSelect + '.options].map(node => [node.text, node.value, node.title])'), [
     ['Coastal Atlas — North', atlasA, atlasA], ['Coastal Atlas — South', atlasB, atlasB], ['River Notes', unique, unique],
@@ -1279,19 +1343,20 @@ window.adminReply = function(message) {
   await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { writeText: async value => { window.copiedAgentRecoveryPath = value; } }
   }); window.copiedAgentRecoveryPath = undefined;`);
-  await show('agents', { observations: [connectionList] });
-  const clientChoice = 'document.querySelector("#shared-management select:has(option[value=\\"vscode\\"])")';
-  await choose(clientChoice, 'vscode');
-  await click('Review connection');
-  await contains('user settings');
+  await show('agents', { ...multiAgentState, copilotRegistration: 'ready' });
+  await click('Connect', copilotRow + ' button');
+  await contains('AIRK also tries to install user-level activity recording hooks.');
   await capture('editor-agents-connection-review');
   await click('Cancel');
-  await show('agents', { observations: [connect, { ...connectionList, ok: false, output: null }] });
+  await show('agents', { ...multiAgentState, copilotRegistration: 'ready',
+    agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
+    observations: [...multiAgentState.observations, connect, connectionList] });
   await contains('Connection added');
   await contains('AIRK could not install the recording hooks');
-  await contains('AIRK could not check the current connections.');
+  await contains('Restart GitHub Copilot so it reads the new configuration');
   await contains(recovery.message);
-  await contains('The downloaded result includes local paths.');
+  await contains('Save this folder as the default scope');
+  await see('document.querySelector(\'li[aria-label="GitHub Copilot"] [aria-label="Connection result"]\')?.checkVisibility()');
   const connectionOutcome = 'document.querySelector("[aria-label=\\"Connection result\\"]")';
   await see(connectionOutcome + '?.querySelector("details")?.open === false');
   assert.deepEqual(JSON.parse(await browser.evaluate(connectionOutcome + '.querySelector(".airk-technical-details pre").textContent')).output.recovery, recovery);
@@ -1300,6 +1365,11 @@ window.adminReply = function(message) {
   assert.equal(await browser.evaluate('window.copiedAgentRecoveryPath'), recovery.path);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("private diagnostic")'), false);
   await capture('editor-agents-connection-confirmed');
+  await capture('editor-agents-default-scope');
+  await click('Save this folder as the default scope', copilotRow + ' button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-default', receipt: 'agents.connect' });
+  await show('agents', { ...multiAgentState, observations: [connect, { ...connectionList, ok: false, output: null }] });
+  await contains('AIRK could not check the current connections.');
   await click('Check connections again');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'refresh' });
 
@@ -1319,10 +1389,11 @@ window.adminReply = function(message) {
     ok: false, error: manualRequired.message, nativeError: manualRequired,
     input: { argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] },
   };
-  await show('agents', { observations: [connectionList, connectRefused] });
+  await show('agents', { ...multiAgentState, observations: [...multiAgentState.observations, connectionList, connectRefused] });
   await contains(automaticPolicy.detail);
   await contains(manual.file);
   await contains(manual.text);
+  await capture('editor-agents-connect-refused');
   await click('Copy entry', '[aria-label="Connection result"] button');
   await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(manual.text));
 
@@ -1346,16 +1417,39 @@ window.adminReply = function(message) {
     { file: reviewed.entries[1].file, serverKey: 'airk', changed: null, error: 'The configuration changed during review.' },
   ], blockers: [] } };
   const partial = { ...observation('agents.remove', removalResult), ok: false };
-  await show('agents', { observations: [connectionList, partial] });
+  await show('agents', { ...multiAgentState, observations: [...multiAgentState.observations, connectionList, partial] });
   await contains('Some connections still need attention');
   await contains('1 connection removed. 1 configuration needs follow-up.');
-  await contains('Last checked connections.');
+  await contains('Showing connections from the last successful check.');
   const outcomes = 'document.querySelector("table[aria-label=\\"Connection outcomes\\"]")';
   await see(outcomes + '?.rows.length === 3');
-  assert.deepEqual(await browser.evaluate('[...(' + outcomes + ').tBodies[0].rows].map(row => [row.cells[0].textContent, row.cells[2].textContent])'),
+  assert.deepEqual(await browser.evaluate('[...(' + outcomes + ').tBodies[0].rows].map(row => [row.cells[0].textContent, row.cells[1].textContent])'),
     [['GitHub Copilot', 'Removed'], ['Codex', 'Could not change']]);
   await contains('The configuration changed during review.');
   await capture('editor-agents-connection-partial');
+
+  for (const [operation, reason, title, next] of [
+    ['agents.repair', 'conflict_retained', 'Changed, but another edit happened at the same time',
+      'Compare the file with the kept copy before changing it again.'],
+    ['agents.remove', 'outcome_unknown', 'AIRK could not confirm the change',
+      'The file may have changed. Check connections again before trying again.'],
+  ]) {
+    const receipt = 'Inspect C:/Private/agent-edits/receipt.json.';
+    const result = { ...observation(operation, { reviewedList: reviewed, result: { actions: [
+      { file: config, serverKey: 'airk', changed: null, reason, error: receipt },
+    ], blockers: [] } }), ok: false };
+    await show('agents', { ...multiAgentState, observations: [...multiAgentState.observations, result] });
+    await see(outcomes + '?.tBodies[0].rows[0]?.cells[1]?.innerText === ' + JSON.stringify(title));
+    await contains(next);
+    await contains(receipt);
+    assert.equal(await browser.evaluate(outcomes + '.innerText.includes("Could not change")'), false);
+    assert.equal(await browser.evaluate(panel + '.innerText.includes("holds your earlier settings")'), false);
+    if (reason === 'conflict_retained') await capture('editor-agents-repair-result');
+    else {
+      await contains('AIRK could not confirm the previous change. Check connections again first.');
+      await capture('editor-agents-remove-unknown-result');
+    }
+  }
 
   const refused = { ...observation('agents.remove', { reviewedList: reviewed, result: { actions: [
     { file: config, serverKey: 'airk', changed: null, reason: 'recovery_copy_unavailable', error: 'The settings folder cannot keep a private copy.' },
@@ -1379,9 +1473,9 @@ window.adminReply = function(message) {
   const uncertain = { ...connect, ok: false, output: null, error: 'session_outcome_unknown' };
   await show('agents', { observations: [connectionList, uncertain] });
   await contains('Change could not be confirmed');
-  await contains('Last checked connections.');
+  await contains('Showing connections from the last successful check.');
   await see('document.querySelector("[aria-label=\\"Connection result\\"] button").textContent === "Check status"');
-  assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management button")].find(button => button.textContent === "Review connection").disabled'), true);
+  assert.equal(await browser.evaluate('[...document.querySelectorAll("#shared-management button")].find(button => button.textContent === "Review repairs").disabled'), true);
   await capture('editor-agents-connection-unknown');
   await click('Check status', '[aria-label="Connection result"] button');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'refresh' });

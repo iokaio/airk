@@ -7,9 +7,10 @@
 //! records what it removed so Explorer can list it.
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Entry } from '../../generated/i2';
 import type { WorkspaceDefault } from '../../generated/i3';
-import { removeAll, MAX_BYTES, type Agent, type Removal } from './recognizer';
+import { removeAll, MAX_BYTES, samePath, type Agent, type Removal } from './recognizer';
 import { PROJECT_FILES } from './locations';
 export type Client = 'claude' | 'codex' | 'vscode';
 
@@ -129,6 +130,14 @@ export function setWorkspaceDefault(airkctl: AgentsRunner, folders: readonly str
 /** (U110) `scope defaults`: every stored workspace default, read-only. */
 export function workspaceDefaults(airkctl: AgentsRunner): Promise<unknown> {
     return airkctl.session.json(['scope', 'defaults']);
+}
+/** Write one reviewed folder default and confirm it through the native readback. */
+export async function saveReviewedFolderDefault(airkctl: AgentsRunner, folder: string, scope: AgentDefaultScope): Promise<boolean> {
+    await setWorkspaceDefault(airkctl, [folder], scope);
+    const receipt = workspaceDefaultEntries(await workspaceDefaults(airkctl));
+    const stored = receipt.find(entry => samePath(entry.folder, folder, process.platform === 'win32'));
+    return !!stored && isDeepStrictEqual([...stored.index_ids].sort(), [...scope.index_ids].sort())
+        && isDeepStrictEqual([...stored.index_set_ids].sort(), [...scope.project_ids].sort());
 }
 /** One stored workspace default as `scope default`/`scope defaults` print it. */
 export type { WorkspaceDefault };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { observeBrowserControls } from './browser-control-inventory.mjs';
+import { person } from '../../packages/admin/test/person.mjs';
 
 const sizes = [
   { label: 'panel', width: 1280, height: 800 },
@@ -12,7 +13,7 @@ const modes = ['dark', 'light'];
 const switchSelector = 'button.airk-appearance-toggle[role="switch"]';
 
 /** Capture a settled production page from its disposable loopback fixture. */
-export async function captureFixturePage(browser, { origin, directory, scene }) {
+export async function captureFixturePage(browser, { origin, directory, scene, fullPage = false }) {
   const fixture = new URL(origin);
   assert.equal(fixture.protocol, 'http:');
   assert.equal(fixture.hostname, '127.0.0.1');
@@ -31,10 +32,12 @@ export async function captureFixturePage(browser, { origin, directory, scene }) 
     await writeFile(join(destination, scene + '-controls.json'), JSON.stringify(inventory, null, 2) + '\n', { flag: 'wx' });
   }
 
+  const user = person(browser);
   const setMode = async mode => {
-    const setting = JSON.stringify(String(mode === 'dark'));
-    await browser.evaluate('(() => { const button = ' + control + '; if (!button || button.matches(":disabled")) throw Error("Appearance control unavailable"); if (button.getAttribute("aria-checked") !== ' + setting + ') button.click(); })()');
-    await browser.observed(onFixture + ' && ' + checked + ' === ' + setting + ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode));
+    const setting = String(mode === 'dark');
+    if (await browser.evaluate(checked) !== setting) await user.press(control);
+    await user.see(onFixture + ' && ' + checked + ' === ' + JSON.stringify(setting)
+      + ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode));
   };
   const paths = [];
   try {
@@ -43,7 +46,10 @@ export async function captureFixturePage(browser, { origin, directory, scene }) 
       for (const mode of modes) {
         await setMode(mode);
         await browser.evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
-        const screenshot = await browser.call('Page.captureScreenshot', { format: 'png' });
+        const content = fullPage ? (await browser.call('Page.getLayoutMetrics')).cssContentSize : undefined;
+        const screenshot = await browser.call('Page.captureScreenshot', content
+          ? { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.max(height, Math.ceil(content.height)), scale: 1 } }
+          : { format: 'png' });
         const path = join(destination, scene + '-' + mode + '-' + label + '.png');
         await writeFile(path, Buffer.from(screenshot.data, 'base64'), { flag: 'wx' });
         paths.push(path);

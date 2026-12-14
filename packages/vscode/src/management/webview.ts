@@ -23,7 +23,20 @@ ${MANAGEMENT_PAGE_STYLE}
 .airk-management .wk-header h1 { grid-row: auto; padding: 0; font-size: var(--airk-heading-size, 19px); }
 .airk-management .wk-header p { margin: 0; font-size: var(--airk-body-size, 13px); }
 .airk-management .wk-rail nav button { justify-content: start; padding-inline: 6px; white-space: nowrap; }
-.airk-management .mgmt-nav-icon { display: none; flex: none; }
+.airk-management .mgmt-nav-icon { display: block; flex: none; }
+.airk-management #management-settings { padding-inline-start: 8px; }
+@media (max-width: 850px) { .airk-management #management-settings { padding-inline-start: 0; } }
+.airk-management .agent-list { list-style: none; padding: 0; margin-block: var(--airk-gap, 6px); }
+.airk-management .agent-line {
+  display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(9rem, 1fr) minmax(12rem, 2fr);
+  align-items: baseline; gap: var(--airk-gap, 6px); border-block-start: 1px solid var(--wk-edge); padding-block: var(--airk-gap, 6px);
+}
+.airk-management .agent-line > :is(p, .agent-feedback, .agent-connection-result) { grid-column: 1 / -1; }
+.airk-management .agent-line > .actions { justify-content: end; }
+@media (max-width: 650px) {
+  .airk-management .agent-line { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .airk-management .agent-line > :is(p, .agent-feedback, .agent-connection-result) { flex-basis: 100%; }
+}
 @media (max-width: 850px) {
   .wk-shell.airk-management { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
   .airk-management .wk-rail { position: sticky; height: auto; }
@@ -70,8 +83,7 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
 <div class="wk-shell airk-management">
   <aside class="wk-rail"><nav id="navigation" aria-label="AIRK management screens"></nav></aside>
   <main class="wk-main" id="main" tabindex="-1">
-    <header class="wk-header"><h1 id="title">Overview</h1><p id="description">Check AIRK Service and choose what to set up.</p></header>
-    <nav id="management-settings" aria-label="Settings views" class="actions" hidden></nav>
+    <header class="wk-header"><h1 id="title">Overview</h1></header>
     <div id="shared-management" aria-live="polite"><p id="management-bootstrap" role="status">Opening Management…</p></div>
     <details id="management-export" hidden>
       <summary>Export this page</summary>
@@ -102,7 +114,6 @@ const desktopScreen = { overview: 'overview', projects: 'workspace', settings: '
 const screenFor = entry => entry.vscode ?? desktopScreen[entry.id];
 const settingsScreens = ['records', 'scoring'];
 const navigation = document.getElementById('navigation');
-const settingsNavigation = document.getElementById('management-settings');
 const root = document.getElementById('shared-management');
 const send = message => vscode.postMessage(message);
 const exportLabels = {
@@ -161,6 +172,8 @@ for (const action of exportActions) action.addEventListener('click', () => {
 
 let activePage = '';
 let previousFocus = false;
+let settingsExpanded;
+let folderDefaultsRequested = false;
 function navButton(label, icon, action, selected) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -199,28 +212,41 @@ function renderNavigation(state) {
         for (const entry of destinations.filter(entry => entry.group === label)) {
             const screen = screenFor(entry);
             if (entry.id === 'workbench') {
-                group.append(navButton('Back to Workbench', entry.icon,
+                group.append(navButton(state.focusedIndex ? 'Back to Workbench' : entry.label, entry.icon,
                     () => send({ type: state.focusedIndex ? 'focus.return' : 'open-workbench' })));
             } else if (entry.id === 'help') {
                 group.append(navButton(entry.label, entry.icon, () => send({ type: 'open-guides' })));
             } else if (screen && (!state.focusedIndex || screen === 'indexes' || screen === 'jobs')) {
                 const selected = entry.id === 'settings' ? settingsScreens.includes(state.screen) : screen === state.screen;
-                group.append(navButton(entry.label, entry.icon, () => send({ type: 'screen', screen }), selected));
+                const isSettings = entry.id === 'settings';
+                const expanded = settingsExpanded ?? settingsScreens.includes(state.screen);
+                const button = navButton(entry.label, entry.icon, () => {
+                    if (isSettings) {
+                        settingsExpanded = !expanded;
+                        renderNavigation(state);
+                        navigation.querySelector('button[aria-label="Settings"]')?.focus();
+                    } else send({ type: 'screen', screen });
+                }, selected);
+                group.append(button);
+                if (isSettings) {
+                    button.setAttribute('aria-expanded', String(expanded));
+                    if (!expanded) continue;
+                    const settings = document.createElement('div');
+                    settings.id = 'management-settings';
+                    settings.setAttribute('role', 'group');
+                    settings.setAttribute('aria-label', 'Settings views');
+                    for (const child of destinations.filter(item => ['folder-defaults', 'records', 'scoring'].includes(item.id))) {
+                        const target = child.id === 'folder-defaults' ? 'workspace' : screenFor(child);
+                        settings.append(navButton(child.label, child.icon, () => {
+                            folderDefaultsRequested = child.id === 'folder-defaults';
+                            send({ type: 'screen', screen: target });
+                        }, target === state.screen));
+                    }
+                    group.append(settings);
+                }
             }
         }
         navigation.append(group);
-    }
-    settingsNavigation.hidden = !settingsScreens.includes(state.screen);
-    settingsNavigation.replaceChildren();
-    if (!settingsNavigation.hidden) for (const entry of destinations.filter(entry => settingsScreens.includes(screenFor(entry)) && entry.id !== 'settings')) {
-        const screen = screenFor(entry);
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = entry.label;
-        if (screen === state.screen) button.setAttribute('aria-current', 'page');
-        else button.className = 'secondary';
-        button.addEventListener('click', () => send({ type: 'screen', screen }));
-        settingsNavigation.append(button);
     }
 }
 renderNavigation({ screen: 'overview' });
@@ -238,7 +264,6 @@ window.addEventListener('message', ({data}) => {
         previousFocus = focused;
         const destination = destinations.find(entry => screenFor(entry) === state.screen && entry.id !== 'settings');
         document.getElementById('title').textContent = destination?.label ?? definition.title;
-        document.getElementById('description').textContent = definition.description;
         renderNavigation(state);
     }
     renderExport(state);
@@ -246,6 +271,14 @@ window.addEventListener('message', ({data}) => {
     else if (state.screen === 'scoring') EditorManagement.renderScoring(root, state, send);
     else if (state.screen === 'records') EditorManagement.renderRecords(root, state, send);
     else EditorManagement.renderManagement(root, state, send);
+    if (folderDefaultsRequested && state.screen === 'workspace') {
+        folderDefaultsRequested = false;
+        const heading = document.getElementById('workspace-defaults-heading');
+        if (heading) {
+            heading.tabIndex = -1;
+            heading.focus();
+        }
+    }
 });
 send({ type: 'ready' });
 </script>

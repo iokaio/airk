@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
-import { focusedIndexIsPaused } from './pageState';
+import { agentConnectionsNeedCheck, focusedIndexIsPaused } from './pageState';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -21,6 +21,8 @@ import type { CatalogExportRequest } from './pageState';
 import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
 import type { CopilotRegistration } from './contracts';
 import { managementHtml } from './webview';
+import { saveReviewedFolderDefault } from '../airkctl/agents/index';
+import type { WindowScope } from '../airkctl/features/windowScope';
 
 type Surface = vscode.WebviewPanel;
 export class ManagementController implements vscode.Disposable {
@@ -28,6 +30,10 @@ export class ManagementController implements vscode.Disposable {
     private readonly workspaceSubscription: vscode.Disposable;
     private readonly serviceSubscription: vscode.Disposable;
     private workspaceApplying = false;
+    private agentDefaultReview?: {
+        receipt: string; folder: string; install?: string;
+        selection: NonNullable<ReturnType<WindowScope['managementSelection']>>;
+    };
     private readonly surfaces = new Map<vscode.Webview, vscode.Disposable>();
     private readonly actionObservations = new Map<ManagementScreen, NativeObservation[]>();
     private editor?: vscode.WebviewPanel;
@@ -260,6 +266,7 @@ export class ManagementController implements vscode.Disposable {
             if (this.state.screen === 'service') await this.startService();
             return;
         }
+        if (message.type === 'agent-default') { await this.saveAgentDefault(message.receipt); return; }
         if (message.type === 'copilot-status') {
             if (!this.state.copilotRegistrationPending) await this.readCopilotRegistration();
             return;
@@ -323,18 +330,40 @@ export class ManagementController implements vscode.Disposable {
                 return;
             }
             if (this.state.screen !== 'agents') return;
-            const review = agentManagementConfirmation(message);
-            if (review && await vscode.window.showWarningMessage(review, { modal: true }, 'Run reviewed action') !== 'Run reviewed action') return;
-            if (this.disposed || this.state.screen !== 'agents') return;
-            if (message.type === 'agent-connect' || message.type === 'agent-repair' || message.type === 'agent-disconnect') {
-                if (this.state.busy) return;
+            const connectionWrite = message.type === 'agent-connect' || message.type === 'agent-repair' || message.type === 'agent-disconnect';
+            if (!connectionWrite) {
+                const review = agentManagementConfirmation(message);
+                if (review && await vscode.window.showWarningMessage(review, { modal: true }, 'Run reviewed action') !== 'Run reviewed action') return;
+                if (this.disposed || this.state.screen !== 'agents') return;
+            }
+            if (connectionWrite) {
                 const generation = this.generation;
-                this.state = { ...this.state, busy: true };
+                const folders = this.agentFolders();
+                const install = this.airkctl.installation?.pointer.install_id;
+                const selection = message.type === 'agent-connect' ? this.host.windowScope.managementSelection() : undefined;
+                const current = () => !this.disposed && this.generation === generation && this.state.screen === 'agents'
+                    && this.agentWritesAvailable() && isDeepStrictEqual(folders, this.agentFolders())
+                    && install === this.airkctl.installation?.pointer.install_id;
+                const connectFolder = message.type === 'agent-connect' ? message.project : undefined;
+                if (!current() || !folders.length || connectFolder && !folders.includes(connectFolder)) return;
+                if (message.type === 'agent-connect' && message.client === 'vscode'
+                    && (!this.copilot || this.state.copilotRegistrationPending
+                        || this.state.copilotRegistration?.state !== 'ready'
+                        || (await this.copilot.registration()).state !== 'ready' || !current())) return;
+                const review = agentManagementConfirmation(message);
+                if (review && await vscode.window.showWarningMessage(review, { modal: true }, 'Run reviewed action') !== 'Run reviewed action') return;
+                if (!current()) return;
+                this.agentDefaultReview = undefined;
+                this.state = { ...this.state, busy: true, agentDefaultOffer: undefined };
                 this.sendAll();
                 try {
                     const outcome = await this.append(this.native.agent(message));
-                    if (outcome && outcome.error !== 'session_outcome_unknown' && !this.disposed && this.generation === generation) {
-                        await this.append(this.native.listAgentConnections());
+                    if (outcome && !this.disposed && this.generation === generation) {
+                        if (outcome.ok && connectFolder && selection && (selection.index_ids.length || selection.project_ids.length)) {
+                            this.agentDefaultReview = { receipt: outcome.id, folder: connectFolder, install, selection };
+                            this.state = { ...this.state, agentDefaultOffer: { receipt: outcome.id, state: 'available' } };
+                        }
+                        if (!agentConnectionsNeedCheck(this.state.observations)) await this.append(this.native.listAgentConnections());
                     }
                 } finally {
                     if (!this.disposed && this.generation === generation) {
@@ -383,6 +412,37 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         if (message.type === 'scoring-setting') { await this.changeScoring(message); return; }
+    }
+
+    private agentFolders(): string[] {
+        return (vscode.workspace.workspaceFolders ?? []).filter(row => row.uri.scheme === 'file').map(row => row.uri.fsPath);
+    }
+
+    private agentWritesAvailable(): boolean {
+        const ready = this.native.readiness();
+        return ready.trusted && ready.nativeEnabled && ready.service === 'ready'
+            && !this.state.busy && !this.state.agentCheckPending && this.state.agentDefaultOffer?.state !== 'saving'
+            && !agentConnectionsNeedCheck(this.state.observations);
+    }
+
+    private async saveAgentDefault(receipt: string): Promise<void> {
+        const review = this.agentDefaultReview;
+        if (this.disposed || this.state.screen !== 'agents' || !review || review.receipt !== receipt
+            || this.state.agentDefaultOffer?.state !== 'available') return;
+        if (!this.agentWritesAvailable() || !this.agentFolders().includes(review.folder)
+            || review.install !== this.airkctl.installation?.pointer.install_id
+            || !isDeepStrictEqual(review.selection, this.host.windowScope.managementSelection())) {
+            this.state = { ...this.state, agentDefaultOffer: { receipt, state: 'changed' } };
+            this.sendAll();
+            return;
+        }
+        this.state = { ...this.state, agentDefaultOffer: { receipt, state: 'saving' } };
+        this.sendAll();
+        const saved = await saveReviewedFolderDefault(this.airkctl, review.folder, review.selection).catch(() => false);
+        if (!this.disposed && this.agentDefaultReview === review) {
+            this.state = { ...this.state, agentDefaultOffer: { receipt, state: saved ? 'saved' : 'unconfirmed' } };
+            this.sendAll();
+        }
     }
 
     private async recipes(): Promise<void> {
@@ -561,8 +621,7 @@ export class ManagementController implements vscode.Disposable {
         this.sendAll();
         if (this.state.screen === 'agents') void this.readCopilotRegistration();
         if (!ready.trusted || !ready.nativeEnabled || !readable) {
-            this.state = { ...this.state, busy: false, error: 'Native management requires a trusted workspace, enabled native execution and a ready AIRK Service. Existing results are retained; use the lifecycle command or Refresh after recovery.' };
-            this.sendAll(); return;
+            return;
         }
 
         try {
@@ -727,6 +786,7 @@ export class ManagementController implements vscode.Disposable {
             ...(this.state.screen === 'records' || this.state.screen === 'agents' ? {
                 workspaceChoices: this.native.recordActivityFolders(),
                 recordActivityScope: this.host.windowScope.managementSelection() ? this.host.windowScope.retryScope() : undefined,
+                workspaceFolders: this.agentFolders(),
             } : {}),
         } });
     }

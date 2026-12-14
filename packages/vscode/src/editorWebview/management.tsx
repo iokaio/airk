@@ -16,13 +16,13 @@ import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { setupReadiness } from '../../../ui/src/setupReadiness';
 import type { AdminUiRequest } from '../adminUiContract';
-import { PROJECT_FILES } from '../airkctl/agents/locations';
+import { PROJECT_FILES, samePath } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
 import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../../../admin/src/recordSettings';
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
-import { focusedIndexIsPaused, type CatalogExportRequest, type IndexStatusRequest, type LifecycleState,
+import { agentConnectionsNeedCheck, focusedIndexIsPaused, type CatalogExportRequest, type IndexStatusRequest, type LifecycleState,
   type ManagementSetupRequest, type PublicManagementObservation, type ScoringChange, type ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
@@ -111,11 +111,13 @@ type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; w
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
   agentCheckPending?: boolean;
+  agentDefaultOffer?: AgentConnectionView['defaultOffer'];
   copilotRegistration?: string;
   copilotRegistrationPending?: boolean;
 };
 type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect' | 'open-folder' }
   | { type: 'agent-connect'; client: 'claude' | 'codex' | 'vscode'; project: string }
+  | { type: 'agent-default'; receipt: string }
   | { type: 'agent-skills' | 'agent-level'; agent: AgentCli }
   | { type: 'agent-level-change'; update: PermissionUpdate }
   | { type: 'agent-skill-change'; change: SkillChange }
@@ -167,19 +169,37 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     row.operation === 'agents.list' && (!latest || row.capturedAt >= latest.capturedAt) ? row : latest, undefined);
   const lastSuccessfulRead = state.observations.reduce<PublicManagementObservation | undefined>((latest, row) =>
     row.operation === 'agents.list' && row.ok && (!latest || row.capturedAt >= latest.capturedAt) ? row : latest, undefined);
-  const connections = (lastSuccessfulRead?.output as { entries?: AgentConnectionView['connections'] } | undefined)?.entries;
+  const entries = (lastSuccessfulRead?.output as {
+    entries?: readonly { agent: string; status: string | null; file?: string; scope?: string }[];
+  } | undefined)?.entries;
+  const connections = entries?.map(entry => {
+    const agent = entry.agent === 'vscode' ? 'copilot' : entry.agent;
+    const parts = PROJECT_FILES.find(([id]) => id === agent)?.[1];
+    const file = entry.file;
+    const folder = typeof file === 'string' && parts && entry.scope === 'project' ? state.workspaceFolders.find(path => {
+      const windows = /^(?:[A-Za-z]:|\\\\)/.test(path);
+      const separator = windows ? '\\' : '/';
+      return samePath(path.replace(/[/\\]+$/, '') + separator + parts.join(separator), file, windows);
+    }) : undefined;
+    return { agent, status: entry.status, folder };
+  });
   const checked = (lastSuccessfulRead?.output as { checked?: unknown } | undefined)?.checked;
   const geminiPath = PROJECT_FILES.find(([agent]) => agent === 'gemini')?.[1].join('/');
   const geminiSettingsObserved = !!geminiPath && Array.isArray(checked) && checked.some(path =>
     typeof path === 'string' && path.replaceAll('\\', '/').endsWith('/' + geminiPath));
   const action = [...state.observations].reverse().find(row =>
     row.operation === 'agents.connect' || row.operation === 'agents.repair' || row.operation === 'agents.remove');
-  const needsCheck = action?.error === 'session_outcome_unknown'
-    && (!latestConnectionRead?.ok || latestConnectionRead.capturedAt <= action.capturedAt);
+  const needsCheck = agentConnectionsNeedCheck(state.observations);
   return {
     folders: state.workspaceFolders,
     ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
     checks, connections, geminiSettingsObserved, action, needsCheck,
+    unavailableReason: !state.ready.trusted ? 'Trust this workspace before changing agent connections.'
+      : !state.ready.nativeEnabled ? 'Enable native execution before changing agent connections.'
+      : state.ready.service !== 'ready' ? 'AIRK Service must be ready before changing connections.' : undefined,
+    defaultOffer: state.agentDefaultOffer,
+    saveFolderDefault: receipt => send({ type: 'agent-default', receipt }),
+    openProjects: () => send({ type: 'screen', screen: 'workspace' }),
     copilotRegistration: state.copilotRegistration,
     copilotRegistrationPending: state.copilotRegistrationPending || state.lifecycle?.phase === 'pending' && state.lifecycle.action === 'start',
     setupActionAvailable: firstManagementSetupAction(state)?.action !== undefined,

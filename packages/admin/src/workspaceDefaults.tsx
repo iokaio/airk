@@ -76,7 +76,7 @@ function Choices({ items, indexes, sets, select, disabled }: {
       </label>
       {choice.kind === 'set' && choice.members !== undefined && <span class="muted">Project · {choice.members} index{choice.members === 1 ? '' : 'es'}</span>}
       {named.folder && named.folder !== named.label && <FolderPath value={readableFolderPath(named.folder)} />}
-      {choice.memberNames?.length ? <details><summary>{choice.memberNames.length} folders</summary>
+      {choice.memberNames?.length ? <details><summary>{choice.memberNames.length} {choice.memberNames.length === 1 ? 'folder' : 'folders'}</summary>
         <ul>{choice.memberNames.map((member, index) => <li key={index}>{member}</li>)}</ul>
       </details> : null}
     </li>;

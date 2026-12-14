@@ -368,6 +368,17 @@ test('browser Agent details wait for the endpoint and copy the selected agent en
       configurable: true, value: { writeText: async text => { (window.agentCopies ??= []).push(text); } },
     })`);
     await text('.codex/config.toml');
+    for (const [title, command] of [
+      ['Skills', 'airk agents skills list --agent codex'],
+      ['Policy', 'airk settings permission codex show'],
+      ['Activity recording', 'airk agents hooks status --client codex'],
+    ]) {
+      const section = 'document.querySelector(' + JSON.stringify('section[aria-label="' + title + '"]') + ')';
+      await user.see(section + '?.innerText.includes(' + JSON.stringify(command) + ')');
+      await user.press(section + '.querySelector("button")');
+      await user.see('window.agentCopies.at(-1) === ' + JSON.stringify(command));
+    }
+    await browser.evaluate('window.agentCopies = []');
     await capture('browser-codex-details-ready');
     await user.press(named('Copy command'));
     await user.see('window.agentCopies?.length === 1');

@@ -261,7 +261,11 @@ async function editorPage(fixture) {
     controller = new Controller({ subscriptions: [] }, { windowScope }, {
       session, oneShot, oneShotJson, state: { kind: 'ready', health: { instance: fixture.instance },
         get capabilities() { return session.hello?.capabilities; } }, onDidChangeState: subscription,
-    }, async () => {});
+    }, async () => {}, {
+      // The headless editor adapter stands in for an opted-in VS Code window.
+      registration: async () => ({ state: 'ready' }),
+      manage: async () => assert.fail('The connection journey must not change Copilot registration'),
+    });
     const webview = { html: '', onDidReceiveMessage(handler) { receive = handler; return subscription(); },
       postMessage(message) {
         if (message.type === 'state') state = message.state;
@@ -305,10 +309,11 @@ async function editorPage(fixture) {
     async function goto(destination) {
       const label = names[destination];
       const settings = destination === 'records' || destination === 'scoring';
-      const railLabel = settings ? 'Settings' : label;
-      await port.click(railLabel, '#navigation button');
-      await observed('document.querySelector("#navigation [aria-current=page]")?.getAttribute("aria-label") === ' + quote(railLabel));
-      if (settings) await port.click(label, '#management-settings button');
+      if (settings) {
+        if (!await browser.evaluate('document.querySelector("#management-settings")?.checkVisibility() ?? false'))
+          await port.click('Settings', '#navigation button');
+        await port.click(label, '#management-settings button');
+      } else await port.click(label, '#navigation button');
       await observed('document.getElementById("title")?.textContent === ' + quote(label));
     }
     async function ownerObservation(operation, match = () => true, { acceptFailure = false } = {}) {
@@ -1061,7 +1066,6 @@ async function exercise(port, fixture, host, results) {
   if (!browserHost && fixture.agentHomes) await run('Agents / connect a private project and verify the isolated hook', 'airk agents hooks status, agents connect', async () => {
     const fixtureFolder = await realpath(fixture.folder);
     assert.ok(inside(fixture.scratch, fixtureFolder), 'Agent commands must run in the private fixture folder');
-    await port.select(['Client'], 'vscode', 'GitHub Copilot');
     await port.disclose('Show folder path');
     await port.text(fixture.folder);
     const config = join(fixture.folder, '.vscode', 'mcp.json');
@@ -1071,17 +1075,20 @@ async function exercise(port, fixture, host, results) {
     assert.ok(typeof hookTarget === 'string' && isAbsolute(hookTarget), 'The native hook read must name its target before Connect');
     assert.equal(await realpath(dirname(hookTarget)), fixture.agentHomes.COPILOT_HOME,
       'The native hook read must identify the isolated Copilot home before enabling Connect');
-    await port.click('Review connection');
-    await port.text('Add the AIRK connection to the selected client configuration.');
-    await port.text('user settings');
-    await port.click('Connect');
+    await port.click('Connect', 'li[aria-label="GitHub Copilot"] button');
+    await port.text('Add the AIRK entry to the GitHub Copilot configuration.');
+    await port.text('AIRK also tries to install user-level activity recording hooks.');
+    await port.click('Connect', '[aria-label="Connect GitHub Copilot"] button');
     const connected = await port.ownerObservation('agents.connect');
     const hookFile = connected.output.hooks?.file;
     assert.ok(typeof hookFile === 'string' && isAbsolute(hookFile), 'Native Connect must report its hook destination');
     assert.ok(inside(fixture.agentHomes.COPILOT_HOME, await realpath(hookFile)),
       'The GitHub Copilot hook receipt must identify a file in the isolated Copilot home');
     assert.equal(connected.output.client, 'copilot');
-    await port.text('Connection added');
+    assert.deepEqual(connected.input.argv, [
+      'agents', 'connect', '--client', 'vscode', '--project-folder', fixture.folder, '--output', 'json',
+    ]);
+    await port.page.observed('document.querySelector(\'li[aria-label="GitHub Copilot"] [aria-label="Connection result"]\')?.innerText.includes("Connection added")');
     await port.text('Recording hooks installed.');
     assert.ok(inside(fixtureFolder, await realpath(config)), 'The native connection must remain in the private fixture folder');
     const entries = JSON.parse(await readFile(config, 'utf8')).servers;

@@ -8,7 +8,8 @@
 //! every edit.
 import * as jsonc from './jsonc';
 import * as toml from './toml';
-import type { Agent } from './locations';
+import { plainPath, samePath, type Agent } from './locations';
+export { plainPath, samePath } from './locations';
 
 export type { Agent } from './locations';
 export type Scope = 'project' | 'user';
@@ -81,15 +82,7 @@ function loopbackUrl(value: string, scheme: 'http' | 'https'): boolean {
 export function isAbsolute(value: string): boolean {
     return value.startsWith('/') || value.startsWith('\\\\') || /^[A-Za-z]:[\\/]/.test(value);
 }
-export function plainPath(value: string): string {
-    if (value.slice(0, 8).toUpperCase() === '\\\\?\\UNC\\') { return '\\\\' + value.slice(8); }
-    if (value.startsWith('\\\\?\\') && /^[A-Za-z]:/.test(value.slice(4, 6))) { return value.slice(4); }
-    return value;
-}
-export function samePath(left: string, right: string, windows: boolean): boolean {
-    const normal = (value: string) => { const plain = plainPath(value); return windows ? plain.replaceAll('/', '\\').toLowerCase() : plain; };
-    return normal(left) === normal(right);
-}
+
 const isAirkctl = (file: string) => { const name = file.split(/[/\\]/).pop() ?? file; return name === 'airkctl' || name.toLowerCase() === 'airkctl.exe'; };
 
 /** The executable and connection of a U92 helper, or undefined for any other command. */

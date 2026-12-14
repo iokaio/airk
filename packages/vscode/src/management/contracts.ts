@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
-import type { LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
+import type { AgentDefaultOffer, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
 export type { LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
@@ -11,14 +11,14 @@ export const MANAGEMENT_VIEW_ID = 'airk.management.v2';
 export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
 
 export const MANAGEMENT_SCREENS = [
-    { id: 'overview', title: 'Overview', description: 'Check AIRK Service and choose what to set up.' },
-    { id: 'indexes', title: 'Indexes and sources', description: 'Manage the folders AIRK can search.' },
-    { id: 'jobs', title: 'Jobs and logs', description: 'Jobs, events, client requests, usage and service logs.' },
-    { id: 'service', title: 'Service and recovery', description: 'Health, resources, storage, lifecycle and repair plans.' },
-    { id: 'workspace', title: 'Projects', description: 'Choose what this window can search and save defaults for folders.' },
-    { id: 'agents', title: 'Agents', description: 'Endpoint, connection, repair and policy settings.' },
-    { id: 'records', title: 'Record settings', description: 'Choose what AIRK records and how long to keep it.' },
-    { id: 'scoring', title: 'Local scoring status', description: 'Choose how AIRK uses scoring on this computer.' },
+    { id: 'overview', title: 'Overview' },
+    { id: 'indexes', title: 'Indexes and sources' },
+    { id: 'jobs', title: 'Jobs and logs' },
+    { id: 'service', title: 'Service and recovery' },
+    { id: 'workspace', title: 'Projects' },
+    { id: 'agents', title: 'Agents' },
+    { id: 'records', title: 'Record settings' },
+    { id: 'scoring', title: 'Local scoring status' },
 ] as const;
 export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 
@@ -105,6 +105,7 @@ export interface ManagementState extends ScoringPanelState {
     readonly copilotRegistration?: CopilotRegistration;
     readonly copilotRegistrationPending?: boolean;
     readonly agentCheckPending?: boolean;
+    readonly agentDefaultOffer?: AgentDefaultOffer;
     readonly recordActivityPending?: boolean;
 }
 export const SCORING_KEYS = {
@@ -132,6 +133,7 @@ export type CopilotRegistration = { readonly state: CopilotRegistrationState };
 export type ManagementMessage =
     | { readonly type: 'focus.resume' | 'focus.reindex' | 'focus.return' }
     | AgentManagementMessage
+    | { readonly type: 'agent-default'; readonly receipt: string }
     | { readonly type: 'ready' }
     | { readonly type: 'screen'; readonly screen: ManagementScreen }
     | { readonly type: 'refresh' }
@@ -161,6 +163,9 @@ const hasOnly = (row: Record<string, unknown>, keys: readonly string[]): boolean
 export function parseManagementMessage(value: unknown, limit?: (message: string) => void): ManagementMessage | undefined {
     const row = rec(value);
     if (!row) return undefined;
+    if (row.type === 'agent-default' && hasOnly(row, ['type', 'receipt'])
+        && typeof row.receipt === 'string' && row.receipt.length > 0 && row.receipt.length <= 128)
+        return { type: row.type, receipt: row.receipt };
     if (typeof row.type === 'string' && row.type.startsWith('agent-')) return parseAgentManagementMessage(row);
     if (row.type === 'run-activity') {
         if (typeof row.cursor === 'string' && (row.cursor.length > 4096 || Buffer.byteLength(row.cursor, 'utf8') > 4096)) {
