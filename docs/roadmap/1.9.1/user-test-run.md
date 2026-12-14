@@ -14,7 +14,7 @@ This is the plan and record for the first run of the [user testing procedure](..
 | Fix pair | Codex on `gpt-6.2-sol` with Claude Code on `claude-opus-5-5`, in fresh seats and their own worktree |
 | Agents under test | Claude Code, Codex and GitHub Copilot CLIs, at the versions installed when the candidate is frozen |
 
-The driver and the checker wrote none of the 1.9.1 code, so they review it without defending their own work. The fix pair's models did write parts of it, so its fixes always go to the checker for review.
+The driver and the checker wrote none of the 1.9.1 code, so they review it without defending their own work. The fix pair's models did write parts of it, so its fixes always go to the checker for review. Lane B writes the project protection tool early, on 14 December 2026, because it was free. The coordinator reviews it before its first real record.
 
 ## Order of work
 
