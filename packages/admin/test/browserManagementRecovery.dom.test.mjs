@@ -98,7 +98,7 @@ class Refusal extends FixtureEnvelope {
   }
 }
 
-async function withPage(t, view, answer, exercise) {
+async function withPage(t, view, answer, exercise, project) {
   const route = '/admin/spaces/service/manage/' + view;
   const calls = [];
   const server = createServer(async (request, response) => {
@@ -118,15 +118,18 @@ async function withPage(t, view, answer, exercise) {
       response.end(bundle.outputFiles[0].text);
       return;
     }
-    if (!request.url.startsWith(prefix)) {
+    const projectPrefix = project ? '/admin/api/v1/spaces/' + project + '/call/' : null;
+    const projectCall = projectPrefix !== null && request.url.startsWith(projectPrefix);
+    if (!projectCall && !request.url.startsWith(prefix)) {
       response.writeHead(404).end();
       return;
     }
-    const operation = request.url.slice(prefix.length);
+    const operation = request.url.slice((projectCall ? projectPrefix : prefix).length);
     let input = '';
     for await (const chunk of request) input += chunk;
     const body = JSON.parse(input);
-    calls.push({ operation, body, method: request.method, intent: request.headers['x-airk-request'] });
+    calls.push({ operation, body, method: request.method, intent: request.headers['x-airk-request'],
+      ...(projectCall ? { project } : {}) });
     const result = await answer(operation, body, request.headers.cookie);
     if (result === undefined) {
       // Deliver headers before dropping the body so Chromium cannot retry a
@@ -318,6 +321,69 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
     ]);
   });
+});
+
+test('browser Agent profiles offers a command until the selected project helper answers', { skip: browserSkip }, async t => {
+  const project = 'prj_' + '24'.repeat(16);
+  const otherProject = 'prj_' + '35'.repeat(16);
+  const name = 'Orchard Notes';
+  const command = 'airk workbench --web --project ' + project;
+  let releaseCatalog;
+  const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
+  let releaseHelper;
+  const helperGate = new Promise(resolve => { releaseHelper = resolve; });
+  let checks = 0;
+  await withPage(t, 'agent-settings', async operation => {
+    if (operation === 'catalog.page') {
+      await catalogGate;
+      return { page: { namespace: '43'.repeat(16), revision: 7, continuation: null, items: [
+        { kind: 'project', value: { id: project, name } },
+        { kind: 'project', value: { id: otherProject, name: 'Tide Charts' } },
+      ] } };
+    }
+    if (operation === 'workbench.capabilities') {
+      checks += 1;
+      if (checks === 1) {
+        await helperGate;
+        return new Refusal(409, 'workbench_helper_unavailable', 'refused');
+      }
+      return { status: 'capabilities', owner_generation: '25'.repeat(16), clients: [] };
+    }
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    return {};
+  }, async (browser, calls) => {
+    const { press, see, choose } = person(browser);
+    const main = 'document.querySelector("main")';
+    const button = label => '[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === ' + JSON.stringify(label) + ')';
+    const projects = '[...document.querySelectorAll("main select")].find(select => [...select.options].some(option => option.value === ' + JSON.stringify(project) + '))';
+    try {
+      await see(main + '?.querySelector("h1")?.textContent === "Agent profiles"');
+      await see(main + '?.innerText.includes("Loading projects")');
+      assert.equal(await browser.evaluate(main + '.querySelectorAll("select").length'), 0);
+      releaseCatalog();
+      await choose(projects, project);
+      await see(main + '?.innerText.includes("Checking Workbench")');
+      assert.equal(await browser.evaluate(projects + '.disabled'), false);
+      assert.equal(await browser.evaluate(main + '.querySelector(\'a[href*="/workbench/"]\')'), null);
+      releaseHelper();
+      await see(button('Copy command') + '?.disabled === false');
+      await see(main + '?.innerText.includes("Keep this terminal open")');
+      await browser.evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async value => { window.copiedProfileCommand = value; } } })');
+      await press(button('Copy command'));
+      await see('window.copiedProfileCommand === ' + JSON.stringify(command));
+      await press(button('Check Workbench again'));
+      const link = '/admin/spaces/' + project + '/workbench/search';
+      await see('[...document.querySelectorAll("main a")].some(node => node.getAttribute("href") === '
+        + JSON.stringify(link) + ' && node.textContent === "Open Workbench")');
+      assert.deepEqual(calls.filter(call => call.operation === 'workbench.capabilities'), [
+        { operation: 'workbench.capabilities', body: {}, method: 'POST', intent: '1', project },
+        { operation: 'workbench.capabilities', body: {}, method: 'POST', intent: '1', project },
+      ]);
+    } finally {
+      releaseCatalog();
+      releaseHelper();
+    }
+  }, project);
 });
 
 const replacementCases = [

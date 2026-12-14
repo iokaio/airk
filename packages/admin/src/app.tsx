@@ -11,7 +11,7 @@ import type { ServiceTab } from './service';
 import type { CallState } from './render';
 import { Agents } from './agents';
 import { AgentSettings } from './settings';
-import { AdminAgentProfiles } from './AgentProfiles';
+import { AdminAgentProfiles } from './BrowserAgentProfiles';
 import { Help } from './help';
 import { BrowserScoringStatus, Overview, Search, ServiceWorkspace } from './pages';
 import { currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
@@ -46,7 +46,7 @@ const PAGES = [
   ['index-library', 'Indexes and sources'],
   ['activity', 'Jobs and logs'],
   ['agents', 'Agents'],
-  ['agent-settings', 'Agent settings'],
+  ['agent-settings', 'Agent profiles'],
   ['storage', 'Storage'],
   ['recovery', 'Recovery'],
   ['service', 'Service and recovery'],
@@ -491,7 +491,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
           <PageTabs label="Settings views" tabs={SETTINGS} current={setting} choose={id => setPage(id)} />
         </>}
         {browser && view('workspace-switching', <WorkspaceDefaults reload={settingsRead} />)}
-        {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
+        {view('agent-settings', browser
+          ? <AdminAgentProfiles onAgents={() => setPage('agents')} />
+          : <><AdminAgentProfiles onAgents={() => setPage('agents')} /><AgentSettings /></>)}
         {view('service', <ServiceWorkspace tab={serviceTab} onTab={tab => setPage(serviceTabRoutes[tab])}
           openingHealth={props.openingHealth?.owner === session ? props.openingHealth.observation : undefined}
           serviceObservation={lifecycleSession === session && observeUntilStopped && lifecycle

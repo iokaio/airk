@@ -1994,12 +1994,10 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.deepEqual(await browser.evaluate('window.violations'), []);
 });
 
-test('Admin enters the selected project before reviewing or changing personal agent profiles', {
+test('A project agent profiles bookmark retains the project-scoped reviews and replies', {
   skip: browserSkip,
 }, async t => {
-  const adminPath = '/admin/spaces/service/manage/agent-settings';
   const projectPath = projectBase + '/manage/agent-settings';
-  const generation = 'a5'.repeat(16);
   const fixtures = JSON.parse(await readFile(new URL('../../../fixtures/split/i2/workbench_lifecycle/agent_permissions.json', import.meta.url)));
   let policy = { ...fixtures.cases.find(item => item.query.agent === 'codex' && !item.query.draft).review, action_token: '01'.repeat(16) };
   let row = { skill: 'airk-workbench-search', activity: 'Search', topic: 'workbench-search', release: 'fixture',
@@ -2011,7 +2009,7 @@ test('Admin enters the selected project before reviewing or changing personal ag
   const description = Promise.withResolvers();
   t.after(() => description.resolve());
   const server = createServer(async (req, res) => {
-    if (req.url === adminPath || req.url === projectPath) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === projectPath) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
     if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
     if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
     if (req.method !== 'POST') return res.writeHead(404).end();
@@ -2019,8 +2017,6 @@ test('Admin enters the selected project before reviewing or changing personal ag
     for await (const part of req) parts.push(part);
     const body = JSON.parse(Buffer.concat(parts).toString()), operation = req.url.split('/').at(-1);
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
-    if (operation === 'catalog.page') return ok({ page: { namespace: generation, revision: 1, continuation: null,
-      items: [{ kind: 'project', value: { id: project, name: 'Profile fixture' } }] } });
     if (operation === 'project.describe') {
       server.emit('describingProject');
       await description.promise;
@@ -2049,53 +2045,35 @@ test('Admin enters the selected project before reviewing or changing personal ag
   const browser = await browserHarness();
   t.after(() => browser.close());
   const button = label => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(label) + ')';
-  const click = async label => { await browser.observed(button(label) + '?.disabled===false'); await browser.evaluate(button(label) + '.click()'); };
-  await browser.call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + adminPath });
-  await click('Find a project helper');
-  await browser.observed('[...document.querySelectorAll("option")].some(o=>o.textContent==="Profile fixture")');
-  const projectPicker = await browser.evaluate('[...document.querySelectorAll("select")].findIndex(e=>[...e.options].some(o=>o.textContent==="Profile fixture"))');
-  await browser.evaluate('(()=>{const e=document.querySelectorAll("select")[' + projectPicker + '];e.value=' + JSON.stringify(project)
-    + ';e.dispatchEvent(new Event("change",{bubbles:true}));})()');
-  const link = 'document.querySelector(' + JSON.stringify('a[href="' + projectPath + '"]') + ')';
-  await browser.observed(link);
-  assert.deepEqual(calls, []);
-  // The service document also has an Agent picker. Wait for the new document's
-  // own project request before observing its DOM, then exercise the loading state.
-  await Promise.all([once(server, 'describingProject', {signal: AbortSignal.timeout(5000)}),
-    browser.evaluate(link + '.click()')]);
+  const user = person(browser);
+  const click = label => user.press(button(label));
+  await Promise.all([once(server, 'describingProject', { signal: AbortSignal.timeout(PATIENCE_MS) }),
+    browser.call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + projectPath })]);
   const selector = 'section[aria-label="Agent profiles"] label select';
   try {
+    await user.see('document.querySelector("main")?.innerText.includes("Loading project…")');
     assert.deepEqual(await browser.evaluate(`[location.pathname, !!document.querySelector(${JSON.stringify(selector)})]`),
       [projectPath, false]);
+    assert.deepEqual(calls, []);
   } finally { description.resolve(); }
-  await browser.evaluate(`new Promise((resolve, reject) => {
-    const observer = new MutationObserver(selectAgent);
-    const deadline = setTimeout(() => { observer.disconnect(); reject(Error('Project Agent picker deadline')); }, 5000);
-    function selectAgent() {
-      const picker = document.querySelector(${JSON.stringify(selector)});
-      if (!picker || picker.disabled || ![...picker.options].some(option => option.value === 'codex' && !option.disabled)) return;
-      observer.disconnect();
-      clearTimeout(deadline);
-      picker.value = 'codex';
-      picker.dispatchEvent(new Event('change', {bubbles: true}));
-      resolve();
-    }
-    observer.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'value']});
-    selectAgent();
-  })`);
+  await user.choose('document.querySelector(' + JSON.stringify(selector) + ')', 'codex');
   await click('Check skills and permissions');
   const profile = 'document.querySelector(\'section[aria-label="Agent profiles"]\')';
-  await browser.observed(profile + '?.innerText.includes("Available to install")');
-  assert.match(await browser.evaluate(profile + '.innerText'), /Codex, GitHub Copilot, Grok, Gemini/);
+  await user.see(profile + '?.innerText.includes("Available to install")');
+  assert.match(await browser.evaluate(profile + '.innerText'), /Codex, GitHub Copilot, Grok/);
+  assert.doesNotMatch(await browser.evaluate(profile + '.innerText'), /Gemini/);
   const receipt = distinct => '[...(' + profile + ').querySelectorAll("details")].find(node=>node.querySelector("pre")?.textContent.includes(' + JSON.stringify(distinct) + '))';
   const inventoryReceipt = receipt('C:/Fixture User/.agents/skills');
   assert.equal(await browser.evaluate(inventoryReceipt + '.open'), false);
-  assert.equal(await browser.evaluate('JSON.parse(' + inventoryReceipt + '.querySelector("pre").textContent).inventory.home'), 'C:/Fixture User/.agents/skills');
+  const exactInventory = await browser.evaluate('JSON.parse(' + inventoryReceipt + '.querySelector("pre").textContent).inventory');
+  assert.equal(exactInventory.home, 'C:/Fixture User/.agents/skills');
+  assert.deepEqual(exactInventory.readers, ['codex', 'copilot', 'grok', 'gemini']);
   await click('Review Full access risk');
   assert.equal(calls.filter(call => call.operation.endsWith('update')).length, 0);
   await click('Acknowledge Full access risk');
   await click('Review revoking acknowledgement');
   await click('Revoke Full access acknowledgement');
+  await user.see(button('Review Full access risk') + '?.checkVisibility()');
   await click('Review install');
   await click('Install Search');
   await click('Review remove');

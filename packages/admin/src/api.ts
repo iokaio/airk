@@ -234,7 +234,10 @@ export async function observeBrowserScoring(): Promise<CallResult> {
 type ProjectOperation = 'project.describe' | 'search.call' | 'logs.project_recent' | 'workbench.record.details' | 'workbench.record.recipe' | 'workbench.record.disposition' | 'workbench.result.export' | 'workbench.feedback' | 'workbench.skills.list' | 'workbench.skills.change' | ComposerOperation;
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
-  if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };
+  if (session?.kind !== 'browser' || !projectId(project)) return { kind: 'no_session' };
+  // Agent profiles can check whether a project's Workbench is running from Management.
+  const checkingWorkbench = session.space === 'service' && operation === 'workbench.capabilities';
+  if (session.space !== project && !checkingWorkbench) return { kind: 'no_session' };
   const result = await postBrowserForSession(session, '/admin/api/v1/spaces/' + project + '/call/' + operation, request);
   return currentSession() === session ? result : { kind: 'no_session' };
 }

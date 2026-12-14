@@ -6,8 +6,8 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AgentCli, AgentSkillInventory, PermissionChange, PermissionLevel, PermissionReview, SkillAction, SkillFailure, SkillMutationResult, SkillRow } from '../../contracts-gen/i3';
 import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { callProject } from './api';
-import { browserResult, listProjects, type KnownProject } from './projectSpace';
-import { browserPath, PROJECTS } from './browserRoutes';
+import { browserResult } from './projectSpace';
+import { PROJECTS } from './browserRoutes';
 
 const ui = presentationComponents<JSX.Element>(h);
 const states = {
@@ -182,29 +182,4 @@ export function AgentProfiles({ project, editor, selectedAgent }: {
     </section>}
     {!editor && (inventory || permission) && ui.TechnicalDetails({ filename: 'airk-agent-profile.json', value: { inventory, permission } })}
   </section>;
-}
-
-export function AdminAgentProfiles() {
-  const [projects, setProjects] = useState<KnownProject[]>([]);
-  const [project, setProject] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function loadProjects() {
-    setBusy(true);
-    try {
-      const known = await listProjects(() => {});
-      setProjects(known);
-      setError(known.length ? '' : 'No projects are available.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Project spaces are unavailable.');
-    } finally { setBusy(false); }
-  }
-  return <><div class="row">
-    <button type="button" disabled={busy} onClick={() => void loadProjects()}>Find a project helper</button>
-    {projects.length > 0 && <label>Project space<select value={project} onChange={event => setProject(event.currentTarget.value)}>
-      <option value="">Choose a project</option>
-      {projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
-    {project && <a href={browserPath({ space: project, area: 'manage', view: 'agent-settings' })}>Manage profiles in this project</a>}
-    {error && <p role="status">{error}</p>}
-  </div><AgentProfiles /></>;
 }
