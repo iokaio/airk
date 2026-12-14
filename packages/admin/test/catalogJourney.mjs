@@ -7,7 +7,7 @@ import { relative, isAbsolute, resolve } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { once } from 'node:events';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
-import { catalogExports } from './catalogExports.mjs';
+import { catalogExports, terminal } from './catalogExports.mjs';
 import { catalogControls, createCatalogEntries } from './catalogSetup.mjs';
 import { editorJourney } from '../../vscode/scripts/catalog-management-journey.mjs';
 
@@ -149,6 +149,11 @@ async function run(fixture) {
     await shows('Saved source changes', 'None waiting | Update the index\u2026');
     step = 'create a project, add a folder and change its sources';
     await createCatalogEntries(ui,fixture);
+    step = 'open the index that the command names';
+    const printed = (await terminal(fixture,['admin','url','--page','index-library','--show-index',known.name])).toString().trim();
+    assert.equal(new URL(printed).origin,launch.origin);
+    await browser.call('Page.navigate',{url:printed});
+    await see(`[...document.querySelectorAll('main h1')].find(node => node.checkVisibility())?.textContent === ${JSON.stringify(known.name)} && location.hash === ''`);
   } catch (error) {
     const snapshot = await browser.evaluate(`({
       path: location.pathname,

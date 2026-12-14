@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { openPage } from './catalogSetup.mjs';
 import { editorJourney } from '../../vscode/scripts/catalog-management-journey.mjs';
 
-async function terminal(fixture, args, input) {
+export async function terminal(fixture, args, input) {
   const child = spawn(fixture.cli, ['--service-runtime-dir',fixture.control,...args],
     {stdio:['pipe','pipe','pipe'],windowsHide:true});
   const stdout = [], stderr = [];

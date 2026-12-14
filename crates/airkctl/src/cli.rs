@@ -305,9 +305,14 @@ struct AdminPage {
     /// Fill in this folder on Add a folder. Works with --page index-library.
     #[arg(long = "for-folder", value_name = "FOLDER", requires = "page")]
     for_folder: Option<PathBuf>,
-    /// Open the index library from an index action.
-    #[arg(long = "show-index", requires = "page")]
-    _show_index: Option<String>,
+    /// Open this index, by its name or ID. Works with --page index-library.
+    #[arg(
+        long = "show-index",
+        value_name = "INDEX",
+        requires = "page",
+        conflicts_with = "for_folder"
+    )]
+    show_index: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -1912,6 +1917,7 @@ fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -
         project,
         screen,
         page.for_folder.as_deref(),
+        page.show_index.as_deref(),
     ) {
         Ok(url) => match cx.output {
             Output::Json => json_line(cx, &serde_json::json!({ "url": url })),
@@ -3781,6 +3787,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     selection.catalog_project,
                     page.page.as_deref(),
                     page.for_folder.as_deref(),
+                    page.show_index.as_deref(),
                 )
                 .map(|_| ())
             };

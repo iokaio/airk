@@ -53,15 +53,56 @@ fn usage(message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Usage, "usage", false, message)
 }
 
-/// `#index-library?root=<folder>`, which fills in Add a folder and starts
-/// nothing. The browser keeps a fragment across the entry redirect and never
-/// sends it, so the folder stays out of requests, launch targets and logs.
+/// `#index-library?<key>=<value>`, with every other character encoded. The
+/// browser keeps a fragment across the entry redirect and never sends it, so
+/// the value stays out of requests, launch targets and logs.
+fn library_fragment(key: &str, value: &str) -> Option<String> {
+    use std::fmt::Write as _;
+    let mut fragment = format!("#index-library?{key}=");
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            fragment.push(char::from(byte));
+        } else {
+            let _ = write!(fragment, "%{byte:02X}");
+        }
+    }
+    (fragment.len() <= MAX_PREFILL).then_some(fragment)
+}
+
+/// The longest index name the page looks for, in the page's own units.
+const MAX_INDEX_NAME: usize = 512;
+
+/// Opens one index, by its ID or by the name the page lists. The page says so
+/// when no index has that name.
+fn shown_index(
+    project: Option<QueryProjectId>,
+    page: Option<&str>,
+    index: &str,
+) -> Result<String, ErrorLine> {
+    if page != Some("index-library") || project.is_some() {
+        return Err(usage(
+            "--show-index works only with --page index-library and without --project.",
+        ));
+    }
+    if index.trim().is_empty() {
+        return Err(usage("--show-index needs the name or ID of an index."));
+    }
+    library_fragment("index", index)
+        .filter(|_| index.encode_utf16().count() <= MAX_INDEX_NAME)
+        .ok_or_else(|| {
+            failed(
+                "admin_index_too_long",
+                "This index name is too long to send to the browser. Open the page without --show-index and choose the index there.",
+            )
+        })
+}
+
+/// Fills in Add a folder with a folder that can be read, and starts nothing.
 fn prefill(
     project: Option<QueryProjectId>,
     page: Option<&str>,
     folder: Option<&Path>,
 ) -> Result<String, ErrorLine> {
-    use std::fmt::Write as _;
     let Some(folder) = folder else {
         return Ok(String::new());
     };
@@ -94,21 +135,25 @@ fn prefill(
             "This folder name is not valid Unicode. Open the page without --for-folder and choose the folder there.",
         )
     })?;
-    let mut fragment = String::from("#index-library?root=");
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            fragment.push(char::from(byte));
-        } else {
-            let _ = write!(fragment, "%{byte:02X}");
-        }
-    }
-    if fragment.len() > MAX_PREFILL {
-        return Err(failed(
+    library_fragment("root", text).ok_or_else(|| {
+        failed(
             "admin_folder_too_long",
             "This folder path is too long to send to the browser. Open the page without --for-folder and choose the folder there.",
-        ));
+        )
+    })
+}
+
+/// What the page opens with: one index, a folder to add, or nothing.
+fn fragment(
+    project: Option<QueryProjectId>,
+    page: Option<&str>,
+    folder: Option<&Path>,
+    index: Option<&str>,
+) -> Result<String, ErrorLine> {
+    match index {
+        Some(index) => shown_index(project, page, index),
+        None => prefill(project, page, folder),
     }
-    Ok(fragment)
 }
 
 /// Resolve the current loopback listener over private native control.
@@ -118,11 +163,12 @@ pub fn url(
     project: Option<QueryProjectId>,
     page: Option<&str>,
     folder: Option<&Path>,
+    index: Option<&str>,
 ) -> Result<String, ErrorLine> {
     let path = bookmark(project, page)?;
-    let prefill = prefill(project, page, folder)?;
+    let fragment = fragment(project, page, folder, index)?;
     let port = endpoint(control, version)?.url.port();
-    Ok(format!("http://127.0.0.1:{port}{path}{prefill}"))
+    Ok(format!("http://127.0.0.1:{port}{path}{fragment}"))
 }
 
 pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
@@ -225,10 +271,11 @@ pub fn open(
     project: Option<QueryProjectId>,
     page: Option<&str>,
     folder: Option<&Path>,
+    index: Option<&str>,
 ) -> Result<(), ErrorLine> {
     let path = bookmark(project, page)?;
-    let prefill = prefill(project, page, folder)?;
-    open_entry(control, &endpoint(control, version)?, &path, &prefill)
+    let fragment = fragment(project, page, folder, index)?;
+    open_entry(control, &endpoint(control, version)?, &path, &fragment)
 }
 
 pub(crate) fn open_path(
@@ -379,6 +426,55 @@ mod tests {
             );
         }
         assert_eq!(prefill(None, Some("overview"), None).unwrap(), "");
+    }
+
+    #[test]
+    fn a_shown_index_is_encoded_and_belongs_to_the_index_library() {
+        for (index, encoded) in [
+            (
+                "idx_47474747474747474747474747474747",
+                "idx_47474747474747474747474747474747",
+            ),
+            ("Field Notes", "Field%20Notes"),
+            ("a#b&c%41+d", "a%23b%26c%2541%2Bd"),
+            ("caf\u{e9} \u{6587}", "caf%C3%A9%20%E6%96%87"),
+        ] {
+            assert_eq!(
+                shown_index(None, Some("index-library"), index).unwrap(),
+                format!("#index-library?index={encoded}")
+            );
+        }
+        let project = "prj_01010101010101010101010101010101".parse().unwrap();
+        for (project, page) in [
+            (None, Some("overview")),
+            (None, None),
+            (Some(project), Some("index-library")),
+        ] {
+            let refused = shown_index(project, page, "Field Notes").unwrap_err();
+            assert_eq!(refused.code, "usage");
+            assert_eq!(
+                refused.message,
+                "--show-index works only with --page index-library and without --project."
+            );
+        }
+        for empty in ["", "  "] {
+            assert_eq!(
+                shown_index(None, Some("index-library"), empty)
+                    .unwrap_err()
+                    .message,
+                "--show-index needs the name or ID of an index."
+            );
+        }
+        let longest = "n".repeat(512);
+        assert!(shown_index(None, Some("index-library"), &longest).is_ok());
+        for long in ["n".repeat(513), "\u{6587}".repeat(300)] {
+            assert_eq!(
+                shown_index(None, Some("index-library"), &long)
+                    .unwrap_err()
+                    .code,
+                "admin_index_too_long"
+            );
+        }
     }
 
     #[cfg(windows)]

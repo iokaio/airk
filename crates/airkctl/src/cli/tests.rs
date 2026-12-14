@@ -1458,3 +1458,28 @@ fn service_logs_refuses_page_sizes_outside_the_native_bound_as_usage() {
     }
     assert!(Cli::try_parse_from(["airk", "service", "logs"]).is_ok());
 }
+
+#[test]
+fn a_page_opens_with_one_index_or_one_folder() {
+    let open = |options: &[&str]| {
+        Cli::try_parse_from(
+            ["airk", "open", "--page", "index-library"]
+                .iter()
+                .chain(options),
+        )
+        .map(|_| ())
+        .map_err(|error| error.kind())
+    };
+    assert_eq!(open(&["--show-index", "Field Notes"]), Ok(()));
+    assert_eq!(open(&["--for-folder", "notes"]), Ok(()));
+    assert_eq!(
+        open(&["--show-index", "Field Notes", "--for-folder", "notes"]),
+        Err(clap::error::ErrorKind::ArgumentConflict)
+    );
+    assert_eq!(
+        Cli::try_parse_from(["airk", "open", "--show-index", "Field Notes"])
+            .map(|_| ())
+            .map_err(|error| error.kind()),
+        Err(clap::error::ErrorKind::MissingRequiredArgument)
+    );
+}
