@@ -129,11 +129,11 @@ export async function managementJourneys({ browser, origin, project, observation
   await step('Agents and workspace defaults', async () => {
     await overview();
     await go('Agents', 'agents');
-    await sent('workbench.client_inventory', query('button', 'Check installed agents'));
-    record('Installed agent CLIs', 'Check installed agents', 'Received the native installed-client inventory');
-    await click(query('button', 'Agent settings'));
+    await sent('workbench.client_inventory', query('button', 'Find installed agents'));
+    record('Installed agent CLIs', 'Find installed agents', 'Received the native installed-client inventory');
+    await click(query('button', 'Agent profiles'));
     await browser.observed('location.pathname.endsWith("/agent-settings")');
-    record('Agents views', 'Agent settings', 'Opened the private owner settings view');
+    record('Agents views', 'Agent profiles', 'Opened the private owner settings view');
     await settings('folder-defaults', 'agents#agents?view=workspaces');
     await browser.observed('document.querySelector("#workspace-defaults-heading")');
   });
