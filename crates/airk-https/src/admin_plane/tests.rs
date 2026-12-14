@@ -6,6 +6,7 @@ mod preparation;
 mod scoped_log_cases;
 mod session_permit;
 mod ui_pilot_cases;
+mod watch_state;
 mod workbench_delivery;
 use super::*;
 use airk_endpoint::admin_contract::MAX_SESSIONS;

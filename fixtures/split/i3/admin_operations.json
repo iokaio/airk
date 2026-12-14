@@ -232,10 +232,12 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session"
+    "session",
+    "admin"
    ],
    "authorization": [
-    "owner_pipe"
+    "owner_pipe",
+    "admin_local"
    ],
    "effect": "read",
    "idempotency": "read",

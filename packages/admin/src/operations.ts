@@ -134,6 +134,7 @@ export const body = {
   indexesPause: (project: string, paused: boolean) => ({ pause: { project, paused } }),
   /** U103: live progress of one registered index (ControlMethod Progress). */
   indexesProgress: (project: string) => ({ progress: { project } }),
+  indexesWatchState: (project: string) => ({ watch: { project } }),
   /** CatalogPageRequest; limit ≤ MAX_SELECTION (32), max_bytes ≤ 48 KiB. */
   catalogIndexes: (expectedRevision: number | null) => catalogPage('indexes', {}, null, expectedRevision),
   catalogPage,

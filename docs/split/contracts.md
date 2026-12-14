@@ -1138,13 +1138,26 @@ no `never_over_http` row has a route.
 - **Search** (`search.call`) accepts only the `unselected` (help) and `admin`
   selections from the browser; any other is 400.
 
+#### 4.3d Amendment (decision 124, 13 December 2026): watch state in Admin
+
+- `admin` is added to the surfaces of the read row `indexes.watch_state`
+  (`Watch`), and `admin_local` to its authorization. Its request, its reply and
+  its pipe, airkctl and session rows do not change. The service admits it as it
+  admits `indexes.progress`: same-user loopback peer, origin, credential and
+  draining checks first, then the reviewed row.
+- This corrects §4.3c, which said that the admin pages read watch state through
+  `indexes.progress`. That reply carries `project_paused` but no watch state, so
+  an admin page could not show whether AIRK watches a folder for changes.
+- `indexes.watch` remains the only way to turn watching on or off. A client
+  reads the state again after that call instead of assuming the result.
+
 #### 4.3c Amendment (U103, 13 November 2026): the Explorer's status, usage and job actions
 
 - `session` is added to `catalog.policy_status`, `catalog.split_status`,
   `usage.document`, `logs.recent`, `indexes.watch`, `indexes.pause`,
   `jobs.enqueue`, `jobs.retry` and `jobs.cancel`, and a read row
-  `indexes.watch_state` (`Watch`; pipe, airk, session) is added. The
-  admin pages read watch state through `indexes.progress`.
+  `indexes.watch_state` (`Watch`; pipe, airk, session) is added. §4.3d
+  corrects how the admin pages read watch state.
 - The session column is enforced by the `airk` session relay (§3.8).
 - Status: a read that the catalog refuses for lack of read authority answers
   `index_error.code = "index_read_unavailable"` with `index_state:"unknown"`

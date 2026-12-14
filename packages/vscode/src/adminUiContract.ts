@@ -11,6 +11,7 @@ export const OPS = {
   indexesProgress: 'indexes.progress',
   indexesInspect: 'indexes.inspect',
   indexesWatch: 'indexes.watch',
+  indexesWatchState: 'indexes.watch_state',
   indexesPrepareConfiguration: 'indexes.prepare_configuration',
   indexesConfigure: 'indexes.configure',
   jobsEnqueue: 'jobs.enqueue',

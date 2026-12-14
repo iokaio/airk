@@ -89,6 +89,7 @@ const readLabels: Readonly<Record<string, string>> = {
   'indexes.list': 'Checking your indexes',
   'indexes.status': 'Checking index readiness',
   'indexes.progress': 'Checking indexing progress',
+  'indexes.watch_state': 'Checking whether AIRK watches this folder',
   'indexes.inspect': 'Reading index settings',
   'catalog.page': 'Loading the list',
   'catalog.detail': 'Reading the selected item',

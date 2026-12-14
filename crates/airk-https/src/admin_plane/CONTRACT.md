@@ -176,16 +176,19 @@ result preserves the full `airk.workbench.scoring-status/3` observation, includi
 
 ## Interface
 
-The reviewed operation table has 76 rows. Admin admits 72 of them, including
-43 reads, 26 mutations and three destructive calls, as counted from
-`fixtures/split/i3/admin_operations.json` on 9 December 2026. Agent
+The reviewed operation table has 76 rows. Admin admits 73 of them, including
+44 reads, 26 mutations and three destructive calls, as counted from
+`fixtures/split/i3/admin_operations.json` on 13 December 2026. Agent
 settings use `agents.settings` and `agents.settings_apply`
 (`airk-core/src/agent_assist/CONTRACT.md` A14). Every admitted method
 names a native ControlMethod or one of the approved mappings below.
 Destructive rows remain catalog.apply,
 recovery.plan_execute and storage.purge with their owning confirmation rules.
-The four pipe or CLI operations outside Admin are indexes.watch_state,
-indexes.resolve, evidence.native_read_scoped and requests.prepare. Search/trust capability hooks
+The three pipe or CLI operations outside Admin are indexes.resolve,
+evidence.native_read_scoped and requests.prepare. The read
+indexes.watch_state joined Admin on 13 December 2026
+([contracts §4.3d](../../../../docs/split/contracts.md#43d-amendment-decision-124-13-december-2026-watch-state-in-admin)),
+with the same admission as indexes.progress. Search/trust capability hooks
 retain honest unavailable behavior when their native owner is absent; the
 resident service supplies those hooks. This static applicability review and
 injected-handler tests do not qualify every operation through a live listener

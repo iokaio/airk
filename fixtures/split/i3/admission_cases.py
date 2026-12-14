@@ -470,8 +470,9 @@ def operations():
         ("service.workers", "Workers", MGMT), ("service.login_startup_status", "LoginStartup.Status", MGMT),
         ("indexes.list", "Projects", ALL4), ("indexes.inspect", "Inspection", ALL4),
         ("indexes.progress", "Progress", ALL4), ("indexes.plan_registration", "PlanRegistration", MGMT),
-        # U103: the Explorer shows watch state; the admin pages read it through Progress.
-        ("indexes.watch_state", "Watch", ["pipe", "airkctl", "session"]),
+        # U103 added this read for the Explorer. Progress carries no watch state, so
+        # the admin pages read it here too (contracts §4.3d).
+        ("indexes.watch_state", "Watch", ALL4),
         ("indexes.prepare_configuration", "PrepareConfiguration", MGMT), ("catalog.page", "CatalogPage", ALL4),
         ("catalog.detail", "CatalogDetail", ALL4), ("catalog.preview", "CatalogPreview", MGMT),
         ("catalog.receipt", "CatalogReceipt", MGMT), ("catalog.index_setup_draft", "CatalogIndexSetupDraft", MGMT),
