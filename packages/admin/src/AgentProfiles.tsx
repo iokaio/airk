@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
-import { agentName } from './agents';
+import { agentName, CopyButton } from './agents';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AgentCli, AgentSkillInventory, PermissionChange, PermissionLevel, PermissionReview, SkillAction, SkillFailure, SkillMutationResult, SkillRow } from '../../contracts-gen/i3';
 import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
@@ -18,7 +18,9 @@ const sources = { factory: 'Default setting', saved: 'Saved setting', draft: 'Th
 
 const agents = AGENT_CATALOG.windows.filter(agent => agent.launch_workbench && agent.manage_skills)
   .map(agent => agent.id as AgentCli);
-const labels: Record<PermissionLevel, string> = { full_access: 'Full access', automatic: 'Auto', ask_before_editing: 'Ask before editing' };
+const labels: Record<PermissionLevel, string> = { full_access: 'Full access', automatic: 'Edit automatically', ask_before_editing: 'Ask before editing' };
+const permissionReviewCommand = (agent: AgentCli) => `airk settings permission ${agent} show`;
+const skillsReviewCommand = (agent: AgentCli) => `airk agents skills list --agent ${agent}`;
 
 class SkillRefused extends Error {
   constructor(readonly failure: SkillFailure) { super(failure.detail); }
@@ -62,6 +64,7 @@ export function AgentProfiles({ project, editor, selectedAgent }: {
   const observed = editor?.observations(agent);
   const permission = editor ? observed?.permission : browserPermission;
   const inventory = editor ? observed?.inventory : browserInventory;
+  const browserReadOnly = !editor;
   const blocked = editor ? !editor.ready : busy || offline;
   useLayoutEffect(() => { if (permission) setLevel(permission.requested.level); }, [permission?.policy.settings_revision, agent]);
   useLayoutEffect(() => { if (pendingReview) confirm.current?.focus(); }, [pendingReview]);
@@ -101,23 +104,10 @@ export function AgentProfiles({ project, editor, selectedAgent }: {
     });
   }
   function changePermission(change: PermissionChange) {
-    if (!permission) return;
-    if (editor) { editor.changePermission(agent, permission.policy.settings_revision, change); return; }
-    void operate(async (project,ticket) => {
-      const next = browserResult(await callProject(project,'workbench.permission.update',{agent,change,action_token:permission.action_token,expected_revision:permission.policy.settings_revision})) as PermissionReview;
-      if (next?.policy?.agent !== agent) throw Error('The helper could not confirm this agent.');
-      if (ticket === sequence.current) {setPermission(next); setLevel(next.requested.level);}
-    });
+    if (permission && editor) editor.changePermission(agent, permission.policy.settings_revision, change);
   }
   function changeSkill(row: SkillRow, action: SkillAction) {
-    if (!row.actions.includes(action)) return;
-    if (editor) { editor.changeSkill(agent, row, action); return; }
-    if (action === 'restore') return;
-    void operate(async (project,ticket) => {
-      const next = readSkillResult(browserResult(await callProject(project,'workbench.skills.change',{agent,skill:row.skill,action,expected_revision:row.revision})));
-      if (next?.agent !== agent || !Array.isArray(next.skills)) throw Error('The helper did not confirm the skill change. Refresh its status.');
-      if (ticket === sequence.current) setInventory(next);
-    });
+    if (editor && row.actions.includes(action)) editor.changeSkill(agent, row, action);
   }
   const permissionLabels = {
     save: 'Save permission', clear: 'Use the default permission', acknowledge_full_access: 'Acknowledge Full access risk',
@@ -143,22 +133,31 @@ export function AgentProfiles({ project, editor, selectedAgent }: {
       {failure.uncertain && <p>Check the current skill before trying again.</p>}</div>}
     {!editor && offline && <><p>Open the project with its Workbench helper running to review skills and permissions.</p>
       {!project && <a href={PROJECTS}>Open a project</a>}</>}
+    {browserReadOnly && !offline && <div class="notice">
+      <p>Browser Management can review this profile but cannot change skills or policy. Use VS Code Management, or run these exact read commands from the project folder.</p>
+      {[permissionReviewCommand(agent), skillsReviewCommand(agent)].map(command =>
+        <div class="row" key={command}><code>{command}</code><CopyButton text={command} label="Copy command" /></div>)}
+    </div>}
     {selectedAgent && <h3>Policy</h3>}
     {permission && <fieldset disabled={blocked}><legend>Saved permission</legend>
       <p>{sources[permission.requested.source]}. Effective permission is {permission.effective ? labels[permission.effective] : 'unavailable'}.</p>
-      <select aria-label="Saved permission level" value={level} onChange={e => setLevel(e.currentTarget.value as PermissionLevel)}>
-        {Object.entries(labels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
-      <button type="button" onClick={event => stagePermission(event, { action: 'save', level })}>Review permission</button>
-      {permission.policy.saved_level && <button type="button" onClick={event => stagePermission(event, { action: 'clear' })}>Review default permission</button>}
-      {permission.policy.full_access_acknowledged ? <button type="button" onClick={event => stagePermission(event, { action: 'revoke_full_access' })}>Review revoking acknowledgement</button>
-        : <><button type="button" onClick={event => stagePermission(event, { action: 'acknowledge_full_access' })}>Review Full access risk</button></>}
+      {browserReadOnly && <p>{'Saved permission is ' + labels[permission.requested.level] + '.'}</p>}
+      {editor && <>
+        <select aria-label="Saved permission level" value={level} onChange={e => setLevel(e.currentTarget.value as PermissionLevel)}>
+          {Object.entries(labels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+        <button type="button" onClick={event => stagePermission(event, { action: 'save', level })}>Review permission</button>
+        {permission.policy.saved_level && <button type="button" onClick={event => stagePermission(event, { action: 'clear' })}>Review default permission</button>}
+        {permission.policy.full_access_acknowledged ? <button type="button" onClick={event => stagePermission(event, { action: 'revoke_full_access' })}>Review revoking acknowledgement</button>
+          : <button type="button" onClick={event => stagePermission(event, { action: 'acknowledge_full_access' })}>Review Full access risk</button>}
+      </>}
     </fieldset>}
     {inventory && <><h3>Activity skills</h3><p>{inventory.readers.filter(id => id !== 'gemini').map(agentName).join(', ')}</p>
       <table><thead><tr><th>Activity</th><th>Installed</th><th>Release</th><th>Actions</th></tr></thead>
         <tbody>{inventory.skills.map(row => <tr key={row.skill}><td>{row.activity}</td><td>{states[row.status]} {row.installed_release}</td>
-          <td>{row.release}</td><td>{row.actions.map(action => !editor && (offline || action === 'restore')
-            ? <span key={action}>Review this skill in the local agent profile.</span>
-            : <button type="button" key={action} disabled={blocked} onClick={event => stage(event, { kind: 'skill', row, action })}>Review {skillLabels[action].toLowerCase()}</button>)}</td></tr>)}</tbody></table></>}
+          <td>{row.release}</td><td>{editor
+            ? row.actions.map(action => <button type="button" key={action} disabled={blocked}
+              onClick={event => stage(event, { kind: 'skill', row, action })}>Review {skillLabels[action].toLowerCase()}</button>)
+            : <span>Change this skill in VS Code Management.</span>}</td></tr>)}</tbody></table></>}
     {pendingReview && <section class="panel">
       <h3>{reviewLabel} for {agentName(agent)}</h3>
       {pendingReview.kind === 'permission' && permission

@@ -71,7 +71,7 @@ export function AdminAgentProfiles({ onAgents }: { onAgents(): void }): JSX.Elem
     <button type="button" class="secondary" onClick={onAgents}>Back to Agents</button>
     <p>Choose a project to inspect or change its agent profiles through Workbench.</p>
     {busy ? <p role="status">Loading projects…</p> : null}
-    {!busy && projects.length > 0 && <label class="field">Project space<select value={project}
+    {!busy && projects.length > 0 && <label class="field">Project<select value={project}
       onChange={event => chooseProject(event.currentTarget.value)}>
       <option value="">Choose a project</option>
       {projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}

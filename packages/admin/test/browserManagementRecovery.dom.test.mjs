@@ -279,14 +279,15 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     const details = '[...document.querySelectorAll("main .airk-technical-details")].find(node => node.querySelector("pre")?.textContent.includes("workbench.client_inventory"))';
     await browser.observed(details);
     assert.equal(await browser.evaluate('(' + details + ').open'), false);
-    await browser.evaluate('(' + details + ').querySelector("summary").click()');
+    await press('(' + details + ').querySelector("summary")');
+    await see('(' + details + ').open');
 
     await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
       configurable: true, value: { writeText: async text => { window.copiedAgentReport = text; } },
     })`);
     const button = label => '[...(' + details + ').querySelectorAll("button")].find(button => button.textContent === ' + JSON.stringify(label) + ')';
-    await browser.evaluate(button('Copy JSON') + '.click()');
-    await browser.observed('typeof window.copiedAgentReport === "string"');
+    await press(button('Copy JSON'));
+    await see('typeof window.copiedAgentReport === "string"');
     const directory = await mkdtemp(join(tmpdir(), 'airk-agent-inventory-export-'));
     try {
       await browser.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
@@ -314,12 +315,86 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     await see(roster + '?.innerText.includes("Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).")');
     await see(roster + '?.innerText.includes("C:/Fixture/Gemini.exe")');
     await see(roster + '?.innerText.includes("Not found")');
-    assert.equal(await browser.evaluate(roster + '.querySelectorAll("button, select").length'), 0);
+    assert.deepEqual(await browser.evaluate('[...' + roster + '.querySelectorAll("button, select")].map(node => node.getAttribute("aria-label"))'),
+      ['Details for Codex']);
     assert.deepEqual(calls.filter(call => call.operation.startsWith('workbench.')), [
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
     ]);
+  });
+});
+
+test('browser Agent details wait for the endpoint and copy the selected agent entry', { skip: browserSkip }, async t => {
+  const endpoint = 'http://127.0.0.1:8210/mcp';
+  const manual = [
+    { client: 'claude', scope: 'project', format: 'json', file: '.mcp.json', text: '{"mcpServers":{"airk":{"url":"http://127.0.0.1:8210/mcp"}}}' },
+    { client: 'codex', scope: 'project', format: 'toml', file: '.codex/config.toml', text: '[mcp_servers.airk]\nurl = "http://127.0.0.1:8210/mcp"\n' },
+    { client: 'vscode', scope: 'project', format: 'json', file: '.vscode/mcp.json', text: '{"servers":{"airk":{"url":"http://127.0.0.1:8210/mcp"}}}' },
+  ];
+  const release = Promise.withResolvers();
+  await withPage(t, 'agents', async operation => {
+    if (operation === 'agents.endpoint') {
+      await release.promise;
+      return { status: 'agent_endpoint', endpoint: { state: 'ready', url: endpoint }, manual };
+    }
+    if (operation === 'workbench.client_inventory') return { clients: [
+      { adapter_id: 'codex', executable: 'C:/Fixture/Codex/codex.exe' },
+      { adapter_id: 'claude', executable: 'C:/Fixture/Claude/claude.exe' },
+      { adapter_id: 'copilot', executable: 'C:/Fixture/Copilot/copilot.exe' },
+    ] };
+    return {};
+  }, async (browser, calls, origin) => {
+    const user = person(browser);
+    const named = label => '[...document.querySelectorAll("main button")].find(button => button.checkVisibility() && '
+      + '(button.getAttribute("aria-label") || button.textContent.trim()) === ' + JSON.stringify(label) + ')';
+    const text = value => user.see('document.querySelector("main")?.innerText.includes(' + JSON.stringify(value) + ')');
+    const capture = async scene => {
+      if (auditDirectory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, {
+        origin: new URL(origin).origin, directory: auditDirectory, scene,
+      }) }));
+    };
+    try {
+      await text('Reading the endpoint…');
+      await user.press(named('Find installed agents'));
+      await user.press(named('Details for Codex'));
+      await text('Check the local endpoint to get this agent’s manual configuration.');
+      await text('C:/Fixture/Codex/codex.exe');
+      assert.equal(await browser.evaluate('Boolean(' + named('Copy configuration') + ')'), false);
+      await capture('browser-codex-details-pending');
+    } finally { release.resolve(); }
+
+    await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async text => { (window.agentCopies ??= []).push(text); } },
+    })`);
+    await text('.codex/config.toml');
+    await capture('browser-codex-details-ready');
+    await user.press(named('Copy command'));
+    await user.see('window.agentCopies?.length === 1');
+    assert.deepEqual(await browser.evaluate('window.agentCopies'), ['airk agents connect --client codex']);
+    await user.press(named('Copy configuration'));
+    await user.see('window.agentCopies?.length === 2');
+    assert.equal(await browser.evaluate('window.agentCopies[1]'), manual[1].text);
+    await user.press(named('Back to Agents'));
+    await user.press(named('Details for Claude Code'));
+    await text('.mcp.json');
+    await user.press(named('Copy configuration'));
+    await user.see('window.agentCopies?.length === 3');
+    assert.equal(await browser.evaluate('window.agentCopies[2]'), manual[0].text);
+    await user.press(named('Back to Agents'));
+    await user.press(named('Details for GitHub Copilot'));
+    await text('.vscode/mcp.json');
+    await user.press(named('Copy configuration'));
+    await user.see('window.agentCopies?.length === 4');
+    assert.equal(await browser.evaluate('window.agentCopies[3]'), manual[2].text);
+    await user.press(named('Back to Agents'));
+    await user.press(named('Copy endpoint'));
+    await user.see('window.agentCopies?.length === 5');
+    assert.equal(await browser.evaluate('window.agentCopies[4]'), endpoint);
+    assert.deepEqual(calls.filter(call => call.operation === 'workbench.client_inventory'
+      || call.operation === 'agents.endpoint').map(({ operation, body }) => ({ operation, body })),
+    [{ operation: 'agents.endpoint', body: { agent_endpoint: {} } },
+      { operation: 'workbench.client_inventory', body: {} }]);
   });
 });
 

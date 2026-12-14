@@ -2068,35 +2068,21 @@ test('A project agent profiles bookmark retains the project-scoped reviews and r
   const exactInventory = await browser.evaluate('JSON.parse(' + inventoryReceipt + '.querySelector("pre").textContent).inventory');
   assert.equal(exactInventory.home, 'C:/Fixture User/.agents/skills');
   assert.deepEqual(exactInventory.readers, ['codex', 'copilot', 'grok', 'gemini']);
-  await click('Review Full access risk');
-  assert.equal(calls.filter(call => call.operation.endsWith('update')).length, 0);
-  await click('Acknowledge Full access risk');
-  await click('Review revoking acknowledgement');
-  await click('Revoke Full access acknowledgement');
-  await user.see(button('Review Full access risk') + '?.checkVisibility()');
-  await click('Review install');
-  await click('Install Search');
-  await click('Review remove');
-  await click('Remove Search');
-  await browser.observed(profile + '?.innerText.includes("Check the current skill before trying again.")');
-  const refused = receipt('workbench_skill_publication_unconfirmed');
-  assert.equal(await browser.evaluate(refused + '.open'), false);
-  const refusal = await browser.evaluate('JSON.parse(' + refused + '.querySelector("pre").textContent).failure');
-  assert.equal(refusal.code, 'workbench_skill_publication_unconfirmed');
-  assert.equal(refusal.detail, 'Concurrent edit preserved.');
-  assert.ok(refusal.recovery_locations.includes('C:/Fixture User/.agents/skills/.airk-stage-fixture'));
+  assert.equal(await browser.evaluate('Boolean(' + button('Review Full access risk') + '?.checkVisibility())'), false,
+    'Browser Management may review the saved profile but must not offer a policy mutation');
+  assert.equal(await browser.evaluate('Boolean(' + button('Review permission') + '?.checkVisibility())'), false);
+  assert.equal(await browser.evaluate('Boolean(' + button('Review install') + '?.checkVisibility())'), false);
+  await user.see(profile + '?.innerText.includes("Browser Management can review this profile but cannot change skills or policy.")');
+  await user.see(profile + '?.innerText.includes("airk settings permission codex show")');
+  await user.see(profile + '?.innerText.includes("airk agents skills list --agent codex")');
+  assert.equal(calls.filter(call => call.operation.endsWith('update') || call.operation.endsWith('change')).length, 0);
   helper = false;
   await click('Check skills and permissions');
   await browser.observed(profile + '?.innerText.includes("Open the project with its Workbench helper running to review skills and permissions.")');
   assert.equal(await browser.evaluate(button('Review remove') + ' === undefined'), true);
   assert.equal(await browser.evaluate(profile + '.innerText.includes("airk agents skills remove")'), false);
   assert.equal(await browser.evaluate(receipt('workbench_helper_unavailable') + '.open'), false);
-  assert.deepEqual(calls.filter(call => call.operation.endsWith('update') || call.operation.endsWith('change')).map(call => call.body), [
-    { agent: 'codex', change: { action: 'acknowledge_full_access' }, expected_revision: 'absent', action_token:'01'.repeat(16) },
-    { agent: 'codex', change: { action: 'revoke_full_access' }, expected_revision: 'acknowledged', action_token:'02'.repeat(16) },
-    { agent: 'codex', skill: row.skill, action: 'install', expected_revision: 'first' },
-    { agent: 'codex', skill: row.skill, action: 'remove', expected_revision: 'installed' },
-  ]);
+  assert.deepEqual(calls.filter(call => call.operation.endsWith('update') || call.operation.endsWith('change')), []);
   assert.ok(calls.every(call => call.path === '/admin/api/v1/spaces/' + project + '/call/' + call.operation && call.marker === '1'));
 });
 

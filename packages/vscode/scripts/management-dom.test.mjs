@@ -1057,6 +1057,42 @@ window.adminReply = function(message) {
     { type: 'agent-skills', agent: 'codex' },
     { type: 'agent-level', agent: 'codex' },
   ]);
+  const policy = { acknowledgement_required: true, effective: 'full_access',
+    policy: { agent: 'codex', full_access_acknowledged: false, saved_level: null, settings_revision: 'absent' },
+    requested: { level: 'full_access', source: 'factory' },
+    warning: 'Full access lets the agent edit files and run commands without asking.' };
+  const skill = { skill: 'airk-workbench-search', activity: 'Search', topic: 'workbench-search', release: 'fixture',
+    installed_release: null, status: 'absent', revision: 'first', actions: ['install'], detail: null };
+  const inventory = { agent: 'codex', executable: 'fixture-codex', home: 'C:/Fixture User/.agents/skills',
+    readers: ['codex', 'copilot', 'grok'], skills: [skill] };
+  const permissionRead = observation('agents.permission', policy);
+  permissionRead.input = { argv: ['settings', 'permission', 'codex', 'show'] };
+  const skillsRead = observation('agents.skills', inventory);
+  skillsRead.input = { argv: ['agents', 'skills', 'list', '--agent', 'codex'] };
+  await show('agents', { observations: [permissionRead, skillsRead] });
+  await click('Review Full access risk', '#shared-management button');
+  await click('Acknowledge Full access risk', '#shared-management button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-level-change',
+    update: { agent: 'codex', expected_revision: 'absent', change: { action: 'acknowledge_full_access' } } });
+  await click('Review install', '#shared-management button');
+  await click('Install Search', '#shared-management button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-skill-change',
+    change: { agent: 'codex', skill: skill.skill, expected_revision: 'first', action: 'install' } });
+  const acknowledged = { ...policy, acknowledgement_required: false,
+    policy: { ...policy.policy, full_access_acknowledged: true, settings_revision: 'acknowledged' } };
+  const removed = { ...inventory, skills: [{ ...skill, installed_release: 'fixture', status: 'current',
+    revision: 'installed', actions: ['remove'] }] };
+  await show('agents', { observations: [
+    { ...permissionRead, output: acknowledged }, { ...skillsRead, output: removed },
+  ] });
+  await click('Review revoking acknowledgement', '#shared-management button');
+  await click('Revoke Full access acknowledgement', '#shared-management button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-level-change',
+    update: { agent: 'codex', expected_revision: 'acknowledged', change: { action: 'revoke_full_access' } } });
+  await click('Review remove', '#shared-management button');
+  await click('Remove Search', '#shared-management button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-skill-change',
+    change: { agent: 'codex', skill: skill.skill, expected_revision: 'installed', action: 'remove' } });
   await click('Back to Agents', '#shared-management button');
   await contains('Agent connections');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Gemini CLI")'), false);

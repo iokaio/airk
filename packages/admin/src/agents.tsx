@@ -54,7 +54,7 @@ function Complete({ state }: { state: CallState; label?: string }): JSX.Element 
   return state.phase === 'done' ? ui.TechnicalDetails({ filename: 'airk-agent-result.json', value: state }) : null;
 }
 
-function CopyButton(props: { text: string; label?: string }): JSX.Element {
+export function CopyButton(props: { text: string; label?: string }): JSX.Element {
   const [message, setMessage] = useState(''), [pending, setPending] = useState(false);
   const current = useRef(props.text); current.current = props.text;
   useEffect(() => { setMessage(''); setPending(false); }, [props.text]);
@@ -111,7 +111,7 @@ const MODE_HEADER = 'X-AIRK-Response-Mode';
 
 function isManualEntry(entry: unknown): entry is AgentManualEntry {
   const value = obj(entry);
-  return !!value && ['claude', 'codex', 'vscode'].includes(String(value.client))
+  return !!value && typeof value.client === 'string' && agentCatalog.some(agent => agent.connect_client === value.client)
     && ['project', 'user'].includes(String(value.scope)) && ['json', 'toml'].includes(String(value.format))
     && typeof value.file === 'string' && typeof value.text === 'string';
 }
@@ -127,7 +127,7 @@ export function manualEntriesOf(state: CallState): AgentManualEntry[] {
 function ConnectCard(): JSX.Element {
   return <Panel title="How to connect an agent">
     <p>In VS Code, open AIRK Management and choose Agents. Select your client and the workspace folder it should read, then review the connection.</p>
-    <p>Use Workspaces to review the folders AIRK makes available.</p>
+    <p>Open Projects to review which folders AIRK can search.</p>
   </Panel>;
 }
 
@@ -153,7 +153,7 @@ function endpointOf(state: CallState): Endpoint | undefined {
   return out;
 }
 
-function EndpointCard(props: { endpoint: CallState; onReload: () => void }): JSX.Element {
+function EndpointCard(props: { endpoint: CallState; onReload: () => void; showAddress: boolean }): JSX.Element {
   const e = endpointOf(props.endpoint);
   const stateText = e?.state !== undefined ? STATE_TEXT[e.state] : undefined;
   return (
@@ -170,6 +170,7 @@ function EndpointCard(props: { endpoint: CallState; onReload: () => void }): JSX
             )}
           </p>
 
+          {props.showAddress && <div class="au-url"><code>{e.url}</code><CopyButton text={e.url} label="Copy endpoint" /></div>}
         </>
       ) : props.endpoint.phase !== 'done' ? (
         <p class="muted">Reading the endpoint…</p>
@@ -198,12 +199,12 @@ function EndpointCard(props: { endpoint: CallState; onReload: () => void }): JSX
 // ---------------------------------------------------------------------------
 // (3) Manual configuration.
 
-type Client = 'claude' | 'codex' | 'vscode' | 'other';
+type Client = AgentManualEntry['client'] | 'other';
 
 const CLIENTS: { id: Client; label: string }[] = [
-  { id: 'claude', label: 'Claude Code' },
-  { id: 'codex', label: 'Codex' },
-  { id: 'vscode', label: 'VS Code / Copilot' },
+  ...AGENT_CATALOG.windows.flatMap(agent => agent.connect_client
+    ? [{ id: agent.connect_client, label: agent.connect_client === 'vscode' ? 'VS Code / GitHub Copilot Chat' : agent.display_name }]
+    : []),
   { id: 'other', label: 'Other MCP clients' },
 ];
 
@@ -346,8 +347,9 @@ function FoldersSearched({ search }: { search: Obj }): JSX.Element {
   </details>;
 }
 
-function BrowserAgentDiscovery(): JSX.Element {
+function BrowserAgentDiscovery({ manual }: { manual: readonly AgentManualEntry[] }): JSX.Element {
   const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
+  const [selected, setSelected] = useState<string>();
   const installed = installationsOf(state);
   const result = state.phase === 'done' ? state.result : undefined;
   const search = result?.kind === 'ok' ? obj(obj(result.envelope.result)?.searched) : undefined;
@@ -358,6 +360,22 @@ function BrowserAgentDiscovery(): JSX.Element {
     ? presentError({ code: result.kind === 'failed' ? result.envelope.error.code : undefined },
       { action: 'finding installed agents', dispatch: 'read' }).message
     : undefined;
+  const agent = selected ? agentDefinition(selected) : undefined;
+  if (selected && locations.has(selected)) {
+    const connectionCommand = agent?.connect_client ? 'airk agents connect --client ' + agent.connect_client : undefined;
+    const manualEntry = agent?.connect_client ? manual.find(entry => entry.client === agent.connect_client) : undefined;
+    return <Panel title={agentName(selected) + ' details'}>
+      <button type="button" class="secondary" onClick={() => setSelected(undefined)}>Back to Agents</button>
+      <Facts rows={[[ 'Location', locations.get(selected) ]]} />
+      {agent?.workbench_unavailable_reason && <p>{agent.workbench_unavailable_reason}</p>}
+      {connectionCommand && <>
+        <p>Run this command from the project folder to connect the agent. You can also connect it in VS Code Management.</p>
+        <div class="row"><code>{connectionCommand}</code><CopyButton text={connectionCommand} label="Copy command" /></div>
+        {manualEntry ? <Snippet caption={manualEntry.file} text={manualEntry.text} />
+          : <p role="status">Check the local endpoint to get this agent’s manual configuration.</p>}
+      </>}
+    </Panel>;
+  }
   return <Panel title="Installed agents">
     <div aria-label="Agent discovery">
       <button type="button" class="secondary" disabled={state.phase === 'pending'}
@@ -371,8 +389,11 @@ function BrowserAgentDiscovery(): JSX.Element {
         : installed.length === 1 ? '1 installed agent found.' : installed.length + ' installed agents found.'}</p>}
     </div>
     {clients.length > 0 && ui.CompactTable({ label: 'Detected agents', rows: clients, key: id => id, columns: [
-      { label: 'Client', cell: (id: string) => id === 'gemini'
-        ? <>{agentName(id)}<div class="muted">{geminiWorkbenchReason}</div></> : agentName(id) },
+      { label: 'Client', cell: (id: string) => <>
+        {id !== 'gemini' && locations.has(id) ? <button type="button" class="link" aria-label={'Details for ' + agentName(id)}
+          onClick={() => setSelected(id)}>{agentName(id)}</button> : agentName(id)}
+        {id === 'gemini' && <div class="muted">{geminiWorkbenchReason}</div>}
+      </> },
       { label: 'Location', cell: (id: string) => locations.get(id) ?? 'Not found' },
     ] })}
     {search && <FoldersSearched search={search} />}
@@ -835,13 +856,14 @@ export function Agents({ showInventory = false, editor, personal }: { showInvent
   };
   useEffect(reload, []);
   const e = endpointOf(endpoint);
+  const manual = manualEntriesOf(endpoint);
   return (
     <>
-      {editor ? <Connections editor={editor} /> : showInventory && <BrowserAgentDiscovery />}
+      {editor ? <Connections editor={editor} /> : showInventory && <BrowserAgentDiscovery manual={manual} />}
       {!editor && <ConnectCard />}
-      <EndpointCard endpoint={endpoint} onReload={reload} />
+      <EndpointCard endpoint={endpoint} onReload={reload} showAddress={!editor} />
       {personal}
-      <details><summary>Manual setup</summary><ManualCard entries={manualEntriesOf(endpoint)} url={e?.url} /></details>
+      <details><summary>Manual setup</summary><ManualCard entries={manual} url={e?.url} /></details>
     </>
   );
 }
