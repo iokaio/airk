@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
 import { browserAvailable, browserSkip, browserHarness } from '../../../ui/test/browserHarness.mjs';
+import { person } from '../../../admin/test/person.mjs';
 
 const require = createRequire(new URL('../../package.json', import.meta.url));
 const original = Module._load;
@@ -162,26 +163,41 @@ test('Management export menu preserves all eight exact complete and selected act
     await emit({ type: 'state', state: { screen: 'service', ready: { trusted: true, nativeEnabled: true, service: 'ready' }, busy: false,
         workspaceChoices: [], workspaceFolders: [], observations: [observation] } });
     const actions = [
-        ['Copy all', { type: 'copy', selected: [], format: 'json' }],
-        ['Save all', { type: 'save', selected: [], format: 'json' }],
-        ['Copy selected', { type: 'copy', selected: ['payout-fixture'], format: 'json' }],
-        ['Save selected', { type: 'save', selected: ['payout-fixture'], format: 'json' }],
-        ['Copy all as Markdown', { type: 'copy', selected: [], format: 'markdown' }],
-        ['Save all as Markdown', { type: 'save', selected: [], format: 'markdown' }],
-        ['Copy selected as Markdown', { type: 'copy', selected: ['payout-fixture'], format: 'markdown' }],
-        ['Save selected as Markdown', { type: 'save', selected: ['payout-fixture'], format: 'markdown' }],
+        { type: 'copy', selected: [], format: 'json' },
+        { type: 'save', selected: [], format: 'json' },
+        { type: 'copy', selected: ['payout-fixture'], format: 'json' },
+        { type: 'save', selected: ['payout-fixture'], format: 'json' },
+        { type: 'copy', selected: [], format: 'markdown' },
+        { type: 'save', selected: [], format: 'markdown' },
+        { type: 'copy', selected: ['payout-fixture'], format: 'markdown' },
+        { type: 'save', selected: ['payout-fixture'], format: 'markdown' },
     ];
+    const user = person(browser);
     const menu = 'document.getElementById("management-export")';
-    assert.equal(await browser.evaluate(menu + '.querySelector("summary").textContent'), 'Copy or save observations');
-    assert.deepEqual(await browser.evaluate('[...' + menu + '.querySelectorAll("button")].map(item => item.textContent)'), actions.map(([label]) => label));
-    const click = label => browser.evaluate('{ const menu=' + menu + '; menu.open=true; [...menu.querySelectorAll("button")].find(item=>item.textContent===' + JSON.stringify(label) + ').click(); true; }');
-    await click('Copy selected');
-    assert.equal(await browser.evaluate('posts.some(message=>message?.type==="copy")'), false);
-    await browser.evaluate('document.querySelector("#management-export-items input[type=checkbox]").click();true');
-    for (const [label, payload] of actions) {
-        await click(label);
+    const scope = menu + '.querySelector(\'select[aria-label="Export scope"]\')';
+    const format = menu + '.querySelector(\'select[aria-label="Export format"]\')';
+    const checkbox = menu + '.querySelector("#management-export-items input")';
+    const selected = scope + '.querySelector(\'option[value="selected"]\')';
+    await user.open(menu);
+    assert.equal(await browser.evaluate(menu + '.querySelector("summary").textContent'), 'Export this page');
+    assert.deepEqual(await browser.evaluate('[...' + menu + '.querySelectorAll("button")].map(item => item.textContent)'), ['Copy', 'Save']);
+    assert.deepEqual(await browser.evaluate('[...' + scope + '.options].map(item => item.textContent)'), ['All', 'Selected']);
+    await user.see(selected + '.disabled && ' + menu + '.innerText.includes("Tick one or more observations")');
+    await user.check(checkbox);
+    await user.choose(scope, 'selected');
+    await user.check(checkbox, false);
+    await user.see(scope + '.value === "selected" && ' + selected + '.disabled && '
+        + '[...' + menu + '.querySelectorAll("button")].every(button => button.disabled)');
+    assert.equal(await browser.evaluate('posts.some(message=>message?.type==="copy" || message?.type==="save")'), false);
+    await user.check(checkbox);
+    for (const payload of actions) {
+        await user.open(menu);
+        await user.choose(scope, payload.selected.length ? 'selected' : 'all');
+        await user.choose(format, payload.format);
+        const prior = await browser.evaluate('posts.length');
+        await user.press(menu + '.querySelector(\'button[data-export="' + payload.type + '"]\')');
+        await user.see('posts.length === ' + (prior + 1) + ' && !' + menu + '.open');
         assert.deepEqual(await browser.evaluate('posts.at(-1)'), payload);
-        assert.equal(await browser.evaluate(menu + '.open'), false);
     }
 });
 

@@ -73,18 +73,20 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
     <header class="wk-header"><h1 id="title">Indexes and sources</h1><p id="description">Manage the folders AIRK can search.</p></header>
     <div id="shared-management" aria-live="polite"><p id="management-bootstrap" role="status">Opening Management…</p></div>
     <details id="management-export" hidden>
-      <summary>Copy or save observations</summary>
-      <p>Copy or save the public observations for this page.</p>
+      <summary>Export this page</summary>
+      <div class="actions">
+        <label class="field">Format<select id="management-export-format" aria-label="Export format">
+          <option value="json">JSON</option><option value="markdown">Markdown</option>
+        </select></label>
+        <label class="field">Scope<select id="management-export-scope" aria-label="Export scope" aria-describedby="management-export-hint">
+          <option value="all">All</option><option value="selected" disabled>Selected</option>
+        </select></label>
+      </div>
+      <p id="management-export-hint">Tick one or more observations</p>
       <div id="management-export-items"></div>
       <div class="actions">
-        <button type="button" data-export="copy" data-format="json">Copy all</button>
-        <button type="button" data-export="save" data-format="json">Save all</button>
-        <button type="button" data-export="copy" data-selection="selected" data-format="json">Copy selected</button>
-        <button type="button" data-export="save" data-selection="selected" data-format="json">Save selected</button>
-        <button type="button" data-export="copy" data-format="markdown">Copy all as Markdown</button>
-        <button type="button" data-export="save" data-format="markdown">Save all as Markdown</button>
-        <button type="button" data-export="copy" data-selection="selected" data-format="markdown">Copy selected as Markdown</button>
-        <button type="button" data-export="save" data-selection="selected" data-format="markdown">Save selected as Markdown</button>
+        <button type="button" data-export="copy">Copy</button>
+        <button type="button" data-export="save">Save</button>
       </div>
     </details>
   </main>
@@ -114,8 +116,22 @@ const exportLabels = {
 const selections = new Set();
 const exportRoot = document.getElementById('management-export');
 const roster = document.getElementById('management-export-items');
+const exportFormat = document.getElementById('management-export-format');
+const exportScope = document.getElementById('management-export-scope');
+const exportHint = document.getElementById('management-export-hint');
+const exportActions = exportRoot.querySelectorAll('button[data-export]');
+function updateExport() {
+    const canSelect = selections.size > 0;
+    exportScope.options[1].disabled = !canSelect;
+    exportHint.hidden = canSelect;
+    for (const action of exportActions) {
+        action.disabled = exportRoot.hidden || (exportScope.value === 'selected' && !canSelect);
+    }
+}
+exportScope.addEventListener('change', updateExport);
 function renderExport(state) {
     exportRoot.hidden = !state.observations.length;
+    if (exportRoot.hidden) exportRoot.open = false;
     const current = new Set(state.observations.map(row => row.id));
     for (const id of selections) if (!current.has(id)) selections.delete(id);
     roster.replaceChildren();
@@ -127,17 +143,19 @@ function renderExport(state) {
         select.addEventListener('change', () => {
             if (select.checked) selections.add(observation.id);
             else selections.delete(observation.id);
+            updateExport();
         });
         const observedAt = new Date(observation.capturedAt).toLocaleString();
         label.append(select, (Object.hasOwn(exportLabels, observation.operation) ? exportLabels[observation.operation] : 'Saved observation') + ' · ' + observedAt);
         roster.append(label);
     }
+    updateExport();
 }
-for (const action of exportRoot.querySelectorAll('button[data-export]')) action.addEventListener('click', () => {
-    const selected = action.dataset.selection === 'selected' ? [...selections] : [];
-    if (action.dataset.selection === 'selected' && !selected.length) return;
+for (const action of exportActions) action.addEventListener('click', () => {
+    if (action.disabled) return;
+    const selected = exportScope.value === 'selected' ? [...selections] : [];
     exportRoot.open = false;
-    send({ type: action.dataset.export, format: action.dataset.format, selected });
+    send({ type: action.dataset.export, format: exportFormat.value, selected });
 });
 
 let activePage = '';
@@ -200,6 +218,7 @@ window.addEventListener('message', ({data}) => {
     const focused = Boolean(state.focusedIndex);
     if (activePage !== state.screen || previousFocus !== focused) {
         if (activePage) EditorManagement.unmount(root);
+        exportRoot.open = false;
         activePage = state.screen;
         previousFocus = focused;
         document.getElementById('title').textContent = definition.title;

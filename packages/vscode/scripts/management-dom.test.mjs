@@ -959,6 +959,20 @@ window.adminReply = function(message) {
   await contains('Start AIRK Service accepted.');
   await contains('The service is running.');
   await capture('editor-service-start-accepted');
+  await show('service', { observations: [
+    observation('service.health', { status: 'health', observation: { instance } }),
+    observation('requests.list', { status: 'requests', pending: [] }),
+  ] });
+  const exportPage = 'document.querySelector("#management-export")';
+  await click('Export this page', '#management-export > summary');
+  assert.deepEqual(await browser.evaluate('[...' + exportPage + '.querySelectorAll(\'select[aria-label="Export format"] option\')]'
+    + '.map(option => option.textContent)'), ['JSON', 'Markdown']);
+  const selectedScope = exportPage + '.querySelector(\'option[value="selected"]\')';
+  await see(selectedScope + '?.disabled === true');
+  await see(exportPage + '.innerText.includes("Tick one or more observations")');
+  const firstExportRow = exportPage + '.querySelector("#management-export-items input")';
+  await press(firstExportRow);
+  await see(firstExportRow + '.checked && ' + selectedScope + '?.disabled === false');
   const startError = { code: 'service_start_refused', retryable: false, message: 'The fixture refused startup.' };
   await show('service', { ready: stopped, serviceInstance: undefined, lifecycle: { phase: 'done', action: 'start', failed: true,
     outcome: 'AIRK could not start the service. Check the service status before trying again.', diagnostic: startError } });

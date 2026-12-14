@@ -725,22 +725,24 @@ async function exercise(port, fixture, host, results) {
     logsReceipt = packet;
     return { ...packet, technicalDetails: await observeTechnical(packet) };
   });
-  if (!browserHost) await run('Copy or save all or selected observations as JSON or Markdown', 'Retained native observations and private file delivery', async () => {
+  if (!browserHost) await run('Export this page as JSON or Markdown', 'Retained native observations and private file delivery', async () => {
     const exact = await port.ownerObservation('logs.recent', output => output?.operation === 'logs.recent');
     assert.deepEqual(exact.output, logsReceipt.output);
     const opener = '#management-export > summary';
     const selection = '[...document.querySelectorAll("#management-export-items input[type=checkbox]")]'
       + '.findLast(node => node.parentElement.textContent.startsWith("Service logs ·"))';
-    await port.click('Copy or save observations', opener);
-    await browser.observed(selection);
+    await port.click('Export this page', opener);
+    await browser.observed(selection + ' && document.querySelector(\'#management-export option[value="selected"]\').disabled');
     await port.tick(selection);
     const proofs = [];
     for (const selected of [false, true]) for (const markdown of [false, true]) for (const kind of ['copy', 'save']) {
       const label = (kind === 'copy' ? 'Copy' : 'Save') + (selected ? ' selected' : ' all') + (markdown ? ' as Markdown' : '');
       const menu = 'document.getElementById("management-export")';
-      if (!await browser.evaluate(menu + '.open')) await port.click('Copy or save observations', opener);
+      if (!await browser.evaluate(menu + '.open')) await port.click('Export this page', opener);
+      await port.choose(menu + '.querySelector(\'select[aria-label="Export scope"]\')', selected ? 'selected' : 'all');
+      await port.choose(menu + '.querySelector(\'select[aria-label="Export format"]\')', markdown ? 'markdown' : 'json');
       const prior = port.exports.length;
-      await port.click(label, '#management-export button');
+      await port.click(kind === 'copy' ? 'Copy' : 'Save', '#management-export button');
       const deadline = performance.now() + deadlineMs;
       while (port.exports.length === prior && performance.now() < deadline) {
         await port.wire();
