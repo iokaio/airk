@@ -224,7 +224,10 @@ fn open_parent<'a>(
             return Ok(Some((parent, part)));
         }
         parent = match parent.open_child(part) {
-            Ok(child) => child,
+            Ok(child) => {
+                require_owned_directory(&child)?;
+                child
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
                 let child = private_directory(&parent, part)?;
                 parent.sync_all()?;
@@ -235,6 +238,24 @@ fn open_parent<'a>(
         };
     }
     bail!("file is outside the program folder")
+}
+
+#[cfg(unix)]
+fn require_owned_directory(directory: &OpenedDirectory) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = directory.as_file().metadata()?;
+    // SAFETY: geteuid has no pointer arguments.
+    let owner = unsafe { libc::geteuid() };
+    ensure!(
+        metadata.uid() == owner && metadata.mode() & 0o022 == 0,
+        "a program subfolder is owned by another account or writable by others"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn require_owned_directory(_directory: &OpenedDirectory) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]

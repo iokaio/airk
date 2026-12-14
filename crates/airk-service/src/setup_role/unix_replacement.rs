@@ -627,7 +627,11 @@ fn verify_app(app: &Path, inventory: &PayloadInventory, signing: &Signing) -> Re
         !expected.is_empty(),
         "the inventory does not list an application bundle"
     );
-    let actual = files::list_files(app)?;
+    files::owned_folder(app)?;
+    let (actual, directories) = files::list_program(app)?;
+    for relative in directories {
+        files::owned_folder(&app.join(relative))?;
+    }
     ensure!(
         actual
             .iter()
