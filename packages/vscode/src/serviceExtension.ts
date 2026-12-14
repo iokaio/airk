@@ -18,6 +18,9 @@ import { Airkctl, AirkctlCommandError, DOWNLOAD_URL, errorOf, type AirkctlState 
 import { systemVerifyHost } from './airkctl/verify';
 import { AirkctlExplorerHost, projectRows } from './airkctl/features/explorerHost';
 import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
+import { firstUnmet, setupReadiness, type SetupRow } from './setupReadiness';
+import { observeSetupAgent, observeSetupFolder, observeSetupIndex, setupProjectName, SetupObservationReader } from './setupObservation';
+import { RecentSetupProjects, type RecentSetupProject } from './recentSetupProjects';
 import { ADMIN_PAGES, type AdminPage } from './explorerContracts';
 import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
 import {
@@ -183,6 +186,14 @@ interface SetupStatus {
     readonly starting: boolean;
     readonly action: string | undefined;
     readonly message: string;
+    readonly rows?: readonly SetupRow[];
+    readonly nextAction?: { title: string; command: string };
+    readonly complete?: boolean;
+    readonly expanded?: boolean;
+    readonly checking?: boolean;
+    readonly outdated?: boolean;
+    readonly recent?: readonly RecentSetupProject[];
+    readonly recentUnavailable?: boolean;
 }
 
 function setupSidebarItem(label: string, command?: string, icon?: string): vscode.TreeItem {
@@ -195,7 +206,8 @@ function setupSidebarItem(label: string, command?: string, icon?: string): vscod
 
 type SetupSidebarRow = vscode.TreeItem & { readonly children?: readonly SetupSidebarRow[] };
 
-function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Event<void>): vscode.Disposable {
+function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Event<void>,
+    visibility: (visible: boolean) => void): vscode.Disposable {
     const group = (label: string, children: readonly SetupSidebarRow[]): SetupSidebarRow =>
         ({ label, id: label, collapsibleState: vscode.TreeItemCollapsibleState.Expanded, children });
     const provider: vscode.TreeDataProvider<SetupSidebarRow> = {
@@ -203,7 +215,8 @@ function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Ev
         getTreeItem: item => item,
         getChildren: item => {
             if (item) return [...(item.children ?? [])];
-            const { state, starting, action, message } = current();
+            const snapshot = current();
+            const { state, starting, action, message } = snapshot;
             const service = starting ? 'AIRK Service is starting'
                 : state.kind === 'stopped' ? 'AIRK Service is not running'
                 : state.kind === 'ready' ? 'AIRK Service is running' : message.replace(/[.]$/, '');
@@ -211,14 +224,29 @@ function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Ev
             const execution = nativeExecutionAllowed();
             const status = setupSidebarItem(service, starting || state.kind === 'ready' ? undefined : action,
                 starting ? 'sync~spin' : state.kind === 'ready' ? 'check' : 'circle-outline');
-            const setup = [
+            const baseRows = [
                 ...(state.kind === 'stopped' ? [setupSidebarItem('AIRK Service is installed', undefined, 'check')] : []),
                 status,
                 setupSidebarItem(trusted ? 'Workspace is trusted' : 'Workspace trust needed',
-                    trusted ? undefined : 'airk.manageWorkspaceTrust', trusted ? 'check' : 'shield'),
+                    undefined, trusted ? 'check' : 'shield'),
                 setupSidebarItem(execution ? 'Native execution is on' : 'Native execution is off',
-                    execution ? undefined : 'airk.enableNativeExecution', execution ? 'check' : 'shield'),
+                    undefined, execution ? 'check' : 'shield'),
             ];
+            const rows = (snapshot.rows ?? []).map(row => {
+                const label = row.id === 'R5' && row.state === 'next' ? 'No folder indexed'
+                    : row.id === 'R6' && row.state === 'waiting' ? 'Text indexing is in progress'
+                    : row.id === 'R8' && row.state === 'done' ? 'Project available'
+                    : (row.state === 'done' ? row.label : row.sentence).replace(/[.]$/, '');
+                return setupSidebarItem(label, undefined, row.state === 'done' ? 'check' : 'circle-outline');
+            });
+            const setup = state.kind === 'ready' ? [
+                setupSidebarItem(message, undefined, snapshot.complete ? 'check' : snapshot.checking ? 'sync~spin' : 'info'),
+                ...(snapshot.outdated ? [setupSidebarItem('Setup information may be out of date.', undefined, 'warning')] : []),
+                ...(snapshot.complete ? [setupSidebarItem(snapshot.expanded ? 'Hide setup' : 'Show setup',
+                    'airk.toggleSetupDetails', snapshot.expanded ? 'chevron-down' : 'chevron-right')] : []),
+                ...(snapshot.nextAction ? [setupSidebarItem(snapshot.nextAction.title, snapshot.nextAction.command)] : []),
+                ...(!snapshot.complete || snapshot.expanded ? [...baseRows, ...rows] : []),
+            ] : baseRows;
             return [
                 group('Setup', setup),
                 group('Open', [
@@ -226,12 +254,19 @@ function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Ev
                     setupSidebarItem('Open Management', 'airk.management2.open', 'settings-gear'),
                     setupSidebarItem('Help', 'airk.management2.help', 'question'),
                 ]),
-                group('Recent projects', [setupSidebarItem(state.kind === 'ready' ? 'No recent projects.'
-                    : 'Recent projects appear when AIRK Service is running.')]),
+                group('Recent projects', [
+                    ...(snapshot.recent?.map(row => setupSidebarItem(row.name, undefined, 'folder')) ?? []),
+                    ...(snapshot.recentUnavailable || state.kind !== 'ready'
+                        ? [setupSidebarItem('Recent projects appear when AIRK Service is running.')]
+                        : !snapshot.recent ? [setupSidebarItem('Checking recent projects…')]
+                        : !snapshot.recent.length ? [setupSidebarItem('No recent projects.')] : []),
+                ]),
             ];
         },
     };
-    return vscode.window.createTreeView('airk.workbenchLauncher', { treeDataProvider: provider });
+    const view = vscode.window.createTreeView('airk.workbenchLauncher', { treeDataProvider: provider });
+    visibility(view.visible);
+    return vscode.Disposable.from(view, view.onDidChangeVisibility(event => visibility(event.visible)));
 }
 function statusAction(state: AirkctlState): readonly [command: string | undefined, instruction: string] {
     switch (state.kind) {
@@ -292,6 +327,17 @@ export class SplitExtension implements vscode.Disposable {
     readonly definitions = new vscode.EventEmitter<void>();
     readonly setupChanged = new vscode.EventEmitter<void>();
     private starting = false;
+    private readonly setupReader: SetupObservationReader;
+    private readonly recentProjects: RecentSetupProjects;
+    private recentSetupRows?: readonly RecentSetupProject[];
+    private recentSetupRead?: Promise<void>;
+    private recentSetupKey?: string;
+    private recentSetupUnavailable = false;
+    private recentSetupReadAt = -Infinity;
+    private setupExpanded = false;
+    private setupScopeIndex?: string;
+    private refreshOnReturnFromFolderForm = false;
+    private setupContexts?: string;
     private lastNotified?: string;
     private installDeferred = false;
     private installCommandActive = false;
@@ -367,6 +413,21 @@ export class SplitExtension implements vscode.Disposable {
             log: line => this.output.appendLine(line),
         });
         this.host = new AirkctlExplorerHost(context, this.airkctl, this.output);
+        this.recentProjects = new RecentSetupProjects(context.globalState);
+        this.setupReader = new SetupObservationReader({
+            folder: folder => observeSetupFolder(this.airkctl.session, folder),
+            index: id => observeSetupIndex(this.airkctl.session, id),
+            agent: folder => observeSetupAgent(this.airkctl.session, folder),
+            changed: () => this.updateSetup(),
+        });
+        const scope = this.host.windowScope?.onDidChange(() => {
+            this.updateSetup();
+            const indexId = this.host.windowScope.readRoute?.()?.indexId;
+            if (!indexId || indexId === this.setupScopeIndex) return;
+            this.setupScopeIndex = indexId;
+            if (indexId !== this.setupReader.observation.indexId) this.refreshSetup(true);
+        });
+        if (scope) this.subscriptions.push(scope);
         this.updateStatus(this.airkctl.state);
         this.status.show();
         this.subscriptions.push(this.output, this.status, this.definitions, this.setupChanged, this.host,
@@ -645,6 +706,144 @@ export class SplitExtension implements vscode.Disposable {
         return this.starting && this.airkctl.state.kind === 'stopped';
     }
 
+    private setupFolder(): string | undefined {
+        return vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === 'file')?.uri.fsPath;
+    }
+
+    sidebarStatus(state = this.airkctl.state): SetupStatus {
+        const base = { state, starting: this.startingService, action: statusAction(state)[0], message: stateMessage(state) };
+        if (state.kind !== 'ready' || !this.setupReader) return base;
+        const observed = this.setupReader.observation;
+        const scope = this.host?.windowScope;
+        const selection = scope?.managementSelection();
+        const route = scope?.readRoute?.();
+        const scopeChecked = selection || (route && route.state !== 'checking');
+        const windowScopeReady = observed.indexId && scopeChecked
+            ? Boolean(selection?.index_ids.includes(observed.indexId)
+                && selection.project_ids.some(id => observed.projectIds?.includes(id))) : undefined;
+        const rows = setupReadiness({ ...observed, host: 'vscode', installed: true, serviceRunning: true,
+            workspaceTrusted: vscode.workspace.isTrusted, nativeExecution: nativeExecutionAllowed(),
+            indexCount: this.setupFolder() ? observed.indexCount : 0, windowScopeReady });
+        const first = firstUnmet(rows);
+        const commands: Partial<Record<SetupRow['id'], string>> = {
+            R3: 'airk.manageWorkspaceTrust', R4: 'airk.enableNativeExecution', R5: 'airk.setupAddFolder',
+            R6: 'airk.setupViewProgress', R8: 'airk.management2.workspace',
+        };
+        const command = first && commands[first.id];
+        const title = first?.id === 'R5' && !this.setupFolder() ? 'Add a folder' : first?.action?.label;
+        const nextAction = command && title ? { title, command }
+            : observed.outdated ? { title: 'Check again', command: 'airk.checkAgain' } : undefined;
+        const indexing = first?.id === 'R6' && observed.textReady === 'building';
+        const message = !first ? 'AIRK is set up.' : indexing
+            ? 'AIRK is reading this folder.' + (observed.textFilesDone !== undefined && observed.textFilesTotal !== undefined
+                ? ' ' + observed.textFilesDone.toLocaleString('en-US') + ' of ' + observed.textFilesTotal.toLocaleString('en-US') + ' files.' : '')
+            : first.id === 'R5' && !this.setupFolder() ? 'AIRK Service is running. Add a folder to begin.'
+            : first.id === 'R8' && observed.projectHasIndex === false ? 'Text search is ready, but no project covers this folder.'
+            : first.state === 'not_known' && observed.checking ? 'Checking AIRK Service and setup.' : first.sentence;
+        return { ...base, message, rows: rows.filter(row => row.id === 'R5' || row.id === 'R6' || row.id === 'R8'),
+            action: !first ? 'airk.workbench2.open' : indexing ? 'airk.setupViewProgress' : 'airk.showSetup',
+            complete: !first, expanded: this.setupExpanded, nextAction, checking: observed.checking,
+            outdated: observed.outdated, recent: this.recentSetupRows, recentUnavailable: this.recentSetupUnavailable };
+    }
+
+    setSetupVisible(visible: boolean): void {
+        this.setupReader.setVisible(visible);
+        if (visible) this.refreshSetup();
+    }
+
+    toggleSetupDetails(): void {
+        if (!this.sidebarStatus().complete) return;
+        this.setupExpanded = !this.setupExpanded;
+        this.setupChanged.fire();
+    }
+
+    async setupAddFolder(): Promise<void> {
+        const folder = this.setupFolder() ?? (await vscode.window.showOpenDialog({
+            canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Choose folder',
+        }))?.[0]?.fsPath;
+        if (!folder) return;
+        this.refreshOnReturnFromFolderForm = true;
+        try {
+            await this.openAdmin({ page: 'index-library', forFolder: folder });
+        } catch (error) {
+            this.refreshOnReturnFromFolderForm = false;
+            throw error;
+        }
+    }
+
+    setupWindowFocused(): void {
+        const explicit = this.refreshOnReturnFromFolderForm;
+        this.refreshOnReturnFromFolderForm = false;
+        this.refreshSetup(explicit);
+    }
+
+    async setupIndexFocus() {
+        const index = this.setupReader.observation.indexId;
+        const owner = this.host.windowScope;
+        const selection = owner?.managementSelection();
+        const identity = owner?.searchScopeSummary().scopeIdentity;
+        const project = selection?.project_ids.find(id => this.setupReader.observation.projectIds?.includes(id));
+        if (!index || !project || !selection?.index_ids.includes(index) || !identity) return;
+        if (!owner.searchScopeChoices()) await owner.loadChoices();
+        const choices = owner.searchScopeChoices();
+        if (index !== this.setupReader.observation.indexId || identity !== owner.searchScopeSummary().scopeIdentity
+            || choices?.revision !== selection.expected_catalog_revision || !choices.indexes.some(row => row.id === index)) return;
+        return { index, project, revision: selection.expected_catalog_revision, identity };
+    }
+
+    refreshSetup(explicit = false): void {
+        if (!this.setupReader || this.disposed) return;
+        const ready = this.airkctl.state.kind === 'ready' && vscode.workspace.isTrusted && nativeExecutionAllowed();
+        const key = ready ? (this.airkctl.installation?.identity ?? 'ready') : undefined;
+        const folder = this.setupFolder();
+        void this.setupReader.refresh(key && JSON.stringify([key, folder]), folder, explicit);
+        if (key !== this.recentSetupKey) {
+            this.recentSetupKey = key;
+            this.recentSetupReadAt = -Infinity;
+            this.recentSetupRead = undefined;
+            this.recentSetupRows = undefined;
+            this.recentSetupUnavailable = false;
+        }
+        if (!key || this.recentSetupRead || (!explicit && Date.now() - this.recentSetupReadAt < 30_000)) return;
+        if (!this.recentProjects.hasProjects()) {
+            if (!this.recentSetupRows || this.recentSetupRows.length || this.recentSetupUnavailable) {
+                this.recentSetupRows = [];
+                this.recentSetupUnavailable = false;
+                this.updateSetup();
+            }
+            return;
+        }
+        this.recentSetupReadAt = Date.now();
+        const current = () => !this.disposed && this.recentSetupKey === key && this.recentSetupRead === read;
+        const read: Promise<void> = this.recentProjects.validate(id => setupProjectName(this.airkctl.session, id), current)
+            .then(rows => {
+                if (!current()) return;
+                this.recentSetupRows = rows;
+                this.recentSetupUnavailable = false;
+            })
+            .catch(() => { if (current()) this.recentSetupUnavailable = true; })
+            .finally(() => {
+                if (!current()) return;
+                this.recentSetupRead = undefined;
+                this.updateSetup();
+            });
+        this.recentSetupRead = read;
+    }
+
+    private updateSetup(state = this.airkctl.state): void {
+        if (this.disposed) return;
+        this.updateStatus(state);
+        this.setupChanged.fire();
+        const observed = this.setupReader?.observation;
+        const indexed = state.kind === 'ready' && observed?.textReady === 'ready';
+        const connected = state.kind === 'ready' && observed?.agentConnected === true;
+        const contexts = JSON.stringify([indexed, connected]);
+        if (this.setupContexts === contexts) return;
+        this.setupContexts = contexts;
+        void vscode.commands.executeCommand('setContext', 'airk.setup.indexed', indexed);
+        void vscode.commands.executeCommand('setContext', 'airk.setup.agentConnected', connected);
+    }
+
     private updateStatus(state: AirkctlState): void {
         if (this.starting && state.kind === 'stopped') {
             this.status.text = '$(sync~spin) AIRK Service starting';
@@ -653,6 +852,17 @@ export class SplitExtension implements vscode.Disposable {
             return;
         }
         const advice = guidance(state);
+        if (state.kind === 'ready' && this.setupReader) {
+            const setup = this.sidebarStatus(state);
+            const indexing = setup.action === 'airk.setupViewProgress';
+            this.status.text = setup.complete ? '$(search) AIRK' : indexing ? '$(sync~spin) AIRK: indexing' : '$(search) AIRK: set up';
+            const click = setup.complete ? 'Click to open AIRK Workbench.' : indexing
+                ? 'Click to view indexing progress.' : 'Click to show AIRK setup.';
+            this.status.tooltip = [setup.message, setup.outdated ? 'Setup information may be out of date.' : undefined, click]
+                .filter(Boolean).join(' ');
+            this.status.command = setup.action;
+            return;
+        }
         const [command, action] = statusAction(state);
         this.status.text = advice.status;
         this.status.tooltip = stateMessage(state) + ' ' + action;
@@ -662,8 +872,8 @@ export class SplitExtension implements vscode.Disposable {
     private stateChanged(state: AirkctlState): void {
         const advice = guidance(state);
         const setupPending = this.hasPendingSetup();
-        this.updateStatus(state);
-        this.setupChanged.fire();
+        this.refreshSetup();
+        this.updateSetup(state);
         void vscode.commands.executeCommand('setContext', 'airk.nativeCommandsAvailable', state.kind === 'ready');
         void vscode.commands.executeCommand('setContext', 'airk.serviceState', state.kind);
         void vscode.commands.executeCommand('setContext', 'airk.freshSetupAvailable', state.kind === 'not_installed' && !setupPending);
@@ -737,7 +947,7 @@ export class SplitExtension implements vscode.Disposable {
         } else if (choice) { await this.bootstrap.choose(choice.value); }
     }
 
-    async start(): Promise<void> {
+    async start(explicit = false): Promise<void> {
         await this.airkctl.check();
         if (process.platform === 'win32' && !vscode.env.remoteName && vscode.workspace.isTrusted
             && nativeExecutionAllowed() && this.airkctl.installation) {
@@ -758,6 +968,7 @@ export class SplitExtension implements vscode.Disposable {
             }
         }
         await this.host.refresh(false);
+        this.refreshSetup(explicit);
     }
     folders(): string[] {
         return (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
@@ -1019,6 +1230,7 @@ export class SplitExtension implements vscode.Disposable {
         }
         await connectAgent(this.airkctl, client.client, folder);
         this.notify('info', `${client.label} is configured for ${picked.folder.name}.`, agentActions);
+        this.refreshSetup(true);
     }
 
     /** VS Code MCP provider (§8.1, U110): the service's endpoint URL with the response-mode header; no credential. */
@@ -1109,6 +1321,7 @@ export class SplitExtension implements vscode.Disposable {
     dispose(): void {
         if (this.disposed) { return; }
         this.disposed = true;
+        this.setupReader?.dispose();
         this.bootstrap.cancel();
         this.installReview?.panel.dispose();
         this.attemptReview?.panel.dispose();
@@ -1128,10 +1341,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
-    context.subscriptions.push(registerSetupSidebar(() => {
-        const state = extension.airkctl.state;
-        return { state, starting: extension.startingService, action: statusAction(state)[0], message: stateMessage(state) };
-    }, extension.setupChanged.event));
+    context.subscriptions.push(registerSetupSidebar(() => extension.sidebarStatus(),
+        extension.setupChanged.event, visible => extension.setSetupVisible(visible)));
     const safe = (name: string, action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
         try { return await action(...args); }
         catch (error) {
@@ -1170,7 +1381,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         installationInstructions: () => vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)),
         reviewSetupAttempt: () => extension.reviewSetupAttempt(),
         showSetup: () => vscode.commands.executeCommand('airk.workbenchLauncher.focus'),
-        checkAgain: () => extension.start(),
+        toggleSetupDetails: () => extension.toggleSetupDetails(),
+        setupAddFolder: () => extension.setupAddFolder(),
+        setupViewProgress: async () => {
+            try {
+                const target = await extension.setupIndexFocus();
+                if (target && management.focusIndex) {
+                    await management.focusIndex('jobs', target);
+                    return;
+                }
+            } catch (error) {
+                extension.output.appendLine('AIRK index progress: ' + errorOf(error).code);
+            }
+            await vscode.commands.executeCommand('airk.management2.jobs');
+        },
+        checkAgain: () => extension.start(true),
         serviceConnect: () => extension.start(),
         enableNativeExecution: async () => { await vscode.workspace.getConfiguration('airk').update('runtime.nativeExecution', true, vscode.ConfigurationTarget.Global); await extension.start(); },
         manageWorkspaceTrust: () => vscode.commands.executeCommand('workbench.trust.manage'),
@@ -1191,7 +1416,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         vscode.workspace.onDidChangeWorkspaceFolders(() => { void extension.start(); }),
         // U97: the read-only index library and "Create an index for this folder"
         // follow changes made in AIRK Admin when the window regains focus.
-        vscode.window.onDidChangeWindowState(state => { if (state.focused && extension.airkctl.state.kind === 'ready') { void extension.host.refresh(false); } }),
+        vscode.window.onDidChangeWindowState(state => {
+            if (state.focused && extension.airkctl.state.kind === 'ready') {
+                void extension.host.refresh(false);
+                extension.setupWindowFocused();
+            }
+        }),
         vscode.workspace.onDidGrantWorkspaceTrust(() => { void extension.start(); }),
         vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('airk.runtime.nativeExecution')) { void extension.start(); }

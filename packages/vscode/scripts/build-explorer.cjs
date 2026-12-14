@@ -99,19 +99,20 @@ function checkInputs(name, metafile, allowed) {
     }
 }
 
-function errorCatalogDeclaration() {
-    const source = path.resolve(root, '../ui/src/errorCatalog.ts');
+function sharedDeclaration(name) {
+    const source = path.resolve(root, '../ui/src', name + '.ts');
     const program = ts.createProgram([source], {
         target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true, types: [],
         declaration: true, emitDeclarationOnly: true, noEmitOnError: true, newLine: ts.NewLineKind.LineFeed,
     });
     let declaration;
     const emitted = program.emit(undefined, (name, text) => {
-        if (path.basename(name) === 'errorCatalog.d.ts') declaration = text;
+        if (path.basename(name) === path.basename(source, '.ts') + '.d.ts') declaration = text;
     });
-    if (emitted.emitSkipped || !declaration) throw new Error('The shared error catalog declaration could not be generated.');
-    return '// SPDX-License-Identifier: Apache-2.0\n// Emitted from packages/ui/src/errorCatalog.ts by scripts/build-explorer.cjs.\n' + declaration;
+    if (emitted.emitSkipped || !declaration) throw new Error('The shared ' + name + ' declaration could not be generated.');
+    return '// SPDX-License-Identifier: Apache-2.0\n// Emitted from packages/ui/src/' + name + '.ts by scripts/build-explorer.cjs.\n' + declaration;
 }
+const errorCatalogDeclaration = () => sharedDeclaration('errorCatalog');
 
 async function build() {
     const native = nativeHelpContent();
@@ -145,6 +146,14 @@ async function build() {
     });
     checkInputs('Error catalog', errors.metafile, [errorSource, '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts']);
     fs.writeFileSync(path.join(root, 'out/errorCatalog.js'), errors.outputFiles[0].contents);
+    const readinessSource = '../ui/src/setupReadiness.ts';
+    if (read('src/setupReadiness.d.ts').replaceAll('\r\n', '\n') !== sharedDeclaration('setupReadiness')) {
+        throw new Error('Shared setup readiness declaration is stale. Run build-explorer.cjs --write-setup-readiness-declaration.');
+    }
+    const readiness = await esbuild.build({ ...common, entryPoints: [readinessSource], outfile: 'out/setupReadiness.js',
+        write: false, platform: 'node', format: 'cjs', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
+    checkInputs('Setup readiness', readiness.metafile, [readinessSource, '../ui/src/workbench/composeDraft.ts']);
+    fs.writeFileSync(path.join(root, 'out/setupReadiness.js'), readiness.outputFiles[0].contents);
     const appearanceSource = '../ui/src/appearance.ts';
     const appearance = await esbuild.build({
         ...common, entryPoints: [appearanceSource], write: false, format: 'iife', globalName: 'AirkAppearance',
@@ -309,6 +318,8 @@ module.exports = { helpCatalog, engineGuides, nativeHelpContent, sharedHelpManif
     checkInputs, checkedEditorAsset, EDITOR_INPUTS, HELP_INPUTS, errorCatalogDeclaration };
 if (require.main === module && process.argv.includes('--write-error-catalog-declaration')) {
     fs.writeFileSync(path.join(root, 'src/errorCatalog.d.ts'), errorCatalogDeclaration());
+} else if (require.main === module && process.argv.includes('--write-setup-readiness-declaration')) {
+    fs.writeFileSync(path.join(root, 'src/setupReadiness.d.ts'), sharedDeclaration('setupReadiness'));
 } else if (require.main === module) {
     build().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
 }

@@ -50,7 +50,7 @@ export function setupReadiness(facts: SetupFacts): SetupRow[] {
   add('R1', 'AIRK Service is installed', either(facts.installed, 'the installation', 'AIRK Service is installed.',
     'Install AIRK Service to index and search your folders.', { label: 'Install AIRK Service' }));
   add('R2', 'AIRK Service is running', either(facts.serviceRunning, 'the service', 'AIRK Service is running.',
-    'Start AIRK Service to search and manage your indexes.', browser ? copy('airk service start') : { label: 'Start service' }));
+    'Start AIRK Service to search and manage your indexes.', browser ? copy('airk service start') : { label: 'Start AIRK Service' }));
   if (!browser) {
     add('R3', 'This workspace is trusted', either(facts.workspaceTrusted, 'workspace trust', 'This workspace is trusted.',
       'Trust this workspace so that AIRK can work in it.', { label: 'Manage Workspace Trust' }));
@@ -60,7 +60,8 @@ export function setupReadiness(facts: SetupFacts): SetupRow[] {
   const indexed = facts.indexCount;
   add('R5', 'A folder is indexed', either(indexed === undefined ? undefined : indexed > 0, 'your indexes',
     indexed === 1 ? '1 index is registered.' : (indexed ?? 0).toLocaleString('en-US') + ' indexes are registered.',
-    'Add a folder so that AIRK can index it.', { label: 'Add a folder' }));
+    browser ? 'Add a folder so that AIRK can index it.' : 'This folder is not indexed.',
+    { label: browser ? 'Add a folder' : 'Add this folder' }));
   add('R6', 'Text search is ready', textStep(facts, unread));
   add('R7', 'Meaning-based search is ready', facts.vectorsReady === undefined ? unread('meaning-based search')
     : facts.vectorsReady === 'ready' ? { state: 'done', sentence: 'Meaning-based search is ready.' }
@@ -98,10 +99,14 @@ function projectStep(facts: SetupFacts, unread: Unread): Step {
   if (facts.indexCount === 0) return { state: 'waiting', sentence: 'This follows when a folder is indexed.' };
   if (facts.projectHasIndex === undefined) return unread('your projects');
   if (!facts.projectHasIndex) {
-    return { state: 'next', sentence: 'Add the folder to a project so that Workbench and agents can search it.', action: { label: 'Make this folder searchable' } };
+    return facts.host === 'browser'
+      ? { state: 'next', sentence: 'Add the folder to a project so that Workbench and agents can search it.', action: { label: 'Make this folder searchable' } }
+      : { state: 'next', sentence: 'No project covers this folder.', action: { label: 'Choose folders for this window' } };
   }
+  if (facts.host === 'vscode' && facts.windowScopeReady === undefined) return unread('the folders this window can search');
   if (facts.windowScopeReady === false) {
-    return { state: 'next', sentence: 'Choose the folders that this window may search.', action: { label: 'Choose folders for this window' } };
+    return { state: 'next', sentence: facts.host === 'browser' ? 'Choose the folders that this window may search.'
+      : 'This folder is indexed. Choose it for this window to search it.', action: { label: 'Choose folders for this window' } };
   }
   return { state: 'done', sentence: 'Workbench and agents can search this folder.' };
 }

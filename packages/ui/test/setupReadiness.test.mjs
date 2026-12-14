@@ -83,7 +83,7 @@ test('fresh install, stopped service and untrusted window report the first unmet
     host: 'vscode', installed: true, serviceRunning: false, workspaceTrusted: true, nativeExecution: true,
   });
   assert.equal(byId(stoppedVscode, 'R2').state, 'next');
-  assert.deepEqual(byId(stoppedVscode, 'R2').action, { label: 'Start service' });
+  assert.deepEqual(byId(stoppedVscode, 'R2').action, { label: 'Start AIRK Service' });
   assert.equal(firstUnmet(stoppedVscode)?.id, 'R2');
 
   const untrusted = setupReadiness({
@@ -133,6 +133,19 @@ test('an index still building and an index in no project report waiting and next
   assert.equal(byId(noWindowScope, 'R8').state, 'next');
   assert.deepEqual(byId(noWindowScope, 'R8').action, { label: 'Choose folders for this window' });
   assert.equal(firstUnmet(noWindowScope)?.id, 'R8');
+  assert.equal(byId(noWindowScope, 'R8').sentence, 'This folder is indexed. Choose it for this window to search it.');
+
+  const unknownScope = setupReadiness({
+    host: 'vscode', installed: true, serviceRunning: true, workspaceTrusted: true, nativeExecution: true,
+    indexCount: 1, textReady: 'ready', projectHasIndex: true,
+  });
+  assert.equal(firstUnmet(unknownScope)?.id, 'R8');
+  assert.equal(byId(unknownScope, 'R8').sentence, 'AIRK has not checked the folders this window can search yet.');
+  assert.equal(byId(unknownScope, 'R8').action, undefined);
+
+  const folderUnindexed = setupReadiness({ host: 'vscode', indexCount: 0 });
+  assert.equal(byId(folderUnindexed, 'R5').sentence, 'This folder is not indexed.');
+  assert.deepEqual(byId(folderUnindexed, 'R5').action, { label: 'Add this folder' });
 });
 
 test('search is never blocked on vectors, agents, helper or scoring, and ready installs settle all rows', async () => {
