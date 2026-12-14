@@ -1,17 +1,19 @@
-AIRK Service @@VERSION@@ â€” macOS @@ARCH@@
+AIRK Service @@VERSION@@ - macOS @@ARCH@@
 
 This disk image installs AIRK Service for your account: the airk service and
 the airk command-line client inside AIRK.app. It contains no VSIX and does
 not install or open VS Code; the VS Code extension is a separate download.
 
 Open "Install AIRK.command" to start setup in Terminal. No administrator
-password is required. It verifies the disk image payload and the Developer ID
-signature of AIRK.app before it runs anything, asks for the program folder and
-the index data, cache and log locations, and shows what AIRK setup found.
-Every earlier AIRK installation is stopped and removed with its indexes, which
-must be rebuilt; no source file is read, changed or deleted, and coding agents
-must be reconnected. Setup asks before it proceeds; an unattended run (--silent; --yes remains an alias)
-needs --acknowledge-reset when an earlier installation is found.
+password is required. Setup verifies the disk image payload and the Developer
+ID signature of AIRK.app before running the packaged program. It asks for the
+program folder and the index data, cache and log locations (defaults below),
+then shows the installation plan. If setup finds an earlier installation to
+remove, the plan shows what it will remove, including that installation's
+indexes. Setup asks before proceeding. For an unattended install, use
+--acknowledge-reset when the plan requires removal. After a reset, rebuild the
+indexes and reconnect coding agents. Source files are preserved. Use --silent
+for an unattended install. --yes remains an alias.
 
   Program folder  ~/Library/Application Support/AIRK/program
                   (AIRK.app, notices/, the install record)
@@ -20,19 +22,22 @@ needs --acknowledge-reset when an earlier installation is found.
   Cache           ~/Library/Caches/AIRK/service
   Logs            ~/Library/Logs/AIRK/service
 
-Interactive login startup uses AIRK.app's SMAppService agent. macOS may require
-approval in System Settings; setup reports login_consent_required and exits
-nonzero until approval is granted. Approve it, then resume the same retained
-request. --no-login-startup skips registration; "airk service start" starts
-AIRK manually after a later login. The service and its admin pages use plain
-HTTP on 127.0.0.1, so there is no certificate to trust; an upgrade from an
-HTTPS build removes the AIRK certificate the old setup added to the login
-keychain, and macOS may ask you to allow that. When ~/.local/bin
-exists, setup adds an airk link there and records that it owns it;
-otherwise it prints the airk path. No shell startup file is edited.
+Interactive login startup uses AIRK.app's SMAppService agent. If setup needs
+permission, allow AIRK in System Settings under General, then Login Items.
+Resume the same retained setup request after granting approval. Setup returns
+a nonzero exit status while it needs permission. Use --no-login-startup to
+skip registration. "airk service start" starts
+AIRK manually after a later login. AIRK Management uses plain HTTP on
+127.0.0.1. No certificate approval is needed. If ~/.local/bin already exists
+and the airk name is free, setup adds a command link and records its ownership.
+The finish text gives you the command path. No shell startup file is edited.
 
-Running "Install AIRK.command" again repairs or upgrades the installation in
-place and keeps the indexes. To uninstall, run:
+After installation, follow the command path printed by setup. Run airk open
+to add a folder in AIRK Management. When your folder is indexed, go to it
+and run airk workbench --web to open the browser Workbench.
+For VS Code, install the AIRK extension from the Marketplace.
+
+To uninstall and remove the indexes, run:
 
   airk service uninstall --yes --purge-indexes
 
@@ -42,9 +47,9 @@ certificate trust), the placed files and the owned airk link. Eject this disk im
 The disk image and AIRK.app use Ioka LLC's Developer ID Application signature
 and Apple notarization. This package contains no account credentials.
 
-Headless --silent never reads stdin. A setup
-or PATH/link failure exits nonzero and prints a persistent private recovery
-folder containing the original request and verified setup image. Preserve it
+Headless --silent never reads stdin. If native setup fails, it exits nonzero
+and prints a persistent private recovery folder containing the original
+request and verified setup image. Preserve it
 and check service status before attempting recovery. Resume with the exact same
 installer payload and original request:
 
@@ -57,6 +62,6 @@ completed native work is reconciled before remaining wrapper work runs.
 The portable CLI --resume command is reserved for portable setup requests.
 Unicode paths are accepted.
 
-Headless installation skips login startup; AIRK starts once. Use the supported
-manual startup path after login. --no-login-startup also makes that choice
-explicit in an interactive installation.
+Headless installation skips login startup. Setup starts AIRK once unless you
+pass --no-start. After a later login, run airk service start. Use
+--no-login-startup to skip login registration in an interactive installation.

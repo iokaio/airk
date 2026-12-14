@@ -135,6 +135,9 @@ def stage_runtime(archive, receipt, destination):
 
 def render_template(name, values):
     template = (ROOT / "installers/linux" / name).read_text(encoding="utf-8")
+    if name == "install.sh.in":
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8").rstrip()
+        template = template.replace("@UNIX_FINISH@", finish)
     for key, value in values.items():
         template = template.replace("@" + key + "@", str(value))
     if re.search(r"@[A-Z0-9_]+@", template):
@@ -279,7 +282,8 @@ def stage_service(runtime, files, receipt, stage):
 
 def package_candidate(native_directory, output):
     templates = ROOT / "installers/linux"
-    source_paths = (Path(__file__).resolve(), templates / "install.sh.in", templates / "README.txt.in")
+    source_paths = (Path(__file__).resolve(), templates / "install.sh.in", templates / "README.txt.in",
+                    ROOT / "installers/unix-finish.sh.in")
     installer_sources = {path.relative_to(ROOT).as_posix(): native.sha256(path) for path in source_paths}
     receipt, archive = candidate(native_directory)
     output = Path(output).resolve()

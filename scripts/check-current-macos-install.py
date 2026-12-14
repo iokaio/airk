@@ -591,7 +591,8 @@ def main(argv=None):
               "started_utc": datetime.now(timezone.utc).isoformat(), "command": [sys.executable, *sys.argv],
               "harness_sha256": digest(Path(__file__)), "consumed_helper_sha256": {str(path.relative_to(ROOT)): digest(path)
                   for path in [ROOT / "scripts" / name for name in ("package-native.py", "sign-native.py", "package-standalone-macos.py", "package-standalone-linux.py", "build-service-runtime.py", "split_receipts.py", "signing-identity.json", "check-macos-direct-runtime.py")]
-                  + [ROOT / "installers/macos/Install AIRK.command.in", ROOT / "installers/macos/README.txt.in"]}, "identity": {"uid": uid, "console_uid": uid, "home": str(home)},
+                  + [ROOT / "installers/macos/Install AIRK.command.in", ROOT / "installers/macos/README.txt.in",
+                     ROOT / "installers/unix-finish.sh.in"]}, "identity": {"uid": uid, "console_uid": uid, "home": str(home)},
               "commands": [], "mounts": [], "installed": [], "login_observations": [], "recovery": [],
               "upgrade_exercised": False, "release_qualified": False,
               "scope": "actual headless I4 DMG install, successful original-operation reconciliation, native lifecycle and keep-data removal; no consent, model/read transport, interrupted recovery or other platform claim"}

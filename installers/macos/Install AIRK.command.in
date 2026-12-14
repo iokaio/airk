@@ -133,7 +133,10 @@ recovery_location() {
 lease_wrapper() {
     held=$("$image" __airk_role setup --operation "$1" --recovery-field wrapper-lease-held 2>"$work/setup.err") || fail 'the original wrapper lease could not be reviewed.'
     case $held in
-        true) return 0 ;;
+        true)
+            # Use the original command lookup only after native lease verification.
+            invoking_path=${AIRK_INSTALLER_INVOKING_PATH-$invoking_path}
+            return 0 ;;
         false)
             fresh_choice=${2:-}
             set -- "$image" __airk_role setup --operation "$1" --wrapper-lease-script "$installer_dir/Install AIRK.command"
@@ -146,7 +149,7 @@ lease_wrapper() {
                 esac
             fi
             [ "$unattended" = false ] || set -- "$@" --wrapper-silent
-            exec "$@" ;;
+            AIRK_INSTALLER_INVOKING_PATH=$invoking_path exec "$@" ;;
         *) fail 'invalid native wrapper lease observation.' ;;
     esac
 }
@@ -177,6 +180,8 @@ if [ -n "$resume" ]; then
             printf '%s\n' 'Original native removal completed; retained diagnostics are preserved.'
             exit 0 ;;
     esac
+    start=$(recovery_field start) || fail 'original startup choice could not be read.'
+    case $start in true|false) ;; *) fail 'invalid original startup choice.' ;; esac
     placement_required=$(recovery_field placement-required) || fail 'original operation state could not be reconciled.'
     case $placement_required in true|false) ;; *) fail 'invalid native recovery observation.' ;; esac
     completion_required=$(recovery_field completion-required) || fail 'original native completion could not be reconciled.'
@@ -349,8 +354,24 @@ if [ "$placement_required" = true ]; then
 ( place ) || fail "files could not be placed in $program; preserve the reported recovery folder and check service status before recovery."
 [[ "$(sum "$program/$airk_relative")" == "$airk_sha256" ]] || fail 'the installed service image changed; its files were preserved.'
 fi
+
+@@UNIX_FINISH@@
+
+show_login_consent() {
+    local diagnostic=$1 request=$2
+    /usr/bin/grep -Fq 'login_startup_failed: Approve AIRK in System Settings Login Items, then resume the original setup' "$diagnostic" || return 1
+    printf '%s\n\n' 'AIRK Service files are installed. Setup needs permission to start AIRK at login.' >&2
+    printf '%s\n' 'Open System Settings, choose General, then Login Items, and allow AIRK.' >&2
+    printf '%s\n  ./%s --resume %s\n\n' 'Resume the original setup from the same disk image:' \
+        "$(airk_shell_quote 'Install AIRK.command')" "$(airk_shell_quote "$request")" >&2
+    printf '%s\n' 'Keep the recovery request and verified setup image.' >&2
+}
+
 if [ "$completion_required" = true ]; then
 if ! run_setup "$image"; then
+    diagnostic="$work/setup.err"
+    if [[ -s $folder/error.txt ]]; then diagnostic="$folder/error.txt"; fi
+    if show_login_consent "$diagnostic" "$operation"; then exit 1; fi
     setup_failure
     fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
 fi
@@ -361,24 +382,25 @@ show_completion "$folder" "$completion_required"
 airkctl="$program/$airkctl_relative"
 link="$home/.local/bin/airk"
 receipt="$program/airkctl-link-owner.txt"
+linked_cli=''
 if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
     if [[ -L $link && "$(/usr/bin/readlink "$link")" == "$airkctl" ]]; then
+        linked_cli=$link
         [[ -f $receipt ]] || printf '%s already links to %s; it is not claimed by this installation.\n' "$link" "$airkctl"
     elif [[ -e $link || -L $link ]]; then
         printf '%s exists and was left unchanged. airk is %s\n' "$link" "$airkctl"
     else
         printf 'airk-airkctl-link/1\n%s\n%s\n' "$link" "$airkctl" > "$receipt"
-        /bin/ln -s "$airkctl" "$link" || { /bin/rm -f "$receipt"; printf 'airk is %s\n' "$airkctl"; }
+        if /bin/ln -s "$airkctl" "$link"; then
+            linked_cli=$link
+        else
+            /bin/rm -f "$receipt"
+        fi
     fi
-else
-    printf 'airk is %s (add its folder to PATH yourself; no shell startup file was changed).\n' "$airkctl"
 fi
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.
 if [ -f "$program/airkctl-aliases.txt" ] && [ ! -L "$program/airkctl-aliases.txt" ]; then
     cat "$program/airkctl-aliases.txt"
 fi
-printf 'Canonical CLI: %s\n' "$airkctl"
-printf 'If these commands are not found, add ~/.local/bin to PATH; no profile was edited.\n'
-printf '%s\n' 'For this shell: export PATH="$HOME/.local/bin:$PATH"'
-printf 'AIRK Service %s is installed. Use the canonical CLI path above with service status or service start.\n' "$version"
+airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"

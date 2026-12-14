@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Included in both standalone Unix installers. The caller has verified the
+# program and performed any link change before rendering the next steps.
+
+airk_shell_quote() (
+    quoted=$(printf '%s.' "$1" | sed "s/'/'\\\\''/g")
+    printf "'%s'" "${quoted%.}"
+)
+
+airk_finish() (
+    finish_version=$1 finish_cli=$2 finish_link=$3 finish_path=$4 finish_start=$5
+    finish_found=$(PATH="$finish_path" command -v airk) || finish_found=''
+    printf 'AIRK Service %s is installed.\n' "$finish_version"
+    if [ -n "$finish_link" ]; then
+        printf 'Command link: %s\n' "$finish_link"
+    elif [ -n "$finish_found" ] && [ "$finish_found" -ef "$finish_cli" ]; then
+        printf '%s\n' 'airk is already on PATH.'
+    fi
+
+    if [ -n "$finish_found" ] && [ "$finish_found" -ef "$finish_cli" ]; then
+        if [ "$finish_start" = false ]; then
+            printf '\n%s\n' 'Start AIRK Service with airk service start.'
+        fi
+        printf '\n%s\n' 'Next: run airk open to add your first folder in AIRK Management.'
+        printf '%s\n' 'When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.'
+    else
+        if [ -n "$finish_link" ]; then
+            printf '\n%s\n' 'Add the command link folder to PATH for this shell:'
+            finish_command_dir=${finish_link%/*}
+        else
+            printf '\n%s\n' 'Add the folder that holds airk to PATH for this shell:'
+            finish_command_dir=${finish_cli%/*}
+        fi
+        printf '  export PATH=%s:"$PATH"\n' "$(airk_shell_quote "$finish_command_dir")"
+        finish_quoted=$(airk_shell_quote "$finish_cli")
+        if [ "$finish_start" = false ]; then
+            printf '\n%s\n  %s service start\n' 'Start AIRK Service:' "$finish_quoted"
+        fi
+        printf '\n%s\n  %s open\n' 'Next: add your first folder in AIRK Management:' "$finish_quoted"
+        printf '%s\n  %s workbench --web\n' \
+            'When your folder is indexed, go to it and open the browser Workbench:' "$finish_quoted"
+    fi
+    printf '%s\n' 'For VS Code, install the AIRK extension from the Marketplace.'
+)

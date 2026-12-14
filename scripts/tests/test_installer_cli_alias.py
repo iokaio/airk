@@ -33,10 +33,15 @@ class InstallerAlias(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertLess(text.index('invoking_path=${PATH-}'), text.index('PATH=/usr/bin:'))
             self.assertIn('cat "$program/airkctl-aliases.txt"', text)
-            self.assertIn("printf 'Canonical CLI: %s\\n'", text)
+            self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', text)
             self.assertNotIn('Use rk (', text)
             self.assertNotIn('case :$invoking_path: in', text)
-            self.assertIn('If these commands are not found, add ~/.local/bin to PATH', text)
+            self.assertNotIn('If these commands are not found, add ~/.local/bin to PATH', text)
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        self.assertIn('finish_found=$(PATH="$finish_path" command -v airk)', finish)
+        self.assertIn('finish_quoted=$(airk_shell_quote "$finish_cli")', finish)
+        self.assertIn(r"  %s open\n", finish)
+        self.assertIn(r"  %s workbench --web\n", finish)
 
     def select(self, name, mode, interactive, statuses, reply='', native_exit=0):
         text = (ROOT / name).read_text(encoding='utf-8')

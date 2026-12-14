@@ -78,17 +78,18 @@ class ShellOriginalRecovery(unittest.TestCase):
             for silent in [False,True]:
                 with self.subTest(wrapper=wrapper,silent=silent), tempfile.TemporaryDirectory() as directory:
                     root=Path(directory)
-                    (root / 'native.sh').write_text('#!/bin/sh\nif [ "${5:-}" = --recovery-field ]; then printf false; else printf "%s\\n" "$@" > "$CASE_ROOT/observed-args"; fi\n',encoding='utf-8',newline='')
+                    (root / 'native.sh').write_text('#!/bin/sh\nif [ "${5:-}" = --recovery-field ]; then printf false; else printf "%s\\n" "$@" > "$CASE_ROOT/observed-args"; printf "%s" "$AIRK_INSTALLER_INVOKING_PATH" > "$CASE_ROOT/observed-path"; fi\n',encoding='utf-8',newline='')
                     (root / 'native.sh').chmod(0o700)
                     text=(ROOT / wrapper).read_text(encoding='utf-8')
                     original='/private/original request é/operation-request.json'
-                    script='set -eu\nwork="$CASE_ROOT"\nimage="$CASE_ROOT/native.sh"\nunattended='+('true' if silent else 'false')+'\npackage_dir="/verified original"\ninstaller_dir="/verified original"\nfail() { exit 81; }\n'+function(text,'lease_wrapper')+'\nlease_wrapper "'+original+'"\nexit 91\n'
+                    script='set -eu\nwork="$CASE_ROOT"\nimage="$CASE_ROOT/native.sh"\nunattended='+('true' if silent else 'false')+'\ninvoking_path="/original path:/bin"\npackage_dir="/verified original"\ninstaller_dir="/verified original"\nfail() { exit 81; }\n'+function(text,'lease_wrapper')+'\nlease_wrapper "'+original+'"\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     self.assertEqual(result.returncode,0,result.stderr.decode('utf-8','replace'))
                     expected=['__airk_role','setup','--operation',original,'--wrapper-lease-script','/verified original/'+('Install AIRK.command' if 'macos' in wrapper else 'install.sh')]
                     if silent: expected.append('--wrapper-silent')
                     self.assertEqual((root / 'observed-args').read_text(encoding='utf-8').splitlines(),expected)
+                    self.assertEqual((root / 'observed-path').read_text(encoding='utf-8'), '/original path:/bin')
 
     def test_resume_refuses_option_overrides_before_native_execution(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
@@ -136,7 +137,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     text=(ROOT / wrapper).read_text(encoding='utf-8')
                     start=text.index('recovery_field() {')
                     end=text.index('\nsupport=',start) if 'macos' in wrapper else text.index('\nd_program=',start)
-                    script='set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
+                    script='set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     success = b'Original native removal completed; retained diagnostics are preserved.'
@@ -160,7 +161,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     original = b'original operation bytes remain opaque to the wrapper\n'
                     (root / 'operation-request.json').write_bytes(original)
                     fields = {'requested-by': requested_by, 'kind': 'repair', 'inventory-sha256': '5' * 64,
-                              'wrapper-lease-held':'true', 'completion-required':'false' if completed else 'true', 'placement-required': 'false' if completed else 'true', 'operation-id': '0e' * 16}
+                              'wrapper-lease-held':'true', 'start':'true', 'completion-required':'false' if completed else 'true', 'placement-required': 'false' if completed else 'true', 'operation-id': '0e' * 16}
                     for role in ['program', 'data', 'state', 'cache', 'logs']:
                         fields[role] = '/Users/fixture-\u00e9-\u65e5\u672c\u8a9e-\U0001f642/' + role + ' \"quoted\"' + chr(92) + 'literal.\n\n'
                     for name, value in fields.items():
@@ -175,7 +176,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     start = text.index('if [ -n "$resume" ]; then\n    operation=$resume')
                     end = text.index('\nelse\nwrite_operation', start)
                     prepare = text[start:end] + '\nfi\n'
-                    script = 'set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\nunattended=true\ninventory_sha256=' + '5' * 64 + '\n' + projection + '\nrun_setup() { printf "%s" "$operation" > "$CASE_ROOT/prepared"; }\nsetup_failure() { :; }\n' + prepare
+                    script = 'set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\nunattended=true\ninventory_sha256=' + '5' * 64 + '\n' + projection + '\nrun_setup() { printf "%s" "$operation" > "$CASE_ROOT/prepared"; }\nsetup_failure() { :; }\n' + prepare
                     script += '\nfor role in program data state cache logs; do eval "value=\\$$role"; printf "%s" "$value" > "$CASE_ROOT/observed-$role"; done\n'
                     (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
                     result = subprocess.run([installer_shell(self, wrapper), (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_ROOT': root.as_posix()}, capture_output=True, timeout=30)
@@ -186,6 +187,118 @@ class ShellOriginalRecovery(unittest.TestCase):
                         self.assertEqual((root / 'prepared').read_text(), (root / 'operation-request.json').as_posix())
                     for role in ['program', 'data', 'state', 'cache', 'logs']:
                         self.assertEqual((root / ('observed-' + role)).read_text(encoding='utf-8'), fields[role])
+
+
+class ShellFinish(unittest.TestCase):
+    def test_readmes_use_single_encoded_headings_and_working_first_steps(self):
+        for relative, heading in [
+            ("installers/linux/README.txt.in", "AIRK Service @VERSION@ - Linux x86-64"),
+            ("installers/macos/README.txt.in", "AIRK Service @@VERSION@@ - macOS @@ARCH@@"),
+        ]:
+            with self.subTest(relative=relative):
+                readme = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertEqual(readme.splitlines()[0], heading)
+                self.assertIn("(defaults below)", readme)
+                self.assertIn(
+                    "When your folder is indexed, go to it and run "
+                    "airk workbench --web to open the browser Workbench.",
+                    " ".join(readme.split()),
+                )
+                self.assertIn("airk service uninstall --yes --purge-indexes", readme)
+                self.assertNotIn("in place", readme)
+                self.assertNotIn("keeps the indexes", readme)
+
+    def test_real_finish_states_against_private_commands(self):
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        shell = installer_shell(self, "installers/linux/install.sh.in")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = root / "program with spaces" / "bin"
+            links = root / "command links"
+            program.mkdir(parents=True)
+            links.mkdir()
+            cli = program / "airk"
+            cli.write_text("#!/bin/sh\nexit 81\n", encoding="utf-8", newline="\n")
+            cli.chmod(0o700)
+            os.link(cli, links / "airk")
+            # The fixture must never run. The real finish code only looks up the name.
+            path_lookup = subprocess.run(
+                [shell, "-c", 'cd -- "$1" && pwd -P', "fixture", root.as_posix()],
+                capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.rstrip("\n")
+            program_path = path_lookup + "/program with spaces/bin"
+            link_path = path_lookup + "/command links"
+            cli_path = program_path + "/airk"
+            version = "AIRK Service 1.9.1 is installed.\n"
+            workbench = (
+                "Next: run airk open to add your first folder in AIRK Management.\n"
+                "When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.\n"
+            )
+            vscode = "For VS Code, install the AIRK extension from the Marketplace.\n"
+            cases = [
+                ("fresh link on PATH", link_path + "/airk", link_path, "true",
+                 version + f"Command link: {link_path}/airk\n\n" + workbench + vscode),
+                ("after removal, already on PATH", "", program_path, "true",
+                 version + "airk is already on PATH.\n\n" + workbench + vscode),
+                ("no PATH change possible", "", "/bin", "true", version
+                 + "\nAdd the folder that holds airk to PATH for this shell:\n"
+                 + f"""  export PATH='{program_path}':"$PATH"\n"""
+                 + f"\nNext: add your first folder in AIRK Management:\n  '{cli_path}' open\n"
+                 + "When your folder is indexed, go to it and open the browser Workbench:\n"
+                 + f"  '{cli_path}' workbench --web\n" + vscode),
+                ("link outside PATH", link_path + "/airk", "/bin", "true",
+                 version + f"Command link: {link_path}/airk\n"
+                 + "\nAdd the command link folder to PATH for this shell:\n"
+                 + f"""  export PATH='{link_path}':"$PATH"\n"""
+                 + f"\nNext: add your first folder in AIRK Management:\n  '{cli_path}' open\n"
+                 + "When your folder is indexed, go to it and open the browser Workbench:\n"
+                 + f"  '{cli_path}' workbench --web\n" + vscode),
+                ("start skipped", "", program_path, "false", version + "airk is already on PATH.\n"
+                 + "\nStart AIRK Service with airk service start.\n\n" + workbench + vscode),
+            ]
+            for label, link, path, start, expected in cases:
+                with self.subTest(label=label):
+                    result = subprocess.run(
+                        [shell, "-s", "--", "1.9.1", cli_path, link, path, start],
+                        input=finish + '\nairk_finish "$@"\n', capture_output=True, text=True,
+                        check=True, timeout=10,
+                    )
+                    self.assertEqual(result.stdout, expected)
+                    self.assertEqual(result.stderr, "")
+
+    def test_macos_login_consent_keeps_the_same_request(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        source = (ROOT / wrapper).read_text(encoding="utf-8")
+        helper = function(source, "show_login_consent")
+        shell = installer_shell(self, wrapper)
+        diagnostic = (
+            "login_startup_failed: Approve AIRK in System Settings Login Items, "
+            "then resume the original setup\n"
+        )
+        request = "/fixture/Dev's recovery/operation-request.json"
+        script = finish + "\n" + helper + '\nshow_login_consent "$1" "$2"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "setup.err"
+            file.write_text(diagnostic, encoding="utf-8", newline="\n")
+            consent = subprocess.run(
+                [shell, "-s", "--", file.as_posix(), request], input=script,
+                capture_output=True, text=True, timeout=10,
+            )
+            file.write_text("another failure\n", encoding="utf-8", newline="\n")
+            unexpected = subprocess.run(
+                [shell, "-s", "--", file.as_posix(), request], input=script,
+                capture_output=True, text=True, timeout=10,
+            )
+        self.assertEqual((consent.returncode, consent.stdout), (0, ""))
+        self.assertEqual(consent.stderr, (
+            "AIRK Service files are installed. Setup needs permission to start AIRK at login.\n\n"
+            "Open System Settings, choose General, then Login Items, and allow AIRK.\n"
+            "Resume the original setup from the same disk image:\n"
+            "  ./'Install AIRK.command' --resume '/fixture/Dev'\\''s recovery/operation-request.json'\n\n"
+            "Keep the recovery request and verified setup image.\n"
+        ))
+        self.assertEqual((unexpected.returncode, unexpected.stdout, unexpected.stderr), (1, "", ""))
 
 
 if __name__ == '__main__':

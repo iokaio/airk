@@ -170,7 +170,9 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 for absent in ("sudo", "python", ".vsix", ".zshrc", ".bash_profile", "runtime-source"):
                     self.assertNotIn(absent, script)
                 self.assertIn("SMAppService agent", readme)
-                self.assertIn("login_consent_required", readme)
+                self.assertIn("permission, allow AIRK in System Settings under General, then Login Items.", readme)
+                self.assertEqual(script.count("airk_finish() ("), 1)
+                self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', script)
                 self.assertIn("Headless installation skips login startup", readme)
                 self.assertIn("airk service uninstall --yes --purge-indexes", readme)
         target = next(iter(package.TARGETS))

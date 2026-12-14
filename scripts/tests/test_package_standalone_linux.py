@@ -267,7 +267,8 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual(receipt["runtime_source"], original["source"])
         self.assertEqual(receipt["runtime_install_sha256"], original["payload"]["airk-install.json"])
         self.assertEqual(set(receipt["installer_sources"]), {"scripts/package-standalone-linux.py",
-                         "installers/linux/install.sh.in", "installers/linux/README.txt.in"})
+                         "installers/linux/install.sh.in", "installers/linux/README.txt.in",
+                         "installers/unix-finish.sh.in"})
         directory = receipt["artifact"].removesuffix(".tar.gz")
         artifact = self.base / "first/publish" / receipt["artifact"]
         package.verify_installer(artifact, receipt["payload"], directory)
@@ -305,6 +306,8 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertIn(f"  payload/payload-inventory.json\n", roster)
         self.assertIn('__airk_role setup --operation "$operation"', shell)
         self.assertIn('"requested_by":"install-sh"', shell)
+        self.assertEqual(shell.count("airk_finish() ("), 1)
+        self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', shell)
         # Every package check runs before the first native execution.
         first_native = shell.index('run_setup "$image" --plan')
         for check in ("sha256sum --check --strict --status payload.sha256", '"$airk_sha256" payload/service/airksvc',

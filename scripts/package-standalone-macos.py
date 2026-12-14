@@ -53,6 +53,9 @@ def run(arguments, timeout=180):
 
 def template(filename, **values):
     text = (ROOT / "installers/macos" / filename).read_text(encoding="utf-8")
+    if filename == "Install AIRK.command.in":
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8").rstrip()
+        text = text.replace("@@UNIX_FINISH@@", finish)
     for key, value in values.items():
         text = text.replace("@@" + key + "@@", value)
     if "@@" in text:
