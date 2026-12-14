@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { person } from './person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -168,4 +169,18 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   await browser.observed(panel + '.innerText.includes("Folder default saved.")');
   assert.deepEqual(calls.at(-1), { operation: 'scope.default',
     body: { workspace_scope_default: { folders: [pickedFolder], index_ids: [indexIds[1]], index_set_ids: [] } } });
+
+  // The saved folder is the same one however a person writes it.
+  const user = person(browser);
+  for (const written of ['c:\\SECOND workspace', 'C:\\Second workspace\\', '\\\\?\\C:\\Second workspace']) {
+    await user.type(path, written);
+    await user.see(button('Review removal'));
+  }
+  await user.press(button('Review removal'));
+  await user.press(button('Apply folder default'));
+  await user.see(panel + '.innerText.includes("Folder default removed.")');
+  assert.deepEqual(calls.at(-1), { operation: 'scope.default',
+    body: { workspace_scope_default: { folders: [pickedFolder], index_ids: [], index_set_ids: [] } } });
+  await user.type(path, 'C:\\Second workspaces');
+  assert.equal(await browser.evaluate(`Boolean(${button('Review removal')})`), false);
 });

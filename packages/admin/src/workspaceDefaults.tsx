@@ -20,6 +20,12 @@ const empty = { folder: '', indexes: [] as string[], sets: [] as string[] };
 const change = (values: string[], id: string, checked: boolean) => checked ? [...values, id] : values.filter(value => value !== id);
 type Choice = NameEntry & { kind: 'index' | 'set'; memberNames?: readonly string[]; members?: number };
 
+/** One folder however it is written: Windows ignores case, a final separator and its long-path prefix. */
+function folderKey(path: string): string {
+  const readable = readableFolderPath(path);
+  return /^(?:[a-z]:|\\\\)/i.test(readable) ? readable.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase() : readable;
+}
+
 function defaultEntry(value: unknown): value is WorkspaceDefault {
   const entry = fields(value);
   return typeof entry.folder === 'string'
@@ -239,10 +245,11 @@ export function WorkspaceDefaults({ live, reload = 0 }: {
     return [...indexes.map(id => names.resolve('index', id).label), ...sets.map(id => names.resolve('set', id).label)].join(', ');
   }
 
-  const typed = draft.folder.trim();
+  // Completing a path with Tab leaves a separator at its end; a drive's own root keeps it.
+  const typed = draft.folder.trim().replace(/^((?:[a-z]:|\\\\).*[^\\/:])[\\/]+$/i, '$1');
   const path = /^[a-z]:\//i.test(typed) ? typed.replaceAll('/', '\\') : typed;
   const full = absoluteRoot(path) !== undefined;
-  const row = full ? stored?.entries.find(entry => readableFolderPath(entry.folder) === typed) : undefined;
+  const row = full ? stored?.entries.find(entry => folderKey(entry.folder) === folderKey(path)) : undefined;
   // A saved default keeps the exact folder the service recorded.
   const folder = row?.folder ?? (full ? typed : undefined);
   const ready = !!stored && !!catalog && !busy && !needsReload && !catalogFailed;
