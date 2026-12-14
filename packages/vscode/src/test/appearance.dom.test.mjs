@@ -257,7 +257,8 @@ test('Focused index keeps navigation while checking and shows live vector progre
     const working = {
         status: 'progress', project_paused: false, pending_job: null, queued_jobs: [],
         observation: { observed_unix_ms: 1796731200000, job: { kind: 'vectors', state: 'running', id: 'fixture-vector-job' },
-            progress: { phase: 'embedding', elapsed_ms: 10000, last_advance_age_ms: 500, captured_files: 0, total_files: 0 } },
+            progress: { phase: 'embedding', elapsed_ms: 10000, last_advance_age_ms: 500, captured_files: 0, total_files: 0,
+                completed_semantic_units: 224 } },
     };
     const progress = result => observe('indexes.progress',
         { schema: 'airk-admin/1', ok: true, operation: 'indexes.progress', result });
@@ -281,6 +282,9 @@ test('Focused index keeps navigation while checking and shows live vector progre
     assert.equal(await browser.evaluate(hasResume), false);
     await show(false, [status, progress({ ...working, vector_counts: { vector_selected_files: 7, vector_completed_files: 3 } })]);
     await seeText('Vectors: 3 of 7 files');
+    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Semantic units/);
+    await user.open(panel + '.querySelector("details")');
+    await seeText('Semantic units: 224');
     assert.equal(await browser.evaluate(hasResume), false);
     const paused = progress({ ...working, observation: null, project_paused: true });
     await show(false, [status, paused]);

@@ -3,8 +3,8 @@ import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { scalarWithRetainedDetails, headline, headlineWork, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary, workProgressDisplay } from '../explorerStatus';
-import type { ProjectSummary, ProjectWorkView } from '../explorerContracts';
+import { scalarWithRetainedDetails, headline, headlineWork, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary } from '../explorerStatus';
+import type { ProjectSummary } from '../explorerContracts';
 
 test('airk_status maps to separate readiness, freshness and semantic observations', () => {
     const summary = statusSummary({
@@ -75,43 +75,6 @@ test('disabled coverage does not imply saved opt-out and enabling is not readine
     assert.match(semanticExplanation({ semantic:'disabled', vectorsEnabled:false }).title,/turned off/);
     assert.match(semanticExplanation({ semantic:'pending', vectorsEnabled:true }).title,/pending/);
     assert.match(semanticExplanation({ semantic:'disabled' }).detail,/does not establish/);
-});
-
-const vectorWork:ProjectWorkView={current:true,worker:'connected',phase:'preparing',captured:0,extracted:0,committed:32,publications:1,
-    semanticUnits:10511,elapsedMs:185585,lastAdvanceMs:3571,wait:'No matching native wait observation',phaseTimes:[]};
-
-test('semantic preparation shows real semantic work rather than zero source-file counters',()=>{
-    const view=workProgressDisplay(vectorWork,'vectors','running');
-    assert.match(view.title,/semantic index batch/);
-    assert.deepEqual(view.metrics,[['Semantic units completed (reported)',10511],['Files committed this attempt',32],['Batches published this attempt',1]]);
-    assert.equal(view.stages.find(stage=>stage.active)?.label,'Prepare & build');
-    assert.match(view.explanation!,/already indexed content/);
-    assert.match(view.explanation!,/earlier attempts/);
-    assert.equal(workProgressDisplay({...vectorWork,semanticUnits:undefined},'vectors','running').metrics[0][1],undefined,'unknown semantic work is not zero');
-});
-
-test('cleanup retains published work and is active for both source and vector jobs',()=>{
-    for(const kind of ['index','vectors']){
-        const view=workProgressDisplay({...vectorWork,phase:'retiring'},kind,'running');
-        assert.equal(view.title,'Cleaning up after publication');
-        assert.equal(view.stages.find(stage=>stage.active)?.label,'Clean up');
-        assert.ok(view.metrics.every(([label])=>!label.includes('Captured')&&!label.includes('extracted')));
-        assert.match(view.explanation!,/Published results remain separate/);
-    }
-    assert.ok(workProgressDisplay({...vectorWork,current:false,phase:'retiring'},'vectors','succeeded').stages.every(stage=>!stage.active));
-});
-
-test('source preparation and completed or failed attempts retain their observed counters',()=>{
-    const view=workProgressDisplay({...vectorWork,captured:10,extracted:8,total:12},'reconcile','running');
-    assert.equal(view.stages.find(stage=>stage.active)?.label,'Prepare');
-    assert.deepEqual(view.metrics[0],['Captured files',10]);
-    for(const state of ['failed','succeeded']){
-        const finished=workProgressDisplay({...vectorWork,phase:'finished'},'vectors',state);
-        assert.equal(finished.title,state==='failed'?'Attempt failed':'Latest attempt completed');assert.ok(finished.stages.every(stage=>!stage.active));
-        assert.equal(finished.metrics[0][1],10511);
-    }
-    assert.equal(workProgressDisplay(vectorWork,'model_setup','running').metrics.length,0);
-    assert.equal(workProgressDisplay({...vectorWork,phase:'finished'},'vectors','running').title,'Finishing this attempt','a final worker sample does not invent a successful job outcome');
 });
 
 test('published contents remain distinct from a newer attempt or partial console snapshot',()=>{

@@ -16,6 +16,7 @@ import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { firstUnmet, setupReadiness, type SetupFacts, type SetupRow } from '../../../ui/src/setupReadiness';
+import { vectorBuildDisplay } from '../../../ui/src/indexProgress';
 import type { AdminUiRequest } from '../adminUiContract';
 import { PROJECT_FILES, samePath } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
@@ -595,25 +596,8 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
   const status = !job && statusCall ? indexStatusView(statusCall, focusedProgressCall(progressRead)) : undefined;
   const progressEnvelope = rec(progressRead?.output);
   const progressResult = rec(progressEnvelope?.result);
-  const progressObservation = rec(progressResult?.observation);
-  const progress = rec(progressObservation?.progress);
-  const jobObservation = rec(progressObservation?.job);
   const canResume = focusedIndexIsPaused(state.observations);
-  const observedVectorBuild = jobObservation?.kind === 'vectors' && jobObservation.state === 'running';
-  const pendingJob = rec(progressResult?.pending_job);
-  const pendingVectorBuild = pendingJob?.kind === 'vectors' && pendingJob.state === 'running';
-  const vectorBuild = !job && progressRead?.ok === true && (observedVectorBuild || pendingVectorBuild);
-  const time = (elapsed: unknown) => {
-    const observed = progressObservation?.observed_unix_ms;
-    const value = typeof observed === 'number' && typeof elapsed === 'number' && elapsed >= 0 && observed >= elapsed
-      ? new Date(observed - elapsed) : undefined;
-    return value && Number.isFinite(value.getTime()) ? value.toLocaleString() : 'not yet reported';
-  };
-  const vectorCounts = rec(progressResult?.vector_counts);
-  const done = vectorCounts?.vector_completed_files, total = vectorCounts?.vector_selected_files;
-  const hasVectorCounts = observedVectorBuild && typeof done === 'number' && typeof total === 'number'
-    && Number.isSafeInteger(done) && Number.isSafeInteger(total)
-    && done >= 0 && total > 0 && done <= total;
+  const vectorBuild = !job && progressRead?.ok === true ? vectorBuildDisplay(progressResult) : undefined;
   const count = job && observation?.ok && Array.isArray(value?.result?.page?.records) ? value.result.page.records.length : undefined;
   return <section class="panel">
     <h2>{state.focusedIndex}</h2>
@@ -641,9 +625,7 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
     {status && <p role="status">{status.reindexRequired ? 'Rebuild required' : READINESS_LABEL[status.readiness]}
       {status.files === null ? '' : ' · ' + status.files.toLocaleString() + ' indexed files'}</p>}
     {status?.reason && <p role="alert">{status.reason}</p>}
-    {vectorBuild && <p role="status">{hasVectorCounts ? 'Vectors: ' + done + ' of ' + total + ' files'
-      : 'Building vectors · started ' + time(observedVectorBuild ? progress?.elapsed_ms : undefined)
-        + ' · last activity ' + time(observedVectorBuild ? progress?.last_advance_age_ms : undefined)}</p>}
+    {vectorBuild && <p role="status">{vectorBuild.headline}</p>}
     {count !== undefined && <p role="status">{count} recent log entries for this folder.</p>}
     {job && observation?.ok === false && <p role="alert">AIRK could not read folder logs. Check again or return to Workbench.</p>}
     {progressRead?.ok === false && !change && !status?.reason
@@ -656,7 +638,8 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
       accepted: name => ({ title: 'Index update queued', status: 'Follow the indexing job in Jobs and logs for ' + name + '.' }),
       success: name => ({ title: 'Indexing resumed', status: 'AIRK can index ' + name + ' again.' }),
     }))}
-    {observation && ui.TechnicalDetails({ filename: 'airk-selected-folder.json', value: state.observations.map(technical) })}
+    {observation && ui.TechnicalDetails({ filename: 'airk-selected-folder.json', value: state.observations.map(technical),
+      extraActions: vectorBuild?.semanticUnits === undefined ? undefined : <span>Semantic units: {vectorBuild.semanticUnits}</span> })}
   </section>;
 }
 

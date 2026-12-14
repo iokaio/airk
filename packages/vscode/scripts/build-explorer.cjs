@@ -247,6 +247,7 @@ async function build() {
         '../ui/src/destinations.ts',
         '../ui/src/errorCatalog.ts',
         '../ui/src/errorMessages.ts',
+        '../ui/src/indexProgress.ts',
         '../ui/src/nameResolver.ts',
         '../ui/src/navigation.ts',
         '../ui/src/nativeSessionLifetime.ts',

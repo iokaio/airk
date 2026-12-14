@@ -571,6 +571,7 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/appearance.ts
 !packages/ui/src/density.css
 !packages/ui/src/errorCatalog.ts
+!packages/ui/src/indexProgress.ts
 !packages/ui/src/errorMessages.ts
 !packages/ui/src/nameResolver.ts
 !packages/ui/src/nativeHelp.ts

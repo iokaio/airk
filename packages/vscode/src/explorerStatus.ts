@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ConnectionState, FreshnessState, IndexState, ProjectSummary, ProjectWorkView, ReadRouteView, SemanticState, StatusSummary } from './explorerContracts';
+import type { ConnectionState, FreshnessState, IndexState, ProjectSummary, ReadRouteView, SemanticState, StatusSummary } from './explorerContracts';
 import { comparePublicationVector } from './publications';
 import { observedConcurrency } from './indexingCatalog';
 
@@ -10,33 +10,6 @@ const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback:
 
 const SEMANTIC: readonly SemanticState[] = ['pending', 'partial', 'ready', 'failed', 'disabled', 'unavailable'];
 const FRESHNESS: readonly FreshnessState[] = ['unregistered', 'unavailable', 'idle', 'pending', 'running', 'paused', 'blocked', 'failed'];
-
-/** Present the observed job's own work; semantic work reads retained inputs, not source files. */
-export function workProgressDisplay(work: ProjectWorkView, kind?: string, state?: string) {
-    const semantic = kind === 'vectors';
-    const phases: Record<string,string> = { starting:'Starting worker', discovering:'Discovering source files', extracting:'Extracting source files',
-        preparing:'Preparing index changes', publishing:'Publishing index changes', embedding:'Building semantic index', verifying:'Verifying retained data',
-        recovering:'Recovering captured work', retiring:'Cleaning up owned index state', finished:'Work finished' };
-    if (semantic) {
-        phases.preparing = 'Preparing semantic index batch';
-        phases.publishing = 'Publishing semantic index batch';
-    }
-    const cleanup=work.phase==='retiring';
-    if(cleanup)phases.retiring=work.publications!==undefined&&work.publications>0?'Cleaning up after publication':'Cleaning up retained index data';
-    if(work.phase==='finished')phases.finished=state==='failed'?'Attempt failed':state==='canceled'?'Attempt canceled':state==='succeeded'?'Latest attempt completed':'Finishing this attempt';
-    const stages = semantic ? [['embedding','Prepare & build'],['publishing','Publish'],['retiring','Clean up']]
-        : [['discovering','Discover'],['extracting','Extract'],['preparing','Prepare'],['publishing','Publish'],['embedding','Semantic'],['retiring','Clean up']];
-    const activePhase = semantic && work.phase === 'preparing' ? 'embedding' : work.phase;
-    const metrics: readonly (readonly [string,number | undefined])[] = semantic
-        ? [['Semantic units completed (reported)',work.semanticUnits],['Files committed this attempt',work.committed],['Batches published this attempt',work.publications]]
-        : cleanup ? [['Work items committed this attempt',work.committed],['Batches published this attempt',work.publications]]
-        : ['inspect','plan_inspect','recover','verify'].includes(kind??'') ? [['Retained objects verified',work.verified],['Batches published this attempt',work.publications]]
-        : kind==='model_setup' ? []
-        : [['Captured files',work.captured],['Newly extracted',work.extracted],['Index transactions published',work.publications],['Total eligible files',work.total]];
-    return { semantic, metrics, stages:stages.map(([phase,label])=>({phase,label,active:work.current&&activePhase===phase})),
-        title:kind==='model_setup'&&state==='running'?'Preparing offline model':work.phase?phases[work.phase]??work.phase:'Progress not observed',
-        explanation:cleanup?'AIRK is removing obsolete index data. Published results remain separate from this cleanup phase. Capture and extraction counters do not measure cleanup.':semantic?'This job builds semantic search from already indexed content. Preparation includes vectors and search structures; progress can advance before a batch is published. Completed units are reported at batch boundaries and can include retained work from earlier attempts.':undefined };
-}
 
 /** Prefer the complete MCP snapshot; use console metadata until it arrives. Never combine revisions. */
 export function indexContents(project: ProjectSummary, status?: StatusSummary) {

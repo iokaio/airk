@@ -10,6 +10,7 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import { Badge, JOB_STATE, jobKind } from './activity';
 import { presentError } from '../../ui/src/errorCatalog';
+import { vectorBuildDisplay, workProgressDisplay } from '../../ui/src/indexProgress';
 import { presentationComponents } from '../../ui/src/presentation';
 import { call } from './api';
 import { body, isDigest, OPS } from './operations';
@@ -102,8 +103,12 @@ function Summary(props: { result: Rec }): JSX.Element {
   const job = rec(observation?.job);
   const pending = rec(r.pending_job);
   const queued = arr(r.queued_jobs).map(rec).filter((j): j is Rec => j !== null);
-  const committed = num(progress?.committed_changes);
-  const captured = num(progress?.captured_files);
+  const vector = vectorBuildDisplay(r);
+  const work = workProgressDisplay({ current: observedJobActive(r), phase: str(progress?.phase) ?? undefined,
+    committed: num(progress?.committed_changes) ?? undefined, captured: num(progress?.captured_files) ?? undefined,
+    verified: num(progress?.verified_objects) ?? undefined, semanticUnits: num(progress?.completed_semantic_units) ?? undefined,
+    publications: num(progress?.publications) ?? undefined, extracted: num(progress?.extracted_files) ?? undefined,
+    total: num(progress?.total_files) ?? undefined }, str(job?.kind) ?? undefined, str(job?.state) ?? undefined);
   let status: { text: string; tone: string };
   if (progress !== null && observedJobActive(r)) {
     status = progress.stalled === true
@@ -120,45 +125,15 @@ function Summary(props: { result: Rec }): JSX.Element {
       <dt>State</dt>
       <dd>
         <Badge tone={status.tone}>{status.text}</Badge>
-        {progress !== null ? (
-          <>
-            {' '}
-            {phaseText(progress.phase)}
-          </>
-        ) : null}
+        {vector ? <> {vector.headline}</> : progress && <> {work.title}</>}
       </dd>
       {progress !== null ? (
         <>
-          <dt>Committed</dt>
-          <dd>
-            {count(committed)} of {count(captured)} captured files
-            {committed !== null && captured !== null && captured > 0 ? (
-              <>
-                {' '}
-                <progress
-                  max={captured}
-                  value={Math.min(committed, captured)}
-                  aria-label={`${committed} of ${captured} captured files committed`}
-                />
-              </>
-            ) : null}
-          </dd>
-          <dt>Indexed files</dt>
-          <dd>
-            {count(progress.indexed_files)}
-            {num(progress.total_files) !== null ? ` of ${count(progress.total_files)}` : ''}
-          </dd>
-          <dt>Read and prepared</dt>
-          <dd>
-            {count(progress.extracted_files)} files read · {count(progress.prepared_changes)} changes prepared
-          </dd>
-          <dt>Publications</dt>
-          <dd>
-            {count(progress.publications)} · {count(progress.verified_objects)} objects verified
-            {num(progress.completed_semantic_units) !== null
-              ? ` · ${count(progress.completed_semantic_units)} semantic units`
-              : ''}
-          </dd>
+          {!vector && work.metrics.filter(([, value]) => value !== undefined).map(([label, value]) =>
+            <><dt>{label}</dt><dd>{count(value)}</dd></>)}
+          {vector?.files && <><dt>Vector progress</dt><dd>
+            <progress max={vector.files.total} value={vector.files.done} aria-label={vector.headline} />
+          </dd></>}
           <dt>Elapsed</dt>
           <dd>
             {duration(progress.elapsed_ms)} in total · {duration(progress.phase_elapsed_ms)} in this phase
@@ -236,6 +211,7 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
   const visibleNow = useRef(visible);
   visibleNow.current = visible;
   const [shown, setShown] = useState<{ binding: string; state: CallState } | null>(null);
+  const [lastGood, setLastGood] = useState<{ binding: string; value: Rec }>();
   const [live, setLive] = useState<Live>('loading');
   // The newest read wins; a binding change or unmount drops older answers.
   const ticket = useRef(0);
@@ -258,10 +234,11 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
     if (mine !== ticket.current) return;
     setShown({ binding, state: { phase: 'done', operation: OPS.indexesProgress, result, at: Date.now() } });
     const value = result.kind === 'ok' ? rec(result.envelope.result) : null;
-    if (value === null) {
+    if (value === null || (str(value.project) !== null && value.project !== binding)) {
       setLive('failed');
       return;
     }
+    setLastGood({ binding, value });
     if (!isActive(value)) {
       setLive('idle');
       return;
@@ -310,6 +287,8 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
       ? rec(current.result.envelope.result)
       : null;
   const mismatch = value !== null && str(value.project) !== null && value.project !== props.binding;
+  const retained = lastGood?.binding === props.binding && (value === null || mismatch) ? lastGood.value : undefined;
+  const display = retained ?? (mismatch ? null : value);
   return (
     <div class="progress-panel">
       <div class="row">
@@ -330,8 +309,13 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
           The result belongs to another index. Check the selected folder again.
         </p>
       ) : null}
-      {value !== null && !mismatch && (live !== 'idle' || value.observation != null || value.project_paused === true)
-        ? <Summary result={value} /> : null}
+      {retained && <p class="muted">Showing the last progress read for this index.</p>}
+      {display !== null && (live !== 'idle' || display.observation != null || display.project_paused === true)
+        ? <Summary result={display} /> : null}
+      {display && num(rec(rec(display.observation)?.progress)?.completed_semantic_units) !== null &&
+        <details><summary>Progress details</summary>
+          <p>Semantic units: {count(rec(rec(display.observation)?.progress)?.completed_semantic_units)}</p>
+        </details>}
       {current?.phase === 'done' ? ui.TechnicalDetails({
         filename: 'airk-indexing-progress.json',
         value: { operation: current.operation, input: body.indexesProgress(props.binding), output: current.result, observedAt: current.at },

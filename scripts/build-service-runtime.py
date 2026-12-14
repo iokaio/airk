@@ -243,6 +243,7 @@ def digest(path):
 # The sealed bundle crates/airk-cli/admin-assets is already under "crates". No Node toolchain pin file
 # exists (the pin is the workflow node-version); receipts record the Node/npm actually used.
 FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
+                   # The browser and editor share the progress formatter under packages/ui.
                    "packages/vscode/package-lock.json",
                    "packages/vscode/package.json",
                    "packages/vscode/scripts/build-metadata-codec.cjs",

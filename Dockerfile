@@ -431,6 +431,7 @@ COPY packages/ui/src/additionalErrorMessages.ts ./packages/ui/src/additionalErro
 COPY packages/ui/src/appearance.ts ./packages/ui/src/appearance.ts
 COPY packages/ui/src/density.css ./packages/ui/src/density.css
 COPY packages/ui/src/errorCatalog.ts ./packages/ui/src/errorCatalog.ts
+COPY packages/ui/src/indexProgress.ts ./packages/ui/src/indexProgress.ts
 COPY packages/ui/src/errorMessages.ts ./packages/ui/src/errorMessages.ts
 COPY packages/ui/src/nameResolver.ts ./packages/ui/src/nameResolver.ts
 COPY packages/ui/src/nativeHelp.ts ./packages/ui/src/nativeHelp.ts
