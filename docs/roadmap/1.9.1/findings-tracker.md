@@ -25,16 +25,16 @@ Remedy: [setup-readiness-and-first-run.md](setup-readiness-and-first-run.md).
 | OPUS-047 | blocker | No surface computes or shows overall readiness; each screen finds a missing prerequisite only when the user acts | Open | | |
 | grok-047 | blocker | No shared setup checklist; walkthrough, Overview, status bar and installer each mention a subset | Open | | |
 | AGY-VS-03 | blocker | VS Code Management computes the reason it cannot connect and never renders it | Open | | |
-| grok-011 | blocker | Unscoped MCP reads return `scope_required` until a folder default is saved; nothing prompts for it | Open | | |
+| grok-011 | blocker | Unscoped MCP reads return `scope_required` until a folder default is saved; nothing prompts for it | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Connect can save only the reviewed folder and unchanged window scope"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
 | fable-VMG-01 | major | Management pages show "…are unavailable" without naming trust, native execution or service | Open | | |
 | fable-VWB-11 | major | VS Code Workbench opens in every state and names no missing prerequisite | Open | | |
 | fable-BMG-06 | major | Browser Overview has no next step, project, agent or Workbench information | Open | | |
 | OPUS-037 | major | Overview says nothing about project spaces, agents, scoring or vectors and has no Workbench link | Open | | |
 | grok-031 | major | Overview should be the first-run hub with Add a folder or Open Workbench | Open | | |
-| fable-VSX-06 | major | Copilot sees no AIRK server until a hidden per-window choice is made; reinstall clears it | Open | | |
-| grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Open | | |
-| ASTRA-038 | major | The Copilot quick pick can succeed while the provider still returns nothing | Open | | |
-| SOL-024 | major | Per-window Copilot opt-in stays invisible when another gate blocks it | Open | | |
+| fable-VSX-06 | major | Copilot sees no AIRK server until a hidden per-window choice is made; reinstall clears it | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Closed | `963843aa7` | `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| ASTRA-038 | major | The Copilot quick pick can succeed while the provider still returns nothing | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes" |
+| SOL-024 | major | Per-window Copilot opt-in stays invisible when another gate blocks it | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
 | grok-013 | minor | VS Code Management empty state says "Check the local service" instead of the real gate | Open | | |
 | AGY-IN-06 | minor | The automatic installer refuses one prerequisite at a time with no combined checklist | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "automatic setup shows every blocked prerequisite and its action before discovery" |
 | fable-VMG-06 | minor | Workspaces empty state has no link to add a folder | Open | | |
@@ -121,14 +121,14 @@ Remedy: [vscode-entry-points-fix.md](vscode-entry-points-fix.md).
 | SOL-022 | minor | Clicking AIRK opens an editor and closes the side bar | Closed | `9bf875171` | `packages/vscode/src/test/setupSidebar.test.ts`, "the AIRK sidebar shows setup and routes without opening or closing its editor" |
 | grok-008 | minor | Launcher tree is empty and closes the side bar without explanation | Closed | `9bf875171` | `packages/vscode/src/test/setupSidebar.test.ts`, "the AIRK sidebar shows setup and routes without opening or closing its editor" |
 | grok-048 | minor | Search selection in an unindexed folder opens an empty search instead of Add a folder | Open | | |
-| AGY-VS-13 | minor | Double "AIRK:" prefixes and unclear browser-versus-editor Management commands | Open | `79d4d79bd` | Command names landed; Open Management still opens Indexes until SCR-06 |
+| AGY-VS-13 | minor | Double "AIRK:" prefixes and unclear browser-versus-editor Management commands | Closed | `963843aa7` | `packages/vscode/src/test/management.test.ts`, "package contributes the Workbench launcher and commands for the Management and Help editor panels" |
 | AGY-VS-14 | minor | Startup error always says "could not be found" (its untrusted-workspace case is unlikely, see Causes) | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "an unexpected startup check failure explains the actual cause and offers Check again and Show Output" |
 | fable-VSX-07 | minor | Mixed category/title prefixes; hidden runRecordRequest only opens Record settings | Open | `79d4d79bd` | Names landed; the hidden records command is removed after SCR-02 |
 | fable-VSX-08 | minor | Search selection has no context-menu entry or keybinding | Open | `79d4d79bd` | Editor menu entry and search prompt landed; the result page waits for SCR-02 |
 | fable-VSX-09 | minor | `requireReady()` and `safe()` show two notifications for one failure | Closed | `79d4d79bd` | `packages/vscode/src/test/setupSidebar.test.ts`, "a fresh check that finds the service stopped produces one actionable notification" |
-| fable-VSX-10 | minor | Connect quick pick has a hand-written client list and no next step after success | Open | | |
+| fable-VSX-10 | minor | Connect quick pick has a hand-written client list and no next step after success | Closed | `963843aa7` | `packages/admin/test/agentCatalogConsumers.test.mjs`, "the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities"; `packages/vscode/src/test/serviceDialogs.test.ts`, "Connect can save only the reviewed folder and unchanged window scope" |
 | fable-VSX-11 | minor | Pending setup flag survives reload but the failure kind does not | Closed | `79d4d79bd` | `packages/vscode/src/test/serviceDialogs.test.ts`, "a failed setup attempt retains exact exit evidence across reload" |
-| OPUS-027 | cosmetic | "AIRK: AIRK:" title; Admin versus Management; three agent-command phrasings | Open | `79d4d79bd` | Command names landed; Open Management still opens Indexes until SCR-06 |
+| OPUS-027 | cosmetic | "AIRK: AIRK:" title; Admin versus Management; three agent-command phrasings | Closed | `963843aa7` | `packages/vscode/src/test/management.test.ts`, "package contributes the Workbench launcher and commands for the Management and Help editor panels" |
 | OPUS-029 | cosmetic | Launcher view is empty; its welcome link is never seen | Open | `79d4d79bd` | The view has content; the old welcome link is removed after SCR-02 |
 | grok-026 | cosmetic | Hidden runRecordRequest still contributed; Open AIRK Admin needs a browser note | Open | | |
 | fable-VSX-12 | cosmetic | Appearance and native execution filed under "AIRK: Command Line" | Open | `79d4d79bd` | Settings groups landed; the proving test is still to be named |
@@ -190,7 +190,7 @@ Remedy: [agent-chat-readiness-fix.md](agent-chat-readiness-fix.md).
 | SOL-013 | blocker | Fresh browser chat has no primary action to set up an agent | Open | | |
 | COP-B04 | blocker | Browser chat asks for a terminal helper without the exact command | Open | | |
 | grok-017 | major | Helper-missing text says "local AIRK command line", not `airk workbench --web` | Open | | |
-| COP-M05 | major | Agent profiles and Feedback offer actions before helper availability is known | Open | | |
+| COP-M05 | major | Agent profiles and Feedback offer actions before helper availability is known | Open | `963843aa7` | Agent profiles landed; Feedback waits for lane A |
 | OPUS-045 | major | `airk workbench --web` prints nothing about keeping the terminal open or the working folder | Open | `7d791281a` | Terminal fix landed; closing check on the candidate remains |
 | fable-VWB-14 | major | VS Code hides sign-in status and lets unavailable agents be selected | Open | | |
 | SOL-014 | major | Browser unavailable agent shows only its name; refresh switches agent silently | Open | | |
@@ -233,31 +233,31 @@ Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| OWNER-01 | blocker | VS Code "Check installed agents and sign-in" is always refused, and the page shows nothing | Open | `2862b5bee`, `aa7186993` (the check runs) | Progress and failure beside the button remain for SCR-06 |
-| grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Open | `d60b79618` | Native discovery and Gemini landed; the pages remain for SCR-06 |
-| OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Open | `d60b79618` | Native inventory landed; the column remains for SCR-06 |
-| grok-049 | major | Browser button and table promise sign-in checks they cannot make | Open | | |
-| fable-SHR-01 | major | At least twelve hand-written agent lists, not four | Open | `d60b79618` | Native agent list landed; its users remain for SCR-06 |
-| AGY-UI-02 | major | Five divergent hand-written agent lists | Open | `d60b79618` | Native agent list landed; its users remain for SCR-06 |
-| OPUS-039 | minor | Activity recording has its own agent menu; browser omits connect actions without saying why | Open | | |
-| AGY-VS-07 | major | `airk agents connect` and its VS Code wrapper support only three clients | Open | `d60b79618` | The native list says which clients connect; the menu reason remains for SCR-06 |
-| fable-VSX-10 | minor | Connect quick pick is hand-written; success message gives no next step | Open | | |
+| OWNER-01 | blocker | VS Code "Check installed agents and sign-in" is always refused, and the page shows nothing | Closed | `963843aa7` | `packages/vscode/src/test/managementOwnerRoutes.test.ts`, "Agents reports a delayed check before the native refusal and allows the same check again" |
+| grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Admin Agents shows every installed CLI in native roster order" |
+| OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Admin Agents shows every installed CLI in native roster order" |
+| grok-049 | major | Browser button and table promise sign-in checks they cannot make | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Admin Agents shows every installed CLI in native roster order" |
+| fable-SHR-01 | major | At least twelve hand-written agent lists, not four | Closed | `963843aa7` | `packages/admin/test/agentCatalogConsumers.test.mjs`, "the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities" and "production source adds no hand-written agent lists outside the catalog owners" |
+| AGY-UI-02 | major | Five divergent hand-written agent lists | Closed | `963843aa7` | `packages/admin/test/agentCatalogConsumers.test.mjs`, "the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities" and "production source adds no hand-written agent lists outside the catalog owners" |
+| OPUS-039 | minor | Activity recording has its own agent menu; browser omits connect actions without saying why | Closed | `963843aa7` | `packages/admin/test/agentCatalogConsumers.test.mjs`, "the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities" |
+| AGY-VS-07 | major | `airk agents connect` and its VS Code wrapper support only three clients | Closed | `963843aa7` | `packages/admin/test/agentCatalogConsumers.test.mjs`, "the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities" |
+| fable-VSX-10 | minor | Connect quick pick is hand-written; success message gives no next step | Closed | `963843aa7` | `packages/admin/test/agentCatalogConsumers.test.mjs`, "the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities"; `packages/vscode/src/test/serviceDialogs.test.ts`, "Connect can save only the reviewed folder and unchanged window scope" |
 | AGY-IN-05 | minor | Uninstaller hard-codes three hook clients (complete today, but a duplicate list) | Open | `d60b79618`, `1babc4b06` | Installer now calls `agents hooks remove-all`; installed proof pending |
-| grok-011 | blocker | Connected MCP agents get `scope_required` until a default scope is saved | Open | | |
-| ASTRA-038 | major | Copilot MCP choice can yield no definitions with no explanation | Open | | |
-| SOL-024 | major | Per-window Copilot opt-in invisible; provider gates silent | Open | | |
-| fable-VSX-06 | major | Registration setting defaults on, but a hidden per-window choice is also needed | Open | | |
-| grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Open | | |
-| fable-BMG-01 | major | Browser agent, settings, record and usage pages send the user to VS Code with no command | Open | | |
-| grok-004 | major | Browser Connect card and Agent settings point only to VS Code | Open | | |
-| AGY-BM-08 | major | Endpoint URL hidden; snippets behind a second disclosure; "Workspaces" name mismatch | Open | | |
-| fable-BMG-10 | minor | Local agent connection card shows no address and no next step | Open | | |
-| OPUS-040 | minor | Browser Agent settings read-only; only a collapsed VS Code instruction says why | Open | | |
-| AGY-BM-04 | major | Service-level Agent profiles menu does nothing; error text generic | Open | | |
-| fable-BMG-03 | major | Inert Agent menu and "Find a project helper"; "helper" never explained | Open | | |
-| SOL-004 | major | "Find a project helper" is a project chooser; helper launch never explained | Open | | |
-| ASTRA-012 | minor | "Find a project helper" lists projects without checking any helper | Open | | |
-| COP-M05 | major | Agent profiles offer actions before helper availability (fix shared with agent-chat-readiness-fix.md) | Open | | |
+| grok-011 | blocker | Connected MCP agents get `scope_required` until a default scope is saved | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Connect can save only the reviewed folder and unchanged window scope"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| ASTRA-038 | major | Copilot MCP choice can yield no definitions with no explanation | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes" |
+| SOL-024 | major | Per-window Copilot opt-in invisible; provider gates silent | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| fable-VSX-06 | major | Registration setting defaults on, but a hidden per-window choice is also needed | Closed | `963843aa7` | `packages/vscode/src/test/serviceDialogs.test.ts`, "Copilot status uses the provider gates and discards a delayed endpoint after installation changes"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| grok-041 | major | No in-UI explanation when Copilot cannot see AIRK | Closed | `963843aa7` | `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| fable-BMG-01 | major | Browser agent, settings, record and usage pages send the user to VS Code with no command | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent details wait for the endpoint and copy the selected agent entry" |
+| grok-004 | major | Browser Connect card and Agent settings point only to VS Code | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent details wait for the endpoint and copy the selected agent entry" |
+| AGY-BM-08 | major | Endpoint URL hidden; snippets behind a second disclosure; "Workspaces" name mismatch | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent details wait for the endpoint and copy the selected agent entry" |
+| fable-BMG-10 | minor | Local agent connection card shows no address and no next step | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent details wait for the endpoint and copy the selected agent entry" |
+| OPUS-040 | minor | Browser Agent settings read-only; only a collapsed VS Code instruction says why | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent details wait for the endpoint and copy the selected agent entry" |
+| AGY-BM-04 | major | Service-level Agent profiles menu does nothing; error text generic | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent profiles offers a command until the selected project helper answers" |
+| fable-BMG-03 | major | Inert Agent menu and "Find a project helper"; "helper" never explained | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent profiles offers a command until the selected project helper answers" |
+| SOL-004 | major | "Find a project helper" is a project chooser; helper launch never explained | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent profiles offers a command until the selected project helper answers" |
+| ASTRA-012 | minor | "Find a project helper" lists projects without checking any helper | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent profiles offers a command until the selected project helper answers" |
+| COP-M05 | major | Agent profiles offer actions before helper availability (fix shared with agent-chat-readiness-fix.md) | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Agent profiles offers a command until the selected project helper answers" |
 
 ## WP-08a · Gemini CLI as a Workbench agent (removed from 1.9.1)
 
@@ -267,7 +267,7 @@ Remedy: [gemini-workbench-agent.md](gemini-workbench-agent.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| grok-known-02 | blocker | Check installed agents omits Gemini (`ADAPTERS` has no `gemini`) | Open | `d60b79618` | Native discovery and Gemini landed; the pages remain for SCR-06 |
+| grok-known-02 | blocker | Check installed agents omits Gemini (`ADAPTERS` has no `gemini`) | Closed | `963843aa7` | `packages/admin/test/browserManagementRecovery.dom.test.mjs`, "browser Admin Agents shows every installed CLI in native roster order" |
 | fable-VWB-24 | minor | Workbench shows unknown agent ids raw | Open | | |
 | grok-016 | minor | `agentDisplayName` knows four ids | Open | | |
 
@@ -435,8 +435,8 @@ Remedy: [browser-workbench-navigation-fix.md](browser-workbench-navigation-fix.m
 | COP-M03 | major | Browser rail omits shared destinations (on manage and loading pages) | Open | | |
 | grok-006 | major | `projectPageDestinations` is a subset of `WORKBENCH_NAVIGATION` | Open | | |
 | fable-VWB-10 | major | Nineteen rail entries: duplicates, misnamed targets, entries that leave the Workbench | Open | | |
-| grok-020 | major | Destination lists are written by hand in several places | Open | `55b767a9a` | Browser Management landed; VS Code and the terminal follow |
-| grok-036 | cosmetic | VS Code loading shell shows only three destinations | Open | | |
+| grok-020 | major | Destination lists are written by hand in several places | Open | `55b767a9a`, `963843aa7` | Browser and VS Code Management landed; the terminal follows |
+| grok-036 | cosmetic | VS Code loading shell shows only three destinations | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Workbench offers a retry when the host does not answer its initial read" |
 | AGY-BW-09 | major | Search options Context is a separate local list | Open | | |
 | fable-BWB-07 | minor | Second "Workbench activities" row duplicates the rail | Open | | |
 | OPUS-015 | minor | Hidden second activity row with its own Context | Open | | |
@@ -555,18 +555,18 @@ Remedy: [vscode-management-fix.md](vscode-management-fix.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| fable-VMG-02 | minor | VS Code Management has no Overview | Open | | |
-| COP-N01 | minor | Open Management lands on Indexes, unlike the browser | Open | | |
-| grok-007 | minor | airk.management2.open maps to indexes | Open | | |
-| OPUS-028 | minor | Browser and VS Code Management sidebars differ | Open | | |
-| fable-VMG-03 | minor | Agent connection buttons disabled without a reason | Open | | |
-| fable-VMG-04 | minor | Eight-button "Copy or save observations" block; Copy selected silent | Open | | |
-| grok-037 | minor | Help opens a separate editor, not a Management screen | Open | | |
-| grok-021 | minor | Rail always appends Back to Workbench and Help outside the screen catalog | Open | | |
+| fable-VMG-02 | minor | VS Code Management has no Overview | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Management Overview waits for health and keeps the separate Help action usable" |
+| COP-N01 | minor | Open Management lands on Indexes, unlike the browser | Closed | `963843aa7` | `packages/vscode/src/test/management.test.ts`, "package contributes the Workbench launcher and commands for the Management and Help editor panels" |
+| grok-007 | minor | airk.management2.open maps to indexes | Closed | `963843aa7` | `packages/vscode/src/test/management.test.ts`, "package contributes the Workbench launcher and commands for the Management and Help editor panels" |
+| OPUS-028 | minor | Browser and VS Code Management sidebars differ | Closed | `963843aa7` | `packages/vscode/src/test/management.test.ts`, "management destinations expose their reviewed operation groups"; `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| fable-VMG-03 | minor | Agent connection buttons disabled without a reason | Closed | `963843aa7` | `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| fable-VMG-04 | minor | Eight-button "Copy or save observations" block; Copy selected silent | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Management export menu preserves all eight exact complete and selected actions" |
+| grok-037 | minor | Help opens a separate editor, not a Management screen | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Management Overview waits for health and keeps the separate Help action usable" |
+| grok-021 | minor | Rail always appends Back to Workbench and Help outside the screen catalog | Closed | `963843aa7` | `packages/vscode/src/test/management.test.ts`, "management destinations expose their reviewed operation groups" |
 | grok-030 | minor | Workbench "Open Management Impact" is a command, not a screen | Open | | |
-| grok-046 | minor | Tree Check index status shows no job or vector progress | Open | | |
-| grok-027 | cosmetic | Agent policy settings hidden in a collapsed section | Open | | |
-| grok-036 | cosmetic | Loading shell shows only three destinations | Open | | |
+| grok-046 | minor | Tree Check index status shows no job or vector progress | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Focused index keeps navigation while checking and shows live vector progress, pause and refusal" |
+| grok-027 | cosmetic | Agent policy settings hidden in a collapsed section | Closed | `963843aa7` | `packages/vscode/scripts/management-dom.test.mjs`, "Management mounts shared pages using scoped fixture responses and named controls" |
+| grok-036 | cosmetic | Loading shell shows only three destinations | Closed | `963843aa7` | `packages/vscode/src/test/appearance.dom.test.mjs`, "Workbench offers a retry when the host does not answer its initial read" |
 
 ## WP-21 · Navigation, terminology and Help catalog
 
@@ -574,5 +574,5 @@ Remedy: [shared-catalogs-and-wording-fix.md](shared-catalogs-and-wording-fix.md)
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| grok-020 | major | Seven hand-written destination lists with drifting labels | Open | `55b767a9a` | Browser Management landed; VS Code and the terminal follow |
+| grok-020 | major | Seven hand-written destination lists with drifting labels | Open | `55b767a9a`, `963843aa7` | Browser and VS Code Management landed; the terminal follows |
 | AGY-UI-05 | minor | Help links built as legacy hash links | Open | | |
