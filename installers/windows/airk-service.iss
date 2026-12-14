@@ -68,7 +68,10 @@ Source: "{#AirkPayload}\service\airksvc.exe"; DestName: "airk-setup.exe"; Flags:
 Source: "{#AirkPayload}\payload-inventory.json"; DestName: "setup-payload-inventory.json"; Flags: dontcopy
 
 [Icons]
-Name: "{userprograms}\AIRK Admin"; Filename: "{app}\bin\airk.exe"; Parameters: "open"; Comment: "Open the AIRK admin pages in your browser"
+Name: "{userprograms}\AIRK Management"; Filename: "{app}\bin\airk.exe"; Parameters: "open"; Comment: "Open AIRK Management in your browser"
+
+[Run]
+Filename: "{app}\bin\airk.exe"; Parameters: "open --page overview"; Description: "{code:ManagementLaunchDescription}"; Flags: postinstall nowait skipifsilent runhidden; Check: SetupSucceeded
 
 [Code]
 const
@@ -133,6 +136,11 @@ var
   ProjectionOriginalSHA: String;
   FinalizationFailed: Boolean;
   FinalizationError: String;
+  FinalizationSucceeded: Boolean;
+  KeepsIndexes: Boolean;
+  StartAfterSetup: Boolean;
+  StartConfirmed: Boolean;
+  CommandPathAvailable: Boolean;
   UninstallOperationSHA: String;
 
   RecoveryOperation: String;
@@ -422,27 +430,7 @@ begin
   if Result = '' then Result := 'AIRK setup failed without a message.';
 end;
 
-{ Remove recognized AIRK hook entries before uninstall. The successor relies on
-  the user's explicit connection after indexing. A refusal is logged. }
-procedure MaintainClientHookEntries(const Action, Client: String);
-var
-  Args: String;
-  Code: Integer;
-begin
-  Args := 'agents hooks ' + Action + ' --client ' + Client;
-  if not Exec(ExpandConstant('{app}\bin\airk.exe'), Args, '', SW_HIDE,
-    ewWaitUntilTerminated, Code) then
-    Log('airk ' + Args + ' could not start')
-  else if Code <> 0 then
-    Log('airk ' + Args + ' exited with ' + IntToStr(Code));
-end;
 
-procedure MaintainHookEntries(const Action: String);
-begin
-  MaintainClientHookEntries(Action, 'claude');
-  MaintainClientHookEntries(Action, 'codex');
-  MaintainClientHookEntries(Action, 'copilot');
-end;
 
 { Extract the setup image and its inventory for the steps that precede
   placement. The image is copied into the private setup folder and verified
@@ -528,6 +516,8 @@ begin
     else if Pos('"kind":"repair"', Json) > 0 then PlacementKind := 'repair'
     else RaiseException('Invalid AIRK setup placement kind.');
   end;
+  KeepsIndexes := (PlacementKind <> 'install') or
+    (Pos('Setup will use the kept indexes and settings without reindexing.', Text) > 0);
   if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then
     RaiseException('A predecessor reset requires a fresh install plan.');
   if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin
@@ -828,6 +818,11 @@ begin
   Kind := RecoveryField(RecoveryOperation, 'kind');
   if (Kind <> 'install') and (Kind <> 'repair') and (Kind <> 'upgrade') then
     RaiseException('Removal must resume through the original uninstaller.');
+  PlacementKind := Kind;
+  KeepsIndexes := (Kind = 'upgrade') or (Kind = 'repair');
+  Value := RecoveryField(RecoveryOperation, 'start');
+  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native startup observation.');
+  StartAfterSetup := Value = 'true';
   if RecoveryField(RecoveryOperation, 'inventory-sha256') <> '{#AirkInventorySHA}' then
     RaiseException('Recovery requires the exact original installer payload.');
   WizardForm.DirEdit.Text := RecoveryField(RecoveryOperation, 'program');
@@ -914,7 +909,7 @@ begin
     'Where should AIRK keep its indexes, service state, cache and logs?',
     'AIRK keeps index data and service state in one folder, and cache and logs in another. ' +
     'Choose folders that only your account uses. Index data moves later only through the ' +
-    'AIRK admin Storage page or airk, never by this installer.' + #13#10 + #13#10 +
+    'AIRK Management Storage page or airk, never by this installer.' + #13#10 + #13#10 +
     'If VS Code is open, update the AIRK extension to {#AirkVersion} or later first, or close ' +
     'VS Code. With an up-to-date extension, open VS Code windows release AIRK while setup ' +
     'runs and reconnect when it finishes; an older extension keeps AIRK in use or sets up ' +
@@ -952,8 +947,8 @@ begin
   else if AliasMode = 'auto' then AliasPage.Values[0] := 'rk'
   else AliasPage.Values[0] := AliasOption;
 
-  DisclosurePage := CreateCustomPage(AliasPage.ID, 'Earlier AIRK installations',
-    'Review what this installation changes before anything is changed.');
+  DisclosurePage := CreateCustomPage(AliasPage.ID, 'Review the installation plan',
+    'Setup has not changed anything yet. Read what it will do, then click Next.');
   DisclosureMemo := TNewMemo.Create(DisclosurePage);
   DisclosureMemo.Parent := DisclosurePage.Surface;
   DisclosureMemo.ReadOnly := True;
@@ -969,6 +964,7 @@ begin
   AcknowledgeBox.OnClick := @AcknowledgeClicked;
 
   PlacementKind := 'install';
+  StartAfterSetup := True;
   PlanProgressPage := CreateOutputMarqueeProgressPage('Checking AIRK data locations',
     'Setup is checking the chosen folders and looking for earlier AIRK installations.');
   LoadRecovery;
@@ -1024,6 +1020,13 @@ begin
         Result := False;
         Exit;
       end;
+      if NeedsAcknowledgement then begin
+        DisclosurePage.Caption := 'Earlier AIRK installations';
+        DisclosurePage.Description := 'Review what this installation changes before anything is changed.';
+      end else begin
+        DisclosurePage.Caption := 'Review the installation plan';
+        DisclosurePage.Description := 'Setup has not changed anything yet. Read what it will do, then click Next.';
+      end;
       DisclosureMemo.Text := Text;
       AcknowledgeBox.Checked := False;
       AcknowledgeBox.Visible := NeedsAcknowledgement;
@@ -1034,13 +1037,76 @@ begin
   end;
 end;
 
+function SetupSucceeded: Boolean;
+begin
+  Result := FinalizationSucceeded and not FinalizationFailed and StartConfirmed;
+end;
+
+function GuidesFirstFolder: Boolean;
+begin
+  Result := (PlacementKind = 'install') and not KeepsIndexes and (RecoveryOperation = '');
+end;
+
+function ManagementLaunchDescription(Param: String): String;
+begin
+  if GuidesFirstFolder then
+    Result := 'Open AIRK Management to add your first folder'
+  else
+    Result := 'Open AIRK Management';
+end;
+
+function InstalledAlias: String;
+var
+  Note, Prefix: String;
+  Start, Last, I: Integer;
+begin
+  Result := '';
+  Note := ReadText(ExpandConstant('{app}\airkctl-aliases.txt'));
+  Prefix := #10 + 'Selected alias: ';
+  Start := Pos(Prefix, Note);
+  if Start = 0 then Exit;
+  Note := Copy(Note, Start + Length(Prefix), 64);
+  Last := Pos(#10, Note);
+  if Last = 0 then Exit;
+  Note := Trim(Copy(Note, 1, Last - 1));
+  if (Note = '') or (Note = 'none') then Exit;
+  for I := 1 to Length(Note) do
+    if Pos(Note[I], 'abcdefghijklmnopqrstuvwxyz0123456789_-') = 0 then Exit;
+  Result := Note;
+end;
+
+function FinishText(const ServiceReady, PreservedIndexes, FirstFolder, PathAvailable: Boolean;
+  const Alias: String): String;
+begin
+  Result := 'AIRK Service is installed';
+  if ServiceReady then Result := Result + ' and running';
+  Result := Result + '.';
+  if PreservedIndexes then
+    Result := Result + #13#10 + 'Your indexes and settings were kept.'
+  else if FirstFolder and ServiceReady then
+    Result := Result + #13#10#13#10 +
+      'Add a folder to index in AIRK Management, then search it in the Workbench. ' +
+      'For VS Code, install the AIRK extension from the Marketplace.';
+  if PathAvailable then begin
+    Result := Result + #13#10#13#10 + 'Open a new terminal to use airk';
+    if Alias <> '' then Result := Result + ' or ' + Alias;
+    Result := Result + '.';
+  end;
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = DisclosurePage.ID then
     AcknowledgeClicked(nil);
-  if (CurPageID = wpFinished) and FinalizationFailed then begin
-    WizardForm.FinishedHeadingLabel.Caption := 'AIRK setup needs recovery';
-    WizardForm.FinishedLabel.Caption := FinalizationError;
+  if CurPageID = wpFinished then begin
+    if FinalizationFailed then begin
+      WizardForm.FinishedHeadingLabel.Caption := 'AIRK setup needs recovery';
+      WizardForm.FinishedLabel.Caption := FinalizationError;
+    end else begin
+      WizardForm.FinishedLabel.Caption := FinishText(StartConfirmed, KeepsIndexes,
+        GuidesFirstFolder, CommandPathAvailable, InstalledAlias) + #13#10;
+      WizardForm.IncTopDecHeight(WizardForm.RunList, WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel));
+    end;
   end;
 end;
 
@@ -1123,6 +1189,246 @@ begin
   Result := ExpandConstant('{app}\' + Relative);
   if (not FileExists(Result)) or (CompareText(GetSHA256OfFile(Result), Expected) <> 0) then
     RaiseException('The installed ' + Relative + ' changed; its files were preserved.');
+end;
+
+{ Read the one native hook report. Only direct client and skipped fields
+  can leave the parser. Other fields are skipped by JSON structure. }
+function HookJsonPeek(const Text: String; var Cursor: Integer): Char;
+begin
+  while (Cursor <= Length(Text)) and
+    (Pos(Text[Cursor], ' ' + #9 + #10 + #13) > 0) do
+    Cursor := Cursor + 1;
+  Result := #0;
+  if Cursor <= Length(Text) then Result := Text[Cursor];
+end;
+
+function HookJsonTake(const Text: String; var Cursor: Integer; Expected: Char): Boolean;
+begin
+  Result := HookJsonPeek(Text, Cursor) = Expected;
+  if Result then Cursor := Cursor + 1;
+end;
+
+function HookJsonString(const Text: String; var Cursor: Integer; var Value: String): Boolean;
+var
+  Ch: Char;
+  Code: Integer;
+begin
+  Result := False;
+  Value := '';
+  if not HookJsonTake(Text, Cursor, '"') then Exit;
+  while Cursor <= Length(Text) do begin
+    Ch := Text[Cursor];
+    Cursor := Cursor + 1;
+    if Ch = '"' then begin
+      Result := True;
+      Exit;
+    end;
+    if Ch = '\' then begin
+      if Cursor > Length(Text) then Exit;
+      Ch := Text[Cursor];
+      Cursor := Cursor + 1;
+      if Ch = 'u' then begin
+        if Cursor + 3 > Length(Text) then Exit;
+        Code := StrToIntDef('$' + Copy(Text, Cursor, 4), -1);
+        if (Code < 0) or (Code > 65535) then Exit;
+        Ch := Chr(Code);
+        Cursor := Cursor + 4;
+      end else if Pos(Ch, '"\/bfnrt') = 0 then
+        Exit
+      else if Pos(Ch, 'bfnrt') > 0 then
+        Ch := ' ';
+    end else if Ord(Ch) < 32 then
+      Exit;
+    if (Ord(Ch) < 32) or (Ord(Ch) = 127) or (Ord(Ch) = $2028) or (Ord(Ch) = $2029) then Ch := ' ';
+    if Length(Value) < 512 then Value := Value + Ch;
+  end;
+end;
+
+function HookJsonDigits(const Text: String; var Cursor: Integer): Boolean;
+var
+  Start: Integer;
+begin
+  Start := Cursor;
+  while (Cursor <= Length(Text)) and (Pos(Text[Cursor], '0123456789') > 0) do
+    Cursor := Cursor + 1;
+  Result := Cursor > Start;
+end;
+
+function HookJsonSkip(const Text: String; var Cursor: Integer; Depth: Integer): Boolean;
+var
+  Ch, Closing: Char;
+  Ignored: String;
+begin
+  Result := False;
+  if Depth > 12 then Exit;
+  Ch := HookJsonPeek(Text, Cursor);
+  if Ch = '"' then begin
+    Result := HookJsonString(Text, Cursor, Ignored);
+    Exit;
+  end;
+  if (Ch = '{') or (Ch = '[') then begin
+    Closing := ']';
+    if Ch = '{' then Closing := '}';
+    Cursor := Cursor + 1;
+    if HookJsonTake(Text, Cursor, Closing) then begin
+      Result := True;
+      Exit;
+    end;
+    repeat
+      if Ch = '{' then
+        if not HookJsonString(Text, Cursor, Ignored) or not HookJsonTake(Text, Cursor, ':') then Exit;
+      if not HookJsonSkip(Text, Cursor, Depth + 1) then Exit;
+    until not HookJsonTake(Text, Cursor, ',');
+    Result := HookJsonTake(Text, Cursor, Closing);
+    Exit;
+  end;
+  case Ch of
+    't': Ignored := 'true';
+    'f': Ignored := 'false';
+    'n': Ignored := 'null';
+  else
+    Ignored := '';
+  end;
+  if Ignored <> '' then begin
+    Result := Copy(Text, Cursor, Length(Ignored)) = Ignored;
+    if Result then Cursor := Cursor + Length(Ignored);
+    Exit;
+  end;
+  if Ch = '-' then Cursor := Cursor + 1;
+  if Cursor > Length(Text) then Exit;
+  if Text[Cursor] = '0' then Cursor := Cursor + 1
+  else if not HookJsonDigits(Text, Cursor) then Exit;
+  if (Cursor <= Length(Text)) and (Text[Cursor] = '.') then begin
+    Cursor := Cursor + 1;
+    if not HookJsonDigits(Text, Cursor) then Exit;
+  end;
+  if (Cursor <= Length(Text)) and (Pos(Text[Cursor], 'eE') > 0) then begin
+    Cursor := Cursor + 1;
+    if (Cursor <= Length(Text)) and (Pos(Text[Cursor], '+-') > 0) then Cursor := Cursor + 1;
+    if not HookJsonDigits(Text, Cursor) then Exit;
+  end;
+  Result := True;
+end;
+
+{ The native skipped sentence can itself include a recovery path. Keep
+  its reason in the log without copying any input-dependent text. }
+function HookRefusalReason(const Reason: String): String;
+var
+  Detail: String;
+begin
+  Detail := Lowercase(Reason);
+  if Pos('invalid json configuration', Detail) > 0 then
+    Result := 'The hook configuration is not valid JSON.'
+  else if Pos('another configuration edit is active', Detail) > 0 then
+    Result := 'Another configuration edit is active.'
+  else if Pos('configuration edit outcome is unknown', Detail) > 0 then
+    Result := 'AIRK could not confirm whether the configuration edit completed.'
+  else if (Pos('concurrent version was retained', Detail) > 0) or
+    (Pos('changed while', Detail) > 0) or (Pos('binding changed', Detail) > 0) then
+    Result := 'The configuration changed during the edit.'
+  else if (Pos('linked configuration files', Detail) > 0) or
+    (Pos('redirected configuration folders', Detail) > 0) then
+    Result := 'The configuration is linked or redirected.'
+  else if (Pos('recovery copies for this settings folder', Detail) > 0) or
+    (Pos('requires manual review before another edit', Detail) > 0) then
+    Result := 'A previous configuration edit needs review.'
+  else if Pos('the target was not replaced', Detail) > 0 then
+    Result := 'AIRK could not replace the configuration file.'
+  else if Pos('access is denied', Detail) > 0 then
+    Result := 'AIRK could not access the configuration file.'
+  else
+    Result := 'AIRK could not safely edit the configuration.';
+end;
+
+function HookClientRefusal(const Text: String; var Cursor: Integer; var Refusal: String): Boolean;
+var
+  Key, Client, Reason: String;
+  I: Integer;
+begin
+  Result := False;
+  Refusal := '';
+  Client := '';
+  Reason := '';
+  if not HookJsonTake(Text, Cursor, '{') then Exit;
+  repeat
+    if not HookJsonString(Text, Cursor, Key) or not HookJsonTake(Text, Cursor, ':') then Exit;
+    if Key = 'client' then begin
+      if (Client <> '') or not HookJsonString(Text, Cursor, Client) then Exit;
+    end else if Key = 'skipped' then begin
+      if (Reason <> '') or not HookJsonString(Text, Cursor, Reason) or (Trim(Reason) = '') then Exit;
+    end else if not HookJsonSkip(Text, Cursor, 0) then Exit;
+  until not HookJsonTake(Text, Cursor, ',');
+  if not HookJsonTake(Text, Cursor, '}') or (Client = '') or (Length(Client) > 64) then Exit;
+  for I := 1 to Length(Client) do
+    if Pos(Client[I], 'abcdefghijklmnopqrstuvwxyz0123456789_-') = 0 then Exit;
+  if Reason <> '' then
+    Refusal := 'Could not remove ' + Uppercase(Copy(Client, 1, 1)) + Copy(Client, 2, Length(Client)) +
+      ' hooks: ' + HookRefusalReason(Reason);
+  Result := True;
+end;
+
+function HookRefusals(const Text: String; var Refusals: TArrayOfString): Boolean;
+var
+  Cursor, Count: Integer;
+  Key, Action, Refusal: String;
+  HasClients: Boolean;
+begin
+  Result := False;
+  Cursor := 1;
+  Action := '';
+  HasClients := False;
+  SetArrayLength(Refusals, 0);
+  if (Length(Text) > 262144) or not HookJsonTake(Text, Cursor, '{') then Exit;
+  repeat
+    if not HookJsonString(Text, Cursor, Key) or not HookJsonTake(Text, Cursor, ':') then Exit;
+    if Key = 'action' then begin
+      if (Action <> '') or not HookJsonString(Text, Cursor, Action) then Exit;
+    end else if Key = 'clients' then begin
+      if HasClients or not HookJsonTake(Text, Cursor, '[') then Exit;
+      HasClients := True;
+      if not HookJsonTake(Text, Cursor, ']') then begin
+        repeat
+          if not HookClientRefusal(Text, Cursor, Refusal) then Exit;
+          if Refusal <> '' then begin
+            Count := GetArrayLength(Refusals);
+            SetArrayLength(Refusals, Count + 1);
+            Refusals[Count] := Refusal;
+          end;
+        until not HookJsonTake(Text, Cursor, ',');
+        if not HookJsonTake(Text, Cursor, ']') then Exit;
+      end;
+    end else if not HookJsonSkip(Text, Cursor, 0) then Exit;
+  until not HookJsonTake(Text, Cursor, ',');
+  Result := (Action = 'remove-all') and HasClients and HookJsonTake(Text, Cursor, '}') and
+    (HookJsonPeek(Text, Cursor) = #0) and (Cursor > Length(Text));
+end;
+
+procedure RemoveAgentHooks;
+var
+  Code, I: Integer;
+  Output: TExecOutput;
+  Refusals: TArrayOfString;
+begin
+  try
+    if not ExecAndCaptureOutput(InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}'),
+      'agents hooks remove-all --output json', '', SW_HIDE,
+      ewWaitUntilTerminated, Code, Output) then begin
+      Log('AIRK could not start agent hook removal.');
+      Exit;
+    end;
+    if Output.Error or (GetArrayLength(Output.StdOut) <> 1) then begin
+      Log('AIRK could not read the hook removal report (exit ' + IntToStr(Code) + ').');
+      Exit;
+    end;
+    if not HookRefusals(Output.StdOut[0], Refusals) then
+      Log('AIRK could not read the hook removal report (exit ' + IntToStr(Code) + ').')
+    else if (Code <> 0) and (GetArrayLength(Refusals) = 0) then
+      Log('AIRK hook removal exited with ' + IntToStr(Code) + ' without reporting a client refusal.')
+    else
+      for I := 0 to GetArrayLength(Refusals) - 1 do Log(Refusals[I]);
+  except
+    Log('AIRK could not capture the hook removal report.');
+  end;
 end;
 
 function UninstallSourceImage: String;
@@ -1302,6 +1608,38 @@ begin
     Result := 'Setup details are unavailable. See leftovers.txt beside the retained setup request if the report is available.';
 end;
 
+function CommandOnUserPath: Boolean;
+var
+  PathExists: Boolean;
+begin
+  Result := HasPathEntry(ReadUserPath(PathExists), UserPathEntry);
+end;
+
+procedure RetirePreviousManagementShortcut;
+var
+  Previous: String;
+  Shell, Shortcut: Variant;
+begin
+  { In-place setup can leave the previous icon alongside the renamed one.
+    Remove it only when its name, target, arguments and description match
+    the old Inno shortcut for this installation. }
+  if (PlacementKind = 'install') or
+    (not FileExists(ExpandConstant('{userprograms}\AIRK Management.lnk'))) then Exit;
+  Previous := ExpandConstant('{userprograms}\AIRK Admin.lnk');
+  if not FileExists(Previous) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Previous);
+    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\bin\airk.exe')) = 0) and
+      (Shortcut.Arguments = 'open') and
+      (Shortcut.Description = 'Open the AIRK admin pages in your browser') then
+      if not DeleteFile(Previous) then
+        Log('The earlier AIRK shortcut could not be removed.');
+  except
+    Log('The earlier AIRK shortcut could not be reviewed.');
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
@@ -1309,11 +1647,15 @@ begin
       InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}');
       { The same operation and retained image complete after placed-image checks. }
       InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
-      if ((RecoveryOperation = '') or RecoveryCompletion) and
-        (RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then
-        RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
-          SetupCompletionFailure(SetupOperation));
+      if (RecoveryOperation = '') or RecoveryCompletion then begin
+        if RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0 then
+          RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
+            SetupCompletionFailure(SetupOperation));
+        { The native setup result verifies Health when startup was requested. }
+        StartConfirmed := StartAfterSetup;
+      end;
       AddOwnedUserPath;
+      CommandPathAvailable := CommandOnUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
       if RunSetup(PreflightImage(SetupOperation),
         ExtractFileDir(SetupOperation) + '\operation-request.json', '--seal-inno') <> 0 then
@@ -1322,6 +1664,8 @@ begin
       if not SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('complete' + #10 + 'operation_sha256=' + GetSHA256OfFile(ExtractFileDir(SetupOperation) + '\operation-request.json') + #10), False) then
         RaiseException('AIRK could not retain its wrapper completion diagnostic.');
+      RetirePreviousManagementShortcut;
+      FinalizationSucceeded := True;
       if not WizardSilent then begin
         try
           ShowSetupLeftovers(SetupOperation);
@@ -1495,7 +1839,7 @@ begin
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
-      MaintainHookEntries('remove');
+      RemoveAgentHooks;
       if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then
         RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 +
           SetupFailure(Operation));

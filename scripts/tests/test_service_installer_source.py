@@ -99,19 +99,103 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)
         self.assertIn("SetupOperation, '--prepare' + AliasArguments", prepare)
 
-    def test_uninstall_removes_each_clients_hooks_and_logs_refusals(self):
+    def test_uninstall_uses_the_native_hook_roster_once(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        start = text.index("procedure MaintainClientHookEntries")
-        maintenance = text[start:text.index("\nend;", text.index("procedure MaintainHookEntries", start))]
-        self.assertIn("'agents hooks ' + Action + ' --client ' + Client", maintenance)
-        self.assertIn("Log('airk ' + Args + ' could not start')", maintenance)
-        self.assertIn("else if Code <> 0 then\n    Log('airk ' + Args", maintenance)
-        self.assertEqual(
-            re.findall(r"MaintainClientHookEntries\(Action, '([^']+)'\);", maintenance),
-            ["claude", "codex", "copilot"],
+        self.assertEqual(re.findall(r"""['"]agents hooks [^'"]+['"]""", text),
+                         ["'agents hooks remove-all --output json'"])
+        self.assertEqual(text.count("RemoveAgentHooks;"), 2)  # declaration and call
+        self.assertNotIn("MaintainHookEntries", text)
+        self.assertNotIn("MaintainClientHookEntries", text)
+        removal = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertLess(removal.index("AcquireWrapperLease"), removal.index("RemoveAgentHooks;"))
+        self.assertLess(removal.index("RemoveAgentHooks;"), removal.index("RunSetup(Image, Operation, '')"))
+
+    def test_hook_cleanup_logs_projected_reasons_even_on_nonzero_exit(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        cleanup = text[text.index("procedure RemoveAgentHooks"):text.index("function UninstallSourceImage")]
+        self.assertIn("if not HookRefusals(Output.StdOut[0], Refusals) then", cleanup)
+        self.assertIn("(Code <> 0) and (GetArrayLength(Refusals) = 0)", cleanup)
+        self.assertEqual(re.findall(r"Log\(([^\n]*)\)", cleanup)[-2:], [
+            "Refusals[I]", "'AIRK could not capture the hook removal report.'",
+        ])
+        self.assertNotIn("Output.StdErr", cleanup)
+        self.assertNotIn("GetExceptionMessage", cleanup)
+        client = text[text.index("function HookClientRefusal"):text.index("function HookRefusals")]
+        self.assertEqual(re.findall(r"Key = '([^']+)'", client), ["client", "skipped"])
+        self.assertIn("else if not HookJsonSkip(Text, Cursor, 0) then Exit;", client)
+        self.assertIn("' hooks: ' + HookRefusalReason(Reason)", client)
+        reason = text[text.index("function HookRefusalReason"):text.index("function HookClientRefusal")]
+        self.assertIn("AIRK could not confirm whether the configuration edit completed.", reason)
+        self.assertIn("The hook configuration is not valid JSON.", reason)
+        self.assertIn("AIRK could not safely edit the configuration.", reason)
+        for line in re.findall(r"Result := ([^;\n]+)", reason):
+            self.assertRegex(line, r"^'[^']+'$")  # no native skipped message or private path
+
+    def test_plan_title_and_consent_stay_tied_to_the_native_plan(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        wizard = text[text.index("function NextButtonClick"):text.index("function SetupSucceeded")]
+        self.assertLess(wizard.index("Result := LoadPlan(Text);"), wizard.index("if NeedsAcknowledgement then begin"))
+        self.assertIn("DisclosurePage.Caption := 'Earlier AIRK installations';", wizard)
+        self.assertIn("DisclosurePage.Caption := 'Review the installation plan';", wizard)
+        self.assertIn("Setup has not changed anything yet. Read what it will do, then click Next.", wizard)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
+
+    def test_fresh_and_post_reset_finish_guide_the_first_folder(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("Result := (PlacementKind = 'install') and not KeepsIndexes", text)
+        self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", text)
+        self.assertIn("else if FirstFolder and ServiceReady then", text)
+        self.assertIn("Add a folder to index in AIRK Management, then search it in the Workbench.", text)
+        self.assertIn("For VS Code, install the AIRK extension from the Marketplace.", text)
+        self.assertIn("Open AIRK Management to add your first folder", text)
+
+    def test_upgrade_and_repair_finish_report_kept_indexes(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        for placement in ("upgrade", "repair"):
+            with self.subTest(placement=placement):
+                self.assertIn(f"PlacementKind := '{placement}'", plan)
+                self.assertIn("KeepsIndexes := (PlacementKind <> 'install')", plan)
+                self.assertIn("if PreservedIndexes then", text)
+                self.assertIn("Your indexes and settings were kept.", text)
+                self.assertIn("Result := 'Open AIRK Management';", text)
+
+    def test_finish_only_claims_service_start_and_path_when_confirmed(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
+        self.assertLess(post.index("RunSetup(PreflightImage"), post.index("StartConfirmed := StartAfterSetup;"))
+        self.assertIn("CommandPathAvailable := CommandOnUserPath;", post)
+        self.assertIn("Result := HasPathEntry(ReadUserPath(PathExists), UserPathEntry);", text)
+        self.assertIn("Result := 'AIRK Service is installed';", text)
+        self.assertIn("if ServiceReady then Result := Result + ' and running';", text)
+        self.assertRegex(text, r"if PathAvailable then begin\n[^\n]*'Open a new terminal to use airk';")
+        self.assertIn("FinishText(StartConfirmed, KeepsIndexes,\n        GuidesFirstFolder, CommandPathAvailable", text)
+
+    def test_failed_and_silent_finishes_do_not_launch_management(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("Result := FinalizationSucceeded and not FinalizationFailed and StartConfirmed;", text)
+        self.assertIn("WizardForm.FinishedHeadingLabel.Caption := 'AIRK setup needs recovery';", text)
+        self.assertIn("WizardForm.FinishedLabel.Caption := FinalizationError;", text)
+        self.assertIn(
+            r'Filename: "{app}\bin\airk.exe"; Parameters: "open --page overview"; '
+            'Description: "{code:ManagementLaunchDescription}"; Flags: postinstall nowait skipifsilent runhidden; '
+            'Check: SetupSucceeded', text,
         )
-        self.assertIn("MaintainHookEntries('remove');", text)
-        self.assertNotIn("MaintainHookEntries('repair');", text)
+        self.assertIn(
+            r'Name: "{userprograms}\AIRK Management"; Filename: "{app}\bin\airk.exe"; Parameters: "open";',
+            text,
+        )
+
+    def test_in_place_setup_retires_only_the_matching_old_shortcut(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        cleanup = text[text.index("procedure RetirePreviousManagementShortcut"):text.index("procedure CurStepChanged")]
+        self.assertIn("if (PlacementKind = 'install') or", cleanup)
+        self.assertIn(r"FileExists(ExpandConstant('{userprograms}\AIRK Management.lnk'))", cleanup)
+        self.assertIn(r"Previous := ExpandConstant('{userprograms}\AIRK Admin.lnk');", cleanup)
+        self.assertIn(r"CompareText(Shortcut.TargetPath, ExpandConstant('{app}\bin\airk.exe')) = 0", cleanup)
+        self.assertIn("Shortcut.Arguments = 'open'", cleanup)
+        self.assertIn("Shortcut.Description = 'Open the AIRK admin pages in your browser'", cleanup)
+        self.assertIn("if not DeleteFile(Previous) then", cleanup)
 
     def test_uninstall_choice_defaults_to_keep_and_precedes_native_setup(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -544,6 +628,10 @@ end;
             self.assertNotRegex(source, r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData)\b")
             self.assertNotIn("1A421FBD-1C33-47AD-9770-AE490F2737CF", source)
             self.assertNotIn("{localappdata}", source.lower())
+            self.assertNotIn("{userprograms}", source.lower())
+            self.assertNotIn("[Run]", source)
+            self.assertNotIn("WScript.Shell", source)
+            self.assertNotIn("agents hooks remove-all --output json", source)
 
     @unittest.skipUnless(sys.platform == "win32", "requires a Windows desktop")
     def test_noninstaller_child_inherits_the_private_desktop(self):

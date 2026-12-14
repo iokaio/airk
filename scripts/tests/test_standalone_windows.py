@@ -98,7 +98,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         script = windows.SERVICE_SCRIPT.read_text()
         self.assertIn("ChangesEnvironment=yes", script)
         setup = script[script.index("procedure CurStepChanged"):script.index("function InitializeUninstall")]
-        completion = setup.index("(RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then")
+        completion = setup.index("if RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0 then")
         failure = setup.index("SetupCompletionFailure(SetupOperation));")
         self.assertLess(completion, failure)
         self.assertLess(failure, setup.index("AddOwnedUserPath;"))
@@ -137,7 +137,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         confirmed = script[script.index(hook):]
         self.assertIn("if CurUninstallStep = usUninstall then begin", confirmed)
         for guard in ("if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')", "if not ChooseUninstallData(Purge) then Abort;"):
-            for action in ("WriteOperation('uninstall'", "AcquireWrapperLease(", "MaintainHookEntries('remove')",
+            for action in ("WriteOperation('uninstall'", "AcquireWrapperLease(", "RemoveAgentHooks;",
                            "RunSetup(Image, Operation", "RemoveOwnedUserPath;"):
                 self.assertLess(confirmed.index(guard), confirmed.index(action))
         failure = confirmed[confirmed.index("except"):]

@@ -449,7 +449,8 @@ def isolate_source(source, work, name):
     source = replace_routine(source, "procedure RegisterPreviousData(PreviousDataKey: Integer);", "  Log('Fixture leaves uninstall registration untouched');")
     source = replace_routine(source, "function ReadUserPath(var HadValue: Boolean): String;", "  HadValue := False;\n  Result := '';")
     source = replace_routine(source, "procedure WriteUserPath(const Expected: String; ExpectedExists: Boolean;\n  const After: String; DeleteEmpty: Boolean);", "  RaiseException('Fixture attempted to write the real PATH');")
-    source = replace_routine(source, "procedure MaintainHookEntries(const Action: String);", "  Log('Fixture leaves agent configuration untouched');")
+    source = replace_routine(source, "procedure RemoveAgentHooks;", "  Log('Fixture leaves agent configuration untouched');")
+    source = replace_routine(source, "procedure RetirePreviousManagementShortcut;", "  Log('Fixture leaves existing shortcuts untouched');")
     if predecessor_app_id in source or re.search(r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData|Reg[A-Z]\w+)\b|\[Registry\]", source):
         raise ValueError("fixture source retains ambient registry access")
     return source
