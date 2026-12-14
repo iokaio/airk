@@ -26,7 +26,7 @@ thread_local! {
 /// Test-local interleaving after staging, without changing release execution.
 /// Visible only within the owning config module and its external test module.
 #[cfg(test)]
-pub(super) fn with_before_publish<T>(
+pub(in crate::agents) fn with_before_publish<T>(
     observer: impl FnOnce(&Path) + 'static,
     run: impl FnOnce() -> T,
 ) -> T {

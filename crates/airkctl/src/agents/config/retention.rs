@@ -49,7 +49,7 @@ type Result<T> = std::result::Result<T, EditFailure>;
 thread_local! { static FAIL_FINAL_RECORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 #[cfg(test)]
-fn with_final_record_failure<T>(run: impl FnOnce() -> T) -> T {
+pub(in crate::agents) fn with_final_record_failure<T>(run: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {

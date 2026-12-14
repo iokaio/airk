@@ -57,13 +57,18 @@ fn edit_failed(error: config::EditFailure) -> ErrorLine {
     line
 }
 
-fn annotate_recovery_copy_unavailable(action: &mut Value, error: Option<&config::EditFailure>) {
-    if error.is_some_and(|error| error.kind == config::EditFailureKind::RecoveryCopyUnavailable) {
-        action["reason"] = serde_json::to_value(
-            airk_core::agent_manual::AgentConfigRefusalReason::RecoveryCopyUnavailable,
-        )
-        .expect("agent refusal reason is serializable");
-    }
+fn annotate_edit_failure(action: &mut Value, error: Option<&config::EditFailure>) {
+    use airk_core::agent_manual::AgentConfigRefusalReason;
+    let Some(error) = error else { return };
+    let reason = match error.kind {
+        config::EditFailureKind::RecoveryCopyUnavailable => {
+            AgentConfigRefusalReason::RecoveryCopyUnavailable
+        }
+        config::EditFailureKind::ConflictRetained => AgentConfigRefusalReason::ConflictRetained,
+        config::EditFailureKind::OutcomeUnknown => AgentConfigRefusalReason::OutcomeUnknown,
+        config::EditFailureKind::Refused => return,
+    };
+    action["reason"] = serde_json::to_value(reason).expect("agent refusal reason is serializable");
 }
 
 fn edit_failed_at(
@@ -667,7 +672,7 @@ pub fn repair(inputs: &Inputs<'_>, _replacement: Option<Incarnation>) -> Result<
             "changed": outcome.as_ref().ok().map(|edit| edit.changed),
             "error": outcome.as_ref().err().map(|error| error.to_string()),
         });
-        annotate_recovery_copy_unavailable(&mut action, outcome.as_ref().err());
+        annotate_edit_failure(&mut action, outcome.as_ref().err());
         include_recovery(
             &mut action,
             outcome.ok().and_then(|edit| edit.recovery).as_deref(),
@@ -720,7 +725,7 @@ pub fn remove(
             "changed": outcome.as_ref().ok().map(|edit| edit.changed),
             "error": outcome.as_ref().err().map(|error| error.to_string()),
         });
-        annotate_recovery_copy_unavailable(&mut action, outcome.as_ref().err());
+        annotate_edit_failure(&mut action, outcome.as_ref().err());
         include_recovery(
             &mut action,
             outcome.ok().and_then(|edit| edit.recovery).as_deref(),
@@ -771,6 +776,92 @@ fn selected_entries<'a>(
         }
     }
     Ok(selected.iter().collect())
+}
+
+#[cfg(test)]
+mod retained_action_tests {
+    use super::{Inputs, config, remove};
+    use serde_json::{Value, json};
+    use std::{fs, path::Path};
+
+    const ORIGINAL: &str = r#"{"mcpServers":{"airk":{"command":"airk"}},"keep":true}"#;
+    const CONCURRENT: &str =
+        r#"{"mcpServers":{"airk":{"command":"airk"}},"keep":"later user edit"}"#;
+
+    fn removal_inputs(root: &Path) -> Inputs<'_> {
+        Inputs {
+            control: root,
+            version: env!("CARGO_PKG_VERSION"),
+            airkctl: root,
+            projects: vec![root.to_path_buf()],
+            user: false,
+        }
+    }
+
+    fn assert_unconfirmed_action(result: Value, file: &Path, expected: &str, message: &str) {
+        let mut receipts = fs::read_dir(file.parent().unwrap().join(".airk/agent-edits/v1"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path().join("receipt.json"))
+            .filter(|receipt| receipt.is_file());
+        let receipt = receipts.next().expect("one retained receipt");
+        assert!(receipts.next().is_none());
+        let error = result["actions"][0]["error"]
+            .as_str()
+            .expect("native error text");
+        assert!(error.starts_with(message), "{error}");
+        assert!(error.contains(&receipt.display().to_string()), "{error}");
+        assert_eq!(
+            result,
+            json!({"schema":1,"actions":[{
+                "file":file,"serverKey":"airk","connectionId":null,"changed":null,
+                "error":error,"reason":expected
+            }],"blockers":[]})
+        );
+        let current: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(current["keep"], true);
+        assert!(current["mcpServers"].get("airk").is_none());
+    }
+
+    #[test]
+    fn remove_reports_conflict_retained_with_its_receipt_and_no_recovery_claim() {
+        if !airk_ipc::test_support::enter_isolated_git_test() {
+            return;
+        }
+        let fixture = config::EditableFixture::new();
+        let file = fixture.path().join(".mcp.json");
+        fs::write(&file, ORIGINAL).unwrap();
+        let result = config::with_before_publish(
+            |path| fs::write(path, CONCURRENT).unwrap(),
+            || remove(&removal_inputs(fixture.path()), None, &[]),
+        )
+        .unwrap();
+        assert_unconfirmed_action(
+            result,
+            &file,
+            "conflict_retained",
+            "The proposed edit was published",
+        );
+    }
+
+    #[test]
+    fn remove_reports_outcome_unknown_when_final_receipt_fails() {
+        if !airk_ipc::test_support::enter_isolated_git_test() {
+            return;
+        }
+        let fixture = config::EditableFixture::new();
+        let file = fixture.path().join(".mcp.json");
+        fs::write(&file, ORIGINAL).unwrap();
+        let result = config::with_final_record_failure(|| {
+            remove(&removal_inputs(fixture.path()), None, &[])
+        })
+        .unwrap();
+        assert_unconfirmed_action(
+            result,
+            &file,
+            "outcome_unknown",
+            "Configuration edit outcome is unknown.",
+        );
+    }
 }
 
 #[cfg(test)]

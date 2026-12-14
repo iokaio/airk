@@ -831,9 +831,12 @@ the latter uses the existing outcome-unknown exit class. Conflict explicitly
 discloses that proposed bytes may be published. Under U110 connect names no
 connection; the private manual-recovery location remains visible on later
 failure.
-Repair/remove preserve per-action errors and add
-`reason: recovery_copy_unavailable` only when a retention prerequisite fails
-before publication. No restore/discard capability is advertised; record
+Repair/remove preserve per-action errors and omit `reason` for a general
+refusal. The optional `recovery_copy_unavailable` reason identifies a retention
+prerequisite that failed before publication. `conflict_retained` and
+`outcome_unknown` keep `changed: null` and the native error naming the receipt
+to inspect. Neither includes a `recovery` object. No restore/discard capability
+is advertised; record
 fixtures do not qualify native publication by themselves.
 
 `fixtures/wire/airkctl_session_frames.json`, `fixtures/split/i2/exit_codes.json`,

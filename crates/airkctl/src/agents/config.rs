@@ -36,6 +36,8 @@ mod toml;
 mod writer_test_support;
 #[cfg(test)]
 pub(crate) use writer_test_support::Editable as EditableFixture;
+#[cfg(test)]
+pub(in crate::agents) use {io::with_before_publish, retention::with_final_record_failure};
 
 pub(crate) use crate::contract::{Agent, Class, Entry, Scope, Transport};
 pub(crate) use classify::{Classifier, FileReport, revalidate_entry};
