@@ -961,7 +961,7 @@ function walk(frame){
    icon(i<frame.done?'check':'circle',i<frame.done?'done':'muted')+esc(name)+'</h2>'+
    (opened===i?'<p>'+esc(frame.stepNote||desc)+'</p><div class="actions">'+button(frame.stepAction||action,{primary:true})+
     (i===4?button('Open Agents'):'')+'</div>':'')+'</section>').join('')+'</div><figure class="walkfigure">'+
-   '<img alt="'+(opened<3?'Saved files feed a published text index.':'The agent retrieves evidence from a local index.')+'" src="'+media+'"></figure></div></article>';
+   '<img alt="'+(opened<3?'Saved files feed a published text index.':'The agent retrieves evidence from a local index.')+'" src'+'="'+media+'"></figure></div></article>';
 }
 function toast(message,actions,{type='notice',source='AIRK',progress=false}={}){
  const symbol=type==='error'?'error':type==='warn'?'warn':progress?'spin':'circle';
