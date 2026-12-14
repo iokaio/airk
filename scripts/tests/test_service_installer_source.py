@@ -110,26 +110,23 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(removal.index("AcquireWrapperLease"), removal.index("RemoveAgentHooks;"))
         self.assertLess(removal.index("RemoveAgentHooks;"), removal.index("RunSetup(Image, Operation, '')"))
 
-    def test_hook_cleanup_logs_projected_reasons_even_on_nonzero_exit(self):
+    def test_hook_cleanup_logs_one_fixed_notice_without_native_output(self):
         text = SCRIPT.read_text(encoding="utf-8")
         cleanup = text[text.index("procedure RemoveAgentHooks"):text.index("function UninstallSourceImage")]
-        self.assertIn("if not HookRefusals(Output.StdOut[0], Refusals) then", cleanup)
-        self.assertIn("(Code <> 0) and (GetArrayLength(Refusals) = 0)", cleanup)
-        self.assertEqual(re.findall(r"Log\(([^\n]*)\)", cleanup)[-2:], [
-            "Refusals[I]", "'AIRK could not capture the hook removal report.'",
+        self.assertIn("ExecAndCaptureOutput(InstalledBinary(", cleanup)
+        self.assertIn("if not Output.Error and (GetArrayLength(Output.StdOut) = 1) then", cleanup)
+        self.assertIn("Trim(Output.StdOut[0]) <> ''", cleanup)
+        self.assertIn("""Pos('"skipped":', Output.StdOut[0]) = 0""", cleanup)
+        self.assertIn("if (Code <> 0) or not ReportComplete then", cleanup)
+        self.assertEqual(re.findall(r"Log\(([^\n]*)\)", cleanup), [
+            "'AIRK could not start agent hook removal.'",
+            "'AIRK could not remove every agent hook entry (exit ' + IntToStr(Code) + ').'",
+            "'AIRK could not capture the hook removal report.'",
         ])
+        self.assertNotIn("HookJson", text)
+        self.assertNotIn("HookRefusals", text)
         self.assertNotIn("Output.StdErr", cleanup)
         self.assertNotIn("GetExceptionMessage", cleanup)
-        client = text[text.index("function HookClientRefusal"):text.index("function HookRefusals")]
-        self.assertEqual(re.findall(r"Key = '([^']+)'", client), ["client", "skipped"])
-        self.assertIn("else if not HookJsonSkip(Text, Cursor, 0) then Exit;", client)
-        self.assertIn("' hooks: ' + HookRefusalReason(Reason)", client)
-        reason = text[text.index("function HookRefusalReason"):text.index("function HookClientRefusal")]
-        self.assertIn("AIRK could not confirm whether the configuration edit completed.", reason)
-        self.assertIn("The hook configuration is not valid JSON.", reason)
-        self.assertIn("AIRK could not safely edit the configuration.", reason)
-        for line in re.findall(r"Result := ([^;\n]+)", reason):
-            self.assertRegex(line, r"^'[^']+'$")  # no native skipped message or private path
 
     def test_plan_title_and_consent_stay_tied_to_the_native_plan(self):
         text = SCRIPT.read_text(encoding="utf-8")

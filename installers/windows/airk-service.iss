@@ -1193,221 +1193,11 @@ end;
 
 { Read the one native hook report. Only direct client and skipped fields
   can leave the parser. Other fields are skipped by JSON structure. }
-function HookJsonPeek(const Text: String; var Cursor: Integer): Char;
-begin
-  while (Cursor <= Length(Text)) and
-    (Pos(Text[Cursor], ' ' + #9 + #10 + #13) > 0) do
-    Cursor := Cursor + 1;
-  Result := #0;
-  if Cursor <= Length(Text) then Result := Text[Cursor];
-end;
-
-function HookJsonTake(const Text: String; var Cursor: Integer; Expected: Char): Boolean;
-begin
-  Result := HookJsonPeek(Text, Cursor) = Expected;
-  if Result then Cursor := Cursor + 1;
-end;
-
-function HookJsonString(const Text: String; var Cursor: Integer; var Value: String): Boolean;
-var
-  Ch: Char;
-  Code: Integer;
-begin
-  Result := False;
-  Value := '';
-  if not HookJsonTake(Text, Cursor, '"') then Exit;
-  while Cursor <= Length(Text) do begin
-    Ch := Text[Cursor];
-    Cursor := Cursor + 1;
-    if Ch = '"' then begin
-      Result := True;
-      Exit;
-    end;
-    if Ch = '\' then begin
-      if Cursor > Length(Text) then Exit;
-      Ch := Text[Cursor];
-      Cursor := Cursor + 1;
-      if Ch = 'u' then begin
-        if Cursor + 3 > Length(Text) then Exit;
-        Code := StrToIntDef('$' + Copy(Text, Cursor, 4), -1);
-        if (Code < 0) or (Code > 65535) then Exit;
-        Ch := Chr(Code);
-        Cursor := Cursor + 4;
-      end else if Pos(Ch, '"\/bfnrt') = 0 then
-        Exit
-      else if Pos(Ch, 'bfnrt') > 0 then
-        Ch := ' ';
-    end else if Ord(Ch) < 32 then
-      Exit;
-    if (Ord(Ch) < 32) or (Ord(Ch) = 127) or (Ord(Ch) = $2028) or (Ord(Ch) = $2029) then Ch := ' ';
-    if Length(Value) < 512 then Value := Value + Ch;
-  end;
-end;
-
-function HookJsonDigits(const Text: String; var Cursor: Integer): Boolean;
-var
-  Start: Integer;
-begin
-  Start := Cursor;
-  while (Cursor <= Length(Text)) and (Pos(Text[Cursor], '0123456789') > 0) do
-    Cursor := Cursor + 1;
-  Result := Cursor > Start;
-end;
-
-function HookJsonSkip(const Text: String; var Cursor: Integer; Depth: Integer): Boolean;
-var
-  Ch, Closing: Char;
-  Ignored: String;
-begin
-  Result := False;
-  if Depth > 12 then Exit;
-  Ch := HookJsonPeek(Text, Cursor);
-  if Ch = '"' then begin
-    Result := HookJsonString(Text, Cursor, Ignored);
-    Exit;
-  end;
-  if (Ch = '{') or (Ch = '[') then begin
-    Closing := ']';
-    if Ch = '{' then Closing := '}';
-    Cursor := Cursor + 1;
-    if HookJsonTake(Text, Cursor, Closing) then begin
-      Result := True;
-      Exit;
-    end;
-    repeat
-      if Ch = '{' then
-        if not HookJsonString(Text, Cursor, Ignored) or not HookJsonTake(Text, Cursor, ':') then Exit;
-      if not HookJsonSkip(Text, Cursor, Depth + 1) then Exit;
-    until not HookJsonTake(Text, Cursor, ',');
-    Result := HookJsonTake(Text, Cursor, Closing);
-    Exit;
-  end;
-  case Ch of
-    't': Ignored := 'true';
-    'f': Ignored := 'false';
-    'n': Ignored := 'null';
-  else
-    Ignored := '';
-  end;
-  if Ignored <> '' then begin
-    Result := Copy(Text, Cursor, Length(Ignored)) = Ignored;
-    if Result then Cursor := Cursor + Length(Ignored);
-    Exit;
-  end;
-  if Ch = '-' then Cursor := Cursor + 1;
-  if Cursor > Length(Text) then Exit;
-  if Text[Cursor] = '0' then Cursor := Cursor + 1
-  else if not HookJsonDigits(Text, Cursor) then Exit;
-  if (Cursor <= Length(Text)) and (Text[Cursor] = '.') then begin
-    Cursor := Cursor + 1;
-    if not HookJsonDigits(Text, Cursor) then Exit;
-  end;
-  if (Cursor <= Length(Text)) and (Pos(Text[Cursor], 'eE') > 0) then begin
-    Cursor := Cursor + 1;
-    if (Cursor <= Length(Text)) and (Pos(Text[Cursor], '+-') > 0) then Cursor := Cursor + 1;
-    if not HookJsonDigits(Text, Cursor) then Exit;
-  end;
-  Result := True;
-end;
-
-{ The native skipped sentence can itself include a recovery path. Keep
-  its reason in the log without copying any input-dependent text. }
-function HookRefusalReason(const Reason: String): String;
-var
-  Detail: String;
-begin
-  Detail := Lowercase(Reason);
-  if Pos('invalid json configuration', Detail) > 0 then
-    Result := 'The hook configuration is not valid JSON.'
-  else if Pos('another configuration edit is active', Detail) > 0 then
-    Result := 'Another configuration edit is active.'
-  else if Pos('configuration edit outcome is unknown', Detail) > 0 then
-    Result := 'AIRK could not confirm whether the configuration edit completed.'
-  else if (Pos('concurrent version was retained', Detail) > 0) or
-    (Pos('changed while', Detail) > 0) or (Pos('binding changed', Detail) > 0) then
-    Result := 'The configuration changed during the edit.'
-  else if (Pos('linked configuration files', Detail) > 0) or
-    (Pos('redirected configuration folders', Detail) > 0) then
-    Result := 'The configuration is linked or redirected.'
-  else if (Pos('recovery copies for this settings folder', Detail) > 0) or
-    (Pos('requires manual review before another edit', Detail) > 0) then
-    Result := 'A previous configuration edit needs review.'
-  else if Pos('the target was not replaced', Detail) > 0 then
-    Result := 'AIRK could not replace the configuration file.'
-  else if Pos('access is denied', Detail) > 0 then
-    Result := 'AIRK could not access the configuration file.'
-  else
-    Result := 'AIRK could not safely edit the configuration.';
-end;
-
-function HookClientRefusal(const Text: String; var Cursor: Integer; var Refusal: String): Boolean;
-var
-  Key, Client, Reason: String;
-  I: Integer;
-begin
-  Result := False;
-  Refusal := '';
-  Client := '';
-  Reason := '';
-  if not HookJsonTake(Text, Cursor, '{') then Exit;
-  repeat
-    if not HookJsonString(Text, Cursor, Key) or not HookJsonTake(Text, Cursor, ':') then Exit;
-    if Key = 'client' then begin
-      if (Client <> '') or not HookJsonString(Text, Cursor, Client) then Exit;
-    end else if Key = 'skipped' then begin
-      if (Reason <> '') or not HookJsonString(Text, Cursor, Reason) or (Trim(Reason) = '') then Exit;
-    end else if not HookJsonSkip(Text, Cursor, 0) then Exit;
-  until not HookJsonTake(Text, Cursor, ',');
-  if not HookJsonTake(Text, Cursor, '}') or (Client = '') or (Length(Client) > 64) then Exit;
-  for I := 1 to Length(Client) do
-    if Pos(Client[I], 'abcdefghijklmnopqrstuvwxyz0123456789_-') = 0 then Exit;
-  if Reason <> '' then
-    Refusal := 'Could not remove ' + Uppercase(Copy(Client, 1, 1)) + Copy(Client, 2, Length(Client)) +
-      ' hooks: ' + HookRefusalReason(Reason);
-  Result := True;
-end;
-
-function HookRefusals(const Text: String; var Refusals: TArrayOfString): Boolean;
-var
-  Cursor, Count: Integer;
-  Key, Action, Refusal: String;
-  HasClients: Boolean;
-begin
-  Result := False;
-  Cursor := 1;
-  Action := '';
-  HasClients := False;
-  SetArrayLength(Refusals, 0);
-  if (Length(Text) > 262144) or not HookJsonTake(Text, Cursor, '{') then Exit;
-  repeat
-    if not HookJsonString(Text, Cursor, Key) or not HookJsonTake(Text, Cursor, ':') then Exit;
-    if Key = 'action' then begin
-      if (Action <> '') or not HookJsonString(Text, Cursor, Action) then Exit;
-    end else if Key = 'clients' then begin
-      if HasClients or not HookJsonTake(Text, Cursor, '[') then Exit;
-      HasClients := True;
-      if not HookJsonTake(Text, Cursor, ']') then begin
-        repeat
-          if not HookClientRefusal(Text, Cursor, Refusal) then Exit;
-          if Refusal <> '' then begin
-            Count := GetArrayLength(Refusals);
-            SetArrayLength(Refusals, Count + 1);
-            Refusals[Count] := Refusal;
-          end;
-        until not HookJsonTake(Text, Cursor, ',');
-        if not HookJsonTake(Text, Cursor, ']') then Exit;
-      end;
-    end else if not HookJsonSkip(Text, Cursor, 0) then Exit;
-  until not HookJsonTake(Text, Cursor, ',');
-  Result := (Action = 'remove-all') and HasClients and HookJsonTake(Text, Cursor, '}') and
-    (HookJsonPeek(Text, Cursor) = #0) and (Cursor > Length(Text));
-end;
-
 procedure RemoveAgentHooks;
 var
-  Code, I: Integer;
+  Code: Integer;
   Output: TExecOutput;
-  Refusals: TArrayOfString;
+  ReportComplete: Boolean;
 begin
   try
     if not ExecAndCaptureOutput(InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}'),
@@ -1416,16 +1206,12 @@ begin
       Log('AIRK could not start agent hook removal.');
       Exit;
     end;
-    if Output.Error or (GetArrayLength(Output.StdOut) <> 1) then begin
-      Log('AIRK could not read the hook removal report (exit ' + IntToStr(Code) + ').');
-      Exit;
-    end;
-    if not HookRefusals(Output.StdOut[0], Refusals) then
-      Log('AIRK could not read the hook removal report (exit ' + IntToStr(Code) + ').')
-    else if (Code <> 0) and (GetArrayLength(Refusals) = 0) then
-      Log('AIRK hook removal exited with ' + IntToStr(Code) + ' without reporting a client refusal.')
-    else
-      for I := 0 to GetArrayLength(Refusals) - 1 do Log(Refusals[I]);
+    ReportComplete := False;
+    if not Output.Error and (GetArrayLength(Output.StdOut) = 1) then
+      ReportComplete := (Trim(Output.StdOut[0]) <> '') and
+        (Pos('"skipped":', Output.StdOut[0]) = 0);
+    if (Code <> 0) or not ReportComplete then
+      Log('AIRK could not remove every agent hook entry (exit ' + IntToStr(Code) + ').');
   except
     Log('AIRK could not capture the hook removal report.');
   end;
