@@ -85,7 +85,7 @@ Remedy: [installer-first-run-fix.md](installer-first-run-fix.md).
 | ASTRA-015 | major | Package READMEs say indexes are removed, then that reinstall keeps them | Open | | |
 | grok-035 | major | Unix installers print no next steps; macOS consent message does not name the settings pane | Open | | |
 | SOL-045 | minor | Unix finish commands vary and give generic `~/.local/bin` advice even when no link was made | Open | | |
-| AGY-IN-05 | minor | Uninstaller hook list is hand-written (its claim that other agents' hooks are left behind is wrong) | Open | | |
+| AGY-IN-05 | minor | Uninstaller hook list is hand-written (its claim that other agents' hooks are left behind is wrong) | Open | `d60b79618` | `agents hooks remove-all` landed; the installers call it in SCR-10 |
 | fable-INS-02 | minor | "AIRK Admin" in the shortcut, a VS Code command, the walkthrough and CLI errors | Open | | |
 | AGY-IN-07 | cosmetic | Mojibake dash on line 1 of both `README.txt.in` templates | Open | | |
 
@@ -234,15 +234,15 @@ Remedy: [agent-discovery-fix.md](agent-discovery-fix.md).
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
 | OWNER-01 | blocker | VS Code "Check installed agents and sign-in" is always refused, and the page shows nothing | Open | `2862b5bee`, `aa7186993` (the check runs) | Progress and failure beside the button remain for SCR-06 |
-| grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Open | | |
-| OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Open | | |
+| grok-known-02 | blocker | Browser Connection and Sign-in always "Not checked"; fixed folders; no Gemini; four lists (recorded in this note) | Open | `d60b79618` | Native discovery and Gemini landed; the pages remain for SCR-06 |
+| OPUS-054 | major | Inventory and Connection columns (recorded in this note) | Open | `d60b79618` | Native inventory landed; the column remains for SCR-06 |
 | grok-049 | major | Browser button and table promise sign-in checks they cannot make | Open | | |
-| fable-SHR-01 | major | At least twelve hand-written agent lists, not four | Open | | |
-| AGY-UI-02 | major | Five divergent hand-written agent lists | Open | | |
+| fable-SHR-01 | major | At least twelve hand-written agent lists, not four | Open | `d60b79618` | Native agent list landed; its users remain for SCR-06 |
+| AGY-UI-02 | major | Five divergent hand-written agent lists | Open | `d60b79618` | Native agent list landed; its users remain for SCR-06 |
 | OPUS-039 | minor | Activity recording has its own agent menu; browser omits connect actions without saying why | Open | | |
-| AGY-VS-07 | major | `airk agents connect` and its VS Code wrapper support only three clients | Open | | |
+| AGY-VS-07 | major | `airk agents connect` and its VS Code wrapper support only three clients | Open | `d60b79618` | The native list says which clients connect; the menu reason remains for SCR-06 |
 | fable-VSX-10 | minor | Connect quick pick is hand-written; success message gives no next step | Open | | |
-| AGY-IN-05 | minor | Uninstaller hard-codes three hook clients (complete today, but a duplicate list) | Open | | |
+| AGY-IN-05 | minor | Uninstaller hard-codes three hook clients (complete today, but a duplicate list) | Open | `d60b79618` | `agents hooks remove-all` landed; the installers call it in SCR-10 |
 | grok-011 | blocker | Connected MCP agents get `scope_required` until a default scope is saved | Open | | |
 | ASTRA-038 | major | Copilot MCP choice can yield no definitions with no explanation | Open | | |
 | SOL-024 | major | Per-window Copilot opt-in invisible; provider gates silent | Open | | |
@@ -265,7 +265,7 @@ Remedy: [gemini-workbench-agent.md](gemini-workbench-agent.md).
 
 | Finding | Severity | Problem | Status | Commit | Proof |
 | --- | --- | --- | --- | --- | --- |
-| grok-known-02 | blocker | Check installed agents omits Gemini (`ADAPTERS` has no `gemini`) | Open | | |
+| grok-known-02 | blocker | Check installed agents omits Gemini (`ADAPTERS` has no `gemini`) | Open | `d60b79618` | Native discovery and Gemini landed; the pages remain for SCR-06 |
 | fable-VWB-24 | minor | Workbench shows unknown agent ids raw | Open | | |
 | grok-016 | minor | `agentDisplayName` knows four ids | Open | | |
 

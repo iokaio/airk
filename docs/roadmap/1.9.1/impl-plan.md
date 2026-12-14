@@ -347,7 +347,7 @@ A screen delivery meets every acceptance item and closes every finding its packa
 | SCR-09 Terminal | drawing | WP-19; the terminal parts of WP-05, WP-07, WP-15 and WP-18 (`airk index status`) | none | C | C-110 |
 | SCR-10 Installers | drawing | WP-03 | none | C | SCR-09, WP-08 hook command |
 
-Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract and hook command, and WP-08a (Gemini CLI).
+Native work with no screen of its own: C-109, C-110 and C-111 (landed), the WP-18 kernel progress events (landed), the WP-08 discovery, catalog contract, settings edits and hook command (landed), and WP-08a (Gemini CLI).
 
 **Rules.**
 - A shared module lands with the first screen that uses it, and keeps the other hosts working until their own screen lands.
@@ -385,7 +385,7 @@ Before any lane edits product files, freeze the governing SHA and review the own
 
 | Lane A in order | Lane B in order | Lane C in order | Checkpoint |
 | --- | --- | --- | --- |
-| SCR-01 → SCR-02 | C-109 → C-111 (both landed) → WP-08 native work, with `OWNER-01` first | C-110 → WP-18 kernel events | In the browser, a new user adds a folder, searches, opens a passage, adds it to context and reaches a reviewed turn. |
+| SCR-01 → SCR-02 | C-109 → C-111 → WP-08 native work (all landed) | C-110 → WP-18 kernel events | In the browser, a new user adds a folder, searches, opens a passage, adds it to context and reaches a reviewed turn. |
 
 Serialize schema and generated declaration edits across all lanes. Review Rust contract owners, semantic fixtures and generated outputs before a consumer starts.
 
