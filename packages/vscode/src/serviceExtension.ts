@@ -741,6 +741,7 @@ export class SplitExtension implements vscode.Disposable {
         return {
             folderOpen, starting, checking: observed.checking, outdated: observed.outdated,
             ...(typeof projectName === 'string' ? { projectName } : {}),
+            meaningSearch: observed.meaningSearch, connectedAgent: observed.connectedAgent,
             facts: { indexCount: folderOpen ? observed.indexCount : 0,
                 textReady: observed.textReady, textFilesDone: observed.textFilesDone, textFilesTotal: observed.textFilesTotal,
                 vectorsReady: observed.vectorsReady, projectHasIndex: observed.projectHasIndex, windowScopeReady,
@@ -787,8 +788,10 @@ export class SplitExtension implements vscode.Disposable {
     }
 
     setEditorSetupVisible(visible: boolean): void {
+        if (this.setupEditorVisible === visible) return;
         this.setupEditorVisible = visible;
         this.setupReader.setVisible(this.setupTreeVisible || this.setupEditorVisible);
+        if (visible && this.setupReader.observation.textReady !== 'building') this.refreshSetup();
     }
 
     toggleSetupDetails(): void {
@@ -804,7 +807,9 @@ export class SplitExtension implements vscode.Disposable {
             canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Choose folder',
         }))?.[0];
         const folder = current ?? (chosen?.scheme === 'file' ? chosen.fsPath : undefined);
-        if (folder) await open(folder);
+        if (!folder) return;
+        if (chosen) await this.requireReady('folder-picked');
+        await open(folder);
     }
 
     setupWindowFocusChanged(focused: boolean): void {
@@ -1367,8 +1372,8 @@ export class SplitExtension implements vscode.Disposable {
         this.notify(advice.severity === 'none' ? 'info' : advice.severity, stateMessage(state),
             advice.actions.length ? advice.actions : ['airk.showSetup']);
     }
-    async requireReady(action?: 'connect'): Promise<void> {
-        const state = await this.airkctl.checkForCommand();
+    async requireReady(action?: 'connect' | 'folder-picked'): Promise<void> {
+        const state = await this.airkctl.checkForCommand(action === 'folder-picked');
         if (state.kind === 'ready') return;
         const stoppedConnect = action === 'connect' && state.kind === 'stopped';
         const message = stoppedConnect ? 'AIRK Service is stopped. Start it before connecting a coding agent.' : stateMessage(state);
@@ -1454,7 +1459,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         try { return await action(...args); }
         catch (error) {
             if ((error as { alreadyNotified?: unknown })?.alreadyNotified === true) {
-                if (name === 'setupAgent' || name === 'reconnectAgents' || name === 'manageVscodeMcp') return;
+                if (name === 'setupAgent' || name === 'reconnectAgents' || name === 'manageVscodeMcp' || name === 'setupAddFolder') return;
                 if (name === 'serviceStart') return false;
                 throw error;
             }

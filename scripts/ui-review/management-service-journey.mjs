@@ -161,6 +161,7 @@ async function editorPage(fixture) {
         exports.push({ kind: 'save', path: target.fsPath });
       } } },
     env: { clipboard: { async writeText(text) { exports.push({ kind: 'copy', text }); } } },
+    Uri: { joinPath: () => ({}) }, ViewColumn: { Active: 1 },
     Disposable: { from: (...items) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
     commands: { async executeCommand(...args) { commands.push(args); } },
     window: {
@@ -245,6 +246,7 @@ async function editorPage(fixture) {
     () => ({ command: fixture.cli, installDir: dirname(dirname(fixture.cli)), root: fixture.folder }),
     () => {}, libraryCommands(session));
   let browser, controller, receive, state, connected = false, delivery = Promise.resolve();
+  const setupRefreshes = [];
   // What crossed between the page and the extension, so a failed check can show what it waited for.
   const trace = [];
   const traced = (direction, { type, requestId, operation, epoch, screen, state, result, response = result }) => trace.push(
@@ -265,7 +267,10 @@ async function editorPage(fixture) {
       // The headless editor adapter stands in for an opted-in VS Code window.
       registration: async () => ({ state: 'ready' }),
       manage: async () => assert.fail('The connection journey must not change Copilot registration'),
-    });
+    }, fixture.setupFolder ? {
+      read: () => ({ facts: {}, folderOpen: true, checking: false, outdated: false, starting: false }),
+      changed: subscription, visible() {}, refresh(explicit) { setupRefreshes.push(explicit); },
+    } : undefined);
     const webview = { html: '', onDidReceiveMessage(handler) { receive = handler; return subscription(); },
       postMessage(message) {
         if (message.type === 'state') state = message.state;
@@ -273,7 +278,12 @@ async function editorPage(fixture) {
         if (connected) delivery = delivery.then(() => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data: ' + quote(message) + '}))'));
         return delivery;
       } };
-    controller.attach({ webview, visible: true, onDidChangeViewState: subscription, onDidDispose: subscription });
+    const surface = { webview, visible: true, onDidChangeViewState: subscription, onDidDispose: subscription,
+      reveal() {}, dispose() {} };
+    if (fixture.setupFolder) {
+      vscode.window.createWebviewPanel = () => surface;
+      await controller.openIndexSetup(fixture.setupFolder);
+    } else controller.attach(surface);
     await browser.evaluate('window.outbox = []; window.acquireVsCodeApi = () => ({ postMessage: data => outbox.push(data) });');
     const { frameTree } = await browser.call('Page.getFrameTree');
     await browser.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: webview.html });
@@ -332,6 +342,10 @@ async function editorPage(fixture) {
       assert.fail('No result from the editor owner for ' + operation + ': ' + JSON.stringify({ last, agentReviews }));
     }
     return { ...port, goto, page, close, messages, trace, commands, commandWire, exports, agentReviews, ownerObservation, windowScope,
+      setupRefreshes, readOriginalSetup(review) {
+        receive({ v: 1, epoch: 1, type: 'admin.call', requestId: 'setup-proof-receipt', operation: 'catalog.index_setup_receipt',
+          payload: { body: { method: { catalog_index_setup_receipt: {} }, review } } });
+      },
       wire: async () => {
         await pump();
         const observations = commandWire.filter(({ argv }) => argv[0] === 'index' && argv[1] === 'status' && argv[2] === '--index')
@@ -1219,6 +1233,31 @@ async function returnJourney(fixture, receiptPath) {
   }
 }
 
+async function editorSetupProof(port, fixture, controls) {
+  const field = '[...document.querySelectorAll("main label")].find(node => node.textContent.trim() === "Folder to index")'
+    + '?.querySelector("input")';
+  await port.page.observed(field + '?.value === ' + quote(fixture.setupFolder));
+  await port.disclose('Advanced');
+  await port.fill('Index storage folder', fixture.setupStorage);
+  const reviewed = await received(port, 'catalog.index_setup_draft', () => port.click('Review setup'));
+  assert.equal(reviewed.status, 200, JSON.stringify(reviewed.output.error));
+  assert.equal(reviewed.output.ok, true);
+  assert.match(reviewed.output.review, /^[0-9a-f]{32}$/);
+  assert.equal(comparableFolder(reviewed.output.result.draft.request.registration.root), comparableFolder(fixture.setupFolder));
+  const applied = await operation(port, 'catalog.index_setup_apply', () => port.click('Add folder'));
+  await port.text('Folder added');
+  assert.equal(applied.output.result.receipt.stage, 'ready');
+  assert.deepEqual(port.setupRefreshes, [true]);
+  const receipt = await operation(port, 'catalog.index_setup_receipt', () => port.readOriginalSetup(reviewed.output.review));
+  await port.page.pump();
+  assert.equal(receipt.output.result.receipt.stage, 'ready');
+  assert.equal(receipt.output.result.receipt.index_id, applied.output.result.receipt.index_id);
+  assert.deepEqual(port.setupRefreshes, [true, true]);
+  assert.equal((await port.wire()).filter(row => row.operation === 'catalog.index_setup_apply').length, 1);
+  controls.push({ status: 'pass', control: 'Editor prefill, confirmed apply and original receipt refresh setup',
+    applied, receipt, refreshes: port.setupRefreshes });
+}
+
 export async function run({ entry, project, client, control, folder, catalogRoot }) {
   const evidenceRoot = await realpath(join(workspace, 'temp', 'management-review'));
   const receiptPath = process.env.AIRK_MANAGEMENT_LIVE_RECEIPT;
@@ -1277,6 +1316,16 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     indexName: /^[a-f0-9]{64}$/i.test(index.value.name) ? source.split(/[\\/]/).at(-1) : index.value.name,
     binding: index.value.backing.binding };
   if (selection === 'returns') return returnJourney(fixture, receiptPath);
+  if (process.env.AIRK_MANAGEMENT_EDITOR_SETUP_ONLY === '1') {
+    assert.equal(selection, 'editor');
+    const staging = join(dirname(fixture.control), 'SCR-07 setup proof');
+    await mkdir(staging);
+    fixture.setupFolder = join(staging, 'Private field notes');
+    fixture.setupStorage = join(staging, 'Index storage');
+    await mkdir(fixture.setupFolder);
+    await mkdir(fixture.setupStorage);
+    await writeFile(join(fixture.setupFolder, 'notes.txt'), 'Fictional field notes for the folder setup test.\n', { flag: 'wx' });
+  }
   const editorMarkup = join(workspace, 'packages/vscode/out/management/webview.js');
   const editorBundle = selection === 'browser' ? undefined : createHash('sha256').update(await readFile(editorMarkup)).digest('hex');
   const result = { nativeRevision: process.env.AIRK_MANAGEMENT_LIVE_NATIVE_REVISION, instance, editorBundle,
@@ -1288,7 +1337,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     try {
       port = await (host === 'browser' ? browserPage(fixture) : editorPage(fixture));
       if (port.assets) observation.assets = port.assets;
-      if (process.env.AIRK_MANAGEMENT_FOLLOW_UP === '1') {
+      if (fixture.setupFolder) await editorSetupProof(port, fixture, observation.controls);
+      else if (process.env.AIRK_MANAGEMENT_FOLLOW_UP === '1') {
         const { managementFollowUp } = await import('./management-followup-journeys.mjs');
         await managementFollowUp(port, fixture, host, observation.controls, { operation, received });
       } else await exercise(port, fixture, host, observation.controls);

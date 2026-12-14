@@ -68,8 +68,14 @@ async function inExtension(state: AirkctlState, verify: (host: {
     discoveryReads(): number;
     browserOpens: readonly (readonly string[])[];
     editorFolderOpens: readonly string[];
+    managementPanels: readonly { visible: boolean }[];
+    managementMessages: readonly { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number } } }[];
+    managementMessage(message: unknown): void;
+    waitForManagementReply(requestId: string): Promise<void>;
+    setTrusted(trusted: boolean): void;
+    setDiscoveredState(state: AirkctlState): void;
+    setEditorOverviewVisible(visible: boolean): void;
     managementSetup(): ReturnType<import('../management/panel').ManagementSetupSource['read']>;
-    refreshManagementSetup(): void;
     installTabs(): number;
     reveals(): number;
     modals: { message: string; detail: string }[];
@@ -108,6 +114,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
     clock?: ProgressClock;
     initialSidebarVisible?: boolean;
     pickFolder?: string;
+    chooseFolder?(): Promise<string | undefined>;
+    indexSetupReply?(operation: string, body: unknown): unknown;
     setup?: { folder: string; index: string; project: string; status(): Promise<SetupIndexReply>;
         inScope?: boolean | (() => boolean); notCovered?(): boolean; noProject?(): boolean; removed?(): boolean };
 } = {}): Promise<void> {
@@ -117,6 +125,11 @@ async function inExtension(state: AirkctlState, verify: (host: {
     const notifications: string[][] = [];
     const browserOpens: (readonly string[])[] = [];
     const editorFolderOpens: string[] = [];
+    const managementPanels: { visible: boolean }[] = [];
+    const managementMessages: { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number } } }[] = [];
+    const pendingManagementReplies = new Map<string, () => void>();
+    let managementMessage: ((message: unknown) => void) | undefined;
+    const adminIdentity = { serviceInstance: '76'.repeat(16) };
     let managementSetup: import('../management/panel').ManagementSetupSource;
     const modals: { message: string; detail: string }[] = [];
     const output: string[] = [];
@@ -134,6 +147,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     let setupFolderReads = 0;
     const scopeIsActive = () => typeof options.setup?.inScope === 'function' ? options.setup.inScope() : options.setup?.inScope;
     let stateListener: ((state: AirkctlState) => void) | undefined;
+    let discoveredState: AirkctlState | undefined;
     let startEntered: (() => void) | undefined;
     let startRelease: (() => void) | undefined;
     let startGate: Promise<void> | undefined;
@@ -155,6 +169,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
         StatusBarAlignment: { Left: 1 },
         ProgressLocation: { Notification: 15 },
         ViewColumn: { Active: 1 },
+        Uri: { joinPath: () => ({}) },
         TreeItem: class { constructor(readonly label: string) {} },
         TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
         ThemeIcon: class { constructor(readonly id: string) {} },
@@ -164,7 +179,26 @@ async function inExtension(state: AirkctlState, verify: (host: {
         window: {
             createOutputChannel: () => ({ ...disposable(), appendLine: (line: string) => { output.push(line); } }),
             createStatusBarItem: () => status,
-            createWebviewPanel: () => {
+            createWebviewPanel: (view: string) => {
+                if (view === 'airk.management.v2') {
+                    const disposeListeners: (() => void)[] = [];
+                    const panel = { visible: true, reveal() {}, onDidChangeViewState: disposable,
+                        onDidDispose(listener: () => void) { disposeListeners.push(listener); return disposable(); },
+                        dispose() { disposeListeners.splice(0).forEach(listener => listener()); },
+                        webview: { onDidReceiveMessage(listener: (message: unknown) => void) {
+                            managementMessage = listener; return disposable();
+                        }, postMessage(message: typeof managementMessages[number]) {
+                            managementMessages.push(message);
+                            if (message.type === 'management.admin-result' && message.requestId) {
+                                pendingManagementReplies.get(message.requestId)?.();
+                                pendingManagementReplies.delete(message.requestId);
+                            }
+                            return Promise.resolve(true);
+                        } },
+                    };
+                    managementPanels.push(panel);
+                    return panel;
+                }
                 installTabs++;
                 let disposeListener: (() => void) | undefined;
                 const close = () => { disposeListener?.(); };
@@ -193,7 +227,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
             },
             onDidChangeWindowState: (listener: (state: { focused: boolean }) => void) => { windowFocus = listener; return disposable(); },
             showInformationMessage: report,
-            showOpenDialog: async () => options.pickFolder ? [{ scheme: 'file', fsPath: options.pickFolder }] : undefined,
+            showOpenDialog: async () => {
+                const folder = options.chooseFolder ? await options.chooseFolder() : options.pickFolder;
+                return folder ? [{ scheme: 'file', fsPath: folder }] : undefined;
+            },
             showWarningMessage: async (...args: unknown[]) => {
                 if (typeof args[1] === 'object' && args[1] !== null && 'modal' in args[1]) {
                     modals.push({ message: String(args[0]), detail: String(Reflect.get(args[1], 'detail')) });
@@ -241,6 +278,18 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 checkForCommand = RealAirkctl.prototype.checkForCommand;
                 private setupProgress = setupIndexProgress('idle');
                 session = {
+                    hello: adminIdentity,
+                    alignAdminService() {},
+                    captureAdmin: () => adminIdentity,
+                    adminCurrent: (identity: unknown) => identity === adminIdentity,
+                    adminClose: async () => {},
+                    async adminCall(identity: unknown, operation: string, body: unknown,
+                        context: { admit(): boolean }) {
+                        assert.equal(identity, adminIdentity);
+                        assert.equal(context.admit(), true);
+                        const result = options.indexSetupReply!(operation, body);
+                        return { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result }) };
+                    },
                     json: async (argv: readonly string[]) => {
                         if (argv[0] !== 'index') {
                             assert.equal(argv[0], 'agents');
@@ -290,7 +339,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
                     }
                     if (options.check) throw options.check;
                     const gate = this.options.gate();
-                    const result: AirkctlState = gate ? { kind: 'gated', reason: gate } : state;
+                    const result: AirkctlState = gate ? { kind: 'gated', reason: gate } : discoveredState ?? state;
                     await afterCheck?.(result);
                     return result;
                 }
@@ -350,6 +399,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
         };
         if (name === './management/index') return { registerManagementVscode: (...args: unknown[]) => {
             managementSetup = args[6] as typeof managementSetup;
+            if (options.indexSetupReply) {
+                for (const module of ['../management/panel', '../management/native', '../appearance']) {
+                    delete require.cache[require.resolve(module)];
+                }
+                const { ManagementController }: typeof import('../management/panel') = require('../management/panel');
+                const [context, host, airkctl, openFeedback] = args as unknown as ConstructorParameters<typeof ManagementController>;
+                const controller = new ManagementController(context, host, airkctl, openFeedback, undefined, managementSetup);
+                return { dispose: () => controller.dispose(), openIndexSetup: (folder: string) => controller.openIndexSetup(folder) };
+            }
             return {
                 ...disposable(), focusIndex: (...target: unknown[]) => { focusedJobs.push(target); },
                 openIndexSetup: async (folder: string) => { editorFolderOpens.push(folder); },
@@ -382,8 +440,14 @@ async function inExtension(state: AirkctlState, verify: (host: {
             assert.ok(provider, 'Activation must register the AIRK view.');
             await verify({
                 provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
-                browserOpens, editorFolderOpens, managementSetup: () => managementSetup.read(),
-                refreshManagementSetup: () => managementSetup.refresh(true),
+                browserOpens, editorFolderOpens, managementPanels, managementMessages,
+                managementMessage: message => { assert.ok(managementMessage); managementMessage(message); },
+                waitForManagementReply: requestId => managementMessages.some(message => message.type === 'management.admin-result' && message.requestId === requestId)
+                    ? Promise.resolve() : new Promise<void>(resolve => pendingManagementReplies.set(requestId, resolve)),
+                setTrusted: trusted => { editor.workspace.isTrusted = trusted; },
+                setDiscoveredState: next => { discoveredState = next; },
+                setEditorOverviewVisible: visible => managementSetup.visible(visible),
+                managementSetup: () => managementSetup.read(),
                 discoveryReads: () => discoveryReads, installTabs: () => installTabs, reveals: () => reveals,
                 modals, output, installerDownloads: () => installerDownloads,
                 releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
@@ -647,8 +711,7 @@ test('sidebar and status share the first text index, file counts and scoped prog
     } }, agentInventory: checkedAgents });
 });
 
-test('Add this folder opens the prefilled editor and a confirmed setup refreshes the shared reader', { timeout: 5000 }, async () => {
-    let unindexed = true;
+test('The sidebar Add this folder sends the active workspace folder to the editor command', { timeout: 5000 }, async () => {
     await inExtension(ready, async host => {
         await host.whenSetupChangesUntil(() => host.status.tooltip?.startsWith('This folder is not indexed.') === true);
         const rows = await sidebarRows(host.provider, 'Setup');
@@ -659,27 +722,92 @@ test('Add this folder opens the prefilled editor and a confirmed setup refreshes
         assert.deepEqual(host.editorFolderOpens, [atlasSetup.folder]);
         assert.deepEqual(host.browserOpens, []);
         assert.equal(host.managementSetup().facts.indexCount, 0);
-        unindexed = false;
-        host.refreshManagementSetup();
-        await host.whenSetupChangesUntil(() => host.status.command === 'airk.setupViewProgress');
-        assert.match(host.status.tooltip ?? '', /AIRK is reading this folder[.] 2 of 11 files[.]/);
-    }, { setup: { ...atlasSetup, notCovered: () => unindexed, async status() {
-        assert.equal(unindexed, false);
-        return buildingReply(2, 11);
-    } }, agentInventory: { entries: [], blockers: [], findings: [] } });
+    }, { setup: { ...atlasSetup, notCovered: () => true, async status() {
+        return assert.fail('The folder is not indexed.');
+    } }, agentInventory: noAgentEntries });
 });
 
-test('Add a folder opens the selected local folder and cancellation leaves Management closed', async () => {
+test('Cancel in the local folder picker creates no Management panel', async () => {
     await inExtension(ready, async host => {
         await host.registered.get('airk.setupAddFolder')!();
-        assert.deepEqual(host.editorFolderOpens, []);
+        assert.equal(host.managementPanels.length, 0);
         assert.deepEqual(host.browserOpens, []);
+    }, { indexSetupReply: () => assert.fail('Cancelling must not send a native request.') });
+});
+
+test('Add a folder rechecks service and trust after the folder picker', { timeout: 5000 }, async t => {
+    for (const gate of ['stopped', 'untrusted'] as const) await t.test(gate, async () => {
+        const entered = deferred(), chosen = deferred();
+        await inExtension(ready, async host => {
+            const opening = host.registered.get('airk.setupAddFolder')!();
+            await entered.promise;
+            if (gate === 'stopped') host.setDiscoveredState({ kind: 'stopped', version: '1.9.1', explicitlyStopped: true });
+            else host.setTrusted(false);
+            const noticesBeforeChoice = host.notifications.length;
+            const readsBeforeChoice = host.discoveryReads();
+            chosen.resolve();
+            await opening;
+            assert.equal(host.managementPanels.length, 0);
+            assert.equal(host.discoveryReads() - readsBeforeChoice, gate === 'stopped' ? 1 : 0);
+            const [notice] = host.notifications.slice(noticesBeforeChoice);
+            assert.equal(host.notifications.length - noticesBeforeChoice, 1);
+            if (gate === 'stopped') {
+                assert.match(notice![0]!, /service.*stopped/i);
+                assert.ok(notice!.includes('Start AIRK Service'));
+            } else {
+                assert.equal(notice![0], 'AIRK: AIRK is paused until you trust this workspace.');
+                assert.ok(notice!.includes('Manage Workspace Trust'));
+            }
+        }, { async chooseFolder() { entered.resolve(); await chosen.promise; return atlasSetup.folder; },
+            indexSetupReply: () => assert.fail('The gate must prevent any Management call.') });
     });
+});
+
+test('Management prefill opens the real controller and confirmed apply and receipt refresh the setup reader', { timeout: 5000 }, async t => {
+    for (const operation of ['catalog.index_setup_apply', 'catalog.index_setup_receipt']) await t.test(operation, async () => {
+        let published = false;
+        const input = { method: operation.endsWith('_apply') ? { catalog_index_setup_apply: { draft: {} } }
+            : { catalog_index_setup_receipt: {} }, review: '42'.repeat(16) };
+        const nativeCalls: string[] = [];
+        await inExtension(ready, async host => {
+            await host.whenSetupChangesUntil(() => host.managementSetup().facts.indexCount === 0);
+            await host.registered.get('airk.setupAddFolder')!();
+            assert.equal(host.managementPanels.length, 1, JSON.stringify({ notifications: host.notifications, output: host.output }));
+            assert.deepEqual(host.managementMessages.filter(message => message.type === 'state').at(-1)?.state?.indexSetup,
+                { folder: atlasSetup.folder, sequence: 1 });
+            host.managementMessage({ v: 1, epoch: 1, type: 'admin.session', requestId: 'session' });
+            await host.waitForManagementReply('session');
+            host.managementMessage({ v: 1, epoch: 1, type: 'admin.call', requestId: 'setup-result', operation, payload: { body: input } });
+            await host.waitForManagementReply('setup-result');
+            await host.whenSetupChangesUntil(() => host.managementSetup().facts.textReady === 'ready');
+            assert.deepEqual(nativeCalls, [operation]);
+            assert.equal(host.managementSetup().facts.indexCount, 1);
+        }, { setup: { ...atlasSetup, notCovered: () => !published, async status() { return settledReply('ready'); } },
+            agentInventory: noAgentEntries, indexSetupReply: (requested, body) => {
+                nativeCalls.push(requested);
+                assert.equal(requested, operation);
+                assert.deepEqual(body, input);
+                published = true;
+                return { status: requested.endsWith('_apply') ? 'catalog_index_setup_applied' : 'catalog_index_setup_receipt',
+                    receipt: { index_id: atlasSetup.index, stage: 'ready' } };
+            } });
+    });
+});
+
+test('Showing Overview again refreshes setup after the ordinary cooldown', { timeout: 5000 }, async () => {
+    const clock = new ProgressClock();
     await inExtension(ready, async host => {
-        await host.registered.get('airk.setupAddFolder')!();
-        assert.deepEqual(host.editorFolderOpens, ['C:\\Fixture\\Chosen folder']);
-        assert.deepEqual(host.browserOpens, []);
-    }, { pickFolder: 'C:\\Fixture\\Chosen folder' });
+        await host.whenSetupChangesUntil(() => host.managementSetup().facts.indexCount === 0);
+        assert.equal(host.setupFolderReads(), 1);
+        host.setEditorOverviewVisible(true);
+        assert.equal(host.setupFolderReads(), 1);
+        host.setEditorOverviewVisible(false);
+        clock.advance(30_000);
+        host.setEditorOverviewVisible(true);
+        assert.equal(host.setupFolderReads(), 2);
+        await host.whenSetupChangesUntil(() => !host.managementSetup().checking);
+    }, { clock, initialSidebarVisible: false, setup: { ...atlasSetup, notCovered: () => true,
+        async status() { return assert.fail('There is no registered index.'); } }, agentInventory: noAgentEntries });
 });
 
 test('published text without a current scope offers Choose folders and retains facts after a refused read', { timeout: 5000 }, async () => {

@@ -9,7 +9,10 @@ import type { SetupFacts } from './setupReadiness';
 export const indexIdPattern = /^idx_[0-9a-f]{32}$/;
 type Session = Pick<AirkctlSession, 'control' | 'invoke' | 'json'>;
 type TextFacts = Pick<SetupFacts, 'textReady' | 'textFilesDone' | 'textFilesTotal' | 'vectorsReady'>;
-type IndexRead = TextFacts & { removed?: true };
+type IndexRead = TextFacts & {
+    meaningSearch?: 'not_ready' | 'not_set_up';
+    removed?: true;
+};
 export type FolderFacts = Pick<SetupFacts, 'indexCount' | 'projectHasIndex'> & { indexId?: string; projectIds?: readonly string[] };
 
 const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
@@ -79,9 +82,11 @@ export async function observeSetupIndex(session: Session, indexId: string): Prom
     };
     const [status, detail] = await Promise.allSettled([readPublication(), catalogDetail(session, 'index', indexId)]);
     if (detail.status === 'fulfilled' && !detail.value) return { removed: true };
-    const published = (summary: ReturnType<typeof statusSummary>): TextFacts => ({
+    const published = (summary: ReturnType<typeof statusSummary>): IndexRead => ({
         textReady: 'ready',
-        ...(summary.semantic === 'ready' ? { vectorsReady: 'ready' } : {}),
+        ...(summary.semantic === 'ready' ? { vectorsReady: 'ready' }
+            : summary.semantic === 'disabled' ? { meaningSearch: 'not_set_up' }
+                : summary.semantic !== 'unknown' ? { meaningSearch: 'not_ready' } : {}),
     });
     if (status.status === 'fulfilled' && status.value?.indexState === 'available') return published(status.value);
     const binding = detail.status === 'fulfilled' ? record(detail.value?.backing).binding : undefined;
@@ -102,16 +107,18 @@ export async function observeSetupIndex(session: Session, indexId: string): Prom
     throw Error('AIRK could not check whether text search is ready.');
 }
 
-export async function observeSetupAgent(session: Session, folder: string): Promise<boolean | undefined> {
+type AgentFacts = { agentConnected?: boolean; connectedAgent?: string };
+
+export async function observeSetupAgent(session: Session, folder: string): Promise<AgentFacts> {
     const report = record(await listAgents({ session }, [folder], false));
     const entries = agentEntries(report);
-    if (entries.some(entry => entry.transport === 'https' && entry.status === 'ok')) return true;
-    if (!Array.isArray(report.blockers) || report.blockers.length || entries.some(entry => entry.status === null)) return;
-    return false;
+    const connected = entries.find(entry => entry.transport === 'https' && entry.status === 'ok');
+    if (connected) return { agentConnected: true, connectedAgent: connected.agent };
+    if (!Array.isArray(report.blockers) || report.blockers.length || entries.some(entry => entry.status === null)) return {};
+    return { agentConnected: false };
 }
 
-export type SetupObservation = FolderFacts & TextFacts & {
-    agentConnected?: boolean;
+export type SetupObservation = FolderFacts & Omit<IndexRead, 'removed'> & AgentFacts & {
     checking: boolean;
     outdated: boolean;
 };
@@ -119,7 +126,7 @@ export type SetupObservation = FolderFacts & TextFacts & {
 type Reads = {
     folder(folder: string): Promise<FolderFacts>;
     index(id: string): Promise<IndexRead>;
-    agent(folder: string): Promise<boolean | undefined>;
+    agent(folder: string): Promise<AgentFacts | undefined>;
     changed(): void;
 };
 type Timing = { now(): number; later(callback: () => void, delay: number): () => void };
@@ -225,9 +232,11 @@ export class SetupObservationReader {
     }
 
     private async read(folder: string, generation: number): Promise<void> {
-        void this.reads.agent(folder).then(agentConnected => {
-            if (this.generation !== generation || this.observation.agentConnected === agentConnected) return;
-            this.observation = { ...this.observation, agentConnected };
+        void this.reads.agent(folder).then(facts => {
+            const { agentConnected, connectedAgent } = facts ?? {};
+            if (this.generation !== generation || (this.observation.agentConnected === agentConnected
+                && this.observation.connectedAgent === connectedAgent)) return;
+            this.observation = { ...this.observation, agentConnected, connectedAgent };
             this.reads.changed();
         }, () => { /* The optional connection check leaves the last observation in place. */ });
 
@@ -278,17 +287,19 @@ export class SetupObservationReader {
         }
     }
 
-    private applyText(value: SetupObservation, text: TextFacts): void {
+    private applyText(value: SetupObservation, text: IndexRead): void {
         value.textReady = text.textReady;
         value.textFilesDone = text.textFilesDone;
         value.textFilesTotal = text.textFilesTotal;
         if (text.vectorsReady) value.vectorsReady = text.vectorsReady;
         else delete value.vectorsReady;
+        value.meaningSearch = text.meaningSearch;
     }
 
     private publish(next: SetupObservation, folderFailed: boolean, indexFailed: boolean, backedOff: boolean): void {
         this.folderReadFailed = folderFailed;
         next.agentConnected = this.observation.agentConnected;
+        next.connectedAgent = this.observation.connectedAgent;
         next.outdated = folderFailed || indexFailed;
         if (next.textReady === 'building') {
             const now = this.time.now();

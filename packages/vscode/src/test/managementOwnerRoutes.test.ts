@@ -98,11 +98,12 @@ test('Management sends scoring and record policy commands through the native own
     }
 });
 
-test('Agents reports a delayed check before the native refusal and allows the same check again', { timeout: 5000 }, async () => {
+test('Agents reports a delayed check before refusal and Overview uses the next result', { timeout: 5000 }, async () => {
     const { ManagementController: Controller } = withEditor(
         (): typeof import('../management/panel') => require('../management/panel'),
     );
-    type AgentsState = ManagementState & { readonly agentCheckPending?: boolean };
+    type AgentsState = ManagementState & { readonly agentCheckPending?: boolean;
+        readonly overview?: { readonly agents?: readonly { id: string; state: string }[] } };
     const states: AgentsState[] = [];
     const calls: string[][] = [];
     let noteEntered!: () => void;
@@ -112,7 +113,10 @@ test('Agents reports a delayed check before the native refusal and allows the sa
     const refusal = { airkctl_error: 1, class: 'refused', code: 'fixture_agents_unavailable',
         message: 'The fixture could not check its agent. Try again.', retryable: false } as const;
     const result = { schema: 'airk.workbench.clients/1',
-        clients: [{ adapter_id: 'codex', available: true, status_label: null }] };
+        clients: [
+            { adapter_id: 'codex', executable: 'C:/fixture/codex.exe', available: true, status_label: 'ChatGPT subscription' },
+            { adapter_id: 'claude', executable: 'C:/fixture/claude.exe', available: true, status_label: 'Sign-in unverified' },
+        ] };
     const airkctl = {
         state: { kind: 'ready' }, onDidChangeState: subscription, session: {},
         oneShotJson: async (argv: readonly string[]) => {
@@ -121,7 +125,7 @@ test('Agents reports a delayed check before the native refusal and allows the sa
                 noteEntered();
                 return held;
             }
-            return result;
+            return argv[0] === 'workbench' ? result : {};
         },
     };
     const windowScope = { onDidChange: subscription, async loadChoices() {},
@@ -157,6 +161,10 @@ test('Agents reports a delayed check before the native refusal and allows the sa
         assert.deepEqual(calls, [['workbench', 'clients'], ['workbench', 'clients']]);
         assert.deepEqual(states.at(-1)?.observations.at(-1)?.output, result);
         assert.ok(!states.at(-1)?.agentCheckPending);
+        await inspect.receive({ type: 'screen', screen: 'overview' });
+        assert.deepEqual(states.at(-1)?.overview?.agents,
+            [{ id: 'codex', state: 'ready' }, { id: 'claude', state: 'unconfirmed' }]);
+        assert.deepEqual(calls, [['workbench', 'clients'], ['workbench', 'clients'], ['scoring', 'status']]);
     } finally {
         controller.dispose();
     }
@@ -235,6 +243,48 @@ test('Management Overview keeps a delayed shared setup observation and drops a l
     }
 });
 
+
+test('Overview settles health while local scoring is held and drops scoring after navigation', { timeout: 5000 }, async () => {
+    const { ManagementController: Controller } = withEditor(
+        (): typeof import('../management/panel') => require('../management/panel'),
+    );
+    const entered = deferred<void>(), score = deferred<unknown>();
+    const calls: string[][] = [];
+    type View = ManagementState & { overview?: { scoring?: string } };
+    const states: View[] = [];
+    const airkctl = { state: { kind: 'ready' }, onDidChangeState: subscription, session: {},
+        async oneShotJson(argv: readonly string[]) { calls.push([...argv]); entered.release(); return score.reply; } };
+    const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
+        { windowScope: { onDidChange: subscription } } as unknown as AirkctlExplorerHost,
+        airkctl as unknown as Airkctl, async () => {});
+    const inspect = controller as unknown as {
+        native: { read(screen: string): Promise<unknown> };
+        attach(panel: import('vscode').WebviewPanel): void;
+        receive(message: ManagementMessage): Promise<void>;
+    };
+    inspect.native.read = async screen => {
+        assert.equal(screen, 'overview');
+        return { observations: [{ operation: 'service.health', ok: true }], workspaceChoices: [], workspaceFolders: [] };
+    };
+    inspect.attach({ webview: { onDidReceiveMessage: subscription,
+        postMessage: (message: { type: string; state: View }) => { if (message.type === 'state') states.push(message.state); }
+    }, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewPanel);
+    try {
+        await inspect.receive({ type: 'screen', screen: 'overview' });
+        assert.deepEqual(calls, [['scoring', 'status']]);
+        await entered.reply;
+        assert.equal(states.at(-1)?.overview?.scoring, 'checking');
+        assert.equal(states.at(-1)?.busy, false);
+        assert.equal(states.at(-1)?.observations.at(-1)?.ok, true);
+        await inspect.receive({ type: 'screen', screen: 'indexes' });
+        const updates = states.length;
+        score.release({});
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(states.length, updates);
+        assert.equal(states.at(-1)?.screen, 'indexes');
+        assert.equal(states.at(-1)?.overview, undefined);
+    } finally { score.release({}); controller.dispose(); }
+});
 
 function connectionFixture(t: TestContext, copilot?: () => Promise<CopilotRegistration>) {
     const states: ManagementState[] = [];

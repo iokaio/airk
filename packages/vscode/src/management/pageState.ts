@@ -60,7 +60,15 @@ export interface ManagementSetupView<Facts> {
     readonly outdated: boolean;
     readonly starting: boolean;
     readonly projectName?: string;
+    readonly meaningSearch?: 'not_ready' | 'not_set_up';
+    readonly connectedAgent?: string;
 }
+
+export type ManagementOverviewChecks = {
+    readonly scoring?: 'checking' | 'verified' | 'not_set_up' | 'not_verified';
+    readonly agents?: readonly { readonly id: string;
+        readonly state: 'ready' | 'not_signed_in' | 'not_installed' | 'unconfirmed' }[];
+};
 
 export type ManagementSetupAction = 'install-service' | 'start-service' | 'trust-workspace' | 'enable-native-execution'
     | 'add-folder' | 'view-progress';

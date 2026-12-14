@@ -6,6 +6,6 @@ The host reads the existing folder resolver, index status and indexed job progre
 
 Progress reads concern one identified index. While the window has focus, the host schedules one read at a time. With the sidebar visible it waits 10 seconds after a read for the first five minutes of the observed build, then 30 seconds. With the sidebar hidden it waits 60 seconds because the status bar remains visible. A failed progress read retains the last reported count and also waits 60 seconds. The window stops polling when it loses focus, the service is unavailable, the index changes or the build ends. Returning focus starts one fresh read of an active build. Late replies from another folder, index or focus interval cannot change the current view.
 
-Add this folder opens the prefilled browser Management form until the editor Management route is available. Workbench search completion and opening a recent project by its catalog ID are kept with the owners of those routes.
+Add this folder opens the prefilled editor Management form. A temporary service interruption keeps the draft in the editor tab. A review from an earlier service connection must be run again. A sent apply stays with the original request. Workbench search completion and opening a recent project by its catalog ID are kept with the owners of those routes.
 
 Recent project shortcuts are stored in VS Code globalState. Two windows opening different projects at the same time can each write their own copy of the list, so one shortcut can be lost.

@@ -2,11 +2,12 @@
 import { h, render, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { presentResult } from '../../../ui/src/resultPresenter';
-import { AgentActivityHooks, Agents, agentRecordingClient, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
+import { AgentActivityHooks, Agents, agentName, agentRecordingClient, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
 import { AgentProfiles, type EditorAgentProfiles } from '../../../admin/src/AgentProfiles';
 import { ServiceWorkspace } from '../../../admin/src/service';
 import { indexStatusView, READINESS_LABEL } from '../../../admin/src/indexStatus';
 import { IndexLibrary } from '../../../admin/src/indexLibrary';
+import { PageVisible } from '../../../admin/src/pageVisibility';
 import { NativeCatalogExport } from '../../../admin/src/WorkbenchExportControls';
 import { WorkspaceDefaults, type LiveWorkspace } from '../../../admin/src/workspaceDefaults';
 import type { CallResult } from '../../../admin/src/api';
@@ -20,11 +21,12 @@ import { PROJECT_FILES, samePath } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
 import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../../../admin/src/recordSettings';
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
+import { AGENT_CATALOG } from '../../../contracts-gen/i3.agent-catalog';
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
 
-import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest, ManagementSetupView,
+import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementOverviewChecks, ManagementSetupRequest, ManagementSetupView,
   PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
@@ -109,7 +111,8 @@ type WorkspaceWire = ScoringPanelState & {
 type WorkspaceMessage = { type: 'workspace'; indexIds: string[]; projectIds: string[]; reviewed: NonNullable<WorkspaceWire['workspaceRevision']> };
 type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; workspaceFolders: string[];
   focusedIndex?: string; error?: string; serviceAdmin?: { kind: string };
-  setup?: ManagementSetupView<SetupFacts>; indexSetup?: { folder: string; sequence: number };
+  setup?: ManagementSetupView<SetupFacts>; overview?: ManagementOverviewChecks;
+  indexSetup?: { folder: string; sequence: number };
   lifecycle?: LifecycleState;
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
@@ -317,17 +320,18 @@ function startingSetupService(state: SharedState) {
     && (state.lifecycle.phase === 'pending' || state.lifecycle.phase === 'preparing');
 }
 
-function setupControl(row: SetupRow, { state, send }: SharedProps) {
+function setupControl(row: SetupRow, { state, send }: SharedProps, primary = false) {
   if (!row.action) return null;
+  const style = primary ? 'wk-primary' : undefined;
   const label = row.id === 'R5' && state.setup?.folderOpen === false ? 'Add a folder' : row.action.label;
   if (row.id === 'R8' && state.ready.service === 'ready') {
-    return <button type="button" onClick={() => send({ type: 'screen', screen: 'workspace' })}>{label}</button>;
+    return <button class={style} type="button" onClick={() => send({ type: 'screen', screen: 'workspace' })}>{label}</button>;
   }
   const action = setupActions[row.id as keyof typeof setupActions];
   if (!action) return null;
   if ((row.id === 'R5' || row.id === 'R6') && (state.ready.service !== 'ready' || state.setup?.checking || state.setup?.outdated)) return null;
   const starting = row.id === 'R2' && startingSetupService(state);
-  return <button type="button" disabled={starting} onClick={() => send({ type: 'setup-action', action })}>
+  return <button class={style} type="button" disabled={starting} onClick={() => send({ type: 'setup-action', action })}>
     {starting ? 'Starting AIRK Service…' : label}</button>;
 }
 
@@ -353,6 +357,19 @@ function setupGate({ state, send }: SharedProps, rows: SetupRow[]) {
     Service and recovery</button> };
 }
 
+function overviewAgentNote(checks: ManagementOverviewChecks['agents']) {
+  if (!checks) return { sentence: 'Check this on the Agents page.', done: false };
+  const checkable = checks.filter(check => AGENT_CATALOG.windows.some(agent => agent.id === check.id && agent.sign_in_check));
+  const signedIn = checkable.find(check => check.state === 'ready');
+  if (signedIn) return { sentence: agentName(signedIn.id) + ' is signed in.', done: true };
+  const signedOut = checkable.find(check => check.state === 'not_signed_in');
+  if (signedOut) return { sentence: agentName(signedOut.id) + ' is not signed in.', done: false };
+  if (checkable.length && checkable.every(check => check.state === 'not_installed')) {
+    return { sentence: 'No agent with a sign-in check was found.', done: false };
+  }
+  return { sentence: 'Sign-in could not be confirmed.', done: false };
+}
+
 function Overview({ state, send }: SharedProps) {
   const rows = managementSetupRows(state);
   const next = firstGate(rows) ?? firstUnmet(rows);
@@ -361,16 +378,34 @@ function Overview({ state, send }: SharedProps) {
   const health = [...state.observations].reverse().find(row => row.operation === 'service.health');
   const unavailable = ready && (health?.ok === false || Boolean(state.error));
   const pending = ready && (state.busy || state.setup?.checking);
-  const complete = ready && !next && !state.setup?.outdated;
+  const complete = ready && health?.ok === true && !pending && !unavailable && !next && !state.setup?.outdated;
   const reviewService = gate && (!firstGate(rows) || next?.id === 'R2' && state.ready.service === 'refused');
   const note = (row: SetupRow) => {
     if (row.id === 'R2' && startingSetupService(state)) return 'AIRK Service is starting.';
     if (row.id === 'R8' && state.setup?.projectName && row.state === 'done') return state.setup.projectName;
     if (row.id === 'R5' && state.setup?.folderOpen === false && row.state === 'next') return 'No folder is open.';
     if (!ready && (row.id === 'R5' || row.id === 'R6' || row.id === 'R8')) return 'When AIRK Service is running.';
+    if (row.id === 'R7' && ready && row.state !== 'done') {
+      if (state.setup?.meaningSearch === 'not_set_up') return 'Not set up.';
+      if (state.setup?.meaningSearch === 'not_ready' || state.setup?.facts.textReady === 'building') return 'Not ready yet.';
+    }
+    if (row.id === 'R10' && ready) {
+      if (state.setup?.facts.agentConnected === false) return 'No agent is connected.';
+      const name = state.setup?.connectedAgent && agentName(state.setup.connectedAgent);
+      if (row.state === 'done' && name) return name === 'Installed agent' ? 'An agent is connected.' : name + ' is connected.';
+    }
+    if (row.id === 'R12' && ready) {
+      switch (state.overview?.scoring) {
+        case 'checking': return 'Checking local scoring…';
+        case 'verified': return 'Done';
+        case 'not_set_up': return 'Not set up.';
+        case 'not_verified': return 'Not verified yet.';
+      }
+    }
     if (row.state === 'not_known' && row.optional) return 'Not checked yet.';
     return row.state === 'done' ? 'Done' : row.sentence;
   };
+  const agent = overviewAgentNote(ready ? state.overview?.agents : undefined);
   return <section class="panel" aria-label="Setup checklist">
     <h2>Setup checklist</h2>
     {complete && <p role="status">{state.setup?.projectName
@@ -380,16 +415,22 @@ function Overview({ state, send }: SharedProps) {
     {state.setup?.outdated && <p role="status">Setup information may be out of date.</p>}
     {reviewService && gate && <div class="actions"><p role="status">{gate.sentence}</p>{gate.control}</div>}
     <ul class="management-setup-list">
-      {rows.map(row => <li key={row.id}>
-        <span>{row.label}{row.optional && <span class="muted"> (optional)</span>}</span>
-        <div class="actions"><span>{note(row)}</span>
-          {row === next && state.ready.service !== 'refused' && setupControl(row, { state, send })}
-          {row.id === 'R8' && row.state === 'done' && <button class="secondary" type="button"
-            onClick={() => send({ type: 'screen', screen: 'workspace' })}>Choose folders for this window</button>}
-          {row.id === 'R9' && <button class="secondary" type="button"
-            onClick={() => send({ type: 'screen', screen: 'agents' })}>Agents</button>}
-        </div>
-      </li>)}
+      {rows.map(row => {
+        const done = row.id === 'R9' ? agent.done : row.state === 'done'
+          || row.id === 'R12' && ready && state.overview?.scoring === 'verified';
+        const sentence = row.id === 'R9' ? agent.sentence : note(row);
+        return <li key={row.id}>
+          <span>{row.label}{row.optional && <span class="muted"> (optional)</span>}</span>
+          {done ? <strong class="management-setup-status">{sentence}</strong> : <span class="muted management-setup-status">{sentence}</span>}
+          <div class="management-setup-action">
+            {row === next && state.ready.service !== 'refused' && setupControl(row, { state, send }, true)}
+            {row.id === 'R8' && row.state === 'done' && <button class="secondary" type="button"
+              onClick={() => send({ type: 'screen', screen: 'workspace' })}>Choose folders for this window</button>}
+            {(row.id === 'R9' || row.id === 'R10' && ready && state.setup?.facts.agentConnected === false) &&
+              <button class="secondary" type="button" onClick={() => send({ type: 'screen', screen: 'agents' })}>Agents</button>}
+          </div>
+        </li>;
+      })}
     </ul>
     <div class="actions">
       {complete && <button type="button" onClick={() => send({ type: 'open-workbench' })}>Open Workbench</button>}
@@ -399,6 +440,34 @@ function Overview({ state, send }: SharedProps) {
     </div>
   </section>;
 }
+function EditorIndexes({ state, send, gated }: SharedProps & { gated: boolean }) {
+  const open = owner.isOpen();
+  const mounted = useRef(false);
+  if (open) mounted.current = true;
+  const prefill = state.indexSetup;
+  return <>
+    {mounted.current && <div hidden={!open}>
+      <PageVisible.Provider value={open}>
+        <NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
+          <IndexLibrary key={prefill?.sequence ?? 0} params={prefill ? new URLSearchParams({ root: prefill.folder }) : libraryParams}
+            seq={prefill?.sequence ?? 0} keepSetupOnReconnect onOpenItem={prefill ? selection => {
+              if (!selection) send({ type: 'screen', screen: 'indexes' });
+            } : undefined} onActivity={job => {
+              selectedJob = job;
+              send({ type: 'screen', screen: 'jobs' });
+            }}
+            workbench={{ open: () => send({ type: 'open-workbench' }) }} onSetupGuide={() => send({ type: 'open-guides' })}
+            readIndexStatus={id => indexStatus(id, send)} />
+        </NativeCatalogExport.Provider>
+      </PageVisible.Provider>
+    </div>}
+    {!open && (gated ? <section class="panel"><h2>Indexes</h2><p>Your indexes appear here.</p></section>
+      : owner.pending() || state.busy ? ui.LoadingState({ message: 'Checking your indexes…' })
+        : ui.EmptyState({ title: 'Indexes are unavailable', description: 'Check the local service to read this page.',
+          action: { label: 'Check again', run: () => { owner.reset(); send({ type: 'refresh' }); } } }))}
+  </>;
+}
+
 function showPage(root: HTMLElement, { state, send }: SharedProps) {
   const gate = state.screen !== 'service' && state.screen !== 'overview'
     ? setupGate({ state, send }, managementSetupRows(state)) : undefined;
@@ -453,34 +522,16 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
     </>);
     return;
   }
-  if (owner.isOpen()) {
-    if (state.screen === 'indexes') {
-      const prefill = state.indexSetup;
-      present(<NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
-        <IndexLibrary key={prefill?.sequence ?? 0} params={prefill ? new URLSearchParams({ root: prefill.folder }) : libraryParams}
-          seq={prefill?.sequence ?? 0} onOpenItem={prefill ? selection => {
-            if (!selection) send({ type: 'screen', screen: 'indexes' });
-          } : undefined} onActivity={job => {
-          selectedJob = job;
-          send({ type: 'screen', screen: 'jobs' });
-        }}
-          workbench={{ open: () => send({ type: 'open-workbench' }) }} onSetupGuide={() => send({ type: 'open-guides' })}
-          readIndexStatus={id => indexStatus(id, send)} />
-      </NativeCatalogExport.Provider>);
-    } else {
-      present(<JobsAndLogs initialJob={selectedJob} usage={<Usage />} />);
-      selectedJob = undefined;
-    }
+  if (state.screen === 'indexes') {
+    present(<EditorIndexes state={state} send={send} gated={!!gate} />);
+  } else if (owner.isOpen()) {
+    present(<JobsAndLogs initialJob={selectedJob} usage={<Usage />} />);
+    selectedJob = undefined;
+  } else if (gate) {
+    present(<section class="panel"><h2>Jobs and logs</h2><p>Recent jobs and logs appear here.</p></section>);
   } else {
-    const indexes = state.screen === 'indexes';
-    if (gate) {
-      present(<section class="panel"><h2>{indexes ? 'Indexes' : 'Jobs and logs'}</h2>
-        <p>{indexes ? 'Your indexes appear here.' : 'Recent jobs and logs appear here.'}</p></section>);
-      return;
-    }
-    present(owner.pending() || state.busy ? ui.LoadingState({ message: indexes ? 'Checking your indexes…' : 'Checking recent jobs…' })
-      : ui.EmptyState({ title: indexes ? 'Indexes are unavailable' : 'Jobs are unavailable',
-        description: 'Check the local service to read this page.',
+    present(owner.pending() || state.busy ? ui.LoadingState({ message: 'Checking recent jobs…' })
+      : ui.EmptyState({ title: 'Jobs are unavailable', description: 'Check the local service to read this page.',
         action: { label: 'Check again', run: () => { owner.reset(); send({ type: 'refresh' }); } } }));
   }
 }

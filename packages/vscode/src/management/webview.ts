@@ -26,14 +26,21 @@ ${MANAGEMENT_PAGE_STYLE}
 .airk-management .mgmt-nav-icon { display: block; flex: none; }
 .airk-management #management-settings { padding-inline-start: 8px; }
 @media (max-width: 850px) { .airk-management #management-settings { padding-inline-start: 0; } }
-.airk-management .management-setup-list { list-style: none; padding: 0; margin-block: var(--airk-gap, 6px); }
+.airk-management .management-setup-list {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) max-content;
+  column-gap: var(--airk-gap, 6px); list-style: none; padding: 0; margin-block: var(--airk-gap, 6px);
+}
 .airk-management .management-setup-list > li {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-  align-items: center; gap: var(--airk-gap, 6px); border-block-start: 1px solid var(--wk-edge);
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
+  align-items: center; border-block-start: 1px solid var(--wk-edge);
   padding-block: var(--airk-gap, 6px); overflow-wrap: anywhere;
 }
+.airk-management strong.management-setup-status { color: var(--wk-green); }
+.airk-management .management-setup-action { justify-self: start; }
+.airk-management .management-setup-action:empty { display: none; }
 @media (max-width: 650px) {
-  .airk-management .management-setup-list > li { grid-template-columns: minmax(0, 1fr); }
+  .airk-management .management-setup-list { grid-template-columns: minmax(0, 1fr); }
+  .airk-management .management-setup-list > li { row-gap: var(--airk-gap, 6px); }
 }
 .airk-management .agent-list { list-style: none; padding: 0; margin-block: var(--airk-gap, 6px); }
 .airk-management .agent-line {

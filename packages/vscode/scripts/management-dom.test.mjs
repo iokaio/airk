@@ -235,6 +235,20 @@ test('Management checklist and notices share live readiness and keep recovery vi
   await contains('Not checked yet.');
   await see(button('Start AIRK Service') + '?.disabled === false');
   await capture('editor-setup-overview-stopped');
+  await t.test('The next action fills the third column and stacks under the muted note at 600 px', async () => {
+    const actions = '[...document.querySelectorAll(".management-setup-action button")]';
+    assert.deepEqual(await browser.evaluate(actions + '.map(x => [x.textContent.trim(), x.classList.contains("wk-primary")])'),
+      [['Start AIRK Service', true], ['Agents', false]]);
+    assert.equal(await browser.evaluate(actions + '.every(x => x.getBoundingClientRect().left === '
+      + actions + '[0].getBoundingClientRect().left)'), true);
+    assert.notEqual(await browser.evaluate('getComputedStyle(' + actions + '[0]).backgroundColor'),
+      await browser.evaluate('getComputedStyle(' + actions + '[1]).backgroundColor'));
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
+    await see('innerWidth === 600');
+    assert.equal(await browser.evaluate(actions
+      + '.every(x => x.getBoundingClientRect().top > x.closest("li").querySelector(".management-setup-status").getBoundingClientRect().bottom)'), true);
+    await browser.call('Emulation.clearDeviceMetricsOverride');
+  });
   await show({ screen: 'indexes', ready: { ...ready, service: 'stopped' }, lifecycle: { action: 'start', phase: 'pending' } });
   await contains('AIRK Service is starting.');
   await see(button('Starting AIRK Service…') + '?.disabled === true');
@@ -252,6 +266,12 @@ test('Management checklist and notices share live readiness and keep recovery vi
   await show({ setup: { ...observed, facts: { indexCount: 1, textReady: 'building',
     textFilesDone: 96, textFilesTotal: 312, projectHasIndex: true, windowScopeReady: true } } });
   await contains('Reading files 96 of 312.');
+  await t.test('Meaning-based search reports known progress during text indexing', async () => {
+    assert.match(await browser.evaluate(panel + '.innerText'), /Not ready yet[.]/);
+  });
+  await t.test('The active index shows the primary View progress action', async () => {
+    assert.equal(await browser.evaluate(button('View progress') + '.classList.contains("wk-primary")'), true);
+  });
   await press(button('View progress'));
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'view-progress' });
   await capture('editor-setup-overview-indexing');
@@ -272,13 +292,88 @@ test('Management checklist and notices share live readiness and keep recovery vi
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'screen', screen: 'workspace' });
   await capture('editor-setup-overview-no-project');
 
-  await show({ setup: { ...observed, projectName: 'Beacon Atlas', facts: { indexCount: 1, textReady: 'ready',
-    vectorsReady: 'ready', projectHasIndex: true, windowScopeReady: true, agentConnected: true } } });
+  const completeSetup = { ...observed, projectName: 'Beacon Atlas', facts: { indexCount: 1, textReady: 'ready',
+    vectorsReady: 'ready', projectHasIndex: true, windowScopeReady: true, agentConnected: true } };
+  const health = { operation: 'service.health', ok: true, output: {}, input: {},
+    retryable: false, capturedAt: '2026-12-10T00:00:00.000Z' };
+  const workbenchButton = button('Open Workbench');
+  await t.test('Completed setup requires current health before offering Open Workbench', async () => {
+    await show({ setup: completeSetup, observations: [], busy: true });
+    await contains('Checking AIRK Service…');
+    assert.equal(await browser.evaluate(workbenchButton), undefined);
+    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /is ready to search/);
+    await capture('editor-setup-overview-health-recheck');
+
+    await show({ setup: completeSetup, observations: [{ ...health, ok: false }] });
+    await contains('AIRK could not check the service.');
+    assert.equal(await browser.evaluate(workbenchButton), undefined);
+    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /is ready to search/);
+    await capture('editor-setup-overview-health-failed-complete');
+  });
+
+  await show({ setup: completeSetup, observations: [health] });
   await contains('Beacon Atlas is ready to search.');
   await contains('Local scoring model is verified (optional)');
   await press(button('Open Workbench'));
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   await capture('editor-setup-overview-ready');
+
+  const project = { ...observed, projectName: 'Beacon Atlas' };
+  const indexed = { indexCount: 1, textReady: 'ready', projectHasIndex: true, windowScopeReady: true };
+  const note = label => '[...document.querySelectorAll(".management-setup-list li")].find(row => row.firstElementChild.textContent.startsWith('
+    + JSON.stringify(label) + ')).querySelector(".management-setup-status")';
+  const scoringNote = note('Local scoring model');
+  const agentNote = note('An agent is installed');
+  const connectionNote = note('Your agent can reach');
+  const vectorNote = note('Meaning-based search');
+  const checkNote = (selector, text) => see(selector + '?.textContent === ' + JSON.stringify(text));
+
+  await show({ setup: { ...project, meaningSearch: 'not_ready', facts: { ...indexed, agentConnected: false } },
+    overview: { scoring: 'checking' } });
+  await checkNote(scoringNote, 'Checking local scoring…');
+  await checkNote(agentNote, 'Check this on the Agents page.');
+  await checkNote(connectionNote, 'No agent is connected.');
+  await checkNote(vectorNote, 'Not ready yet.');
+  const agentsAction = connectionNote + '.nextElementSibling.querySelector("button")';
+  assert.equal(await browser.evaluate(agentsAction + '.textContent.trim()'), 'Agents');
+  await press(agentsAction);
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'screen', screen: 'agents' });
+  await press('document.querySelector("#navigation button[aria-label=Help]")');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
+  await capture('editor-setup-overview-optional-checking');
+
+  await show({ setup: { ...project, meaningSearch: 'not_set_up', facts: { ...indexed, agentConnected: false } },
+    overview: { scoring: 'not_set_up', agents: [{ id: 'codex', state: 'not_signed_in' }] } });
+  await checkNote(scoringNote, 'Not set up.');
+  await checkNote(vectorNote, 'Not set up.');
+  await checkNote(agentNote, 'Codex is not signed in.');
+  await capture('editor-setup-overview-optional-unconfigured');
+
+  await show({ setup: { ...project, facts: indexed },
+    overview: { scoring: 'not_verified', agents: [{ id: 'codex', state: 'not_installed' }] } });
+  await checkNote(scoringNote, 'Not verified yet.');
+  await checkNote(agentNote, 'No agent with a sign-in check was found.');
+  await checkNote(connectionNote, 'Not checked yet.');
+  await checkNote(vectorNote, 'Not checked yet.');
+  await capture('editor-setup-overview-optional-unverified');
+
+  await show({ setup: { ...project, connectedAgent: 'codex', facts: { ...indexed, agentConnected: true, vectorsReady: 'ready' } },
+    overview: { scoring: 'verified', agents: [{ id: 'codex', state: 'ready' }] } });
+  await checkNote(scoringNote, 'Done');
+  await checkNote(agentNote, 'Codex is signed in.');
+  await checkNote(connectionNote, 'Codex is connected.');
+  await checkNote(vectorNote, 'Done');
+  assert.equal(await browser.evaluate('[' + [scoringNote, agentNote, connectionNote, vectorNote].join(', ')
+    + '].every(node => { const style = getComputedStyle(node);'
+    + ' return node.matches("strong") && Number(style.fontWeight) >= 600'
+    + ' && style.color !== getComputedStyle(document.querySelector(".management-setup-list .muted")).color; })'), true);
+  await capture('editor-setup-overview-optional-ready');
+
+  await show({ setup: { ...project, facts: indexed }, overview: { agents: [] } });
+  await checkNote(scoringNote, 'Not checked yet.');
+  await checkNote(agentNote, 'Sign-in could not be confirmed.');
+  assert.equal(await browser.evaluate(scoringNote + '.classList.contains("muted")'), true);
+  await capture('editor-setup-overview-optional-unknown');
 
   await show({ screen: 'workspace', workspaceFolders: ['C:/Fixture/Beacon Atlas'],
     workspaceRevision: { namespace: 'b'.repeat(32), revision: 1 }, workspaceChoices: [] });
@@ -534,6 +629,11 @@ window.adminReply = function(message) {
       const continuation = kind === 'indexes' && f.partialNames && page < 16
         ? { namespace: f.namespace, revision: 1, after: String(page + 1) } : null;
       output = { status: 'catalog_page', page: { namespace: f.namespace, revision: 1, items, continuation } };
+    }
+    if (message.operation === 'files.browse' && f.extraSource) {
+      const path = message.payload.body.folder_browse.path;
+      output = { listing: { schema: 1, path, breadcrumb: path ? [{ name: 'Reference material', path }] : [],
+        entries: [], truncated: false, marks_complete: true } };
     }
     if (message.operation === 'catalog.detail') output = { status: 'catalog_detail', detail: { namespace: f.namespace, revision: 1,
       item: message.payload.body.catalog_detail.entity.id === f.setRow.value.id ? f.setRow : f.indexRow } };
@@ -1721,11 +1821,61 @@ window.adminReply = function(message) {
   await see(reviewButton + '?.disabled === false && ' + folderField + '?.value === ' + JSON.stringify(folder));
   assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "catalog.index_setup_apply")'), false);
   await capture('editor-setup-add-folder');
+  const pickedSetup = { folder, sequence: 1 };
+  const editedFolder = folder + '/Draft source';
+  const editedName = 'Shoreline notes';
+  const editedStorage = 'C:/AIRK Fixture/Indexes/Coastal Atlas';
+  const field = label => '[...document.querySelectorAll("#shared-management label.field")].find(node => node.checkVisibility()'
+    + ' && node.textContent.trim() === ' + JSON.stringify(label) + ')?.querySelector("input")';
+  await fill('Folder to index', editedFolder);
+  await fill('Name', editedName);
+  const extraSource = folder + '/Reference material';
+  await browser.evaluate('window.managementFixture.extraSource = true');
+  await click('Add another source folder');
+  const sourcePicker = '#shared-management [role=dialog]';
+  const sourcePath = '[...document.querySelectorAll("#shared-management [role=dialog] label")].find(label => '
+    + 'label.textContent.trim() === "Path")?.querySelector("input")';
+  await type(sourcePath, extraSource);
+  await click('Go', sourcePicker + ' button');
+  await see('document.querySelector(' + JSON.stringify(sourcePicker) + ')?.innerText.includes("Selected:")');
+  await click('Use this folder', sourcePicker + ' button');
+  await see('!document.querySelector(' + JSON.stringify(sourcePicker) + ')');
+  await browser.evaluate('window.managementFixture.extraSource = false');
+  const otherSources = 'document.querySelector(\'[aria-label="Other source folders"]\')';
+  const watch = 'document.querySelector("#shared-management .check input")';
+  await press(watch);
+  await see(watch + '?.checked === false');
+  const readDraft = async () => {
+    await see(field('Name') + '?.value === ' + JSON.stringify(editedName));
+    assert.equal(await browser.evaluate(folderField + '.value'), editedFolder);
+    assert.equal(await browser.evaluate(field('Index storage folder') + '.value'), editedStorage);
+    assert.equal(await browser.evaluate(watch + '.checked'), false);
+    assert.match(await browser.evaluate(otherSources + '?.innerText'), /Reference material/);
+  };
+  await show('indexes', { indexSetup: pickedSetup, ready: { ...baseline.ready, service: 'stopped' } });
+  await contains('Start AIRK Service to search and manage your indexes.');
+  await see('!(' + folderField + ')');
+  await show('indexes', { indexSetup: pickedSetup });
+  await see(reviewButton + '?.disabled === false');
+  await readDraft();
+
+  await click('Review setup');
+  await contains('Review ' + editedName);
+  const secondInstance = '1'.repeat(32);
+  await browser.evaluate('window.managementFixture.instance = ' + JSON.stringify(secondInstance));
+  await show('indexes', { indexSetup: pickedSetup, serviceInstance: secondInstance });
+  await contains('AIRK Service changed. Review setup again before adding this folder.');
+  await readDraft();
+  assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Your original files stay in place/);
+  assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "catalog.index_setup_apply")'), false);
+  await capture('editor-setup-add-folder-review-again');
+
   const screenMessages = 'window.fixtureMessages.filter(message => message.type === "screen")';
   const beforeCancel = await browser.evaluate(screenMessages + '.length');
   await click('Cancel');
   await see(screenMessages + '.length === ' + (beforeCancel + 1));
   assert.deepEqual(await browser.evaluate(screenMessages + '.at(-1)'), { type: 'screen', screen: 'indexes' });
+  await browser.evaluate('window.managementFixture.instance = ' + JSON.stringify(instance));
   await show('indexes');
   await click('Add a folder');
   await see('[...document.querySelectorAll("#shared-management label.field")].find(node => node.checkVisibility()'
@@ -1756,6 +1906,13 @@ window.adminReply = function(message) {
     if (phase === 'submitted') {
       await contains('Adding ');
       await capture('editor-add-folder-loading');
+      const applies = 'window.fixtureMessages.filter(message => message.operation === "catalog.index_setup_apply").length';
+      const beforeRestart = await browser.evaluate(applies);
+      await show('indexes', { ready: { ...baseline.ready, service: 'updating' } });
+      await contains('AIRK Service is being updated.');
+      await show('indexes');
+      await contains('Adding ');
+      assert.equal(await browser.evaluate(applies), beforeRestart);
       await browser.evaluate('window.completeSetup()');
     }
     const outcome = '#shared-management > div:not([hidden]) .airk-outcome';

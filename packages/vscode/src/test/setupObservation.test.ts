@@ -16,7 +16,7 @@ test('a superseded folder read cannot replace the active folder facts', async ()
     const reader = new SetupObservationReader({
         folder: folder => folder === 'old' ? old.promise : Promise.resolve({ indexCount: 0 }),
         index: async () => assert.fail('Neither folder has a single verified index.'),
-        agent: async () => false,
+        agent: async () => undefined,
         changed() {},
     });
     const pending = reader.refresh('old', 'old');
@@ -72,6 +72,12 @@ test('CLI status and control distinguish published, building, failed and paused 
         { name: 'published text and vectors with idle progress', published: true, state: 'idle',
             expected: { textReady: 'ready', vectorsReady: 'ready' } },
         { name: 'published text with partial vector coverage', published: true, state: 'idle', semantic: 'partial',
+            expected: { textReady: 'ready', meaningSearch: 'not_ready' } },
+        { name: 'published text without a usable semantic pipeline', published: true, state: 'idle', semantic: 'unavailable',
+            expected: { textReady: 'ready', meaningSearch: 'not_ready' } },
+        { name: 'published text with vectors disabled', published: true, state: 'idle', semantic: 'disabled',
+            expected: { textReady: 'ready', meaningSearch: 'not_set_up' } },
+        { name: 'published text when vector status was not reported', published: true, state: 'idle', semantic: null,
             expected: { textReady: 'ready' } },
         { name: 'first build running without work in status', published: false, state: 'running',
             expected: { textReady: 'building', textFilesDone: 96, textFilesTotal: 312 } },
@@ -86,7 +92,8 @@ test('CLI status and control distinguish published, building, failed and paused 
     for (const example of cases) await t.test(example.name, async () => {
         const status = setupIndexStatus(example.published);
         if ('semantic' in example) {
-            status.structuredContent.semantic_readiness.state = example.semantic;
+            if (example.semantic === null) delete (status.structuredContent as Partial<typeof status.structuredContent>).semantic_readiness;
+            else status.structuredContent.semantic_readiness.state = example.semantic;
             status.content[0].text = JSON.stringify(status.structuredContent);
         }
         assert.equal(Object.hasOwn(status.structuredContent, 'work'), false);
@@ -154,7 +161,7 @@ test('Check again waits for a timer observation, then reads the index once', { t
             }
             return reads === 3 ? { textReady: 'ready' } : { textReady: 'building', textFilesDone: reads, textFilesTotal: 3 };
         },
-        agent: async () => false,
+        agent: async () => undefined,
         changed() { if (reader.observation.textFilesDone === 1) first.release(); },
     }, { now: () => now, later(callback) { timer = callback; return () => { timer = undefined; }; } });
     reader.setFocused(true);

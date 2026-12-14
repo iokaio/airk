@@ -131,11 +131,12 @@ export class Airkctl {
     get state(): AirkctlState { return this.current; }
     get checkingForCommand(): boolean { return this.commandChecks > 0; }
 
-    /** Explicit commands use current consent and refresh a non-ready observation once. */
-    async checkForCommand(): Promise<AirkctlState> {
+    /** Explicit commands use current consent and refresh a non-ready observation once.
+     * A caller returning from a picker can require a fresh read even when service was ready. */
+    async checkForCommand(recheck = false): Promise<AirkctlState> {
         const gate = this.options.gate();
         if (gate) return { kind: 'gated', reason: gate };
-        if (this.state.kind === 'ready') return this.state;
+        if (!recheck && this.state.kind === 'ready') return this.state;
         this.commandChecks++;
         try {
             const state = await this.check();

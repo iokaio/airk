@@ -17,7 +17,9 @@ import {
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
 import { ManagementNative } from './native';
 import { chooseWorkbenchExport, nativeExportDocument } from '../workbench/export';
-import type { CatalogExportRequest, ManagementSetupView } from './pageState';
+import type { CatalogExportRequest, ManagementOverviewChecks, ManagementSetupView } from './pageState';
+import type { WorkbenchClientCapability } from '../generated/i2';
+import { nativeScoringStatus } from '../scoringPresentation';
 import type { SetupFacts } from '../setupReadiness';
 import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
 import type { CopilotRegistration } from './contracts';
@@ -32,6 +34,22 @@ export interface ManagementSetupSource {
     changed: vscode.Event<void>;
     refresh(explicit?: boolean): void;
     visible(visible: boolean): void;
+}
+
+function checkedAgents(observation: NativeObservation): NonNullable<ManagementOverviewChecks['agents']> {
+    const report = observation.ok ? observation.output as {
+        schema?: string; clients?: WorkbenchClientCapability[];
+    } | undefined : undefined;
+    if (report?.schema !== 'airk.workbench.clients/1' || !Array.isArray(report.clients)) return [];
+    return report.clients.flatMap(client => {
+        if (typeof client?.adapter_id !== 'string') return [];
+        const label = typeof client.status_label === 'string' ? client.status_label : '';
+        const state = client.executable === null ? 'not_installed'
+            : label.startsWith('Not signed in.') ? 'not_signed_in'
+                : typeof client.executable === 'string' && client.executable && client.available === true
+                    && label && !label.startsWith('Sign-in unverified') ? 'ready' : 'unconfirmed';
+        return [{ id: client.adapter_id, state }];
+    });
 }
 
 type Surface = vscode.WebviewPanel;
@@ -57,6 +75,9 @@ export class ManagementController implements vscode.Disposable {
     private serviceRefreshPending = false;
     private lifecycleStatus?: vscode.Disposable;
     private scoringChangeInProgress = false;
+    private overviewScoring?: ManagementOverviewChecks['scoring'];
+    private lastAgentCheck?: ManagementOverviewChecks['agents'];
+    private agentCheckSequence = 0;
     private recipesInProgress = false;
     private diagnostics?: vscode.OutputChannel;
     private state: ManagementState = {
@@ -104,8 +125,6 @@ export class ManagementController implements vscode.Disposable {
     }
 
     async openIndexSetup(folder: string): Promise<void> {
-        const ready = this.native.readiness();
-        if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') return;
         await this.open('indexes', undefined, { folder, sequence: ++this.indexSetupSequence });
     }
 
@@ -401,17 +420,22 @@ export class ManagementController implements vscode.Disposable {
             if (message.type === 'agent-clients') {
                 if (this.state.busy || this.state.agentCheckPending) return;
                 const generation = this.generation;
+                const check = ++this.agentCheckSequence;
                 const current = () => !this.disposed && this.generation === generation && this.state.screen === 'agents';
                 this.state = { ...this.state, agentCheckPending: true, error: undefined };
                 this.sendAll();
                 try {
                     const observation = await this.native.agent(message);
+                    if (!this.disposed && check === this.agentCheckSequence) this.lastAgentCheck = checkedAgents(observation);
                     if (current()) this.recordObservation(observation);
                 } catch (error) {
+                    if (!this.disposed && check === this.agentCheckSequence) this.lastAgentCheck = [];
                     if (current()) this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) };
                 } finally {
                     if (current()) {
                         this.state = { ...this.state, agentCheckPending: false };
+                        this.sendAll();
+                    } else if (!this.disposed && check === this.agentCheckSequence && this.state.screen === 'overview') {
                         this.sendAll();
                     }
                 }
@@ -730,7 +754,10 @@ export class ManagementController implements vscode.Disposable {
             error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [],
             busy: false, agentCheckPending: false, copilotRegistrationPending: false };
         this.updateSetupVisibility();
-        if (screen === 'overview') this.setup?.refresh();
+        if (screen === 'overview') {
+            this.overviewScoring = undefined;
+            this.setup?.refresh();
+        }
         this.sendAll(); await this.read();
     }
 
@@ -742,7 +769,10 @@ export class ManagementController implements vscode.Disposable {
             || this.state.screen === 'service' && (ready.service === 'stopped' || ready.service === 'refused');
         this.state = { ...this.state, ready, serviceAdmin: undefined, busy: ready.trusted && ready.nativeEnabled && readable,
             agentCheckPending: false, error: undefined };
+        const checkScoring = this.state.screen === 'overview' && this.state.busy;
+        this.overviewScoring = checkScoring ? 'checking' : undefined;
         this.sendAll();
+        if (checkScoring) void this.readOverviewScoring(generation);
         if (this.state.screen === 'agents') void this.readCopilotRegistration();
         if (!ready.trusted || !ready.nativeEnabled || !readable) {
             return;
@@ -783,6 +813,16 @@ export class ManagementController implements vscode.Disposable {
             if (generation !== this.generation || this.disposed) return;
             this.state = { ...this.state, busy: false, error: error instanceof Error ? error.message : String(error) };
         }
+        this.sendAll();
+    }
+
+    private async readOverviewScoring(generation: number): Promise<void> {
+        const observation = await this.native.scoringStatus().catch(() => undefined);
+        if (this.disposed || generation !== this.generation || this.state.screen !== 'overview') return;
+        const status = observation?.ok ? nativeScoringStatus(observation.output) : undefined;
+        this.overviewScoring = !status ? undefined
+            : (!status.search_enabled && !status.screen_context_enabled) || status.verification === 'missing' ? 'not_set_up'
+                : status.verification === 'verified' ? 'verified' : 'not_verified';
         this.sendAll();
     }
 
@@ -911,7 +951,9 @@ export class ManagementController implements vscode.Disposable {
     private send(webview: vscode.Webview): void {
         void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state),
             serviceInstance: readyServiceInstance(this.airkctl.state),
-            ...(this.state.screen === 'overview' && this.setup ? { setup: this.setup.read() } : {}),
+            ...(this.state.screen === 'overview' ? {
+                setup: this.setup?.read(), overview: { scoring: this.overviewScoring, agents: this.lastAgentCheck },
+            } : {}),
             ...(this.state.screen === 'records' || this.state.screen === 'agents' ? {
                 workspaceChoices: this.native.recordActivityFolders(),
                 recordActivityScope: this.host.windowScope.managementSelection() ? this.host.windowScope.retryScope() : undefined,

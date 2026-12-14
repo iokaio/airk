@@ -96,6 +96,7 @@ type Ways = {
 
 function ApplySetup(props: Ways & {
   token: string; draft: Rec; onReviewAgain(): void;
+  onSend?(): void;
   /** Leave a request that is settled or can no longer be checked, so that the form is open the next time. */
   onLeave(): void;
   /** Return to the filled form, with the folder picker open when the folder was the problem. */
@@ -130,8 +131,10 @@ function ApplySetup(props: Ways & {
     {!sent && <Panel title={`Review ${name}`}>
       <ReviewSummary request={request} />
       <div class="actions">
-        <button ref={add} type="button" disabled={apply.phase === 'pending'} onClick={() =>
-          void runApply(OPS.catalogIndexSetupApply, reviewedCall(submitted, props.token), { publicInput: submitted })}>Add folder</button>
+        <button ref={add} type="button" disabled={apply.phase === 'pending'} onClick={() => {
+          props.onSend?.();
+          void runApply(OPS.catalogIndexSetupApply, reviewedCall(submitted, props.token), { publicInput: submitted });
+        }}>Add folder</button>
         <button type="button" class="secondary" disabled={apply.phase === 'pending'} onClick={() => props.onEdit(false)}>Cancel</button>
       </div>
       <MoreDetails filename="airk-folder-review.json" value={props.draft} />
@@ -167,7 +170,10 @@ export function SetupIndex(props: Ways & {
   revision: number | null;
   root: string | null;
   seq: number;
+  keepSetupOnReconnect?: boolean;
 }): JSX.Element {
+  const session = currentSession();
+  const sessionCurrent = () => !props.keepSetupOnReconnect || currentSession() === session;
   const [name, setName] = useState('');
   const [primary, setPrimary] = useState('');
   const [dataRoot, setDataRoot] = useState('');
@@ -177,9 +183,15 @@ export function SetupIndex(props: Ways & {
   const [nameTouched, setNameTouched] = useState(false);
   const [dataTouched, setDataTouched] = useState(false);
   // The installation's data location (M24 starting list), the default parent.
-  const [dataBase, setDataBase] = useState<string | null>(null);
+  const [dataLocation, setDataLocation] = useState<{ session: typeof session; root: string }>();
+  const dataBase = dataLocation && (!props.keepSetupOnReconnect || dataLocation.session === session) ? dataLocation.root : null;
   const [picking, setPicking] = useState<'primary' | 'data' | 'additional' | null>(null);
-  const [draft, runDraft] = useCall();
+  const [observedDraft, runDraft] = useCall();
+  const draftSession = useRef(session);
+  const [sentToken, setSentToken] = useState<string>();
+  const reviewExpired = props.keepSetupOnReconnect && draftSession.current !== session
+    && observedDraft.phase !== 'idle' && !sentToken;
+  const draft: CallState = reviewExpired ? { phase: 'idle' } : observedDraft;
   const [cancelled, setCancelled] = useState(false);
   const reviewControl = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (cancelled) reviewControl.current?.focus(); }, [cancelled]);
@@ -213,6 +225,7 @@ export function SetupIndex(props: Ways & {
   // catalog loads, from Try again, and by Review itself.
   const lookupDataBase = async (): Promise<string | null> => {
     const starts = await browse(null, false, null);
+    if (!sessionCurrent()) return null;
     if (!('listing' in starts)) {
       setLookupError(starts.error);
       return null;
@@ -223,12 +236,13 @@ export function SetupIndex(props: Ways & {
       return null;
     }
     setLookupError(null);
-    setDataBase(found);
+    setDataLocation({ session, root: found });
     return found;
   };
+  const storageSession = props.keepSetupOnReconnect ? session : undefined;
   useEffect(() => {
-    if (dataBase === null) void lookupDataBase();
-  }, [props.revision, props.seq]);
+    if (dataBase === null && storageSession !== null) void lookupDataBase();
+  }, [props.revision, props.seq, storageSession]);
   // Until the user types or picks one, the data root follows the collection.
   const shownDataRoot = dataRootShown({ typed: dataRoot, touched: dataTouched, dataBase, collection, collectionValid });
   const choice = dataRootChoice({
@@ -256,6 +270,9 @@ export function SetupIndex(props: Ways & {
       if (base === null) return;
       root = joinPath(base, collection);
     }
+    if (!sessionCurrent()) return;
+    draftSession.current = session;
+    setSentToken(undefined);
     void runDraft(
       OPS.catalogIndexSetupDraft,
       body.indexSetupDraft({
@@ -315,6 +332,7 @@ export function SetupIndex(props: Ways & {
         </details>
         {'missing' in choice && collectionValid && <p class="error" role="alert">{choice.missing}{' '}
           <button type="button" class="link" onClick={() => void lookupDataBase()}>Try again</button></p>}
+        {reviewExpired && !cancelled && <p role="status">AIRK Service changed. Review setup again before adding this folder.</p>}
         {need && <p class="need">{need}</p>}
         <div class="actions">
           <button ref={reviewControl} type="submit" disabled={!ready || looking || draft.phase === 'pending'}>Review setup</button>
@@ -352,8 +370,9 @@ export function SetupIndex(props: Ways & {
     }} />}
     {result !== null && token === null && <p class="error" role="alert">AIRK could not prepare this folder. Check the folder and review again.</p>}
     {reviewing && <ApplySetup key={token} token={token} draft={draftValue} onReviewAgain={review}
-      onEdit={choose => { setCancelled(true); if (choose) setPicking('primary'); }}
+      onSend={props.keepSetupOnReconnect ? () => setSentToken(token) : undefined}
+      onEdit={choose => { setSentToken(undefined); setCancelled(true); if (choose) setPicking('primary'); }}
       workbench={props.workbench} readIndexStatus={props.readIndexStatus} onAdded={props.onAdded} onOpenIndex={props.onOpenIndex}
-      onBack={props.onBack} onLeave={() => { setCancelled(true); props.onBack(); }} />}
+      onBack={props.onBack} onLeave={() => { setSentToken(undefined); setCancelled(true); props.onBack(); }} />}
   </>;
 }

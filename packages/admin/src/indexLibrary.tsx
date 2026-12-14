@@ -53,6 +53,8 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
   preferred?: string | null;
   /** Counts catalog changes made on the host's Projects page. */
   changes?: number;
+  /** The editor keeps this form mounted when its service reconnects. */
+  keepSetupOnReconnect?: boolean;
   readIndexStatus?(id: string): Promise<CallResult> }): JSX.Element {
   const session = currentSession();
   const sessionScope = useRef({ session, generation: 0 });
@@ -159,7 +161,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
     <div hidden={view !== 'add'}>
       <BackLink to={LIBRARY} onClick={back} />
       <PageHead title={TERMS.addFolder} />
-      <SetupIndex key={form.key} revision={revision} root={form.used === props.seq ? null : props.params.get('root')} seq={props.seq} workbench={props.workbench} readIndexStatus={props.readIndexStatus}
+      <SetupIndex key={form.key} revision={revision} root={form.used === props.seq ? null : props.params.get('root')} seq={props.seq} workbench={props.workbench} readIndexStatus={props.readIndexStatus} keepSetupOnReconnect={props.keepSetupOnReconnect}
         onAdded={() => { finished.current = true; refresh(); }} onOpenIndex={openItem} onBack={back} />
     </div>
     {view === 'projects' && <><BackLink to={LIBRARY} onClick={back} />
