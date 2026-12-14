@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 import { PATIENCE_MS, person } from './person.mjs';
 import { inspectLayout } from '../../../scripts/integrated-suite/browser-evidence.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
@@ -292,7 +292,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
     releaseSearch.resolve();
     releaseBusy.resolve();
     releaseDescription.resolve();
-    return new Promise(resolve => server.close(resolve));
+    return closeFixtureServer(server);
   });
   const browser = await browserHarness();
   t.after(() => browser.close());
@@ -1006,7 +1006,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await once(server, 'listening');
   t.after(() => {
     held?.release.resolve();
-    return new Promise(resolve => server.close(resolve));
+    return closeFixtureServer(server);
   });
   const browser = await browserHarness();
   t.after(async () => {
@@ -1303,7 +1303,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
-  t.after(() => { releaseFirstDetail.resolve(); return new Promise(resolve => server.close(resolve)); });
+  t.after(() => { releaseFirstDetail.resolve(); return closeFixtureServer(server); });
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }
@@ -1560,7 +1560,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
     res.writeHead(400).end();
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -1738,7 +1738,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }
@@ -2045,7 +2045,7 @@ test('Admin enters the selected project before reviewing or changing personal ag
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(() => browser.close());
   const button = label => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(label) + ')';
@@ -2157,7 +2157,7 @@ test('browser Send refuses an unacknowledged Full preview without dispatching ev
     return ok({});
   });
   server.listen(0,'127.0.0.1'); await once(server,'listening');
-  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  t.after(()=>closeFixtureServer(server));
   const browser=await browserHarness(); t.after(()=>browser.close());
   await browser.call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+route});
   const button=text=>'[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(text)+')';
@@ -2211,7 +2211,7 @@ test('Admin Records and Local scoring admit only service reads until a project i
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + server.address().port;

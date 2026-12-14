@@ -16,6 +16,10 @@ directly. The harness launches without a startup window, creates an
 `about:blank` page through DevTools and attaches by the returned target ID.
 The fixture owns that page even when the browser opens additional tabs.
 
+Close Chromium before waiting for a fixture HTTP server to finish. If the
+server hook runs first, call the harness helper `closeFixtureServer` to stop
+listening and end its open connections.
+
 On Windows, the harness disables OneAuth WAM for its isolated Edge process.
 Edge account-change work can occupy the browser workers that handle
 synchronous system font requests. A renderer waiting for a font cannot lay

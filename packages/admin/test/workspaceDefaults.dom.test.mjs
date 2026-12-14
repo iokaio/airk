@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 import { person } from './person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
@@ -82,7 +82,7 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }

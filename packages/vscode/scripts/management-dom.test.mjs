@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
-import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 import { person } from '../../admin/test/person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
@@ -134,7 +134,7 @@ test('Opening Management clears on direct entry and refresh in every editor dest
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(() => browser.close());
   const { see } = person(browser);
@@ -165,7 +165,7 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }
@@ -447,7 +447,7 @@ window.adminReply = function(message) {
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(bundled));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }

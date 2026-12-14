@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -118,7 +118,7 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }

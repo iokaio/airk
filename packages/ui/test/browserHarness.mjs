@@ -16,6 +16,15 @@ const { browserIsExecutable, chromiumUnavailable, resolveBrowser } = browserChoi
 export const browserPath = resolveBrowser();
 export const browserAvailable = browserIsExecutable(browserPath);
 export const browserSkip = browserAvailable ? false : chromiumUnavailable;
+
+/** Stop accepting requests and release active HTTP connections in an owned DOM fixture. */
+export function closeFixtureServer(server) {
+  return new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeAllConnections();
+  });
+}
+
 let startupSweep;
 export async function browserHarness(onProtocolEvent) {
   if (browserSkip) throw new Error(browserSkip);

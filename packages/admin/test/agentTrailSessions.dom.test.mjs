@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { browserSkip, browserHarness, closeFixtureServer } from '../../ui/test/browserHarness.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const projectId = 'prj_' + '12'.repeat(16);
@@ -63,7 +63,7 @@ test('saved activity presents a dated session and selects its exact folder and s
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeFixtureServer(server));
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }
