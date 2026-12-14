@@ -35,7 +35,8 @@ function host(editor = false) {
     for (const effect of hooks.effects.splice(0)) effect(); return tree; }, close() { for (const slot of hooks.slots) slot?.cleanup?.(); } };
 }
 const confirm = (tree, action = 'stop') => nodes(tree).find(node => node.props?.phrase === action + ' service')?.props.onConfirm;
-const trigger = (tree, action) => nodes(tree).find(node => node.type === 'button' && text(node) === 'Review ' + action);
+const trigger = (tree, action) => nodes(tree).find(node => node.type === 'button'
+  && (text(node) === 'Review ' + action || action === 'stop' && text(node) === 'Stop the service…'));
 function review(mounted, action) {
   const button = trigger(mounted.render(), action);
   assert.ok(button && !button.props.disabled, 'Enabled review for ' + action);
@@ -68,7 +69,7 @@ async function ready(mounted) {
   await settle(mounted.hooks);
 }
 
-test('restart review explains the local start for each host', async () => {
+test('browser Stop and editor restart reviews explain the local start without submitting', async () => {
   const fetch = globalThis.fetch;
   globalThis.__lifecycleSession = fixture();
   globalThis.fetch = lifecycleFetch(() => { assert.fail('The review must not send a mutation'); });
@@ -76,18 +77,20 @@ test('restart review explains the local start for each host', async () => {
   try {
     await ready(mounted);
     await ready(editor);
-    const tree = review(mounted, 'restart');
+    assert.equal(trigger(mounted.render(), 'restart'), undefined);
+    const tree = review(mounted, 'stop');
     const guidance = text(tree).replace(/\s+/g, ' ');
-    assert.match(guidance, /Stopping ends the service connection/);
-    assert.match(guidance, /airk service start.*airk open/);
+    assert.match(guidance, /This page will disconnect/);
+    const commands = nodes(tree).filter(node => typeof node.props?.command === 'string').map(node => node.props.command);
+    assert.deepEqual(commands, ['airk service start', 'airk open']);
     const editorGuidance = text(review(editor, 'restart')).replace(/\s+/g, ' ');
     assert.match(editorGuidance, /Start AIRK Service in the VS Code Command Palette, then reconnect/);
     assert.doesNotMatch(editorGuidance, /airk open/);
-    assert.equal(nodes(tree).find(node => node.props?.phrase === 'restart service').props.action, 'Stop for restart');
+    assert.equal(nodes(tree).find(node => node.props?.phrase === 'stop service').props.action, 'Stop AIRK Service');
   } finally { mounted.close(); editor.close(); globalThis.fetch = fetch; }
 });
 
-test('R20 lifecycle body-loss unknown blocks fresh Stop and Restart keys', async () => {
+test('R20 browser lifecycle body-loss unknown blocks another Stop', async () => {
   const fetch = globalThis.fetch;
   const calls = [];
   globalThis.__lifecycleSession = fixture();
@@ -103,7 +106,7 @@ test('R20 lifecycle body-loss unknown blocks fresh Stop and Restart keys', async
     await settle(mounted.hooks);
     const settled = mounted.render();
     assert.equal(trigger(settled, 'stop').props.disabled, true);
-    assert.equal(trigger(settled, 'restart').props.disabled, true);
+    assert.equal(trigger(settled, 'restart'), undefined);
     await original();
     assert.deepEqual(calls, ['service.stop']);
   } finally { mounted.close(); globalThis.fetch = fetch; }
@@ -125,7 +128,8 @@ test('R20 lifecycle same-session remount retains unknown original action and ful
     first.close();
     await ready(next);
     const retained = next.render();
-    assert.equal(trigger(retained, 'restart').props.disabled, true);
+    assert.equal(trigger(retained, 'stop').props.disabled, true);
+    assert.equal(trigger(retained, 'restart'), undefined);
     assert.deepEqual(calls, ['service.stop']);
     const technical = nodes(retained).find(node => node.props?.state?.result?.kind === 'transport');
     assert.ok(technical);
@@ -143,7 +147,7 @@ test('R20 lifecycle admits one in-flight original action before rendering', asyn
     calls.push(operation);
     return { status: 200, text: () => pending };
   });
-  const mounted = host();
+  const mounted = host(true);
   try {
     await ready(mounted);
     const stop = confirm(review(mounted, 'stop'));

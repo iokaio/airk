@@ -313,8 +313,8 @@ const verificationConfirm = `[...document.querySelectorAll('main form.confirm')]
 test('Service: slow resources leave the stop review usable', options, () =>
   slowly(manage + 'service', read('service.resources'), async ({ see, click, reply, fixture, capture }) => {
     await see(shows('Reading resources…'));
-    await click('Review stop');
-    await see(shows('Stopping ends the service connection.'));
+    await click('Stop the service…');
+    await see(shows('This page will disconnect.') + ' && ' + shows('airk service start') + ' && ' + shows('airk open'));
     await click('Cancel');
     assert.equal(fixture.requests.filter(call => call.operation === 'service.stop').length, 0);
     reply();

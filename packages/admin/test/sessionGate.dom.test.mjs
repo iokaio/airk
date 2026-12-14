@@ -19,10 +19,10 @@ const application = (await build({
 })).outputFiles[0].contents;
 
 const cases = [
-  ['restarted', 'The service accepted stop for restart', 'After it exits, run airk service start in a terminal, then reopen AIRK Management.'],
-  ['stopped', 'The service is stopping', 'Start the service again with airk service start or Start in VS Code, then reload this bookmark.'],
-  ['logged_out', 'You signed out', 'Run airk open in a terminal to open a new session.'],
-  ['expired', 'Your session expired', 'Run airk open in a terminal to open a new session.'],
+  ['restarted', 'The service accepted stop for restart', ['airk service start', 'airk open']],
+  ['stopped', 'The service is stopping', ['airk service start', 'airk open']],
+  ['logged_out', 'You signed out', ['airk open']],
+  ['expired', 'Your session expired', ['airk open']],
 ];
 
 test('the Management shell keeps the four session-end notices and their recovery links', { skip: browserSkip }, async t => {
@@ -33,13 +33,14 @@ test('the Management shell keeps the four session-end notices and their recovery
   let browser;
   try {
     browser = await browserHarness();
-    for (const [kind, title, instruction] of cases) {
+    for (const [kind, title, commands] of cases) {
       await t.test(kind, async () => {
         const path = '/admin/spaces/service/manage/service?gate=' + kind;
         await browser.call('Page.navigate', { url: fixture.origin + path });
         const notice = 'document.querySelector(".admin-session-gate")';
         await browser.observed(notice + '?.querySelector("h1").textContent === ' + JSON.stringify(title));
-        assert.equal(await browser.evaluate(notice + '.querySelector("p").textContent'), instruction);
+        assert.deepEqual(await browser.evaluate('[...' + notice + '.querySelectorAll("code")].map(code => code.textContent)'), commands);
+        assert.match(await browser.evaluate(notice + '.innerText'), /AIRK: Open Management in Browser/);
         assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand").textContent'), 'AIRK Management');
         assert.equal(await browser.evaluate('document.querySelector(\'#console-navigation [aria-label="Overview"]\').disabled'), false);
         assert.equal(await browser.evaluate('document.querySelector(\'#console-navigation [aria-label="Indexes and sources"]\').disabled'), true);

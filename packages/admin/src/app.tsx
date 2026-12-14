@@ -171,7 +171,8 @@ function SessionNotice({ gate, browser, service, onHelp, onRetry }: {
     stopped: { title: 'The service is stopping', instruction: <p>Start the service again with <code>airk service start</code> or Start in VS Code, then reload this bookmark.</p> },
     restarted: { title: 'The service accepted stop for restart', instruction: <p>After it exits, run <code>airk service start</code> in a terminal, then reopen AIRK Management.</p> },
   };
-  const stopped = gate.kind === 'stopped' || gate.kind === 'service-unreachable' || service === 'unavailable';
+  const stopped = gate.kind === 'stopped' || gate.kind === 'service-unreachable' || service === 'unavailable'
+    || gate.kind === 'restarted' && service !== 'restarted' && service !== 'sign_in';
   const shortcut = /Windows/i.test(navigator.userAgent) ? 'Open AIRK Management from the Start menu.'
     : /Macintosh/i.test(navigator.userAgent) ? 'Open AIRK Management from Applications.'
     : 'Open AIRK Management from your applications menu.';
@@ -511,7 +512,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         {workbenchAttempt?.route === route && (workbenchAttempt.state === 'checking'
           ? <p role="status">Checking projects for Workbench…</p>
           : <p class="alert" role="alert">AIRK could not check your projects. Choose Open Workbench to try again or{' '}
-            <button type="button" class="link" onClick={navigateProjects}>open Projects</button>.</p>)}
+            <button type="button" class="link" onClick={() => navigateProjects()}>open Projects</button>.</p>)}
         {origin && <p><a href={browserPath({ space: origin, area: 'manage', view: 'overview' })}>
           Back to {originName?.id === origin ? originName.name : 'project'}
         </a></p>}
