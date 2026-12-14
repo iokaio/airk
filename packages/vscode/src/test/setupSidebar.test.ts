@@ -5,8 +5,9 @@ import test from 'node:test';
 
 import { Airkctl as RealAirkctl, type AirkctlOptions } from '../airkctl';
 import type { AirkctlState } from '../airkctl/states';
+import { SetupObservationReader } from '../setupObservation';
 
-type Child = { label?: string; command?: { command: string } };
+type Child = { label?: string; command?: { command: string }; iconPath?: { id: string } };
 type ViewProvider = { getChildren(item?: Child): readonly Child[] | PromiseLike<readonly Child[]> };
 type Command = (...args: unknown[]) => unknown;
 
@@ -14,6 +15,36 @@ function deferred() {
     let resolve!: () => void;
     const promise = new Promise<void>(done => { resolve = done; });
     return { promise, resolve };
+}
+
+class ProgressClock {
+    private time = 0;
+    private timer?: { due: number; callback: () => void };
+    private scheduled?: () => void;
+    now = () => this.time;
+    later = (callback: () => void, delay: number) => {
+        assert.equal(this.timer, undefined, 'A window must schedule only one progress timer.');
+        const timer = { due: this.time + delay, callback };
+        this.timer = timer;
+        this.scheduled?.();
+        this.scheduled = undefined;
+        return () => { if (this.timer === timer) this.timer = undefined; };
+    };
+    get due() { return this.timer?.due; }
+    whenScheduled(): Promise<void> {
+        if (this.timer) return Promise.resolve();
+        return new Promise<void>(resolve => { this.scheduled = resolve; });
+    }
+    advance(to: number): void {
+        assert.ok(to >= this.time);
+        this.time = to;
+        const timer = this.timer;
+        if (timer && timer.due <= to) {
+            assert.equal(timer.due, to, 'Advance through visible updates in order.');
+            this.timer = undefined;
+            timer.callback();
+        }
+    }
 }
 
 async function sidebarRows(provider: ViewProvider, section: string): Promise<readonly Child[]> {
@@ -52,6 +83,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
     whenSetupChangesUntil(predicate: () => boolean): Promise<void>;
     focusedJobs: readonly unknown[][];
     refocus(): void;
+    setFocus(focused: boolean): void;
+    setSidebarVisible(visible: boolean): void;
+    setupFolderReads(): number;
 }) => Promise<void>, options: {
     check?: Error;
     start?: Error;
@@ -66,7 +100,11 @@ async function inExtension(state: AirkctlState, verify: (host: {
     denyAtLaunch?: 'trust' | 'native' | 'installed';
     installerRunning?: () => Promise<void>;
     agentInventory?: unknown;
-    setup?: { folder: string; index: string; project: string; status(): Promise<unknown>; inScope?: boolean; notCovered?(): boolean };
+    agentRead?(): Promise<unknown>;
+    clock?: ProgressClock;
+    initialSidebarVisible?: boolean;
+    setup?: { folder: string; index: string; project: string; status(): Promise<unknown>;
+        inScope?: boolean | (() => boolean); notCovered?(): boolean; noProject?(): boolean; removed?(): boolean };
 } = {}): Promise<void> {
     const disposable = () => ({ dispose() {} });
     const commands: string[] = [];
@@ -85,6 +123,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
     let reveals = 0;
     let provider: ViewProvider | undefined;
     let windowFocus: ((state: { focused: boolean }) => void) | undefined;
+    let sidebarVisibility: ((event: { visible: boolean }) => void) | undefined;
+    let setupFolderReads = 0;
+    const scopeIsActive = () => typeof options.setup?.inScope === 'function' ? options.setup.inScope() : options.setup?.inScope;
     let stateListener: ((state: AirkctlState) => void) | undefined;
     let startEntered: (() => void) | undefined;
     let startRelease: (() => void) | undefined;
@@ -133,10 +174,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 },
                 };
             },
-            createTreeView(view: string, options: { treeDataProvider: typeof provider }) {
+            state: { focused: true },
+            createTreeView(view: string, configuration: { treeDataProvider: typeof provider }) {
                 assert.equal(view, 'airk.workbenchLauncher');
-                provider = options.treeDataProvider;
-                return { visible: true, ...disposable(), onDidChangeVisibility: disposable };
+                provider = configuration.treeDataProvider;
+                return { visible: options.initialSidebarVisible ?? true, ...disposable(),
+                    onDidChangeVisibility: (listener: (event: { visible: boolean }) => void) => {
+                        sidebarVisibility = listener;
+                        return disposable();
+                    } };
             },
             onDidChangeWindowState: (listener: (state: { focused: boolean }) => void) => { windowFocus = listener; return disposable(); },
             showInformationMessage: report,
@@ -186,17 +232,22 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 get checkingForCommand() { return this.commandChecks > 0; }
                 checkForCommand = RealAirkctl.prototype.checkForCommand;
                 session = {
-                    json: async (argv: readonly string[]) => argv[0] === 'index' ? options.setup!.status() : options.agentInventory,
+                    json: async (argv: readonly string[]) => argv[0] === 'index' ? options.setup!.status()
+                        : options.agentRead ? options.agentRead() : options.agentInventory,
                     invoke: async () => {
                         const setup = options.setup!;
+                        setupFolderReads++;
                         if (setup.notCovered?.()) return { class: 'usage', error: { code: 'catalog_scope_required', native: { covering_indexes: [] } } };
+                        if (setup.noProject?.()) return { class: 'usage', error: { code: 'catalog_scope_required',
+                            native: { uncovered_index: { id: setup.index } } } };
                         return { class: 'success', stdout: JSON.stringify({
                             index_name: 'Atlas notes', index_root: setup.folder,
                             selection: { namespace: 'ab'.repeat(16), expected_catalog_revision: 2,
                                 index_ids: [setup.index], project_ids: [setup.project] },
                         }) };
                     },
-                    control: async () => ({ status: 'catalog_detail', detail: { item: { kind: 'index', value: { id: options.setup!.index } } } }),
+                    control: async () => ({ status: 'catalog_detail', detail: { item: options.setup!.removed?.() ? null
+                        : { kind: 'index', value: { id: options.setup!.index } } } }),
                 };
                 async openAdmin(args: readonly string[]) {
                     browserOpens.push([...args]);
@@ -232,14 +283,20 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 dispose() {}
             },
         };
+        if (name === './setupObservation' && options.clock) return {
+            ...original.call(loader, name, ...args) as object,
+            SetupObservationReader: class extends SetupObservationReader {
+                constructor(reads: ConstructorParameters<typeof SetupObservationReader>[0]) { super(reads, options.clock); }
+            },
+        };
         if (name === './airkctl/features/explorerHost') return {
             AirkctlExplorerHost: class {
                 windowScope = {
                     onDidChange: disposable,
-                    managementSelection: () => options.setup?.inScope ? {
+                    managementSelection: () => options.setup && scopeIsActive() ? {
                         index_ids: [options.setup.index], project_ids: [options.setup.project], expected_catalog_revision: 2,
                     } : undefined,
-                    readRoute: () => ({ state: options.setup?.inScope ? 'scope' : 'cleared' }),
+                    readRoute: () => ({ state: scopeIsActive() ? 'scope' : 'cleared' }),
                     searchScopeSummary: () => ({ scopeIdentity: 'fictional-scope' }),
                     searchScopeChoices: () => ({ revision: 2, indexes: [{ id: options.setup?.index }] }),
                 };
@@ -303,6 +360,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 nativeInstallerLaunches: () => nativeInstallerLaunches, markWrites,
                 closeSetupTab: () => { closeSetupTab?.(); },
                 context: key => contexts.get(key), focusedJobs, refocus: () => windowFocus?.({ focused: true }),
+                setFocus: focused => windowFocus?.({ focused }),
+                setSidebarVisible: visible => sidebarVisibility?.({ visible }),
+                setupFolderReads: () => setupFolderReads,
                 whenSetupChangesUntil: predicate => {
                     if (predicate()) return Promise.resolve();
                     return new Promise<void>(resolve => {
@@ -339,6 +399,179 @@ const checkedAgents = { findings: [], blockers: [], entries: [{
 function indexReply(content: Record<string, unknown>) {
     return { status: 'tool_result', result: { isError: false, structuredContent: content } };
 }
+
+function buildingReply(done: number, total: number) {
+    return indexReply({ index_state: 'unavailable', work: { progress: { job: { kind: 'index', state: 'running' },
+        progress: { captured_files: done, total_files: total } } } });
+}
+
+const noAgentEntries = { entries: [], blockers: [], findings: [] };
+
+test('the focused status bar stays current for a twelve-minute first index, with or without the sidebar', { timeout: 5000 }, async t => {
+    for (const visible of [true, false]) await t.test(visible ? 'sidebar visible' : 'sidebar hidden', async () => {
+        const clock = new ProgressClock();
+        const seconds = visible
+            ? [...Array.from({ length: 30 }, (_, n) => 10 * (n + 1)),
+                330, 360, 390, 420, 450, 480, 510, 540, 570, 600, 630, 660, 690, 720]
+            : [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720];
+        let reads = 0;
+        await inExtension(ready, async host => {
+            await host.whenSetupChangesUntil(() => host.status.tooltip?.includes('1 of 180 files.') === true);
+            for (const [i, second] of seconds.entries()) {
+                assert.equal(clock.due, second * 1_000);
+                clock.advance(second * 1_000);
+                const words = 'AIRK is reading this folder. ' + (i + 2) + ' of 180 files.';
+                await host.whenSetupChangesUntil(() => host.status.tooltip?.startsWith(words) === true);
+                const [summary] = await sidebarRows(host.provider, 'Setup');
+                assert.equal(summary.label, words);
+                assert.equal(summary.iconPath?.id, 'sync~spin');
+                assert.equal(host.status.text, '$(sync~spin) AIRK: indexing');
+            }
+            assert.equal(reads, seconds.length + 1);
+            assert.equal(clock.due, visible ? 750_000 : 780_000);
+            host.emitState({ kind: 'stopped', version: '1.9.1', explicitlyStopped: false });
+            assert.equal(clock.due, undefined);
+            assert.match(host.status.text ?? '', /Service stopped/);
+        }, { clock, initialSidebarVisible: visible, setup: { ...atlasSetup, async status() { return buildingReply(++reads, 180); } },
+            agentInventory: noAgentEntries });
+    });
+});
+
+test('a busy reply labels the last count as stale and resumes progress after a minute', { timeout: 5000 }, async () => {
+    const clock = new ProgressClock();
+    let reads = 0;
+    await inExtension(ready, async host => {
+        await host.whenSetupChangesUntil(() => host.status.tooltip?.includes('8 of 20 files.') === true);
+        clock.advance(10_000);
+        const stale = 'Indexing progress may be out of date. Last reported: 8 of 20 files.';
+        await host.whenSetupChangesUntil(() => host.status.tooltip?.startsWith(stale) === true);
+        const [summary] = await sidebarRows(host.provider, 'Setup');
+        assert.equal(summary.label, stale);
+        assert.equal(summary.iconPath?.id, 'warning');
+        assert.equal(host.status.text, '$(warning) AIRK: indexing');
+        assert.equal(clock.due, 70_000);
+
+        host.setSidebarVisible(false);
+        host.setSidebarVisible(true);
+        assert.equal(clock.due, 70_000);
+        clock.advance(69_999);
+        host.emitState(ready);
+        assert.equal(clock.due, 70_000, 'A readiness notification must not bypass the active progress backoff.');
+        assert.equal(reads, 2);
+        clock.advance(70_000);
+        const resumed = 'AIRK is reading this folder. 12 of 20 files.';
+        await host.whenSetupChangesUntil(() => host.status.tooltip?.startsWith(resumed) === true);
+        const [current] = await sidebarRows(host.provider, 'Setup');
+        assert.equal(current.label, resumed);
+        assert.equal(current.iconPath?.id, 'sync~spin');
+        assert.equal(host.status.text, '$(sync~spin) AIRK: indexing');
+        assert.equal(clock.due, 80_000);
+    }, { clock, setup: { ...atlasSetup, async status() {
+        if (++reads === 2) throw Error('AIRK Service is busy.');
+        return buildingReply(reads === 1 ? 8 : 12, 20);
+    } }, agentInventory: noAgentEntries });
+});
+
+test('losing focus stops progress and refocus reads once without using the old reply', { timeout: 5000 }, async () => {
+    const clock = new ProgressClock(), entered = deferred(), release = deferred();
+    let reads = 0;
+    await inExtension(ready, async host => {
+        await host.whenSetupChangesUntil(() => host.status.tooltip?.includes('3 of 100 files.') === true);
+        clock.advance(10_000);
+        await entered.promise;
+        try {
+            host.setFocus(false);
+            assert.equal(clock.due, undefined);
+            clock.advance(120_000);
+            assert.equal(reads, 2);
+            host.setFocus(true);
+            assert.equal(reads, 2, 'Focus must not start a second overlapping progress read.');
+        } finally { release.resolve(); }
+        await clock.whenScheduled();
+        assert.equal(clock.due, 120_000);
+        assert.ok(host.status.tooltip?.startsWith('AIRK is reading this folder. 3 of 100 files.'));
+        assert.equal((await sidebarRows(host.provider, 'Setup'))[0].label, 'AIRK is reading this folder. 3 of 100 files.');
+        clock.advance(120_000);
+        await host.whenSetupChangesUntil(() => host.status.tooltip?.includes('42 of 100 files.') === true);
+        assert.equal(reads, 3);
+        assert.equal((await sidebarRows(host.provider, 'Setup'))[0].label, 'AIRK is reading this folder. 42 of 100 files.');
+        assert.equal(clock.due, 130_000);
+        host.setFocus(false);
+        assert.equal(clock.due, undefined);
+    }, { clock, setup: { ...atlasSetup, async status() {
+        if (++reads === 2) {
+            entered.resolve();
+            await release.promise;
+            return buildingReply(99, 100);
+        }
+        return buildingReply(reads === 1 ? 3 : 42, 100);
+    } }, agentInventory: noAgentEntries });
+});
+
+test('failed or removed indexes stop the progress timer and leave both surfaces out of indexing', { timeout: 5000 }, async t => {
+    for (const end of ['failed', 'removed'] as const) await t.test(end, async () => {
+        const clock = new ProgressClock();
+        let ended = false;
+        await inExtension(ready, async host => {
+            await host.whenSetupChangesUntil(() => host.status.text === '$(sync~spin) AIRK: indexing');
+            ended = true;
+            clock.advance(10_000);
+            await host.whenSetupChangesUntil(() => host.status.command === 'airk.showSetup');
+            const [summary] = await sidebarRows(host.provider, 'Setup');
+            assert.equal(clock.due, undefined);
+            assert.equal(host.status.text, '$(search) AIRK: set up');
+            assert.notEqual(summary.iconPath?.id, 'sync~spin');
+            assert.ok(host.status.tooltip?.startsWith(summary.label ?? 'missing setup summary'));
+        }, { clock, setup: { ...atlasSetup, removed: () => ended && end === 'removed', async status() {
+            if (!ended || end === 'removed') return buildingReply(7, 15);
+            return indexReply({ index_state: 'unavailable', work: { progress: { job: { kind: 'index', state: 'failed' } } } });
+        } }, agentInventory: noAgentEntries });
+    });
+});
+
+test('the first text publication rereads the project once before showing setup complete', { timeout: 5000 }, async () => {
+    const clock = new ProgressClock();
+    let reads = 0, projectExists = false;
+    await inExtension(ready, async host => {
+        await host.whenSetupChangesUntil(() => host.status.tooltip?.includes('11 of 11 files.') === true);
+        const before = await sidebarRows(host.provider, 'Setup');
+        assert.ok(before.some(row => row.label === 'No project covers this folder'));
+        assert.equal(host.setupFolderReads(), 1);
+        clock.advance(10_000);
+        await host.whenSetupChangesUntil(() => host.status.command === 'airk.workbench2.open');
+        assert.equal(host.setupFolderReads(), 2);
+        assert.equal(host.status.text, '$(search) AIRK');
+        assert.equal(host.status.tooltip, 'AIRK is set up. Click to open AIRK Workbench.');
+        assert.equal((await sidebarRows(host.provider, 'Setup'))[0].label, 'AIRK is set up.');
+        await host.registered.get('airk.toggleSetupDetails')!();
+        const after = await sidebarRows(host.provider, 'Setup');
+        assert.ok(after.some(row => row.label === 'Project available'));
+        assert.ok(after.some(row => row.label === 'Text search is ready'));
+        assert.ok(!after.some(row => row.label === 'No project covers this folder'));
+        assert.equal(host.context('airk.setup.indexed'), true);
+        assert.equal(clock.due, undefined);
+    }, { clock, setup: { ...atlasSetup, noProject: () => !projectExists, inScope: () => projectExists, async status() {
+        if (++reads === 1) return buildingReply(11, 11);
+        projectExists = true;
+        return indexReply({ index_state: 'available' });
+    } }, agentInventory: noAgentEntries });
+});
+
+test('a failed optional agent check leaves both setup surfaces ready', { timeout: 5000 }, async () => {
+    const clock = new ProgressClock();
+    let agentReads = 0;
+    await inExtension(ready, async host => {
+        await host.whenSetupChangesUntil(() => host.status.command === 'airk.workbench2.open');
+        assert.equal(agentReads, 1);
+        assert.equal(host.status.text, '$(search) AIRK');
+        assert.equal(host.status.tooltip, 'AIRK is set up. Click to open AIRK Workbench.');
+        const rows = await sidebarRows(host.provider, 'Setup');
+        assert.deepEqual(rows.map(row => row.label), ['AIRK is set up.', 'Show setup']);
+        assert.equal(host.context('airk.setup.agentConnected'), false);
+        assert.equal(clock.due, undefined);
+    }, { clock, setup: { ...atlasSetup, inScope: true, async status() { return indexReply({ index_state: 'available' }); } },
+        async agentRead() { agentReads++; throw Error('Fixture agent inventory refused.'); } });
+});
 
 test('sidebar and status share the first text index, file counts and scoped progress route', { timeout: 5000 }, async () => {
     const delayed = deferred(), entered = deferred();

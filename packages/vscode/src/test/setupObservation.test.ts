@@ -28,51 +28,6 @@ test('a superseded folder read cannot replace the active folder facts', async ()
     assert.equal(reader.observation.checking, false);
 });
 
-test('only the visible first index polls, until it is published or the poll budget ends', async t => {
-    for (const published of [true, false]) await t.test(published ? 'publication' : 'budget', async () => {
-        let calls = 0, now = 0;
-        const queued = new Set<() => void>();
-        const settled = new Set<() => void>();
-        const reader = new SetupObservationReader({
-            folder: async () => ({ indexCount: 1, indexId: 'idx_' + 'a'.repeat(32), projectHasIndex: true }),
-            index: async () => {
-                calls++;
-                return published && calls > 2 ? { textReady: 'ready' } : { textReady: 'building', textFilesDone: calls };
-            },
-            agent: async () => undefined,
-            changed() { for (const resolve of settled) resolve(); settled.clear(); },
-        }, { now: () => now, later: (callback, delay) => {
-            assert.equal(delay, 10_000);
-            queued.add(callback);
-            return () => { queued.delete(callback); };
-        } });
-        await reader.refresh('first', 'folder');
-        assert.equal(calls, 1);
-        assert.equal(queued.size, 0);
-        reader.setVisible(true);
-        reader.setVisible(true);
-        assert.equal(queued.size, 1);
-        reader.setVisible(false);
-        assert.equal(queued.size, 0);
-        assert.equal(calls, 1);
-        reader.setVisible(true);
-        const iterations = published ? 2 : 30;
-        for (let i = 0; i < iterations; i++) {
-            const [tick] = queued;
-            assert.ok(tick);
-            queued.delete(tick);
-            const state = new Promise<void>(resolve => { settled.add(resolve); });
-            now += 10_000;
-            tick();
-            await state;
-        }
-        assert.equal(calls, 1 + iterations);
-        assert.equal(queued.size, 0);
-        assert.equal(reader.observation.textReady, published ? 'ready' : 'building');
-        reader.dispose();
-    });
-});
-
 test('recent projects retain five IDs with current names and no paths across reload', async () => {
     let state: unknown, time = 0;
     const store = { get: () => state, update: async (_key: string, value: unknown) => { state = structuredClone(value); } };

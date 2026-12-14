@@ -9,6 +9,7 @@ import type { SetupFacts } from './setupReadiness';
 export const indexIdPattern = /^idx_[0-9a-f]{32}$/;
 type Session = Pick<AirkctlSession, 'control' | 'invoke' | 'json'>;
 type TextFacts = Pick<SetupFacts, 'textReady' | 'textFilesDone' | 'textFilesTotal'>;
+type IndexRead = TextFacts & { removed?: true };
 export type FolderFacts = Pick<SetupFacts, 'indexCount' | 'projectHasIndex'> & { indexId?: string; projectIds?: readonly string[] };
 
 const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
@@ -70,11 +71,12 @@ function textWork(work: unknown): TextFacts {
         ? { textReady: 'building', textFilesDone: done, textFilesTotal: total } : { textReady: 'building' };
 }
 
-export async function observeSetupIndex(session: Session, indexId: string): Promise<TextFacts> {
+export async function observeSetupIndex(session: Session, indexId: string): Promise<IndexRead> {
     const [status, detail] = await Promise.allSettled([
         session.json(['index', 'status', '--index', indexId]),
         catalogDetail(session, 'index', indexId),
     ]);
+    if (detail.status === 'fulfilled' && !detail.value) return { removed: true };
     let noPublicationObserved = false;
     if (status.status === 'fulfilled') {
         const response = record(status.value), tool = record(response.result);
@@ -119,13 +121,13 @@ export type SetupObservation = FolderFacts & TextFacts & {
 
 type Reads = {
     folder(folder: string): Promise<FolderFacts>;
-    index(id: string): Promise<TextFacts>;
+    index(id: string): Promise<IndexRead>;
     agent(folder: string): Promise<boolean | undefined>;
     changed(): void;
 };
 type Timing = { now(): number; later(callback: () => void, delay: number): () => void };
 const timing: Timing = {
-    now: Date.now,
+    now: () => performance.now(),
     later: (callback, delay) => {
         const timer = setTimeout(callback, delay);
         return () => clearTimeout(timer);
@@ -133,8 +135,10 @@ const timing: Timing = {
 };
 
 const FOCUS_INTERVAL = 30_000;
-const PROGRESS_INTERVAL = 10_000;
-const PROGRESS_LIMIT = 30;
+const FAST_PROGRESS_PERIOD = 5 * 60_000;
+const FAST_PROGRESS_INTERVAL = 10_000;
+const SLOW_PROGRESS_INTERVAL = 30_000;
+const BACKGROUND_PROGRESS_INTERVAL = 60_000;
 
 export class SetupObservationReader {
     observation: SetupObservation = { checking: false, outdated: false };
@@ -144,9 +148,13 @@ export class SetupObservationReader {
     private repeat?: Promise<void>;
     private started = -Infinity;
     private visible = false;
-    private polls = 0;
+    private focused = false;
+    private focusRevision = 0;
+    private folder?: string;
+    private folderReadFailed = false;
+    private build?: { since: number; checkedAt: number; backedOff: boolean };
+    private readOnFocus = false;
     private pollInFlight = false;
-    private indexReadFailed = false;
     private cancelPoll?: () => void;
 
     constructor(private readonly reads: Reads, private readonly time: Timing = timing) {}
@@ -155,12 +163,14 @@ export class SetupObservationReader {
         if (this.key !== key) {
             this.stopPoll();
             this.key = key;
+            this.folder = folder;
             this.generation++;
             this.request = undefined;
             this.repeat = undefined;
             this.started = -Infinity;
-            this.polls = 0;
-            this.indexReadFailed = false;
+            this.build = undefined;
+            this.folderReadFailed = false;
+            this.readOnFocus = false;
             this.observation = { checking: false, outdated: false };
             this.reads.changed();
         }
@@ -179,7 +189,7 @@ export class SetupObservationReader {
             return this.repeat;
         }
         const now = this.time.now();
-        if (!explicit && now - this.started < FOCUS_INTERVAL) return Promise.resolve();
+        if (!explicit && (this.build || now - this.started < FOCUS_INTERVAL)) return Promise.resolve();
         this.started = now;
         this.stopPoll();
         const generation = ++this.generation;
@@ -193,51 +203,82 @@ export class SetupObservationReader {
     }
 
     setVisible(visible: boolean): void {
+        if (this.visible === visible) return;
         this.visible = visible;
-        if (visible) this.schedulePoll();
-        else this.stopPoll();
+        this.stopPoll();
+        this.schedulePoll();
+    }
+
+    setFocused(focused: boolean): void {
+        if (this.focused === focused) return;
+        this.focused = focused;
+        this.focusRevision++;
+        this.stopPoll();
+        this.readOnFocus = focused && this.observation.textReady === 'building';
+        this.schedulePoll();
     }
 
     dispose(): void {
         this.generation++;
         this.key = undefined;
         this.repeat = undefined;
-        this.visible = false;
+        this.focused = false;
         this.stopPoll();
     }
 
     private async read(folder: string, generation: number): Promise<void> {
-        const [index, agent] = await Promise.allSettled([this.reads.folder(folder), this.reads.agent(folder)]);
-        if (generation !== this.generation) return;
+        void this.reads.agent(folder).then(agentConnected => {
+            if (this.generation !== generation || this.observation.agentConnected === agentConnected) return;
+            this.observation = { ...this.observation, agentConnected };
+            this.reads.changed();
+        }, () => { /* The optional connection check leaves the last observation in place. */ });
+
         const previous = this.observation;
-        let outdated = index.status === 'rejected' || agent.status === 'rejected';
-        const next: SetupObservation = { ...previous, checking: false, outdated };
-        if (agent.status === 'fulfilled') next.agentConnected = agent.value;
-        if (index.status === 'fulfilled') {
-            const facts = index.value;
-            Object.assign(next, { indexCount: facts.indexCount, indexId: facts.indexId, projectHasIndex: facts.projectHasIndex, projectIds: facts.projectIds });
-            if (facts.indexId !== previous.indexId) {
-                next.textReady = next.textFilesDone = next.textFilesTotal = undefined;
-                this.polls = 0;
-            }
-            if (facts.indexId) {
-                try {
-                    const text = await this.reads.index(facts.indexId);
-                    if (generation !== this.generation) return;
-                    if (text.textReady === 'building' && previous.textReady !== 'building') this.polls = 0;
-                    this.applyText(next, text);
-                    this.indexReadFailed = false;
-                } catch {
-                    if (generation !== this.generation) return;
-                    outdated = true;
-                    this.indexReadFailed = true;
-                }
+        const next = { ...previous, checking: false };
+        let folderFailed = await this.readFolder(next, folder);
+        if (this.generation !== generation) return;
+        let indexFailed = false;
+        if (!folderFailed && next.indexId) {
+            indexFailed = await this.readIndex(next, next.indexId);
+            if (this.generation !== generation) return;
+            if (previous.indexId === next.indexId && previous.textReady === 'building' && next.textReady === 'ready') {
+                folderFailed = await this.readFolder(next, folder);
+                if (this.generation !== generation) return;
             }
         }
-        next.outdated = outdated;
-        this.observation = next;
-        this.reads.changed();
+        this.publish(next, folderFailed, indexFailed, folderFailed || indexFailed);
         this.schedulePoll();
+    }
+
+    private async readFolder(next: SetupObservation, folder: string): Promise<boolean> {
+        try {
+            const facts = await this.reads.folder(folder);
+            if (facts.indexId !== next.indexId) this.applyText(next, {});
+            next.indexCount = facts.indexCount;
+            next.indexId = facts.indexId;
+            next.projectHasIndex = facts.projectHasIndex;
+            next.projectIds = facts.projectIds;
+            return false;
+        } catch {
+            return true;
+        }
+    }
+
+    private async readIndex(next: SetupObservation, index: string): Promise<boolean> {
+        try {
+            const text = await this.reads.index(index);
+            if (text.removed) {
+                next.indexCount = next.indexId = next.projectHasIndex = next.projectIds = undefined;
+                this.applyText(next, {});
+            } else {
+                // An inconclusive reply says nothing about the end of a build we already observed.
+                if (next.textReady === 'building' && text.textReady === undefined) return true;
+                this.applyText(next, text);
+            }
+            return false;
+        } catch {
+            return true;
+        }
     }
 
     private applyText(value: SetupObservation, text: TextFacts): void {
@@ -246,37 +287,54 @@ export class SetupObservationReader {
         value.textFilesTotal = text.textFilesTotal;
     }
 
-    private schedulePoll(): void {
-        const indexId = this.observation.indexId;
-        if (!this.visible || this.cancelPoll || this.pollInFlight || !indexId || this.observation.checking
-            || this.indexReadFailed || this.observation.textReady !== 'building' || this.polls >= PROGRESS_LIMIT) return;
-        const generation = this.generation;
-        this.cancelPoll = this.time.later(() => {
-            this.cancelPoll = undefined;
-            void this.poll(indexId, generation);
-        }, PROGRESS_INTERVAL);
+    private publish(next: SetupObservation, folderFailed: boolean, indexFailed: boolean, backedOff: boolean): void {
+        this.folderReadFailed = folderFailed;
+        next.agentConnected = this.observation.agentConnected;
+        next.outdated = folderFailed || indexFailed;
+        if (next.textReady === 'building') {
+            const now = this.time.now();
+            const sameIndex = next.indexId === this.observation.indexId;
+            this.build = { since: (sameIndex ? this.build?.since : undefined) ?? now, checkedAt: now, backedOff };
+        } else {
+            this.build = undefined;
+        }
+        this.readOnFocus = false;
+        this.observation = next;
+        this.reads.changed();
     }
 
-    private async poll(indexId: string, generation: number): Promise<void> {
-        if (!this.visible || this.generation !== generation) return;
-        this.polls++;
+    private schedulePoll(): void {
+        const build = this.build, folder = this.folder, index = this.observation.indexId;
+        if (!this.focused || this.cancelPoll || this.pollInFlight || !build || !folder || !index || this.observation.checking) return;
+        const interval = build.backedOff || !this.visible ? BACKGROUND_PROGRESS_INTERVAL
+            : build.checkedAt - build.since < FAST_PROGRESS_PERIOD ? FAST_PROGRESS_INTERVAL : SLOW_PROGRESS_INTERVAL;
+        const delay = this.readOnFocus ? 0 : Math.max(0, build.checkedAt + interval - this.time.now());
+        const generation = this.generation, focus = this.focusRevision;
+        this.cancelPoll = this.time.later(() => {
+            this.cancelPoll = undefined;
+            void this.poll(folder, index, generation, focus);
+        }, delay);
+    }
+
+    private async poll(folder: string, index: string, generation: number, focus: number): Promise<void> {
+        const current = () => this.focused && this.focusRevision === focus && this.generation === generation
+            && this.observation.indexId === index;
+        if (!current()) return;
         this.pollInFlight = true;
-        let next: SetupObservation;
+        this.readOnFocus = false;
         try {
-            const text = await this.reads.index(indexId);
-            next = { ...this.observation };
-            this.applyText(next, text);
-        } catch {
-            next = { ...this.observation, outdated: true };
-            if (this.generation === generation) this.indexReadFailed = true;
+            const next = { ...this.observation };
+            const indexFailed = await this.readIndex(next, index);
+            if (!current()) return;
+            let folderFailed = this.folderReadFailed;
+            const published = next.textReady === 'ready';
+            if (published) folderFailed = await this.readFolder(next, folder);
+            if (!current()) return;
+            this.publish(next, folderFailed, indexFailed, indexFailed || (published && folderFailed));
         } finally {
             this.pollInFlight = false;
+            this.schedulePoll();
         }
-        if (this.visible && this.generation === generation) {
-            this.observation = next;
-            this.reads.changed();
-        }
-        this.schedulePoll();
     }
 
     private stopPoll(): void {

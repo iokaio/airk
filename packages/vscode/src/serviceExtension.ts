@@ -191,6 +191,7 @@ interface SetupStatus {
     readonly complete?: boolean;
     readonly expanded?: boolean;
     readonly checking?: boolean;
+    readonly indexing?: boolean;
     readonly outdated?: boolean;
     readonly recent?: readonly RecentSetupProject[];
     readonly recentUnavailable?: boolean;
@@ -234,14 +235,16 @@ function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Ev
             ];
             const rows = (snapshot.rows ?? []).map(row => {
                 const label = row.id === 'R5' && row.state === 'next' ? 'No folder indexed'
-                    : row.id === 'R6' && row.state === 'waiting' ? 'Text indexing is in progress'
+                    : row.id === 'R6' && row.state === 'waiting' ? snapshot.outdated ? 'Indexing progress' : 'Text indexing is in progress'
                     : row.id === 'R8' && row.state === 'done' ? 'Project available'
                     : (row.state === 'done' ? row.label : row.sentence).replace(/[.]$/, '');
                 return setupSidebarItem(label, undefined, row.state === 'done' ? 'check' : 'circle-outline');
             });
             const setup = state.kind === 'ready' ? [
-                setupSidebarItem(message, undefined, snapshot.complete ? 'check' : snapshot.checking ? 'sync~spin' : 'info'),
-                ...(snapshot.outdated ? [setupSidebarItem('Setup information may be out of date.', undefined, 'warning')] : []),
+                setupSidebarItem(message, undefined, snapshot.outdated ? 'warning'
+                    : snapshot.complete ? 'check' : snapshot.checking || snapshot.indexing ? 'sync~spin' : 'info'),
+                ...(snapshot.outdated && !snapshot.indexing
+                    ? [setupSidebarItem('Setup information may be out of date.', undefined, 'warning')] : []),
                 ...(snapshot.complete ? [setupSidebarItem(snapshot.expanded ? 'Hide setup' : 'Show setup',
                     'airk.toggleSetupDetails', snapshot.expanded ? 'chevron-down' : 'chevron-right')] : []),
                 ...(snapshot.nextAction ? [setupSidebarItem(snapshot.nextAction.title, snapshot.nextAction.command)] : []),
@@ -734,21 +737,24 @@ export class SplitExtension implements vscode.Disposable {
         const nextAction = command && title ? { title, command }
             : observed.outdated ? { title: 'Check again', command: 'airk.checkAgain' } : undefined;
         const indexing = first?.id === 'R6' && observed.textReady === 'building';
-        const message = !first ? 'AIRK is set up.' : indexing
-            ? 'AIRK is reading this folder.' + (observed.textFilesDone !== undefined && observed.textFilesTotal !== undefined
-                ? ' ' + observed.textFilesDone.toLocaleString('en-US') + ' of ' + observed.textFilesTotal.toLocaleString('en-US') + ' files.' : '')
+        const count = observed.textFilesDone !== undefined && observed.textFilesTotal !== undefined
+            ? observed.textFilesDone.toLocaleString('en-US') + ' of ' + observed.textFilesTotal.toLocaleString('en-US') + ' files.' : undefined;
+        const indexingMessage = observed.outdated
+            ? 'Indexing progress may be out of date.' + (count ? ' Last reported: ' + count : '')
+            : 'AIRK is reading this folder.' + (count ? ' ' + count : '');
+        const message = !first ? 'AIRK is set up.' : indexing ? indexingMessage
             : first.id === 'R5' && !this.setupFolder() ? 'AIRK Service is running. Add a folder to begin.'
             : first.id === 'R8' && observed.projectHasIndex === false ? 'Text search is ready, but no project covers this folder.'
             : first.state === 'not_known' && observed.checking ? 'Checking AIRK Service and setup.' : first.sentence;
         return { ...base, message, rows: rows.filter(row => row.id === 'R5' || row.id === 'R6' || row.id === 'R8'),
             action: !first ? 'airk.workbench2.open' : indexing ? 'airk.setupViewProgress' : 'airk.showSetup',
-            complete: !first, expanded: this.setupExpanded, nextAction, checking: observed.checking,
+            complete: !first, expanded: this.setupExpanded, nextAction, checking: observed.checking, indexing,
             outdated: observed.outdated, recent: this.recentSetupRows, recentUnavailable: this.recentSetupUnavailable };
     }
 
     setSetupVisible(visible: boolean): void {
         this.setupReader.setVisible(visible);
-        if (visible) this.refreshSetup();
+        if (visible && this.setupReader.observation.textReady !== 'building') this.refreshSetup();
     }
 
     toggleSetupDetails(): void {
@@ -771,10 +777,12 @@ export class SplitExtension implements vscode.Disposable {
         }
     }
 
-    setupWindowFocused(): void {
+    setupWindowFocusChanged(focused: boolean): void {
+        this.setupReader.setFocused(focused);
+        if (!focused) return;
         const explicit = this.refreshOnReturnFromFolderForm;
         this.refreshOnReturnFromFolderForm = false;
-        this.refreshSetup(explicit);
+        if (explicit || this.setupReader.observation.textReady !== 'building') this.refreshSetup(explicit);
     }
 
     async setupIndexFocus() {
@@ -854,11 +862,11 @@ export class SplitExtension implements vscode.Disposable {
         const advice = guidance(state);
         if (state.kind === 'ready' && this.setupReader) {
             const setup = this.sidebarStatus(state);
-            const indexing = setup.action === 'airk.setupViewProgress';
-            this.status.text = setup.complete ? '$(search) AIRK' : indexing ? '$(sync~spin) AIRK: indexing' : '$(search) AIRK: set up';
-            const click = setup.complete ? 'Click to open AIRK Workbench.' : indexing
+            this.status.text = setup.complete ? '$(search) AIRK' : setup.indexing
+                ? (setup.outdated ? '$(warning)' : '$(sync~spin)') + ' AIRK: indexing' : '$(search) AIRK: set up';
+            const click = setup.complete ? 'Click to open AIRK Workbench.' : setup.indexing
                 ? 'Click to view indexing progress.' : 'Click to show AIRK setup.';
-            this.status.tooltip = [setup.message, setup.outdated ? 'Setup information may be out of date.' : undefined, click]
+            this.status.tooltip = [setup.message, setup.outdated && !setup.indexing ? 'Setup information may be out of date.' : undefined, click]
                 .filter(Boolean).join(' ');
             this.status.command = setup.action;
             return;
@@ -1341,6 +1349,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
+    extension.setupWindowFocusChanged(vscode.window.state?.focused ?? false);
     context.subscriptions.push(registerSetupSidebar(() => extension.sidebarStatus(),
         extension.setupChanged.event, visible => extension.setSetupVisible(visible)));
     const safe = (name: string, action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
@@ -1417,10 +1426,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         // U97: the read-only index library and "Create an index for this folder"
         // follow changes made in AIRK Admin when the window regains focus.
         vscode.window.onDidChangeWindowState(state => {
-            if (state.focused && extension.airkctl.state.kind === 'ready') {
-                void extension.host.refresh(false);
-                extension.setupWindowFocused();
-            }
+            extension.setupWindowFocusChanged(state.focused);
+            if (state.focused && extension.airkctl.state.kind === 'ready') void extension.host.refresh(false);
         }),
         vscode.workspace.onDidGrantWorkspaceTrust(() => { void extension.start(); }),
         vscode.workspace.onDidChangeConfiguration(event => {
