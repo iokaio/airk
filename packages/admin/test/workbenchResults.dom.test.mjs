@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: Apache-2.0
+// Searching as a person does, with 32 results on the page: what the page says, how a passage opens
+// and how it is added. A failure is shown on the row that was pressed, and the others are not affected.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { browserSkip } from '../../ui/test/browserHarness.mjs';
+import { indexes, project, query as fixtureQuery, respond, settlement, worksheet } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { projectBase } from './projectShellFixture.mjs';
+import { MENU_ENTRY, MESSAGE_BOX, NAME_OF, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
+
+const options = { skip: browserSkip, timeout: 90_000 };
+const searchPage = projectBase + '/workbench/search';
+const question = 'payout date';
+const file = at => 'payout_' + String(at).padStart(2, '0') + '.rs';
+
+/** 32 passages, one in each of 32 files: the first 20 in Exporter and the other 12 in Importer. */
+function passages(request, { from = 1, count = 32, change = () => {} } = {}) {
+  const value = respond('search.call', request), body = value.result.structuredContent;
+  body.ranking = [];
+  for (const [position, id] of request.selection.index_ids.entries()) {
+    const index = indexes.find(row => row.id === id), member = body.members[position].result.structuredContent;
+    member.scope_observation.members[0].source_root_ids = [index.rootId];
+    member.scope_observation.members[0].memberships = [{ project_id: project }];
+    member.hits = [];
+  }
+  for (let at = from; at < from + count; at++) {
+    const wanted = request.selection.index_ids.length === 1 ? 0 : at <= 20 ? 0 : 1;
+    const index = indexes.find(row => row.id === request.selection.index_ids[wanted]), { hits } = body.members[wanted].result.structuredContent;
+    hits.push({ text: 'let payout_date = settlement;\nwrite(payout_date);', truncated: false,
+      citation: { path: 'src/' + file(at), start_line: at * 10, end_line: at * 10 + 1, content_hash: '56'.repeat(32) } });
+    body.ranking.push({ index_id: index.id, result_pointer: `/members/${wanted}/result/structuredContent/hits/${hits.length - 1}`,
+      origin: { index_id: index.id, source_root_id: index.rootId, project_ids: [project], source_relative_path: 'src/' + file(at),
+        publication_ref: { member: wanted } } });
+  }
+  change(body);
+  value.result.content = [{ type: 'text', text: JSON.stringify(body) }];
+  return value;
+}
+const refused = (code, message) => ({ status: 'tool_result', result: { isError: true, structuredContent: { error: { code, message } }, content: [] } });
+
+/** Answers the searches and the passage reads of one test, and records what was asked. */
+function service({ search = passages, read = (_request, reply) => reply } = {}) {
+  const asked = [];
+  return { asked, answer: async (operation, body) => {
+    if (operation !== 'search.call') return undefined;
+    const { tool, arguments: args } = body.method.tools_call;
+    if (tool === 'airk_outline') return refused('not_available', 'No outline.');
+    if (!['airk_search', 'airk_find_code', 'airk_document_facts', 'airk_read_file'].includes(tool)) return undefined;
+    asked.push({ tool, args });
+    if (tool === 'airk_search') return search(body, asked.filter(call => call.tool === tool).length);
+    if (tool === 'airk_read_file') return read(args, respond(operation, body), asked.filter(call => call.tool === tool && call.args.path === args.path).length);
+    return undefined;
+  } };
+}
+
+// The conversation has its own buttons, so these look only at the search beside it.
+const WORK = `[...document.querySelectorAll('main *')].filter(node => node.checkVisibility() && !node.closest('[aria-label="Agent conversation"]'))`;
+const BUTTON = name => `(${WORK}.find(node => node.matches('button') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+const MENU = name => `(${WORK}.find(node => node.matches('select') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+const ROWS = `([...document.querySelectorAll('main ul[aria-label="Search results"] > li')].filter(node => node.checkVisibility()))`;
+const ROW = at => `(${ROWS}.find(node => node.innerText.includes(${JSON.stringify(file(at))})))`;
+const IN_ROW = (at, name) => `([...${ROW(at)}.querySelectorAll('button')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
+const ROW_TEXT = at => `${ROW(at)}.innerText.replace(/\\s+/g, ' ')`;
+const SAYS = text => `${WORK}.some(node => node.children.length === 0 && node.textContent.includes(${JSON.stringify(text)})) || document.querySelector('main').innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`;
+const ALERTS = `(${WORK}.filter(node => node.matches('[role=alert]')))`;
+
+async function searched({ user }, status = '32 matches · 2 of 2 indexes searched') {
+  await user.type(SEARCH_BOX, question);
+  await user.key('Enter');
+  await user.see(SAYS(status));
+}
+
+test('Search starts with one box and asks for passages, and the page stays usable while it waits', options, async () => {
+  let reply;
+  const gate = new Promise(resolve => { reply = resolve; });
+  const { asked, answer } = service({ search: async request => { await gate; return passages(request); } });
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.see(SEARCH_BOX);
+    assert.equal(await browser.evaluate(`${SEARCH_BOX}.placeholder`), 'Search this project');
+    assert.equal(await browser.evaluate(`${MENU('Type')}.selectedOptions[0].textContent`), 'Passages');
+    assert.equal(await browser.evaluate(`${MENU('Scope')}.selectedOptions[0].textContent`), 'Entire project');
+    assert.deepEqual(await browser.evaluate(`[...${MENU('Scope')}.options].map(node => node.textContent)`), ['Entire project', 'Exporter', 'Importer']);
+    await user.see(SAYS('Passages find code and text by words or meaning.'));
+    await user.see(SAYS('Search for a name, a setting or a question. Results show the file and lines they come from.'));
+    assert.deepEqual(await browser.evaluate(`${WORK}.filter(node => node.matches('button, summary')).map(${NAME_OF})`), ['Search']);
+
+    await user.type(SEARCH_BOX, question);
+    await user.key('Enter');
+    await user.see(SAYS('Searching 2 indexes…'));
+    assert.equal(await browser.evaluate(`${BUTTON('Searching…')}.disabled`), true);
+    await user.type(MESSAGE_BOX, 'While I wait');
+    await user.press(MENU_ENTRY('Records'));
+    await user.see(`location.pathname.endsWith('/workbench/records')`);
+    await user.press(MENU_ENTRY('Search'));
+    await user.see(SAYS('Searching 2 indexes…'));
+
+    reply();
+    await user.see(SAYS('32 matches · 2 of 2 indexes searched'));
+    assert.deepEqual(asked.map(call => call.tool), ['airk_search'], 'leaving the page did not ask again');
+    assert.equal(asked[0].args.query, question);
+    assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
+    assert.deepEqual(await browser.evaluate(`[...${ROW(7)}.querySelectorAll('button')].map(${NAME_OF})`), [file(7), '+ Add to context']);
+    await user.see(`${ROW_TEXT(7)}.includes('Exporter · src/${file(7)} · lines 70–71')`);
+    await user.see(`${ROW_TEXT(32)}.includes('Importer · src/${file(32)} · lines 320–321')`);
+    assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), question);
+  }, answer);
+});
+
+test('a passage opens under its row, and one that fails says so there and can be tried again', options, async () => {
+  const { answer } = service({ read: (args, reply, time) =>
+    args.path === 'src/' + file(20) && time === 1 ? refused('not_found', 'The passage is gone.') : reply });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await searched(page);
+
+    await user.press(IN_ROW(20, file(20)));
+    await user.see(`${ROW_TEXT(20)}.includes('Could not open this passage. The indexed text for this result is unavailable. Search again to find the current one.')`);
+    assert.equal(await browser.evaluate(`${ALERTS}.length`), 1);
+    assert.equal(await browser.evaluate(`${ROW(20)}.contains(${ALERTS}[0])`), true, 'the message is on the row that was pressed');
+    assert.deepEqual(await browser.evaluate(`[...${ALERTS}[0].querySelectorAll('button')].map(${NAME_OF})`), ['Try again', 'Search again', 'Close']);
+    assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
+
+    // Another row still opens, and the message stays where it is.
+    await user.press(IN_ROW(5, file(5)));
+    await user.see(`${IN_ROW(5, file(5))}.getAttribute('aria-expanded') === 'true' && ${ROW_TEXT(5)}.includes('Indexed passage')`);
+    assert.equal(await browser.evaluate(`!!${ROW(5)}.querySelector('pre')`), true);
+    assert.ok(await browser.evaluate(`!!${IN_ROW(5, 'Pin to brief')}`));
+    assert.equal(await browser.evaluate(`${ROW(20)}.contains(${ALERTS}[0])`), true);
+
+    await user.press(IN_ROW(20, 'Try again'));
+    await user.see(`${ROW_TEXT(20)}.includes('Indexed passage') && !!${ROW(20)}.querySelector('pre')`);
+    assert.equal(await browser.evaluate(`${ALERTS}.length`), 0);
+    assert.equal(await browser.evaluate(`${IN_ROW(5, file(5))}.getAttribute('aria-expanded')`), 'true');
+
+    await user.press(IN_ROW(20, 'Close'));
+    await user.see(`${IN_ROW(20, file(20))}.getAttribute('aria-expanded') === 'false' && !${ROW(20)}.querySelector('pre')`);
+    assert.equal(await browser.evaluate(`document.activeElement === ${IN_ROW(20, file(20))}`), true, 'the keyboard stays on the row');
+  }, answer);
+});
+
+test('adding a passage changes its row and the Context count, and a refusal stays on its row', options, async () => {
+  const { answer } = service({ read: (args, reply) => {
+    if (args.path === 'src/' + file(9)) {
+      const body = reply.result.structuredContent;
+      body.members[0].result.structuredContent.hits[0].truncated = true;
+      reply.result.content = [{ type: 'text', text: JSON.stringify(body) }];
+    }
+    return reply;
+  } });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    const held = `${MENU_ENTRY('Context')}.innerText.replace(/\\s+/g, ' ').trim()`;
+    await searched(page);
+
+    await user.press(IN_ROW(7, '+ Add to context'));
+    await user.see(IN_ROW(7, '✓ In context · Remove'));
+    await user.see(`${held} === 'Context 1'`);
+    assert.equal(await browser.evaluate(`${ROWS}.filter(node => node.innerText.includes('✓ In context')).length`), 1);
+
+    await user.press(IN_ROW(9, '+ Add to context'));
+    await user.see(`${ROW_TEXT(9)}.includes('This passage is too long to add whole. Open the file and choose fewer lines.')`);
+    assert.equal(await browser.evaluate(held), 'Context 1');
+    assert.ok(await browser.evaluate(`!!${IN_ROW(9, '+ Add to context')}`));
+
+    await user.press(IN_ROW(7, '✓ In context · Remove'));
+    await user.see(IN_ROW(7, '+ Add to context'));
+    await user.see(`${held} === 'Context'`);
+
+    // Pinning is inside the opened passage, and it adds the passage too.
+    await user.press(IN_ROW(3, file(3)));
+    await user.press(IN_ROW(3, 'Pin to brief'));
+    await user.see(IN_ROW(3, 'Unpin from brief'));
+    await user.see(IN_ROW(3, '✓ In context · Remove'));
+    await user.see(`${held} === 'Context 1'`);
+  }, answer);
+});
+
+test('a search that cannot reach AIRK says how to start it, and the same question can be tried again', options, async () => {
+  const { answer } = service();
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.see(SEARCH_BOX);
+    await browser.call('Network.enable');
+    await browser.call('Network.setBlockedURLs', { urls: ['*search.call*'] });
+    await user.type(SEARCH_BOX, question);
+    await user.press(BUTTON('Search'));
+    await user.see(SAYS('Search failed. AIRK could not reach its local service.'));
+    await user.see(SAYS('airk service start'));
+    assert.deepEqual(await browser.evaluate(`[...${ALERTS}[0].querySelectorAll('button')].map(${NAME_OF})`), ['Try again', 'Copy command']);
+    assert.equal(await browser.evaluate(SAYS('No matches')), false, 'a failure is not an empty result');
+
+    await browser.call('Network.setBlockedURLs', { urls: [] });
+    await user.press(BUTTON('Try again'));
+    await user.see(SAYS('32 matches · 2 of 2 indexes searched'));
+    assert.equal(await browser.evaluate(`${ALERTS}.length`), 0);
+    assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), question);
+  }, answer);
+});
+
+test('the page says when there is more, when results were cut short and when nothing matched', options, async () => {
+  const { asked, answer } = service({ search: (request, time) => time === 1 ? passages(request, { count: 30, change: body => { body.cursor = 'page-two'; } })
+    : time === 2 ? passages(request, { from: 31, count: 2, change: body => { body.truncated = true; body.continuation_unavailable = 'member_failure_or_budget_cutoff'; } })
+    : passages(request, { count: 0 }) });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await searched(page, '30 matches shown · more available · 2 of 2 indexes searched');
+    await user.press(IN_ROW(4, '+ Add to context'));
+    await user.see(IN_ROW(4, '✓ In context · Remove'));
+    await user.press(BUTTON('Load more results'));
+    await user.see(SAYS('32 matches shown · cut short · 2 of 2 indexes searched'));
+    await user.see(SAYS('Results were cut short; narrow the search.'));
+    assert.equal(asked.filter(call => call.tool === 'airk_search')[1].args.cursor, 'page-two');
+    assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
+    assert.ok(await browser.evaluate(`!!${IN_ROW(4, '✓ In context · Remove')}`), 'the rows on view keep their state');
+    assert.equal(await browser.evaluate(`!!${BUTTON('Load more results')}`), false);
+
+    await user.press(BUTTON('Search'));
+    await user.see(SAYS('No matches · 2 of 2 indexes searched'));
+    await user.see(SAYS('Nothing in Developer fixtures matches “' + question + '”.'));
+    await user.see(SAYS('Try fewer words, or change Type to Code to look for an exact name.'));
+  }, answer);
+});
+
+test('an index that was not searched is named with its reason, and Type repeats the search on view', options, async () => {
+  const { asked, answer } = service({ search: request => passages(request, { count: 20, change: body => {
+    Object.assign(body, { partial: true });
+    Object.assign(body.members[1], { outcome: 'failed', is_error: true,
+      result: { structuredContent: { error: { code: 'root_unavailable', message: 'The folder could not be read.' } } } });
+  } }) });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await searched(page, '20 matches · 1 of 2 indexes searched');
+    await user.see(SAYS('Partial coverage · Importer was not searched: The folder could not be read.'));
+    assert.equal(await browser.evaluate(`${ROWS}.length`), 20);
+
+    await user.choose(MENU('Type'), 'code');
+    await user.see(SAYS('Code finds a function, type or other name in source code.'));
+    await user.see(`${ROWS}.some(node => node.innerText.includes('write_payout_row')) && ${ROWS}.every(node => !node.innerText.includes('payout_0'))`);
+    assert.deepEqual(asked.map(call => call.tool), ['airk_search', 'airk_find_code']);
+    assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), question);
+  }, answer);
+});
+
+test('passages appear while outlines are pending, scored order toggles, busy index does not auto-retry, and a superseded search is dropped', options, async () => {
+  const index = indexes[0];
+  let outlineCalls = 0;
+  let outlineRequest;
+  const releaseOutline = Promise.withResolvers();
+  let busyAttempts = 0;
+  const staleEntered = Promise.withResolvers();
+  const releaseStale = Promise.withResolvers();
+  const asked = [];
+  const answer = async (operation, body) => {
+    if (operation !== 'search.call') return undefined;
+    const { tool, arguments: args } = body.method.tools_call;
+    if (tool === 'airk_outline') {
+      outlineCalls++;
+      outlineRequest = body;
+      await releaseOutline.promise;
+      return refused('verification_deadline_exhausted', 'Outline timed out.');
+    }
+    if (tool !== 'airk_search') return undefined;
+    asked.push({ tool, args, selection: body.selection });
+    if (args.query === 'retry passage') {
+      busyAttempts++;
+      if (busyAttempts === 1) {
+        return { status: 'tool_result', result: { isError: true, structuredContent: {
+          error: { code: 'registry_busy', message: 'Internal lock held.', retryable: true, retry_after_ms: 100 },
+        }, content: [] } };
+      }
+    }
+    if (args.query === 'stale question' && body.selection.index_ids.length === 1) {
+      staleEntered.resolve();
+      await releaseStale.promise;
+      return passages(body, { from: 40, count: 1 });
+    }
+    if (args.query === 'stale question') {
+      return passages(body, { from: 1, count: 3 });
+    }
+    const value = respond('search.call', body);
+    const data = value.result.structuredContent;
+    const member = data.members[0].result.structuredContent;
+    member.scope_observation.members[0].source_root_ids = [index.rootId];
+    member.scope_observation.members[0].memberships = [{ project_id: project }];
+    member.freshness = { state: 'idle', live_source_verified: true };
+    const base = member.hits[0];
+    member.hits = ['First', 'Second', 'Third'].map(label => ({ ...base, text: fixtureQuery + ' ' + label }));
+    data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
+    data.ranking = member.hits.map((_, offset) => ({
+      index_id: index.id,
+      result_pointer: '/members/0/result/structuredContent/hits/' + offset,
+      origin: { index_id: index.id, project_ids: [project], source_root_id: index.rootId,
+        source_relative_path: 'src/csv.rs', publication_ref: { member: 0 } },
+    }));
+    value.result._meta = {
+      'airk.workbench.search-scoring/1': {
+        state: 'scored', scope: data.selection.selection, availability: 'verified', profile_sha256: '09'.repeat(32),
+        ordinary_count: 3, eligible_count: 3,
+        scored: [{ ordinary_rank: 2, score: 0.9, scored_passage_tokens: 30 }, { ordinary_rank: 1, score: 0.6 }],
+      },
+    };
+    value.result.content = [{ type: 'text', text: JSON.stringify(data) }];
+    return value;
+  };
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.see(SEARCH_BOX);
+      await user.choose(MENU('Scope'), index.id);
+      await user.type(SEARCH_BOX, fixtureQuery);
+      await user.key('Enter');
+
+      // Passages appear before the held outline finishes, with Search ready again and scored order active.
+      await user.see(SAYS('3 matches · 1 of 1 index searched'));
+      assert.equal(await browser.evaluate(`${BUTTON('Search')}.disabled`), false);
+      const excerpts = () => browser.evaluate(`${ROWS}.map(row => row.querySelector('.wk-result-excerpt')?.textContent)`);
+      assert.deepEqual(await excerpts(), ['Second', 'First', 'Third'].map(label => fixtureQuery + ' ' + label));
+      assert.match(await browser.evaluate(`document.querySelector('main .wk-score')?.title ?? ''`), /0[.]90.*position before scoring 2.*30 tokens/);
+      await user.see(SAYS('Locally scored'));
+
+      await user.press(BUTTON('Show ordinary order'));
+      assert.deepEqual(await excerpts(), ['First', 'Second', 'Third'].map(label => fixtureQuery + ' ' + label));
+      assert.equal(await browser.evaluate(`document.querySelectorAll('main .wk-score').length`), 0);
+      await user.see(BUTTON('Show scored order'));
+
+      // Releasing the outline records one shared outline read for all 3 passages in src/csv.rs and groups the note in Details.
+      releaseOutline.resolve();
+      const details = `document.querySelector('main section.wk-task > details')`;
+      await user.see(`${details}?.querySelector('summary')?.textContent.includes('1 source outline unavailable')`);
+      assert.equal(outlineCalls, 1, 'distinct passages from the same file share one outline read');
+      assert.equal(outlineRequest.method.tools_call.arguments.origin_publication, index.publication.token);
+      await user.open(details);
+      await user.see(`${details}.innerText.includes('Source outlines unavailable (1)') && ${details}.innerText.includes('src/csv.rs')`);
+
+      // A busy index keeps the typed query, uses the agreed wording without auto-retrying, and recovers on Try again.
+      await user.type(SEARCH_BOX, 'retry passage');
+      await user.key('Enter');
+      const busyGuidance = 'AIRK is already handling other work. Wait for the current work to finish, then try again.';
+      await user.see(SAYS(busyGuidance));
+      assert.equal(busyAttempts, 1, 'busy search is not retried automatically');
+      assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), 'retry passage');
+      assert.equal(await browser.evaluate(`${ALERTS}[0].innerText.includes('registry_busy')`), false);
+      await user.press(BUTTON('Try again'));
+      await user.see(SAYS('3 matches · 1 of 1 index searched'));
+      assert.equal(busyAttempts, 2);
+      assert.equal(await browser.evaluate(`${ALERTS}.length`), 0);
+
+      // A late reply from a superseded search is dropped after Scope changes.
+      await user.type(SEARCH_BOX, 'stale question');
+      await user.key('Enter');
+      await staleEntered.promise;
+      await user.choose(MENU('Scope'), '');
+      await user.see(SAYS('3 matches · 2 of 2 indexes searched'));
+      releaseStale.resolve();
+      await user.see(`${ROWS}.every(row => !row.innerText.includes('payout_40'))`);
+    }, answer);
+  } finally {
+    releaseOutline.resolve();
+    releaseStale.resolve();
+  }
+});
+
+test('Code escapes HTML, retained export stays in Details, Document facts open a workbook cell, and Scope narrows', options, async () => {
+  const rowId = '1:/agent_evidence/members/0/locations/0';
+  const completeExport = '{ "pages": [{ "rows": [{ "id": "' + rowId + '", "label": "Payout" }] }] }\n';
+  const selectedExport = '# Fixture export\n\nJosé — selected.\n';
+  let failExport = false;
+  let refuseRead = false;
+  const exportCalls = [];
+  const searchCalls = [];
+  const answer = (operation, body) => {
+    if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation)) return respond(operation, body, true);
+    if (operation === 'workbench.result.export') {
+      exportCalls.push(body);
+      if (failExport) return {};
+      return { document: body.selection.mode === 'complete' ? completeExport : selectedExport };
+    }
+    if (operation === 'search.call') {
+      const { tool } = body.method.tools_call;
+      if (tool === 'airk_outline') return refused('not_available', 'No outline.');
+      if (['airk_find_code', 'airk_document_facts', 'airk_read_file'].includes(tool)) {
+        searchCalls.push(body);
+        if (tool === 'airk_read_file' && refuseRead) return refused('index_read_unavailable', 'Read unavailable.');
+        return respond(operation, body, true);
+      }
+    }
+    return undefined;
+  };
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.see(SEARCH_BOX);
+    await user.choose(MENU('Type'), 'code');
+    await user.type(SEARCH_BOX, fixtureQuery);
+    await user.key('Enter');
+    await user.see(`${ROWS}.some(row => row.innerText.includes('write_payout_row'))`);
+    assert.match(await browser.evaluate(`document.querySelector('main ul[aria-label="Search results"]').textContent`), /<img src=x/);
+    assert.equal(await browser.evaluate(`document.querySelector('main ul[aria-label="Search results"] img')`), null);
+    assert.equal(await browser.evaluate('window.workbenchInjection'), undefined);
+
+    // Retained export inside closed Details: copy complete, select + save Markdown subset, and error without internal code.
+    const details = `document.querySelector('main section.wk-task > details')`;
+    const exportBox = `${details}.querySelector('details.wb-export')`;
+    await user.open(details);
+    await user.open(exportBox);
+    await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: text => { window.copied = text; } } });
+      URL.createObjectURL = blob => { void blob.text().then(text => { window.saved = text; }); return 'blob:fixture'; };
+      const follow = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) window.downloadName = this.download; else follow.call(this); };`);
+    await user.press(BUTTON('Copy complete export'));
+    await user.see('window.copied === ' + JSON.stringify(completeExport));
+    await user.press(BUTTON('Select rows'));
+    await user.see(`${exportBox}.querySelector('fieldset input[type=checkbox]')?.checked`);
+    await user.type(`${exportBox}.querySelector('input[type=search]')`, 'payout');
+    await user.choose(`${exportBox}.querySelector('select')`, 'markdown');
+    await user.press(BUTTON('Save selected export'));
+    await user.see('window.saved === ' + JSON.stringify(selectedExport));
+    assert.equal(await browser.evaluate('window.downloadName'), 'airk-workbench-evidence.md');
+    assert.deepEqual(exportCalls.at(-1).selection, { mode: 'subset', filter: 'payout', rows: [rowId] });
+    assert.equal(exportCalls.at(-1).format, 'markdown');
+    failExport = true;
+    await user.press(BUTTON('Save selected export'));
+    await user.see(`${exportBox}.querySelector('[role=status]')?.textContent.length > 0`);
+    failExport = false;
+
+    // Document facts: open the indexed workbook cell Payouts!D18, close with Escape, and check refused read keeps code in Details.
+    await user.choose(MENU('Type'), 'documents');
+    const cellRow = `${ROWS}.find(row => row.innerText.includes('Payouts!D18'))`;
+    const cellTitle = `${cellRow}.querySelector('button.wk-result-title')`;
+    await user.see(cellRow);
+    await user.press(cellTitle);
+    await user.see(`${cellRow}.querySelector('pre')?.textContent === ${JSON.stringify(settlement)}`);
+    const lastRead = searchCalls.findLast(call => call.method.tools_call.tool === 'airk_read_file').method.tools_call;
+    assert.deepEqual(lastRead.arguments, {
+      path: 'Payments.xlsx', revision: indexes[2].publication.token,
+      start_line: 2, end_line: 2, follow_moves: false, max_bytes: 8192, known_hash: worksheet.citation.content_hash,
+      verification: 'report', project_ids: [project], index_ids: [indexes[2].id], member_availability: 'report',
+    });
+    await user.key('Escape');
+    await user.see(`!${cellRow}.querySelector('pre') && document.activeElement === ${cellTitle}`);
+
+    refuseRead = true;
+    await user.press(cellTitle);
+    await user.see(`${cellRow}.querySelector('[role=alert]')?.innerText.includes('Open the named folder in Indexes and sources')`);
+    assert.equal(await browser.evaluate(`${cellRow}.querySelector('[role=alert]').innerText.includes('index_read_unavailable')`), false);
+    const rowDetails = `${cellRow}.querySelector('details')`;
+    await user.open(rowDetails);
+    await user.see(`${rowDetails}.innerText.includes('index_read_unavailable')`);
+    refuseRead = false;
+
+    // Narrowing Scope to Importer repeats the search with only Importer's index_id.
+    const beforeNarrow = searchCalls.length;
+    await user.choose(MENU('Scope'), indexes[1].id);
+    await user.see(SAYS('No matches · 1 of 1 index searched'));
+    const narrowed = searchCalls.slice(beforeNarrow);
+    assert.deepEqual(narrowed.at(-1).selection.index_ids, [indexes[1].id]);
+  }, answer);
+});

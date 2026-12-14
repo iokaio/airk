@@ -26,7 +26,7 @@ import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench
 import { EditorialReview } from './EditorialReview';
 import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/workbench/editorialReview';
 import { WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
-import { WorkbenchSearchScreen, type SearchCommand } from './WorkbenchSearchScreen';
+import { AddFolderCard, BrowserSearch, type SearchCommand } from './BrowserSearch';
 import { BrowserImpact } from './impact/BrowserImpact';
 import { browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
 import { workbench } from './graphicalWorkbench';
@@ -305,8 +305,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
         next={()=>openReview({ ...review, step: 'decision' })}/></div>}
       <div class="wk-work" hidden={!plain || !onSearch}>
-        <WorkbenchSearchScreen project={project} command={command} chatItems={props.items} inputRef={searchBox}
-          updateChatItem={props.updateItem} onIndexFolder={props.showIndexes} onExistingIndex={props.showExistingIndex}
+        <BrowserSearch project={project} command={command} chatItems={props.items} inputRef={searchBox}
+          updateChatItem={props.updateItem} onIndexFolder={props.showIndexes}
+          onManageProject={() => props.navigate('management')}
           reportResult={setResult} onChatContext={props.onContext}/>
         {source && workbench.Source(source.title,<section aria-label="Indexed file details">
           {source.location && <p>{source.location}</p>}
@@ -337,10 +338,14 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
           <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>openReview({kind:'case'})}>Reopen a QA decision →</button>
           <button type="button" class="wk-review-launch" onClick={()=>openReview({kind:'editorial',flow:'wording',step:review?.kind==='editorial' && review.flow==='wording'?review.step:'draft'})}>Review guide wording →</button>
         </div></details></>}
-    </Fragment> : inWorkbench && <section class="wk-card empty"><h2>Add a folder to search</h2>
-      <p>{project.name} has no indexed folder yet. AIRK indexes a folder so you can search it, and your files stay in place.</p>
-      <div class="row-actions"><button type="button" class="wk-primary" onClick={()=>props.showIndexes()}>Add a folder</button>
-        <button type="button" onClick={()=>props.navigate('management')}>Open this project in Management</button></div></section>}
+    </Fragment> : inWorkbench && <>
+      {onSearch && workbench.SearchForm({
+        query: '', kind: 'passages', scope: '', scopes: [{ id: '', label: 'Entire project' }],
+        busy: false, unavailable: 'Index this project to search',
+        type() {}, search() {}, chooseKind() {}, chooseScope() {},
+      })}
+      <AddFolderCard project={project.name} add={()=>props.showIndexes()} manage={()=>props.navigate('management')}/>
+    </>}
   </>;
   const beside = valid && inWorkbench;
   return <>{workbench.Page({

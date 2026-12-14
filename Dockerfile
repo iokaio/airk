@@ -368,10 +368,12 @@ COPY packages/admin/src/AgentProfiles.tsx ./packages/admin/src/AgentProfiles.tsx
 COPY packages/admin/src/AgentRecovery.tsx ./packages/admin/src/AgentRecovery.tsx
 COPY packages/admin/src/AgentTrailSessions.tsx ./packages/admin/src/AgentTrailSessions.tsx
 COPY packages/admin/src/BrowserComposer.tsx ./packages/admin/src/BrowserComposer.tsx
+COPY packages/admin/src/BrowserContextPage.tsx ./packages/admin/src/BrowserContextPage.tsx
 COPY packages/admin/src/BrowserFeedback.tsx ./packages/admin/src/BrowserFeedback.tsx
 COPY packages/admin/src/browserProjectNavigation.ts ./packages/admin/src/browserProjectNavigation.ts
 COPY packages/admin/src/BrowserProjectPage.tsx ./packages/admin/src/BrowserProjectPage.tsx
 COPY packages/admin/src/BrowserProjects.tsx ./packages/admin/src/BrowserProjects.tsx
+COPY packages/admin/src/BrowserSearch.tsx ./packages/admin/src/BrowserSearch.tsx
 COPY packages/admin/src/browserProjectTree.ts ./packages/admin/src/browserProjectTree.ts
 COPY packages/admin/src/browserRoutes.ts ./packages/admin/src/browserRoutes.ts
 COPY packages/admin/src/browserServiceHelp.tsx ./packages/admin/src/browserServiceHelp.tsx
@@ -415,7 +417,6 @@ COPY packages/admin/src/WorkbenchPresentation.ts ./packages/admin/src/WorkbenchP
 COPY packages/admin/src/WorkbenchRecipes.tsx ./packages/admin/src/WorkbenchRecipes.tsx
 COPY packages/admin/src/WorkbenchRecordTransfer.tsx ./packages/admin/src/WorkbenchRecordTransfer.tsx
 COPY packages/admin/src/workbenchSearch.ts ./packages/admin/src/workbenchSearch.ts
-COPY packages/admin/src/WorkbenchSearchScreen.tsx ./packages/admin/src/WorkbenchSearchScreen.tsx
 COPY packages/admin/src/workspaceDefaults.tsx ./packages/admin/src/workspaceDefaults.tsx
 COPY packages/admin/test/catalogExports.mjs ./packages/admin/test/catalogExports.mjs
 COPY packages/admin/test/catalogJourney.mjs ./packages/admin/test/catalogJourney.mjs

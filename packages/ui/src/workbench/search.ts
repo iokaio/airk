@@ -524,7 +524,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         outlineName, title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
         sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
-    const error = nativeReadRefusal(nativeBody.error) ?? string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
+    const error = nativeReadRefusal(nativeBody.error) ?? (memberMessage(fields(nativeBody.error).message) || string(fields(nativeBody.error).code)), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
     const publication = fields(array(fields(body.publication_vector).members)[position]);
     const notice = publicationNotice(publication, index.id);
@@ -550,7 +550,7 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const id = string(member.index_id), index = indexes.find(index => index.id === id);
     if (!index) throw Error('The passage result named a different index.');
     const nativeError = memberSearchError(member);
-    const error = nativeReadRefusal(nativeError) ?? string(nativeError.code);
+    const error = nativeReadRefusal(nativeError) ?? (memberMessage(nativeError.message) || string(nativeError.code));
     const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
     const notice = publicationNotice(observed ?? {});
     const packet = searchMemberPacket(member);

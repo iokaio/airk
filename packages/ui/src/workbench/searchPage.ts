@@ -3,6 +3,7 @@
 // Presentation only: each host supplies the content and decides what each entry opens.
 import { appearanceTitleBar } from '../appearance';
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../destinations';
+import { SEARCH_KINDS, type SearchKind } from './search';
 
 type Child<N> = N | string | null;
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: Child<N>[]) => N;
@@ -29,6 +30,51 @@ export type PageOptions<N> = {
   collapsed?: N | null;
   hostTitleBar?: boolean;
   mainRef?(node: HTMLElement | null): void;
+};
+
+export type SearchFormOptions = {
+  query: string;
+  kind: SearchKind;
+  scope: string;
+  scopes: readonly { id: string; label: string }[];
+  busy: boolean;
+  /** Placeholder text when the project has no searchable folder; switches the form off. */
+  unavailable?: string;
+  /** Locks Type and Scope while searching inside a chosen file or tree branch. */
+  scopeLocked?: boolean;
+  inputRef?(node: HTMLInputElement | null): void;
+  type(value: string): void;
+  search(): void;
+  chooseKind(kind: SearchKind): void;
+  chooseScope(scope: string): void;
+};
+
+export type ResultRow<N> = {
+  key: string;
+  tag: string;
+  title: string;
+  locator: string;
+  excerpt?: string;
+  score?: { label: string; title: string };
+  added: boolean;
+  opening?: boolean;
+  adding?: boolean;
+  opened?: N;
+  problem?: N;
+  titleRef?(node: HTMLButtonElement | null): void;
+  open(): void;
+  close?(): void;
+  toggle(): void;
+};
+
+export type ResultsOptions<N> = {
+  status: string;
+  order?: N | null;
+  notices?: readonly N[];
+  details?: N | null;
+  rows: readonly ResultRow<N>[];
+  empty?: N | null;
+  more?: N | null;
 };
 
 const plainClick = (event: MouseEvent): boolean =>
@@ -69,5 +115,55 @@ export function searchPageComponents<N>(h: View<N>) {
           h('div', { class: 'wk-work' }, options.work), options.conversation ?? null)));
   }
 
-  return { Page };
+  function SearchForm(options: SearchFormOptions): N {
+    const off = options.unavailable !== undefined;
+    const locked = off || options.scopeLocked === true;
+    const kind = SEARCH_KINDS.find(item => item.id === options.kind)!;
+    const menu = (label: string, value: string, rows: readonly { id: string; label: string }[], choose: (id: string) => void) =>
+      h('label', null, label + ' ', h('select', { 'aria-label': label, value, disabled: locked,
+        onChange: (event: Event) => choose((event.currentTarget as HTMLSelectElement).value) },
+        ...rows.map(row => h('option', { key: row.id, value: row.id, selected: row.id === value }, row.label))));
+    return h('form', { class: 'wk-card query', role: 'search', onSubmit: (event: Event) => {
+      event.preventDefault();
+      if (!off && !options.busy) options.search();
+    } },
+      h('input', { type: 'search', 'aria-label': 'Search this project', value: options.query, disabled: off, ref: options.inputRef,
+        placeholder: options.unavailable ?? 'Search this project',
+        onInput: (event: Event) => options.type((event.currentTarget as HTMLInputElement).value) }),
+      h('button', { type: 'submit', class: 'wk-primary', disabled: off || options.busy }, options.busy ? 'Searching…' : 'Search'),
+      h('kbd', null, 'Ctrl+K'),
+      h('div', null, menu('Type', options.kind, SEARCH_KINDS, id => options.chooseKind(id as SearchKind)),
+        menu('Scope', options.scope, options.scopes, options.chooseScope), h('span', null, kind.description)));
+  }
+
+  function Result(row: ResultRow<N>): N {
+    const open = row.opened !== undefined;
+    return h('li', { key: row.key, class: ['wb-citation wk-result', row.added && 'wk-in-context', open && 'open'].filter(Boolean).join(' '),
+      onKeyDown: open && row.close ? (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); row.close!(); } } : undefined },
+      h('span', { class: 'wk-file-kind' }, row.tag),
+      h('button', { type: 'button', class: 'wk-result-title', 'aria-expanded': String(open), 'aria-busy': row.opening ? 'true' : undefined,
+        disabled: row.opening, ref: row.titleRef, onClick: row.open }, row.title),
+      h('code', { class: 'wb-locator' }, row.locator),
+      row.score ? h('span', { class: 'wk-score', title: row.score.title }, row.score.label) : null,
+      h('button', { type: 'button', class: 'wk-result-add', 'aria-pressed': row.added ? 'true' : undefined,
+        'aria-busy': row.adding ? 'true' : undefined, disabled: row.adding, onClick: row.toggle },
+        row.added ? '✓ In context · Remove' : '+ Add to context'),
+      row.excerpt && !open ? h('span', { class: 'wk-result-excerpt' }, row.excerpt) : null,
+      row.problem ? h('div', { class: 'passage' }, row.problem) : null,
+      open ? h('div', { class: 'passage' }, row.opened!) : null);
+  }
+
+  /** One card: how many matches and how much was searched, then what was left out, then the list. */
+  function Results(options: ResultsOptions<N>): N {
+    return h('section', { class: 'wk-card wk-task' },
+      h('div', { class: 'results-head' }, h('h2', null, 'Results'),
+        options.status || options.order ? h('p', { role: 'status' }, options.status, options.order ?? null) : null),
+      ...(options.notices ?? []), options.details ?? null,
+      options.rows.length ? h('ul', { class: 'wb-citations', 'aria-label': 'Search results' }, ...options.rows.map(Result)) : options.empty ?? null,
+      options.more ? h('div', { class: 'more' }, options.more) : null);
+  }
+
+  const Notice = (text: Child<N>, action?: N | null): N => h('div', { class: 'coverage' }, h('span', null, text), action ?? null);
+
+  return { Page, SearchForm, Results, Notice };
 }
