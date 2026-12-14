@@ -78,7 +78,11 @@ test('rejected review and cancellation never execute',async () => {
 test('installation appearing while downloading refuses replacement',async () => {
     const {host,calls}=fixture();let count=0;const admission=host.admission;
     host.admission=async () => ({...await admission(),discovery:++count===1?'absent':'installed'});
-    assert.equal((await new InstallerBootstrap(host).choose('automatic')).kind,'refused');assert.ok(!calls.includes('execute'));
+    const result = await new InstallerBootstrap(host).choose('automatic');
+    if (result.kind !== 'refused') assert.fail('An existing installation must block this fresh setup.');
+    assert.equal(result.admission?.discovery, 'installed');
+    assert.equal(result.detail, 'AIRK Service is already installed.');
+    assert.ok(!calls.includes('execute'));
 });
 test('nonzero installer and zero without verified health preserve failure evidence',async () => {
     for (const exitCode of [0,11]) {

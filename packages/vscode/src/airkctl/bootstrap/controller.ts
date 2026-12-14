@@ -45,17 +45,28 @@ export type SetupFailure = 'installer-stopped' | 'completion-unconfirmed' | 'hea
 
 export type BootstrapOutcome =
     | { kind: 'manual' | 'deferred' | 'cancelled' | 'ready' }
-    | { kind: 'refused'; detail: string }
+    | { kind: 'refused'; detail: string; admission?: BootstrapAdmission }
     | { kind: 'failed'; detail: string; receipt?: string; failure: SetupFailure; installerExited: boolean };
 
-function refusal(value: BootstrapAdmission): string | undefined {
-    const reasons: string[] = [];
-    if (!value.trusted) { reasons.push('Trust this workspace before native installation.'); }
-    if (!value.nativeAllowed) { reasons.push('Native execution is disabled in user settings.'); }
-    if (!value.supported) { reasons.push('Automatic installation is unavailable on this host. Use manual instructions.'); }
-    if (value.setupActive) { reasons.push('Another AIRK setup operation is active.'); }
-    if (value.discovery !== 'absent') { reasons.push('AIRK absence is not confirmed. Check or recover the existing installation.'); }
-    return reasons.length ? reasons.join('\n') : undefined;
+export type BootstrapPrerequisite = {
+    readonly id: 'trusted' | 'native_allowed' | 'supported' | 'setup_inactive' | 'absence';
+    readonly message: string;
+};
+
+export function bootstrapPrerequisites(value: BootstrapAdmission): readonly BootstrapPrerequisite[] {
+    const problems: BootstrapPrerequisite[] = [];
+    if (!value.trusted) problems.push({ id: 'trusted', message: 'Trust this workspace before native installation.' });
+    if (!value.nativeAllowed) problems.push({ id: 'native_allowed', message: 'Native execution is disabled in user settings.' });
+    if (!value.supported) problems.push({ id: 'supported', message: 'Automatic installation is unavailable on this host. Use manual instructions.' });
+    if (value.setupActive) problems.push({ id: 'setup_inactive', message: 'Another AIRK setup operation is active.' });
+    if (value.discovery === 'installed') problems.push({ id: 'absence', message: 'AIRK Service is already installed.' });
+    else if (value.discovery === 'unknown') problems.push({ id: 'absence', message: 'AIRK absence is not confirmed. Check or recover the existing installation.' });
+    return problems;
+}
+
+function refusal(value: BootstrapAdmission): Extract<BootstrapOutcome, { kind: 'refused' }> | undefined {
+    const reasons = bootstrapPrerequisites(value).map(problem => problem.message);
+    return reasons.length ? { kind: 'refused', detail: reasons.join('\n'), admission: value } : undefined;
 }
 
 export class InstallerBootstrap {
@@ -74,7 +85,7 @@ export class InstallerBootstrap {
         let installerExited = false;
         try {
             const before = refusal(await this.host.admission());
-            if (before) { outcome = { kind: 'refused', detail: before }; }
+            if (before) { outcome = before; }
             else {
                 this.host.stage?.('Discovering compatible release');
                 const offer = await this.host.discover(signal);
@@ -83,7 +94,7 @@ export class InstallerBootstrap {
                     this.host.stage?.('Downloading installer');
                     const installer = await this.host.downloadAndVerify(offer, signal);
                     const changed = refusal(await this.host.admission());
-                    if (changed) { outcome = { kind: 'refused', detail: changed }; }
+                    if (changed) { outcome = changed; }
                     else if (signal.aborted) { outcome = { kind: 'cancelled' }; }
                     else {
                         this.host.stage?.('Installing service');

@@ -6,7 +6,15 @@ Automatic choice discovers the official iokaio/airk release, checks compatible v
 
 Controller tests prove decision ordering and refusal/cancellation handling. Actual host download/signature/process and installed journeys remain separate qualification requirements.
 
+The controller exposes one typed prerequisite list for both admission and the
+installer shell. An invocation presents every blocked row with its existing
+recovery handler and a disabled automatic action; it does not discover, stage or
+execute a release. Check again reads the current admission once and refreshes in
+place. Once every row admits, Automatic remains a separate deliberate action.
+
 Explicit Not now defers the offer for this extension window only; a reload may offer again, and old persisted deferral values are ignored. Setup remains discoverable. Once an installer is launched, a user-scoped pending marker prevents automatic replay after unknown/failing outcomes. A failed attempt may be cleared only after the exact structured marker proves a numeric process exit, a fresh discovery has read the current installation state, and that same marker is still present after the awaited read; older or changed marks remain. Clearing reports no success and starts no installation. Separately, a verified ready outcome requires installer exit zero, the fresh verified I4 candidate identity, the generated native setup-receipt summary with matching installation/operation IDs and closed successful status, and readiness. The failed outcome carries `installerExited` only from a numeric process exit returned by the existing installer adapter; an unknown, timed-out or output-limited process leaves it false. Later receipt or health failures cannot erase a proven exit. The full Core receipt remains opaque to TypeScript. These editor preferences are not native installation authority. Cancellation after admission never kills the native installer; bounded observation may report unknown while the native operation continues. Manual recovery remains available.
+
+The editor shows the current prerequisite rows together. Only an action on a current row can dispatch its preassigned command. Checking again keeps automatic installation disabled until a fresh read succeeds and never launches setup by itself. Manual instructions stay available while the check is pending. The editor uses the same rows when an admission check refuses after consent; the typed admission is local to the extension and does not change native requests or receipts.
 
 Network requests follow at most four redirects, with HTTPS only, no URL credentials and exact official GitHub repository paths or approved GitHub release-asset CDN path prefixes. Three pages of at most twenty releases bound discovery. Metadata, manifests, executable bytes and process output have separate bounds. Failed partial downloads are removed only if their originally created file identity is still present; recovery folders and process evidence remain.
 

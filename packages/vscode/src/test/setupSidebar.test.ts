@@ -17,6 +17,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     workbenchOpens: () => number;
     status: { text?: string; tooltip?: string; command?: string };
     holdStart(): { entered: Promise<void>; release(): void };
+    holdCheck(error?: Error): { entered: Promise<void>; release(): void };
     emitState(state: AirkctlState): void;
     nativeStarts(): number;
     modals: { message: string; detail: string }[];
@@ -24,6 +25,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     installerDownloads(): number;
     releaseDiscoveries(): number;
     setupHtml(): string;
+    sendSetupMessage(message: unknown): Promise<void>;
 }) => Promise<void>, options: {
     check?: Error;
     start?: Error;
@@ -46,6 +48,11 @@ async function inExtension(state: AirkctlState, verify: (host: {
     let installerDownloads = 0;
     let releaseDiscoveries = 0;
     let setupHtml = '';
+    let setupMessage: ((message: unknown) => unknown) | undefined;
+    let checkEntered: (() => void) | undefined;
+    let checkRelease: (() => void) | undefined;
+    let checkGate: Promise<void> | undefined;
+    let checkError: Error | undefined;
     const status = { text: '', tooltip: '', command: undefined as string | undefined, show() {}, dispose() {} };
     const suppress = { name: 'fictional AIRK', fsPath: 'C:/fictional/airk' };
     const report = async (...args: string[]) => { notifications.push(args); return undefined; };
@@ -53,6 +60,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
         ExtensionMode: { Production: 1, Test: 3 },
         StatusBarAlignment: { Left: 1 },
         ProgressLocation: { Notification: 15 },
+        ViewColumn: { Active: 1 },
         TreeItem: class { constructor(readonly label: string) {} },
         TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
         ThemeIcon: class { constructor(readonly id: string) {} },
@@ -67,7 +75,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 onDidDispose: disposable,
                 webview: {
                     set html(value: string) { setupHtml = value; },
-                    onDidReceiveMessage: disposable,
+                    onDidReceiveMessage: (listener: (message: unknown) => unknown) => {
+                        setupMessage = listener;
+                        return disposable();
+                    },
                 },
             }),
             createTreeView(view: string, options: { treeDataProvider: typeof provider }) {
@@ -112,7 +123,17 @@ async function inExtension(state: AirkctlState, verify: (host: {
             ...original.call(loader, name, ...args) as object,
             Airkctl: class {
                 get state() { return state; }
-                async check() { if (options.check) throw options.check; return state; }
+                async check() {
+                    checkEntered?.();
+                    if (checkGate) await checkGate;
+                    const heldError = checkError;
+                    checkEntered = undefined;
+                    checkRelease = undefined;
+                    checkError = undefined;
+                    if (heldError) throw heldError;
+                    if (options.check) throw options.check;
+                    return state;
+                }
                 async start() {
                     nativeStarts++;
                     startEntered?.();
@@ -144,7 +165,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
         return original.call(loader, name, ...args);
     };
     try {
-        for (const file of ['../serviceExtension', '../setupSidebar']) delete require.cache[require.resolve(file)];
+        delete require.cache[require.resolve('../serviceExtension')];
         const entry: typeof import('../serviceExtension') = require('../serviceExtension');
         const subscriptions: { dispose(): void }[] = [];
         const active = await entry.activate({
@@ -159,6 +180,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
                 modals, output, installerDownloads: () => installerDownloads,
                 releaseDiscoveries: () => releaseDiscoveries, setupHtml: () => setupHtml,
+                sendSetupMessage: async message => { await setupMessage?.(message); },
                 emitState: next => { state = next; stateListener?.(next); },
                 holdStart: () => {
                     let entered!: () => void, release!: () => void;
@@ -167,6 +189,15 @@ async function inExtension(state: AirkctlState, verify: (host: {
                     startEntered = entered;
                     startRelease = release;
                     return { entered: enteredPromise, release: () => { startRelease?.(); startGate = undefined; } };
+                },
+                holdCheck: error => {
+                    let entered!: () => void, release!: () => void;
+                    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+                    checkGate = new Promise<void>(resolve => { release = resolve; });
+                    checkEntered = entered;
+                    checkRelease = release;
+                    checkError = error;
+                    return { entered: enteredPromise, release: () => { checkRelease?.(); checkGate = undefined; } };
                 },
             });
         } finally { for (const subscription of subscriptions) subscription.dispose(); }
@@ -275,4 +306,57 @@ test('the automatic installer review uses the approved three-line decision', asy
             }, { offer });
         });
     }
+});
+
+test('automatic setup shows every blocked prerequisite and its action before discovery', async () => {
+    const offer: import('../airkctl/bootstrap/controller').InstallerOffer = {
+        version: '1.9.1', target: 'x86_64-pc-windows-msvc', name: 'fictional-installer.exe',
+        url: 'https://example.invalid/installer', sha256: 'c'.repeat(64), bytes: 10 * 1024 * 1024,
+        signature: 'authenticode', headlessArguments: ['--silent'],
+    };
+    await inExtension({ kind: 'gated', reason: 'workspace_untrusted' }, async host => {
+        const install = host.registered.get('airk.downloadService');
+        assert.ok(install);
+        await install();
+        assert.equal(host.releaseDiscoveries(), 0);
+        assert.equal(host.installerDownloads(), 0);
+        assert.equal(host.modals.length, 0);
+        const html = host.setupHtml();
+        for (const control of ['Manage Workspace Trust', 'Enable Native Execution', 'Install manually', 'Check again', 'Review Setup Attempt']) {
+            assert.ok(html.includes(control), 'Show the recovery action ' + control + '.');
+        }
+        assert.match(html, /disabled[^>]*>Download and install automatically/);
+        const commandsBefore = host.commands.length;
+        await host.sendSetupMessage({ type: 'setup.prerequisite', id: 'airk.management2.service' });
+        assert.equal(host.commands.length, commandsBefore, 'Reject a raw command that is not a rendered prerequisite ID.');
+        await host.sendSetupMessage({ type: 'setup.prerequisite', id: 'trusted' });
+        assert.deepEqual(host.commands.slice(-1), ['airk.manageWorkspaceTrust']);
+
+        const gate = host.holdCheck(Error('fictional admission read failure'));
+        const recheck = host.sendSetupMessage({ type: 'setup.recheck' });
+        await gate.entered;
+        assert.match(host.setupHtml(), /Checking the current AIRK installation/);
+        assert.match(host.setupHtml(), /disabled[^>]*>Download and install automatically/);
+        await host.sendSetupMessage({ type: 'setup.prerequisite', id: 'supported' });
+        assert.deepEqual(host.commands.slice(-1), ['airk.installationInstructions']);
+        await host.sendSetupMessage({ type: 'setup.automatic' });
+        assert.equal(host.releaseDiscoveries(), 0);
+        gate.release();
+        await recheck;
+        assert.match(host.setupHtml(), /could not check the current installation/);
+        assert.match(host.setupHtml(), /disabled[^>]*>Download and install automatically/);
+    }, { offer, blockedSetup: true });
+});
+
+test('a gated window gives one notification for each observed prerequisite', async () => {
+    await inExtension({ kind: 'checking' }, async host => {
+        for (const reason of ['workspace_untrusted', 'native_execution_disabled'] as const) {
+            host.emitState({ kind: 'gated', reason });
+            host.emitState({ kind: 'gated', reason });
+        }
+        assert.deepEqual(host.notifications, [
+            ['AIRK: AIRK is paused until you trust this workspace.', 'Manage Workspace Trust'],
+            ['AIRK: Native execution is off. AIRK cannot run on this computer from this window.', 'Enable Native Execution'],
+        ]);
+    });
 });
