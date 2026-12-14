@@ -8,7 +8,7 @@ import { browserPath } from './browserRoutes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
 import { call, type CallResult } from './api';
-import { indexActivity, indexStatusView, READINESS_LABEL, type IndexReadiness } from './indexStatus';
+import { indexActivity, indexStatusView, READINESS_LABEL, statusNotRead, type IndexReadiness } from './indexStatus';
 import { currentSession } from './session';
 import { body, isDigest, OPS, type CatalogKind } from './operations';
 import { readableFolderPath } from './folderPicker';
@@ -39,6 +39,8 @@ const STARTING_RECHECK_MS = 5_000;
 const INDEXING_RECHECK_MS = 10_000;
 /** The same wait when one index is all there is to follow. */
 const ONE_INDEX_RECHECK_MS = 3_000;
+/** The pauses before a read that never reached its index is made again. After the last one its failure is shown. */
+const NOT_READ_PAUSES_MS = [500, 1_000, 2_000];
 
 export function useIndexStatuses(targets: readonly IndexTarget[], session: unknown, reload: number, read: (id: string) => Promise<CallResult>): IndexStatuses {
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusEntry>>(() => new Map());
@@ -49,6 +51,16 @@ export function useIndexStatuses(targets: readonly IndexTarget[], session: unkno
   const bindings = useRef(new Map<string, string>());
   for (const { id, binding } of targets) bindings.current.set(id, binding);
   const pageVisible = useContext(PageVisible);
+  const readStatus = async (id: string, epoch: number): Promise<CallResult> => {
+    let result = await read(id);
+    for (const pause of NOT_READ_PAUSES_MS) {
+      if (epoch !== owner.current.epoch || !statusNotRead(result)) break;
+      await new Promise(resolve => window.setTimeout(resolve, pause));
+      if (epoch !== owner.current.epoch) break;
+      result = await read(id);
+    }
+    return result;
+  };
   const pump = async (): Promise<void> => {
     const state = owner.current;
     if (state.busy) return;
@@ -64,9 +76,9 @@ export function useIndexStatuses(targets: readonly IndexTarget[], session: unkno
         }
         const binding = bindings.current.get(id) ?? '';
         const work = () => isDigest(binding) ? call(OPS.indexesProgress, body.indexesProgress(binding)) : undefined;
-        const [result, observed] = await Promise.all([read(id), work()]);
+        const [result, observed] = await Promise.all([readStatus(id, epoch), work()]);
         // A refused status can take longer than the jobs that explain it, so they are read again.
-        const progress = epoch === state.epoch && result.kind === 'failed' ? await work() : observed;
+        const progress = epoch === state.epoch && (result.kind === 'failed' || statusNotRead(result)) ? await work() : observed;
         if (epoch !== state.epoch) break;
         setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, progress, at: Date.now() }));
       }

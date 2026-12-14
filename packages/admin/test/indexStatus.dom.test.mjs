@@ -404,6 +404,28 @@ test('a source folder change shows as indexing, and its folder as included once 
   });
 });
 
+test('a status read that never reached its index is made again, and its failure is shown only if it lasts', edge, async t => {
+  const notRead = { status: 'tool_result', result: { isError: true, content: [{ type: 'text', text: 'refused' }],
+    structuredContent: { error: { code: 'scoped_connection_unavailable', query_submitted: false, retryable: false } } } };
+  let refusals = 2;
+  const answer = (operation, input) => {
+    switch (operation) {
+      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
+      case 'catalog.page': return { page: { namespace, revision: 7, continuation: null, items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+      case 'indexes.status': return refusals-- > 0 ? notRead : tool(ready);
+      default: return {};
+    }
+  };
+  await withStatusPage(t, answer, async (browser, calls) => {
+    await until(browser, `${tableStatus(READY)} === 'Ready'`, 'the status after two reads that did not run');
+    assert.equal(calls.length, 3);
+    refusals = 99;
+    await clickButton(browser, 'Refresh');
+    await until(browser, `${tableStatus(READY)} === 'Status unavailable'`, 'the failure that lasts');
+    assert.equal(calls.length, 7, 'one read and three repeats');
+  });
+});
+
 test('legacy index labels use their source folder in the list, filter and details', edge, async t => {
   const nativeName = '4a'.repeat(32);
   const legacy = row(READY, nativeName, 'Field notes');

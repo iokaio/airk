@@ -56,6 +56,13 @@ export function statusBody(reply: CallResult): Rec | null {
   return tool !== null && tool.isError === false ? rec(tool.structuredContent) : null;
 }
 
+/** AIRK could not connect the read to its index, so the read never ran. That passes when an applied change restarts the index's process. */
+export function statusNotRead(reply: CallResult): boolean {
+  if (reply.kind !== 'ok') return false;
+  const error = rec(rec(rec(rec(reply.envelope.result)?.result)?.structuredContent)?.error);
+  return error?.code === 'scoped_connection_unavailable' && error.query_submitted === false;
+}
+
 function statusFailure(code: string | null | undefined, retryable: boolean, errorClass?: string): string {
   const presentation = presentError({ code: code ?? undefined, retryable, class: errorClass }, {
     action: 'the index status read', target: 'the selected index', dispatch: 'read',
