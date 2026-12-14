@@ -140,6 +140,10 @@ test('no agent installed names supported agents without Gemini CLI and keeps the
     }
     assert.equal(/Gemini/i.test(paneText), false, `Gemini CLI must not be mentioned (decision 135): ${paneText}`);
     assert.ok(await browser.evaluate(`!!${PANE_ACTION('Open Agents in Management')}`), 'offers Open Agents in Management');
+    // It opens beside this page, so the draft stays.
+    await browser.evaluate('window.open = (...target) => { window.opened = target; }');
+    await user.press(PANE_ACTION('Open Agents in Management'));
+    assert.deepEqual(await browser.evaluate('window.opened'), ['/admin/spaces/service/manage/agents', '_blank', 'noopener']);
 
     await user.type(MESSAGE_BOX, draftMessage);
     await addFirstResult(user);
@@ -147,6 +151,7 @@ test('no agent installed names supported agents without Gemini CLI and keeps the
     installed = true;
     await user.press(PANE_BUTTON('Refresh agents'));
     await user.see(PANE_SAYS('Preview this turn before sending.'));
+    assert.equal(await browser.evaluate(`document.activeElement === ${PANE_BUTTON('Refresh agents')}`), true, 'the keyboard stays on the button');
     assert.equal(await browser.evaluate(`${PANE_BUTTON('Preview outgoing turn')}.disabled`), false);
     assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), draftMessage);
     assert.match(await browser.evaluate(`${MENU_ENTRY('Context')}.innerText.replace(/\\s+/g, ' ').trim()`), /^Context\s*1$/);

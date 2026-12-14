@@ -257,6 +257,7 @@ export function BrowserComposer(props: {
   /** Looks for the agents again. The chosen agent and the draft stay, and so does a preview that still holds. */
   async function checkClients() {
     const current = () => mounted.current && selectedScope === liveScope.current;
+    keepFocus();
     setCheckingClients(true);
     setCheckFailed(false);
     setCopied('');
@@ -339,9 +340,24 @@ export function BrowserComposer(props: {
     return () => { stop.abort(); setCheckingTurn(false); window.removeEventListener('pagehide', hide); };
   }, [address, api, observe, selectedScope, props.visible]);
 
+  // A control goes off while its request runs, and the browser then takes the focus from it. The focus
+  // comes back when the control does, unless the person or the page has moved it meanwhile.
+  const pressed = useRef<HTMLElement>();
+  function keepFocus() {
+    const node = document.activeElement;
+    pressed.current = node instanceof HTMLElement && node.closest('#project-chat') ? node : undefined;
+  }
+  useLayoutEffect(() => {
+    const node = pressed.current;
+    if (busy || checkingClients || !node) return;
+    pressed.current = undefined;
+    if (document.activeElement === document.body && node.isConnected) node.focus({ preventScroll: true });
+  }, [busy, checkingClients]);
+
   async function action(work: () => Promise<void>) {
     if (locked.current) return;
     locked.current = true;
+    keepFocus();
     setBusy(true);
     setProblem('');
     try { await work(); }

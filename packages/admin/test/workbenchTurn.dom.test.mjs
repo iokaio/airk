@@ -6,8 +6,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { projectBase } from './projectShellFixture.mjs';
-import { MESSAGE_BOX, PANE_BUTTON, PANE_MENU, PANE_SAYS, PANE_TEXT } from './workbenchFixture.mjs';
-import { addPassages, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
+import { MAIN_BUTTON, MESSAGE_BOX, PANE_BUTTON, PANE_MENU, PANE_SAYS, PANE_TEXT } from './workbenchFixture.mjs';
+import { addPassages, codex, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const question = 'Which date does the payout writer use?';
@@ -166,5 +166,95 @@ test('Full access cannot be previewed or sent before its risk is acknowledged', 
     }
     await user.see(PANE_SAYS('Acknowledge the Full access risk.'));
     assert.deepEqual(service.of('workbench.prepare_turn').concat(service.of('workbench.admission.claim')), []);
+  });
+});
+
+test('another working folder needs a new preview, and the message goes to the folder that the person chose', options, async () => {
+  const service = turnService(), exporter = 'C:\\workbench-fixture\\exporter', importer = 'C:\\workbench-fixture\\importer';
+  await withTurns(service, async ({ browser, user }) => {
+    await user.see(PANE_SAYS('Type a message.'));
+    assert.equal(await browser.evaluate(`${PANE_MENU('Working folder')}.value`), exporter);
+    await user.type(MESSAGE_BOX, question);
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`${PANE_BUTTON('Send')}.disabled === false`);
+    assert.equal(service.prepared().working_directory, exporter);
+
+    // The review names the folder. The menu to change it is beside the results.
+    await user.press(MAIN_BUTTON('Back to search'));
+    assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), false);
+    await user.choose(PANE_MENU('Working folder'), importer);
+    await user.see(PANE_SAYS('The draft changed. Preview it again before sending.'));
+    assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), true);
+    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), question);
+    assert.equal(service.of('workbench.prepare_turn').length, 1, 'a changed folder sends nothing on its own');
+
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`${PANE_BUTTON('Send')}.disabled === false`);
+    assert.equal(service.prepared().working_directory, importer);
+    assert.equal(service.of('workbench.admission.claim').length, 0);
+  });
+});
+
+test('a permission is chosen for one message, or saved, cleared and revoked for the agent, and a refused change keeps what was in effect', options, async () => {
+  const warning = 'Full access lets the agent edit files and run commands without asking.';
+  const review = (revision, { saved = null, acknowledged = true } = {}) => ({
+    policy: { agent: 'codex', saved_level: saved, full_access_acknowledged: acknowledged, settings_revision: revision },
+    requested: { level: 'full_access', source: saved ? 'saved' : 'factory' }, effective: 'full_access',
+    acknowledgement_required: !acknowledged, warning, action_token: revision + '-token' });
+  let current = review('first');
+  const after = { save: review('second', { saved: 'full_access' }), clear: review('third'), revoke_full_access: review('fourth', { acknowledged: false }),
+    acknowledge_full_access: review('fifth') };
+  let refusal = 'workbench_permission_review_expired';
+  const service = turnService({ refuse: { 'workbench.permission.update': () => refusal } });
+  const client = () => ({ ...codex, edit_modes: ['full_access'], permission: current });
+  const answer = (operation, body) => {
+    if (operation === 'workbench.capabilities') return { status: 'capabilities', owner_generation: service.state.generation, clients: [client()] };
+    if (operation === 'workbench.permission.review') return { ...current, requested: { level: body.draft, source: 'draft' }, effective: body.draft };
+    if (operation !== 'workbench.permission.update') return service.answer(operation, body);
+    current = after[body.change.action];
+    return current;
+  };
+  const DRAWER = `document.querySelector('.wk-conversation-options')`;
+  await withTurns({ ...service, answer }, async ({ browser, user }) => {
+    await user.see(PANE_SAYS('Type a message.'));
+    await user.open(DRAWER);
+    await user.see(PANE_SAYS('Default setting: Full access. In effect: Full access.'));
+    assert.equal(await browser.evaluate(`Boolean(${PANE_BUTTON('Clear saved level')})`), false, 'nothing is saved yet');
+
+    // The helper refuses the first try. The page says so, and the setting reads as before.
+    await user.press(PANE_BUTTON('Save for this agent'));
+    await user.see(`${ALERT} !== ''`);
+    assert.doesNotMatch(await browser.evaluate(ALERT), /workbench_permission/);
+    assert.ok(await browser.evaluate(PANE_SAYS('Default setting: Full access. In effect: Full access.')));
+
+    refusal = undefined;
+    await user.press(PANE_BUTTON('Save for this agent'));
+    await user.see(PANE_SAYS('Saved setting: Full access. In effect: Full access.'));
+    await user.see(`${ALERT} === ''`);
+    await user.press(PANE_BUTTON('Clear saved level'));
+    await user.see(PANE_SAYS('Default setting: Full access. In effect: Full access.'));
+    await user.see(`!${PANE_BUTTON('Clear saved level')}`);
+    await user.press(PANE_BUTTON('Revoke Full access acknowledgement'));
+    await user.see(PANE_SAYS(warning));
+    await user.see(`!${PANE_BUTTON('Revoke Full access acknowledgement')}`);
+    await user.press(PANE_BUTTON('I acknowledge the Full access risk'));
+    await user.see(`!${PANE_SAYS(warning)} && ${PANE_BUTTON('Revoke Full access acknowledgement')}`);
+
+    // Permission changes the next message only. It asks what is then in effect, and saves nothing.
+    // The menu is off during each request, and the arrow keys still work after it.
+    await user.choose(PANE_MENU('Permission'), 'ask_before_editing');
+    assert.equal(await browser.evaluate(`document.activeElement === ${PANE_MENU('Permission')}`), true);
+    await user.see(PANE_SAYS('This review: Ask before editing. In effect: Ask before editing.'));
+    assert.deepEqual(service.of('workbench.permission.review').at(-1), { agent: 'codex', draft: 'ask_before_editing' });
+    assert.deepEqual(service.of('workbench.permission.update'), [
+      { agent: 'codex', change: { action: 'save', level: 'full_access' }, expected_revision: 'first', action_token: 'first-token' },
+      { agent: 'codex', change: { action: 'save', level: 'full_access' }, expected_revision: 'first', action_token: 'first-token' },
+      { agent: 'codex', change: { action: 'clear' }, expected_revision: 'second', action_token: 'second-token' },
+      { agent: 'codex', change: { action: 'revoke_full_access' }, expected_revision: 'third', action_token: 'third-token' },
+      { agent: 'codex', change: { action: 'acknowledge_full_access' }, expected_revision: 'fourth', action_token: 'fourth-token' },
+    ]);
+
+    await user.press(PANE_BUTTON('Manage agent profiles'));
+    await user.see(`location.pathname === ${JSON.stringify(projectBase + '/manage/agent-settings')}`);
   });
 });
