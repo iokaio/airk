@@ -93,3 +93,79 @@ export function trimSelection(text: string, first: number, last: number): Extrac
     ? { trim: { start: textBytes(text.slice(0, start)), end: textBytes(text.slice(0, end)) } }
     : undefined;
 }
+
+export const EDIT_LEVEL_LABELS = {
+  read_only: 'Read only',
+  ask_before_editing: 'Ask before editing',
+  automatic: 'Edit automatically',
+  full_access: 'Full access',
+} as const;
+
+export const PERMISSION_SOURCE_LABELS = {
+  factory: 'Default setting',
+  saved: 'Saved setting',
+  draft: 'This review',
+} as const;
+
+const bytes = (count: number): string => count.toLocaleString('en-US') + (count === 1 ? ' byte' : ' bytes');
+
+/** What leaves this computer with the message, and what stays in the draft when the evidence is switched off. */
+export function evidenceBytesLine(count: number, attached: boolean): string {
+  if (attached || !count) return bytes(attached ? count : 0) + ' will be sent';
+  return '0 bytes will be sent · ' + bytes(count) + ' kept in the draft';
+}
+
+export type ComposerFacts = {
+  host: 'browser' | 'vscode';
+  projectId: string;
+  turnRunning: boolean;
+  agentsChecked: boolean;
+  helperMissing: boolean;
+  agentCount: number;
+  agent?: { name: string; available: boolean; statusLabel?: string };
+  hasFolders: boolean;
+  workingFolder: string;
+  message: string;
+  fullAccessNeedsAcknowledgement: boolean;
+  /** 'stale' means that the draft changed after its preview. */
+  preview: 'none' | 'stale' | 'ready';
+};
+
+export type ComposerReadiness = {
+  message: string;
+  /** What the person can do about it: run a command, check the agents again, set up an agent or choose a folder. */
+  way: 'command' | 'refresh' | 'agents' | 'folder' | undefined;
+  command: string | undefined;
+  preview: boolean;
+  send: boolean;
+};
+
+/** The first thing that stops this turn. Both buttons show it as their reason. */
+export function composerReadiness(facts: ComposerFacts): ComposerReadiness {
+  const blocked = (message: string, way?: ComposerReadiness['way'], command?: string): ComposerReadiness =>
+    ({ message, way, command, preview: false, send: false });
+  if (facts.turnRunning) return blocked('You can write the next message when this turn ends.');
+  if (!facts.agentsChecked) return blocked('Checking agents…');
+  if (facts.helperMissing) {
+    return blocked('Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
+      'command', 'airk workbench --web --project ' + facts.projectId);
+  }
+  if (!facts.agentCount) return blocked('Install an agent, then press Refresh agents.', 'agents');
+  if (!facts.agent) return blocked('Choose an agent.');
+  if (!facts.agent.available) {
+    // The service names the sign-in command. This page never supplies one of its own.
+    const command = /\bRun `([^`]+)`/.exec(facts.agent.statusLabel ?? '')?.[1];
+    return command ? blocked('Sign in to ' + facts.agent.name + ' to preview this turn.', 'command', command)
+      : blocked(facts.agent.statusLabel || facts.agent.name + ' is not available. Press Refresh agents.', 'refresh');
+  }
+  if (!facts.hasFolders) return blocked(facts.host === 'browser' ? 'Add a folder to this project first.' : 'Open a local workspace folder.', 'folder');
+  if (!facts.workingFolder) return blocked('Choose a working folder for the agent.', 'folder');
+  if (!facts.message.trim()) return blocked('Type a message.');
+  if (facts.fullAccessNeedsAcknowledgement) return blocked('Acknowledge the Full access risk.');
+  const previewed = facts.preview === 'ready';
+  return {
+    message: previewed ? 'Send this reviewed message and its evidence.'
+      : facts.preview === 'stale' ? 'The draft changed. Preview it again before sending.' : 'Preview this turn before sending.',
+    way: undefined, command: undefined, preview: true, send: previewed,
+  };
+}

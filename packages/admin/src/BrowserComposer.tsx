@@ -3,7 +3,7 @@ import { contextScoringLines } from '../../vscode/src/scoringPresentation';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
-import { browserId, evidenceText, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { browserId, EDIT_LEVEL_LABELS, evidenceText, PERMISSION_SOURCE_LABELS, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
@@ -25,12 +25,6 @@ import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamG
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotNotice, snapshotWarningText } from '../../ui/src/workbench/disposition';
 
-const MODE_LABELS: Record<EditMode, string> = {
-  full_access: 'Full access',
-  ask_before_editing: 'Ask before editing',
-  read_only: 'Read only',
-  automatic: 'Edit automatically',
-};
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 function workbenchRefusal(code: string): string {
@@ -75,7 +69,7 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
       {binding.intended_write_folder ? <>
         <dt>Intended write folder</dt><dd><code>{binding.intended_write_folder}</code></dd>
       </> : null}
-      <dt>Editing</dt><dd>{MODE_LABELS[binding.effective_edit_mode]}</dd>
+      <dt>Editing</dt><dd>{EDIT_LEVEL_LABELS[binding.effective_edit_mode]}</dd>
       <dt>Billing</dt><dd>Unknown</dd>
       <dt>Attachment</dt><dd>{outcome.status === 'ready'
         ? outcome.receipt.attachment_bytes + ' bytes of ' + outcome.receipt.attachment_budget_bytes
@@ -445,8 +439,8 @@ export function BrowserComposer(props: {
           const level = event.currentTarget.value;
           if (level === 'full_access' || level === 'automatic' || level === 'ask_before_editing') changePermission(level);
         }}>{(['full_access', 'automatic', 'ask_before_editing'] as const).map(level =>
-          <option key={level} value={level}>{MODE_LABELS[level]}</option>)}</select></label>
-        <p>Source: {permission.requested.source}. Effective: {permission.effective ? MODE_LABELS[permission.effective] : 'Unavailable'}.</p>
+          <option key={level} value={level}>{EDIT_LEVEL_LABELS[level]}</option>)}</select></label>
+        <p>Source: {PERMISSION_SOURCE_LABELS[permission.requested.source]}. Effective: {permission.effective ? EDIT_LEVEL_LABELS[permission.effective] : 'Unavailable'}.</p>
         <button type="button" onClick={() => changePermission(undefined, { action: 'save', level: permission.requested.level })}>Save for this agent</button>
         {permission.policy.saved_level && <button type="button" onClick={() => changePermission(undefined, { action: 'clear' })}>Clear saved level</button>}
         {permission.acknowledgement_required && <><p>{permission.warning}</p><button type="button"
@@ -454,9 +448,9 @@ export function BrowserComposer(props: {
         {permission.policy.full_access_acknowledged && <button type="button" onClick={() => changePermission(undefined, { action: 'revoke_full_access' })}>Revoke Full access acknowledgement</button>}
       </fieldset> : <label>Editing<select data-help-action="edit-mode" value={edit} disabled={busy || inFlight || !client}
         onChange={event => { const mode = client?.modes.find(value => value === event.currentTarget.value); if (mode) { setEdit(mode); invalidate(); } }}>
-        {client?.modes.filter(mode => mode !== 'full_access').map(mode => <option key={mode} value={mode}>{MODE_LABELS[mode]}</option>)}
+        {client?.modes.filter(mode => mode !== 'full_access').map(mode => <option key={mode} value={mode}>{EDIT_LEVEL_LABELS[mode]}</option>)}
       </select></label>;
-  const permissionLabel = permission?.effective ? MODE_LABELS[permission.effective] : MODE_LABELS[effectiveEdit];
+  const permissionLabel = permission?.effective ? EDIT_LEVEL_LABELS[permission.effective] : EDIT_LEVEL_LABELS[effectiveEdit];
   const boundaryInfo = workbench.Boundaries({
     access: writeAccess, roots, client: !!client, help: helpChat,
     permission: client && <details class="wk-permissions" open={!!permission?.acknowledgement_required && !helpChat}>

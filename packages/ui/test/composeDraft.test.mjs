@@ -8,8 +8,9 @@ const require = createRequire(new URL('../../admin/package.json', import.meta.ur
 const { build } = require('esbuild');
 const input = fileURLToPath(new URL('../src/workbench/composeDraft.ts', import.meta.url));
 const bundled = await build({ entryPoints: [input], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { trimSelection, evidenceText, evidenceState } = await import(
+const actual = await import(
   'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64'));
+const { trimSelection, evidenceText, evidenceState } = actual;
 
 test('textarea selection trims exact original UTF-8 across CRLF and non-ASCII text', () => {
   const original_text = 'header\r\n🐈é\r\nlast';
@@ -20,4 +21,98 @@ test('textarea selection trims exact original UTF-8 across CRLF and non-ASCII te
   assert.equal(evidenceState({ edit, removed: true }), 'Removed');
   assert.equal(trimSelection(original_text, 8, 10), undefined);
   assert.equal(trimSelection(original_text, 0, 33), undefined);
+});
+
+test('composerReadiness returns the first unmet condition, its way out and button state', () => {
+  const ready = {
+    host: 'browser',
+    projectId: 'prj_0123456789abcdef0123456789abcdef',
+    turnRunning: false,
+    agentsChecked: true,
+    helperMissing: false,
+    agentCount: 1,
+    agent: { name: 'Codex', available: true, statusLabel: 'Ready' },
+    hasFolders: true,
+    workingFolder: 'C:\\work\\payments\\api',
+    message: 'Which setting controls the retry limit?',
+    fullAccessNeedsAcknowledgement: false,
+    preview: 'ready',
+  };
+  const cases = [
+    ['running turn', { ...ready, turnRunning: true, message: '' }, {
+      message: 'You can write the next message when this turn ends.', way: undefined, command: undefined, preview: false, send: false,
+    }],
+    ['agents not checked', { ...ready, agentsChecked: false }, {
+      message: 'Checking agents…', way: undefined, command: undefined, preview: false, send: false,
+    }],
+    ['browser helper missing', { ...ready, helperMissing: true }, {
+      message: 'Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
+      way: 'command', command: 'airk workbench --web --project prj_0123456789abcdef0123456789abcdef', preview: false, send: false,
+    }],
+    ['no agent installed', { ...ready, agentCount: 0, agent: undefined }, {
+      message: 'Install an agent, then press Refresh agents.', way: 'agents', command: undefined, preview: false, send: false,
+    }],
+    ['selected agent not signed in with command in status label', {
+      ...ready, agent: { name: 'Codex', available: false, statusLabel: 'Not signed in. Run `codex login`.' },
+    }, {
+      message: 'Sign in to Codex to preview this turn.', way: 'command', command: 'codex login', preview: false, send: false,
+    }],
+    ['login command comes only from the service status label', {
+      ...ready, agent: { name: 'Example Agent', available: false, statusLabel: 'Not signed in. Run `example-cli sign-in`.' },
+    }, {
+      message: 'Sign in to Example Agent to preview this turn.', way: 'command', command: 'example-cli sign-in', preview: false, send: false,
+    }],
+    ['unavailable agent without command in status label invents no command', {
+      ...ready, agent: { name: 'Codex', available: false, statusLabel: 'Could not verify sign-in.' },
+    }, {
+      message: 'Could not verify sign-in.', way: 'refresh', command: undefined, preview: false, send: false,
+    }],
+    ['unindexed browser project', { ...ready, hasFolders: false, workingFolder: '', message: '' }, {
+      message: 'Add a folder to this project first.', way: 'folder', command: undefined, preview: false, send: false,
+    }],
+    ['no local workspace folder in VS Code', { ...ready, host: 'vscode', hasFolders: false, workingFolder: '' }, {
+      message: 'Open a local workspace folder.', way: 'folder', command: undefined, preview: false, send: false,
+    }],
+    ['no working folder chosen', { ...ready, workingFolder: '' }, {
+      message: 'Choose a working folder for the agent.', way: 'folder', command: undefined, preview: false, send: false,
+    }],
+    ['empty message', { ...ready, message: '   ' }, {
+      message: 'Type a message.', way: undefined, command: undefined, preview: false, send: false,
+    }],
+    ['full access not acknowledged', { ...ready, fullAccessNeedsAcknowledgement: true }, {
+      message: 'Acknowledge the Full access risk.', way: undefined, command: undefined, preview: false, send: false,
+    }],
+    ['draft changed after preview', { ...ready, preview: 'stale' }, {
+      message: 'The draft changed. Preview it again before sending.', way: undefined, command: undefined, preview: true, send: false,
+    }],
+    ['preview needed before send', { ...ready, preview: 'none' }, {
+      message: 'Preview this turn before sending.', way: undefined, command: undefined, preview: true, send: false,
+    }],
+    ['reviewed turn ready to send', ready, {
+      message: 'Send this reviewed message and its evidence.', way: undefined, command: undefined, preview: true, send: true,
+    }],
+  ];
+  for (const [label, facts, expected] of cases) {
+    assert.deepEqual(actual.composerReadiness(facts), expected, label);
+  }
+});
+
+test('evidenceBytesLine follows the attach switch, and editing and source labels are shared', () => {
+  assert.equal(actual.evidenceBytesLine(214, true), '214 bytes will be sent');
+  assert.equal(actual.evidenceBytesLine(1, true), '1 byte will be sent');
+  assert.equal(actual.evidenceBytesLine(1280, true), '1,280 bytes will be sent');
+  assert.equal(actual.evidenceBytesLine(0, true), '0 bytes will be sent');
+  assert.equal(actual.evidenceBytesLine(214, false), '0 bytes will be sent · 214 bytes kept in the draft');
+  assert.equal(actual.evidenceBytesLine(0, false), '0 bytes will be sent');
+  assert.deepEqual(actual.EDIT_LEVEL_LABELS, {
+    read_only: 'Read only',
+    ask_before_editing: 'Ask before editing',
+    automatic: 'Edit automatically',
+    full_access: 'Full access',
+  });
+  assert.deepEqual(actual.PERMISSION_SOURCE_LABELS, {
+    factory: 'Default setting',
+    saved: 'Saved setting',
+    draft: 'This review',
+  });
 });
