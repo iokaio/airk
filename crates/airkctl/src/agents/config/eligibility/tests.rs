@@ -317,5 +317,8 @@ fn config_retained_eligibility_outside_git_requires_installed_git_agreement() {
         assert!(error.contains("did not confirm"), "{error}");
     }
     let error = observe("#!/bin/sh\nexec /bin/sleep 60\n").err().unwrap();
-    assert!(error.contains("did not complete"), "{error}");
+    assert_eq!(
+        error,
+        "AIRK could not finish checking this folder with Git. Run git status in the folder, then try again."
+    );
 }
