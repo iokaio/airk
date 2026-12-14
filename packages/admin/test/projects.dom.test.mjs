@@ -301,14 +301,14 @@ test('creating, renaming and deleting a project are each reviewed before they ar
 test('a change AIRK could not confirm can be checked, and leads on once it is confirmed', options, () =>
   withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill }) => {
     const review = '02'.repeat(16), digest = 'd4'.repeat(32);
-    let receipt = null;
+    let receipt = null, fence = null;
     state.respond = (operation, body) => {
       if (operation === 'catalog.preview') return { envelope: { review, result: { status: 'catalog_preview', preview_digest: digest,
         preview: { before: [], after: [] } } } };
       if (operation === 'catalog.apply') return { status: 409, envelope: { ok: false, operation: undefined, error: {
         code: 'registry_response_unknown_retry_with_key', class: 'refused', retryable: false,
         native: { status: 'failure', code: 'registry_response_unknown_retry_with_key' } } } };
-      if (operation === 'catalog.receipt') return { envelope: { result: { status: 'catalog_receipt', receipt } } };
+      if (operation === 'catalog.receipt') return { envelope: { result: { status: 'catalog_receipt', receipt, fence } } };
       return undefined;
     };
     const sent = operation => fixture.requests.filter(call => call.operation === operation).map(call => call.body);
@@ -321,17 +321,26 @@ test('a change AIRK could not confirm can be checked, and leads on once it is co
     await see(button('Check original request'));
     assert.equal(await browser.evaluate(`Boolean(${button('Cancel')})`), false);
     // The change may have been made, so it can only be checked.
-    assert.equal(await browser.evaluate(`Boolean(${button('Create project')} && ${named('main .apply button', 'Create project')})`), false);
+    assert.equal(await browser.evaluate(`Boolean(${named('main .apply button', 'Create project')})`), false);
+    assert.equal(await browser.evaluate(`(${button('Review new project')}).disabled`), true);
+
+    // While AIRK still works on it, the page can be left but no second change can start.
+    fence = { state: 'pending' };
+    await click('Check original request');
+    await see(shows('AIRK recorded the request. The change is still pending.'));
+    await see(button('Close'));
+    assert.equal(await browser.evaluate(`(${button('Review new project')}).disabled`), true);
+    fence = null;
 
     await click('Check original request');
     await see(shows('AIRK found no receipt that confirms this change.'));
-    await see(button('Cancel'));
+    await see(`${button('Close')} && !(${button('Review new project')}).disabled`);
     await see(shows('Create Month-end close'));
 
     receipt = { operation_id: review, entity: { kind: 'project', id: payments } };
     await click('Check original request');
     await see(shows('Month-end close was created.'));
-    assert.deepEqual(sent('catalog.receipt'), Array(2).fill({ review, method: { catalog_receipt: {} } }));
+    assert.deepEqual(sent('catalog.receipt'), Array(3).fill({ review, method: { catalog_receipt: {} } }));
     assert.equal(sent('catalog.apply').length, 1);
   }, projectsPage));
 
@@ -364,8 +373,8 @@ test('a confirmed change is sent once, while it is slow and after its reply was 
     await see(`!${phrase} && !${button('Remove index')}`);
     await click('Check original request');
     await see(shows('AIRK found no receipt that confirms this change.'));
-    // Nothing was recorded, so the change can be given up and reviewed again.
-    await click('Cancel');
+    // Nothing was recorded, so the change can be left and reviewed again.
+    await click('Close');
     await see(`!${shows('Change could not be confirmed')}`);
     assert.equal(fixture.requests.filter(call => call.operation === 'catalog.apply').length, 1);
   }, projectsPage));
@@ -386,6 +395,8 @@ test('a folder that may have been added keeps its original request when the page
       if (operation === 'catalog.index_setup_apply') return { status: 409, envelope: { ok: false, operation: undefined, error: {
         code: 'registry_response_unknown_retry_with_key', class: 'refused', retryable: false,
         native: { status: 'failure', code: 'registry_response_unknown_retry_with_key' } } } };
+      if (operation === 'catalog.index_setup_receipt' && receipt === 'forgotten') return { status: 400, envelope: { ok: false, operation: undefined,
+        error: { code: 'admin_review_unknown', class: 'invalid', retryable: false } } };
       if (operation === 'catalog.index_setup_receipt') return { envelope: { result: { status: 'catalog_index_setup_receipt', receipt } } };
       return undefined;
     };
@@ -415,6 +426,19 @@ test('a folder that may have been added keeps its original request when the page
     await see(button('Review setup'));
     assert.equal(await browser.evaluate(`[...document.querySelectorAll('label.field')].find(node => node.checkVisibility() && node.textContent.trim() === 'Folder to index').querySelector('input').value`), source);
     assert.equal(fixture.requests.filter(call => call.operation === 'catalog.index_setup_apply').length, 1);
+
+    // A request that this session no longer holds proves nothing, so the page offers no change, only the way back.
+    receipt = 'forgotten';
+    await click('Review setup');
+    await click('Add folder');
+    await see(unknown);
+    await click('Check original request');
+    await see(shows('AIRK no longer holds the original request. Check Jobs and logs before you make this change again.'));
+    assert.equal(await browser.evaluate(`Boolean(${button('Change the setup')} || ${button('Review setup')})`), false);
+    await click('Back to Indexes and sources');
+    await see(shows('Add your first folder'));
+    await click('Add a folder');
+    await see(button('Review setup'));
   }));
 
 test('Sign out ends the browser session', options, () =>

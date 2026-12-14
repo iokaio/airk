@@ -10,7 +10,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { browse, FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { Field, Outcome, Panel, useCall, type CallState } from './render';
-import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, noRecord, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
+import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, noRecord, uncheckable, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
 import { useIndexStatuses, useKeptPages } from './catalogList';
 import { indexActivity } from './indexStatus';
 import { IndexingLine } from './indexPage';
@@ -96,7 +96,7 @@ type Ways = {
 
 function ApplySetup(props: Ways & {
   token: string; draft: Rec; onReviewAgain(): void;
-  /** Leave a request that was refused, so that the form is open the next time. */
+  /** Leave a request that is settled or can no longer be checked, so that the form is open the next time. */
   onLeave(): void;
   /** Return to the filled form, with the folder picker open when the folder was the problem. */
   onEdit(choose: boolean): void;
@@ -120,11 +120,12 @@ function ApplySetup(props: Ways & {
     onOpenIndex={props.onOpenIndex} onBack={props.onBack} value={{ apply: historicalReply(apply), receipt: historicalReply(receipt) }} />;
   const sent = apply.phase === 'done';
   const uncertain = sent && (unknownIn(apply) || applied !== null);
+  const absent = uncertain && applied === null && noRecord(receipt);
   const code = refusalCode(apply);
   const pendingStage = (stage: unknown) => stage === 'reserved' ? `AIRK reserved a place for ${name}. Setup has not finished.`
     : stage === 'prepared' ? `AIRK prepared setup for ${name}. The folder is not in the list yet.`
     : `AIRK found no record that ${name} was added.`;
-  const back = { label: 'Back to Indexes and sources', run: uncertain ? props.onBack : props.onLeave };
+  const back = { label: 'Back to Indexes and sources', run: uncertain && !absent && !uncheckable(receipt) ? props.onBack : props.onLeave };
   return <>
     {!sent && <Panel title={`Review ${name}`}>
       <ReviewSummary request={request} />
@@ -156,7 +157,7 @@ function ApplySetup(props: Ways & {
       success: value => ({ title: 'Original request for ' + name, status: pendingStage(rec(rec(value)?.receipt)?.stage) }),
     }} />
     <ReceiptHint state={receipt} />
-    {uncertain && noRecord(receipt) && <div class="actions">
+    {absent && <div class="actions">
       <button type="button" class="secondary" onClick={() => props.onEdit(false)}>Change the setup</button>
     </div>}
   </>;
@@ -244,7 +245,7 @@ export function SetupIndex(props: Ways & {
     collectionValid &&
     extraValid;
   const review = async (): Promise<void> => {
-    if (!ready || props.revision === null || looking) return;
+    if (!ready || props.revision === null || looking || draft.phase === 'pending') return;
     setCancelled(false);
     let root = 'root' in choice ? choice.root : null;
     if (root === null) {

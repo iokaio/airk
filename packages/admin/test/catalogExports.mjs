@@ -25,7 +25,8 @@ export async function download(press, button, file, directory) {
   const result = (async () => {
     for await (const event of events) {
       if (event.filename !== file) continue;
-      try { return await readFile(join(directory,file)); }
+      // The browser puts an empty file in place first and fills it when the download ends.
+      try { const bytes = await readFile(join(directory,file)); if (bytes.length) return bytes; }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
     throw Error('Download ended before '+file);

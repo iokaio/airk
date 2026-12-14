@@ -305,7 +305,7 @@ test('actual Outcome explains unknown recovery without completed progress and re
 });
 
 for (const [name, component, props, operation, label] of [
-  ['catalog', 'ApplyCatalog', { token, staged: { request: { independent: true }, previewDigest: '03'.repeat(32) }, confirm: null, label: 'Apply', onReviewAgain() {}, onApplied() { assert.fail('unknown catalog apply progressed'); } }, 'catalog.apply', 'Apply'],
+  ['catalog', 'ApplyCatalog', { token, staged: { request: { independent: true }, previewDigest: '03'.repeat(32) }, confirm: null, label: 'Apply', onReviewAgain() {}, onHeld() {}, onApplied() { assert.fail('unknown catalog apply progressed'); } }, 'catalog.apply', 'Apply'],
   ['setup', 'ApplySetup', { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {}, onCancel() {} }, 'catalog.index_setup_apply', 'Add folder'],
 ]) {
   test(`actual ${name} apply exposes original receipt for every typed unknown and never treats it accepted`, async () => {

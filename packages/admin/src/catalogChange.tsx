@@ -31,9 +31,13 @@ export const reviewIn = (state: CallState): string | null => (state.phase === 'd
 export const unknownIn = (state: CallState): boolean => state.phase === 'done' && isUnconfirmedChange(state.result);
 const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
-/** A finished check that found no trace of the original request. */
-export const noRecord = (receipt: CallState): boolean => failedCode(receipt) === 'admin_review_unknown'
-  || okResult(receipt) !== null && rec(okResult(receipt)?.receipt) === null && rec(okResult(receipt)?.fence)?.state !== 'pending';
+/** AIRK looked for the original request and has no record of it. */
+export const noRecord = (receipt: CallState): boolean => {
+  const found = okResult(receipt);
+  return found !== null && rec(found.receipt) === null && rec(found.fence) === null;
+};
+/** This session no longer holds the original request, so no check can find out what became of it. */
+export const uncheckable = (receipt: CallState): boolean => failedCode(receipt) === 'admin_review_unknown';
 export const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value : 'Name unavailable';
 
 export function historicalReply(state: CallState) {
@@ -426,6 +430,8 @@ function ApplyCatalog(props: {
   onApplied?: (result: Rec) => void;
   onReviewAgain: () => void;
   onCancel?: () => void;
+  /** The change is under way, or may have been made and can still be checked. */
+  onHeld(held: boolean): void;
   review?: CatalogReview;
   resolvedSource?: string;
 }): JSX.Element {
@@ -446,8 +452,12 @@ function ApplyCatalog(props: {
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
   // A change that was made, or may have been, is never sent again. Its original request is checked instead.
   const sent = applied || unknownIn(apply);
-  // A sent change keeps its result in view, so there is nothing to cancel until AIRK finds no record of it.
-  const cancel = apply.phase === 'pending' || sent && !(unknownIn(apply) && noRecord(receipt)) ? undefined : props.onCancel;
+  const cancel = apply.phase === 'pending' ? undefined : props.onCancel;
+  const saved = rec(okResult(receipt));
+  // Once a check has not confirmed the change, the user can leave it without sending anything.
+  const close = unknownIn(apply) && receipt.phase === 'done' && !(rec(saved?.receipt) && rec(saved?.fence)?.state !== 'pending');
+  const held = apply.phase === 'pending' || unknownIn(apply) && !noRecord(receipt) && !uncheckable(receipt);
+  useLayoutEffect(() => { props.onHeld(held); return () => props.onHeld(false); }, [held]);
   const previous = props.resolvedSource !== undefined && props.resolvedSource === rec(okResult(apply)?.receipt)?.operation_id;
   if (previous) return <>{ui.TechnicalDetails({ filename: 'airk-source-request-history.json',
     description: 'Earlier source change responses.', value: { apply: historicalReply(apply), receipt: historicalReply(receipt) } })}</>;
@@ -480,7 +490,7 @@ function ApplyCatalog(props: {
           >
             Check original request
           </button>
-          {cancel && <button type="button" class="secondary" onClick={cancel}>Cancel</button>}
+          {close && <button type="button" class="secondary" onClick={props.onCancel}>Close</button>}
         </div>
       ) : null}
       <Outcome state={receipt} receiptOnly description={{
@@ -521,6 +531,8 @@ export function ReviewedChange(props: {
   const [draft, runDraft] = useCall();
   const [sent, setSent] = useState<{ method: unknown; target?: string; resolvedSource?: string }>();
   const [dismissed, setDismissed] = useState(false);
+  // A second review would replace the request that still has to be checked.
+  const [held, setHeld] = useState(false);
   const review = async (): Promise<void> => {
     const method = props.makeDraft();
     if (method === null) return;
@@ -542,7 +554,7 @@ export function ReviewedChange(props: {
         <button type="button" onClick={() => void review()}>Try again</button>
         {cancelReview}
       </div> : <div class="actions">
-        <button type="button" class={staged === null && props.onCancel ? '' : 'secondary'} disabled={props.disabled ?? false} onClick={() => void review()}>
+        <button type="button" class={staged === null && props.onCancel ? '' : 'secondary'} disabled={(props.disabled ?? false) || held || draft.phase === 'pending'} onClick={() => void review()}>
           {props.reviewLabel}
         </button>
         {staged === null && cancelReview}
@@ -576,6 +588,7 @@ export function ReviewedChange(props: {
           label={props.applyLabel}
           danger={props.danger ?? props.confirm !== null}
           onApplied={props.onApplied}
+          onHeld={setHeld}
           onReviewAgain={() => void review()}
           onCancel={props.onCancel ?? (() => setDismissed(true))}
         />
