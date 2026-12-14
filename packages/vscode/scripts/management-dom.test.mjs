@@ -348,6 +348,17 @@ window.adminReply = function(message) {
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
       return;
     }
+    // AIRK 1.9.0 has no such operation in Admin.
+    if (message.operation === 'indexes.watch_state' && f.watching === undefined) {
+      result = { epoch: 1, current: true, reply: { httpStatus: 404, body: JSON.stringify({ schema: 'airk-admin/1',
+        operation: message.operation, ok: false, error: { code: 'admin_operation_unknown', class: 'not_found', retryable: false } }) } };
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
+      return;
+    }
+    if (message.operation === 'indexes.watch') f.watching = message.payload.body.configure_watch.enabled;
+    if (message.operation === 'indexes.watch_state' || message.operation === 'indexes.watch') {
+      output = { status: 'watch', project: f.indexRow.value.backing.binding, observation: { enabled: f.watching } };
+    }
     if (message.operation === 'service.login_startup_uninstall' && f.holdLoginChange) {
       result = { epoch: 1, current: true, reply: { httpStatus: 503, body: JSON.stringify({ schema: 'airk-admin/1',
         operation: message.operation, ok: false, error: { code: 'service_request_outcome_unknown', class: 'unavailable', retryable: false } }) } };
@@ -739,6 +750,12 @@ window.adminReply = function(message) {
       assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /publication was not reported|The resumed policy job failed/);
     }
     if (label === 'Settings') {
+      const row = name => '[...document.querySelectorAll("#shared-management .setting")].find(node => node.checkVisibility() && node.querySelector("strong").textContent === ' + JSON.stringify(name) + ')';
+      const shown = name => '(() => { const row = ' + row(name) + '; return row && [row.children[1].textContent, ...[...row.querySelectorAll("button")].map(button => button.textContent)].join(" | "); })()';
+      // A service that refuses this read leaves its row unreported and the rest of the page as it was.
+      await browser.observed(shown('Watch for file changes') + ' === "Not reported | Stop watching… | Start watching… | Refresh"');
+      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("#shared-management [role=alert]")].filter(node => node.checkVisibility()).map(node => node.textContent)'), []);
+      assert.equal(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "indexes.watch_state").payload.body.watch.project'), binding);
       const document = { primary_root: folder, configured: {}, indexed: {}, generation: 8, pending_index: false };
       await browser.evaluate('window.managementFixture.replies["usage.document"] = ' + JSON.stringify({ status: 'usage_document', document }));
       await openFold('Details');
@@ -778,7 +795,7 @@ window.adminReply = function(message) {
       assert.equal(await browser.evaluate(matches), null);
       await capture('editor-indexes-no-rules');
       await openFold('Details');
-      // The status reports no meaning-based search setting, so both changes stay available.
+      // This fixture does not report the meaning-based search setting, so both changes stay available.
       await click('Turn on…');
       await contains('Turn on meaning-based search');
       await contains('This applies the next time AIRK indexes this folder.');
@@ -796,6 +813,13 @@ window.adminReply = function(message) {
       await capture('editor-audit-job-phase', false, 'Index update queued for Coastal Atlas');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "jobs.enqueue").payload.body'),
         { enqueue: { project: binding, kind: 'index' } });
+      // A service that answers shows one state and its one action, read again after each change.
+      await browser.evaluate('window.managementFixture.watching = true');
+      await browser.evaluate('[...' + row('Watch for file changes') + '.querySelectorAll("button")].at(-1).click()');
+      await browser.observed(shown('Watch for file changes') + ' === "On | Stop watching…"');
+      await click('Stop watching…');
+      await click('Stop watching');
+      await browser.observed(shown('Watch for file changes') + ' === "Off | Start watching…"');
       await openFold('Advanced');
       await contains('Retiring this index removes it from every project and keeps its history.');
       await click('Check what will change');

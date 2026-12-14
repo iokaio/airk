@@ -17,7 +17,7 @@ import { currentSession } from './session';
 import { isCatalogId } from './operations';
 import { PageVisible } from './pageVisibility';
 import { indexName, text } from './catalogChange';
-import { IndexList, useCatalogPages, useIndexStatuses } from './catalogList';
+import { indexTarget, IndexList, useCatalogPages, useIndexStatuses, type IndexTarget } from './catalogList';
 import { SetupIndex } from './addFolder';
 import { IndexDetail, NoIndex, type IndexStatusTarget } from './indexPage';
 import { BackLink, LoadFailure, PageHead } from './pageParts';
@@ -77,22 +77,22 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
   const [hasList, setHasList] = useState(true);
   const pageVisible = useContext(PageVisible);
   // Only a current catalog page or detail may supply a status target.
-  const statusIds = useMemo(() => {
+  const statusTargets = useMemo(() => {
     if (!pageVisible || view !== 'list') return [];
     const detail = detailTarget?.session === session && detailTarget.reload === reload &&
       detailTarget.target.id === openIndex && detailTarget.target.namespace === namespace ? detailTarget.target : null;
-    const listed = new Set(indexItems
+    const listed = new Map<string, IndexTarget>(indexItems
       .filter((item) => item.kind === 'index' && item.value.tombstone !== true)
-      .map((item) => text(item.value.id)));
+      .map((item) => [text(item.value.id), indexTarget(item.value)]));
     const listKnowsDetail = detail !== null && currentRows !== null &&
       (currentRows.complete || currentRows.items.some(item => item.kind === 'index' && item.value.id === detail.id));
     if (detail !== null && (!listKnowsDetail || detail.revision >= currentRows.header.revision)) {
-      if (detail.live) listed.add(detail.id);
+      if (detail.live) listed.set(detail.id, detail);
       else listed.delete(detail.id);
     }
-    return [...listed];
+    return [...listed.values()];
   }, [indexItems, currentRows, detailTarget, session, reload, openIndex, namespace, pageVisible, view]);
-  const statuses = useIndexStatuses(statusIds, session, reload, props.readIndexStatus ?? observeBrowserIndexStatus);
+  const statuses = useIndexStatuses(statusTargets, session, reload, props.readIndexStatus ?? observeBrowserIndexStatus);
 
   useEffect(() => {
     const index = props.params.get('index');

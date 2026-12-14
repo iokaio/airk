@@ -15,7 +15,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'node',
 });
-const { indexStatusView, READINESS_LABEL } = await import(
+const { indexActivity, indexStatusView, READINESS_LABEL } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`
 );
 
@@ -127,6 +127,52 @@ test('a readable index whose latest update failed needs attention', () => {
   assert.equal(indexStatusView(ok({ ...published, semantic_readiness: { state: 'failed' } })).reason,
     'Semantic indexing failed. Text search is still readable.');
   assert.equal(indexStatusView(ok({ ...published, work: { project_paused: true } })).reason, 'Indexing is paused.');
+});
+
+// The replies of one index as the service sends them: the status never names a
+// job, and `indexes.progress` always does.
+const progressOf = result => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.progress',
+  result: { status: 'progress', project: '5c'.repeat(32), project_paused: false, pending_job: null, queued_jobs: [], observation: null, ...result } } });
+const work = (kind, state, progress = { phase: 'finished', captured_files: 0, total_files: null }) =>
+  ({ job: { id: '9e'.repeat(32), kind, state }, progress });
+const live = { ...published, freshness: { state: 'unavailable', live_source_verified: false } };
+const unpublished = { version: '1.9.1', health: 'unknown', index_state: 'unavailable', publication: null, files: null, chunks: null,
+  freshness: { state: 'unavailable', live_source_verified: false }, index_error: { code: 'index_status_unavailable', retryable: false } };
+
+test('an index without a publication is indexing while its first jobs wait or run', () => {
+  for (const [name, progress, reason] of [
+    ['nothing started', {}, 'AIRK has not started indexing this folder yet.'],
+    ['the model is ready', { observation: work('model_setup', 'succeeded') }, 'AIRK has not started indexing this folder yet.'],
+    ['the first index job waits', { pending_job: { id: '9e'.repeat(32), kind: 'index', state: 'pending' }, observation: work('model_setup', 'succeeded') }, 'The first publication is not ready yet.'],
+    ['the first index job runs', { observation: work('index', 'running') }, 'The first publication is not ready yet.'],
+  ]) {
+    const view = indexStatusView(ok(unpublished), progressOf(progress));
+    assert.deepEqual([view.readiness, view.reason, view.retryable, view.files], ['indexing', reason, true, null], name);
+  }
+  for (const [name, progress, readiness] of [
+    ['the first index job failed', { observation: work('index', 'failed') }, 'failed'],
+    ['indexing is paused', { project_paused: true }, 'attention'],
+  ]) assert.equal(indexStatusView(ok(unpublished), progressOf(progress)).readiness, readiness, name);
+  // Without the progress reply, nothing says that work is on its way.
+  assert.equal(indexStatusView(ok(unpublished)).readiness, 'failed');
+});
+
+test('a published index shows work, a pause and a check without confusing them', () => {
+  const state = progress => [indexStatusView(ok(live), progressOf(progress)).readiness, indexActivity(ok(live), progressOf(progress))];
+  const idle = { searchable: true, paused: false, vectors: { done: 1441, total: 1441 }, work: null, changes: 'idle' };
+  assert.deepEqual(state({ observation: work('index', 'succeeded') }), ['ready', idle]);
+  assert.deepEqual(state({ observation: work('index', 'running', { phase: 'extracting', captured_files: 12, total_files: 38 }) }),
+    ['indexing', { ...idle, work: { phase: 'extracting', job: '9e'.repeat(32), done: 12, total: 38 }, changes: 'running' }]);
+  // Checking an index changes nothing that a search finds.
+  assert.deepEqual(state({ observation: work('verify', 'running', { phase: 'verifying', captured_files: 0, total_files: null }) }),
+    ['ready', { ...idle, work: { phase: 'verifying', job: '9e'.repeat(32), done: 0, total: null } }]);
+  assert.deepEqual(state({ project_paused: true, pending_job: { id: '9e'.repeat(32), kind: 'index', state: 'pending' }, observation: work('index', 'succeeded') }),
+    ['attention', { ...idle, paused: true, changes: 'pending' }]);
+  assert.equal(state({ observation: work('index', 'failed') })[1].changes, 'failed');
+  // A refused progress read reports no pause and no work.
+  const refused = { kind: 'failed', status: 404, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.progress',
+    error: { class: 'not_found', code: 'admin_operation_unknown', retryable: false } } };
+  assert.deepEqual(indexActivity(ok(live), refused), { ...idle, paused: null, changes: 'unavailable' });
 });
 
 test('a starting service shows its own message and no counts or semantic state (decision 84)', () => {

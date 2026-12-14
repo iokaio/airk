@@ -10,14 +10,14 @@ import { body, isCatalogId, isDigest, isIncarnation, newProjectId, OPS, type Sco
 import { FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { ProgressPanel } from './progress';
 import { JOB_STATE } from './activity';
-import { IndexSettings, ReindexAction, SettingCheck } from './CatalogProjectSettings';
+import { IndexSettings, ReindexAction, SettingCheck, useMeaningSetting, useWatchSetting } from './CatalogProjectSettings';
 import { indexActivity, indexStatusView, type IndexActivity } from './indexStatus';
 import { BackLink, FolderPath, LoadFailure, MoreDetails, PageHead, PageTabs } from './pageParts';
 import { PageVisible } from './pageVisibility';
 import { OpenWorkbench, type WorkbenchEntry } from './projectsPage';
 import { Field, Outcome, Panel, Text, useCall, type CallState } from './render';
 import { ui, Rec, rec, str, num, arr, okResult, text, historicalReply, indexName, describe, aliasFor, sourceChangeReview, ReviewHint, ReceiptHint, useNavigationCustody, publishCustody, useGeneratedReceipt, ReviewedChange, fromPreview, fromDraft, previewOf } from './catalogChange';
-import { IndexState, useKeptPages, type IndexStatuses } from './catalogList';
+import { IndexState, indexTarget, useKeptPages, type IndexStatuses, type IndexTarget } from './catalogList';
 
 // ---------------------------------------------------------------------------
 // Make this folder searchable: an index in no project gets a project named
@@ -712,7 +712,7 @@ function PolicyPanel(props: { indexId: string; name?: string; open: boolean; rel
 // The page of one index.
 
 const PHASE: Readonly<Record<string, string>> = {
-  starting: 'Starting', discovering: 'Finding files', extracting: 'Reading files', preparing: 'Preparing changes', publishing: 'Publishing',
+  waiting: 'Waiting to run', starting: 'Starting', discovering: 'Finding files', extracting: 'Reading files', preparing: 'Preparing changes', publishing: 'Publishing',
   embedding: 'Building vectors', verifying: 'Verifying', recovering: 'Recovering', retiring: 'Retiring', finished: 'Finished',
 };
 const files = (count: number) => count.toLocaleString('en-US');
@@ -772,7 +772,7 @@ function SourceTable({ sources, read, removeExclusion }: {
   </>;
 }
 
-export type IndexStatusTarget = { id: string; namespace: string; revision: number; live: boolean };
+export type IndexStatusTarget = IndexTarget & { namespace: string; revision: number; live: boolean };
 const TABS = [['overview', 'Overview'], ['sources', 'Sources'], ['settings', 'Settings']] as const;
 
 export function IndexDetail(props: {
@@ -822,7 +822,7 @@ export function IndexDetail(props: {
     // Retained details can stay visible during a reload. They do not authorize status reads.
     const namespace = str(d?.namespace);
     if (d !== null && d === loaded && namespace !== null && revision !== null) {
-      props.onStatusTarget({ id: props.id, namespace, revision, live: index !== null && index.tombstone !== true }, statusReload);
+      props.onStatusTarget({ ...indexTarget(index ?? { id: props.id }), namespace, revision, live: index !== null && index.tombstone !== true }, statusReload);
     }
   }, [d, loaded, statusReload]);
   const request = { reload: props.reload, onRevision: props.onRevision };
@@ -838,8 +838,13 @@ export function IndexDetail(props: {
   const known = useRef<typeof latest>();
   if (latest?.phase === 'done') known.current = latest;
   const entry = retired ? undefined : known.current;
-  const status = entry?.phase === 'done' ? indexStatusView(entry.result) : null;
-  const activity = entry?.phase === 'done' ? indexActivity(entry.result) : null;
+  const status = entry?.phase === 'done' ? indexStatusView(entry.result, entry.progress) : null;
+  const activity = entry?.phase === 'done' ? indexActivity(entry.result, entry.progress) : null;
+  const watching = useWatchSetting(binding, String(props.reload), pageVisible && index !== null && !retired);
+  // A saved change takes effect when its job ends, so the end of work reads the setting again.
+  const meaning = useMeaningSetting(binding, `${props.reload} ${activity?.work ? 'working' : 'idle'}`,
+    pageVisible && !retired && tab === 'settings' && activity !== null);
+  const indexing = { on: activity?.paused == null ? null : !activity.paused, checking: latest?.phase !== 'done' };
   const searchableIn = memberships.rows?.map(row => {
     const id = text(row.value.project_id);
     const project = projects.rows?.find(value => value.value.id === id);
@@ -864,7 +869,7 @@ export function IndexDetail(props: {
       <span data-field="readiness"><IndexState id={props.id} statuses={props.statuses} retired={retired} /></span>
       {status?.files != null && <span data-field="files" data-value={String(status.files)}>{files(status.files)} {status.files === 1 ? 'file' : 'files'}</span>}
       {activity?.vectors && !activity.work && <span data-field="vectors">Vectors: {files(activity.vectors.done)} of {files(activity.vectors.total)} files</span>}
-      {!retired && activity && activity.watching !== null && <span class="muted">{activity.watching ? 'Watching for file changes' : 'Not watching for file changes'}</span>}
+      {!retired && watching.on !== null && <span class="muted">{watching.on ? 'Watching for file changes' : 'Not watching for file changes'}</span>}
       <FolderPath value={readableFolderPath(str(rec(index.backing)?.root) ?? 'Folder unavailable')} />
     </div>
     {detail.phase === 'done' && detail.result.kind !== 'ok' && <LoadFailure what="index" state={detail} retry={load} />}
@@ -924,7 +929,8 @@ export function IndexDetail(props: {
       </Panel>}
     </section>
     <section hidden={retired || tab !== 'settings'}>
-      <IndexSettings project={binding} name={name} activity={activity} onActivity={props.onActivity} onChanged={props.onChanged} />
+      <IndexSettings project={binding} name={name} indexing={indexing} watching={watching} meaning={meaning} changes={activity?.changes ?? null}
+        onActivity={props.onActivity} onChanged={props.onChanged} />
       <Panel title="Rename">
         <div class="form">
           <div class="row"><Field label="New name" value={newName} onInput={setNewName} />

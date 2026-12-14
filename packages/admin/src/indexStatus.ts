@@ -88,10 +88,32 @@ function refusalReason(reply: CallResult): IndexStatusView {
   }
 }
 
-/** What the Indexes page shows for one `indexes.status` reply. */
-export function indexStatusView(reply: CallResult): IndexStatusView {
-  const body = statusBody(reply);
-  if (body === null) return refusalReason(reply);
+/** A status read covers the published index. `indexes.progress` reports its jobs and whether it is paused. */
+function withWork(payload: Rec, progress: CallResult | undefined): Rec {
+  const read = progress?.kind === 'ok' ? rec(progress.envelope.result) : null;
+  if (rec(payload.work) !== null || read?.status !== 'progress') return payload;
+  return { ...payload, work: { project_paused: read.project_paused, pending_job: read.pending_job,
+    queued_jobs: read.queued_jobs, progress: read.observation } };
+}
+
+/** Jobs that read an index without changing what a search finds. */
+const READ_ONLY_JOBS: ReadonlySet<unknown> = new Set(['inspect', 'plan_inspect', 'verify']);
+
+/** The running job, the next waiting job, or neither. The last finished job stays in the reply. */
+function jobsOf(payload: Rec): { job: Rec | null; waiting: boolean; last: Rec | null } {
+  const work = rec(payload.work), last = rec(rec(work?.progress)?.job), next = rec(work?.pending_job);
+  const active = (job: Rec | null) => job?.state === 'running' || job?.state === 'pending';
+  if (active(last)) return { job: last, waiting: false, last };
+  const queued = Array.isArray(work?.queued_jobs) ? rec(work.queued_jobs[0]) : null;
+  const job = next ?? queued;
+  return { job, waiting: job !== null && job.state !== 'running', last };
+}
+
+/** What the Indexes page shows for one `indexes.status` reply and the `indexes.progress` reply read with it. */
+export function indexStatusView(reply: CallResult, progress?: CallResult): IndexStatusView {
+  const payload = statusBody(reply);
+  if (payload === null) return refusalReason(reply);
+  const body = withWork(payload, progress);
   const status = statusSummary(body);
   const indexError = rec(body.index_error);
   const migration = vectorEngineRefusal(indexError);
@@ -110,7 +132,8 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
       ? statusFailure(status.indexError, indexError?.retryable === true)
       : 'The service did not report whether this index is ready.', indexError?.retryable === true);
   }
-  const working = status.workJobState === 'running' || status.workJobState === 'pending'
+  const { job, waiting, last } = jobsOf(body);
+  const working = job !== null && !READ_ONLY_JOBS.has(job.kind) && !(waiting && status.workPaused)
     || status.freshness === 'running' || status.freshness === 'pending';
   const semanticTitle = semanticExplanation(status).title;
   const semanticCounts = [
@@ -126,6 +149,13 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
   if (status.indexState === 'unavailable') {
     if (working && status.freshness !== 'failed' && status.workJobState !== 'failed') {
       return { ...shared, readiness: 'indexing', retryable: true, reason: 'The first publication is not ready yet.' };
+    }
+    if (rec(body.work) !== null && (status.indexError === undefined || status.indexError === 'index_status_unavailable')) {
+      if (status.workPaused === true) return { ...shared, readiness: 'attention', retryable: false, reason: 'Indexing is paused.' };
+      // Setup prepares the model first. No job has tried to index this folder yet.
+      if (last === null || last.kind === 'model_setup' && last.state === 'succeeded') {
+        return { ...shared, readiness: 'indexing', retryable: true, reason: 'AIRK has not started indexing this folder yet.' };
+      }
     }
     if (status.indexError !== undefined) return { ...shared, readiness: 'failed', retryable: false,
       reason: statusFailure(status.indexError, indexError?.retryable === true) };
@@ -146,39 +176,37 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
   return { ...shared, readiness: 'ready', retryable: false, reason: null };
 }
 
-/** What one `indexes.status` reply says about searching and current work. */
+/** What the service says about searching one index and its current work. */
 export type IndexActivity = {
   /** A published index answers searches, even while newer changes are indexed. */
   searchable: boolean;
   /** null when the service did not report it. */
   paused: boolean | null;
-  watching: boolean | null;
   /** Files that have vectors, when the index builds any. */
   vectors: { done: number; total: number } | null;
   work: { phase: string | null; job: string | null; done: number | null; total: number | null } | null;
-  /** The saved meaning-based search setting; null when it was not reported. */
-  meaning: boolean | null;
   /** What happened to the latest saved source changes; `idle` when none wait. */
   changes: string;
 };
 
-export function indexActivity(reply: CallResult): IndexActivity {
-  const payload = statusBody(reply);
-  if (payload === null) return { searchable: false, paused: null, watching: null, vectors: null, work: null, meaning: null, changes: 'unknown' };
+export function indexActivity(reply: CallResult, progressReply?: CallResult): IndexActivity {
+  const payload = withWork(statusBody(reply) ?? {}, progressReply);
   const status = statusSummary(payload);
-  const working = status.workJobState === 'running' || status.workJobState === 'pending';
-  const work = rec(payload.work), watch = rec(work?.watch);
-  const sample = rec(work?.progress), progress = rec(sample?.progress);
+  const { job, waiting, last } = jobsOf(payload);
+  const work = rec(payload.work);
+  const progress = waiting ? null : rec(rec(work?.progress)?.progress);
+  const current = job !== null && !(waiting && status.workPaused);
+  const observed = status.freshness !== 'unknown' && status.freshness !== 'unavailable';
   const number = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return {
     searchable: status.indexState === 'available',
     paused: status.workPaused ?? null,
-    watching: typeof watch?.enabled === 'boolean' ? watch.enabled : null,
     vectors: status.semanticCompleted !== undefined && status.semanticSelected !== undefined && status.semanticSelected > 0
       ? { done: status.semanticCompleted, total: status.semanticSelected } : null,
-    work: working ? { phase: status.workPhase ?? null, job: str(rec(sample?.job)?.id),
+    work: current ? { phase: waiting ? 'waiting' : status.workPhase ?? null, job: str(job.id),
       done: number(progress?.captured_files), total: number(progress?.total_files) } : null,
-    meaning: status.vectorsEnabled ?? null,
-    changes: status.freshness,
+    changes: observed || work === null ? status.freshness
+      : job !== null && !READ_ONLY_JOBS.has(job.kind) ? waiting ? 'pending' : 'running'
+      : last?.state === 'failed' ? 'failed' : 'idle',
   };
 }

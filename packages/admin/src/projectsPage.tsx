@@ -6,7 +6,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact
 import { TERMS } from '../../ui/src/terms';
 import { observeBrowserIndexStatus, type CallResult } from './api';
 import { arr, describe, fromPreview, indexName, num, previewOf, rec, okResult, ReviewedChange, str, text, ui, type Rec } from './catalogChange';
-import { indexedFiles, IndexState, sourceFolder, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
+import { indexedFiles, IndexState, sourceFolder, indexTarget, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
 import { itemOf, type Item } from './catalogRequests';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { readableFolderPath } from './folderPicker';
@@ -48,9 +48,9 @@ export function readinessLine(members: readonly { id: string; name: string }[], 
   for (const { id, name } of members) {
     const entry = statuses.entries.get(id);
     if (entry?.phase !== 'done') return `Checking ${plural(members.length)}…`;
-    if (indexActivity(entry.result).searchable) ready += 1;
+    if (indexActivity(entry.result, entry.progress).searchable) ready += 1;
     else {
-      const { readiness } = indexStatusView(entry.result);
+      const { readiness } = indexStatusView(entry.result, entry.progress);
       waiting.push(readiness === 'indexing' ? `${name} is still indexing.`
         : readiness === 'starting' ? `${name} is waiting for AIRK Service to start.`
         : readiness === 'waiting_memory' ? `${name} is waiting for memory.` : `${name} needs attention.`);
@@ -207,7 +207,7 @@ export function ProjectsPage(props: {
     return { id: text(value.index_id), name: item ? indexName(item.value) : 'Name unavailable', item, membership: value };
   });
   const visible = useContext(PageVisible);
-  const statuses = useIndexStatuses(visible && indexes.rows ? members.filter(row => row.item).map(row => row.id) : [],
+  const statuses = useIndexStatuses(visible && indexes.rows ? members.flatMap(row => row.item ? [indexTarget(row.item.value)] : []) : [],
     currentSession(), reload, props.readIndexStatus ?? observeBrowserIndexStatus);
   const refresh = (): void => setReload(value => value + 1);
   const done = (message: string): void => {

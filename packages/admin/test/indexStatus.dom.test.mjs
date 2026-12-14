@@ -177,9 +177,115 @@ test('index settings show the observed value and clear it when the selected sett
     assert.equal(await browser.evaluate(fact('Total file size limit')), 'Not reported');
     assert.equal(await browser.evaluate(fact('Files allowed')), '150');
     assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="File scan limits for ready-index"]\').nextElementSibling.open'), false);
-    assert.deepEqual(requests, ['roots', 'scan_limits'].map(view => ({
+    // The tab reads the meaning-based search setting for its own row. Everything else waits for Check settings.
+    const checks = requests.filter(request => request.usage_document.read.settings.view !== 'vector_status');
+    assert.deepEqual(checks, ['roots', 'scan_limits'].map(view => ({
       usage_document: { project: '5c'.repeat(32), read: { settings: { view } } },
     })));
+  });
+});
+
+// What the service really returns for one index: its status covers the published
+// index only. Jobs, the pause, watching and the meaning-based setting are separate reads.
+const observed = { version: '1.9.1', health: 'unknown', index_state: 'available', publication: { token: 'p-4' },
+  files: 12, chunks: 40, indexed_vectors: 40, query_concurrency: 16,
+  semantic_readiness: { state: 'ready', completed_artifacts: 12, selected_artifacts: 12 },
+  freshness: { state: 'unavailable', live_source_verified: false } };
+const unpublished = { version: '1.9.1', health: 'unknown', index_state: 'unavailable', publication: null, files: null, chunks: null,
+  freshness: { state: 'unavailable', live_source_verified: false },
+  index_error: { code: 'index_status_unavailable', retryable: false } };
+const jobOf = (kind, state) => ({ id: '9e'.repeat(32), kind, state });
+const setting = name => `(() => { const row = [...document.querySelectorAll('.setting')].find(node => node.checkVisibility() && node.querySelector('strong').textContent === ${JSON.stringify(name)});
+  return row && [row.children[1].textContent, ...[...row.querySelectorAll('button')].map(button => button.textContent)].join(' | '); })()`;
+
+test('index settings show each reported state and read it again after a change', edge, async t => {
+  const project = '5c'.repeat(32);
+  const service = { paused: false, watching: true, meaning: true, refuse: false };
+  const sent = [];
+  const refusal = { refusal: { status: 404, error: { class: 'not_found', code: 'admin_operation_unknown', retryable: false } } };
+  const answer = (operation, input) => {
+    switch (operation) {
+      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
+      case 'catalog.page': return { page: { namespace, revision: 7, continuation: null, items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+      case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
+      case 'indexes.status': return tool(observed);
+      case 'indexes.progress': return service.refuse ? refusal : { status: 'progress', project, project_paused: service.paused, pending_job: null, queued_jobs: [],
+        observation: { job: jobOf('verify', 'succeeded'), progress: { phase: 'finished', captured_files: 12, total_files: null } } };
+      case 'indexes.watch_state': return service.refuse ? refusal : { status: 'watch', project, observation: { enabled: service.watching } };
+      case 'usage.document': return service.refuse ? refusal : { status: 'usage_document', document: { enabled: service.meaning, indexed_vectors: 40, pending_reindex: false } };
+      // The reply claims the opposite of the state, so a page that trusted it would be wrong.
+      case 'indexes.watch': sent.push(input); service.watching = input.configure_watch.enabled; return { status: 'watch', project, observation: { enabled: !service.watching } };
+      case 'indexes.pause': sent.push(input); service.paused = input.pause.paused; return { status: 'project', project: { paused: !service.paused } };
+      default: return {};
+    }
+  };
+  await withStatusPage(t, answer, async browser => {
+    const state = (name, expected) => until(browser, `${setting(name)} === ${JSON.stringify(expected)}`, name + ' as ' + expected);
+    await openStatus(browser, READY, 'ready-index');
+    await until(browser, "document.querySelector('main').innerText.includes('Watching for file changes')", 'watching beside the name');
+    await clickButton(browser, 'Settings', '[aria-label="Index views"] button');
+    await state('Indexing', 'On | Pause indexing…');
+    await state('Watch for file changes', 'On | Stop watching…');
+    await state('Meaning-based search', 'On | Turn off…');
+    await state('Saved source changes', 'None waiting | Update the index…');
+
+    await clickButton(browser, 'Stop watching…');
+    await clickButton(browser, 'Stop watching');
+    await state('Watch for file changes', 'Off | Start watching…');
+    await state('Indexing', 'On | Pause indexing…');
+
+    await clickButton(browser, 'Start watching…');
+    await clickButton(browser, 'Start watching');
+    await state('Watch for file changes', 'On | Stop watching…');
+    await clickButton(browser, 'Pause indexing…');
+    await clickButton(browser, 'Pause indexing');
+    await state('Indexing', 'Paused | Resume indexing…');
+    // A pause says nothing about watching.
+    await state('Watch for file changes', 'On | Stop watching…');
+    assert.deepEqual(sent, [
+      { configure_watch: { project, enabled: false } }, { configure_watch: { project, enabled: true } }, { pause: { project, paused: true } },
+    ]);
+
+    service.refuse = true;
+    await clickButton(browser, 'Refresh', '.page-head button, header button');
+    await state('Watch for file changes', 'Not reported | Stop watching… | Start watching… | Refresh');
+    await state('Indexing', 'Not reported | Pause indexing… | Resume indexing… | Refresh');
+    await state('Meaning-based search', 'Not reported | Turn off… | Turn on… | Refresh');
+    assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('main [role=alert]')].filter(node => node.checkVisibility()).map(node => node.textContent)"), []);
+    service.refuse = false;
+    service.meaning = false;
+    await clickButton(browser, 'Refresh', '.setting button');
+    await state('Meaning-based search', 'Off | Turn on…');
+    await state('Indexing', 'Paused | Resume indexing…');
+  });
+});
+
+test('a folder added a moment ago reads as indexing until its first index is ready', edge, async t => {
+  const project = '5c'.repeat(32);
+  let step = 'waiting';
+  const answer = (operation, input) => {
+    switch (operation) {
+      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
+      case 'catalog.page': return { page: { namespace, revision: 7, continuation: null, items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+      case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
+      case 'indexes.status': return tool(step === 'done' ? observed : unpublished);
+      case 'indexes.progress': return { status: 'progress', project, project_paused: false, queued_jobs: [],
+        pending_job: step === 'waiting' ? jobOf('index', 'pending') : null,
+        observation: { job: step === 'waiting' ? jobOf('model_setup', 'succeeded') : jobOf('index', step === 'running' ? 'running' : 'succeeded'),
+          progress: step === 'running' ? { phase: 'extracting', captured_files: 5, total_files: 12 } : { phase: 'finished', captured_files: 0, total_files: null } } };
+      default: return {};
+    }
+  };
+  await withStatusPage(t, answer, async browser => {
+    const line = text => until(browser, `[...document.querySelectorAll('.page-facts [role=status]')].some(node => node.checkVisibility() && node.textContent === ${JSON.stringify(text)})`, text);
+    await until(browser, `${tableStatus(READY)} === 'Indexing'`, 'the new folder in the list');
+    await openStatus(browser, READY, 'ready-index');
+    await line('Waiting to run');
+    step = 'running';
+    await line('Reading files · 5 of 12 files');
+    step = 'done';
+    await line('Idle. No indexing work is waiting.');
+    assert.equal((await browser.evaluate(shown(READY))).readiness, 'Ready');
   });
 });
 

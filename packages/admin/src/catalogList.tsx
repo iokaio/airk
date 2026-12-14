@@ -7,37 +7,47 @@ import { type JSX } from 'preact';
 import { browserPath } from './browserRoutes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
-import { type CallResult } from './api';
+import { call, type CallResult } from './api';
 import { indexStatusView, READINESS_LABEL, type IndexReadiness } from './indexStatus';
 import { currentSession } from './session';
-import { type CatalogKind } from './operations';
+import { body, isDigest, OPS, type CatalogKind } from './operations';
 import { readableFolderPath } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { Panel, useCall, type CallState } from './render';
-import { ui, describe } from './catalogChange';
+import { ui, describe, rec, text, type Rec } from './catalogChange';
 import { FolderPath, LoadFailure, MoreDetails, StateLabel, type Tone } from './pageParts';
 
 // ---------------------------------------------------------------------------
 // Index status: readiness, file count and semantic status of each index.
 //
-// One `indexes.status` read per index, the read `airk index status --index`
-// runs. Reads go one at a time, so a page of 32 indexes never holds more than
-// one of the service's 16 admin request slots. A row shows only what its own
-// reply reported; a refreshed row drops its earlier numbers first.
+// Each index takes two reads: `indexes.status`, which `airk index status
+// --index` runs and which covers the published index, and `indexes.progress`,
+// which reports its jobs and whether it is paused. Indexes go one at a time, so
+// a page of 32 never holds more than two of the service's 16 admin request
+// slots. A row shows only what its own replies reported; a refreshed row drops
+// its earlier numbers first.
 
-type StatusEntry = { phase: 'pending' } | { phase: 'done'; result: CallResult; at: number };
+type StatusEntry = { phase: 'pending' } | { phase: 'done'; result: CallResult; progress?: CallResult; at: number };
+/** A catalog index and its registration, which its jobs are recorded under. */
+export type IndexTarget = { id: string; binding: string };
+export const indexTarget = (value: Rec): IndexTarget => ({ id: text(value.id), binding: text(rec(value.backing)?.binding) });
 export type IndexStatuses = { entries: ReadonlyMap<string, StatusEntry>; check: (id: string) => void };
 
 /** How long a "service starting" row waits before it is read again. */
 const STARTING_RECHECK_MS = 5_000;
 /** How long an indexing row waits before its progress is read again. */
 const INDEXING_RECHECK_MS = 10_000;
+/** The same wait when one index is all there is to follow. */
+const ONE_INDEX_RECHECK_MS = 3_000;
 
-export function useIndexStatuses(ids: readonly string[], session: unknown, reload: number, read: (id: string) => Promise<CallResult>): IndexStatuses {
+export function useIndexStatuses(targets: readonly IndexTarget[], session: unknown, reload: number, read: (id: string) => Promise<CallResult>): IndexStatuses {
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusEntry>>(() => new Map());
   const owner = useRef({
     epoch: 0, queued: [] as string[], busy: false, requested: new Set<string>(), eligible: new Set<string>(),
   });
+  const ids = targets.map(target => target.id);
+  const bindings = useRef(new Map<string, string>());
+  for (const { id, binding } of targets) bindings.current.set(id, binding);
   const pageVisible = useContext(PageVisible);
   const pump = async (): Promise<void> => {
     const state = owner.current;
@@ -52,9 +62,11 @@ export function useIndexStatuses(ids: readonly string[], session: unknown, reloa
           state.requested.delete(id);
           continue;
         }
-        const result = await read(id);
+        const binding = bindings.current.get(id) ?? '';
+        const [result, progress] = await Promise.all([read(id),
+          isDigest(binding) ? call(OPS.indexesProgress, body.indexesProgress(binding)) : undefined]);
         if (epoch !== state.epoch) break;
-        setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, at: Date.now() }));
+        setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, progress, at: Date.now() }));
       }
     } finally {
       state.busy = false;
@@ -98,13 +110,13 @@ export function useIndexStatuses(ids: readonly string[], session: unknown, reloa
     let starting = false;
     const waiting = [...entries].flatMap(([id, entry]) => {
       if (!ids.includes(id) || entry.phase !== 'done') return [];
-      const view = indexStatusView(entry.result);
+      const view = indexStatusView(entry.result, entry.progress);
       const soon = view.readiness === 'starting' || view.readiness === 'waiting_memory';
       starting ||= view.retryable && soon;
       return view.retryable && (soon || view.readiness === 'indexing') ? [id] : [];
     });
     if (waiting.length === 0) return;
-    const timer = window.setTimeout(() => waiting.forEach(enqueue), starting ? STARTING_RECHECK_MS : INDEXING_RECHECK_MS);
+    const timer = window.setTimeout(() => waiting.forEach(enqueue), starting ? STARTING_RECHECK_MS : ids.length === 1 ? ONE_INDEX_RECHECK_MS : INDEXING_RECHECK_MS);
     return () => window.clearTimeout(timer);
   }, [entries, pageVisible, key]);
   const check = (id: string): void => {
@@ -125,7 +137,7 @@ export function IndexState({ id, statuses, retired = false, repair }: {
   id: string; statuses: IndexStatuses; retired?: boolean; repair?(): void;
 }): JSX.Element {
   const entry = statuses.entries.get(id);
-  const view = entry?.phase === 'done' ? indexStatusView(entry.result) : null;
+  const view = entry?.phase === 'done' ? indexStatusView(entry.result, entry.progress) : null;
   return <span class="index-state" data-index-id={id} data-index-status={view?.readiness ?? 'pending'}>
     {retired ? <span class="muted">Retired</span> : view === null ? <span class="muted">Checking…</span>
       : <StateLabel tone={TONE[view.readiness]}>{view.reindexRequired ? 'Rebuild required' : READINESS_LABEL[view.readiness]}</StateLabel>}
@@ -138,7 +150,7 @@ export function IndexState({ id, statuses, retired = false, repair }: {
 /** Files in the published index, or a dash while none were reported. */
 export function indexedFiles(id: string, statuses: IndexStatuses): string {
   const entry = statuses.entries.get(id);
-  return entry?.phase === 'done' ? indexStatusView(entry.result).files?.toLocaleString('en-US') ?? '—' : '—';
+  return entry?.phase === 'done' ? indexStatusView(entry.result, entry.progress).files?.toLocaleString('en-US') ?? '—' : '—';
 }
 
 /** Where an index keeps its original files. */

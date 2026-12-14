@@ -28,6 +28,7 @@ test('management destinations expose their reviewed operation groups', () => {
     assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.source_resolve'));
+    assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('indexes.watch_state'));
     assert.ok(MANAGEMENT_OPERATIONS.jobs.includes('usage.document'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('recovery.plan_items'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));

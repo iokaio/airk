@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Fragment, h, type JSX } from 'preact';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PROJECT_SETTING_VIEWS, projectSettingsBody } from '../../vscode/src/adminUiContract';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult, type OutcomeAction } from '../../ui/src/resultPresenter';
 import { JOB_STATE } from './activity';
 import { call, type CallResult } from './api';
 import { generatedAction } from './generatedActions';
-import { isDigest, OPS, type Operation } from './operations';
+import { body, isDigest, OPS, type Operation } from './operations';
 import { resultOf, useCall } from './render';
 import { useCatalogCall } from './CatalogObservation';
 import { currentSession } from './session';
-import type { IndexActivity } from './indexStatus';
 import { StateLabel } from './pageParts';
 
 const ui = presentationComponents<JSX.Element>(h);
@@ -282,6 +281,38 @@ export function SettingCheck({ project, name }: { project: string; name: string 
   </div>;
 }
 
+/** One setting as the service last reported it; `on` is null when a finished read did not report it. */
+export type SettingState = { on: boolean | null; checking: boolean };
+
+/** Reads a setting once for each `stamp` while it is in view. The last value stays until the next one arrives. */
+function useSetting(project: string, stamp: string, inView: boolean, operation: Operation, method: unknown,
+  pick: (result: Record<string, unknown>) => unknown): SettingState {
+  const [state, run] = useCall();
+  const done = useRef<string>();
+  const known = useRef<boolean | null>(null);
+  const wanted = project + ' ' + stamp;
+  useEffect(() => {
+    if (!inView || !isDigest(project) || done.current === wanted) return;
+    done.current = wanted;
+    void run(operation, method);
+  }, [inView, wanted]);
+  if (state.phase === 'done') {
+    const value = pick(record(resultOf(state)) ?? {});
+    known.current = typeof value === 'boolean' ? value : null;
+  }
+  return { on: known.current, checking: state.phase !== 'done' || done.current !== wanted };
+}
+
+/** Whether AIRK watches this folder for changes. */
+export const useWatchSetting = (project: string, stamp: string, inView: boolean): SettingState =>
+  useSetting(project, stamp, inView, OPS.indexesWatchState, body.indexesWatchState(project),
+    result => result.status === 'watch' && result.project === project ? record(result.observation)?.enabled : undefined);
+
+/** The saved meaning-based search setting. */
+export const useMeaningSetting = (project: string, stamp: string, inView: boolean): SettingState =>
+  useSetting(project, stamp, inView, OPS.usageDocument, projectSettingsBody(project, 'vector_status'),
+    result => result.status === 'usage_document' ? record(result.document)?.enabled : undefined);
+
 type Change = 'pause' | 'resume' | 'watch' | 'stop-watch' | 'reindex' | 'meaning-on' | 'meaning-off';
 const CHANGES: Readonly<Record<Change, { row: string; title: string; effect: string; apply: string }>> = {
   pause: { row: 'Pause indexing…', title: 'Pause indexing', apply: 'Pause indexing',
@@ -295,12 +326,14 @@ const CHANGES: Readonly<Record<Change, { row: string; title: string; effect: str
   reindex: { row: 'Update the index…', title: 'Update the index', apply: 'Update the index', effect: 'AIRK checks this folder and indexes what changed.' },
 };
 const SAVED_CHANGES: Readonly<Record<string, string>> = {
-  idle: 'Up to date', running: 'Indexing', pending: 'Waiting', failed: 'Failed', blocked: 'Blocked', paused: 'Paused',
+  idle: 'None waiting', running: 'Indexing', pending: 'Waiting', failed: 'Failed', blocked: 'Blocked', paused: 'Paused',
 };
 
 /** Each setting with its current state and only the action that applies to it. */
-export function IndexSettings({ project, name, activity, onActivity, onChanged }: {
-  project: string; name: string; activity: IndexActivity | null; onActivity?(job?: string): void; onChanged(): void;
+export function IndexSettings({ project, name, indexing, watching, meaning: meaningState, changes, onActivity, onChanged }: {
+  project: string; name: string; indexing: SettingState; watching: SettingState; meaning: SettingState;
+  /** What happened to the latest saved source changes; null until it is known. */
+  changes: string | null; onActivity?(job?: string): void; onChanged(): void;
 }): JSX.Element {
   const [open, setOpen] = useState<Change>();
   const [review, runReview] = useCall();
@@ -345,23 +378,26 @@ export function IndexSettings({ project, name, activity, onActivity, onChanged }
     else if (change === 'reindex') void mutate(OPS.jobsEnqueue, { enqueue: { project, kind: 'index' } });
     else void mutate(OPS.indexesConfigure, { configure_project: { project, request } });
   }
-  // A setting the service did not report keeps both of its actions.
-  function row(label: string, on: boolean | null, offText: string, turnOff: Change, turnOn: Change) {
-    const changes = on === null ? [turnOff, turnOn] : [on ? turnOff : turnOn];
+  // A setting the service did not report keeps both of its actions and a way to read it again.
+  function row(label: string, { on, checking }: SettingState, offText: string, turnOff: Change, turnOn: Change) {
+    const offered = on !== null ? [on ? turnOff : turnOn] : checking ? [] : [turnOff, turnOn];
     return <div class="setting"><strong>{label}</strong>
-      {on === null ? <span class="muted">Not reported</span> : <StateLabel tone={on ? '' : 'warn'}>{on ? 'On' : offText}</StateLabel>}
-      <span class="actions">{changes.map(change => <button key={change} type="button" class="secondary" disabled={blocked || open !== undefined}
-        onClick={event => void choose(change, event.currentTarget)}>{CHANGES[change].row}</button>)}</span>
+      {checking ? <span class="muted">Checking…</span> : on === null ? <span class="muted">Not reported</span>
+        : <StateLabel tone={on ? '' : 'warn'}>{on ? 'On' : offText}</StateLabel>}
+      {/* Keyed by place, so a button keeps the keyboard focus when its setting changes. */}
+      <span class="actions">{offered.map((change, at) => <button key={at} type="button" class="secondary" disabled={blocked || open !== undefined}
+        onClick={event => void choose(change, event.currentTarget)}>{CHANGES[change].row}</button>)}
+        {on === null && !checking && <button key="refresh" type="button" class="secondary" aria-label={`Refresh: ${label}`} onClick={onChanged}>Refresh</button>}</span>
     </div>;
   }
   const refused = meaning && review.phase === 'done' && prepared === undefined;
   return <section class="panel">
     <h2>Index settings</h2>
-    {row('Indexing', activity?.paused == null ? null : !activity.paused, 'Paused', 'pause', 'resume')}
-    {row('Watch for file changes', activity?.watching ?? null, 'Off', 'stop-watch', 'watch')}
-    {row('Meaning-based search', activity?.meaning ?? null, 'Off', 'meaning-off', 'meaning-on')}
+    {row('Indexing', indexing, 'Paused', 'pause', 'resume')}
+    {row('Watch for file changes', watching, 'Off', 'stop-watch', 'watch')}
+    {row('Meaning-based search', meaningState, 'Off', 'meaning-off', 'meaning-on')}
     <div class="setting"><strong>Saved source changes</strong>
-      <span class="muted">{SAVED_CHANGES[activity?.changes ?? ''] ?? 'Not reported'}</span>
+      <span class="muted">{changes === null ? 'Checking…' : SAVED_CHANGES[changes] ?? 'Not reported'}</span>
       <span class="actions"><button type="button" class="secondary" disabled={blocked || open !== undefined}
         onClick={event => void choose('reindex', event.currentTarget)}>{CHANGES.reindex.row}</button></span>
     </div>

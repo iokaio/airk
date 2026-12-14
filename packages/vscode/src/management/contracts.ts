@@ -24,7 +24,7 @@ export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly Operation[]>> = {
     indexes: [
         'service.health', 'service.workers', 'indexes.list', 'indexes.pause', 'indexes.progress', 'indexes.inspect',
-        'indexes.watch', 'indexes.prepare_configuration', 'indexes.configure', 'usage.document', 'jobs.enqueue', 'models.catalog',
+        'indexes.watch', 'indexes.watch_state', 'indexes.prepare_configuration', 'indexes.configure', 'usage.document', 'jobs.enqueue', 'models.catalog',
         'catalog.page', 'catalog.detail', 'catalog.preview', 'catalog.apply', 'catalog.receipt', 'catalog.index_setup_draft',
         'catalog.index_setup_apply', 'catalog.index_setup_receipt', 'catalog.source_draft', 'catalog.source_observation',
         'catalog.pending_source', 'catalog.source_resolve', 'catalog.policy_status', 'catalog.policy_resume', 'catalog.policy_resume_receipt',

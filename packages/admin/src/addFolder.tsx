@@ -59,21 +59,21 @@ function ReviewSummary({ request }: { request: Rec | null }): JSX.Element {
 }
 
 /** The folder is in the library. Its progress and its project come from the service. */
-function FolderAdded({ name, indexId, value, workbench, readIndexStatus, onOpenIndex, onBack }: {
-  name: string; indexId: string; value: unknown; workbench?: WorkbenchEntry;
+function FolderAdded({ name, indexId, binding, value, workbench, readIndexStatus, onOpenIndex, onBack }: {
+  name: string; indexId: string; binding: string; value: unknown; workbench?: WorkbenchEntry;
   readIndexStatus?(id: string): Promise<CallResult>; onOpenIndex(id: string): void; onBack(): void;
 }): JSX.Element {
   const visible = useContext(PageVisible);
   const read = { reload: 0, onRevision: () => undefined };
   const memberships = useKeptPages({ kind: 'memberships', indexId, ...read });
   const projects = useKeptPages({ kind: 'projects', ...read });
-  const statuses = useIndexStatuses(visible ? [indexId] : [], currentSession(), 0, readIndexStatus ?? observeBrowserIndexStatus);
+  const statuses = useIndexStatuses(visible ? [{ id: indexId, binding }] : [], currentSession(), 0, readIndexStatus ?? observeBrowserIndexStatus);
   const status = statuses.entries.get(indexId);
   const project = text(memberships.rows?.[0]?.value.project_id);
   const named = projects.rows?.find(item => item.value.id === project);
   return <section class="airk-outcome airk-outcome-success">
     <div role="status"><h3>Folder added</h3><p>{folderAdded(name, named ? describe(named).name : name)}</p></div>
-    <IndexingLine activity={status?.phase === 'done' ? indexActivity(status.result) : null} />
+    <IndexingLine activity={status?.phase === 'done' ? indexActivity(status.result, status.progress) : null} />
     <div class="actions">
       {workbench && ('open' in workbench ? <button type="button" onClick={workbench.open}>{TERMS.openInWorkbench}</button>
         : named ? <a class="admin-action" href={workbench.href(project)}>{TERMS.openInWorkbench}</a>
@@ -114,7 +114,7 @@ function ApplySetup(props: Ways & {
   useLayoutEffect(() => { if (ready) props.onAdded(); }, [ready]);
   const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt, reviewedCall(body.indexSetupReceipt(), props.token),
     { publicInput: { folder: rec(request?.registration)?.root } });
-  if (ready) return <FolderAdded name={name} indexId={indexId!} workbench={props.workbench} readIndexStatus={props.readIndexStatus}
+  if (ready) return <FolderAdded name={name} indexId={indexId!} binding={str(rec(request?.registration)?.binding) ?? ''} workbench={props.workbench} readIndexStatus={props.readIndexStatus}
     onOpenIndex={props.onOpenIndex} onBack={props.onBack} value={{ apply: historicalReply(apply), receipt: historicalReply(receipt) }} />;
   const sent = apply.phase === 'done';
   const uncertain = sent && (unknownIn(apply) || applied !== null);

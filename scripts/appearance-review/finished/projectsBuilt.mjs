@@ -9,11 +9,21 @@ const reply = result => ({ envelope: { result } });
 const unreachable = { status: 503, envelope: { schema: null } };
 const refused = code => ({ status: 400, envelope: { ok: false, result: undefined, error: { code, class: 'invalid_input', retryable: false, message: code } } });
 const page = items => reply({ status: 'catalog_page', page: { namespace, revision, items, continuation: null } });
-const status = (row, { building, work, paused = false } = {}) => reply({ status: 'tool_result', result: { isError: false, structuredContent: {
-  index_state: building === 'new' ? 'unavailable' : 'available', files: building === 'new' ? undefined : row.files, indexed_vectors: row.files * 12, vectors_enabled: true,
-  semantic_readiness: building ? { state: 'building', ...(work?.phase === 'embedding' ? { completed_artifacts: work.captured_files, selected_artifacts: work.total_files } : {}) } : { state: 'ready', completed_artifacts: row.files, selected_artifacts: row.files },
-  freshness: { state: building ? 'running' : 'idle' },
-  work: { project_paused: paused, watch: { enabled: true }, ...(work ? { progress: { job: { id: 'ab'.repeat(32), state: 'running' }, progress: work } } : {}) } } } });
+// The service reports one index in two replies. Its status covers the published
+// index and never its work; its progress has the jobs and whether it is paused.
+const status = (row, { published = true, vectors = row.files } = {}) => reply({ status: 'tool_result', result: { isError: false, structuredContent: {
+  version: '1.9.1', health: 'unknown', freshness: { state: 'unavailable', live_source_verified: false }, ...(published ? {
+    index_state: 'available', files: row.files, chunks: row.files * 12, indexed_vectors: vectors * 12,
+    semantic_readiness: { state: vectors === row.files ? 'ready' : 'building', completed_artifacts: vectors, selected_artifacts: row.files },
+  } : { index_state: 'unavailable', publication: null, files: null, chunks: null,
+    index_error: { code: 'index_status_unavailable', retryable: false } }) } } });
+const bindingOf = body => JSON.stringify(body).match(/"project":"([0-9a-f]{64})"/)?.[1];
+const progress = (project, running) => reply({ status: 'progress', project, project_paused: false, pending_job: null, queued_jobs: [], observation: {
+  job: { id: 'ab'.repeat(32), kind: 'index', state: running ? 'running' : 'succeeded' },
+  progress: running ?? { phase: 'finished', captured_files: 0, total_files: 0 } } });
+/** One folder while AIRK indexes it. The reviewed setup of a new folder names its own registration. */
+const indexing = (row, read, running, binding = row.id.slice(4).repeat(2)) => ({ ...statusOf(row.name, status(row, read)),
+  'indexes.progress': body => bindingOf(body) === binding ? progress(binding, running) : undefined });
 const rebuild = reply({ status: 'tool_result', result: { isError: true, structuredContent: { error: {
   code: 'vector_engine_reindex_required', action: 'reindex', collection: 'support-handbook', expected_engine: 'candle-cpu', retryable: false, recorded_engine: null,
   indexed_revision: `airk-r1:${'0a'.repeat(16)}:3:${'0b'.repeat(32)}`,
@@ -27,6 +37,10 @@ function service(changes = {}) {
     if (changed) return changed;
     switch (operation) {
       case 'indexes.status': return status(folders.find(row => JSON.stringify(body).includes(row.id)));
+      case 'indexes.progress': return progress(bindingOf(body));
+      case 'indexes.watch_state': return reply({ status: 'watch', project: bindingOf(body), observation: { enabled: true } });
+      case 'usage.document': return body.usage_document.read.settings?.view === 'vector_status'
+        ? reply({ status: 'usage_document', document: { enabled: true, indexed_vectors: 4944, pending_reindex: false } }) : normal(call);
       case 'catalog.policy_status': return reply({ status: 'catalog_policy_status', index_id: api.id, snapshot: { operation_id: null, application: null, policy: {
         roots: [{ id: api.source, canonical_path: api.path }], positive_includes: null,
         denies: [{ rule_id: 'deny_' + '05'.repeat(16), source_root_id: api.source, kind: 'subtree', path: 'vendor' }] } } });
@@ -67,7 +81,7 @@ export const built = {
   'one-project': { path: PROJECTS, ready: '1 of 1 index', service: only(['Storefront']) },
   // A browser draws the open list of a native menu outside the page.
   'several-projects': { path: PROJECTS, ready: '3 of 3 indexes' },
-  'partly-ready': { path: PROJECTS, ready: 'still indexing', service: statusOf('payments-docs', status(folders[2], { building: 'new' })) },
+  'partly-ready': { path: PROJECTS, ready: 'still indexing', service: indexing(folders[2], { published: false }, { phase: 'extracting', captured_files: 12, total_files: 96 }) },
   'create-project': { path: PROJECTS, press: ['Create project', 'Project name = Month-end close'], ready: 'Review new project' },
   'empty-project': { path: PROJECTS, ready: 'No indexes yet', service: listed('projects', () => page([{ kind: 'project', value: { ...closing, scope_revision: 1 } }])) },
   'add-index': { path: PROJECTS, press: ['Add index', 'Index to add = ' + ledger.id], ready: 'Payments will be able to search' },
@@ -81,7 +95,7 @@ export const built = {
   'index-not-found': { path: LIBRARY + '#index-library?index=ledger-old', ready: 'No index is named' },
   index: { path: LIBRARY, press: ['payments-api'], ready: 'Searchable in' },
   'index-building': { path: LIBRARY, press: ['payments-api'], ready: 'Building vectors',
-    service: statusOf(api.name, status(api, { building: true, work: { phase: 'embedding', captured_files: 120, total_files: 412 } })) },
+    service: indexing(api, { vectors: 120 }, { phase: 'embedding', captured_files: 412, total_files: 412 }) },
   'index-no-project': { path: LIBRARY, press: ['ledger-export'], ready: 'Make this folder searchable' },
   'index-sources': { path: LIBRARY, press: ['payments-api', 'Sources'], ready: 'Remove exclusion' },
   'index-edit-sources': { path: LIBRARY, press: ['payments-api', 'Sources', 'Edit sources', 'Folder name in this index = shared', 'Folder path = C:\\work\\payments\\shared'], ready: 'Remove exclusion' },
@@ -96,7 +110,7 @@ export const built = {
     service: { 'catalog.index_setup_draft': () => refused('index_setup_paths_overlap') } },
   'add-folder-review': { path: LIBRARY, press: reviewed, ready: 'Review ledger-export' },
   'folder-added': { path: LIBRARY, press: [...reviewed, 'Add folder'], ready: '12 of 38 files', service: {
-    ...statusOf(ledger.name, status(ledger, { building: 'new', work: { phase: 'extracting', captured_files: 12, total_files: 38 } })),
+    ...indexing(ledger, { published: false }, { phase: 'extracting', captured_files: 12, total_files: 38 }, 'c7'.repeat(32)),
     'catalog.page': body => {
       const { kind, index_id } = body.catalog_page.request;
       if (kind === 'memberships' && index_id === ledger.id) return page([{ kind: 'membership', value: { project_id: closing.id, index_id, revision: 1 } }]);
