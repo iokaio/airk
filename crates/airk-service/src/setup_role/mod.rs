@@ -630,6 +630,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         setup.verify_payload()?;
     }
     if setup.owner.is_none() && setup.unix_replacement() {
+        unix_replacement::check_staging_space(&setup)?;
         unix_replacement::preflight_swap(&setup)?;
     }
     if setup.owner.is_none() {

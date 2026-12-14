@@ -401,6 +401,65 @@ pub(in crate::setup_role) fn preflight_swap(setup: &Setup) -> Result<()> {
         .context("AIRK needs a volume that supports swapping the installed app. The service and the installation were left in place")
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn remove_stale_swap_probes(
+    root: &OpenedDirectory,
+    program: &Path,
+    names: [&str; 2],
+) -> Result<()> {
+    let mut stale = Vec::new();
+    for name in names {
+        let probe = match root.open_child(OsStr::new(name)) {
+            Ok(probe) => probe,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot open swap probe {name}"));
+            }
+        };
+        let path = program.join(name);
+        airk_ipc::endpoint::require_private_directory_handle(probe.as_file())
+            .with_context(|| format!("swap probe {name} is not a private folder"))?;
+        ensure!(
+            fs::read_dir(&path)?.next().transpose()?.is_none(),
+            "swap probe {name} is not empty"
+        );
+        stale.push(path);
+    }
+    for path in stale {
+        fs::remove_dir(path)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn swap_probe_retry_removes_only_empty_private_directories() -> Result<()> {
+    let folder = airk_host::test_support::tempdir()?;
+    let program = folder.path();
+    let root = OpenedDirectory::open(program)?;
+    let names = [
+        ".airk-replacement-fixture.probe-a",
+        ".airk-replacement-fixture.probe-b",
+    ];
+    for name in names {
+        private_directory(&root, OsStr::new(name))?;
+    }
+    let file = program.join(names[1]).join("foreign.txt");
+    fs::write(&file, b"keep this file")?;
+    let error = remove_stale_swap_probes(&root, program, names).unwrap_err();
+    assert!(error.to_string().contains(".probe-b is not empty"));
+    assert!(program.join(names[0]).is_dir());
+    assert_eq!(fs::read(&file)?, b"keep this file");
+
+    fs::remove_file(&file)?;
+    remove_stale_swap_probes(&root, program, names)?;
+    for name in names {
+        assert!(!program.join(name).exists());
+    }
+    remove_stale_swap_probes(&root, program, names)?;
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn check_swap_volume(program: &Path, stage: &str) -> Result<()> {
     use std::{ffi::CString, os::unix::fs::MetadataExt};
@@ -412,6 +471,7 @@ fn check_swap_volume(program: &Path, stage: &str) -> Result<()> {
     );
     let first = format!("{stage}.probe-a");
     let second = format!("{stage}.probe-b");
+    remove_stale_swap_probes(&root, program, [&first, &second])?;
     private_directory(&root, OsStr::new(&first))?;
     let result = (|| -> Result<()> {
         private_directory(&root, OsStr::new(&second))?;

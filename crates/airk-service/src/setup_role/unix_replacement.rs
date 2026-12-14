@@ -129,6 +129,47 @@ fn remove_partial(
     Ok(())
 }
 
+pub(super) fn check_staging_space(setup: &Setup) -> Result<()> {
+    let program = setup.program();
+    let capacity = airk_store::capacity::probe(&program).with_context(|| {
+        format!(
+            "Could not check the space available for AIRK in {}",
+            program.display()
+        )
+    })?;
+    let sizes = setup.inventory.files.values().map(|file| file.bytes);
+    require_staging_space(sizes, capacity.available_to_caller_bytes)
+}
+
+fn require_staging_space(mut sizes: impl Iterator<Item = u64>, available: u64) -> Result<()> {
+    use airk_store::capacity::SAFETY_HEADROOM_BYTES;
+    let (payload, largest) = sizes
+        .try_fold((0_u64, 0_u64), |(total, largest), bytes| {
+            Some((total.checked_add(bytes)?, largest.max(bytes)))
+        })
+        .context("The size of the AIRK package exceeds the supported limit")?;
+    // Placement can briefly need a second copy of the largest staged file.
+    let required = payload
+        .checked_add(largest)
+        .and_then(|bytes| bytes.checked_add(SAFETY_HEADROOM_BYTES))
+        .context("The size of the AIRK package exceeds the supported limit")?;
+    ensure!(
+        available >= required,
+        "There is not enough free space on the AIRK program volume. Setup needs {required} bytes and {available} bytes are available. Free up space on that volume and run the installer again."
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn staging_space_accounts_for_the_payload_copy_and_margin() -> Result<()> {
+    let error = require_staging_space([6, 10].into_iter(), 16_777_241).unwrap_err();
+    assert!(error.to_string().contains("needs 16777242 bytes"));
+    require_staging_space([6, 10].into_iter(), 16_777_242)?;
+    assert!(require_staging_space([u64::MAX].into_iter(), u64::MAX).is_err());
+    Ok(())
+}
+
 pub(super) fn prepare(setup: &Setup) -> Result<()> {
     let operation = &setup.operation;
     let program = Path::new(&operation.locations.program);
