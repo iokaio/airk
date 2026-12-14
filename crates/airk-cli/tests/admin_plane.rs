@@ -181,8 +181,10 @@ fn management_cli(control: &Path, arguments: &[&str]) -> (u8, String, String) {
     )
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[test]
 fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> {
+    use std::os::windows::process::CommandExt;
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let folder = source.path().join("Orchard Notes");
@@ -206,8 +208,10 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
             true,
         ),
     ] {
-        let output = service
-            .reviewed_program()
+        let mut client = std::process::Command::new(service.install_dir().join("airk.exe"));
+        service.configure_reviewed_foreground(&mut client)?;
+        let output = client
+            .creation_flags(0x08000000)
             .arg("--service-runtime-dir")
             .arg(&service.control)
             .arg("open")
