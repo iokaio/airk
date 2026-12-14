@@ -270,6 +270,11 @@ class ShellFinish(unittest.TestCase):
         wrapper = "installers/macos/Install AIRK.command.in"
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
         source = (ROOT / wrapper).read_text(encoding="utf-8")
+        self.assertEqual(source.count('recovery_request="$folder/operation-request.json"'), 2)
+        self.assertIn(
+            'if show_login_consent "$diagnostic" "$recovery_request"; then exit 1; fi',
+            source,
+        )
         helper = function(source, "show_login_consent")
         shell = installer_shell(self, wrapper)
         diagnostic = (

@@ -371,7 +371,7 @@ if [ "$completion_required" = true ]; then
 if ! run_setup "$image"; then
     diagnostic="$work/setup.err"
     if [[ -s $folder/error.txt ]]; then diagnostic="$folder/error.txt"; fi
-    if show_login_consent "$diagnostic" "$operation"; then exit 1; fi
+    if show_login_consent "$diagnostic" "$recovery_request"; then exit 1; fi
     setup_failure
     fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
 fi
