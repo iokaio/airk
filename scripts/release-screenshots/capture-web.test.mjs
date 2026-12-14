@@ -29,7 +29,7 @@ function observeCoverageWait(page) {
   const getByRole = page.getByRole.bind(page);
   page.getByRole = (role, options) => {
     const region = getByRole(role, options);
-    if (role === 'region' && options?.name === 'Project coverage') {
+    if (role === 'region' && options?.name === 'Folders in this project') {
       const filter = region.filter.bind(region);
       region.filter = options => {
         const coverage = filter(options);
@@ -67,7 +67,7 @@ test('release web capture waits for the delivered project region before capturin
     edge = await openPrivateEdge({profile:profile.directory, edge:process.env.AIRK_BROWSER});
     context = await privateContext(edge.browser,origin,{denyTurn:true});
     const page = await context.newPage();
-    const deliveredCoverage = page.locator('section[aria-label="Project coverage"] > h2')
+    const deliveredCoverage = page.locator('section[aria-label="Folders in this project"] > h2')
       .filter({hasText:fixture.projectName});
     const coverageWait = observeCoverageWait(page);
     let deliveryStarted = false, coverageSeen = false, screenshots = 0;
@@ -112,21 +112,22 @@ test('release web capture waits for the delivered project region before capturin
       if (url.pathname === search) {
         return route.fulfill({contentType:'text/html',body:`<link rel="stylesheet" href="/admin/assets/${css}">
           <aside class="wk-project-tree"><details open><summary>Project actions</summary><code>${fixtureRoot}</code></details></aside>
-          <main class="wk-theme"><form><label for="wb-query">Search project indexes</label><input id="wb-query" type="search">
-          <label for="wb-search-index">Index</label><select id="wb-search-index"><option value="${fixture.index}">Payout</option></select>
-          </form><section id="wb-results" hidden></section></main>
+          <main class="wk-theme"><form role="search"><input type="search" aria-label="Search this project">
+          <label>Type<select><option value="references">References</option><option value="passages">Passages</option></select></label>
+          <label>Scope<select id="scope"><option value="all">Entire project</option><option value="${fixture.index}">Payout</option></select></label>
+          </form><section class="wk-card wk-task" hidden><ul class="wb-citations"></ul></section></main>
           <script>
             document.querySelector('form').onsubmit = async event => {
               event.preventDefault();
-              const query = document.querySelector('#wb-query').value;
-              const index = document.querySelector('#wb-search-index').value;
+              const query = document.querySelector('[type=search]').value;
+              const index = document.querySelector('#scope').value;
               const response = await fetch(${JSON.stringify(api+'search.call')},{method:'POST',body:JSON.stringify({
                 method:{tools_call:{tool:'airk_search',arguments:{query,index_ids:[index]}}}
               })});
               const payload = await response.json();
-              const results = document.querySelector('#wb-results');
+              const results = document.querySelector('.wb-citations');
               results.textContent = payload.result.result.citation.path;
-              results.hidden = false;
+              results.parentElement.hidden = false;
             };
           </script>`});
       }
@@ -254,7 +255,7 @@ test('missing fixture coverage reports the typed deadline and retains both views
     evaluate:async () => ({text,dom}),
   };
   await assert.rejects(captureWebScreenshots(page,{...fixture,staging:join(directory,'shots')},async () => {}), error =>
-    error instanceof BrowserDeadline && error.code === 'browser_step_deadline' && error.step === 'Wait for fixture Project coverage');
+    error instanceof BrowserDeadline && error.code === 'browser_step_deadline' && error.step === 'Wait for the fixture project folders');
   assert.equal(await readFile(join(directory,'web-failure.txt'),'utf8'),text);
   assert.equal(await readFile(join(directory,'web-failure.html'),'utf8'),dom);
 });

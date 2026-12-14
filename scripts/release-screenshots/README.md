@@ -47,6 +47,6 @@ python -B scripts/release-screenshots/capture.py --what-if --airk $airk --dispos
 
 Run it after the gate passes on the final installed build. It sends no agent turn and makes no paid call. Review the four images before committing them, and record the run in the Workbench ledger.
 
-With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, set `AIRK_BROWSER` to the absolute path to `msedge.exe` and run `node --test scripts/release-screenshots/capture-web.test.mjs` to check that the installed browser waits for the exact fixture title in Project coverage before capturing the Workbench PNG, and that a failed capture retains private evidence.
+With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, set `AIRK_BROWSER` to the absolute path to `msedge.exe` and run `node --test scripts/release-screenshots/capture-web.test.mjs` to check that the installed browser waits for the exact fixture title in the region Folders in this project before capturing the Workbench PNG, and that a failed capture retains private evidence.
 
 A source preview shows placeholders for pending captures. From 1.9.0, the hosted release preflight names every missing or invalid screenshot and assembly verifies the images again. Capturing the PNGs is a release input preparation step with an installed Windows candidate. The hosted release consumes those reviewed files directly from its checkout.

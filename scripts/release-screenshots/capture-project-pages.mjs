@@ -20,21 +20,21 @@ const files = Object.fromEntries(Object.entries(manifest.files).map(([name, entr
   [name, { type: entry.content_type, path: new URL(name, assets) }]));
 const views = [
   ['manage/overview', 'overview', projectName],
-  ['manage/agents', 'agents', 'Workbench trail sessions'],
+  ['manage/agents', 'agents', 'Agent sessions'],
   ['manage/logs', 'logs', 'Recent service logs'],
   ['manage/agent-settings', 'policy', 'Refresh policy'],
-  ['manage/help', 'help', 'Feedback and issue reporting'],
-  ['workbench/search', 'search', 'Search the project'],
-  ['workbench/records', 'records', 'Reopen project records'],
-  ['workbench/compose', 'conversation', 'Review the next turn'],
+  ['manage/help', 'help', 'Report a problem'],
+  ['workbench/search', 'search', 'Passages find code and text by words or meaning.'],
+  ['workbench/records', 'records', 'Browse project records'],
+  ['workbench/compose', 'conversation', 'Preview outgoing turn'],
 ];
 const compatibility = [
-  ['manage/index-library', 'manage-index-library', 'Open the installation-wide index library page'],
-  ['manage/activity', 'manage-activity', 'Open the installation-wide activity page'],
-  ['manage/storage', 'manage-storage', 'Open the installation-wide storage page'],
-  ['manage/recovery', 'manage-recovery', 'Open the installation-wide recovery page'],
-  ['manage/service', 'manage-service', 'Open the installation-wide service page'],
-  ['manage/usage', 'manage-usage', 'Open the installation-wide usage page'],
+  ['manage/index-library', 'manage-index-library', 'These pages cover every project.'],
+  ['manage/activity', 'manage-activity', 'These pages cover every project.'],
+  ['manage/storage', 'manage-storage', 'These pages cover every project.'],
+  ['manage/recovery', 'manage-recovery', 'These pages cover every project.'],
+  ['manage/service', 'manage-service', 'These pages cover every project.'],
+  ['manage/usage', 'manage-usage', 'These pages cover every project.'],
   ['manage/search', 'manage-search', projectName],
 ];
 const captures = overviewOnly ? views.slice(0, 1) : [...views, ...compatibility];
@@ -50,7 +50,7 @@ try {
     if (route === 'manage/overview') {
       await browser.observed(
         'location.href === ' + JSON.stringify(url) +
-        ' && [...document.querySelectorAll(' + JSON.stringify('[aria-label="Project coverage"] h2') + ')].some(' +
+        ' && [...document.querySelectorAll(' + JSON.stringify('[aria-label="Folders in this project"] h2') + ')].some(' +
         'heading => heading.textContent.trim() === ' + JSON.stringify(projectName) + ' && heading.getClientRects().length > 0)');
     } else {
       await browser.observed('document.body.innerText.includes(' + JSON.stringify(ready) + ')');

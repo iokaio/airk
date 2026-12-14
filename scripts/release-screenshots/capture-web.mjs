@@ -49,9 +49,9 @@ export async function captureWebScreenshots(page, input, signIn) {
     await browserStep('Set browser light appearance', () => page.emulateMedia({colorScheme:'light'}));
     await browserStep('Sign in to the private Admin page', signIn, 25_000);
     await openProjectPage(page, new URL(base + '/manage/overview',origin));
-    const coverage = page.getByRole('region',{name:'Project coverage',exact:true})
+    const folders = page.getByRole('region',{name:'Folders in this project',exact:true})
       .filter({has:page.getByRole('heading',{name:projectName,exact:true,level:2})});
-    await browserStep('Wait for fixture Project coverage', () => coverage.waitFor({state:'visible'}));
+    await browserStep('Wait for the fixture project folders', () => folders.waitFor({state:'visible'}));
 
     await openProjectPage(page, new URL(base + '/manage/records',origin));
     const records = page.getByRole('region',{name:'Browse project records',exact:true});
