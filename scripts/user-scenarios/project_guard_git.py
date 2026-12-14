@@ -19,10 +19,16 @@ def stamp(info):
 
 
 def same_handle(info, expected_stamp):
-    # Windows can supply different creation/change times via fstat and lstat.
-    # Compare the full stamp only between results from the same API.
     identity = stamp(info)
-    return identity[:6] == expected_stamp[:6] if os.name == "nt" else identity == expected_stamp
+    if os.name != "nt":
+        return identity == expected_stamp
+    # Windows reports different creation/change times across these APIs.
+    # Only the path-based stat can derive execute bits from the extension.
+    mode_mask = ~(stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    expected = expected_stamp[:6]
+    expected[2] &= mode_mask
+    identity[2] &= mode_mask
+    return identity[:6] == expected
 
 
 def linked(info):

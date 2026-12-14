@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,102 @@ class ProjectProtectionTests(unittest.TestCase):
 
     def compare(self, *allow):
         return self.cli("compare", "--run", "fixture", "start.json", "end.json", *allow)
+
+
+    @unittest.skipUnless(os.name == "nt", "Windows path and handle modes")
+    def test_windows_executable_files_record_save_edit_and_restore(self):
+        files = {
+            "scripts/setup.bat": b"@echo baseline\r\n",
+            "scripts/setup.cmd": b"@echo baseline\n",
+            "scripts/inert.exe": b"MZ\x00\x01baseline fixture",
+            "scripts/inert.com": b"\x00baseline fixture",
+        }
+        for name, content in files.items():
+            self.write(name, content)
+        readonly = self.project / "scripts/setup.bat"
+        readonly.chmod(stat.S_IREAD)
+        self.git("add", "--", "scripts/setup.bat", "scripts/setup.cmd", "scripts/inert.exe")
+        self.git("commit", "-qm", "Add executable-name fixtures")
+        modes = {name: stat.S_IMODE((self.project / name).lstat().st_mode) for name in files}
+        self.assertFalse(modes["scripts/setup.bat"] & stat.S_IWUSR)
+        baseline = self.record("start.json")["data"]
+        self.assertIn("scripts/inert.exe", baseline["tracked files"])
+        self.assertIn("scripts/inert.com", baseline["untracked files"])
+
+        selected = [arg for name in files for arg in ("--file", name)]
+        status, output = self.cli("save", "--run", "fixture", "--project", str(self.project),
+                                  "backup.json", "start.json", *selected)
+        self.assertEqual(status, 0, output)
+        saved = json.loads((self.evidence / "fixture" / "backup.json").read_text(encoding="utf-8"))["data"]
+        self.assertEqual({name: item["mode"] for name, item in saved.items()}, modes)
+
+        readonly.chmod(stat.S_IWRITE)
+        for name in files:
+            self.write(name, b"changed named fixture\n")
+        self.record("end.json", "start.json")
+        allowed = [arg for name in files for arg in ("--allow", name)]
+        self.assertEqual(self.compare(*allowed)[0], 0)
+        status, output = self.cli("restore", "--run", "fixture", "--project", str(self.project),
+                                  "start.json", "end.json", "backup.json")
+        self.assertEqual(status, 0, output)
+        for name, content in files.items():
+            path = self.project / name
+            self.assertEqual(path.read_bytes(), content)
+            self.assertEqual(stat.S_IMODE(path.lstat().st_mode), modes[name])
+        self.record("restored.json", "start.json")
+        self.assertEqual(self.cli("compare", "--run", "fixture", "start.json", "restored.json")[0], 0)
+
+    @unittest.skipUnless(os.name == "nt", "ordinary Windows checkout file kinds")
+    def test_windows_ordinary_project_file_kinds(self):
+        self.git("config", "core.autocrlf", "true")
+        self.git("config", "core.ignorecase", "true")
+        self.git("config", "core.longpaths", "true")
+        long_name = "/".join(["long-" + "a" * 55, "long-" + "b" * 55,
+                              "long-" + "c" * 55, "file.txt"])
+        self.assertGreater(len(str(self.project / long_name)), 260)
+        files = {
+            "read-only.txt": b"read-only fixture\n",
+            "empty.txt": b"",
+            long_name: b"long path fixture\n",
+            "crlf.txt": b"first\r\nsecond\r\n",
+            "lf.txt": b"first\nsecond\n",
+            "Case Source.txt": b"case fixture\n",
+        }
+        for name, content in files.items():
+            self.write(name, content)
+        self.git("add", "--", *files)
+        self.git("commit", "-qm", "Add ordinary Windows fixtures")
+        readonly = self.project / "read-only.txt"
+        readonly.chmod(stat.S_IREAD)
+        saved_mode = git_reader.stamp(readonly.lstat())
+        self.assertFalse(saved_mode[2] & stat.S_IWUSR)
+        temp = self.project / "case-temporary.txt"
+        (self.project / "Case Source.txt").rename(temp)
+        temp.rename(self.project / "case source.txt")
+
+        before = self.record("start.json")["data"]
+        for name, content in files.items():
+            live_name = "case source.txt" if name == "Case Source.txt" else name
+            self.assertEqual(before["tracked files"][live_name]["sha256"],
+                             hashlib.sha256(content).hexdigest())
+        self.assertIn("Case Source.txt", before["index"])
+        self.assertNotIn("Case Source.txt", before["unstaged"])
+        self.assertIn("crlf.txt", before["unstaged"])
+        self.assertNotIn("lf.txt", before["unstaged"])
+        self.assertNotIn("case source.txt", before["untracked files"])
+
+        readonly.chmod(stat.S_IWRITE)
+        with readonly.open("rb") as stream:
+            self.assertFalse(git_reader.same_handle(os.fstat(stream.fileno()), saved_mode))
+        after = self.record("end.json", "start.json")["data"]
+        self.assertEqual(before["tracked files"]["read-only.txt"]["sha256"],
+                         after["tracked files"]["read-only.txt"]["sha256"])
+        self.assertTrue(after["tracked files"]["read-only.txt"]["mode"] & stat.S_IWUSR)
+        status, output = self.compare()
+        self.assertEqual(status, 1, output)
+        self.assertIn("tracked files: 1 changed", output)
+        self.assertIn('"read-only.txt"', output)
+
 
     def make_linked(self, relative="linked workshop", branch="linked-fixture"):
         path = self.project / relative

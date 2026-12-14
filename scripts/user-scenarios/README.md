@@ -35,6 +35,7 @@ For a visible linked worktree of the same repository, the tool checks its logica
 - Ignored and nested bytes, link targets and access times are never collected. A file edit that leaves the same name, size and modification time in either category is undetectable through that category. The operating system may update access times during ordinary reads.
 - Standalone index extension changes can go undetected when logical entries stay equal. For example, the resolve-undo extension (`REUC`) can lose the conflict stages that Git would restore with `git checkout -m`. The untracked cache, fsmonitor and cached tree data are also outside the logical comparison. Fetch metadata and object pack changes remain protected.
 - Git's clean filters and line-ending conversions can make the raw-byte unstaged list differ from `git status`. Comparisons use independent live file hashes, so unchanged checkout bytes compare equal. Empty folders and filesystem ACLs are outside the comparison.
+- On Windows, a file's path and open handle can report different execute bits. The handle check ignores those bits and still checks the file type and read-only state. The saved mode comes from the path. Live names that differ from their index entry only in case keep their on-disk spelling in the record.
 - Restoration works across volumes. It checks each named path again before changing it. It restores files one at a time. Keep writers stopped and retain backups if an I/O failure interrupts it.
 
 Run the disposable repository tests with:

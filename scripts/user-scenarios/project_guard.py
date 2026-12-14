@@ -181,8 +181,11 @@ def capture(project, baseline=None):
             before[kind][name] = [info.st_size, info.st_mtime_ns]
         elif kind != "directory":
             before[kind][name] = fingerprint(project, name, info)
+    tracked = before["tracked files"]
+    # A Windows checkout can retain the index spelling after a case-only rename.
+    by_key = {name_key(name): entry for name, entry in tracked.items()} if os.name == "nt" else tracked
     for name, stages in index.items():
-        live = before["tracked files"].get(name)
+        live = tracked.get(name) or by_key.get(name_key(name))
         indexed = stages.get("0")
         if live is None or indexed is None or live["blob"] != indexed["object"]:
             before["unstaged"][name] = live
