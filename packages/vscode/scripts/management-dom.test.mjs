@@ -1016,7 +1016,7 @@ window.adminReply = function(message) {
     { adapter_id: 'claude', executable: 'C:\\Fixture\\claude.exe', available: true, status_label: null },
     { adapter_id: 'grok', executable: null, available: false, status_label: 'Client executable unavailable' },
   ] });
-  const multiAgentState = { workspaceFolders: [folder, secondFolder], copilotRegistration: 'not_enabled',
+  const multiAgentState = { workspaceFolders: [folder, secondFolder], copilotRegistration: { state: 'not_enabled' },
     observations: [agentsList, checkedAgents()] };
   const checkButton = '[...document.querySelectorAll(' + JSON.stringify(connectionCheck + ' button')
     + ')].find(button => button.textContent.trim() === "Check installed agents and sign-in")';
@@ -1174,18 +1174,18 @@ window.adminReply = function(message) {
   await browser.observed('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.disabled === true');
   await contains('Checking the Copilot connection…');
   await capture('editor-agents-copilot-checking');
-  await show('agents', { ...multiAgentState, copilotRegistration: 'untrusted',
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'untrusted' },
     ready: { ...baseline.ready, trusted: false } });
   await contains('This workspace must be trusted');
   await capture('editor-agents-copilot-untrusted');
   await click('Manage Workspace Trust');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'trust-workspace' });
-  await show('agents', { ...multiAgentState, copilotRegistration: 'registration_disabled' });
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'registration_disabled' } });
   await contains('AIRK registration is disabled in VS Code settings.');
   await capture('editor-agents-copilot-registration-off');
   await click('Open Settings');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'copilot-settings' });
-  await show('agents', { ...multiAgentState, copilotRegistration: 'service_not_ready',
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'service_not_ready' },
     ready: { ...baseline.ready, service: 'stopped' } });
   await contains('AIRK Service must be ready before it can be offered to Copilot.');
   await capture('editor-agents-copilot-service-stopped');
@@ -1193,13 +1193,13 @@ window.adminReply = function(message) {
   assert.equal(await browser.evaluate(start + '.length'), 1);
   await click('Start service');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'setup-action', action: 'start-service' });
-  await show('agents', { ...multiAgentState, copilotRegistration: 'installation_changed' });
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'installation_changed' } });
   await contains('The AIRK installation changed. Enable Copilot again for this window.');
   await capture('editor-agents-copilot-installation-changed');
-  await show('agents', { ...multiAgentState, copilotRegistration: 'endpoint_unavailable' });
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'endpoint_unavailable' } });
   await contains('AIRK could not verify the Copilot endpoint.');
   await capture('editor-agents-copilot-endpoint');
-  await show('agents', { ...multiAgentState, copilotRegistration: 'ready' });
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' } });
   await see('document.querySelector(' + JSON.stringify(copilotSwitch) + ')?.checked === true');
   await contains('AIRK is available to Copilot in this window.');
   await capture('editor-agents-copilot-ready');
@@ -1343,12 +1343,12 @@ window.adminReply = function(message) {
   await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { writeText: async value => { window.copiedAgentRecoveryPath = value; } }
   }); window.copiedAgentRecoveryPath = undefined;`);
-  await show('agents', { ...multiAgentState, copilotRegistration: 'ready' });
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' } });
   await click('Connect', copilotRow + ' button');
   await contains('AIRK also tries to install user-level activity recording hooks.');
   await capture('editor-agents-connection-review');
   await click('Cancel');
-  await show('agents', { ...multiAgentState, copilotRegistration: 'ready',
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
     agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
     observations: [...multiAgentState.observations, connect, connectionList] });
   await contains('Connection added');

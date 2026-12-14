@@ -16,6 +16,11 @@ export interface PublicManagementObservation {
     readonly nativeError?: ErrorLine;
 }
 
+export type CopilotRegistrationState =
+    'not_enabled' | 'untrusted' | 'registration_disabled' | 'service_not_ready'
+    | 'installation_changed' | 'endpoint_unavailable' | 'ready';
+export type CopilotRegistration = { readonly state: CopilotRegistrationState };
+
 export type AgentDefaultOffer = {
     readonly receipt: string;
     readonly state: 'available' | 'saving' | 'saved' | 'changed' | 'unconfirmed';

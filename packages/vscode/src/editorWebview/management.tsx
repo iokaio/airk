@@ -23,7 +23,7 @@ import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate,
 import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
-import type { CatalogExportRequest, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
+import type { CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementSetupRequest,
   PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
@@ -113,7 +113,7 @@ type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; w
   recordActivityPending?: boolean;
   agentCheckPending?: boolean;
   agentDefaultOffer?: AgentConnectionView['defaultOffer'];
-  copilotRegistration?: string;
+  copilotRegistration?: CopilotRegistration;
   copilotRegistrationPending?: boolean;
 };
 type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect' | 'open-folder' }
@@ -201,7 +201,7 @@ function agentView(state: SharedState, send: SharedProps['send'], openSettings: 
     defaultOffer: state.agentDefaultOffer,
     saveFolderDefault: receipt => send({ type: 'agent-default', receipt }),
     openProjects: () => send({ type: 'screen', screen: 'workspace' }),
-    copilotRegistration: state.copilotRegistration,
+    copilotRegistration: state.copilotRegistration?.state,
     copilotRegistrationPending: state.copilotRegistrationPending || state.lifecycle?.phase === 'pending' && state.lifecycle.action === 'start',
     setupActionAvailable: firstManagementSetupAction(state)?.action !== undefined,
     checkResult, checkPending: state.agentCheckPending, pending: state.busy || state.agentCheckPending,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
-import type { AgentDefaultOffer, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
-export type { LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
+import type { AgentDefaultOffer, CopilotRegistration, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
+export type { CopilotRegistration, CopilotRegistrationState, LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
@@ -124,11 +124,6 @@ export type AgentManagementMessage =
     | { readonly type: 'agent-hooks'; readonly client: 'claude' | 'codex' | 'copilot'; readonly action: 'status' | 'install' | 'repair' | 'remove' }
     | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string }
     | { readonly type: 'agent-silence'; readonly action: 'list' | 'add' | 'remove'; readonly project?: string };
-
-export type CopilotRegistrationState =
-    'not_enabled' | 'untrusted' | 'registration_disabled' | 'service_not_ready'
-    | 'installation_changed' | 'endpoint_unavailable' | 'ready';
-export type CopilotRegistration = { readonly state: CopilotRegistrationState };
 
 export type ManagementMessage =
     | { readonly type: 'focus.resume' | 'focus.reindex' | 'focus.return' }

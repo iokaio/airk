@@ -375,7 +375,7 @@ export async function operation(port, name, action, verify, inputMatches) {
 
 async function navigationCheck(port, kind) {
   const browser = port.browser ?? port.page;
-  const target = kind === 'browser' ? 'Overview' : 'Back to Workbench';
+  const target = kind === 'browser' ? 'Overview' : 'Open Workbench';
   const scope = kind === 'browser' ? '#console-navigation button' : '#navigation button';
   const active = await browser.evaluate('!!document.querySelector(' + quote((kind === 'browser' ? '#console-navigation' : '#navigation') + ' [aria-current=page]') + ')');
   assert.equal(active, true, 'the rail marks the current destination');
@@ -1075,6 +1075,7 @@ async function exercise(port, fixture, host, results) {
     assert.ok(typeof hookTarget === 'string' && isAbsolute(hookTarget), 'The native hook read must name its target before Connect');
     assert.equal(await realpath(dirname(hookTarget)), fixture.agentHomes.COPILOT_HOME,
       'The native hook read must identify the isolated Copilot home before enabling Connect');
+    await port.text('AIRK is available to Copilot in this window.');
     await port.click('Connect', 'li[aria-label="GitHub Copilot"] button');
     await port.text('Add the AIRK entry to the GitHub Copilot configuration.');
     await port.text('AIRK also tries to install user-level activity recording hooks.');
@@ -1172,12 +1173,12 @@ async function exercise(port, fixture, host, results) {
   });
 
   await run('Appearance and active destination', 'Local appearance', () => navigationCheck(port, host));
-  await run(browserHost ? 'Overview' : 'Back to Workbench', 'Local navigation', async () => {
+  await run(browserHost ? 'Overview' : 'Open Workbench', 'Local navigation', async () => {
     if (browserHost) {
       await port.click('Overview', '#console-navigation button');
       await browser.observed('location.pathname === ' + quote(routes + 'overview'));
     } else {
-      await port.click('Back to Workbench', '#navigation button');
+      await port.click('Open Workbench', '#navigation button');
       await browser.observed('!!document.querySelector("#navigation")');
       assert.ok(port.messages.some(message => message.type === 'open-workbench'));
       assert.ok(port.commands.some(command => command[0] === 'airk.workbench2.open'));
