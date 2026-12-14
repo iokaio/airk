@@ -64,9 +64,24 @@ export function person(browser, { between = async () => {} } = {}) {
       if (Math.abs(spot.x - pointer.x) < 2 && Math.abs(spot.y - pointer.y) < 2) break;
     }
     const button = { ...pointer, button: 'left', clickCount: 1 };
+    await browser.evaluate(`(() => {
+      const node = (${control}), { top } = node.getBoundingClientRect();
+      const seen = window.personPress = { node, top, clicked: false };
+      // When the page moves under the pointer, the click goes to whatever holds both places.
+      addEventListener('click', ({ target }) => { seen.clicked = node.contains(target) || !!target.closest?.('label')?.contains(node); }, { capture: true, once: true });
+    })()`);
     await browser.call('Input.dispatchMouseEvent', { ...button, type: 'mousePressed', buttons: 1 });
     await rest(MOVE_MS);
     await browser.call('Input.dispatchMouseEvent', { ...button, type: 'mouseReleased' });
+    // A press that missed is reported here, not as a missing result later. A click can also open another page.
+    const missed = await browser.evaluate(`(() => {
+      const { node, top, clicked } = window.personPress ?? { clicked: true };
+      if (clicked) return null;
+      const under = document.elementFromPoint(${pointer.x}, ${pointer.y});
+      return { inPage: node.isConnected, disabled: node.matches(':disabled'), movedBy: Math.round(node.getBoundingClientRect().top - top),
+        under: under?.outerHTML.slice(0, 200) };
+    })()`).catch(() => null);
+    assert.equal(missed, null, `The press did not click ${control}: ${JSON.stringify(missed)}`);
   }
 
   async function key(name, { modifiers = 0, commands } = {}) {

@@ -294,6 +294,7 @@ export function Field(props: {
   invalid?: boolean;
   wide?: boolean;
   disabled?: boolean;
+  onLeave?: () => void;
 }): JSX.Element {
   return (
     <label class={props.wide ? 'field wide' : 'field'}>
@@ -307,6 +308,7 @@ export function Field(props: {
         value={props.value}
         disabled={props.disabled}
         onInput={(event) => props.onInput(event.currentTarget.value)}
+        onBlur={props.onLeave}
       />
     </label>
   );

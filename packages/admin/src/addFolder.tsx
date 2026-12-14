@@ -287,8 +287,10 @@ export function SetupIndex(props: Ways & {
           <div class="row">
             <Field label="Index storage folder" wide value={shownDataRoot} onInput={value => {
               setDataRoot(value);
-              // Clearing the field returns to the default.
-              setDataTouched(value.trim() !== '');
+              setDataTouched(true);
+            }} onLeave={() => {
+              // The default comes back only once the field is left empty, so that it can be cleared and retyped.
+              if (dataRoot.trim() === '') setDataTouched(false);
             }} />
             <button type="button" class="secondary" onClick={() => setPicking('data')}>Browse…</button>
           </div>

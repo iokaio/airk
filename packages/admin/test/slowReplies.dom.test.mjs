@@ -37,7 +37,10 @@ function answer(operation, body) {
       observation: { job: { id: '9e'.repeat(32), kind: 'verify', state: 'succeeded' }, progress: { phase: 'finished', captured_files: 12, total_files: null } } };
     case 'indexes.watch_state': return { status: 'watch', project: binding, observation: { enabled: true } };
     case 'usage.document': return { status: 'usage_document', document: { enabled: true, primary_root: source, configured: {}, indexed: {}, generation: 8, pending_index: false } };
-    case 'files.browse': return { status: 'folders', listing: { schema: 1, breadcrumb: [], truncated: false, marks_complete: true,
+    case 'files.browse': if (body.folder_browse.path !== undefined) return { status: 'folders', listing: { schema: 1, path: body.folder_browse.path, parent: 'C:\\Projects',
+      breadcrumb: [{ name: 'C:', path: 'C:\\' }, { name: 'Projects', path: 'C:\\Projects' }], truncated: false, marks_complete: true,
+      entries: Array.from({ length: 30 }, (_, at) => ({ name: 'Folder ' + at, path: body.folder_browse.path + '\\Folder ' + at, kind: 'folder' })) } };
+      return { status: 'folders', listing: { schema: 1, breadcrumb: [], truncated: false, marks_complete: true,
       entries: [{ name: 'Indexes', path: 'C:\\AIRK\\Indexes', kind: 'folder', start: 'airk_location', airk_location: 'data' }] } };
     case 'scope.defaults': return { status: 'workspace_scope_defaults', entries: [{ folder: source, index_ids: [indexId], index_set_ids: [], applied_unix_ms: 1700000000123 }] };
     default: return undefined;
@@ -203,6 +206,43 @@ test('Add a folder: a slow review says so, keeps what was typed and cannot be se
     reply();
     await see(`${heading('Indexes and sources')} || ${heading('Add a folder')}`);
     assert.equal(fixture.requests.filter(call => call.operation === 'catalog.index_setup_draft').length, 1);
+  }));
+
+test('Add a folder: a storage folder can be cleared and typed again, and an empty field returns to the default', options, () =>
+  slowly(indexLibrary, read('catalog.index_setup_draft'), async ({ see, press, click, fill, reply }) => {
+    const storage = `[...document.querySelectorAll('label.field')].find(node => node.checkVisibility() && node.textContent.trim() === 'Index storage folder').querySelector('input')`;
+    const usual = 'C:\\\\AIRK\\\\Indexes\\\\field-notes';
+    await click('Add a folder');
+    await fill('Folder to index', source);
+    await press(`[...document.querySelectorAll('main summary')].find(node => node.checkVisibility() && node.textContent === 'Advanced')`);
+    await see(`(${storage}).value === '${usual}'`);
+    // Each of these clears the field before it types.
+    await fill('Index storage folder', 'C:\\First');
+    await fill('Index storage folder', 'C:\\Second');
+    await fill('Index storage folder', '');
+    await fill('Name', 'Notes');
+    await see(`(${storage}).value === '${usual}'`);
+    await click('Review setup');
+    await see(shows('Checking the folder…'));
+    reply();
+  }));
+
+test('Choose a folder: a slow folder list moves no button, and the picker can be closed meanwhile', options, () =>
+  slowly(indexLibrary, (operation, body) => operation === 'files.browse' && body.folder_browse.path !== undefined, async ({ see, press, click, fill, reply, browser }) => {
+    const inPicker = name => `[...document.querySelectorAll('main [role=dialog] button')].find(node => node.checkVisibility() && node.textContent.trim() === ${JSON.stringify(name)})`;
+    const top = name => browser.evaluate(`(${inPicker(name)}).getBoundingClientRect().top`);
+    await click('Add a folder');
+    await fill('Folder to index', source);
+    await click('Browse…');
+    await see(inPicker('AIRK data: Indexes'));
+    const before = [await top('Cancel'), await top('Use this folder')];
+    await press(inPicker('Cancel'));
+    await see(`!document.querySelector('main [role=dialog]')`);
+    await click('Browse…');
+    await see(inPicker('AIRK data: Indexes'));
+    reply();
+    await see(`document.querySelectorAll('main [role=dialog] .folders li').length === 30`);
+    assert.deepEqual([await top('Cancel'), await top('Use this folder')], before);
   }));
 
 test('Folder defaults: a slow reading says so, and the menu still works', options, () =>

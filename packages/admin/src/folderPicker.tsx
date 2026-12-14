@@ -395,7 +395,7 @@ export function FolderPicker(props: {
         <p>
           Selected: <strong title={selectedPath}>{selectedName ?? 'choose a folder'}</strong>
         </p>
-        <div class="actions">
+        <div class="actions picker-actions">
           <button type="button" class="secondary" onClick={props.onClose}>
             Cancel
           </button>
