@@ -41,6 +41,7 @@ export const OPS = {
   recoveryPlan: 'recovery.plan',
   recoveryPlanCreate: 'recovery.plan_create',
   recoveryPlanItems: 'recovery.plan_items',
+  recoveryPlanExecute: 'recovery.plan_execute',
   storageInventory: 'storage.inventory',
   filesBrowse: 'files.browse',
   storagePurgePlan: 'storage.purge_plan',

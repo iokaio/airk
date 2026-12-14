@@ -6,7 +6,7 @@ import { Complete, ProblemLine } from './activity';
 import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { isUnknownOutcome, preparationOf, recoverPreparedResult, reviewedCall } from './api';
+import { isUnconfirmedChange, isUnknownOutcome, preparationOf, recoverPreparedResult, reviewedCall } from './api';
 import { body, isDigest, OPS } from './operations';
 import {
   Confirm,
@@ -153,12 +153,20 @@ function checkLabel(labels: Record<string, string>, value: unknown, fallback: st
 }
 
 type SelectedVerification = { id: string; label: string; nameOf(binding: string): string };
-function VerificationReads({ selected }: { selected: SelectedVerification }): JSX.Element {
+function VerificationReads({ selected, allowExecute }: { selected: SelectedVerification; allowExecute: boolean }): JSX.Element {
   const session = currentSession();
   const [plan, runPlan] = useCall();
   const [items, runItems] = useCall();
-  const [listing, setListing] = useState<{ rows: readonly unknown[]; next: string | null; receipts: readonly unknown[] }>();
+  const [execution, runExecution] = useCall();
+  const [listing, setListing] = useState<{ rows: readonly unknown[]; next: string | null; receipts: readonly unknown[];
+    plan: unknown }>();
+  const [review, setReview] = useState<string>();
   const pending = useRef(false);
+  const submitting = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const reviewPanel = useRef<HTMLElement>(null);
+  useEffect(() => { if (review) reviewPanel.current?.querySelector('input')?.focus(); }, [review]);
+  function closeReview() { setReview(undefined); opener.current?.focus(); }
   const check = () => void runPlan(OPS.recoveryPlan, body.recoveryPlan(selected.id));
   useEffect(check, [selected.id]);
   async function readItems(cursor: string | null) {
@@ -171,14 +179,44 @@ function VerificationReads({ selected }: { selected: SelectedVerification }): JS
       const page = field(result.envelope.result, 'page');
       const rows = field(page, 'items');
       const after = field(page, 'after');
-      if (!Array.isArray(rows) || field(field(page, 'plan'), 'id') !== selected.id) return;
-      const next = typeof after === 'string' && isDigest(after) && after !== cursor ? after : null;
+      const pagePlan = field(page, 'plan');
+      if (!Array.isArray(rows) || field(pagePlan, 'id') !== selected.id
+        || (after !== null && (typeof after !== 'string' || !isDigest(after) || after === cursor))) {
+        setListing(undefined);
+        return;
+      }
+      const next = after;
       const receipt = { input, response: result };
       setListing(previous => ({ rows: cursor && previous ? [...previous.rows, ...rows] : rows, next,
-        receipts: cursor && previous ? [...previous.receipts, receipt] : [receipt] }));
+        plan: pagePlan, receipts: cursor && previous ? [...previous.receipts, receipt] : [receipt] }));
     } finally { pending.current = false; }
   }
   const rows = listing?.rows ?? [];
+  const preview = field(listing?.plan, 'preview_digest');
+  const phase = field(listing?.plan, 'phase');
+  const unknown = execution.phase === 'done' && isUnconfirmedChange(execution.result);
+  const executing = execution.phase === 'pending';
+  const accepted = execution.phase === 'done' && execution.result.kind === 'ok' && !unknown;
+  const ready = allowExecute && rows.length > 0 && listing?.next === null && phase === 'ready'
+    && field(listing.plan, 'operation') === 'verify' && field(listing.plan, 'paused') === false
+    && rows.every(row => field(row, 'explicit_fallback_required') === false)
+    && typeof preview === 'string' && isDigest(preview)
+    && items.phase === 'done' && items.result.kind === 'ok' && !executing && !unknown && !accepted;
+  useEffect(() => {
+    if (phase !== 'running' || items.phase !== 'done' || items.result.kind !== 'ok') return;
+    const timer = window.setTimeout(() => { if (session === currentSession()) void readItems(null); }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [phase, items, session]);
+  async function execute() {
+    if (!ready || review !== preview || !session || session !== currentSession() || submitting.current) return;
+    submitting.current = true;
+    closeReview();
+    try {
+      await runExecution(OPS.recoveryPlanExecute,
+        reviewedCall({ plan_execute: { id: selected.id, preview, allow_fallback: false } }, null, selected.id.slice(0, 12)));
+      if (session === currentSession()) await readItems(null);
+    } finally { submitting.current = false; }
+  }
   return <section class="panel">
     <h3>{selected.label}</h3>
     <div class="actions">
@@ -189,6 +227,10 @@ function VerificationReads({ selected }: { selected: SelectedVerification }): JS
     {plan.phase === 'done' && plan.result.kind === 'ok' && <p role="status">The verification plan is available. Check the planned items before taking action.</p>}
     <ProblemLine state={plan} /><Complete state={plan} />
     {items.phase === 'pending' && <p role="status">Reading planned checks…</p>}
+    {executing && <p role="status">Starting verification…</p>}
+    {phase === 'running' && <p role="status">Running verification…</p>}
+    {phase === 'finished' && <p role="status">Verification finished. Check the result for each index.</p>}
+    {unknown && <p role="alert">AIRK could not confirm that verification started. Check the plan and its results before preparing another request.</p>}
     {listing && <p role="status">{rows.length ? rows.length + (rows.length === 1 ? ' check shown.' : ' checks shown.')
       : 'The service has no planned checks for this index yet.'}</p>}
     {rows.length > 0 && ui.CompactTable({
@@ -205,17 +247,26 @@ function VerificationReads({ selected }: { selected: SelectedVerification }): JS
       ],
     })}
     {listing?.next && <button type="button" disabled={items.phase === 'pending'} onClick={() => void readItems(listing.next)}>Load more</button>}
+    {ready && review === undefined && <button ref={opener} type="button" onClick={() => setReview(preview)}>Run verification</button>}
+    {review !== undefined && <section class="panel" ref={reviewPanel}>
+      <h4>Run verification for {selected.label}</h4>
+      {ready && review === preview
+        ? <Confirm phrase={selected.id.slice(0, 12)} action="Run verification" onConfirm={() => void execute()} onCancel={closeReview} />
+        : <><p>The plan has changed. Check the planned items again before running verification.</p>
+          <button type="button" class="secondary" onClick={closeReview}>Close review</button></>}
+    </section>}
+    <ProblemLine state={execution} /><Complete state={execution} />
     <ProblemLine state={items} />
     {listing && ui.TechnicalDetails({ filename: 'airk-verification-checks.json', value: listing.receipts })}
     {items.phase === 'done' && items.result.kind !== 'ok' && <Complete state={items} />}
   </section>;
 }
 
-export function Recovery(): JSX.Element {
+export function Recovery({ allowExecute }: { allowExecute: boolean }): JSX.Element {
   const [selected, setSelected] = useState<SelectedVerification>();
   return <Panel title="Verification and recovery">
-    <VerificationPlan onPlan={(id, label, nameOf) => setSelected({ id, label, nameOf })} />
-    {selected && <VerificationReads key={selected.id} selected={selected} />}
+    <VerificationPlan onSelectionChange={() => setSelected(undefined)} onPlan={(id, label, nameOf) => setSelected({ id, label, nameOf })} />
+    {selected && <VerificationReads key={selected.id} selected={selected} allowExecute={allowExecute} />}
   </Panel>;
 }
 
@@ -307,8 +358,8 @@ export function resourceSummaryOf(value: unknown): readonly [string, string][] {
   return rows;
 }
 
-function ResourceSummary(props: { state: CallState }): JSX.Element {
-  if (props.state.phase === 'pending') return <p role="status">Reading CPU, memory and request capacity…</p>;
+function ResourceSummary(props: { state: CallState }): JSX.Element | null {
+  if (props.state.phase === 'pending') return null;
   const rows = resourceSummaryOf(resultOf(props.state));
   if (!rows.length) return <p role="status">AIRK could not read resource measurements. Refresh resources to try again.</p>;
   return <dl class="summary">{rows.map(([label, value]) => <><dt>{label}</dt><dd>{value}</dd></>)}</dl>;
@@ -465,9 +516,10 @@ export function Service(props: LifecycleProps): JSX.Element {
       </p>}
       {!props.reconnect && <ProblemLine state={lifecycleState} />}<Complete state={lifecycleState} />
       <Panel title="Resources">
-        <button type="button" onClick={() => void refreshResources()}>
-          {resources.phase === 'pending' ? 'Reading resources...' : 'Refresh resources'}
+        <button type="button" class="secondary" disabled={resources.phase === 'pending'} onClick={() => void refreshResources()}>
+          Refresh resources
         </button>
+        {resources.phase === 'pending' && <p role="status">Reading resources…</p>}
         {resources.phase === 'done' ? <p class="muted">Last observed {new Date(resources.at).toLocaleTimeString()}. Refresh after changing models or service settings.</p> : null}
         <ResourceSummary state={resources} />
         <Complete state={resources} />
@@ -492,6 +544,6 @@ export function ServiceWorkspace(props: LifecycleProps & { tab?: ServiceTab; onT
     </div>
     <section hidden={tab !== 'runtime'}><Service {...props} openVerification={() => select('verification')} /></section>
     {tab === 'storage' && <Storage />}
-    {tab === 'verification' && <Recovery />}
+    {tab === 'verification' && <Recovery allowExecute={!props.editor} />}
   </>;
 }

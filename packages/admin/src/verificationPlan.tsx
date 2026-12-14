@@ -9,10 +9,14 @@ import { currentSession } from './session';
 
 const PLAN_CREATE: Operation = 'recovery.plan_create';
 
-export function VerificationPlan(props: { onPlan(id: string, label: string, nameOf: (binding: string) => string): void }): JSX.Element {
+export function VerificationPlan(props: {
+  onPlan(id: string, label: string, nameOf: (binding: string) => string): void;
+  onSelectionChange(): void;
+}): JSX.Element {
   const names = useIndexes();
   const session = currentSession();
   const [binding, setBinding] = useState('');
+  const currentBinding = useRef(binding);
   const [review, setReview] = useState(false);
   const [outcome, run] = useCall();
   const pending = useRef(false);
@@ -33,7 +37,7 @@ export function VerificationPlan(props: { onPlan(id: string, label: string, name
     try {
       const result = recover && outcome.phase === 'done' ? await recoverPreparedResult(outcome.result)
         : await run(PLAN_CREATE, { plan_create: { request: { selection: { selected: [selected] }, operation: 'verify' } } });
-      if (session !== currentSession()) return;
+      if (session !== currentSession() || currentBinding.current !== selected) return;
       const value = result?.kind === 'ok' ? result.envelope.result as { plan?: { id?: unknown } } : null;
       if (typeof value?.plan?.id === 'string' && isDigest(value.plan.id)) props.onPlan(value.plan.id, label, names.nameOf);
     } finally { pending.current = false; }
@@ -41,9 +45,10 @@ export function VerificationPlan(props: { onPlan(id: string, label: string, name
   return <section>
     <h3>Check an index</h3>
     <div class="row">
-      <IndexSelect label="Folder" indexes={selection} value={binding} onChange={index => { setBinding(index); setReview(false); }} />
-      <button ref={opener} type="button" disabled={!selection.some(index => index.binding === binding) || outcome.phase === 'pending' || blocked}
-        onClick={() => setReview(true)}>Review verification plan</button>
+      <IndexSelect label="Folder" indexes={selection} value={binding} onChange={index => { currentBinding.current = index; setBinding(index); setReview(false); props.onSelectionChange(); }} />
+      <button ref={opener} type="button" class="secondary"
+        disabled={!selection.some(index => index.binding === binding) || outcome.phase === 'pending' || blocked}
+        onClick={() => { props.onSelectionChange(); setReview(true); }}>Review verification plan</button>
     </div>
     {review && <section class="panel">
       <h4>Prepare a verification plan for {names.nameOf(binding)}</h4>
