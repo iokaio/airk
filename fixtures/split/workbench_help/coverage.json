@@ -204,7 +204,6 @@
     {"kind":"mcp_tool","id":"read_document","topic":"workbench-read-document","section":"read-one-indexed-document"},
     {"kind":"cli_command","id":"workbench","topic":"workbench-cli","section":"find-a-command-and-its-options"},
     {"kind":"cli_command","id":"project","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
-    {"kind":"cli_command","id":"workbench send","topic":"workbench-terminal-chat","section":"open-and-use-the-terminal-console"},
     {"kind":"cli_command","id":"workbench agent","topic":"workbench-child-control","section":"control-an-authorized-child"},
     {"kind":"cli_command","id":"workbench agent list","topic":"workbench-child-control","section":"control-an-authorized-child"},
     {"kind":"cli_command","id":"workbench agent read","topic":"workbench-child-control","section":"control-an-authorized-child"},
