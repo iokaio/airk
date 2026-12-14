@@ -14,6 +14,7 @@ const files = await adminBundle();
 const options = { skip: browserSkip, timeout: 60_000 };
 const scoring = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8')).status;
 const namespace = '13'.repeat(16), binding = 'c7'.repeat(32);
+const otherVerificationFolder = 'c8'.repeat(32);
 const indexId = 'idx_' + '47'.repeat(16), sourceId = 'src_' + '18'.repeat(16), projectId = 'prj_' + '2a'.repeat(16);
 const source = 'C:\\Projects\\Field Notes';
 const indexPage = indexLibrary + '#index-library?index=' + indexId;
@@ -41,7 +42,10 @@ function answer(operation, body, state) {
     case 'indexes.watch_state': return { status: 'watch', project: binding, observation: { enabled: true } };
     case 'usage.document': return { status: 'usage_document', document: { enabled: true, primary_root: source, configured: {}, indexed: {}, generation: 8, pending_index: false } };
     case 'indexes.list': return { status: 'projects', page: { revision: 13, after: null,
-      projects: [{ registration: { binding, root: source, collection: 'field-notes' }, paused: false }] } };
+      projects: [
+        { registration: { binding, root: source, collection: 'field-notes' }, paused: false },
+        ...(state.withAnotherFolder ? [{ registration: { binding: otherVerificationFolder, root: source + ' Archive', collection: 'archive' }, paused: false }] : []),
+      ] } };
     case 'service.resources': return { status: 'resources', observation: { running_jobs: 3 } };
     case 'workbench.scoring_status': return { scoring: { ...scoring, screen_context_enabled: false, availability: 'verified' } };
     case 'models.catalog': return { status: 'model_catalog', document: { bundled_model: { manifest: { name: 'Fixture embedding model' } } } };
@@ -55,8 +59,13 @@ function answer(operation, body, state) {
       if (body.acknowledged) return { acknowledged: planPreparation };
       return body.prepared ? { status: 'plan', plan: planResult } : { preparation: planPreparation, receipt_operation: null };
     case 'recovery.plan': return { status: 'plan', plan: planResult };
-    case 'recovery.plan_items': return { status: 'plan_items', page: { plan: state.verificationRunning ? { ...planResult, phase: 'running' } : planResult,
-      items: [{ project: binding, explicit_fallback_required: false, phase: 'ready', action: 'verify', availability: 'read_only' }], after: null } };
+    case 'recovery.plan_items': {
+      const finished = ++state.verificationItemReplies === state.finishVerificationOnReply;
+      const phase = finished ? 'finished' : state.verificationRunning ? 'running' : 'ready';
+      return { status: 'plan_items', page: { plan: { ...planResult, phase },
+        items: [{ project: binding, explicit_fallback_required: false, phase: finished ? 'succeeded' : 'ready', action: 'verify', availability: 'read_only' }],
+        after: null } };
+    }
     case 'recovery.plan_execute':
       state.verificationRunning = true;
       return { status: 'plan', plan: { ...planResult, phase: 'running' } };
@@ -78,10 +87,10 @@ const setting = name => `(() => { const row = [...document.querySelectorAll('.se
   return row && [row.children[1].textContent, ...[...row.querySelectorAll('button')].map(node => node.textContent)].join(' | '); })()`;
 
 /** Opens a page on which every reply that `slow` names is held until `reply` is called. */
-async function slowly(page, slow, exercise, heldResponse) {
+async function slowly(page, slow, exercise, heldResponse, withAnotherFolder = false) {
   let reply, held = 0;
   const gate = new Promise(resolve => { reply = resolve; });
-  const state = { verificationRunning: false };
+  const state = { verificationRunning: false, withAnotherFolder, verificationItemReplies: 0, finishVerificationOnReply: null };
   const fixture = await projectShellFixture(files, {
     async exchange({ operation, body }) {
       if (slow(operation, body)) {
@@ -96,13 +105,18 @@ async function slowly(page, slow, exercise, heldResponse) {
   try {
     browser = await browserHarness();
     const ui = catalogControls(browser, button);
-    await browser.call('Page.navigate', { url: fixture.origin + page });
+    const navigation = await browser.call('Page.navigate', { url: fixture.origin + page });
+    assert.equal(navigation.errorText, undefined, 'the private Management page must load');
     const capture = async scene => {
       const directory = process.env.AIRK_SCR08_BUILT_CAPTURES;
       if (directory) await captureFixturePage(browser, { origin: fixture.origin, directory, scene, fullPage: true });
     };
-    await exercise({ ...ui, fixture, reply, capture, asked: () => held });
+    const finishVerificationOnReply = count => { state.finishVerificationOnReply = count; };
+    await exercise({ ...ui, fixture, reply, capture, finishVerificationOnReply, asked: () => held });
     assert.ok(held > 0, 'the slow read was asked');
+  } catch (error) {
+    const documentState = await browser?.evaluate('({ path: location.pathname, ready: document.readyState, main: document.querySelector("main") !== null })');
+    throw new Error(`Private page state ${JSON.stringify(documentState)}, reads ${fixture.requests.map(call => call.operation).join(', ')}`, { cause: error });
   } finally {
     reply();
     try { await browser?.close(); } finally { await fixture.close(); }
@@ -340,7 +354,7 @@ test('Verification: waits for the plan items and runs only after the exact prefi
 test('Verification: a failed progress read offers another check without executing again', options, () => {
   let readCount = 0;
   return slowly(manage + 'recovery', operation => operation === 'recovery.plan_items' && ++readCount === 3,
-    async ({ see, press, choose, type, click, reply, fixture, capture }) => {
+    async ({ browser, see, press, choose, type, click, reply, fixture, capture }) => {
       await choose(verificationFolder, binding);
       await click('Review verification plan');
       await click('Prepare plan');
@@ -354,14 +368,92 @@ test('Verification: a failed progress read offers another check without executin
       await see(shows('Reading planned checks…'));
       await see(button('Check plan'));
       reply();
-      await see(shows('AIRK could not check verification progress.'));
+      await see(`document.querySelector('main .error[role=alert]')?.innerText === 'AIRK could not check verification progress. Verification may still be running. Choose Check planned items again.'`);
+      await see(shows('Showing the last planned checks AIRK read.'));
+      await see(`!${shows('The verification plan is available. Check the planned items before taking action.')}`);
       await capture('verification-progress-unavailable');
+      const visibleDetails = `[...document.querySelectorAll('main .airk-technical-details')].filter(node => node.checkVisibility())`;
+      await see(visibleDetails + '.length === 1');
+      await press(visibleDetails + '[0]?.querySelector("summary")');
+      await see(visibleDetails + '[0]?.open');
+      const details = await browser.evaluate(`JSON.parse((${visibleDetails})[0].querySelector('pre').textContent)`);
+      assert.equal(details.preparation[0].envelope.result.plan.id, planId);
+      assert.equal(details.plan.result.envelope.result.plan.id, planId);
+      assert.equal(details.plannedItems[0].response.envelope.result.page.items[0].project, binding);
+      assert.equal(details.execution.result.envelope.result.plan.phase, 'running');
+      assert.equal(details.lastItemsRead.operation, 'recovery.plan_items');
       await click('Check planned items again');
       await see(shows('Running verification…') + ' && !' + shows('AIRK could not check verification progress.'));
       assert.equal(fixture.requests.filter(call => call.operation === 'recovery.plan_execute').length, 1);
       assert.ok(readCount >= 4);
     }, { status: 503, envelope: { ok: false, error: { class: 'temporary', code: 'service_unavailable', retryable: true } } });
 });
+
+const verificationPanel = `[...document.querySelectorAll('main h3')].find(node => node.checkVisibility() && node.textContent === 'Field Notes')?.parentElement`;
+const blockedVerification = 'A verification for this folder is already active. Check its progress before starting another.';
+const countExecutions = fixture => fixture.requests.filter(call => call.operation === 'recovery.plan_execute').length;
+
+function runningVerification(exercise, withAnotherFolder = false) {
+  let reads = 0;
+  return slowly(manage + 'recovery', operation => operation === 'recovery.plan_items' && ++reads === 3,
+    async ui => {
+      const { choose, type, press, click, see, fixture } = ui;
+      await choose(verificationFolder, binding);
+      await click('Review verification plan');
+      await click('Prepare plan');
+      await click('View planned checks');
+      await see(shows('Verify index'));
+      await click('Run verification');
+      await type(verificationConfirm + '?.querySelector("input")', 'a9a9a9a9a9a9');
+      await press(verificationConfirm + '?.querySelector("button[type=submit]")');
+      await see(shows('Running verification…'));
+      await see(shows('Reading planned checks…'));
+      await exercise(ui, () => reads);
+      assert.equal(countExecutions(fixture), 1);
+    }, undefined, withAnotherFolder);
+}
+
+test('Verification: canceling a second review keeps the running check', options, () =>
+  runningVerification(async ({ see, click, reply }) => {
+    await click('Review verification plan');
+    await see(shows(blockedVerification) + ' && !' + button('Prepare plan'));
+    await click('Cancel');
+    await see(verificationPanel + ' && ' + shows('Reading planned checks…'));
+    reply();
+    await see(shows('Running verification…') + ' && ' + verificationPanel);
+  }));
+
+test('Verification: changing Service tabs and rail pages keeps the running check', options, () =>
+  runningVerification(async ({ see, click, press, reply, finishVerificationOnReply }, readCount) => {
+    await click('Storage');
+    await see(button('Storage') + '?.getAttribute("aria-pressed") === "true"');
+    finishVerificationOnReply(4);
+    reply();
+    await press(menu('Projects'));
+    await see(heading('Projects'));
+    assert.equal(readCount(), 3, 'hidden verification must not poll again');
+    await press(menu('Service and recovery'));
+    await see(heading('Service and recovery'));
+    await click('Verification');
+    await see(verificationPanel + ' && ' + shows('Verification finished. Check the result for each index.'));
+    assert.equal(readCount(), 4, 'returning rereads the same plan');
+  }));
+
+test('Verification: another folder stays usable while the first check runs', options, () =>
+  runningVerification(async ({ see, click, choose, reply }) => {
+    await choose(verificationFolder, otherVerificationFolder);
+    await see(verificationPanel + ' && ' + shows('Reading planned checks…'));
+    await click('Review verification plan');
+    await see(button('Prepare plan') + ' && !' + shows(blockedVerification));
+    await click('Cancel');
+    await choose(verificationFolder, binding);
+    await see(verificationPanel + ' && ' + shows('Reading planned checks…'));
+    await click('Review verification plan');
+    await see(shows(blockedVerification) + ' && !' + button('Prepare plan'));
+    await click('Cancel');
+    reply();
+    await see(verificationPanel + ' && ' + shows('Running verification…'));
+  }, true));
 
 test('Local scoring: a slow catalog read leaves the scoring check usable', options, () =>
   slowly(manage + 'scoring', read('models.catalog'), async ({ see, click, reply, fixture, capture }) => {

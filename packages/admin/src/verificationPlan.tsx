@@ -2,7 +2,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Complete, IndexSelect, ProblemLine, useIndexes } from './activity';
-import { isUnknownOutcome, preparationOf, recoverPreparedResult } from './api';
+import { isUnknownOutcome, preparationOf, recoverPreparedResult, type CallResult } from './api';
 import { isDigest, type Operation } from './operations';
 import { useCall } from './render';
 import { currentSession } from './session';
@@ -10,13 +10,17 @@ import { currentSession } from './session';
 const PLAN_CREATE: Operation = 'recovery.plan_create';
 
 export function VerificationPlan(props: {
-  onPlan(id: string, label: string, nameOf: (binding: string) => string): void;
-  onSelectionChange(): void;
+  binding: string;
+  hasSelectedPlan: boolean;
+  verificationActive: boolean;
+  onPlan(id: string, label: string, nameOf: (binding: string) => string, preparation: readonly CallResult[], binding: string): void;
+  onSelectionChange(binding: string): void;
 }): JSX.Element {
   const names = useIndexes();
   const session = currentSession();
-  const [binding, setBinding] = useState('');
+  const { binding } = props;
   const currentBinding = useRef(binding);
+  currentBinding.current = binding;
   const [review, setReview] = useState(false);
   const [outcome, run] = useCall();
   const pending = useRef(false);
@@ -30,36 +34,41 @@ export function VerificationPlan(props: {
   function close() { setReview(false); opener.current?.focus(); }
 
   async function submit(recover = false): Promise<void> {
-    if (!isDigest(binding) || pending.current || (recover ? !recoverable : blocked)) return;
+    if (!isDigest(binding) || props.verificationActive || pending.current || (recover ? !recoverable : blocked)) return;
     pending.current = true;
     const selected = binding;
     const label = names.nameOf(selected);
     try {
-      const result = recover && outcome.phase === 'done' ? await recoverPreparedResult(outcome.result)
+      const original = recover && outcome.phase === 'done' ? outcome.result : undefined;
+      const result = original ? await recoverPreparedResult(original)
         : await run(PLAN_CREATE, { plan_create: { request: { selection: { selected: [selected] }, operation: 'verify' } } });
-      if (session !== currentSession() || currentBinding.current !== selected) return;
-      const value = result?.kind === 'ok' ? result.envelope.result as { plan?: { id?: unknown } } : null;
-      if (typeof value?.plan?.id === 'string' && isDigest(value.plan.id)) props.onPlan(value.plan.id, label, names.nameOf);
+      if (session !== currentSession() || currentBinding.current !== selected || result?.kind !== 'ok') return;
+      const value = result.envelope.result as { plan?: { id?: unknown } } | null;
+      if (typeof value?.plan?.id === 'string' && isDigest(value.plan.id)) {
+        props.onPlan(value.plan.id, label, names.nameOf, original ? [original, result] : [result], selected);
+      }
     } finally { pending.current = false; }
   }
   return <section>
     <h3>Check an index</h3>
     <div class="row">
-      <IndexSelect label="Folder" indexes={selection} value={binding} onChange={index => { currentBinding.current = index; setBinding(index); setReview(false); props.onSelectionChange(); }} />
+      <IndexSelect label="Folder" indexes={selection} value={binding} onChange={index => { currentBinding.current = index; setReview(false); props.onSelectionChange(index); }} />
       <button ref={opener} type="button" class="secondary"
         disabled={!selection.some(index => index.binding === binding) || outcome.phase === 'pending' || blocked}
-        onClick={() => { props.onSelectionChange(); setReview(true); }}>Review verification plan</button>
+        onClick={() => setReview(true)}>Review verification plan</button>
     </div>
     {review && <section class="panel">
       <h4>Prepare a verification plan for {names.nameOf(binding)}</h4>
-      <p>Review the planned checks before running verification.</p>
+      {props.verificationActive
+        ? <p>A verification for this folder is already active. Check its progress before starting another.</p>
+        : <p>Review the planned checks before running verification.</p>}
       <div class="actions">
-        <button ref={confirm} type="button" onClick={() => { void submit(); close(); }}>Prepare plan</button>
-        <button type="button" class="secondary" onClick={close}>Cancel</button>
+        {!props.verificationActive && <button ref={confirm} type="button" onClick={() => { void submit(); close(); }}>Prepare plan</button>}
+        <button ref={props.verificationActive ? confirm : undefined} type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
     {outcome.phase === 'pending' && <p role="status">Preparing the verification plan…</p>}
     {recoverable && <button type="button" onClick={() => void submit(true)}>Check original request</button>}
-    <ProblemLine state={outcome} /><Complete state={outcome} />
+    {!props.hasSelectedPlan && <><ProblemLine state={outcome} /><Complete state={outcome} /></>}
   </section>;
 }
