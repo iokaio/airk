@@ -552,6 +552,11 @@ function ConnectionOutcome({ editor, observation }: {
   if (unknown) view.nextStep = editor.needsCheck ? 'Check which workspace connections are configured before changing them again.'
     : 'AIRK checked the current configurations. Review the connection table before trying another change.';
   if (unknown && !editor.needsCheck) view.action = undefined;
+  if (rows.some(row => row.reason === 'conflict_retained' || row.reason === 'outcome_unknown')) {
+    view.title = 'Some connections still need attention';
+    view.status = 'Review each result before changing a configuration again.';
+    view.nextStep = undefined;
+  }
   if (!unknown && connect && !observation.ok) {
     const guidance = agentConnectRefusalGuidance(connectRefusal?.reason);
     view.status = (guidance ? str(connectRefusal?.detail) : observation.nativeError?.message) ?? view.status;

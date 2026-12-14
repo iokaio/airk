@@ -38,11 +38,13 @@ export async function captureFixturePage(browser, { origin, directory, scene, fu
     await browser.observed(onFixture + ' && ' + checked + ' === ' + setting + ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode));
   };
   const paths = [];
+  const scroll = fullPage ? await browser.evaluate('({ x: window.scrollX, y: window.scrollY })') : undefined;
   try {
     for (const { label, width, height } of sizes) {
       await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       for (const mode of modes) {
         await setMode(mode);
+        if (fullPage) await browser.evaluate('window.scrollTo(0, 0)');
         await browser.evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
         const content = fullPage ? (await browser.call('Page.getLayoutMetrics')).cssContentSize : undefined;
         const screenshot = await browser.call('Page.captureScreenshot', content
@@ -55,7 +57,10 @@ export async function captureFixturePage(browser, { origin, directory, scene, fu
     }
   } finally {
     await browser.call('Emulation.clearDeviceMetricsOverride');
-    if (await browser.evaluate(onFixture)) await setMode(initial);
+    if (await browser.evaluate(onFixture)) {
+      await setMode(initial);
+      if (scroll) await browser.evaluate('window.scrollTo(' + scroll.x + ', ' + scroll.y + ')');
+    }
   }
   return paths;
 }

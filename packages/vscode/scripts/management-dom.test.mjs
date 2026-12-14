@@ -1336,7 +1336,7 @@ window.adminReply = function(message) {
       + 'When you no longer need the copy, you can delete its folder at C:\\Fictional AIRK recovery\\.airk\\agent-edits\\v1\\17.',
   };
   const agentEntry = { agent: 'copilot', scope: 'project', file: config, serverKey: 'airk', status: 'ok' };
-  const connectionList = observation('agents.list', { entries: [agentEntry] });
+  const connectionList = observation('agents.list', { entries: [...agentsList.output.entries, agentEntry], checked: agentsList.output.checked });
   const connect = { ...observation('agents.connect', { client: 'copilot', file: config, changed: true,
     hooks: { skipped: 'private diagnostic' }, recovery }), input: {
       argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] } };
@@ -1350,7 +1350,7 @@ window.adminReply = function(message) {
   await click('Cancel');
   await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
     agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
-    observations: [...multiAgentState.observations, connect, connectionList] });
+    observations: [checkedAgents('Sign in with codex login'), connect, connectionList] });
   await contains('Connection added');
   await contains('AIRK could not install the recording hooks');
   await contains('Restart GitHub Copilot so it reads the new configuration');
@@ -1360,12 +1360,12 @@ window.adminReply = function(message) {
   const connectionOutcome = 'document.querySelector("[aria-label=\\"Connection result\\"]")';
   await see(connectionOutcome + '?.querySelector("details")?.open === false');
   assert.deepEqual(JSON.parse(await browser.evaluate(connectionOutcome + '.querySelector(".airk-technical-details pre").textContent')).output.recovery, recovery);
+  await capture('editor-agents-connection-confirmed');
+  await capture('editor-agents-default-scope');
   await click('Copy recovery path', '[aria-label="Connection result"] button');
   await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(recovery.path));
   assert.equal(await browser.evaluate('window.copiedAgentRecoveryPath'), recovery.path);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("private diagnostic")'), false);
-  await capture('editor-agents-connection-confirmed');
-  await capture('editor-agents-default-scope');
   await click('Save this folder as the default scope', copilotRow + ' button');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-default', receipt: 'agents.connect' });
   await show('agents', { ...multiAgentState, observations: [connect, { ...connectionList, ok: false, output: null }] });
@@ -1442,7 +1442,9 @@ window.adminReply = function(message) {
     await see(outcomes + '?.tBodies[0].rows[0]?.cells[1]?.innerText === ' + JSON.stringify(title));
     await contains(next);
     await contains(receipt);
+    await contains('Review each result before changing a configuration again.');
     assert.equal(await browser.evaluate(outcomes + '.innerText.includes("Could not change")'), false);
+    assert.equal(await browser.evaluate(panel + '.innerText.includes("AIRK declined")'), false);
     assert.equal(await browser.evaluate(panel + '.innerText.includes("holds your earlier settings")'), false);
     if (reason === 'conflict_retained') await capture('editor-agents-repair-result');
     else {
