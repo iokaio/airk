@@ -328,8 +328,8 @@ Options:
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --for-folder <FOR_FOLDER>
-          Open the index library from a folder action
+      --for-folder <FOLDER>
+          Fill in this folder on Add a folder. Works with --page index-library
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -337,8 +337,8 @@ Options:
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
 
-      --show-index <SHOW_INDEX>
-          Open the index library from an index action
+      --show-index <INDEX>
+          Open this index, by its name or ID. Works with --page index-library
 
       --root <ROOT>
           The project folder (default: the current folder)
@@ -3301,8 +3301,8 @@ Options:
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
 
-      --for-folder <FOR_FOLDER>
-          Open the index library from a folder action
+      --for-folder <FOLDER>
+          Fill in this folder on Add a folder. Works with --page index-library
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -3310,8 +3310,8 @@ Options:
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix
 
-      --show-index <SHOW_INDEX>
-          Open the index library from an index action
+      --show-index <INDEX>
+          Open this index, by its name or ID. Works with --page index-library
 
       --root <ROOT>
           The project folder (default: the current folder)
