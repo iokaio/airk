@@ -2126,6 +2126,7 @@ test('browser Send refuses an unacknowledged Full preview without dispatching ev
   await browser.call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+route});
   const button=text=>'[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(text)+')';
   const user = person(browser);
+  await user.open('document.querySelector("[data-help-action=check-helper]")?.closest("details")');
   await user.press(button('Choose or refresh clients'));
   await user.see(button('I acknowledge the Full access risk'));
   await user.type('document.querySelector("[data-help-action=message]")', 'Fixture prompt');
