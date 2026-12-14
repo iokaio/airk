@@ -48,7 +48,8 @@ export function turnService({ clients = [codex], alter = reply => reply, refuse 
         const omissions = draft.evidence.filter(row => row.removed).map(row => ({ item_id: row.id, reason: 'user_removed', secret_rule: null }));
         return alter({ owner_generation: state.generation, click_id: state.click,
           binding: { adapter_id: client.adapter_id, adapter_version: client.adapter_version, destination: client.destination,
-            working_directory: body.working_directory, intended_write_folder: body.working_directory,
+            // The service answers with the long form of a Windows path.
+            working_directory: '\\\\?\\' + body.working_directory, intended_write_folder: body.working_directory,
             turn_kind: body.turn_kind, effective_edit_mode: body.edit_mode, permission_revision: body.permission_revision },
           outcome: { status: 'ready', attachment_utf8: attachment, receipt: { packet_id: '9a'.repeat(16), packet_sha256: digestOf(attachment),
             omissions, draft_revision: body.viewed_revision, context_enabled: draft.context_enabled, destination: client.destination,

@@ -569,7 +569,8 @@ export function BrowserSearch(props: {
   const orderedCitations = firstOrder ? [...firstOrder.ordered, ...tailSlice] : [];
 
   const indexingSet = new Set(indexingJobs.keys());
-  const searchedIndexes = result ? result.coverage.filter(row => row.state === 'complete').length : 0;
+  // An index that was searched in part was searched: its matches are on view, and the coverage line names it.
+  const searchedIndexes = result ? result.coverage.filter(row => row.state === 'complete' || row.state === 'partial').length : 0;
   const totalIndexes = result ? (result.coverage.length || busyCount || readable.length) : busyCount;
 
   const resultRows: ResultRow<JSX.Element>[] = orderedCitations.map(citation => {

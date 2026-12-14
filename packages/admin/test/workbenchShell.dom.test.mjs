@@ -45,6 +45,12 @@ test('the Workbench shell keeps the seven destinations, state and Back without r
     const entries = await browser.evaluate(`${NAV_ITEMS}.map(node => (node.innerText || '').replace(/\\s+/g, ' ').trim())`);
     assert.deepEqual(entries, MENU_ENTRIES);
     assert.deepEqual(await browser.evaluate(CURRENT_ENTRIES), ['Search']);
+    // In half a screen every entry keeps its name.
+    const width = value => browser.call('Emulation.setDeviceMetricsOverride', { width: value, height: 800, deviceScaleFactor: 1, mobile: false });
+    await width(840);
+    await user.see('innerWidth === 840');
+    assert.deepEqual(await browser.evaluate(`${NAV_ITEMS}.map(node => node.innerText.trim())`), MENU_ENTRIES);
+    await width(1280);
 
     // 2. Type a search, run it, add one result (Context shows its count), and type a message.
     await browser.evaluate('window.sameDocument = true');

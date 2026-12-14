@@ -17,6 +17,7 @@ import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { composerApi, type ComposerClient } from './composerApi';
+import { readableFolderPath } from './folderPicker';
 import { copyCommand as copyText, workbenchPresentation } from './WorkbenchPresentation';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
@@ -496,7 +497,7 @@ export function BrowserComposer(props: {
   const reviewingNow = Boolean(props.reviewOpen && preview?.outcome.status === 'ready' && !stale && !inFlight);
   const reviewedRows = reviewingNow && preview ? [
     { label: 'Agent', value: preview.binding.destination },
-    { label: 'Working folder', value: preview.binding.working_directory, code: true },
+    { label: 'Working folder', value: readableFolderPath(preview.binding.working_directory), code: true },
     { label: 'Permission', value: EDIT_LEVEL_LABELS[preview.binding.effective_edit_mode] },
     { label: 'Can read', value: (helpChat ? ['Release guides'] : indexes.map(member => member.name)).join(', ') || 'No readable folders' },
     { label: 'Billing', value: 'Unknown' },

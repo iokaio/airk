@@ -207,7 +207,8 @@ test('a search that cannot reach AIRK says how to start it, and the same questio
 
 test('the page says when there is more, when results were cut short and when nothing matched', options, async () => {
   const { asked, answer } = service({ search: (request, time) => time === 1 ? passages(request, { count: 30, change: body => { body.cursor = 'page-two'; } })
-    : time === 2 ? passages(request, { from: 31, count: 2, change: body => { body.truncated = true; body.continuation_unavailable = 'member_failure_or_budget_cutoff'; } })
+    : time === 2 ? passages(request, { from: 31, count: 2, change: body => { body.truncated = true; body.continuation_unavailable = 'member_failure_or_budget_cutoff';
+      body.partial = true; body.members[1].cutoff = true; } })
     : passages(request, { count: 0 }) });
   await withWorkbench(searchPage, async page => {
     const { browser, user } = page;
@@ -217,6 +218,8 @@ test('the page says when there is more, when results were cut short and when not
     await user.press(BUTTON('Load more results'));
     await user.see(SAYS('32 matches shown · cut short · 2 of 2 indexes searched'));
     await user.see(SAYS('Results were cut short; narrow the search.'));
+    // An index that was searched in part counts as searched, and is named.
+    await user.see(SAYS('Partial coverage · Importer was partly searched.'));
     assert.equal(asked.filter(call => call.tool === 'airk_search')[1].args.cursor, 'page-two');
     assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
     assert.ok(await browser.evaluate(`!!${IN_ROW(4, '✓ In context · Remove')}`), 'the rows on view keep their state');
