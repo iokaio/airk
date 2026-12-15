@@ -3,7 +3,7 @@ import manifest from '../../ui/generated/help-manifest.json';
 import { call, type CallResult } from './api';
 import { body, OPS } from './operations';
 import { helpObject } from '../../ui/src/nativeHelp';
-import { browserPath, PROJECTS, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
+import { browserPath, managementBookmark, PROJECTS, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
 import { ServiceHelp, type HelpNavigationProps, type HelpObservation, type HelpReader } from './serviceHelp';
 
 export function browserHelpResponse(result: CallResult): HelpObservation {
@@ -23,7 +23,7 @@ export function browserHelpDestinations(project?: string): NonNullable<HelpNavig
     service: manage('service'), workspace: { href: manage('agents').href + WORKSPACE_SWITCHING_ANCHOR },
     records: manage('records'), management: manage('overview'),
     workbench: { href: project ? browserPath({ space: project, area: 'workbench', view: 'search' }) : PROJECTS },
-    trust: { href: manage('help').href + '?guide=workbench-workspace-trust&library=installed' },
+    trust: { href: managementBookmark(manage('help').href, { guide: 'workbench-workspace-trust', library: 'installed' }) },
   };
 }
 

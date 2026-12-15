@@ -32,7 +32,7 @@ import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
 import { BrowserRecordSettings } from './recordSettings';
 import { WorkspaceDefaults } from './workspaceDefaults';
-import { browserPath, parseBrowserPath, projectId, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
+import { browserPath, managementBookmark, managementBookmarkParams, parseBrowserPath, projectId, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
 import { opensOnce } from './folderPrefill';
 import { PageHead, PageTabs, standalone } from './pageParts';
 import { listProjects, rememberedProject } from './projectSpace';
@@ -125,13 +125,16 @@ function parseRoute(text: string, seq: number): Route | null {
 }
 
 function browserPageRoute(page: PageId, seq: number): Route {
-  if (page === 'help') return { page, seq, params: window.location.search
-    ? new URLSearchParams(window.location.search) : new URLSearchParams(window.history.state?.help) };
-  if (page === 'agents' && window.location.hash === WORKSPACE_SWITCHING_ANCHOR) {
-    return { page: 'workspace-switching', seq, params: new URLSearchParams() };
+  const params = page === 'workspace-switching' ? new URLSearchParams()
+    : managementBookmarkParams(page, window.location.hash);
+  if (page === 'agents' && params.get('view') === 'workspaces') {
+    return { page: 'workspace-switching', seq, params };
+  }
+  if (page === 'help' && !params.size && window.history.state?.help) {
+    return { page, seq, params: new URLSearchParams(window.history.state.help) };
   }
   const fragment = parseRoute(window.location.hash, seq);
-  return fragment?.page === page ? fragment : { page, seq, params: new URLSearchParams() };
+  return fragment?.page === page ? fragment : { page, seq, params };
 }
 
 /** Why the shell has no session. */
@@ -282,7 +285,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
     return parseRoute(initial, 1) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
   });
   const page = route.page;
-  const rawOrigin = browser ? new URLSearchParams(window.location.search).get('from') : null;
+  const rawOrigin = browser ? route.params.get('from') : null;
   const origin = rawOrigin && projectId(rawOrigin) ? rawOrigin : undefined;
   const [originName, setOriginName] = useState<{ id: string; name: string }>();
   useEffect(() => {
@@ -401,7 +404,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const [projectChanges, setProjectChanges] = useState(0);
   const navigateHelp = (params: URLSearchParams, replace: boolean): void => {
     setRoute(current => ({ page: 'help', params, seq: current.seq + 1 }));
-    const path = browser ? destination('help', '#help') + (params.size ? '?' + params : '')
+    const path = browser ? managementBookmark(destination('help', '#help'), params)
       : destination('help', `#help${params.size ? `?${params}` : ''}`);
     const state = null;
     if (replace) window.history.replaceState(state, '', path);
@@ -417,9 +420,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
           // An address that names an item can arrive in a tab that shows its page already.
           const items = parsed.view === 'index-library' || parsed.view === 'projects';
           const leave = (): void => window.history.replaceState(window.history.state, '', pathname);
-          if (items && hash && !opensOnce(pathname, hash)) leave();
+          const once = items && opensOnce(pathname, hash);
+          const from = managementBookmarkParams(parsed.view, hash).get('from');
+          if (items && hash && !once && (!from || !projectId(from))) leave();
           const next = browserPageRoute(parsed.view, 0);
-          if (items && window.location.hash) leave();
+          if (once) leave();
           setRoute(current => ({ ...next, seq: current.seq + 1 }));
         }
       } else setRoute(current => parseRoute(window.location.hash, current.seq + 1) ?? current);
@@ -467,6 +472,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
       if (currentSession() !== session) return;
       if (reply.status === 204) {
         setSignOut(undefined);
+        if (latest.current.page === 'help') setPage('overview');
         dropSession('logged_out');
       } else setSignOut({ owner: session, state: 'unconfirmed' });
     } catch {
@@ -496,13 +502,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
     </button> : null);
 
   return (
-    <>{titleBar}
-    {browser && session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
-      Signing out closes access in every AIRK tab in this browser. Run <code>airk open</code> to open AIRK again.
-      {' '}Any agent already working keeps running. Reopen AIRK to answer its permission questions.
-      {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
-    </div>}
-    <div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
+    <>{titleBar}<div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
       <header class={browser ? 'admin-mobile-menu' : undefined}>
         {!browser && <span class="muted instance">Local service</span>}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
@@ -525,6 +525,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         </section>)}
       </nav>
       <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
+        {browser && session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
+          Signing out closes access in every AIRK tab in this browser. Run <code>airk open</code> to open AIRK again.
+          {' '}Any agent already working keeps running. Reopen AIRK to answer its permission questions.
+          {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
+        </div>}
         {session === null ? page === 'help'
           ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp}
             destinations={{ management: { open: () => setPage('overview') }, report: {

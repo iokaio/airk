@@ -7,6 +7,7 @@ import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 import { person } from './person.mjs';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
@@ -23,7 +24,7 @@ const named = (scope, name) => `[...document.querySelectorAll(${JSON.stringify(s
 const button = name => named('main button', name);
 const control = name => named('main button, main a', name);
 const menu = name => named('nav button', name);
-test('browser sign-out stays open after lost or refused replies and ends only after confirmation', options, async () => {
+test('browser sign-out stays open after lost or refused replies and ends only after confirmation', options, async t => {
   const seen = [];
   let dropReply = false;
   let received;
@@ -50,6 +51,10 @@ test('browser sign-out stays open after lost or refused replies and ends only af
     assert.ok(lostAttempts >= 1);
     dropReply = false;
     for (const status of [403, 204]) {
+      if (status === 204) {
+        await press(menu('Help'));
+        await see('location.pathname.endsWith("/manage/help")');
+      }
       const arrived = new Promise(resolve => { received = resolve; });
       await press(signOut);
       const reply = await arrived;
@@ -59,6 +64,12 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       if (status === 403) await unconfirmed();
     }
     await see(shows('You signed out'));
+    const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+    const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+    if (directory && (!scenes || scenes.includes('gate-signout'))) {
+      const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'gate-signout' });
+      paths.forEach(path => t.diagnostic(path));
+    }
     assert.equal(await browser.evaluate('!!document.querySelector(".sign-out")'), false);
     assert.deepEqual(seen.map(({ method, path, headers, body }) => [method, path, headers['x-airk-request'], headers.origin, body]),
       Array.from({ length: lostAttempts + 2 }, () => ['POST', '/admin/api/v1/session/logout', '1', fixture.origin, '']));

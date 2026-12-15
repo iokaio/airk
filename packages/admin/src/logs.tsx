@@ -7,7 +7,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { Complete, IndexSelect, ProblemLine, StorageProblem, useIndexes, type LogTarget } from './activity';
 import { call, callProject } from './api';
-import { browserPath, INDEX_LIBRARY } from './browserRoutes';
+import { browserPath, INDEX_LIBRARY, managementBookmark } from './browserRoutes';
 import { projectsForIndex, type KnownProject } from './projectSpace';
 import { body, isDigest, OPS } from './operations';
 import { Panel, resultOf, useCall } from './render';
@@ -143,7 +143,7 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
       : linked.rows.length ? <ul>{linked.rows.map(item => {
         const query = new URLSearchParams({ index: catalogIndex });
         if (filter?.job) query.set('job', filter.job);
-        return <li key={item.id}><a href={browserPath({ space: item.id, area: 'manage', view: 'logs' }) + '?' + query}>Open logs in {item.name}</a></li>;
+        return <li key={item.id}><a href={managementBookmark(browserPath({ space: item.id, area: 'manage', view: 'logs' }), query)}>Open logs in {item.name}</a></li>;
       })}</ul> : <p>No project contains this index. <a href={INDEX_LIBRARY + '#index-library?' + new URLSearchParams({ index: catalogIndex })}>Open index details</a>.</p>}
     </div>}
     {filter?.job && <p>{filter.label || 'Selected job'}{' '}

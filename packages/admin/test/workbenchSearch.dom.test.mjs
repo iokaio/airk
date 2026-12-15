@@ -975,7 +975,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   const calls = [], feedback = () => calls.filter(call => call.operation === 'workbench.feedback');
   const generation = cases.form.owner_generation, review = cases.prepared.review_id;
   let helper = false, consoleAvailable = true, loseReviewReply = false;
-  const helpPath = projectBase + '/manage/help?report=1';
+  const helpPath = projectBase + '/manage/help#help?report=1';
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
       res.writeHead(200, { ...Object.fromEntries(cspFixture.kinds.shell),

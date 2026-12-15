@@ -23,6 +23,20 @@ export const RECORD_SETTINGS = '/admin/spaces/service/manage/records';
 export { projectId };
 export { recordId };
 
+/** Page context belongs in the fragment so native admission receives the canonical path. */
+export function managementBookmark(path: string, values: URLSearchParams | Record<string, string>): string {
+  const [base, hash = base.split('/').at(-1) ?? ''] = path.split('#', 2);
+  const [view, existing] = hash.split('?', 2);
+  const params = new URLSearchParams(existing);
+  new URLSearchParams(values).forEach((value, key) => params.set(key, value));
+  return params.size ? base + '#' + view + '?' + params : path;
+}
+
+export function managementBookmarkParams(view: ManageView, hash: string): URLSearchParams {
+  const prefix = '#' + view + '?';
+  return new URLSearchParams(hash.startsWith(prefix) ? hash.slice(prefix.length) : '');
+}
+
 export function parseBrowserPath(path: string): BrowserRoute | undefined {
   const match = /^\/admin\/spaces\/(service|prj_[0-9a-f]{32})\/(manage|workbench)\/([a-z-]+)(?:\/([0-9a-f]{32}))?$/.exec(path);
   if (!match) return undefined;

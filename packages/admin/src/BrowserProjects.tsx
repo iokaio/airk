@@ -3,7 +3,7 @@ import type { JSX } from 'preact';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { TERMS } from '../../ui/src/terms';
 import { useEffect, useState } from 'preact/hooks';
-import { browserPath, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
+import { browserPath, managementBookmark, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
 import { isBrowserEvidenceRoute, type BrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
 import { guidedEvidenceAction } from './EvidenceToolsScreen';
@@ -33,12 +33,12 @@ function ProjectLinks({ project, purpose, task }: { project: KnownProject; purpo
     case 'records':
       return <a class="admin-action secondary" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
     case 'feedback':
-      return <a class="admin-action" aria-label={'Continue with this project, ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' }) + '?report=1'}>Continue with this project</a>;
+      return <a class="admin-action" aria-label={'Continue with this project, ' + project.name} href={managementBookmark(browserPath({ space, area: 'manage', view: 'help' }), { report: '1' })}>Continue with this project</a>;
   }
 }
 
 export function ProjectScoringLink({ project }: { project: string }): JSX.Element {
-  return <a class="admin-action secondary" href={browserPath({ space: 'service', area: 'manage', view: 'scoring' }) + '?from=' + project}>Scoring options</a>;
+  return <a class="admin-action secondary" href={managementBookmark(browserPath({ space: 'service', area: 'manage', view: 'scoring' }), { from: project })}>Scoring options</a>;
 }
 
 export function BrowserProjects({ purpose, tool }: { purpose: PickerPurpose; tool?: string | null }): JSX.Element {

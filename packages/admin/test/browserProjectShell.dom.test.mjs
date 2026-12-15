@@ -783,7 +783,7 @@ test('service logs resolves the selected index to a project under the same catal
       const link = '[...document.querySelectorAll("main a")].find(node => node.textContent.trim() === "Open logs in Payout demo")';
       await user.see(link);
       assert.equal(await browser.evaluate(link + '.getAttribute("href")'),
-        projectBase + '/manage/logs?' + new URLSearchParams({ index: indexes[0].id, job }));
+        projectBase + '/manage/logs#logs?' + new URLSearchParams({ index: indexes[0].id, job }));
       assert.equal(fixture.requests.filter(frame => frame.operation === 'logs.project_recent').length, 0);
       const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
       const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
@@ -814,13 +814,13 @@ test('project logs keeps the index and job in a reloaded bookmark with delayed l
     try {
       browser = await browserHarness();
       const user = person(browser);
-      const bookmark = projectBase + '/manage/logs?' + new URLSearchParams({ index: indexes[0].id, job });
+      const bookmark = projectBase + '/manage/logs#logs?' + new URLSearchParams({ index: indexes[0].id, job });
       await browser.call('Page.navigate', { url: fixture.origin + bookmark });
       await user.see('document.querySelector("main").innerText.includes("Checking the selected folder")');
       assert.equal(await browser.evaluate('document.querySelector("main select.field")?.value ?? [...document.querySelectorAll("main select")].find(node => node.value === ' + JSON.stringify(indexes[0].id) + ')?.value'), indexes[0].id);
       lookup.resolve();
       await browser.call('Page.reload');
-      await user.see('location.pathname + location.search === ' + JSON.stringify(bookmark));
+      await user.see('location.pathname + location.search + location.hash === ' + JSON.stringify(bookmark));
       const read = '[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === "Check folder logs")';
       await user.press(read);
       await user.see('document.querySelector("main").innerText.includes("Checking recent logs")');
@@ -859,7 +859,7 @@ test('the report bookmark names its project and ignores a failed form read after
       browser = await browserHarness();
       const user = person(browser);
       const report = 'document.querySelector("#project-help-report")';
-      await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/help?report=1' });
+      await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/help#help?report=1' });
       await user.see(report + '?.innerText.includes("project’s Workbench helper")');
       assert.equal(await browser.evaluate(report + '.querySelector("code").textContent'),
         'airk workbench --web --project ' + projectBase.split('/').at(-1));

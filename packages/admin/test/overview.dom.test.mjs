@@ -485,14 +485,14 @@ test('Overview keeps observed states and full public replies in the real Browser
         await capture('review-project-selection');
       });
       await t.test('the Usage guide loads directly and stays selected through refresh', async () => {
-        const guide = serviceRoot + 'help?guide=usage-report&library=installed';
+        const guide = serviceRoot + 'help#help?guide=usage-report&library=installed';
         await browser.call('Page.navigate', { url: origin + guide });
         const content = 'document.querySelector("main").innerText';
         await user.see(content + '.includes("How do I see how much AIRK was used?")');
         assert.equal(await browser.evaluate(content + '.includes("?guide=")'), false);
         await browser.call('Page.reload');
         await user.see(content + '.includes("How do I see how much AIRK was used?")');
-        assert.equal(await browser.evaluate('location.pathname + location.search'), guide);
+        assert.equal(await browser.evaluate('location.pathname + location.search + location.hash'), guide);
         await capture('help-guide');
       });
 

@@ -2,7 +2,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pageName, WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
-import { browserPath, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { BrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
@@ -72,8 +72,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
   const [logIndex, setLogIndex] = useState<string>();
   const [logJob, setLogJob] = useState<string>();
-  const [help, setHelp] = useState(() => ({ params: new URLSearchParams(window.location.search), seq: 0 }));
-  const [report, setReport] = useState(() => new URLSearchParams(window.location.search).get('report') === '1');
+  const [help, setHelp] = useState(() => ({ params: managementBookmarkParams('help', window.location.hash), seq: 0 }));
+  const [report, setReport] = useState(() => managementBookmarkParams('help', window.location.hash).get('report') === '1');
   const sequence = useRef(0);
   const lastScope = useRef<string>();
   const lastProject = useRef<{ id: string; namespace: string }>();
@@ -174,13 +174,13 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       setRoute(next);
       setSetup(undefined);
       if (next.area === 'manage' && next.view === 'logs') {
-        const params = new URLSearchParams(window.location.search);
+        const params = managementBookmarkParams('logs', window.location.hash);
         const index = params.get('index'), job = params.get('job');
         setLogIndex(index && isCatalogId('idx_', index) ? index : undefined);
         setLogJob(job && isDigest(job) ? job : undefined);
       }
       if (next.area === 'manage' && next.view === 'help') {
-        const params = new URLSearchParams(window.location.search);
+        const params = managementBookmarkParams('help', window.location.hash);
         setHelp(previous => ({ params, seq: previous.seq + 1 }));
         setReport(params.get('report') === '1');
       }
@@ -203,8 +203,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   function openPage(next: BrowserRoute, nextLogIndex?: string) {
     const path = browserPath(next);
     const logs = next.area === 'manage' && next.view === 'logs';
-    const url = path + (logs && nextLogIndex ? '?' + new URLSearchParams({ index: nextLogIndex }) : '');
-    if (url !== window.location.pathname + window.location.search || window.location.hash) window.history.pushState(null, '', url);
+    const url = logs && nextLogIndex ? managementBookmark(path, { index: nextLogIndex }) : path;
+    if (url !== window.location.pathname + window.location.hash) window.history.pushState(null, '', url);
     setLogIndex(logs ? nextLogIndex : undefined);
     setLogJob(undefined);
     setRoute(next);
@@ -283,7 +283,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
                   onClick={() => checkIndexing(n => n + 1)}>Check again</button></>
                 : lastIndexing.at !== undefined ? new Date(lastIndexing.at).toLocaleString()
                 : 'No completed indexing in the recent events read.'}
-              {' '}<a href={manage('activity') + '?from=' + space}>Check Jobs and logs</a>
+              {' '}<a href={managementBookmark(manage('activity'), { from: space })}>Check Jobs and logs</a>
             </dd>
           </dl>
           {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
@@ -321,7 +321,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     onNavigate={(params, replace) => {
       const next = new URLSearchParams(params);
       if (report) next.set('report', '1');
-      const url = browserPath({ space, area: 'manage', view: 'help' }) + (next.size ? '?' + next : '');
+      const url = managementBookmark(browserPath({ space, area: 'manage', view: 'help' }), next);
       if (replace) window.history.replaceState(null, '', url);
       else window.history.pushState(null, '', url);
       setHelp(previous => ({ params: next, seq: previous.seq + 1 }));
@@ -347,7 +347,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     : { title: 'Management', content: <><section class="wk-card" aria-label="AIRK Management">
       <h2>Manage this installation</h2>
       <p>These pages cover every project. Each opens in a new tab, so your work here stays open.</p>
-      <ul class="detail-list">{MANAGEMENT_PAGES.map(([label, href]) => <li key={label}><a href={href.replace(/(#.*)?$/, '?from=' + space + '$1')} target="_blank" rel="noopener">{label}</a></li>)}</ul>
+      <ul class="detail-list">{MANAGEMENT_PAGES.map(([label, href]) => <li key={label}><a href={managementBookmark(href, { from: space })} target="_blank" rel="noopener">{label}</a></li>)}</ul>
     </section>{projectFolders}</> };
   const folderCount = project?.members.reduce((count, member) => count + member.roots.filter(root => !root.missing).length, 0) ?? 0;
   const folders = !project ? '' : !folderCount ? 'No indexed folders' : folderCount === 1 ? '1 indexed folder' : folderCount + ' indexed folders';

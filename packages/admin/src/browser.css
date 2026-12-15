@@ -366,7 +366,7 @@
   gap: 10px;
 }
 .admin-sign-out-note {
-  padding: 6px 16px;
+  margin-block-end: 8px;
   color: var(--wk-muted);
   font-size: var(--airk-body-size);
 }

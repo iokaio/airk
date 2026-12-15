@@ -16,7 +16,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import type { UsageTab } from '../../ui/src/usagePresentation';
 import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
-import { browserPath } from './browserRoutes';
+import { browserPath, managementBookmark } from './browserRoutes';
 import { CatalogObservation, useCatalogCall } from './CatalogObservation';
 import { ProjectSettingObservation, type SettingView } from './CatalogProjectSettings';
 import { Panel, Text, type CallState } from './render';
@@ -231,7 +231,7 @@ function PolicyView({ policy: p }: { policy: Obj }): JSX.Element {
       ['Size limit for its data folder', bytes(p.max_data_root_bytes)],
     ]} />
     <p>Manage recording from a local terminal in the index’s source folder.</p>
-    <a href={browserPath({ space: 'service', area: 'manage', view: 'help' }) + '?guide=usage-report&library=installed'}>Open Help for usage reporting</a>
+    <a href={managementBookmark(browserPath({ space: 'service', area: 'manage', view: 'help' }), { guide: 'usage-report', library: 'installed' })}>Open Help for usage reporting</a>
   </>;
 }
 

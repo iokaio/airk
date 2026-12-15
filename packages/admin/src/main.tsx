@@ -5,7 +5,7 @@ import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { opensOnce } from './folderPrefill';
-import { browserPath, parseBrowserPath, projectId, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
+import { browserPath, managementBookmarkParams, parseBrowserPath, projectId, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, currentSession, dropSession } from './session';
 import { endsSession } from './envelope';
@@ -33,20 +33,21 @@ async function start(): Promise<void> {
       || route.view === 'evidence' && isBrowserEvidenceRoute(hash.slice(1)) && !hash.startsWith('#review/'));
   const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'
     && isBrowserEvidenceRoute(hash.slice(1));
+  const params = route.area === 'manage' ? managementBookmarkParams(route.view, hash) : new URLSearchParams();
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'
-    && hash === WORKSPACE_SWITCHING_ANCHOR;
+    && (hash === WORKSPACE_SWITCHING_ANCHOR || params.get('view') === 'workspaces');
   const jobsAnchor = route.area === 'manage' && route.space === 'service'
     && (route.view === 'activity' || route.view === 'logs' || route.view === 'usage')
     && hash.startsWith('#' + route.view + '?');
   // `airk open` names a folder or an index once, and a link names a project once.
   const onceAnchor = opensOnce(path, hash);
-  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || onceAnchor ? hash : '';
-  const query = new URLSearchParams(search);
-  const from = query.get('from');
-  const bookmarkQuery = route.area !== 'manage' ? ''
-    : route.view === 'help' || route.space !== 'service' && route.view === 'logs' ? search
-    : route.space === 'service' && from && projectId(from) ? '?' + new URLSearchParams({ from }) : '';
-  if (hash !== anchor || search !== bookmarkQuery) window.history.replaceState(null, '', path + bookmarkQuery + anchor);
+  const from = params.get('from');
+  const managementAnchor = route.area === 'manage' && params.size > 0 && (
+    route.view === 'help' || route.view === 'logs' && route.space !== 'service'
+    || route.space === 'service' && from !== null && projectId(from)
+  );
+  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || onceAnchor || managementAnchor ? hash : '';
+  if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();
   document.title = route.space !== 'service' ? 'AIRK Workbench' : route.view === 'help' ? 'Help' : 'AIRK Management';

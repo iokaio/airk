@@ -32,7 +32,8 @@ export async function projectShellFixture(files, { state = 'catalogued', beforeD
     [name, { type: entry.type, bytes: entry.bytes ?? await readFile(entry.path) }])));
   const requests = [];
   const server = createServer(async (request, reply) => {
-    const path = new URL(request.url, 'http://127.0.0.1').pathname;
+    const { pathname: path, search } = new URL(request.url, 'http://127.0.0.1');
+    if (search && path.startsWith('/admin/spaces/')) return reply.writeHead(404).end();
     if (request.method === 'GET' && path.startsWith('/admin/assets/')) {
       const asset = assets.get(path.split('/').at(-1));
       if (asset) return reply.writeHead(200, { 'Content-Type': asset.type }).end(asset.bytes);
