@@ -68,6 +68,9 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [changed, setChanged] = useState(false);
   const [removedNotice, setRemovedNotice] = useState('');
   const [reload, setReload] = useState(0);
+  /** The folders of the project are read again, so its excerpts are hidden until the answer confirms them. */
+  const [foldersCheck, setFoldersCheck] = useState<'checking' | 'failed'>();
+  const readAgain = () => { setFoldersCheck('checking'); setReload(value => value + 1); };
   const [projectList, setProjectList] = useState<{ status: 'loading' | 'ready' | 'error'; projects: KnownProject[] }>({ status: 'loading', projects: [] });
   const [listReload, setListReload] = useState(0);
   const [switchTarget, setSwitchTarget] = useState<KnownProject>();
@@ -89,7 +92,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     setRemovedNotice('');
     setSwitchTarget(undefined);
     setObservation(undefined);
-    setReload(value => value + 1);
+    readAgain();
     setListReload(value => value + 1);
   }), []);
   useEffect(() => {
@@ -108,6 +111,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     let live = true;
     setProblem('');
     setChanged(false);
+    setFoldersCheck('checking');
     void describeProjectScope(route.space, () => { if (!live) throw Error('Cancelled.'); }).then(async project => {
       if (!live) return;
       // Evidence that cannot be checked against the project's folders is neither kept as checked nor thrown away.
@@ -142,6 +146,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         }
       }
       setObservation(project);
+      setFoldersCheck(undefined);
       if (project.state === 'not_found') return;
       rememberProject(project.id);
       try {
@@ -156,13 +161,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (live) {
         // A project that is already on view stays, with its search and the message in progress.
         setProblem(workbenchReadProblem(error, 'opening this project'));
+        setFoldersCheck('failed');
       }
     });
     return () => { live = false; };
   }, [route.space, reload]);
 
   useEffect(() => {
-    const restore = (event: PageTransitionEvent) => { if (event.persisted) setReload(n => n + 1); };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) readAgain(); };
     window.addEventListener('pageshow', restore);
     return () => window.removeEventListener('pageshow', restore);
   }, []);
@@ -227,7 +233,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }
   const keepExcerpt = (item: ContextItem) => took(contextItems.add(itemsRef.current, item));
   /** Writes an item as it is now. Removing and restoring follow the limits of the list. */
-  function updateItem(item: ContextItem): ContextChange<ContextItem> {
+  function updateItem({ withheld: _shown, ...item }: ContextItem): ContextChange<ContextItem> {
     const held = itemsRef.current, before = held.find(row => row.key === item.key);
     if (!before) return { items: held, outcome: 'missing' };
     if (item.evidence.removed !== before.evidence.removed) {
@@ -263,7 +269,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }, [project, projectOverview, setup, indexingAttempt]);
   const lastIndexing = indexing?.project === project ? indexing : undefined;
   const chooseIndex = (root?: string) => setSetup({ params: new URLSearchParams(root ? { root } : {}), seq: ++sequence.current });
-  const reloadProject = <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button>;
+  const hidden = items.some(item => !item.evidence.removed);
+  const reloadProject = <button type="button" class="secondary" onClick={readAgain}>{hidden ? 'Check again' : 'Reload project'}</button>;
   const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
   const waitingText = switchTarget && project ? (
     waiting.runningAgent
@@ -284,7 +291,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             </span>,
           )}
           {removedNotice ? workbench.Notice(removedNotice, <button type="button" class="wk-link" onClick={() => setRemovedNotice('')}>Close</button>) : null}
-          {problem ? <div class="alert" role="alert"><p>{problem}</p>{reloadProject}</div> : null}
+          {problem ? <div class="alert" role="alert"><p>{problem}{hidden ? ' Excerpts are hidden until AIRK confirms the folders of this project.' : ''}</p>{reloadProject}</div> : null}
           {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
           {changed ? <p role="status">A project folder moved. Management shows its current location.</p> : null}
           {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</> : undefined;
@@ -315,7 +322,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           </li>)}</ul> : <p>No indexed folders.</p>}
           <div class="row-actions">
             <button type="button" class="wk-primary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Add a folder</button>
-            <button type="button" class="secondary" data-help-action="refresh-project" onClick={() => setReload(n => n + 1)}>Refresh project</button>
+            <button type="button" class="secondary" data-help-action="refresh-project" onClick={readAgain}>Refresh project</button>
             <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'logs' })}>Project logs</button>
             <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'agent-settings' })}>Policy settings</button>
             <ProjectScoringLink project={space} />
@@ -325,7 +332,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         </section>);
   const setupView = setup ? <section class="wk-card" aria-label="Index setup">
           <div class="wb-actions">
-            <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
+            <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); readAgain(); }}>Return to project</button>
             <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
           </div>
           <IndexLibrary params={setup.params} seq={setup.seq} preferred={space}
@@ -420,7 +427,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   if (project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
-      onWaiting={setWaiting} onChanged={() => setReload(n => n + 1)}
+      onWaiting={setWaiting} onChanged={readAgain} foldersCheck={foldersCheck}
       onContext={keepExcerpt} updateItem={updateItem} forgetRemoved={forgetRemoved}
       removedSince={(key, asked) => (removedAt.current.get(key) ?? -1) > asked}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {

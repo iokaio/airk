@@ -4,7 +4,7 @@
 import type { EvidenceDraft } from '../../../contracts-gen/i3';
 import { presentationComponents } from '../presentation';
 import { attachedItemBytes, contextItems, contextSources, contextSummary, MAX_ACTIVE_CONTEXT, MAX_REMOVED_CONTEXT, CONTEXT_FULL, type ContextChange } from './contextList';
-import { EXCERPT_WITHHELD, evidenceText, textBytes, trimSelection, type ContextItem } from './composeDraft';
+import { evidenceText, textBytes, trimSelection, withheldReason, type ContextItem } from './composeDraft';
 import { indexedSourceLabel, readableScreenContext } from './roleReview';
 import { indexedVersion } from './search';
 import { passageLines } from './searchPage';
@@ -194,7 +194,7 @@ export function contextPageComponents<N>(h: View<N>) {
       // The original text goes with an edited or trimmed item, so it counts in the request.
       options.over && !withheld ? h('p', { class: 'muted' }, options.over.request ? inKB(textBytes(JSON.stringify(evidence))) + ' in the request'
         : number(attachedItemBytes(evidence)) + ' bytes in the attachment') : null,
-      withheld ? h('p', { class: 'muted' }, EXCERPT_WITHHELD)
+      withheld ? h('p', { class: 'muted' }, withheldReason(item))
         : h('pre', { class: 'wb-compose-text' }, screen ? readableScreenContext(origin.screen_context.operation, text) : text),
       problem ? h('p', { class: 'refused', role: 'alert' }, problem.message) : null, FailureDetails(problem?.technical),
       row(...(edit === 'original' || withheld ? [] : [button('Restore original excerpt', () => options.change(item, 'original'), { help: 'restore-item-text' })]),

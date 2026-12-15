@@ -96,6 +96,8 @@ export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; visible: boolean;
   /** The conversation is on view. Agents are checked the first time it is. */
   shown: boolean; items: ContextItem[];
+  /** The same items as the pages may draw them, and whether the folders of the project are read again. */
+  shownItems: ContextItem[]; foldersCheck?: 'checking' | 'failed';
   /** Whether the next message takes the selected evidence. The Context page has the same switch. */
   attached: boolean; onAttach(value: boolean): void;
   /** Opens the one list of evidence, at its top or at an item. */
@@ -631,7 +633,9 @@ export function BrowserComposer(props: {
     preview: publishedBytes !== undefined ? 'ready' : stale ? 'stale' : 'none',
   });
   const stopped = (reason: string): typeof found => ({ ...found, message: reason, preview: false, send: false });
-  const readiness = goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
+  const unconfirmed = props.foldersCheck && !helpChat && context && included.length > 0 && !inFlight;
+  const readiness = unconfirmed ? stopped(props.foldersCheck === 'checking' ? 'Checking the folders of this project…' : 'Check the folders of this project again first.')
+    : goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
     : checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : unread && !inFlight ? stopped('Press Refresh agents to read the permission again.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
@@ -698,7 +702,7 @@ export function BrowserComposer(props: {
     {tab === 'Conversation' && toolActivity && workbench.Latest(toolActivity, transcript.permissions.length > 0, () => setTab('Tool activity'))}
     <div hidden={tab !== 'Context'}><h3>Context for the next message</h3>
       <p>{contextSources(included.length - screens, screens) || 'No evidence is selected'} · {preview?.outcome.status === 'ready' ? preview.outcome.receipt.attachment_bytes.toLocaleString() + ' of ' + preview.outcome.receipt.attachment_budget_bytes.toLocaleString() + ' bytes' : measured}</p>
-      {workbench.ContextItems(items, item => props.openItem(item.key), item => {
+      {workbench.ContextItems(props.shownItems, item => props.openItem(item.key), item => {
         const { origin } = item.evidence;
         return 'screen_context' in origin ? 'Screen' : project.members.find(member => member.id === origin.index_id)?.name ?? 'Indexed source';
       })}</div>

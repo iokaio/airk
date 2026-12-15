@@ -7,6 +7,11 @@ import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
 import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+
+/** A check that hides the excerpts for a moment does not change what was saved. */
+const sameEvidence = (one: readonly ContextItem[], other: readonly ContextItem[]): boolean =>
+  one.length === other.length && one.every((item, at) => item.evidence === other[at].evidence);
+
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -147,7 +152,7 @@ export function createEditorialReview<N, Project extends {
                     members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
             step === 'decision' && h('p', null, 'This saves the decision and its sources.'),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
-        const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
+        const confirmed = saved && saved.draft === draft && saved.index === index && sameEvidence(saved.items, props.items) ? saved.receipt : undefined;
         useReviewWork(host, attempt, busy || (!confirmed && Object.values(draft).some(Boolean)));
         const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&

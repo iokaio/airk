@@ -13,8 +13,8 @@ export type ContextItem = {
   sourceHash?: string;
   /** The path that a read of the index takes, where it differs from the path in the source folder. */
   indexedPath?: string;
-  /** The host has not confirmed that its folder can still be read. Its text stays with the host until then. */
-  withheld?: boolean;
+  /** The host has not confirmed that its folder can still be read, so no page shows its text: for a VS Code window, or for the project of a browser page. */
+  withheld?: boolean | 'project';
 };
 
 export function browserId(): string {
@@ -55,8 +55,10 @@ export function evidenceText(evidence: EvidenceDraft): string {
 }
 
 export const EXCERPT_WITHHELD = 'Excerpt hidden until AIRK confirms that this window can read it.';
+export const withheldReason = (item: Pick<ContextItem, 'withheld'>): string =>
+  item.withheld === 'project' ? 'Excerpt hidden until AIRK confirms the folders of this project.' : EXCERPT_WITHHELD;
 /** What a page may show of an item: its excerpt, or why that is hidden. */
-export const shownExcerpt = (item: ContextItem, text = evidenceText(item.evidence)): string => item.withheld ? EXCERPT_WITHHELD : text;
+export const shownExcerpt = (item: ContextItem, text = evidenceText(item.evidence)): string => item.withheld ? withheldReason(item) : text;
 
 /** Keep the selected text and recorded source identity for each saved citation. */
 export function dispositionEvidence(items: readonly ContextItem[], selection: WindowScopeSelection): DispositionEvidence[] {

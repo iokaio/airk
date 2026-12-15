@@ -135,6 +135,134 @@ test('an item whose part of the folder left the project leaves Context, the mess
   });
 });
 
+/** Where a page can draw the excerpt of an item: its entry, the conversation, an open review and the outgoing message. */
+const DRAWN = text => `[...document.querySelectorAll('main .wk-context-entry, #project-chat, main .wk-review-work, main section[aria-label="Outgoing message"]')].some(el => el.textContent.includes(${JSON.stringify(text)}))`;
+const HIDDEN = 'Excerpt hidden until AIRK confirms the folders of this project.';
+/** Lets a test hold or fail the next reads of the project. The page reads it again as it does after it was restored. */
+function projectReads(service) {
+  const answer = service.answer, state = { hold: undefined, fail: false, reads: 0 };
+  service.answer = async (op, body) => {
+    if (op === 'project.describe') { state.reads++; await state.hold?.promise; }
+    return answer(op, body);
+  };
+  const exchange = service.exchange;
+  service.exchange = async request => {
+    if (request.operation === 'project.describe' && state.fail) {
+      await state.hold?.promise;
+      return { status: 503, envelope: { ok: false, error: { code: 'admin_service_unavailable', class: 'unavailable', retryable: true } } };
+    }
+    return exchange?.(request);
+  };
+  state.again = browser => browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+  return state;
+}
+
+test('excerpts are hidden while the project is read again, and everything is as it was when its folders are the same', options, async () => {
+  const service = turnService(), reads = projectReads(service), edited = 'The date comes last in this row.';
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer']);
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(IN_ENTRY(0, 'Edit excerpt'));
+    await user.type(`(${ENTRIES})[0].querySelector('textarea')`, edited);
+    await user.press(IN_ENTRY(0, 'Save excerpt'));
+    await user.press(IN_ENTRY(1, 'Pin'));
+    await user.type(MESSAGE, 'Which row writes the date?');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(`${MAIN_HAS('Included evidence')} && ${MAIN_HAS(edited)} && !${CHAT('Send')}.disabled`);
+    const other = await browser.evaluate(`document.querySelectorAll('main .review pre')[1].textContent`);
+
+    // The outgoing message hides the excerpts and cannot go out until the folders are confirmed.
+    reads.hold = Promise.withResolvers();
+    await reads.again(browser);
+    await user.see(`document.querySelector('main .review').innerText.includes(${JSON.stringify(HIDDEN)}) && ${CHAT('Send')}.disabled`);
+    assert.equal(await browser.evaluate(`${DRAWN(edited)} || ${DRAWN(other)}`), false);
+    await user.see(MAIN_HAS('Which row writes the date?'));
+    reads.hold.resolve();
+    await user.see(`${MAIN_HAS(edited)} && !${CHAT('Send')}.disabled`);
+    assert.equal(service.of('workbench.prepare_turn').length, 1, 'the preview is still the one that was made');
+    assert.equal(await browser.evaluate(MAIN_LACKS('The draft changed after this preview.')), true);
+
+    // An edit that is not saved yet waits out of sight, and comes back.
+    await user.press(MAIN_BUTTON('Edit selection'));
+    await user.press(IN_ENTRY(1, 'Edit excerpt'));
+    await user.type(`(${ENTRIES})[1].querySelector('textarea')`, 'Not saved yet.');
+    reads.hold = Promise.withResolvers();
+    await reads.again(browser);
+    await user.see(`${MAIN_HAS('Checking the folders of this project…')} && (${ENTRIES}).every(el => el.innerText.includes(${JSON.stringify(HIDDEN)}))`);
+    assert.equal(await browser.evaluate(`[${JSON.stringify(edited)}, ${JSON.stringify(other)}, 'Not saved yet.'].some(text => [...document.querySelectorAll('main .wk-context-entry, #project-chat')].some(el => el.textContent.includes(text) || [...el.querySelectorAll('textarea')].some(field => field.value === text)))`), false);
+    await user.press(`[...document.querySelectorAll('#project-chat [role=tab], #project-chat button')].find(el => el.textContent.startsWith('Context (2)'))`);
+    await user.see(`document.querySelector('#project-chat').innerText.includes(${JSON.stringify(HIDDEN)})`);
+    await captureScene(browser, 'browser-excerpts-checking');
+    assert.deepEqual(await browser.evaluate(`(${ENTRIES}).map(el => [...el.querySelectorAll('button')].map(button => button.textContent))`),
+      [['Pin', 'Remove item'], ['Unpin', 'Remove item']]);
+    assert.equal(await browser.evaluate(`(${ENTRIES})[0].innerText.includes('src/csv.rs')`), true, 'the name and the place stay');
+    reads.hold.resolve();
+    await user.see(`(${ENTRIES})[1].querySelector('textarea')?.value === 'Not saved yet.' && ${ENTRY_TEXT(0)} === ${JSON.stringify(edited)}`);
+    await user.press(IN_ENTRY(1, 'Cancel'));
+    assert.equal(await user.see(ENTRY_TEXT(1)), other);
+    assert.equal(await browser.evaluate(`(${ENTRIES})[1].innerText.includes('Pinned')`), true);
+    await user.press(`[...document.querySelectorAll('#project-chat [role=tab], #project-chat button')].find(el => el.textContent === 'Conversation')`);
+    assert.equal(await user.see(`${MESSAGE}?.value`), 'Which row writes the date?');
+  });
+});
+
+test('after a failed read of the project its excerpts stay hidden, Remove works, and Check again brings the rest back', options, async () => {
+  const service = turnService(), reads = projectReads(service);
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer']);
+    await user.type(MESSAGE, 'Which row writes the date?');
+    await user.press(MENU_ENTRY('Context'));
+    const [, second] = await browser.evaluate(`(${ENTRIES}).map(el => el.querySelector('pre').textContent)`);
+    reads.fail = true;
+    await reads.again(browser);
+    await user.see(`${MAIN_BUTTON('Check again')} && ${MAIN_HAS('Excerpts are hidden until AIRK confirms the folders of this project.')}`);
+    await captureScene(browser, 'browser-excerpts-unconfirmed');
+    assert.equal(await browser.evaluate(`${DRAWN(exporterText)} || ${DRAWN(second)}`), false);
+    assert.equal(await browser.evaluate(`${CHAT('Preview outgoing turn')}.disabled`), true, 'nothing is prepared from folders that are not confirmed');
+    await user.press(IN_ENTRY(0, 'Remove item'));
+    await user.see(`(${ENTRIES}).length === 1 && ${COUNT(1)}`);
+
+    // Another page keeps the excerpt hidden as well.
+    await user.press(MENU_ENTRY('Records'));
+    assert.equal(await browser.evaluate(DRAWN(second)), false);
+    await user.press(MENU_ENTRY('Context'));
+    reads.hold = Promise.withResolvers();
+    await user.press(MAIN_BUTTON('Check again'));
+    await user.see(`!${MAIN_BUTTON('Check again')} && ${MAIN_HAS('Checking the folders of this project…')}`);
+    reads.hold.resolve();
+    await user.see(`${MAIN_BUTTON('Check again')} && (${ENTRIES})[0].innerText.includes(${JSON.stringify(HIDDEN)})`);
+
+    reads.fail = false;
+    await user.press(MAIN_BUTTON('Check again'));
+    await user.see(`${ENTRY_TEXT(0)} === ${JSON.stringify(second)} && !${MAIN_BUTTON('Check again')}`);
+    assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
+    await user.see(`!${CHAT('Preview outgoing turn')}.disabled`);
+  });
+});
+
+test('the source card of a review hides its excerpt while the project is read again', options, async () => {
+  const service = turnService(), reads = projectReads(service);
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user);
+    await user.press(MENU_ENTRY('Records'));
+    await user.press(`[...document.querySelectorAll('main summary')].find(el => el.textContent === 'New review')`);
+    await user.press(MAIN_BUTTON('Compare two options and record a decision'));
+    const source = `document.querySelector('main [data-review-field="source"]')`;
+    await user.choose(source, await user.see(`[...${source}.options].map(option => option.value).find(Boolean)`));
+    await user.press(MAIN_BUTTON('Inspect source →'));
+    await user.see(DRAWN(exporterText));
+    reads.fail = true;
+    await reads.again(browser);
+    await user.see(`${MAIN_BUTTON('Check again')} && document.querySelector('main .wk-review-work').innerText.includes(${JSON.stringify(HIDDEN)})`);
+    assert.equal(await browser.evaluate(DRAWN(exporterText)), false);
+    await captureScene(browser, 'browser-review-source-unconfirmed');
+    reads.fail = false;
+    await user.press(MAIN_BUTTON('Check again'));
+    await user.see(DRAWN(exporterText));
+    assert.equal(await browser.evaluate(`!!${source}.value`), true, 'the review keeps its choice');
+  });
+});
+
 test('a preview or a Send that the service refuses for changed folders reads the project again, and the next preview goes out', options, async () => {
   const refuse = {};
   const service = turnService({ refuse });

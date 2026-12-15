@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { projectTree } from '../../ui/src/workbench/projectTree';
 import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
-import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { contextItem, withheldReason, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { CONTEXT_FULL, type ContextChange } from '../../ui/src/workbench/contextList';
 import { contextNotice, excerptNotice, forgottenNotice, initialContextView, originalLocation, pinNotice, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
 import { reviewRows } from '../../ui/src/workbench/searchPage';
@@ -113,13 +113,17 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   onWaiting?(waiting: { message: boolean; items: number; runningAgent?: string }): void;
   /** The service has other folders for this project than this page. */
   onChanged?(): void;
+  /** Excerpts stay hidden while the folders of the project are read again, and after that failed. */
+  foldersCheck?: 'checking' | 'failed';
   open(route: BrowserRoute, logIndex?: string): void; navigate(id: WorkbenchDestinationId): void;
   showIndexes(root?: string): void; showExistingIndex(id: string): void;
   projectMenu: JSX.Element; folders: string; notice?: JSX.Element; setup?: JSX.Element;
   /** A project page outside the Workbench, such as Management or Help. */
   other?: { title: string; content: JSX.Element };
   focusSearch: number; mainRef(node: HTMLElement | null): void }): JSX.Element {
-  const { project, route } = props;
+  const { project, route, foldersCheck } = props;
+  /** The items as the pages may draw them. What is sent or saved comes from `props.items`. */
+  const shownItems = useMemo(() => foldersCheck ? props.items.map((item): ContextItem => ({ ...item, withheld: 'project' })) : props.items, [props.items, foldersCheck]);
   const current = workbenchDestination(route), onSearch = current === 'search';
   const [outgoing, setOutgoing] = useState<OutgoingReview>();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -633,8 +637,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       scoringLines: contextScoringLines(preview.screen_context_scoring, id => byId.get(id)?.title),
       bytes: receipt.attachment_bytes,
       budget: receipt.attachment_budget_bytes,
-      excerpts,
-      prepared: attached ? undefined : attachment_utf8,
+      excerpts: foldersCheck ? excerpts.map(row => ({ ...row, text: withheldReason({ withheld: 'project' }) })) : excerpts,
+      prepared: attached || foldersCheck ? undefined : attachment_utf8,
       omissions,
       details: <details>
         <summary>Details</summary>
@@ -645,7 +649,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
           {attached?.map((row, at) => row.revision && <Fragment key={at}><dt>{row.title}</dt><dd>{indexedVersion(row.revision)}</dd></Fragment>)}
         </dl>
         {outgoing.instruction ? <><h3>Outgoing instructions</h3><pre>{outgoing.instruction.text}</pre></> : null}
-        {workbenchPresentation.TechnicalDetails({ value: preview, filename: 'airk-outgoing-preview.json', label: 'Prepared message as JSON' })}
+        {!foldersCheck && workbenchPresentation.TechnicalDetails({ value: preview, filename: 'airk-outgoing-preview.json', label: 'Prepared message as JSON' })}
       </details>,
       editSelection: () => { showContext(initialContextView); toContext(); },
       back: () => { toSearch(); setFocusAfterReview(n => n + 1); },
@@ -788,7 +792,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     return folder && originalLocation(folder, origin.source_relative_path);
   }
   const contextPage = workbench.ContextPage({
-    items: props.items, view: contextView, show: showContext, attached, attach: setAttached, limit: 4096,
+    items: shownItems, view: contextView, show: showContext, attached, attach: setAttached, limit: 4096,
     over: overLimit, closeOver: () => setOverLimit(undefined), source: sourceName,
     open: item => {
       const { origin, lines } = item.evidence;
@@ -822,12 +826,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     {valid ? <Fragment key="project">
       {outgoingView}
       {Object.entries(reviewHistory).map(([key, form]) => <div class="wk-review-work" key={key} hidden={shown !== form}>
-        {form.kind === 'run' && <RunEvidenceReview flow={form.flow} project={project} items={admittedReviewItems(project, props.items)}
+        {form.kind === 'run' && <RunEvidenceReview flow={form.flow} project={project} items={admittedReviewItems(project, shownItems)}
           report={turnReport?.scope===props.scopeKey?turnReport:undefined} openRecord={openSavedRecord} add={showSource} update={updateItem} search={()=>toSearch()}/>}
-        {form.kind === 'case' && <CaseReview active={shown === form} project={project} items={admittedReviewItems(project, props.items)} search={()=>toSearch()}
+        {form.kind === 'case' && <CaseReview active={shown === form} project={project} items={admittedReviewItems(project, shownItems)} search={()=>toSearch()}
           report={setCaseActivity} openRecord={openSavedRecord} findDecisions={findDecisions} add={showSource} update={updateItem}/>}
         {form.kind === 'editorial' && <EditorialReview project={project} flow={form.flow} step={form.step}
-          ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={admittedReviewItems(project, props.items)} update={updateItem} add={showSource} search={()=>toSearch()}
+          ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={admittedReviewItems(project, shownItems)} update={updateItem} add={showSource} search={()=>toSearch()}
           next={()=>openReview({ ...form, step: 'decision' })}/>}
       </div>)}
       <div class="wk-work" hidden={!plain || !onSearch}>
@@ -854,7 +858,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       </div>
       <div class="wk-work" hidden={!plain || current !== 'context'}>
         {fileView?.page === 'context' && fileCard}
-        <div hidden={fileView?.page === 'context'}>{contextPage}</div>
+        <div hidden={fileView?.page === 'context'}>
+          {foldersCheck === 'checking' && props.items.length > 0 && <p role="status">Checking the folders of this project…</p>}
+          {contextPage}</div>
       </div>
       <section class="wk-card wk-task" hidden={!plain || current !== 'activity'}>
         <div class="row-actions">{([['Run activity', false], ['Impact and agent facts', true]] as const).map(([label, value]) =>
@@ -958,7 +964,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       quiet={plain && current === 'context' && !fileView && workbench.contextOwnsPrimary(props.items, contextView)} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
       reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}
       openAgents={()=>{window.open(browserPath({space:'service',area:'manage',view:'agents'}),'_blank','noopener');}} openProfiles={()=>props.open({space:project.id,area:'manage',view:'agent-settings'})}
-      place={place} visible={valid || project.state === 'unindexed'} items={props.items}/></div>,
+      place={place} visible={valid || project.state === 'unindexed'} items={props.items} shownItems={shownItems} foldersCheck={foldersCheck}/></div>,
   })}
   {findingFolders && <FolderPicker
     title="Find unindexed folders"
