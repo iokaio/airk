@@ -256,6 +256,65 @@ class RehearsalTests(unittest.TestCase):
                                       self.root / "pointer", command,
                                       self.root / "uninstall.log", baselines, None)
 
+    def test_cleanup_removes_only_the_recorded_unchanged_foreign_marker(self):
+        folder = self.root / "upgrade-fixture"
+        program = folder / "program"
+        program.mkdir(parents=True)
+        marker = program / rehearse.FOREIGN
+        pointer = self.root / "pointer"
+        probe = {"identity": "fixture", "pointer": str(pointer)}
+        args = SimpleNamespace(disposable="fixture", name="fixture", human_sid=None, settings_baseline=[])
+        installed = {"install_id": "fixture", "locations": {"program": str(program)},
+                     "installed_by": {"installer": "portable"}}
+        other = program / "unlisted.txt"
+        other.write_bytes(b"leave in place")
+        for case in ("matching", "changed identity", "changed bytes", "bad baseline"):
+            with self.subTest(case=case):
+                marker.write_bytes(b"rehearsal marker")
+                entry = marker.stat()
+                saved = {"identity": [entry.st_dev, entry.st_ino], "sha256": rehearse.digest(marker)}
+                if case == "changed identity":
+                    replacement = program / "replacement"
+                    replacement.write_bytes(marker.read_bytes())
+                    os.replace(replacement, marker)
+                elif case == "changed bytes":
+                    marker.write_bytes(b"edited")
+                (folder / "receipt.json").write_text(json.dumps({
+                    "admitted_existing": False, "preflight": probe, "install_id": "fixture",
+                    "roots": installed["locations"], "foreign": saved, "mounts": [],
+                }), encoding="utf-8")
+
+                def verify(*args):
+                    self.assertTrue(marker.is_file())
+                    if case == "bad baseline":
+                        raise ValueError("Settings baseline refused")
+
+                def launch(*args, **kwargs):
+                    self.assertFalse(marker.exists())
+                    self.assertTrue(other.exists())
+                    return {"pending": True}
+
+                commands = SimpleNamespace(run=launch, retain=lambda: None)
+                with patch.object(rehearse, "ARTIFACTS", self.root), \
+                     patch.object(rehearse.platform, "node", return_value="fixture"), \
+                     patch.object(rehearse.platform, "system", return_value="Windows"), \
+                     patch.object(rehearse, "windows_probe", return_value=probe), \
+                     patch.object(rehearse, "read_install", return_value=installed), \
+                     patch.object(rehearse.mac, "Commands", return_value=commands), \
+                     patch.object(rehearse, "uninstall_command", return_value=["fixture"]), \
+                     patch.object(rehearse, "verify_settings_baselines", side_effect=verify), \
+                     patch.object(rehearse, "await_removal", return_value={}) as wait:
+                    if case == "matching":
+                        rehearse.cleanup(args)
+                        wait.assert_called_once()
+                    else:
+                        reason = "Settings baseline" if case == "bad baseline" else "Foreign canary changed"
+                        with self.assertRaisesRegex(ValueError, reason):
+                            rehearse.cleanup(args)
+                        self.assertTrue(marker.is_file())
+                        wait.assert_not_called()
+                    self.assertEqual(other.read_bytes(), b"leave in place")
+
     def test_inno_launcher_waits_for_its_terminal_result_and_checks_teardown(self):
         operation_id = "d" * 32
         await_result = rehearse.await_inno_removal

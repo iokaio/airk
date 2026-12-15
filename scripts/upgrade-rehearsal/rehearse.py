@@ -780,13 +780,22 @@ def windows_removal_probe(sid, program, task, path_entry):
     return json.loads(read_command(command).stdout)
 
 
-def native_purge(system, installed, pointer, commands, log, baselines, sid):
+def native_purge(system, installed, pointer, commands, log, baselines, sid, *, foreign_marker=None):
     command = uninstall_command(system, installed, log)
-    if installed["installed_by"]["installer"] == "inno":
+    inno = installed["installed_by"]["installer"] == "inno"
+    if inno:
         local = pointer.parents[2]  # Fixed LocalAppData/AIRK/install-pointer/current.json.
         before = inno_recovery_folders(local)
         targets = inno_installation_targets(installed)
-        verify_settings_baselines(baselines, sid)
+    verify_settings_baselines(baselines, sid)
+    if foreign_marker is not None:
+        marker = Path(installed["locations"]["program"]) / FOREIGN
+        if os.path.lexists(marker):
+            info = checked_file(marker)
+            require([info.st_dev, info.st_ino] == foreign_marker["identity"]
+                    and digest(marker) == foreign_marker["sha256"], "Foreign canary changed; preserving it.")
+            marker.unlink()
+    if inno:
         done = commands.run(command, timeout=300, allowed=range(256))
         if done.returncode:
             raise RemovalFailed(f"Windows removal launcher failed ({done.returncode}). Preserve {log}.")
@@ -797,7 +806,6 @@ def native_purge(system, installed, pointer, commands, log, baselines, sid):
                 f"Windows removal not confirmed. Teardown observations: {left}. Preserve {result['wrapper_result']}.")
         return dict(result, exit_code=0, remaining=left)
 
-    verify_settings_baselines(baselines, sid)
     pending = commands.run(command, timeout=300, json_result=True)
     return await_removal(pending, installed, pointer)
 
@@ -828,7 +836,7 @@ def cleanup(args):
     commands = mac.Commands(folder, report)
     try:
         result = native_purge(system, installed, pointer, commands, folder / "uninstall.log",
-                              args.settings_baseline, args.human_sid)
+                              args.settings_baseline, args.human_sid, foreign_marker=report.get("foreign"))
         report["cleanup_removal"] = dict(result, status="settled")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         report["cleanup_removal"] = unconfirmed_removal(error)
