@@ -4,7 +4,7 @@
 import { createCatalogRequests, type Item, type CatalogHeader } from './catalogRequests';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { type JSX } from 'preact';
-import { browserPath } from './browserRoutes';
+import { browserPath, managementBookmark } from './browserRoutes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
 import { call, type CallResult } from './api';
@@ -259,7 +259,9 @@ export function IndexList(props: Pick<PagesRequest, 'reload' | 'onRevision' | 'o
     <div class="actions">
       <button type="button" onClick={props.onAddFolder}>{TERMS.addFolder}</button>
       {props.onSetupGuide ? <button type="button" class="link" onClick={props.onSetupGuide}>Open the setup guide</button>
-        : <a href={currentSession()?.kind === 'browser' ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : '#help?guide=workbench-manage-indexes'}>Open the setup guide</a>}
+        : <a href={currentSession()?.kind === 'browser'
+          ? managementBookmark(browserPath({ space: 'service', area: 'manage', view: 'help' }), { guide: 'workbench-manage-indexes', library: 'installed' })
+          : '#help?guide=workbench-manage-indexes'}>Open the setup guide</a>}
     </div>
   </section>;
   return <Panel title="Indexes">

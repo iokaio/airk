@@ -497,6 +497,19 @@ test('a folder that may have been added keeps its original request when the page
     await see(button('Review setup'));
   }));
 
+test('the empty index list opens the installed setup guide at a reloadable Management bookmark', options, () =>
+  withCatalog(noFolders, async ({ browser, see, press }) => {
+    await see(shows('Add your first folder'));
+    await press(control('Open the setup guide'));
+    const guide = '/admin/spaces/service/manage/help#help?guide=workbench-manage-indexes&library=installed';
+    await see('location.pathname + location.hash === ' + JSON.stringify(guide));
+    const heading = '[...document.querySelectorAll("main h1, main h2, main h3")].some(node => node.textContent.trim() === "How do I set up and maintain indexes for Workbench?")';
+    await see(heading);
+    await browser.call('Page.reload');
+    await see(heading);
+    assert.equal(await browser.evaluate('location.search'), '');
+  }));
+
 test('Sign out ends the browser session', options, () =>
   withCatalog(twoProjects, async ({ see, press }) => {
     await press(`[...document.querySelectorAll('.wk-title-bar button')].find(node => node.textContent === 'Sign out')`);

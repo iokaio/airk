@@ -41,10 +41,13 @@ export async function projectShellFixture(files, { state = 'catalogued', beforeD
     if (request.method === 'GET' && path.startsWith('/admin/spaces/')) {
       return reply.writeHead(200, Object.fromEntries(csp.kinds.shell)).end(assets.get('index.html').bytes);
     }
-    if (request.method === 'POST' && path === '/admin/api/v1/session/logout' && logout) {
+    if (request.method === 'POST' && path === '/admin/api/v1/session/logout') {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      return logout({ method: request.method, path: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() }, reply);
+      const logoutRequest = { method: request.method, path: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() };
+      if (logout) return logout(logoutRequest, reply);
+      if (logoutRequest.body || request.headers['x-airk-request'] !== '1') return reply.writeHead(400).end();
+      return reply.writeHead(204, { 'Set-Cookie': 'airk_local=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0' }).end();
     }
     if (request.method === 'POST' && path.startsWith('/admin/api/v1/')) {
       const operation = path.split('/').at(-1);

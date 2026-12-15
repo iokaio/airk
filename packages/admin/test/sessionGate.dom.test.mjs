@@ -13,7 +13,7 @@ const application = (await build({
   stdin: { resolveDir: root, loader: 'tsx', contents: `
     import { render } from 'preact';
     import { App } from './src/app';
-    const kind = new URL(location.href).searchParams.get('gate');
+    const kind = location.hash.slice(1);
     render(<App initialGate={{kind}} browserView="service" />, document.querySelector('#app'));
   ` },
 })).outputFiles[0].contents;
@@ -35,7 +35,7 @@ test('the Management shell keeps the four session-end notices and their recovery
     browser = await browserHarness();
     for (const [kind, title, commands] of cases) {
       await t.test(kind, async () => {
-        const path = '/admin/spaces/service/manage/service?gate=' + kind;
+        const path = '/admin/spaces/service/manage/service#' + kind;
         await browser.call('Page.navigate', { url: fixture.origin + path });
         const notice = 'document.querySelector(".admin-session-gate")';
         await browser.observed(notice + '?.querySelector("h1").textContent === ' + JSON.stringify(title));

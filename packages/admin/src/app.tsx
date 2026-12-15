@@ -536,14 +536,13 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
               label: 'Report a problem', instruction: 'Open a project in Workbench, then open Help and choose Report a problem to prepare a draft.',
             } }} />
           : <>
-            {pageTitle && <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p>}
             <section class="panel gate admin-session-gate" aria-label="AIRK session">
               <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => gate.kind === 'service-unreachable' ? window.location.reload() : setPage('overview')} />
             </section>
             {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
           </>
           : <div key={sessionOwner.current.generation}>
-        {pageTitle && !ownHead ? <><p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p><h1>{pageTitle}</h1></> : null}
+        {pageTitle && !ownHead ? <h1>{pageTitle}</h1> : null}
         {workbenchAttempt?.route === route && (workbenchAttempt.state === 'checking'
           ? <p role="status">Checking projects for Workbench…</p>
           : <p class="alert" role="alert">AIRK could not check your projects. Choose Open Workbench to try again or{' '}

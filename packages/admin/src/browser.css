@@ -115,18 +115,6 @@
   margin: var(--airk-gap) 0;
   font-size: var(--airk-heading-size);
 }
-.admin-console .admin-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: var(--airk-gap);
-  min-height: var(--airk-row-height);
-  margin: 0;
-  color: var(--wk-muted);
-  border-bottom: 1px solid var(--wk-edge);
-}
-.admin-console .admin-breadcrumb strong {
-  color: var(--wk-ink);
-}
 .admin-console .wk-navigation {
   gap: 0;
   padding: var(--airk-gap);
