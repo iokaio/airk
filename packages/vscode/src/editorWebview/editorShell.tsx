@@ -187,11 +187,16 @@ function nodeLabel(nodes: readonly { id: string; label: string; children?: reado
 }
 
 /** The project of this window, and the line under it. */
-function projectPicker(state: SearchState, send: Send): { menu: JSX.Element; folders: string } {
+function projectPicker(state: SearchState, send: Send, retained?: { id: string; name: string }): { menu: JSX.Element; folders: string } {
   const step = state.step, projects = state.projects ?? [];
   const current = projects.find(row => row.id === state.project);
   if (step?.id === 'connecting') return { menu: <select aria-label="Project" disabled><option>Loading…</option></select>, folders: 'Loading projects…' };
   const blocked = step && step.id !== 'indexing' && step.id !== 'index-failed' && step.id !== 'index';
+  const stoppedProject = step?.id === 'start' ? current ?? retained : undefined;
+  if (stoppedProject) return {
+    menu: <select aria-label="Project" disabled><option value={stoppedProject.id}>{stoppedProject.name}</option></select>,
+    folders: 'AIRK Service is stopped',
+  };
   if (blocked || !projects.length) return { menu: <select aria-label="Project" disabled><option>No project</option></select>,
     folders: step?.id === 'folders' ? 'No project chosen' : step?.id === 'index' ? 'No indexed folders' : 'No folders yet' };
   const count = current?.indexes.length ?? 0;
@@ -199,7 +204,8 @@ function projectPicker(state: SearchState, send: Send): { menu: JSX.Element; fol
     menu: <select aria-label="Project" data-help-action="choose-project" value={current?.id ?? ''}
       onChange={event => {
         const value = event.currentTarget.value;
-        if (value === CHOOSE_FOLDERS) { event.currentTarget.value = current?.id ?? ''; send({ type: 'setup.folders' }); }
+        event.currentTarget.value = current?.id ?? '';
+        if (value === CHOOSE_FOLDERS) send({ type: 'setup.folders' });
         else send({ type: 'project', id: value });
       }}>
       {projects.map(row => <option key={row.id} value={row.id} selected={row.id === current?.id}>{row.name || 'Unnamed project'}</option>)}
@@ -218,7 +224,13 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const query = useRef<HTMLInputElement | null>(null);
   const heading = useRef<HTMLHeadingElement | null>(null);
   const c = state.composer, items = c.items.map(asItem), included = items.filter(item => !item.evidence.removed);
-  const reviewProject = state.reviewProjects?.find(row => row.id === state.project);
+  const liveReviewProject = state.reviewProjects?.find(row => row.id === state.project);
+  const lastReviewProject = useRef(liveReviewProject);
+  if (liveReviewProject) lastReviewProject.current = liveReviewProject;
+  else if (state.step?.id !== 'start' || (state.project && state.project !== lastReviewProject.current?.id)) {
+    lastReviewProject.current = undefined;
+  }
+  const reviewProject = liveReviewProject ?? lastReviewProject.current;
   // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
   const packet = c.preview?.request && !c.preview.blocked ? c.preview.request.packet_id : undefined;
   const seen = useRef<string>();
@@ -258,7 +270,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const indexName = (id: string) => state.roots.find(root => root.id === id)?.name
     ?? state.projects?.flatMap(row => row.indexes).find(index => index.id === id)?.name;
   const sourceName = (item: ContextItem) => 'screen_context' in item.evidence.origin ? 'From this screen' : indexName(item.evidence.origin.index_id) ?? 'Unavailable folder';
-  const { menu, folders } = projectPicker(state, send);
+  const { menu, folders } = projectPicker(state, send, reviewProject);
   const projectName = state.projects?.find(row => row.id === state.project)?.name || 'this project';
   const client = c.clients.find(row => row.id === c.selectedClient);
   const access = { folder: client?.workingDirectory ?? '', enforced: !!client?.writeRootEnforced, readOnly: c.helpChat };
@@ -345,13 +357,15 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
         node={node} clearNode={() => selectNode(undefined)} /></>
     : destination === 'evidence' ? <section class="wk-card wk-task"><EvidenceDesk key={state.tree?.binding} state={state} send={send} /></section>
     : destination === 'context' ? <>{contextPage}{compare}</>
-    : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} /> : !reviewProject
+    : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} showSearch={false} /> : !reviewProject
       ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}
-    {reviewProject && <EditorRecords key={reviewProject.binding + '/' + reviewProject.id} project={reviewProject}
-      destination={recordsPage && !searchOff ? destination : ''} items={items} send={send} navigation={state.navigation}
+    {reviewProject && <EditorRecords key={reviewProject.id} project={reviewProject} offline={!!searchOff}
+      transferNotice={state.recordTransferNotice} importRecovery={state.recordImportRecovery}
+      destination={recordsPage ? destination : ''} items={items} send={send} navigation={state.navigation}
       search={() => { go('search'); requestAnimationFrame(() => query.current?.focus()); }} records={() => go('records')} />}
   </>;
   const pending = turnInFlight(c) && !!c.pendingPermissions?.length;
+  const collapsed = !!state.collapsed && !(recordsPage && pending);
   const notices = [
     ...(state.notices ?? []).map(text => <div key={'n' + text}>{page.Notice(<span role="alert">{text}</span>,
       <button type="button" class="wk-link" onClick={() => send({ type: 'notice.close', text })}>Close</button>)}</div>),
@@ -366,9 +380,9 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     counts: { context: included.length }, link: id => '#' + id, navigate: go, files,
     notice: notices.length ? <>{notices}</> : null,
     work, beside: true,
-    collapsed: state.collapsed ? <span class="chat-closed"><button type="button" onClick={() => send({ type: 'collapse', collapsed: false })}>
+    collapsed: collapsed ? <span class="chat-closed"><button type="button" onClick={() => send({ type: 'collapse', collapsed: false })}>
       {pending || c.prompt.trim() ? <span class="dot" /> : null}{pending ? 'Chat · permission requested' : c.prompt.trim() ? 'Chat · draft' : 'Chat'}</button></span> : null,
-    conversation: <div hidden={!!state.collapsed}><EditorConversation state={state} send={send} items={items} catalog={catalog()}
+    conversation: <div hidden={collapsed}><EditorConversation state={state} send={send} items={items} catalog={catalog()}
       tab={tab} selectTab={setTab} reviewOpen={showReview} context={contextTab} secondaryPreview={recordsPage}
       collapse={() => send({ type: 'collapse', collapsed: true })} editContext={() => go('context')} /></div>,
   }) as JSX.Element;

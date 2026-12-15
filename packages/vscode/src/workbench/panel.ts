@@ -52,6 +52,7 @@ const itemsLeft = (count: number): string => count === 1 ? '1 item left the cont
 const screensLeft = (count: number): string => count === 1 ? '1 item left the context. It was read before the folders of this window changed.'
     : count + ' items left the context. They were read before the folders of this window changed.';
 /** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
+const IMPORT_SCOPE_CHANGED = 'Check Records in the original folder before importing that file again.';
 const CONVERSATION_COLLAPSED = 'airk.workbench.conversationCollapsed';
 const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
 const SEND_UNCONFIRMED = 'Send is unconfirmed. AIRK is checking the turn.';
@@ -174,6 +175,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly transfers = new RecordTransfers();
     private readonly imports = new RecordImports();
     private recordPageEpoch = 0;
+    private reviewWorkProject?: string;
     private readonly reviews = new ScopedReviewOperations({
         current: projectId => {
             if (this.disposed || !this.panel?.visible) return;
@@ -256,12 +258,18 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     projectChangeWouldLeaveWork(id: string): boolean {
         const c = this.state.composer;
-        return !!this.panel && this.currentProject() !== id && (this.composerHasActiveTurn()
-            || !!c.prompt.trim() || c.items.some(item => !item.removed) || c.preparing === true || !!c.preview);
+        const project = this.currentProject();
+        return !!this.panel && project !== id && (this.composerHasActiveTurn()
+            || !!c.prompt.trim() || c.items.some(item => !item.removed) || c.preparing === true || !!c.preview
+            || (!!project && this.reviewWorkProject === project) || this.reviews.hasPendingWrite()
+            || this.imports.hasUnconfirmed() || this.transfers.hasUnconfirmed(project));
     }
 
     private composerHasActiveTurn(): boolean {
-        return turnRunning(this.state.composer) || this.state.composer.sending === true;
+        const composer = this.state.composer;
+        // A missing owner observation does not settle the attempt.
+        return turnRunning({ ...composer, lost: false }) || composer.sending === true ||
+            (composer.lost === true && !composer.turn && !!composer.submission);
     }
 
     async stopForProjectChange(): Promise<boolean> {
@@ -271,6 +279,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     discardProjectDraft(): void {
+        this.reviewWorkProject = undefined;
+        this.dropImport(this.imports.discard());
         this.cancelPreview();
         this.closeNative();
         this.state = { ...this.state, composer: blankState().composer, turnActivity: undefined };
@@ -379,7 +389,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
      */
     private scopeChanged(): void {
         const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.deps.host.windowScope.managementSelection?.();
-        const running = turnRunning(composer) || composer.sending, searching = busy && !this.scopeBusy;
+        const running = this.composerHasActiveTurn(), searching = busy && !this.scopeBusy;
         this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
         this.unknownPermissions.clear(); this.activityAutoRead = undefined;
         if (!running) { this.turnTicket++; this.closeNative(); }
@@ -392,7 +402,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 && (!origin.project_ids.length || origin.project_ids.some(id => selection.project_ids.includes(id))));
         const left = composer.items.filter(item => !item.removed && !items.includes(item));
         const screens = left.filter(({ origin }) => 'screen_context' in origin).length, gone = left.length - screens;
-        const said = [...notices ?? [], ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED)),
+        const importDropped = selection && this.imports.selectionChanged(selection);
+        const said = [...notices ?? [], ...(importDropped ? [IMPORT_SCOPE_CHANGED] : []), ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED)),
             ...(gone ? [itemsLeft(gone)] : []), ...(screens ? [screensLeft(screens)] : [])];
         this.adding.clear();
         const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, ...draft } = composer;
@@ -1060,6 +1071,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
     }
 
+    private dropImport(dropped: boolean): void {
+        if (dropped && !this.state.notices?.includes(IMPORT_SCOPE_CHANGED)) {
+            this.state = { ...this.state, notices: [...this.state.notices ?? [], IMPORT_SCOPE_CHANGED] };
+        }
+    }
+
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
             || message.type === 'records.save' || message.type === 'records.recipes'
@@ -1070,7 +1087,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const selection = owner.managementSelection(), identity = owner.identity(), epoch = this.recordPageEpoch;
             const project = this.tree.reviewProjects().find(row => row.id === message.project && row.binding === message.scope);
             const current = () => !!identity && this.panel === panel && !!panel?.visible && !this.disposed
-                && vscode.workspace.isTrusted && this.deps.host.trusted() && owner.identity() === identity
+                && !this.step() && vscode.workspace.isTrusted && this.deps.host.trusted() && owner.identity() === identity
                 && this.currentProject() === message.project && this.recordPageEpoch === epoch;
             const deliver = (value: object) => {
                 if (this.panel === panel) void panel?.webview.postMessage({ type: 'records.result', ticket: message.ticket, ...value });
@@ -1092,7 +1109,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                         result = await this.transfers.run(this.deps.recordOwner, message.record, message.type === 'records.save', project, selection, current);
                         break;
                     case 'records.cancel-transfer':
-                        this.transfers.clear();
+                        this.transfers.clear(project.id);
+                        this.send();
                         break;
                     case 'records.import.preview': case 'records.import.apply':
                     case 'records.import.check': case 'records.import.cancel': {
@@ -1111,6 +1129,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 if (current()) deliver({ result });
             } catch (error) {
                 deliver({ error: current() ? messageOf(error) : 'The project changed. Try again in its Records or Activity page.' });
+            } finally {
+                if (message.type === 'records.save' || message.type === 'records.import.apply' ||
+                    message.type === 'records.import.check' || message.type === 'records.import.preview') this.send();
+            }
+            return;
+        }
+        if (message.type === 'review.work-state') {
+            if (message.project === this.currentProject()) {
+                this.reviewWorkProject = message.dirty ? message.project : undefined;
             }
             return;
         }
@@ -1261,7 +1288,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'page.left') {
             this.recordPageEpoch++;
-            this.transfers.clear();
+            this.transfers.clear(this.currentProject());
+            this.send();
             this.leaveFile();
             return;
         }
@@ -1666,7 +1694,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!current()) return false;
             if (codeOf(error) === 'workbench_turn_lost') {
                 const ended = this.state.composer.turn;
-                if (ended && !turnRunning(this.state.composer)) {
+                if (ended && !turnRunning({ ...this.state.composer, lost: false })) {
                     // AIRK already said that the turn ended, so a session that is gone afterwards changes nothing.
                     this.turn({ pendingPermissions: [], hint: undefined });
                     this.turnEnded({ turn: ended, permissions: [], transcript: this.state.composer.transcript });
@@ -1974,9 +2002,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!this.panel) return;
         const scoringLines = this.state.scoring && scoringStatusLines(this.state.scoring);
         const codeScoringMessage = this.state.codeScoring && searchScoringSummary(this.state.codeScoring);
-        const folders = this.folders();
-        void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(),
-            projects: this.tree.projectIndexes(), project: this.currentProject(), step: this.step(), elsewhere: this.state.results.filter(row => !this.inWindow(row)).map(row => row.id),
+        const folders = this.folders(), project = this.currentProject(), reviewProjects = this.tree.reviewProjects();
+        const scope = this.deps.host.windowScope.managementSelection?.();
+        const currentReview = reviewProjects.find(row => row.id === project);
+        if (scope && currentReview) this.dropImport(this.imports.reconcile(currentReview, scope));
+        void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects,
+            recordTransferNotice: this.transfers.notice(project), recordImportRecovery: project && this.imports.recovery(project),
+            projects: this.tree.projectIndexes(), project, step: this.step(), elsewhere: this.state.results.filter(row => !this.inWindow(row)).map(row => row.id),
             composer: { ...this.state.composer, folders, folder: this.folder() },
             exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }

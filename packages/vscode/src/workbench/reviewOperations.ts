@@ -21,6 +21,7 @@ export class ScopedReviewOperations {
         call(project:string, request:ProjectDispositionRequest): Promise<ProjectDispositionOutcome>;
     }) {}
 
+    hasPendingWrite(): boolean { return this.saving !== undefined; }
     clear(): void { this.generation++; this.witness=undefined; this.summary=undefined; this.binding=undefined; }
 
     private context(message: ReviewMessage): ReviewContext {
@@ -84,8 +85,8 @@ export class ScopedReviewOperations {
     }
 
     async perform(message:ReviewMessage): Promise<ProjectDispositionOutcome> {
-        if (this.saving && (message.intent.action==='save' || message.intent.action==='accept_case')) {
-            throw Error('Another review save is awaiting confirmation.');
+        if (this.saving && ['save', 'accept_case', 'reopen', 'reopen_case'].includes(message.intent.action)) {
+            throw Error('A review save is awaiting confirmation. Check Records when it finishes.');
         }
         const original=this.context(message);
         const key=JSON.stringify([message.scope,message.project,original.selection]);

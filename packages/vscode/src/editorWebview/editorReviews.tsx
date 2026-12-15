@@ -15,6 +15,9 @@ import { RecordedActivity, readRecordedTrail, type RecordedSession } from '../..
 import type { ReviewIntent, ReviewListMessage, ReviewListResult, ReviewMessage, ReviewProject } from '../workbench/reviewIntents';
 
 export type ReviewView = {page:'editorial';flow:ReviewFlow;step:ReviewStep} | {page:'run';flow:RunFlow} | {page:'case'} | {page:'records'};
+export function reviewKey(view: ReviewView) {
+    return view.page === 'run' || view.page === 'editorial' ? view.flow : view.page;
+}
 export function reviewTitle(view: ReviewView) {
     if (view.page==='editorial') return reviewLabels(view.flow,view.step);
     if (view.page==='run') return runLabels[view.flow];
@@ -48,15 +51,24 @@ function intentFor(req:ProjectDispositionRequest['request'],items:readonly Conte
 }
 
 const element=(tag:string,props:Record<string,unknown>|null,...children:ComponentChildren[])=>h(tag,props,...children);
-export function editorReviewHost(project: ReviewProject, items:()=>readonly ContextItem[], send: (message: Parameters<Send>[0] | { type: 'management.open'; screen: 'records' }) => void) {
-    const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void}>();
+export function editorReviewHost(project: ReviewProject | (() => ReviewProject), items:()=>readonly ContextItem[],
+    send: (message: Parameters<Send>[0] | { type: 'management.open'; screen: 'records' }) => void,
+    reviewWork?: ReviewHost<JSX.Element, ReviewProject>['reviewWork']) {
+    const selected = () => typeof project === 'function' ? project() : project;
+    const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void;timer:number;scope:string}>();
     const lists = new Map<string, { resolve(value: ReviewListResult): void; reject(reason: Error): void }>();
     const listeners=new Set<()=>void>();
     const call = (index: string, id: string, intent: ReviewIntent) => {
         const ticket = browserId();
         return new Promise<ProjectDispositionOutcome>((resolve, reject) => {
-            pending.set(ticket, {resolve, reject});
-            send({type:'review.call', ticket, scope:project.binding, project:project.id, index, id, intent});
+            const timedOut = () => {
+                pending.delete(ticket);
+                reject(Error('AIRK did not return the review result.'));
+            };
+            const timer = window.setTimeout(timedOut, 35000);
+            const { binding: scope, id: project } = selected();
+            pending.set(ticket, {resolve, reject, timer, scope});
+            send({type:'review.call', ticket, scope, project, index, id, intent});
         });
     };
     const host:ReviewHost<JSX.Element,ReviewProject>={
@@ -64,10 +76,10 @@ export function editorReviewHost(project: ReviewProject, items:()=>readonly Cont
         hooks:{useState,useRef,useLayoutEffect},workbench:reviewPresentation<JSX.Element>(element),
         composerIndexes:project=>project.members,
         projectSelection:(project,indexes)=>({namespace:project.namespace,expected_catalog_revision:project.revision,project_ids:[project.id],index_ids:indexes}),
-        verifyReviewWrites: true,
+        verifyReviewWrites: true, reviewWork,
         onSessionChange:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);},
         projectDisposition:(id,request)=>{
-            if (id!==project.id) throw Error('The project changed.');
+            if (id!==selected().id) throw Error('The project changed.');
             return call(request.index_id, request.id, intentFor(request.request, items()));
         },
         openRecordSettings: () => send({ type: 'management.open', screen: 'records' }),
@@ -76,11 +88,12 @@ export function editorReviewHost(project: ReviewProject, items:()=>readonly Cont
     const list = (index: string, cursor?: string) => new Promise<ReviewListResult>((resolve, reject) => {
         const ticket = browserId();
         lists.set(ticket, { resolve, reject });
-        send({ type: 'review.list', ticket, scope: project.binding, project: project.id, index, ...(cursor && { cursor }) });
+        const { binding: scope, id: project } = selected();
+        send({ type: 'review.list', ticket, scope, project, index, ...(cursor && { cursor }) });
     });
     function receive(event:MessageEvent) {
         const row=event.data;
-        if (row?.type === 'review.list.result' && row.scope === project.binding) {
+        if (row?.type === 'review.list.result' && row.scope === selected().binding) {
             const pendingList = lists.get(row.ticket);
             if (!pendingList) return;
             lists.delete(row.ticket);
@@ -88,17 +101,21 @@ export function editorReviewHost(project: ReviewProject, items:()=>readonly Cont
             else pendingList.resolve(row.result);
             return;
         }
-        if (row?.type!=='review.result' || row.scope!==project.binding) return;
+        if (row?.type!=='review.result') return;
         const call=pending.get(row.ticket);
-        if (!call) return;
+        if (!call || row.scope !== call.scope) return;
         pending.delete(row.ticket);
+        window.clearTimeout(call.timer);
         if (typeof row.error === 'string') call.reject(Object.assign(Error(row.error), { noSave: row.noSave === true }));
         else call.resolve(row.result);
     }
     return {editorial:createEditorialReview(host),run:createRunEvidenceReview(host),case:createCaseReview(host),records:createProjectDispositions(host), list, call,
         listen:()=>{window.addEventListener('message',receive);return ()=>{
             window.removeEventListener('message',receive);
-            for (const call of pending.values()) call.reject(Error('The review closed.'));
+            for (const call of pending.values()) {
+                window.clearTimeout(call.timer);
+                call.reject(Error('The review closed.'));
+            }
             pending.clear();
             for (const request of lists.values()) request.reject(Error('The review closed.'));
             lists.clear();
@@ -111,11 +128,19 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
     send: Parameters<typeof editorReviewHost>[2]; search():void;
     owner(name:string):void; activity(value:JSX.Element|undefined):void; next():void;
     add(item:ContextItem):boolean; update(item:ContextItem):void; report?:TurnReport;
-    openRecord?(id: string): void; visible?: boolean; witness?: { project: KnownSpace; read: RecordRead } }) {
+    openRecord?(id: string): void; findDecisions?(): void; visible?: boolean; witness?: { project: KnownSpace; read: RecordRead };
+    reviewWork?: ReviewHost<JSX.Element, ReviewProject>['reviewWork'] }) {
     const items=useRef(props.items); items.current=props.items;
-    const views=useMemo(()=>editorReviewHost(props.project,()=>items.current,props.send),[props.project.id,props.project.binding]);
+    const selected = useRef(props.project); selected.current = props.project;
+    const views=useMemo(()=>editorReviewHost(()=>selected.current,()=>items.current,props.send,props.reviewWork),[props.project.id]);
     useLayoutEffect(views.listen,[views]);
-    const [session, selectSession] = useState<RecordedSession>();
+    const [session, setSession] = useState<RecordedSession>();
+    const [visited, retainSession] = useState<RecordedSession[]>([]);
+    const sessionKey = (row: RecordedSession) => row.index + '/' + row.id;
+    function selectSession(next: RecordedSession) {
+        setSession(next);
+        retainSession(previous => previous.some(row => sessionKey(row) === sessionKey(next)) ? previous : [...previous, next]);
+    }
     const common={project:props.project,items:props.items,search:props.search,add:props.add,update:props.update,openRecord:props.openRecord};
     if (props.view.page==='editorial') return h(views.editorial,{...common,flow:props.view.flow,step:props.view.step,next:props.next,ownerChanged:props.owner});
     if (props.view.page==='run') return h(views.run,{...common,flow:props.view.flow,report:props.report});
@@ -123,14 +148,20 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
         const witness = props.witness;
         if (!witness) return null;
         return <>
+            {props.findDecisions && <button type="button" onClick={props.findDecisions}>Find saved decisions</button>}
             <RecordedActivity project={witness.project} readTool={witness.read} chooseSession={selectSession} visible={props.visible}/>
-            {session && h(views.case, { ...common, key: session.index + '/' + session.id, active: props.visible, report: props.activity,
-                witnessedRuns: { index: session.index, session: session.id, async read(binding, cursor) {
-                    if (binding.project !== witness.project.id || binding.index !== session.index || binding.session !== session.id)
-                        throw Error('Choose the current recorded session.');
-                    const { trail } = await readRecordedTrail(witness.project, session, { kinds: ['case_witness'], cursor }, witness.read);
-                    return trail.result;
-                } } })}
+            {visited.map(row => {
+                const active = props.visible && session && sessionKey(session) === sessionKey(row);
+                return <div key={sessionKey(row)} hidden={!active}>
+                    {h(views.case, { ...common, active, report: props.activity,
+                        witnessedRuns: { index: row.index, session: row.id, async read(binding, cursor) {
+                            if (!active || binding.project !== witness.project.id || binding.index !== row.index || binding.session !== row.id)
+                                throw Error('Choose the current recorded session.');
+                            const { trail } = await readRecordedTrail(witness.project, row, { kinds: ['case_witness'], cursor }, witness.read);
+                            return trail.result;
+                        } } })}
+                </div>;
+            })}
         </>;
     }
     return h(views.records,{project:props.project,items:props.items,newDecision:true});

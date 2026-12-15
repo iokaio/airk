@@ -25,7 +25,7 @@ export const blankReview: ReviewDraft = {
   subject: '', firstTitle: '', firstText: '', firstWork: '', secondTitle: '', secondText: '', secondWork: '', owner: '', rationale: '', revisions: '', author: '', source: '', editedSource: '', openIssue: '',
 };
 
-export function missingEditorialInputs(step: ReviewStep, draft: ReviewDraft, governingSource: boolean, saveIndex: boolean): MissingReviewInput[] {
+export function missingEditorialInputs(step: ReviewStep, draft: ReviewDraft, governingSource: boolean, saveIndex: boolean, editedSource?: 'missing' | 'same'): MissingReviewInput[] {
   const missing: MissingReviewInput[] = [];
   if (!draft.subject.trim()) missing.push({ field: 'subject', message: 'Enter the question or section.' });
   if (!draft.firstText.trim()) missing.push({ field: 'firstText', message: 'Describe the first option or current wording.' });
@@ -33,6 +33,9 @@ export function missingEditorialInputs(step: ReviewStep, draft: ReviewDraft, gov
   if (!draft.owner.trim()) missing.push({ field: 'owner', message: 'Enter the decision owner or evidence summary.' });
   if (!draft.rationale.trim()) missing.push({ field: 'rationale', message: 'Describe the rationale or scope of the evidence.' });
   if (!governingSource) missing.push({ field: 'source', message: 'Choose a governing source from this project.' });
+  if (editedSource) missing.push({ field: 'editedSource', message: editedSource === 'same'
+    ? 'Choose an edited source distinct from the governing source.'
+    : 'Choose the edited source from this project.' });
   if (step === 'decision') {
     if (!draft.author.trim()) missing.push({ field: 'author', message: 'Enter who is recording the review.' });
     if (!saveIndex) missing.push({ field: 'index', message: 'Choose where to save the review.' });

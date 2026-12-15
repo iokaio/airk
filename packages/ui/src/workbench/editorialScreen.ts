@@ -4,8 +4,8 @@ import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
-import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -58,17 +58,20 @@ export function createEditorialReview<N, Project extends {
         const items = props.items.filter(item => !item.evidence.removed);
         const governing = items.find(item => item.key === draft.source);
         const redline = flow === 'wording' && step === 'draft';
-        const source = redline ? items.find(item => item.key === draft.editedSource) : governing;
+        const edited = items.find(item => item.key === draft.editedSource);
+        const source = redline ? edited : governing;
         const inspected = inspection === 'governing' ? governing : inspection === 'current' ? source : undefined;
         useLayoutEffect(() => inspect(undefined), [step, source?.key, governing?.key]);
         useLayoutEffect(() => props.ownerChanged(draft.owner), [draft.owner, props.ownerChanged]);
         function rootName(item?: ContextItem) {
             const origin = item?.evidence.origin;
-            return origin && 'index_id' in origin ? members.find(member => member.id === origin.index_id)?.name : undefined;
+            return origin && 'index_id' in origin && origin.project_ids.includes(project.id) ? members.find(member => member.id === origin.index_id)?.name : undefined;
         }
         const sourceRoot = rootName(source);
         const focusInput = useReviewInputFocus(host.hooks, 'data-review-field', editing, () => setEditing(true));
-        const missing = missingEditorialInputs(step, draft, !!rootName(governing), !!index);
+        const samePassage = indexedPassageIdentity(edited) === indexedPassageIdentity(governing);
+        const editedSource = flow !== 'wording' ? undefined : !rootName(edited) ? 'missing' : samePassage ? 'same' : undefined;
+        const missing = missingEditorialInputs(step, draft, !!rootName(governing), !!index, editedSource);
         const ready = missing.length === 0;
         function edit<K extends keyof ReviewDraft>(field: K, value: ReviewDraft[K]) {
             setDraft(prior => ({ ...prior, [field]: value }));
@@ -134,6 +137,7 @@ export function createEditorialReview<N, Project extends {
             step === 'decision' && h('p', null, 'This saves the decision and its sources.'),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
         const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
+        useReviewWork(host, !!attempt.current?.recovery || busy || (!confirmed && Object.values(draft).some(Boolean)));
         const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),

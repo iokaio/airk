@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
-import { describe, indexes, namespace, project, query } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, namespace, passages, project, query, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { CARD, CARD_BUTTON, CARD_SAYS, indexedFile, retryPath } from './workbenchFileFixture.mjs';
 import {
   DARK_SWITCH, MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF,
@@ -578,6 +578,9 @@ test('a decision save with a missing reply checks its exact record and never res
     await user.type(field('note'), 'Check retry limits.');
     await user.press(`document.querySelector('[aria-label="Review decisions"] form button.wk-primary')`);
     await user.see(MAIN_SAYS('AIRK could not confirm the save.'));
+    await user.press(MAIN_BUTTON('Close decision form'));
+    await user.press(MAIN_BUTTON('New decision'));
+    await user.see(`${field('note')}.value === 'Check retry limits.'`);
     await user.press(MAIN_BUTTON('Check Records'));
     await user.see(`${MAIN_BUTTON('Check Records')} && !${MAIN_BUTTON('Check Records')}.disabled`);
     assert.equal(requests.length, 2);
@@ -600,18 +603,106 @@ test('a decision save with a missing reply checks its exact record and never res
   });
 });
 
+
+test('browser review forms retain the original pending save through another review and another page', options, async () => {
+  const requests = [];
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer', 'Payments']);
+    const chooser = `[...document.querySelectorAll('main details')].find(node => node.checkVisibility() && node.querySelector('summary')?.textContent === 'New review')`;
+    async function open(name) {
+      await user.open(chooser);
+      await user.press(MAIN_BUTTON(name));
+    }
+    const visibleField = (family, field) =>
+      `[...document.querySelectorAll('[data-${family}-field="${field}"]')].find(node => node.checkVisibility())`;
+    async function choose(family, field, option) {
+      const select = visibleField(family, field);
+      const value = await user.see(`${select}?.options[${option}]?.value`);
+      await user.choose(select, value);
+    }
+    const journeys = [
+      { name: 'Review a change against its evidence', action: 'Record change review', family: 'run', candidate: true },
+      { name: 'Check a recorded run’s result', action: 'Record run review', family: 'run' },
+      { name: 'Compare two options and record a decision', action: 'Save recommendation', family: 'review' },
+      { name: 'Review documentation wording', action: 'Accept wording', family: 'review', wording: true },
+    ];
+    for (const journey of journeys) {
+      await user.press(MENU_ENTRY('Records'));
+      await open(journey.name);
+      const { family } = journey;
+      const fields = family === 'run'
+        ? { title: 'Retry check', scope: 'Build 7', followup: 'Check delay', author: 'Harbor QA' }
+        : { subject: 'Retry scope', firstText: 'Switch now', secondText: 'Wait for Stop', owner: 'Harbor QA', rationale: 'Keep scope', author: 'Harbor QA' };
+      for (const [name, value] of Object.entries(fields)) await user.type(visibleField(family, name), value);
+      await choose(family, 'source', 1);
+      if (family === 'run') {
+        await choose(family, 'log', 2);
+        if (journey.candidate) await choose(family, 'candidate', 3);
+      } else {
+        if (journey.wording) {
+          const preview = MAIN_BUTTON('Review draft');
+          await user.see(`${preview}.disabled && ${MAIN_BUTTON('Choose the edited source from this project.')}`);
+          await user.press(MAIN_BUTTON('Choose the edited source from this project.'));
+          assert.equal(await browser.evaluate(`document.activeElement === ${visibleField(family, 'editedSource')}`), true);
+          await choose(family, 'editedSource', 2);
+        }
+        await user.press(MAIN_BUTTON('Review draft'));
+      }
+      const count = requests.length;
+      await user.press(MAIN_BUTTON(journey.action));
+      await user.see(MAIN_SAYS('AIRK could not confirm the save.'));
+      assert.equal(requests.length, count + 1);
+      const save = requests.at(-1);
+      await user.press(MENU_ENTRY('Search'));
+      await user.press(MENU_ENTRY('Records'));
+      await open('Check expected output');
+      await user.press(MENU_ENTRY('Search'));
+      await user.press(MENU_ENTRY('Records'));
+      await open(journey.name);
+      await user.press(MAIN_BUTTON('Check Records'));
+      await user.see(MAIN_SAYS('The review was not found in Records.'));
+      const check = requests.at(-1);
+      assert.deepEqual([check.index_id, check.id, check.request.action], [save.index_id, save.id, 'reopen']);
+      assert.equal(requests.length, count + 2);
+    }
+  }, (operation, body) => {
+    if (operation === 'search.call' && body.method?.tools_call?.tool === 'airk_search') return passages(operation, body, true);
+    if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation) ||
+      (operation === 'search.call' && /^airk_(read_file|query_scope)$/.test(body.method?.tools_call?.tool) &&
+        Array.isArray(body.method.tools_call.arguments.index_ids))) {
+      return respond(operation, body, true);
+    }
+  }, ({ operation, body }) => {
+    if (operation !== 'workbench.record.disposition') return;
+    requests.push(body);
+    if (body.request.action === 'reopen') return { envelope: { result: { status: 'missing' } } };
+    return { status: 503, envelope: { ok: false, error: { code: 'workbench_records_request_failed',
+      class: 'unavailable', retryable: false } } };
+  });
+});
+
 test('a browser case review reads witnesses in its chosen recording folder and keeps a newer list after a late reply', options, async () => {
   const delayed = Promise.withResolvers();
-  const session = '41'.repeat(16), run = '42'.repeat(16);
+  const session = '41'.repeat(16), run = '42'.repeat(16), caseId = '45'.repeat(32);
+  const [folder] = indexes;
+  const executable = '12'.repeat(32), fixtureHash = '34'.repeat(32);
+  const fixture = { index_id: folder.id, source_root_id: folder.rootId, source_relative_path: 'src/csv.rs',
+    publication: folder.publication.token, content_sha256: fixtureHash, lines: null };
   let reads = 0;
-  const request = [];
-  const runButton = `[...document.querySelectorAll('[data-case-field="run"]')].find(node => node.checkVisibility()&&node.textContent.includes("fixtures/retry.docx"))`;
+  const request = [], dispositions = [];
+  const runButton = `[...document.querySelectorAll('[data-case-field="run"]')].find(node => node.checkVisibility()&&node.textContent.includes("src/csv.rs"))`;
   try {
-    await withWorkbench(recordsAddress, async ({ browser, user }) => {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await addPassages(user);
+      await user.press(MENU_ENTRY('Records'));
       await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
       await user.press(MAIN_BUTTON('Review a witnessed test case'));
       await user.press(MAIN_BUTTON('Find recorded sessions'));
       await user.press(MAIN_BUTTON('Session 1'));
+      await user.press(MAIN_BUTTON('Find saved decisions'));
+      await user.see('document.querySelector("section[aria-label=Records] select")?.value === "decision"');
+      await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
+      await user.press(MAIN_BUTTON('Review a witnessed test case'));
       await user.press(MAIN_BUTTON('Find witnessed runs'));
       await user.see(MAIN_SAYS('Finding witnessed runs…'));
       await user.press(MAIN_BUTTON('Close witnessed runs'));
@@ -623,6 +714,35 @@ test('a browser case review reads witnesses in its chosen recording folder and k
         { session, recording_index: indexes[0].id, capture: 'outline', kinds: ['case_witness'] },
         { session, recording_index: indexes[0].id, capture: 'outline', kinds: ['case_witness'] },
       ]);
+      await user.press(runButton);
+      const field = name => `document.querySelector('[data-case-field="${name}"]')`;
+      await user.see(`${field('build')}?.value === '' && ${field('fixture')}?.value === ''`);
+      await user.choose(field('source'), await user.see(`${field('source')}?.options[1]?.value`));
+      for (const [name, hash] of [['build', executable], ['fixture', fixtureHash]]) {
+        await user.press(field(name));
+        await browser.call('Input.insertText', { text: hash });
+        await user.see(`${field(name)}.value === ${JSON.stringify(hash)}`);
+      }
+      await user.type(field('present'), 'Harbor');
+      await user.type(field('absent'), 'Unsafe');
+      await user.type(field('author'), 'Harbor QA');
+      await user.type(field('note'), 'One fixture');
+      await user.press(MAIN_BUTTON('Check this case'));
+      await user.press(MAIN_BUTTON('Accept this case'));
+      await user.see(MAIN_SAYS('AIRK could not confirm the save.'));
+      await user.press(MAIN_BUTTON('Find saved decisions'));
+      await user.see('document.querySelector("section[aria-label=Records] select")?.value === "decision"');
+      await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
+      await user.press(MAIN_BUTTON('Check expected output'));
+      await user.press(MENU_ENTRY('Search'));
+      await user.press(MENU_ENTRY('Records'));
+      await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
+      await user.press(MAIN_BUTTON('Review a witnessed test case'));
+      await user.press(MAIN_BUTTON('Check Records'));
+      await user.see(MAIN_SAYS('The decision was not found in Records.'));
+      assert.deepEqual(dispositions.map(value => value.request.action), ['read_case_run', 'qualify_case', 'accept_case', 'reopen_case']);
+      assert.equal(dispositions.at(-2).id, dispositions.at(-1).id);
+      assert.equal(dispositions.at(-2).index_id, dispositions.at(-1).index_id);
     }, async (operation, body) => {
       if (operation !== 'search.call') return;
       const { tool, arguments: args } = body.method.tools_call;
@@ -631,7 +751,7 @@ test('a browser case review reads witnesses in its chosen recording folder and k
       if (tool !== 'trail_query') return;
       const witness = { row: { id: run, index_id: indexes[0].id, session_id: session, status: 'observed',
         observed_at_ms: 1796820000000, witness: { kind: 'workbench_host', observation_id: run },
-        event: { kind: 'case_witness', project_id: project, fixture: { source_relative_path: 'fixtures/retry.docx' }, format: 'manuscript_docx' } } };
+        event: { kind: 'case_witness', project_id: project, fixture, format: 'manuscript_docx' } } };
       let events = [witness];
       if (args.kinds) {
         request.push(args);
@@ -639,6 +759,19 @@ test('a browser case review reads witnesses in its chosen recording folder and k
       }
       return packet({ schema: 'airk.workbench.trail-query/1', result: { status: events.length ? 'found' : 'empty',
         index_id: indexes[0].id, session_id: session, events, gaps: [], next_cursor: null } });
+    }, ({ operation, body }) => {
+      if (operation !== 'workbench.record.disposition') return;
+      dispositions.push(body);
+      switch (body.request.action) {
+        case 'read_case_run': return { envelope: { result: { status: 'case_run_detail', run_id: run, availability: { status: 'qualified' },
+          receipt: { case_id: caseId, project_id: project, format: 'manuscript_docx',
+            build: { artifact_sha256: executable, relative_path: 'render' }, fixture,
+            output: { locator: 'run-output.docx', content_sha256: '56'.repeat(32) }, exit_code: 0, assertions: [] } } } };
+        case 'qualify_case': return { envelope: { result: { status: 'case_qualified', case_id: caseId, run_id: run } } };
+        case 'accept_case': return { status: 503, envelope: { ok: false, error: { code: 'workbench_records_request_failed',
+          class: 'unavailable', retryable: false } } };
+        case 'reopen_case': return { envelope: { result: { status: 'missing' } } };
+      }
     });
   } finally { delayed.resolve(); }
 });

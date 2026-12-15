@@ -7,7 +7,7 @@ import { browserId, type ContextItem } from '../../../ui/src/workbench/composeDr
 import { caseReason } from '../../../ui/src/workbench/caseReview';
 import type { SearchState } from '../workbench/contracts';
 import type { ReviewProject } from '../workbench/reviewIntents';
-import { EditorReview, editorReviewHost, reviewTitle, type ReviewView } from './editorReviews';
+import { EditorReview, editorReviewHost, reviewKey, reviewTitle, type ReviewView } from './editorReviews';
 
 type Send = (message: Record<string, unknown>) => void;
 const reviewChoices = [
@@ -19,26 +19,34 @@ const reviewChoices = [
   ['Review documentation wording', { page: 'editorial', flow: 'wording', step: 'draft' }],
 ] as const satisfies readonly (readonly [string, ReviewView])[];
 
-export function EditorRecords({ project, destination, items, send, search, records, navigation }: {
+export function EditorRecords({ project, destination, items, send, search, records, navigation, offline,
+  transferNotice, importRecovery }: {
   project: ReviewProject; destination: string; items: ContextItem[]; send: Send; search(): void; records(): void;
   navigation?: SearchState['navigation'];
+  offline: boolean; transferNotice?: string; importRecovery?: string;
 }) {
   const [selected, select] = useState<string>();
   const [review, setReview] = useState<ReviewView>();
+  const [visitedReviews, visitReview] = useState<Record<string, ReviewView>>({});
+  const work = useRef(new Set<object>());
+  const reviewWork = useMemo(() => (form: object, pending: boolean) => {
+    if (pending) work.current.add(form);
+    else work.current.delete(form);
+    send({ type: 'review.work-state', project: project.id, dirty: work.current.size > 0 });
+  }, [project.id]);
   const [reviewOpen, showReview] = useState(false);
   const [owner, setOwner] = useState('');
-  const [changeReviews, setChangeReviews] = useState<{ type: 'change_report'; sequence: number }>();
+  const [recordType, setRecordType] = useState<{ type: 'change_report' | 'decision'; sequence: number }>();
   const helpReview = navigation?.review;
   useLayoutEffect(() => {
-    if (helpReview === 'review-architecture') setReview(reviewChoices[4][1]);
-    if (helpReview === 'review-change') setReview(reviewChoices[0][1]);
-    if (helpReview === 'review-case') setReview(reviewChoices[3][1]);
-    if (helpReview === 'review-wording') setReview(reviewChoices[5][1]);
-    if (helpReview) showReview(true);
+    if (helpReview === 'review-architecture') openReview(reviewChoices[4][1]);
+    if (helpReview === 'review-change') openReview(reviewChoices[0][1]);
+    if (helpReview === 'review-case') openReview(reviewChoices[3][1]);
+    if (helpReview === 'review-wording') openReview(reviewChoices[5][1]);
   }, [navigation?.sequence]);
   const active = destination === 'records' || destination === 'activity';
   const current = useRef(active);
-  current.current = active;
+  current.current = active && !offline;
   const draft = useRef(items);
   draft.current = items;
   const views = useMemo(() => editorReviewHost(project, () => draft.current, message => send({ ...message })), [project.binding, project.id]);
@@ -83,16 +91,25 @@ export function EditorRecords({ project, destination, items, send, search, recor
 
   function openReview(view: ReviewView) {
     setOwner('');
-    setReview(view);
+    const key = reviewKey(view), prior = visitedReviews[key];
+    const next = view.page === 'editorial' && prior?.page === 'editorial' && prior.step === 'decision' ? prior : view;
+    setReview(next);
+    visitReview(previous => ({ ...previous, [key]: next }));
     showReview(true);
   }
 
   function renderReview(view: ReviewView, visible = true) {
-    return <EditorReview key={view.page === 'run' ? view.flow : view.page === 'editorial' ? view.flow : view.page}
+    return <EditorReview key={reviewKey(view)} reviewWork={reviewWork}
       view={view} project={project} items={items} send={message => send({ ...message })} search={search}
       visible={visible} witness={{ project: space, read }} owner={setOwner}
       openRecord={id => { showReview(false); select(id); records(); }} activity={() => {}}
-      next={() => { if (view.page === 'editorial') setReview({ ...view, step: 'decision' }); }}
+      findDecisions={() => {
+        setRecordType(previous => ({ type: 'decision', sequence: (previous?.sequence ?? 0) + 1 }));
+        showReview(false);
+        select(undefined);
+        records();
+      }}
+      next={() => { if (view.page === 'editorial') openReview({ ...view, step: 'decision' }); }}
       add={item => {
         const retained = items.find(row => row.key === item.key);
         if (!retained) return false;
@@ -141,58 +158,78 @@ export function EditorRecords({ project, destination, items, send, search, recor
     transfer: record => <RecordExport record={record} call={request.call}/>,
   };
   return <div class="wk-record-work" hidden={!active}>
+    <fieldset class="wk-record-controls" disabled={offline}>
     <div hidden={destination !== 'records' || reviewOpen}>
       {recipeNotice && <p role="alert">{recipeNotice}</p>}
-      <RecordsPage project={space} visible={destination === 'records' && !reviewOpen} bookmark={selected} open={select} host={host}
-        decision={opened => opened ? renderReview({ page: 'records' }) : <></>}
+      <RecordsPage project={space} visible={destination === 'records' && !reviewOpen} paused={offline} bookmark={selected} open={select} host={host} statusNotice={transferNotice}
+        decision={opened => renderReview({ page: 'records' }, opened)}
         actions={<>
           <button type="button" onClick={() => showImport(true)}>Import records…</button>
           <button type="button" onClick={() => void recipe()}>Saved searches and workflow guides…</button>
         </>}
-        typeRequest={changeReviews} reviewLauncher={<details><summary>New review</summary><div class="wb-actions">
+        typeRequest={recordType} reviewLauncher={<details><summary>New review</summary><div class="wb-actions">
           {reviewChoices.map(([label, view]) => <button key={label} type="button" onClick={() => openReview(view)}>{label}</button>)}
         </div></details>}>
-        {importOpen && <RecordImport project={space} call={request.call} close={() => showImport(false)}/>}
+        {(importOpen || importRecovery) && <RecordImport project={space} recovery={importRecovery}
+          call={request.call} close={() => showImport(false)}/>}
       </RecordsPage>
     </div>
     <div hidden={destination !== 'activity' || reviewOpen}>
       <div class="wb-actions">
         <button type="button" onClick={() => {
-          setChangeReviews(previous => ({ type: 'change_report', sequence: (previous?.sequence ?? 0) + 1 }));
+          setRecordType(previous => ({ type: 'change_report', sequence: (previous?.sequence ?? 0) + 1 }));
           select(undefined);
           records();
         }}>Saved change reviews</button>
         <button type="button" onClick={() => openReview({ page: 'run', flow: 'patch' })}>New change review</button>
         <button type="button" class="wk-link" onClick={() => send({ type: 'management.open', screen: 'records' })}>Record settings</button>
       </div>
-      <RecordedActivity project={space} visible={destination === 'activity' && !reviewOpen} readTool={read}/>
+      <RecordedActivity project={space} visible={destination === 'activity' && !reviewOpen} paused={offline} readTool={read}/>
     </div>
-    {review && <section class="wk-review-work" aria-label={reviewTitle(review).page} hidden={!active || !reviewOpen}>
-      <button type="button" onClick={() => showReview(false)}>Back to {destination === 'activity' ? 'Activity' : 'Records'}</button>
-      {owner && <p>{owner}</p>}
-      {renderReview(review, active && reviewOpen)}
-    </section>}
+    {Object.entries(visitedReviews).map(([key, view]) => {
+      const showing = active && reviewOpen && review === view;
+      return <section key={key} class="wk-review-work" aria-label={reviewTitle(view).page} hidden={!showing}>
+        <button type="button" onClick={() => showReview(false)}>Back to {destination === 'activity' ? 'Activity' : 'Records'}</button>
+        {showing && owner && <p>{owner}</p>}
+        {renderReview(view, showing)}
+      </section>;
+    })}
+    </fieldset>
   </div>;
 }
 
 type RecordCall = <T>(payload: Record<string, unknown>) => Promise<T>;
 
-function RecordImport({ project, call, close }: { project: KnownSpace; call: RecordCall; close(): void }) {
-  const folders = project.members.filter(member => member.roots.length);
-  const [index, select] = useState('');
+function RecordImport({ project, recovery, call, close }: { project: KnownSpace; recovery?: string; call: RecordCall; close(): void }) {
+  const folders = project.members.filter(member => member.roots.length && member.roots.every(root => !root.missing));
+  const [index, select] = useState(recovery ?? '');
   const [classes, setClasses] = useState<readonly RecipeImportClass[]>(recipeImportClasses);
   const [preview, setPreview] = useState<ReturnType<typeof recipeImportPlan>>();
   const [file, setFile] = useState<{ name: string; bundle: string }>();
   const [outcomes, setOutcomes] = useState<ReturnType<typeof recipeImportItems>>([]);
-  const [phase, setPhase] = useState<'preview' | 'apply' | 'check' | 'unconfirmed'>();
+  const [phase, setPhase] = useState<'preview' | 'apply' | 'check' | 'unconfirmed' | undefined>(recovery ? 'unconfirmed' : undefined);
   const [problem, setProblem] = useState('');
   const generation = useRef(0);
   useLayoutEffect(() => () => { generation.current++; }, []);
   const folder = folders.find(folder => folder.id === index);
+  const [selectedScope, retainScope] = useState<string>();
+  const folderScope = folder && JSON.stringify(folder.roots.map(root => root.id).sort());
+  useLayoutEffect(() => {
+    if (!index || (folder && (!selectedScope || selectedScope === folderScope))) return;
+    generation.current++;
+    setPreview(undefined);
+    setFile(undefined);
+    setOutcomes([]);
+    setPhase(undefined);
+    setProblem('Check Records in the original folder before importing that file again.');
+    select('');
+    retainScope(undefined);
+  }, [index, folderScope, selectedScope]);
   const locked = phase !== undefined;
   async function review(file: File) {
     const ticket = ++generation.current;
     setPhase('preview');
+    retainScope(folderScope);
     setFile(undefined);
     setPreview(undefined);
     setOutcomes([]);
@@ -214,27 +251,36 @@ function RecordImport({ project, call, close }: { project: KnownSpace; call: Rec
   }
   async function apply() {
     if (!file || locked) return;
+    const ticket = ++generation.current;
     setPhase('apply');
     setPreview(undefined);
     setProblem('');
     try {
       const reply = await call<{ result: unknown }>({ type: 'records.import.apply', index });
+      if (ticket !== generation.current) return;
       setOutcomes(recipeImportItems(file.bundle, reply.result));
       setPhase(undefined);
     } catch {
+      if (ticket !== generation.current) return;
       setProblem('AIRK could not confirm the import. Check saved records before importing again.');
       setPhase('unconfirmed');
     }
   }
   async function check() {
-    if (!file || phase !== 'unconfirmed') return;
+    if (!index || phase !== 'unconfirmed') return;
+    const ticket = ++generation.current;
     setPhase('check');
     setProblem('');
     try {
-      const reply = await call<{ plan: unknown }>({ type: 'records.import.check', index });
-      setPreview(recipeImportPlan(file.bundle, reply.plan));
+      const reply = await call<{ plan: unknown; bundle?: string }>({ type: 'records.import.check', index });
+      if (ticket !== generation.current) return;
+      const bundle = reply.bundle ?? file?.bundle;
+      if (!bundle) throw Error('AIRK could not read the original bundle.');
+      setFile({ name: file?.name ?? 'Originally reviewed bundle', bundle });
+      setPreview(recipeImportPlan(bundle, reply.plan));
       setPhase(undefined);
     } catch (error) {
+      if (ticket !== generation.current) return;
       setProblem(error instanceof Error ? error.message : 'AIRK could not check which records were imported.');
       setPhase('unconfirmed');
     }
@@ -244,6 +290,7 @@ function RecordImport({ project, call, close }: { project: KnownSpace; call: Rec
     setPreview(undefined);
     setFile(undefined);
     setOutcomes([]);
+    retainScope(undefined);
     if (index) void call({ type: 'records.import.cancel', index }).catch(() => {});
   }
   function cancel() {

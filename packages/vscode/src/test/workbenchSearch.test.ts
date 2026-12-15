@@ -879,6 +879,33 @@ test('record import retains the owner-reviewed bytes and requires a check after 
     ]);
 });
 
+
+test('unconfirmed recipe import releases a destination that the project no longer admits', async () => {
+    const { recordsApi } = loadWithVscode(vscodeFixture().stub);
+    const imports = new recordsApi.RecordImports();
+    const [first, second] = indexIds as [string, string];
+    const original = { id: originProject, binding: 'ab'.repeat(32), revision: 7, namespace: 'ac'.repeat(16), name: 'Project',
+        members: [{ id: first, name: 'One', roots: [{ id: 'first', path: '/one', missing: false }] }] };
+    const updated = { ...original, binding: 'bc'.repeat(32), revision: 8,
+        members: [{ id: second, name: 'Two', roots: [{ id: 'second', path: '/two', missing: false }] }] };
+    const bundle = '{"manifest":{"classes":["saved_query"]}}';
+    const preview = { status: 'previewed', review: 'ad'.repeat(16), plan: { items: [{ outcome: 'imported' }] } };
+    const run = (project: typeof original, intent: import('../workbenchRecordIntents').ImportIntent) =>
+        imports.run(intent, project, { namespace: project.namespace, expected_catalog_revision: project.revision,
+            project_ids: [project.id], index_ids: project.members.map(member => member.id) }, () => true,
+        async request => { if (request.operation === 'apply_bundle') throw Error('Apply reply lost'); return preview; });
+    await run(original, { type: 'records.import.preview', index: first, classes: ['saved_query'], bundle });
+    await assert.rejects(run(original, { type: 'records.import.apply', index: first }), /Apply reply lost/);
+    const stillAdmitted = { ...original, binding: updated.binding, revision: updated.revision };
+    assert.equal(imports.recovery(original.id), first);
+    await assert.rejects(run(stillAdmitted, { type: 'records.import.apply', index: first }), /not confirmed/);
+    assert.deepEqual(await run(stillAdmitted, { type: 'records.import.check', index: first }), { plan: preview.plan, bundle });
+    await assert.rejects(run(stillAdmitted, { type: 'records.import.apply', index: first }), /Apply reply lost/);
+    await assert.rejects(run(updated, { type: 'records.import.check', index: first }), /destination folder/);
+    assert.deepEqual(await run(updated, { type: 'records.import.preview', index: second, classes: ['saved_query'], bundle }),
+        { plan: preview.plan });
+});
+
 test('returning to Workbench republishes the current scoped state', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });

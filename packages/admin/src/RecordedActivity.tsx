@@ -51,8 +51,8 @@ const eventRow = (id: string, outcome: TrailQueryResult['result']): SessionRow =
     ? timestamp : undefined, agent: agent?.display_name };
 };
 
-export function RecordedActivity({ project, chooseSession, visible = true, readTool, identity = () => undefined, problem = workbenchReadProblem }: {
-  project: KnownSpace; chooseSession?: (session: RecordedSession) => void; visible?: boolean; readTool: RecordRead; identity?: () => unknown; problem?: typeof workbenchReadProblem;
+export function RecordedActivity({ project, chooseSession, visible = true, paused = false, readTool, identity = () => undefined, problem = workbenchReadProblem }: {
+  project: KnownSpace; chooseSession?: (session: RecordedSession) => void; visible?: boolean; paused?: boolean; readTool: RecordRead; identity?: () => unknown; problem?: typeof workbenchReadProblem;
 }): JSX.Element {
   const members = project.members.filter(member => member.roots.length);
   const [folder, setFolder] = useState('');
@@ -100,7 +100,7 @@ export function RecordedActivity({ project, chooseSession, visible = true, readT
 
   async function read(id: string, cursor?: string) {
     const key = id + '/' + (cursor ?? '');
-    if (reading.current === key || !recordId(id) || !visible) return;
+    if (reading.current === key || !recordId(id) || !visible || paused) return;
     reading.current = key;
     const ticket = ++generation.current, session = identity();
     const current = () => ticket === generation.current && session === identity();
@@ -133,7 +133,7 @@ export function RecordedActivity({ project, chooseSession, visible = true, readT
   }
 
   async function list(after?: string) {
-    if (!index || listingNow.current || !visible) return;
+    if (!index || listingNow.current || !visible || paused) return;
     listingNow.current = true;
     const ticket = ++rosterGeneration.current, session = identity();
     const current = () => ticket === rosterGeneration.current && session === identity();
@@ -170,15 +170,15 @@ export function RecordedActivity({ project, chooseSession, visible = true, readT
       generation.current++; rosterGeneration.current++;
       reading.current = undefined; listingNow.current = false;
     };
-  }, [scope, visible]);
+  }, [scope, visible, paused]);
 
   useLayoutEffect(() => {
-    if (!visible || !roster || loaded.current !== scope) return;
+    if (!visible || paused || !roster || loaded.current !== scope) return;
     let live = true;
     const session = identity();
     void annotate(roster.ids.slice(0, shown).filter(id => !annotations[id]), () => live && session === identity());
     return () => { live = false; };
-  }, [scope, roster, shown, visible]);
+  }, [scope, roster, shown, visible, paused]);
 
   const result = observations.at(-1)?.trail.result;
   const pages = observations.flatMap(({ trail }) => 'status' in trail.result ? [trail.result] : []);

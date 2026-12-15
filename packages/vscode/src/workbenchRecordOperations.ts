@@ -42,6 +42,17 @@ export async function readProjectRecords(session: AirkctlSession, message: Recor
 export class RecordTransfers {
     private reviewed?: { key: string; snapshot: string };
     private generation = 0;
+    private readonly exports = new Map<string, { status: 'pending' | 'saved' | 'unconfirmed'; notice?: string; show?: boolean }>();
+
+    hasUnconfirmed(project?: string): boolean {
+        if (!project) return false;
+        const status = this.exports.get(project)?.status;
+        return status === 'pending' || status === 'unconfirmed';
+    }
+    notice(project?: string): string | undefined {
+        const receipt = project ? this.exports.get(project) : undefined;
+        return receipt?.show ? receipt.notice : undefined;
+    }
 
     async run(airkctl: Pick<Airkctl, 'oneShotJson'>, address: TransferAddress, save: boolean,
         project: ReviewProject, selection: WindowSelection, visible: () => boolean): Promise<unknown> {
@@ -67,10 +78,21 @@ export class RecordTransfers {
             const target = await vscode.window.showSaveDialog({ title: 'Save Workbench record', filters: { JSON: ['json'] } });
             if (!target) return null;
             if (target.scheme !== 'file') throw Error('Choose a local file for this record.');
-            const receipt = await owner({ operation: 'export', classes: [address.class], output: target.fsPath,
-                record: { index_id: address.index, id: address.id, class: address.class, kind: 'record', snapshot: review.snapshot } });
-            if (receipt.status !== 'exported') throw Error('AIRK could not confirm the export.');
-            return target.fsPath;
+            if (!current()) throw Error('The project changed. Review the record again.');
+            if (this.exports.get(project.id)?.status === 'pending') throw Error('Wait for the current export to finish.');
+            this.exports.set(project.id, { status: 'pending' });
+            try {
+                const receipt = await owner({ operation: 'export', classes: [address.class], output: target.fsPath,
+                    record: { index_id: address.index, id: address.id, class: address.class, kind: 'record', snapshot: review.snapshot } });
+                if (receipt.status !== 'exported') throw Error('AIRK could not confirm the export.');
+                this.exports.set(project.id, { status: 'saved',
+                    show: !current(), notice: 'Export saved to ' + target.fsPath + '.' });
+                return target.fsPath;
+            } catch (error) {
+                const notice = 'Export to ' + target.fsPath + ' was not confirmed. Check that file before exporting again.';
+                this.exports.set(project.id, { status: 'unconfirmed', show: !current(), notice });
+                throw Error(notice, { cause: error });
+            }
         }
         this.reviewed = undefined;
         const preview = await owner({ operation: 'preview_export', class: address.class });
@@ -86,24 +108,68 @@ export class RecordTransfers {
         return { title: typeof row.title === 'string' ? row.title : '', omitted };
     }
 
-    clear(): void { this.generation++; this.reviewed = undefined; }
+    clear(project?: string): void {
+        this.generation++;
+        this.reviewed = undefined;
+        const prior = project ? this.exports.get(project) : undefined;
+        if (prior) prior.show = true;
+    }
 }
 
 type ImportPreview = Extract<RecipeImportRequest, { operation: 'preview_bundle' }>;
 export class RecordImports {
-    private reviewed?: { key: string; request: ImportPreview; token: string; hasNew: boolean; unconfirmed: boolean };
-    private busy = false;
+    private reviewed?: {
+        project: string; binding: string; index: string; roots: string;
+        request: ImportPreview; token: string; hasNew: boolean; unconfirmed: boolean;
+    };
+    private running?: symbol;
     private canceled = false;
+
+    hasUnconfirmed(): boolean { return this.reviewed?.unconfirmed === true; }
+
+    recovery(project: string): string | undefined {
+        return !this.running && this.reviewed?.project === project && this.reviewed.unconfirmed ? this.reviewed.index : undefined;
+    }
+
+    discard(): boolean {
+        const unknown = this.hasUnconfirmed();
+        this.reviewed = undefined;
+        this.running = undefined;
+        return unknown;
+    }
+
+    selectionChanged(selection: WindowSelection): boolean {
+        const review = this.reviewed;
+        if (review && (!selection.project_ids.includes(review.project) || !selection.index_ids.includes(review.index))) {
+            return this.discard();
+        }
+        return false;
+    }
+
+    private roots(project: ReviewProject, index: string): string | undefined {
+        const roots = project.members.find(member => member.id === index)?.roots;
+        return roots?.length && roots.every(root => !root.missing)
+            ? JSON.stringify([project.namespace, roots.map(root => root.id).sort()]) : undefined;
+    }
+
+    reconcile(project: ReviewProject, selection: WindowSelection): boolean {
+        if (this.selectionChanged(selection)) return true;
+        const review = this.reviewed;
+        if (review?.project === project.id && this.roots(project, review.index) !== review.roots) return this.discard();
+        return false;
+    }
 
     async run(message: ImportIntent, project: ReviewProject, selection: WindowSelection, current: () => boolean,
         mutate: (request: RecipeImportRequest) => Promise<unknown>): Promise<unknown> {
-        if (!current() || !selection.index_ids.includes(message.index)
-            || selection.project_ids.length !== 1 || selection.project_ids[0] !== project.id
-            || !project.members.some(member => member.id === message.index && member.roots.length)) {
+        if (!current()) throw Error('Open the current project to import records.');
+        this.reconcile(project, selection);
+        const roots = this.roots(project, message.index);
+        if (!selection.index_ids.includes(message.index)
+            || selection.project_ids.length !== 1 || selection.project_ids[0] !== project.id || !roots) {
             throw Error('Choose a readable destination folder in the current project.');
         }
-        const key = JSON.stringify([project.binding, message.index]);
-        const previous = this.reviewed?.key === key ? this.reviewed : undefined;
+        const review = this.reviewed;
+        const previous = review?.project === project.id && review.index === message.index && review.roots === roots ? review : undefined;
         if (message.type === 'records.import.cancel') {
             if (previous?.unconfirmed) throw Error('Check saved records before closing the review.');
             if (previous) this.reviewed = undefined;
@@ -113,16 +179,17 @@ export class RecordImports {
         if (this.reviewed?.unconfirmed && (!previous || message.type !== 'records.import.check')) {
             throw Error('The last import was not confirmed. Check saved records before importing again.');
         }
-        if (this.busy) throw Error('Wait for the current import request to finish.');
-        this.busy = true;
+        if (this.running) throw Error('Wait for the current import request to finish.');
+        const operation = this.running = Symbol();
+        const active = () => current() && this.running === operation;
         this.canceled = false;
         try {
             if (message.type === 'records.import.apply') {
-                if (!previous) throw Error('Review the selected file before importing it.');
+                if (!previous || previous.binding !== project.binding) throw Error('Review the selected file before importing it.');
                 if (!previous.hasNew) throw Error('No new items can be imported from this review.');
                 previous.unconfirmed = true;
                 const applied = fields(await mutate({ operation: 'apply_bundle', bundle: previous.request.bundle, review: previous.token }));
-                if (!current() || applied.status !== 'applied' || !Array.isArray(fields(applied.result).items)) {
+                if (!active() || applied.status !== 'applied' || !Array.isArray(fields(applied.result).items)) {
                     throw Error('AIRK could not confirm the import. Check saved records.');
                 }
                 this.reviewed = undefined;
@@ -139,15 +206,15 @@ export class RecordImports {
             if (!request) throw Error('Choose a file to review before checking saved records.');
             const preview = fields(await mutate(request));
             const items = fields(preview.plan).items;
-            if (!current() || this.canceled || preview.status !== 'previewed' || typeof preview.review !== 'string'
+            if (!active() || this.canceled || preview.status !== 'previewed' || typeof preview.review !== 'string'
                 || !/^[a-f0-9]{32}$/.test(preview.review) || !Array.isArray(items)) {
                 throw Error('AIRK could not review this recipe bundle.');
             }
-            this.reviewed = { key, request, token: preview.review, unconfirmed: false,
-                hasNew: items.some(item => fields(item).outcome === 'imported') };
-            return { plan: preview.plan };
+            this.reviewed = { project: project.id, binding: project.binding, index: message.index, roots,
+                request, token: preview.review, unconfirmed: false, hasNew: items.some(item => fields(item).outcome === 'imported') };
+            return { plan: preview.plan, ...(message.type === 'records.import.check' && { bundle: request.bundle }) };
         } finally {
-            this.busy = false;
+            if (this.running === operation) this.running = undefined;
         }
     }
 }

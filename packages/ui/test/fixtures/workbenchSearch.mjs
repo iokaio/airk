@@ -157,8 +157,8 @@ export function respond(operation, request, indexed = false) {
 }
 
 /** Passages for the selected indexes, with an origin that the project's grant accepts. */
-export function passages(operation, request) {
-  const value = respond(operation, request);
+export function passages(operation, request, includeAll = false) {
+  const value = respond(operation, request, includeAll);
   const body = value.result.structuredContent;
   body.ranking = request.selection.index_ids.map((id, position) => {
     const index = indexes.find(row => row.id === id);

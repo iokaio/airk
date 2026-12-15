@@ -1004,6 +1004,7 @@ const reviewFixture = () => {
     ['log', 'Recorded test output', 'run.log', otherFolder, 'Command: test retry\nExit: 0'],
     ['candidate', 'Candidate implementation', 'runner.rs', folder, 'if stopped { switch_project(); }'],
     ['manual', 'Witnessed manual', 'manual.docx', folder, 'Approved retry policy.'],
+    ['duplicate-governing', 'Retry policy again', 'retry-policy.md', folder, 'Retain the old scope until Stop is confirmed.'],
   ].map(([id, label, path, owner, originalText], at) => ({
     id, label, nativeId: String(at + 1).repeat(32), originalText, text: originalText, edit: 'original',
     lines: { first: 1, last: 2 }, pinned: false, removed: false, origin: {
@@ -1031,7 +1032,7 @@ async function openReviewForm(browser, t, route) {
 
 const inputMessages = '[...document.querySelectorAll(\'.wk-review-work ul[aria-label="Required inputs"] button\')].filter(node => node.checkVisibility())';
 const requiredMessage = text => `(${inputMessages}.find(node => node.textContent.trim() === ${JSON.stringify(text)}))`;
-const reviewField = (family, name) => `document.querySelector('.wk-review-work [data-${family}-field="${name}"]')`;
+const reviewField = (family, name) => `[...document.querySelectorAll('.wk-review-work [data-${family}-field="${name}"]')].find(node => node.checkVisibility())`;
 
 async function exerciseRequiredInputs(browser, user, family, steps, action, deviations = [], otherMessages = []) {
   for (const [position, { name, message, value, select }] of steps.entries()) {
@@ -1057,6 +1058,29 @@ async function exerciseRequiredInputs(browser, user, family, steps, action, devi
     } else await user.type(field, value);
   }
   return deviations;
+}
+
+async function recoverReviewAfterNavigation(browser, user, route, action, intent = 'save') {
+  const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '})); true');
+  const saves = 'posts.filter(message => message.intent?.action === ' + JSON.stringify(intent) + ')';
+  await user.press(action);
+  const save = await user.see(saves + '[0]');
+  await emit({ type: 'review.result', ticket: save.ticket, scope: save.scope, error: 'The write reply was lost.' });
+  await user.see(WORK_BUTTON('Check Records'));
+  await user.press(navLink('Search'));
+  await user.press(navLink('Records'));
+  await user.press(WORK_BUTTON('Back to Records'));
+  const chooser = `[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`;
+  if (!await browser.evaluate(chooser + '.parentElement.open')) await user.press(chooser);
+  await user.press(WORK_BUTTON(route === 'Check expected output' ? 'Review a change against its evidence' : 'Check expected output'));
+  await user.press(WORK_BUTTON('Back to Records'));
+  if (!await browser.evaluate(chooser + '.parentElement.open')) await user.press(chooser);
+  await user.press(WORK_BUTTON(route));
+  await user.press(WORK_BUTTON('Check Records'));
+  const check = await user.see('posts.findLast(message => message.intent?.action === ' +
+    JSON.stringify(intent === 'accept_case' ? 'reopen_case' : 'reopen') + ')');
+  assert.deepEqual([check.project, check.index, check.id], [save.project, save.index, save.id]);
+  assert.equal(await browser.evaluate(saves + '.length'), 1);
 }
 
 const runFields = [
@@ -1087,7 +1111,7 @@ for (const { flow, route, fields, action } of [
       } else {
         await user.choose(reviewField('run', 'index'), otherFolder.id);
         const log = reviewField('run', 'log'), duplicateLog = 'Choose a different log from the governing source.';
-        await user.choose(log, 'governing');
+        await user.choose(log, 'duplicate-governing');
         await user.see(`${actionButton}.disabled && ${requiredMessage(duplicateLog)}`);
         await user.press(requiredMessage(duplicateLog));
         assert.equal(await browser.evaluate(`document.activeElement === ${log}`), true);
@@ -1105,6 +1129,7 @@ for (const { flow, route, fields, action } of [
       assert.deepEqual(await browser.evaluate(`${inputMessages}.map(node => node.textContent.trim())`), []);
       assert.equal(await browser.evaluate('posts.some(message => message.type === "review.call")'), false);
       assert.deepEqual(deviations, []);
+      if (flow !== 'worksheet') await recoverReviewAfterNavigation(browser, user, route, actionButton);
     } finally { await browser.close(); }
   });
 }
@@ -1127,7 +1152,8 @@ for (const { route, action, wording } of [
     try {
       const { user, otherFolder } = await openReviewForm(browser, t, route);
       const preview = WORK_BUTTON('Review draft'), save = WORK_BUTTON(action);
-      const deviations = await exerciseRequiredInputs(browser, user, 'review', editorialFields, preview);
+      const deviations = await exerciseRequiredInputs(browser, user, 'review', editorialFields, preview, [],
+        wording ? ['Choose the edited source from this project.'] : []);
       if (wording) {
         // Drawing 45 and the control record require a distinct, qualified edited passage alongside the governing one.
         const editedSource = reviewField('review', 'editedSource');
@@ -1137,7 +1163,7 @@ for (const { route, action, wording } of [
           if (!await browser.evaluate(`document.activeElement === ${editedSource}`)) deviations.push('Edited source guidance did not focus its field');
         } else deviations.push('No missing-input guidance for the edited source');
         if (!await browser.evaluate(`${preview}.disabled`)) deviations.push('Review draft enabled without an edited source');
-        await user.choose(editedSource, 'governing');
+        await user.choose(editedSource, 'duplicate-governing');
         if (!await browser.evaluate(`${preview}.disabled`)) deviations.push('Review draft enabled when the edited and governing sources are the same');
         if (!await browser.evaluate(`Boolean(${guidance})`)) deviations.push('No guidance to choose a distinct edited source');
         await user.choose(editedSource, 'candidate');
@@ -1151,6 +1177,7 @@ for (const { route, action, wording } of [
       assert.deepEqual(await browser.evaluate(`${inputMessages}.map(node => node.textContent.trim())`), []);
       assert.equal(await browser.evaluate('posts.some(message => message.type === "review.call")'), false);
       assert.deepEqual(deviations, []);
+      await recoverReviewAfterNavigation(browser, user, route, save);
     } finally { await browser.close(); }
   });
 }
@@ -1232,8 +1259,72 @@ test('SCR-05 names and focuses the witnessed run, each expected case input and b
     ], accept, deviations);
     await user.see(`${accept}.disabled === false`);
     assert.deepEqual(await browser.evaluate(`${inputMessages}.map(node => node.textContent.trim())`), []);
+    await user.press(WORK_BUTTON('Find saved decisions'), { patience: 3000 });
+    await user.see('document.querySelector("section[aria-label=Records] select")?.value === "decision"');
+    const chooser = `[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`;
+    if (!await browser.evaluate(chooser + '.parentElement.open')) await user.press(chooser);
+    await user.press(WORK_BUTTON('Review a witnessed test case'));
+    await user.see(`${accept}.disabled === false`);
     assert.equal(await browser.evaluate('posts.some(message => message.intent?.action === "accept_case")'), false);
     assert.deepEqual(deviations, []);
+    await recoverReviewAfterNavigation(browser, user, 'Review a witnessed test case', accept, 'accept_case');
+  } finally { await browser.close(); }
+});
+
+
+test('SCR-05 keeps a lost decision reply recoverable across closing, another review and Search', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser, t);
+    const fixture = reviewFixture(), user = person(browser);
+    await emitter(browser)(fixture.state);
+    // Compress only long webview timers in this test. No native write reply arrives.
+    await browser.evaluate(`const timer = window.setTimeout; window.setTimeout =
+      (callback, delay, ...args) => timer(callback, delay >= 20000 ? 900 : delay, ...args); true`);
+    await user.press(navLink('Records'));
+    await user.press(WORK_BUTTON('New decision'));
+    const field = name => `document.querySelector('[data-decision-field="${name}"]')`;
+    await user.type(field('author'), 'Harbor QA');
+    await user.type(field('note'), 'Keep the original record ID');
+    const writes = 'posts.filter(message => message.intent?.action === "save")';
+    const save = 'document.querySelector("section[aria-label=\\"Review decisions\\"] form > button.wk-primary")';
+    await user.press(save);
+    const original = await user.see(writes + '[0]');
+    await user.press(WORK_BUTTON('Close decision form'));
+    await user.press(navLink('Search'));
+    await user.press(navLink('Records'));
+    await user.press(`[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`);
+    await user.press(WORK_BUTTON('Review a change against its evidence'));
+    await user.press(WORK_BUTTON('Back to Records'));
+    await user.press(WORK_BUTTON('New decision'));
+    await user.see(`${field('note')}?.value === 'Keep the original record ID' && ${WORK_BUTTON('Check Records')}`, { patience: 3000 });
+    await user.press(WORK_BUTTON('Check Records'));
+    const check = await user.see('posts.find(message => message.intent?.action === "reopen")');
+    assert.deepEqual([check.project, check.index, check.id], [original.project, original.index, original.id]);
+    assert.equal(await browser.evaluate(writes + '.length'), 1);
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'review.result', scope: fixture.binding, ticket: check.ticket, result: { status: 'missing' },
+    }) + '})); true');
+    await user.see(WORK_SAYS('not found'));
+    await user.press(save);
+    await user.see(writes + '.length === 2');
+    assert.equal(await browser.evaluate(writes + '[1].id'), original.id);
+  } finally { await browser.close(); }
+});
+
+test('SCR-05 keeps the confirmed project label until the host settles a picker switch', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser, t);
+    const { state } = reviewFixture(), user = person(browser), target = 'prj_' + '91'.repeat(16);
+    const projects = [...state.projects, { id: target, name: 'Other project', indexes: [] }];
+    await emitter(browser)({ ...state, projects });
+    const picker = 'document.querySelector("select[aria-label=Project]")';
+    await user.pick(picker, target);
+    await user.see('posts.some(message => message.type === "project" && message.id === ' + JSON.stringify(target) + ')');
+    assert.equal(await browser.evaluate(picker + '.value'), project);
+    await emitter(browser)({ ...state, projects, project: target });
+    await user.see(picker + '.value === ' + JSON.stringify(target));
   } finally { await browser.close(); }
 });
 

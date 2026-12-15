@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
+import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { indexes, namespace, passages, project, query, respond, revision, workspace } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import {
   claude, codex, local, ownerChannel, permissionId, permissionReview, readReply,
@@ -196,7 +197,7 @@ for (const stopReply of ['confirmed', 'refused', 'lost', 'lost with no turn obse
 
 
 for (const page of ['Records', 'Activity']) {
-  test('SCR-05 ' + page + ' retains the open result, filter and draft through permission and service stop', options, async () => {
+  test('SCR-05 ' + page + ' retains the open result, filter and draft through permission and service stop', options, async t => {
     const owner = ownerChannel({
       override(method) {
         if (method === 'read' && stopped) throw Error('The private fixture service has stopped.');
@@ -275,7 +276,15 @@ for (const page of ['Records', 'Activity']) {
       publishSetup();
       const start = WORK_BUTTON('Start service');
       await user.see(`${start}?.checkVisibility()`);
-      const observed = { visibleWhenStopped: await browser.evaluate(`Boolean(${draftRetained})`) };
+      const capture = async scene => {
+        const directory = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
+        if (!directory) return;
+        const origin = await browser.evaluate('location.origin');
+        for (const path of await captureFixturePage(browser, { origin, directory, scene })) t.diagnostic(path);
+      };
+      await capture('editor-' + page.toLowerCase() + '-stopped');
+      const observed = { visibleWhenStopped: await browser.evaluate(`Boolean(${draftRetained})`),
+        noSearchForm: !await browser.evaluate(`[...document.querySelectorAll('form[role="search"]')].some(node => node.checkVisibility())`) };
       await user.press(start);
       await user.see(draftRetained);
 
@@ -296,13 +305,32 @@ for (const page of ['Records', 'Activity']) {
       if (!observed.reopenedForPermission) await user.press(reopen);
       await user.see(ask);
       await user.see(`${retained} && ${PANE_SAYS(msg)}`);
+      if (page === 'Records') await capture('editor-records-permission');
       await user.press(PANE_BUTTON('Stop'));
+      await user.see(WORK_BUTTON('Chat · draft'));
+      await user.press(WORK_BUTTON('Chat · draft'));
       await user.see(draftRetained);
-      assert.deepEqual(observed, { visibleWhenStopped: true, reopenedForPermission: true },
+      assert.deepEqual(observed, { visibleWhenStopped: true, noSearchForm: true, reopenedForPermission: true },
         'the stopped-service notice keeps the open result in view, and a pending permission reopens the conversation');
     }, { answer, setup });
   });
 }
+
+
+test('SCR-05 a review-only draft protects the active project', options, async () => {
+  const importOwner = ownerChannel(), choices = [];
+  await withEditorTurns(importOwner, async ({ user, open, scope }) => {
+    await user.press(MENU_ENTRY('Records'));
+    await user.press(WORK_BUTTON('New decision'));
+    await user.type(`document.querySelector('[data-decision-field="note"]')`, 'Retain this note');
+    await user.press(WORK_BUTTON('Close decision form'));
+    assert.equal(await open(checkoutProject), false);
+    assert.deepEqual(choices, [['Open in a new tab', 'Switch and discard', 'Stay here']]);
+    assert.deepEqual(scope.managementSelection().project_ids, [project]);
+    await user.press(WORK_BUTTON('New decision'));
+    await user.see(`document.querySelector('[data-decision-field="note"]')?.value === 'Retain this note'`);
+  }, { control: checkoutCatalog, choose: dialog => { choices.push(dialog.actions); return 'Stay here'; } });
+});
 
 // Case 1: Permission answer lost (retryable)
 test('1. permission answer lost stays on offer with retry message, no automatic resend, and Stop works throughout', options, async () => {

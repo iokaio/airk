@@ -3,9 +3,9 @@ import { dispositionEvidence, type ContextItem } from './composeDraft';
 import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
-import { indexedSourceLabel } from './roleReview';
+import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, missingRunInputs, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createRunEvidenceReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -39,7 +39,9 @@ export function createRunEvidenceReview<N, Project extends {
             return 'index_id' in origin ? members.find(member => member.id === origin.index_id)?.name : undefined;
         };
         const focusInput = useReviewInputFocus(host.hooks, 'data-run-field', editing, () => setEditing(true));
-        const missing = missingRunInputs(flow, draft, { saveIndex: !!index, source: source?.key, log: log?.key, candidate: candidate?.key });
+        const missing = missingRunInputs(flow, draft, {
+            saveIndex: !!index, source: indexedPassageIdentity(source), log: indexedPassageIdentity(log), candidate: indexedPassageIdentity(candidate),
+        });
         const ready = missing.length === 0;
         const content = JSON.stringify([draft, index, retained.map(value => value.key)]);
         const sequence = useRef(0), attempt = useRef<SaveAttempt['current']>();
@@ -121,6 +123,7 @@ export function createRunEvidenceReview<N, Project extends {
                 h("p", null, "This saves the decision and its sources.")),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing"));
         const confirmed = saved?.content === content ? saved.receipt : undefined;
+        useReviewWork(host, !!attempt.current?.recovery || busy || (!confirmed && Object.values(draft).some(Boolean)));
         return fragment(workbench.RunReview({ flow, draft, report, log, output, candidate: candidate && indexedSourceLabel(candidate), ready, saved: !!confirmed,
                 action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: busy || (!ready && !attempt.current?.recovery),
                     onClick: () => flow === 'worksheet' ? setInspecting(inspecting === 'log' ? undefined : 'log')

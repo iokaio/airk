@@ -242,6 +242,8 @@ export interface SearchState {
     readonly elsewhere?: readonly string[];
     /** What could not be added, said after its result was gone. */
     readonly notices?: readonly string[];
+    readonly recordTransferNotice?: string;
+    readonly recordImportRecovery?: string;
     /** Something other than a search or a turn that did not happen. */
     readonly problem?: string;
     readonly projects?: readonly WindowProject[];
@@ -282,6 +284,7 @@ import { parseRecordAction, parseRecordRead, type RecordActionMessage, type Reco
 
 export type WebviewMessage =
     | ReviewMessage | ReviewListMessage | RecordReadMessage | RecordActionMessage
+    | { type: 'review.work-state'; project: string; dirty: boolean }
     | EvidenceMessage
     | { readonly type: 'management.open'; readonly screen: ManagementDestination }
     | { readonly type: 'tree.manage'; readonly id: string; readonly screen: 'indexes' | 'jobs' }
@@ -360,6 +363,10 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'records.copy': case 'records.preview': case 'records.save': case 'records.recipes': case 'records.cancel-transfer':
         case 'records.import.preview': case 'records.import.apply': case 'records.import.check': case 'records.import.cancel':
             return parseRecordAction(row);
+        case 'review.work-state':
+            if (keys.length === 3 && typeof row.project === 'string' && /^prj_[a-f0-9]{32}$/.test(row.project) &&
+                typeof row.dirty === 'boolean') return { type: row.type, project: row.project, dirty: row.dirty };
+            return;
         case 'review.call': return parseReviewMessage(row);
         case 'review.list': return parseReviewListMessage(row);
         case 'management.open':

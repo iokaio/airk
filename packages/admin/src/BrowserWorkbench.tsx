@@ -46,6 +46,7 @@ const pageTitle = (id: WorkbenchDestinationId) => WORKBENCH_DESTINATIONS.find(en
 
 /** A review opened from Records or Context. It keeps what was entered while another page is on view. */
 type OpenReview = { kind: 'case' } | { kind: 'run'; flow: RunFlow } | { kind: 'editorial'; flow: ReviewFlow; step: ReviewStep; fromRecords?: boolean };
+const reviewKey = (review: OpenReview) => review.kind === 'case' ? review.kind : review.flow;
 const reviewPage = (review: OpenReview): WorkbenchDestinationId =>
   review.kind === 'editorial' && review.flow === 'architecture' && !review.fromRecords ? 'context' : 'records';
 
@@ -122,9 +123,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const [command, issue] = useState<SearchCommand>();
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [review, setReview] = useState<OpenReview>();
+  const [reviewHistory, retainReview] = useState<Record<string, OpenReview>>({});
   const [reviewShown, showReview] = useState(false);
   const [caseActivity, setCaseActivity] = useState<JSX.Element>();
-  const [recordType, setRecordType] = useState<{ type: 'review_note'; sequence: number }>();
+  const [recordType, setRecordType] = useState<{ type: 'review_note' | 'decision'; sequence: number }>();
   const [turnReport,setTurnReport] = useState<TurnReport>();
   const [reviewOwner,setReviewOwner] = useState('');
   const [facts, setFacts] = useState(() =>
@@ -181,7 +183,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       setUnindexed(undefined);
       setFindingFolders(false);
       setOutgoing(undefined);
-      setReview(undefined);showReview(false);setReviewOwner('');setCaseActivity(undefined);setTurnReport(undefined);
+      setReview(undefined);retainReview({});showReview(false);setReviewOwner('');setCaseActivity(undefined);setTurnReport(undefined);
     };
     reset();
     return onSessionChange(reset);
@@ -221,7 +223,15 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   }
   function openSavedRecord(record?: string) { props.open({ space: project.id, area: 'workbench', view: 'records', record }); }
   function openReview(next: OpenReview) {
-    setOutgoing(undefined);setReview(next);showReview(true);
+    const key = reviewKey(next), previous = reviewHistory[key];
+    const selected = next.kind === 'editorial' && previous?.kind === 'editorial' && previous.step === 'decision' ? previous : next;
+    retainReview(prior => ({ ...prior, [key]: selected }));
+    setOutgoing(undefined);setReview(selected);showReview(true);
+  }
+  function findDecisions() {
+    setRecordType(previous => ({ type: 'decision', sequence: (previous?.sequence ?? 0) + 1 }));
+    showReview(false);
+    openSavedRecord();
   }
   useLayoutEffect(()=>{
     if(treeProject.current===project)return;
@@ -663,13 +673,15 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     {!props.setup && props.other && <Fragment key="other">{props.other.content}</Fragment>}
     {valid ? <Fragment key="project">
       {outgoingView}
-      {review?.kind === 'run' && <div class="wk-review-work" hidden={shown !== review}><RunEvidenceReview key={props.scopeKey+review.flow} flow={review.flow} project={project} items={props.items}
-        report={turnReport?.scope===props.scopeKey?turnReport:undefined} openRecord={openSavedRecord} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/></div>}
-      {review?.kind === 'case' && <div class="wk-review-work" hidden={shown !== review}><CaseReview key={props.scopeKey} active={shown === review} project={project} items={props.items} search={()=>toSearch()}
-        report={setCaseActivity} openRecord={openSavedRecord} add={props.onContext} update={props.updateItem}/></div>}
-      {review?.kind === 'editorial' && <div class="wk-review-work" hidden={shown !== review}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
-        step={review.step} ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
-        next={()=>openReview({ ...review, step: 'decision' })}/></div>}
+      {Object.entries(reviewHistory).map(([key, form]) => <div class="wk-review-work" key={props.scopeKey + '/' + key} hidden={shown !== form}>
+        {form.kind === 'run' && <RunEvidenceReview flow={form.flow} project={project} items={props.items}
+          report={turnReport?.scope===props.scopeKey?turnReport:undefined} openRecord={openSavedRecord} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/>}
+        {form.kind === 'case' && <CaseReview active={shown === form} project={project} items={props.items} search={()=>toSearch()}
+          report={setCaseActivity} openRecord={openSavedRecord} findDecisions={findDecisions} add={props.onContext} update={props.updateItem}/>}
+        {form.kind === 'editorial' && <EditorialReview project={project} flow={form.flow} step={form.step}
+          ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
+          next={()=>openReview({ ...form, step: 'decision' })}/>}
+      </div>)}
       <div class="wk-work" hidden={!plain || !onSearch}>
         <BrowserSearch project={project} command={command} chatItems={props.items} inputRef={searchBox}
           aboveResults={aboveResults}

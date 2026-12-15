@@ -55,10 +55,10 @@ export function stepCard(step: WindowStep): { heading?: string; text: ComponentC
 }
 
 /** The form switched off, and the card with the first step. */
-export function StepPage({ step, send }: { step: WindowStep; send: Send }): JSX.Element {
+export function StepPage({ step, send, showSearch = true }: { step: WindowStep; send: Send; showSearch?: boolean }): JSX.Element {
   const card = stepCard(step);
   return <>
-    {page.SearchForm({ query: '', kind: 'passages', scope: '', scopes: [{ id: '', label: 'Entire project' }], busy: false,
+    {showSearch && page.SearchForm({ query: '', kind: 'passages', scope: '', scopes: [{ id: '', label: 'Entire project' }], busy: false,
       unavailable: card.placeholder, type() {}, search() {}, chooseKind() {}, chooseScope() {} })}
     <section class="wk-card empty">
       {card.heading ? <h2>{card.heading}</h2> : null}

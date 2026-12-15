@@ -51,6 +51,45 @@ const withRecords = (exercise, answer) => withEditor(async window => {
   await exercise(window);
 }, { answer, project: 'Local records' });
 
+
+for (const result of ['saved', 'unconfirmed']) {
+  test('SCR-05 keeps the ' + result + ' export receipt after leaving Records', options, async () => {
+    const row = decision(5, 'A retained receipt', exporter), snapshot = '39'.repeat(32), started = Promise.withResolvers();
+    const finish = Promise.withResolvers(), output = 'C:/fixture/retained-receipt.json';
+    const { answer } = airk([[row]]);
+    try {
+      await withRecords(async ({ user, vscode, airkctl }) => {
+        vscode.window.showSaveDialog = async () => ({ scheme: 'file', fsPath: output });
+        airkctl.oneShotJson = async (_args, { input }) => {
+          const { scope, request } = JSON.parse(input);
+          assert.equal(scope.project, project);
+          if (request.operation === 'preview_export') return { status: 'previewed', items: [
+            { id: row.id, index_id: exporter.id, class: 'review_note', kind: 'record', title: row.title, snapshot },
+          ] };
+          assert.deepEqual([request.output, request.record.snapshot, request.record.index_id], [output, snapshot, exporter.id]);
+          started.resolve();
+          await finish.promise;
+          if (result === 'unconfirmed') throw Error('write reply lost');
+          return { status: 'exported' };
+        };
+        await user.press(`document.querySelector('table[aria-label="Saved records"] tbody a')`);
+        await user.press(button('Export record…'));
+        await user.press(button('Review record export'));
+        await user.press(button('Save record'));
+        await started.promise;
+        await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Search')`);
+        finish.resolve();
+        await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Records')`);
+        await user.see(has(result === 'saved' ? 'Export saved to ' + output : 'Export to ' + output + ' was not confirmed'), { patience: 3000 });
+      }, (tool, args) => tool === 'read_work' && args.view === 'detail'
+        ? toolResult({ schema: 'airk.workbench.read-work/1', result: { status: 'found', ref: args.ref, view: 'detail',
+          disclosure: 'full_text', references: [], next_cursor: null,
+          record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'review_note', text: 'Review note' } } },
+        } }) : answer(tool, args));
+    } finally { finish.resolve(); }
+  });
+}
+
 test('a decision with sources in three folders is found under its own folder only', options, async () => {
   const held = Promise.withResolvers();
   const { asked, answer } = airk([[decision(1, 'Keep the payout date', exporter, [exporter, importer, payments]),

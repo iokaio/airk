@@ -42,6 +42,7 @@ export interface ReviewHost<N, Project extends {id: string}> {
   projectSelection(project: Project, indexes: string[]): WindowScopeSelection;
   projectDisposition: ReviewOperation;
   verifyReviewWrites?: boolean;
+  reviewWork?(form: object, pending: boolean): void;
   recordSettingsHref?: string;
   openRecordSettings?(): void;
   openCitation?(index: string, note: string, citation: string): Promise<void>;
@@ -110,6 +111,15 @@ export function reviewMissingInputs<N, Project extends { id: string }>(
       }, message))));
 }
 
+/** Report work to the host even while the form is hidden on another page. */
+export function useReviewWork<N, Project extends { id: string }>(host: ReviewHost<N, Project>, pending: boolean) {
+  const key = host.hooks.useRef<object>({});
+  host.hooks.useLayoutEffect(() => {
+    host.reviewWork?.(key.current, pending);
+    return () => host.reviewWork?.(key.current, false);
+  }, [pending]);
+}
+
 /** Retain the request identity only while the owning selection and exact save contents match. */
 export function saveProjectReview<N, Project extends {id: string}>(
   host: ReviewHost<N, Project>, project: Project, index: string, request: SaveRequest, attempt: SaveAttempt,
@@ -124,7 +134,7 @@ export function saveProjectReview<N, Project extends {id: string}>(
   if (!host.verifyReviewWrites) return send();
   marker.recovery = { project: project.id, index, caseReview: request.action === 'accept_case' };
   marker.sending = true;
-  return send().then(result => {
+  return Promise.resolve().then(send).then(result => {
     if (['saved', 'case_accepted', 'recording_off', 'case_unavailable', 'missing', 'expired'].includes(result.status)) {
       marker.recovery = undefined;
     }

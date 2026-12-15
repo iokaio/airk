@@ -6,7 +6,7 @@ import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCa
 import type { ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -68,6 +68,8 @@ export function createCaseReview<N, Project extends {
         const [busy, setBusy] = useState(false), [message, setMessage] = useState<ReviewFeedback>('');
         const [editing, setEditing] = useState(true), [inspect, setInspect] = useState(false);
         const generation = useRef(0), attempt = useRef<SaveAttempt['current']>();
+        useReviewWork(host, !!attempt.current?.recovery || busy || (!savedNote && !!(author.trim() || note.trim() ||
+            fixtureKey || Object.values(inputs).some(Boolean))));
         const sources = props.items.filter(item => {
             const origin = item.evidence.origin;
             return !item.evidence.removed && 'index_id' in origin && origin.index_id === index && origin.project_ids.includes(project.id);
@@ -103,9 +105,11 @@ export function createCaseReview<N, Project extends {
         useLayoutEffect(() => {
             if (props.active === false) {
                 listGeneration.current++;
-                generation.current++;
                 setListing(false);
-                setBusy(false);
+                if (!attempt.current?.recovery) {
+                    generation.current++;
+                    setBusy(false);
+                }
             }
         }, [props.active]);
 

@@ -210,11 +210,12 @@ function SelectedRecord({ project, record, detail, close, retry, host }: {
   </section>;
 }
 
-export function RecordsPage({ project, bookmark, visible, open, typeRequest, reviewLauncher, host, actions, decision, children }: {
-  project: KnownSpace; bookmark?: string; visible: boolean;
+export function RecordsPage({ project, bookmark, visible, paused = false, open, typeRequest, reviewLauncher, host, actions, decision, statusNotice, children }: {
+  project: KnownSpace; bookmark?: string; visible: boolean; paused?: boolean;
   open: (id?: string) => void;
   typeRequest?: { type: WorkReadClass; sequence: number };
   reviewLauncher?: JSX.Element;
+  statusNotice?: string;
   host: RecordsHost;
   actions?: JSX.Element;
   decision?: (opened: boolean) => JSX.Element;
@@ -247,7 +248,7 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
   displayedList.current = listIdentity;
 
   async function load(cursor?: string) {
-    if (listBusy.current || !canRead || !visible) return;
+    if (listBusy.current || !canRead || !visible || paused) return;
     listBusy.current = true;
     const ticket = ++listTicket.current, session = host.identity?.();
     const current = () => listTicket.current === ticket && host.identity?.() === session;
@@ -274,11 +275,12 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
       if (visible && (!bookmark || !!kind || !!retention)) void load();
     }
     return () => { listTicket.current++; listBusy.current = false; };
-  }, [listIdentity, visible, bookmark]);
+  }, [listIdentity, visible, bookmark, paused]);
 
   useLayoutEffect(() => {
     const ticket = ++detailTicket.current, session = host.identity?.();
     const current = () => detailTicket.current === ticket && host.identity?.() === session;
+    if (paused) { setOpening(false); return; }
     setRecord(undefined); setDetail(undefined); setOpenProblem('');
     setOpening(!!bookmark && visible);
     if (visible && bookmark) void (async () => {
@@ -314,7 +316,7 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
       }
     })();
     return () => { detailTicket.current++; };
-  }, [project, visible, bookmark, retry]);
+  }, [project, visible, bookmark, retry, paused]);
 
   useLayoutEffect(() => {
     setCopying(false); setCopyNotice(''); setManualCopy('');
@@ -351,6 +353,7 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
   }
 
   return <section id="project-records" class="wb-search wb-records" aria-label="Records">
+    {statusNotice && <p role="status">{statusNotice}</p>}
     {!bookmark && <div class="wb-actions" role="group" aria-label="Record actions">
       <button type="button" class={decisionOpen ? undefined : 'wk-primary'} aria-expanded={decisionOpen}
         onClick={() => setDecisionOpen(!decisionOpen)}>{decisionOpen ? 'Close decision form' : 'New decision'}</button>
@@ -383,6 +386,7 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
         aria-current={record && keyOf(item) === keyOf(record) ? 'true' : undefined}
         href={host.href?.(item) ?? '#record'}
         onClick={event => {
+          if (paused) { event.preventDefault(); return; }
           if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           chosen.current = item;

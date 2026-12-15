@@ -74,6 +74,13 @@ export function readableScreenContext(operation: ScreenOperation, exact: string)
   }
 }
 
+export function indexedPassageIdentity(item: ContextItem | undefined): string | undefined {
+  const origin = item?.evidence.origin;
+  if (!origin || !('index_id' in origin)) return;
+  return JSON.stringify([origin.index_id, origin.source_root_id, origin.source_relative_path,
+    origin.publication.token, item?.evidence.lines ?? null]);
+}
+
 export function indexedSourceLabel(item: ContextItem): string {
   const { origin, lines } = item.evidence;
   if ('screen_context' in origin) return screenNames[origin.screen_context.operation] ?? 'Screen evidence';

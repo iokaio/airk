@@ -2,7 +2,7 @@
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
@@ -119,6 +119,7 @@ export function createProjectDispositions<N, Project extends {
         const [savedEvidence, setSavedEvidence] = useState<SavedDecision>();
         const activeItems = items.filter(item => !item.evidence.removed);
         const attempt = useRef<SaveAttempt['current']>();
+        useReviewWork(host, !!attempt.current?.recovery || busy || (!savedEvidence && !!(author.trim() || note.trim())));
         const focusInput = useReviewInputFocus(host.hooks, 'data-decision-field', true, () => {}, '.wk-decision-records');
         const missing = [...(!index ? [{ field: 'index', message: 'Choose a folder to save this decision.' }] : []),
             ...(!author.trim() ? [{ field: 'author', message: 'Enter the reviewer name.' }] : []),

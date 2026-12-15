@@ -27,7 +27,7 @@ export type RunDraft = {
   title:string; source:string; log:string; candidate:string; scope:string; followup:string; author:string;
   present:string; absent:string; presentLabel:string; absentLabel:string; followupLabel:string;
 };
-/** Source arguments are the resolved context keys, or undefined for a missing choice. */
+/** Source arguments are admitted passage identities, or undefined for a missing choice. */
 export function missingRunInputs(flow: RunFlow, draft: RunDraft, selection: {
   saveIndex: boolean; source?: string; log?: string; candidate?: string;
 }): MissingReviewInput[] {
