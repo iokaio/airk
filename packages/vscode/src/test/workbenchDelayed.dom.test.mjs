@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
-import { indexes, namespace, passages, project, query, revision, workspace } from '../../../ui/test/fixtures/workbenchSearch.mjs';
+import { indexes, namespace, passages, project, query, respond, revision, workspace } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import {
   claude, codex, local, ownerChannel, permissionId, permissionReview, readReply,
   refused, toolResult, trailEvent, trailPage, withEditor, withEditorTurns,
@@ -74,6 +74,235 @@ const startWaitingTurn = async (owner, user, text = msg, id = permissionId) => {
   owner.pushEvent(permRequest(id));
   await user.see(`!!${ASK} && ${ASK_CHOOSABLE}`);
 };
+
+
+const checkoutProject = 'prj_' + '0a'.repeat(16);
+
+function checkoutCatalog(method) {
+  if (method.catalog_detail?.entity.id === checkoutProject) {
+    return { status: 'catalog_detail', detail: { namespace, revision, item: {
+      kind: 'project', value: { id: checkoutProject, name: 'Checkout fixtures' },
+    } } };
+  }
+  const request = method.catalog_page?.request;
+  if (request?.kind === 'projects') {
+    const reply = respond('catalog.page', method, true);
+    reply.page.items.push({ kind: 'project', value: { id: checkoutProject, name: 'Checkout fixtures' } });
+    for (const { value } of reply.page.items) Object.assign(value, {
+      revision: 1, definition_revision: 1, source_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [],
+    });
+    return reply;
+  }
+  if (request?.kind === 'memberships' && request.project_id === checkoutProject) {
+    return { status: 'catalog_page', page: { namespace, revision, continuation: null, items: [{
+      kind: 'membership', value: { project_id: checkoutProject, index_id: importer.id, revision: 1,
+        scope: [{ source_root_id: importer.rootId, kind: 'subtree', path: '' }] },
+    }] } };
+  }
+}
+
+test('SCR-05 Stay here and Open in a new tab leave an active editor turn alone', options, async () => {
+  const owner = ownerChannel();
+  let answer = 'Stay here';
+  const dispatched = [];
+  await withEditorTurns(owner, async ({ user, browser, open, airkctl, asked, scope }) => {
+    airkctl.openAdmin = async argv => { dispatched.push(argv); return { class: 'success' }; };
+    await sendMessage(user);
+    await user.see(`${PANE_SAYS('Responding')} && ${PANE_BUTTON('Stop')}?.disabled === false`);
+    const turn = owner.of('send')[0];
+    for (const choice of ['Stay here', 'Open in a new tab']) {
+      answer = choice;
+      await open(checkoutProject);
+      assert.deepEqual(asked.at(-1)?.actions, ['Open in a new tab', 'Switch and discard', 'Stay here']);
+      await user.see(`document.querySelector('select[aria-label="Project"]')?.value === ${JSON.stringify(project)}`);
+      await user.see(`${PANE_SAYS('Responding')} && ${PANE_BUTTON('Stop')}?.disabled === false`);
+      assert.deepEqual(scope.managementSelection().project_ids, [project]);
+      assert.deepEqual(owner.of('send'), [turn]);
+      assert.deepEqual(owner.of('stop'), []);
+      assert.deepEqual(owner.of('close_owner'), []);
+    }
+    assert.deepEqual(dispatched, [['--path', '/admin/spaces/' + checkoutProject + '/workbench/search']]);
+    assert.equal(await browser.evaluate(PANE_SAYS(msg)), true, 'the original turn remains in the conversation');
+  }, { control: checkoutCatalog, choose: dialog => dialog.actions.includes(answer) ? answer : undefined });
+});
+
+for (const stopReply of ['confirmed', 'refused', 'lost', 'lost with no turn observation']) {
+  test('SCR-05 Switch and discard waits for a confirmed Stop · ' + stopReply, options, async () => {
+    const enteredStop = Promise.withResolvers(), releaseStop = Promise.withResolvers();
+    let stopReturned = false, followupReads = 0;
+    const owner = ownerChannel({
+      async override(method, _body, fallback) {
+        if (method === 'read' && stopReturned) {
+          followupReads++;
+          if (stopReply === 'lost with no turn observation') {
+            return { status: 'refused', code: 'workbench_turn_lost', retryable: false };
+          }
+        }
+        if (method !== 'stop') return;
+        enteredStop.resolve(true);
+        await releaseStop.promise;
+        stopReturned = true;
+        if (stopReply === 'confirmed') return fallback();
+        if (stopReply === 'refused') return { status: 'refused', code: 'workbench_stop_failed', retryable: true };
+        throw Error('The Stop reply was lost before its outcome was observed.');
+      },
+    });
+    try {
+      await withEditorTurns(owner, async ({ user, browser, open, scope, panel, asked, output }) => {
+        const projectSelections = [];
+        const selectProject = scope.selectProject.bind(scope);
+        scope.selectProject = async id => { projectSelections.push(id); return selectProject(id); };
+        await sendMessage(user);
+        await user.see(`${PANE_SAYS('Responding')} && ${PANE_BUTTON('Stop')}?.disabled === false`);
+        const pending = open(checkoutProject);
+        try {
+          await waitUntil(() => owner.of('stop').length === 1, 'Stop reaches the active turn');
+          await enteredStop.promise;
+          assert.deepEqual(asked.at(-1)?.actions, ['Open in a new tab', 'Switch and discard', 'Stay here']);
+          assert.deepEqual(projectSelections, [], 'a pending Stop must not start changing the grant');
+          assert.deepEqual(scope.managementSelection().project_ids, [project], 'the old grant remains while Stop is pending');
+          await user.see(`document.querySelector('select[aria-label="Project"]')?.value === ${JSON.stringify(project)}`);
+          assert.equal(await browser.evaluate(PANE_SAYS(msg)), true, 'the turn remains in the conversation while Stop is pending');
+        } finally {
+          releaseStop.resolve();
+          await pending;
+        }
+        if (stopReply === 'lost with no turn observation') {
+          assert.ok(followupReads > 0, 'the fixture delivered the lost-turn reconciliation reply');
+        }
+        const selectedProject = expected => `document.querySelector('select[aria-label="Project"]')?.value === ${JSON.stringify(expected)}`;
+        if (stopReply === 'confirmed') {
+          assert.equal(await pending, true, output.join('\n'));
+          assert.deepEqual(projectSelections, [checkoutProject]);
+          assert.deepEqual(scope.managementSelection().project_ids, [checkoutProject]);
+          await user.see(selectedProject(checkoutProject));
+          await user.see(`${MESSAGE_BOX}.value === ''`);
+        } else {
+          assert.deepEqual(projectSelections, [], 'a refused or unconfirmed Stop must not start switching projects');
+          assert.equal(await pending, false);
+          assert.deepEqual(scope.managementSelection().project_ids, [project],
+            'a refused or unconfirmed Stop must retain the old project grant');
+          await user.see(selectedProject(project));
+          assert.equal(await browser.evaluate(PANE_SAYS(msg)), true, 'the original turn stays in the conversation');
+          const alert = stopReply === 'refused' ? 'The turn was not stopped' : 'Stop could not be confirmed';
+          if (stopReply !== 'lost with no turn observation') await user.see(`${PANE_ALERTS}.includes(${JSON.stringify(alert)})`);
+          assert.equal(panel.posted.filter(row => row.type === 'state' && row.state.project === checkoutProject).length, 0);
+        }
+        assert.equal(owner.of('stop').length, 1, 'there is no automatic retry of Stop');
+      }, { control: checkoutCatalog, choose: dialog => dialog.actions.includes('Switch and discard') ? 'Switch and discard' : undefined });
+    } finally { releaseStop.resolve(); }
+  });
+}
+
+
+for (const page of ['Records', 'Activity']) {
+  test('SCR-05 ' + page + ' retains the open result, filter and draft through permission and service stop', options, async () => {
+    const owner = ownerChannel({
+      override(method) {
+        if (method === 'read' && stopped) throw Error('The private fixture service has stopped.');
+      },
+    });
+    let stopped = false, publishSetup = () => {};
+    const setup = {
+      step: () => stopped ? { id: 'start' } : undefined,
+      changed: callback => { publishSetup = callback; return { dispose() {} }; },
+      visible() {},
+      async next(step) {
+        assert.equal(step, 'start');
+        stopped = false;
+        publishSetup();
+      },
+    };
+    const record = { class: 'brief', id: '7b'.repeat(16) };
+    const note = 'Keep the Harbor retry note.';
+    const session = '24'.repeat(16);
+    const event = { row: {
+      id: 'bc'.repeat(16), index_id: importer.id, session_id: session, observed_at_ms: 1796925600000,
+      status: 'observed', witness: { kind: 'workbench_host', client: 'claude', observation_id: 'bc'.repeat(16) },
+      event: { kind: 'case_witness', project_id: project, format: 'manuscript_docx',
+        fixture: { source_relative_path: 'harbor.docx' }, exit_code: 0, assertions: [] },
+    } };
+    const title = 'Harbor retry policy';
+    const filter = page === 'Records'
+      ? `document.querySelector('section[aria-label="Records"] input[type="search"]')`
+      : `${WORK_MENU('Folder')}`;
+    const filterValue = page === 'Records' ? 'Harbor' : importer.id;
+    const detail = page === 'Records'
+      ? `document.querySelector('[aria-label="Selected record"]')`
+      : `document.querySelector('[aria-label="Activity timeline"]')`;
+    const retained = `${detail}?.checkVisibility() && ${detail}.innerText.includes(${JSON.stringify(page === 'Records' ? note : 'Test case observed')}) && ${filter}?.value === ${JSON.stringify(filterValue)}`;
+    const draftRetained = `${retained} && ${MESSAGE_BOX}?.value === ${JSON.stringify(msg)}`;
+
+    function answer(tool, args) {
+      if (tool === 'read_work' && args.view === 'project_list') {
+        return toolResult({ schema: 'airk.workbench.read-work-list/2', result: {
+          project_id: project, disclosure: 'full_text', next_cursor: null,
+          records: [{ status: 'found', index_id: exporter.id, ref: record, record: { title, citations: [] } }],
+        } });
+      }
+      if (tool === 'read_work' && args.view === 'detail') {
+        assert.deepEqual(args.ref, record);
+        return toolResult({ schema: 'airk.workbench.read-work/1', result: {
+          status: 'found', ref: record, view: 'detail', disclosure: 'full_text', references: [], next_cursor: null,
+          record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'brief', text: note } } },
+        } });
+      }
+      if (tool === 'workbench_trail_sessions') {
+        const [index] = args.index_ids;
+        return toolResult({ schema: 'airk.workbench.trail-sessions/1', index_id: index,
+          sessions: index === importer.id ? [session] : [], next_after: null, scan_limited: false });
+      }
+      if (tool === 'trail_query' && args.session === session) {
+        return toolResult({ schema: 'airk.workbench.trail-query/1', result: {
+          status: 'found', session_id: session, index_id: importer.id, events: [event], gaps: [], next_cursor: null,
+        } });
+      }
+    }
+    await withEditorTurns(owner, async ({ browser, user, panel }) => {
+      await readyChat(user);
+      await user.type(MESSAGE_BOX, msg);
+      await user.press(MENU_ENTRY(page));
+      if (page === 'Records') {
+        await user.type(filter, filterValue);
+        await user.press(`[...document.querySelectorAll('table[aria-label="Saved records"] a,table[aria-label="Saved records"] button')].find(node => node.textContent === ${JSON.stringify(title)})`);
+      } else {
+        await user.choose(filter, filterValue);
+        await user.press(WORK_BUTTON('Find recorded sessions'));
+        await user.press(WORK_BUTTON('Session 1'));
+      }
+      await user.see(draftRetained);
+      stopped = true;
+      publishSetup();
+      const start = WORK_BUTTON('Start service');
+      await user.see(`${start}?.checkVisibility()`);
+      const observed = { visibleWhenStopped: await browser.evaluate(`Boolean(${draftRetained})`) };
+      await user.press(start);
+      await user.see(draftRetained);
+
+      await user.press(PANE_BUTTON('Preview outgoing turn'));
+      await user.see(`${PANE_BUTTON('Send')}?.disabled === false`);
+      await user.press(PANE_BUTTON('Send'));
+      await user.see(PANE_SAYS('Responding'));
+      await user.press(MENU_ENTRY(page));
+      await user.see(retained);
+      await user.press(PANE_BUTTON('› Collapse'));
+      owner.pushEvent(permRequest(permissionId, 'Read the Harbor retry note'));
+      await waitUntil(() => panel.posted.some(row => row.type === 'state' &&
+        row.state.composer.pendingPermissions?.some(ask => ask.permission_id === permissionId)), 'the extension receives the permission');
+      const ask = `${ASK}?.checkVisibility() && ${ASK}?.innerText.includes('Read the Harbor retry note')`;
+      const reopen = WORK_BUTTON('Chat · permission requested');
+      await user.see(`(${ask}) || ${reopen}?.checkVisibility()`);
+      observed.reopenedForPermission = await browser.evaluate(`Boolean(${ask})`);
+      if (!observed.reopenedForPermission) await user.press(reopen);
+      await user.see(ask);
+      await user.see(`${retained} && ${PANE_SAYS(msg)}`);
+      await user.press(PANE_BUTTON('Stop'));
+      await user.see(draftRetained);
+      assert.deepEqual(observed, { visibleWhenStopped: true, reopenedForPermission: true },
+        'the stopped-service notice keeps the open result in view, and a pending permission reopens the conversation');
+    }, { answer, setup });
+  });
+}
 
 // Case 1: Permission answer lost (retryable)
 test('1. permission answer lost stays on offer with retry message, no automatic resend, and Stop works throughout', options, async () => {
