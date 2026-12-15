@@ -3,6 +3,7 @@
 // page in Chromium, with the messages of VS Code between them. A test passes `answer` for the AIRK replies that it
 // changes or holds back, and `owner` for the agent helper.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import Module, { createRequire } from 'node:module';
@@ -48,7 +49,17 @@ export function readReply(tool, args) {
   }
   if (!['airk_search', 'airk_find_code', 'airk_read_file', 'airk_document_facts'].includes(tool)) return refused('not_available', 'No ' + tool + ' in this fixture.');
   const request = { method: { tools_call: { tool, arguments: { ...args, index_ids: asked } } }, selection: { index_ids: asked, expected_catalog_revision: revision } };
-  const { structuredContent } = (tool === 'airk_search' || tool === 'airk_read_file' ? passages : respond)('search.call', request, true).result;
+  const { structuredContent } = respond('search.call', request, true).result;
+  if (tool === 'airk_search' || tool === 'airk_read_file') {
+    structuredContent.ranking = asked.map((id, position) => {
+      const index = indexes.find(row => row.id === id), member = structuredContent.members[position].result.structuredContent;
+      member.scope_observation.members[0].source_root_ids = [index.rootId];
+      member.scope_observation.members[0].memberships = [{ project_id: project }];
+      return { index_id: id, result_pointer: '/members/' + position + '/result/structuredContent/hits/0',
+        origin: { index_id: id, source_root_id: index.rootId, project_ids: [project],
+          source_relative_path: member.hits[0].citation.path, publication_ref: { member: position } } };
+    });
+  }
   const body = JSON.parse(JSON.stringify(structuredContent).replaceAll('"owner":"admin"', '"owner":"window"'));
   body.selection = windowSelection(asked);
   body.publication_vector.members = body.publication_vector.members.map(member => ({ ...member, state: 'published' }));
@@ -228,3 +239,229 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     try { await browser?.close(); } finally { if (server) await closeFixtureServer(server); }
   }
 }
+
+export const ownerId = '90'.repeat(16);
+export const permissionId = '10'.repeat(16);
+export const budget = 8192;
+
+export function permissionReview(agent, revision = 'rev-1', {
+  saved = null, level = saved ?? 'automatic', source = saved ? 'saved' : 'factory',
+  effective = level, acknowledged = true,
+} = {}) {
+  return {
+    policy: { agent, saved_level: saved, full_access_acknowledged: acknowledged, settings_revision: revision },
+    requested: { level, source },
+    effective,
+    acknowledgement_required: level === 'full_access' && !acknowledged,
+    warning: 'Full access lets the agent edit files and run commands without asking.',
+    action_token: revision + '-token',
+  };
+}
+
+export const codex = {
+  adapter_id: 'codex', adapter_version: '1.1', available: true, executable: 'C:\\Tools\\codex.exe',
+  destination: 'Codex · OpenAI', billing: 'unknown', children_available: false,
+  edit_modes: ['ask_before_editing', 'automatic', 'read_only'], write_root_enforced: false,
+  status_label: 'ChatGPT account',
+  permission: permissionReview('codex', 'rev-1'),
+};
+
+export const claude = {
+  adapter_id: 'claude', adapter_version: '1.0', available: true, executable: 'C:\\Tools\\claude.exe',
+  destination: 'Claude Code · Anthropic', billing: 'unknown', children_available: false,
+  edit_modes: ['ask_before_editing', 'automatic', 'read_only'], write_root_enforced: false,
+  status_label: 'Claude subscription',
+  permission: permissionReview('claude', 'rev-1'),
+};
+
+export const codexSignedOut = {
+  ...codex, available: false, edit_modes: [],
+  status_label: 'Not signed in. Run `codex login` to sign in.',
+};
+
+const edited = ({ original_text, edit }) => edit === 'original' ? original_text
+  : edit.replace ?? Buffer.from(original_text).subarray(edit.trim.start, edit.trim.end).toString();
+
+export const attachmentOf = draft => {
+  const items = draft.evidence.filter(row => !row.removed);
+  return !draft.context_enabled || !items.length ? '' : JSON.stringify({
+    schema: 'airk.workbench.attachment/1',
+    items: items.map(row => ({ origin: row.origin, lines: row.lines, state: 'original', text: edited(row) })),
+  });
+};
+
+export const digestOf = text => createHash('sha256').update(text).digest('hex');
+
+export function trailEvent({ id, indexId = indexes[0].id, sessionId = 'ses_' + '11'.repeat(16), turnId, event,
+  witness = 'workbench_host', publication = indexes[0].publication.token }) {
+  return { disclosed_capture: 'outline', row: { id, index_id: indexId, session_id: sessionId, turn_id: turnId,
+    witness: { kind: witness }, gaps: [], publication, event } };
+}
+
+export function trailPage({ indexId = indexes[0].id, sessionId = 'ses_' + '11'.repeat(16), events = [], nextCursor = null } = {}) {
+  return toolResult({
+    schema: 'airk.workbench.trail-query/1',
+    result: { index_id: indexId, session_id: sessionId, disclosed_capture: 'outline',
+      status: events.length ? 'found' : 'empty', recording: 'on', events, gaps: [], unavailable: [], next_cursor: nextCursor },
+  });
+}
+
+/**
+ * Stateful I2 owner channel matching editorFixture's `{ id, answer(request) }` contract.
+ * `override(method, body, defaultReply)` can hold, refuse (`{ status: 'refused', code, retryable }`),
+ * throw (to test lost replies / WorkbenchSendUnconfirmedError), or replace any reply.
+ */
+export function ownerChannel({
+  id = ownerId,
+  clients = [codex],
+  override = () => undefined,
+} = {}) {
+  const calls = [];
+  let sequence = 0, clickSeq = 0, revisionSeq = 1;
+  const events = [];
+  const state = {
+    clients: structuredClone(clients),
+    phase: 'streaming', terminal: null, stop: 'running', failure: undefined, gap: false,
+    recordingAddress: undefined, prepared: undefined, conversationId: '', clickId: '', packet: undefined,
+    adapterId: clients[0]?.adapter_id ?? 'codex', editMode: 'automatic',
+  };
+
+  const of = method => calls.filter(call => call.method === method).map(call => call.body);
+  const turn = () => {
+    const client = state.clients.find(row => row.adapter_id === state.adapterId) ?? codex;
+    const readOnly = state.editMode === 'read_only';
+    return {
+      phase: state.phase, terminal_kind: state.terminal, stop_status: state.stop,
+      uncertain_reason: null, vendor_session_id: null, vendor_turn_id: null,
+      ...(state.failure ? { agent_failure: state.failure } : {}),
+      ...(state.recordingAddress ? { recording_address: state.recordingAddress } : {}),
+      receipt: {
+        owner_id: id, adapter_id: state.adapterId, adapter_version: client.adapter_version, allow_subagents: false, child_limit: 0,
+        conversation_id: state.conversationId, click_id: state.clickId,
+        destination: client.destination, effective_edit_mode: state.editMode, executable: client.executable,
+        history: { kind: 'fresh' }, intended_write_folder: readOnly ? null : (state.prepared?.working_directory ?? local(workspace)),
+        packet_id: state.packet?.packet_id ?? '9a'.repeat(16), packet_sha256: state.packet?.packet_sha256 ?? digestOf(''),
+        process_owner_id: 'a'.repeat(32), read_scope_id: state.prepared?.captured_scope?.selection?.scope_identity ?? scopeIdentity,
+        turn_kind: readOnly ? 'read_only' : 'work',
+      },
+    };
+  };
+
+  function pushEvent(event) {
+    const cursor = { owner_id: id, conversation_id: state.conversationId, click_id: state.clickId, sequence: ++sequence };
+    if (event.kind === 'permission_request' && state.phase === 'streaming') state.phase = 'waiting_for_approval';
+    if (event.kind === 'permission_resolved' && state.phase === 'waiting_for_approval') state.phase = 'streaming';
+    if (event.kind === 'turn') Object.assign(state, { phase: event.turn.phase, terminal: event.turn.terminal_kind, stop: event.turn.stop_status });
+    const full = { ...event, cursor };
+    events.push(full);
+    return full;
+  }
+
+  function defaultReply(method, body) {
+    switch (method) {
+      case 'capabilities':
+        return { status: 'capabilities', clients: structuredClone(state.clients) };
+      case 'review_permission': {
+        const client = state.clients.find(row => row.adapter_id === body.agent);
+        const current = client?.permission ?? permissionReview(body.agent, 'rev-' + revisionSeq);
+        const review = body.draft
+          ? { ...current, requested: { level: body.draft, source: 'draft' }, effective: body.draft,
+              acknowledgement_required: body.draft === 'full_access' && !current.policy.full_access_acknowledged }
+          : current;
+        return { status: 'permission_reviewed', review: structuredClone(review) };
+      }
+      case 'update_permission': {
+        const client = state.clients.find(row => row.adapter_id === body.agent);
+        const prior = client?.permission ?? permissionReview(body.agent, 'rev-' + revisionSeq);
+        const rev = 'rev-' + (++revisionSeq);
+        let saved = prior.policy.saved_level, ack = prior.policy.full_access_acknowledged;
+        if (body.change.action === 'save') saved = body.change.level;
+        if (body.change.action === 'clear') saved = null;
+        if (body.change.action === 'acknowledge_full_access') ack = true;
+        if (body.change.action === 'revoke_full_access') ack = false;
+        const next = permissionReview(body.agent, rev, { saved, acknowledged: ack });
+        if (client) client.permission = next;
+        return { status: 'permission_reviewed', review: structuredClone(next) };
+      }
+      case 'prepare_turn': {
+        state.prepared = body;
+        const { draft } = body, attachment = attachmentOf(draft), bytes = Buffer.byteLength(attachment);
+        const packetId = '9a'.repeat(15) + String(++clickSeq).padStart(2, '0');
+        const client = state.clients.find(row => row.adapter_id === body.adapter_id) ?? state.clients[0];
+        const request = {
+          schema: 'airk.workbench.turn-request/1', packet_id: packetId, read_scope_id: draft.read_scope_id,
+          destination: client.destination, prompt: draft.prompt,
+          history: draft.history.filter(row => row.choice === 'keep').map(row => row.entry),
+          skill: draft.skill, context_enabled: draft.context_enabled,
+          attachment_budget_bytes: draft.attachment_budget_bytes, attachment_utf8: attachment,
+          packet_sha256: digestOf(attachment),
+        };
+        const omissions = draft.evidence.filter(row => row.removed).map(row => ({ item_id: row.id, reason: 'user_removed', secret_rule: null }));
+        const receipt = {
+          packet_id: packetId, draft_revision: body.viewed_revision, destination: client.destination,
+          packet_sha256: request.packet_sha256, attachment_bytes: bytes, attachment_budget_bytes: draft.attachment_budget_bytes,
+          context_enabled: draft.context_enabled, omissions,
+          included_item_ids: attachment ? draft.evidence.filter(row => !row.removed).map(row => row.id) : [],
+        };
+        const preview_binding = {
+          scope: body.captured_scope,
+          publication_vector: {
+            authority: 'ef'.repeat(32), observed_from_unix_ms: 100, observed_to_unix_ms: 110,
+            members: body.captured_scope.index_ids.map(index_id => ({ index_id, state: 'unpublished' })),
+          },
+        };
+        return {
+          status: 'turn_prepared', billing: 'unknown', preview_binding,
+          binding: {
+            adapter_id: client.adapter_id, adapter_version: client.adapter_version, destination: client.destination,
+            executable: client.executable, working_directory: body.working_directory,
+            intended_write_folder: body.turn_kind === 'read_only' ? null : body.working_directory,
+            history: body.history, turn_kind: body.turn_kind, effective_edit_mode: body.edit_mode,
+            ...(body.permission_revision ? { permission_revision: body.permission_revision } : {}),
+          },
+          result: { schema: 'airk.workbench.turn-result/1', outcome: { status: 'ready', request, receipt } },
+        };
+      }
+      case 'workbench_admission_claim':
+        return { status: 'workbench_admission_held' };
+      case 'send':
+        events.length = 0; sequence = 0;
+        Object.assign(state, {
+          conversationId: body.conversation_id, clickId: body.click_id, packet: body.packet,
+          adapterId: body.adapter_id, editMode: body.edit_mode,
+          phase: 'streaming', terminal: null, stop: 'running', failure: undefined, gap: false,
+        });
+        return { status: 'turn', turn: turn() };
+      case 'read': {
+        const after = body.cursor?.sequence ?? 0;
+        const slice = events.filter(item => item.cursor.sequence > after);
+        const next_cursor = slice.at(-1)?.cursor ?? body.cursor ?? null;
+        return { status: 'turn_read', turn: turn(), events: slice, next_cursor, gap: state.gap };
+      }
+      case 'decide_permission':
+        return { status: 'permission_relayed', permission_id: body.permission_id };
+      case 'stop':
+        Object.assign(state, { phase: 'terminal', terminal: 'cancelled', stop: 'stopped' });
+        return { status: 'turn', turn: turn() };
+      case 'renew_owner':
+        return { status: 'owner_renewed', lease_ms: 0 };
+      case 'close_owner':
+        return { status: 'owner_closed' };
+      default:
+        return { status: 'refused', code: 'unexpected_request', retryable: false };
+    }
+  }
+
+  async function answer(request) {
+    const [method] = Object.keys(request);
+    const body = request[method];
+    calls.push({ method, body });
+    const custom = await override(method, body, () => defaultReply(method, body));
+    return custom !== undefined ? custom : defaultReply(method, body);
+  }
+
+  return { id, answer, state, calls, of, pushEvent, turn, prepared: () => state.prepared };
+}
+
+export const withEditorTurns = (owner, exercise, options = {}) =>
+  withEditor(exercise, { ...options, owner });

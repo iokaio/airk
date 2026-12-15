@@ -39,7 +39,7 @@ export function turnInFlight(c: ComposerState): boolean {
   if (c.lost) return false;
   if (c.sending) return true;
   const turn = c.turn;
-  if (!turn) return !!c.submission;
+  if (!turn) return !!c.unconfirmed;
   return turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal';
 }
 
@@ -136,7 +136,7 @@ export function EditorConversation(props: {
     rows: activityRead?.page?.rows, more: activityRead?.more, notices: activityRead?.page?.notices ?? [], notice: activityRead?.notice,
     reading: !!activityRead?.reading, read: () => send({ type: 'turn.activity' }), failure: activityRead?.failure,
   } : undefined;
-  const turnView = !turn && !c.submission && !c.lost ? null : <section aria-label="Current turn">
+  const turnView = !turn && !c.sending && !c.unconfirmed && !c.lost ? null : <section aria-label="Current turn">
     {c.earlierScope ? <p role="status">{inFlight ? 'Turn started in a previous scope. Stop is available.' : 'The turn from before the project changed has ended.'}</p> : <>
       {talk.Turn('user', '', c.submission?.preview.request?.prompt ?? '')}
       {talk.Turn('assistant', sentAgent, c.transcript?.text ?? '',
@@ -214,7 +214,7 @@ export function EditorConversation(props: {
       state.feedback.submitting ? <p class="notice" role="status">Feedback is still posting. Preview and Send are available when it finishes.</p> : null,
     ],
     problem,
-    send: { readiness, preparing: !!c.preparing, busy, changedSources: !!c.preview?.snapshotWarnings?.length,
+    send: { readiness, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!c.preview?.snapshotWarnings?.length,
       prepare: () => send({ type: 'composer.preview' }), send: () => send({ type: 'composer.send' }) },
     running: inFlight ? { stop: () => send({ type: 'composer.stop' }) } : undefined,
   })}</div>;

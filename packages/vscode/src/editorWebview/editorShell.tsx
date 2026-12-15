@@ -232,7 +232,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     requestAnimationFrame(() => heading.current?.focus());
   }, [packet]);
   function go(next: WorkbenchDestinationId) {
-    if (c.preparing || packet && seen.current !== packet) send({ type: 'composer.left' });
+    if (next !== destination && (c.preparing || packet && seen.current !== packet)) send({ type: 'composer.left' });
     if (next === 'management') { send({ type: 'management.open', screen: 'open' }); return; }
     if (next === 'help') { send({ type: 'help' }); return; }
     setReviewOpen(false);

@@ -69,12 +69,12 @@ export function StepPage({ step, send }: { step: WindowStep; send: Send }): JSX.
   </>;
 }
 
-const rowProblem = (problem: RowProblem, action: 'open' | 'add' | 'file', row: SearchLocation, send: Send, retry: () => void, search: () => void) => {
+const rowProblem = (problem: RowProblem, action: 'open' | 'add' | 'file', row: SearchLocation, dismiss: () => void, retry: () => void, search: () => void) => {
   const title = action === 'add' ? 'Could not add this passage.' : action === 'open' ? 'Could not open this passage.' : 'Could not open this file.';
   return <div key={action}>
     {page.Problem(title, problem.message, [
       ...(problem.refused ? [] : [{ label: 'Try again', run: retry }, { label: 'Search again', run: search }]),
-      { label: 'Close', link: true, run: () => send({ type: 'row.dismiss', id: row.id, action }) },
+      { label: 'Close', link: true, run: dismiss },
     ])}
     {problem.observation ? <details><summary>Details</summary>
       <p>{row.indexName} · <code>{row.relative}</code> · {indexedVersion(row.origin.publication.token)}</p>
@@ -94,10 +94,16 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
   const [scope, setScope] = useState(asked?.scope ?? '');
   const [validation, setValidation] = useState('');
   const [ordinary, setOrdinary] = useState(false);
+  const [focus, setFocus] = useState<{ id: string; to: 'open' | 'add' }>();
   // A search that another window or command starts shows its words here.
   useLayoutEffect(() => { if (document.activeElement !== inputRef.current) setTerm(state.query); }, [state.query]);
   useLayoutEffect(() => { setOrdinary(false); }, [state.generation]);
   const titles = useRef(new Map<string, HTMLButtonElement>()), adds = useRef(new Map<string, HTMLButtonElement>());
+  useLayoutEffect(() => {
+    if (!focus) return;
+    (focus.to === 'add' ? adds : titles).current.get(focus.id)?.focus();
+    setFocus(undefined);
+  }, [focus]);
   const project = state.projects?.find(row => row.id === state.project);
   const indexes = project?.indexes ?? [];
   const scopes = [{ id: '', label: 'Entire project' },
@@ -137,15 +143,17 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
     const ranked = order.scores.get(row.id);
     const locator = row.indexName + ' · ' + row.relative + ' · ' + (row.locator ?? (row.startLine === row.endLine ? 'line ' + row.startLine : 'lines ' + row.startLine + '–' + row.endLine))
       + (row.sourceState === 'moved' ? ' · Original moved' : row.sourceState === 'indexed_only' || row.sourceState === 'unchecked' ? ' · Original not verified' : '');
+    const closeRow = () => { setFocus({ id: row.id, to: 'open' }); send({ type: 'row.close', id: row.id }); };
     const problems = (['open', 'add', 'file'] as const).flatMap(action => {
       const problem = held.problems?.[action];
-      return problem ? [rowProblem(problem, action, row, send,
+      return problem ? [rowProblem(problem, action, row,
+        () => { setFocus({ id: row.id, to: action === 'add' ? 'add' : 'open' }); send({ type: 'row.dismiss', id: row.id, action }); },
         () => send(action === 'add' ? { type: 'context', id: row.id, on: true } : action === 'open' ? { type: 'row.open', id: row.id } : { type: 'open', id: row.id }), again)] : [];
     });
     const kept = held.kept !== undefined && added && !held.opened ? <p class="muted kept">{KEPT_PART(held.kept)}</p> : null;
     const away = elsewhere.has(row.id);
     const opened = held.opened ? <>{page.Passage({
-      text: held.opened.text, close: () => send({ type: 'row.close', id: row.id }),
+      text: held.opened.text, close: closeRow,
       notes: held.opened.truncated ? ['Only part of the cited span fits the response budget.'] : [],
       actions: [
         <button key="pin" type="button" data-help-action="pin-to-brief" aria-pressed={pinned.has(row.id)}
@@ -166,8 +174,8 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
       problem: problems.length || kept ? <>{kept}{problems}</> : undefined,
       titleRef: node => { if (node) titles.current.set(row.id, node); else titles.current.delete(row.id); },
       addRef: node => { if (node) adds.current.set(row.id, node); else adds.current.delete(row.id); },
-      open: () => send({ type: held.opened ? 'row.close' : 'row.open', id: row.id }),
-      close: () => send({ type: 'row.close', id: row.id }),
+      open: () => held.opened ? closeRow() : send({ type: 'row.open', id: row.id }),
+      close: closeRow,
       toggle: () => send({ type: 'context', id: row.id, on: !added }),
     };
   });

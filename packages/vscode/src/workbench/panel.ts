@@ -189,9 +189,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private clientTicket = 0;
     private permissionTicket = 0;
     private permissionChanges: string[] = [];
+    private readonly unknownPermissions = new Map<string, number>();
     private turnTicket = 0;
     private turnFailures = 0;
     private endedTurn?: string;
+    private activityAutoRead?: string;
     private readonly unsureAnswers = new Set<string>();
     private scopeBusy = false;
     private scopeTried = false;
@@ -314,7 +316,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
-                    this.deps.setup?.visible(false); this.adding.clear(); this.turnTicket++; this.clientTicket++;
+                    this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++;
                     this.state = { ...blankState(), generation: this.generation, query: this.state.query };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
@@ -327,8 +329,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
      */
     private scopeChanged(): void {
         const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.deps.host.windowScope.managementSelection?.();
-        const running = turnRunning(composer), searching = busy && !this.scopeBusy;
+        const running = turnRunning(composer) || composer.sending, searching = busy && !this.scopeBusy;
         this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
+        this.unknownPermissions.clear(); this.activityAutoRead = undefined;
         if (!running) { this.turnTicket++; this.closeNative(); }
         this.generation++; this.pages = undefined; this.rowTickets.clear();
         this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
@@ -1226,7 +1229,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.row(id, {}, 'add');
             return;
         }
-        if (waiting) { waiting.pinned ||= pin; return; }
+        if (waiting && waiting.row.id === id) { waiting.pinned ||= pin; return; }
+        pin ||= !!waiting?.pinned;
         const full = () => items().filter(item => !item.removed).length >= MAX_ITEMS;
         const refuse = (reason: RowProblem) => {
             if (this.row(id, { adding: false }, 'add', reason)) return;
@@ -1319,7 +1323,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             && prior.policy.settings_revision === client?.permission?.policy.settings_revision ? { ...prior, action_token: client?.permission?.action_token } : client?.permission;
         const ask = permission ? permission.effective === 'ask_before_editing'
             : Boolean(client?.editModes.includes('ask_before_editing') && (!client.editModes.includes('automatic') || (same && previous.askBeforeEditing)));
-        this.composer({ clients, selectedClient: client?.id ?? '', permission, askBeforeEditing: ask });
+        this.composer({ clients, selectedClient: client?.id ?? '', permission, askBeforeEditing: ask, permissionUnknown: !!client && this.unknownPermissions.has(client.id) });
     }
 
     private async permissionPreference(message: Extract<WebviewMessage, { type: 'composer.level' | 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }>): Promise<void> {
@@ -1356,7 +1360,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const present = change && await native.permission(agent, forMessage).catch(() => undefined);
             if (change && !present) {
                 // What is on view may be out of date, so it is not used until the agents are read again.
-                done({ permissionUnknown: true, problem: UNCHANGED.includes(codeOf(error) ?? '') ? 'The permission was not changed. Press Refresh agents before you try again.'
+                this.unknownPermissions.set(agent, this.clientTicket);
+                done({ permissionUnknown: this.unknownPermissions.has(this.state.composer.selectedClient), problem: UNCHANGED.includes(codeOf(error) ?? '') ? 'The permission was not changed. Press Refresh agents before you try again.'
                     : 'The change could not be confirmed. Press Refresh agents to see the setting that is in effect.' });
                 return;
             }
@@ -1437,6 +1442,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             ...(composer.hint === SEND_UNCONFIRMED || composer.hint === READ_AGAIN || ended ? { hint: undefined } : {}),
             ...(unsure.length ? { problem: lost ? ANSWER_LOST : composer.problem === ANSWER_UNCONFIRMED ? undefined : composer.problem } : {}) });
         if (!turnRunning(this.state.composer)) this.turnEnded(result);
+        this.maybeReadTurnActivity(result.turn);
+    }
+    private maybeReadTurnActivity(turn: import('../generated/i2').WorkbenchTurnSnapshot): void {
+        if (this.state.composer.earlierScope || !turn.recording_address || this.state.turnActivity?.reading) return;
+        const key = turn.receipt.click_id + ':' + (turn.phase === 'terminal' ? 'terminal' : 'live');
+        if (this.activityAutoRead === key) return;
+        if (turn.phase !== 'terminal' && this.state.turnActivity?.click === turn.receipt.click_id) return;
+        this.activityAutoRead = key;
+        void this.readTurnActivity();
     }
     private turnEnded({ turn, transcript }: Awaited<ReturnType<NonNullable<WorkbenchNativePort['pendingPermissions']>>>): void {
         const click = turn.receipt.click_id;
@@ -1474,6 +1488,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         } catch (error) {
             if (!current()) return false;
             if (codeOf(error) === 'workbench_turn_lost') {
+                const ended = this.state.composer.turn;
+                if (ended && !turnRunning(this.state.composer)) {
+                    // AIRK already said that the turn ended, so a session that is gone afterwards changes nothing.
+                    this.turn({ pendingPermissions: [], hint: undefined });
+                    this.turnEnded({ turn: ended, permissions: [], transcript: this.state.composer.transcript });
+                    return false;
+                }
                 this.unsureAnswers.clear();
                 this.turn({ sending: false, unconfirmed: false, lost: true, stopping: false, pendingPermissions: [], answering: [], hint: undefined, problem: TURN_LOST });
                 return false;
@@ -1541,7 +1562,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const next = chosen ? clients.find(client => client.id === chosen) : clients.find(client => client.capabilitiesVerified) ?? clients.find(client => client.executable !== 'Unknown');
         const same = before && next && next.version === before.version && next.capabilitiesVerified === before.capabilitiesVerified && next.workingDirectory === before.workingDirectory
             && next.editModes.join() === before.editModes.join() && next.permission?.policy.settings_revision === before.permission?.policy.settings_revision;
-        const checked = { checking: false, checked: true, permissionUnknown: this.state.composer.permissionUnknown && changed.has(chosen) };
+        for (const [id, recorded] of [...this.unknownPermissions]) {
+            if (recorded < ticket && read.some(row => row.id === id && !!row.permission)) this.unknownPermissions.delete(id);
+        }
+        const checked = { checking: false, checked: true, permissionUnknown: this.unknownPermissions.has(next?.id ?? chosen) };
         if (next && (same || changed.has(next.id))) this.turn({ ...checked, clients, permission: permission && { ...permission, action_token: next.permission?.action_token ?? permission.action_token } });
         else if (next) { this.chooseClient(next, clients); this.turn(checked); }
         else this.composer({ ...checked, clients, selectedClient: chosen, permission: undefined });
@@ -1631,7 +1655,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
                 throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
-            this.turn({ sending: false, turn, admissionWarnings: turn.snapshot_warnings });
+            this.turn({ sending: false, turn, admissionWarnings: this.state.composer.earlierScope ? undefined : turn.snapshot_warnings });
+            this.maybeReadTurnActivity(turn);
             if (this.panel) void this.readTurn();
         } catch (error) {
             if (error instanceof WorkbenchSnapshotWarningError) {
@@ -1645,6 +1670,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 // The agent may have the message. The turn says so, and until then nothing is sent again.
                 this.turn({ sending: false, unconfirmed: true, hint: SEND_UNCONFIRMED });
                 void this.readTurn();
+                return;
+            }
+            if (this.state.composer.earlierScope) {
+                this.closeNative();
+                this.turn({ sending: false, submission: undefined, turn: undefined, transcript: undefined, earlierScope: false, checked: false });
                 return;
             }
             this.turn({ ...earlier, sending: false, previewError: messageOf(error) });
