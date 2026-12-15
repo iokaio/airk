@@ -1042,7 +1042,9 @@ words: workbench client, approval request, intended write folder, enforceable re
 
 Full access lets the agent edit files and run commands without asking. Before the first launch at that level, read the warning and acknowledge it. You can revoke acknowledgement in the agent's settings. Choose **Edit automatically** to allow ordinary edits, or **Ask before editing** to review each offered edit. The composer and console show the effective mode when a client supports a stricter level. Use the terminal Workbench to allow sub-agents when the client supports them.
 
-A draft choice applies to this conversation. Save a level for the selected agent to use it for future drafts, or clear its saved level to return to the factory Full access preference. In the console, use `/mode` to inspect the current choice, warning and settings revision.
+In VS Code and the browser, your chosen agent and permission stay when you switch projects. Save a level for the selected agent to use it for future conversations, or clear its saved level to return to the factory Full access preference.
+
+In the terminal, use `/mode` to review your permission. **Read only** (`/mode read-only`) applies to this conversation and cannot be saved as the default. It stays on after a reconnect or a change of agent until you choose another permission with `/mode`.
 
 ### Check the selected client's capability
 
@@ -1323,7 +1325,7 @@ words: transfer records, records export, export records, export or import select
 
 ### Transfer selected records
 
-Open **Records** in the project and select a title. In the browser, choose **Export record…**. In VS Code, choose **Review record export**. Review the record and any omitted citations before downloading or saving it. To import saved searches or workflow guides, choose **Import records…** in VS Code or **Import saved searches and guides** under **Record settings** in browser Management.
+Open **Records** in the project and select a title. In either host, choose **Export record…**, then **Review record export**. Review the record and any omitted citations before downloading or saving it. In VS Code, choose **Import records…** to import saved searches or workflow guides. In the browser, choose **Saved searches and workflow guides…** in **Records**, then **Import saved searches and workflow guides**.
 
 Portable v3 keeps each admitted citation's source index and saved revision. If a citation falls outside the export scope, the receipt shows a typed omission and withholds the record body. Review an import against the target project before applying it. The receipt reports unavailable citations and duplicates. Import requires the current portable transfer format. If AIRK cannot read an older file, keep it and export a new version from the original installation. If a private archive cannot be reused, keep the original and import the portable transfer into a new archive.
 

@@ -19,22 +19,39 @@ test('bundled Workbench Search Help describes the approved route from a result t
 
 test('bold control names in Help exist in the AIRK surfaces', async () => {
   const docs = await readFile(new URL('../../../crates/airk-mcp/src/help/docs.md', import.meta.url), 'utf8');
-  const source = (await Promise.all(['admin', 'ui', 'vscode'].map(async pkg => {
+  const [admin, ui, vscode] = await Promise.all(['admin', 'ui', 'vscode'].map(async pkg => {
     const dir = new URL('../../' + pkg + '/src/', import.meta.url);
     const files = (await readdir(dir, { recursive: true })).filter(file =>
       /\.[jt]sx?$/.test(file) && !/^(test|generated)[/\\]/.test(file));
-    return Promise.all(files.map(file => readFile(new URL(file.replaceAll('\\', '/'), dir), 'utf8')));
-  }))).flat().join('\n');
+    return (await Promise.all(files.map(file => readFile(new URL(file.replaceAll('\\', '/'), dir), 'utf8')))).join('\n');
+  }));
+  // Both hosts render the shared Records page, which is maintained under admin.
+  const records = await readFile(new URL('../../admin/src/RecordsPage.tsx', import.meta.url), 'utf8');
+  const sources = { browser: admin + ui, 'VS Code': vscode + ui + records, both: admin + ui + vscode };
   const external = new Set([
     'AIRK: Open Help', 'Extensions', 'Install from VSIX…', 'Search Selection in Workbench',
     'Workspaces: Manage Workspace Trust', 'Keep my indexes and settings (recommended)', 'Remove everything',
   ]);
-  const missing = [...new Set([...docs.matchAll(/\*\*([^*\r\n]+)\*\*/g)].map(match => match[1]))].filter(label => {
-    if (external.has(label)) return false;
-    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return !new RegExp("(['\x60\"])"+ escaped + "\\1|>\\s*" + escaped + "(?:\\s*[<{]|\\s+\\{)").test(source);
-  });
-  assert.deepEqual(missing, []);
+  const missing = new Set();
+  for (const clause of docs.split(/(?<=[.!?])\s+|\s+or\s+(?=\*\*)/)) {
+    const host = /^In (?:the )?browser,|\bin browser Management[.!?]?$/i.test(clause) ? 'browser'
+      : /^In VS Code,|\bin VS Code[.!?]?$/.test(clause) ? 'VS Code' : 'both';
+    for (const [, label] of clause.matchAll(/\*\*([^*\r\n]+)\*\*/g)) {
+      if (external.has(label)) continue;
+      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const control = new RegExp("(['\x60\"])" + escaped + "\\1|>\\s*" + escaped + "(?:\\s*[<{]|\\s+\\{)");
+      if (!control.test(sources[host])) missing.add(`${host}: ${label}`);
+    }
+  }
+  assert.deepEqual([...missing], []);
+});
+
+test('Workbench permission Help distinguishes terminal Read only and graphical project switches', async () => {
+  const docs = await readFile(new URL('../../../crates/airk-mcp/src/help/docs.md', import.meta.url), 'utf8');
+  const topic = docs.split('## workbench-client-and-permission\n')[1].split('\n## ')[0];
+  assert.match(topic, /\*\*Read only\*\* \(\x60\/mode read-only\x60\) applies to this conversation and cannot be saved as the default/);
+  assert.match(topic, /stays on after a reconnect or a change of agent until you choose another permission with \x60\/mode\x60/);
+  assert.match(topic, /In VS Code and the browser, your chosen agent and permission stay when you switch projects/);
 });
 
 test('shared native guide body preserves multiline commands and tables exactly after its heading', () => {
