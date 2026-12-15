@@ -2337,7 +2337,7 @@ async fn unix_failed_start_keeps_the_new_installation_and_retries_the_exact_stag
     assert_eq!(
         refusal,
         format!(
-            "installation_in_progress: setup {} owns placement. An AIRK upgrade is not finished. Run the same installer again and follow the command it prints.",
+            "installation_in_progress: setup {} owns placement. An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints.",
             operation.operation_id
         )
     );

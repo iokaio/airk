@@ -167,37 +167,37 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "prepared",
             OperationKind::Upgrade,
             "install-sh",
-            "An AIRK upgrade is not finished. Run the same installer again and follow the command it prints.",
+            "An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints.",
         ),
         (
             "admitted",
             OperationKind::Repair,
             "dmg",
-            "An AIRK repair is not finished. Run the same installer again and follow the command it prints.",
+            "An AIRK repair is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints.",
         ),
         (
             "prepared",
             OperationKind::Upgrade,
             "inno",
-            "An AIRK upgrade is not finished. Run the same installer again.",
+            "An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again.",
         ),
         (
             "prepared",
             OperationKind::Install,
             "install-sh",
-            "An AIRK installation is not finished. Run the same installer again.",
+            "An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again.",
         ),
         (
             "prepared",
             OperationKind::Install,
             "airkctl-portable",
-            "An AIRK installation is not finished. Run the same setup command again.",
+            "An AIRK installation is not finished. If setup is still running, wait for it to finish. Otherwise run the same setup command again.",
         ),
         (
             "remove_prepared",
             OperationKind::Uninstall,
             "airkctl",
-            "An AIRK uninstall is not finished. Resume the uninstall with its original request.",
+            "An AIRK uninstall is not finished. If the uninstaller is still running, wait for it to finish. Otherwise resume the uninstall with its original request.",
         ),
     ] {
         let mut owner = active(name);

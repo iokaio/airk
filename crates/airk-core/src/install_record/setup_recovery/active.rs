@@ -416,12 +416,13 @@ impl ActiveSetup {
     }
 
     /// What is unfinished, and the next step that is true for the installer or
-    /// command that started it. Shared by the service and its client.
+    /// command that started it. The record cannot show whether that one still
+    /// runs, so the step starts with waiting. Shared by the service and its client.
     pub fn unfinished_guidance(&self) -> String {
         let (what, next) = match (self.operation.kind, self.operation.requested_by.as_str()) {
             (OperationKind::Uninstall | OperationKind::Purge, _) => (
                 "uninstall",
-                "Resume the uninstall with its original request.",
+                "If the uninstaller is still running, wait for it to finish. Otherwise resume the uninstall with its original request.",
             ),
             (kind, requester) => (
                 match kind {
@@ -432,10 +433,14 @@ impl ActiveSetup {
                 match (kind, requester) {
                     // Only these packages print a recovery command on a second run.
                     (OperationKind::Repair | OperationKind::Upgrade, "install-sh" | "dmg") => {
-                        "Run the same installer again and follow the command it prints."
+                        "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints."
                     }
-                    (_, "airkctl-portable") => "Run the same setup command again.",
-                    _ => "Run the same installer again.",
+                    (_, "airkctl-portable") => {
+                        "If setup is still running, wait for it to finish. Otherwise run the same setup command again."
+                    }
+                    _ => {
+                        "If the installer is still running, wait for it to finish. Otherwise run the same installer again."
+                    }
                 },
             ),
         };
