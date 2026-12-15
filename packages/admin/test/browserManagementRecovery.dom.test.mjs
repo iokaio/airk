@@ -453,6 +453,8 @@ test('browser Agent profiles offers a command until the selected project helper 
   const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
   let releaseHelper;
   const helperGate = new Promise(resolve => { releaseHelper = resolve; });
+  let releaseLate;
+  const lateGate = new Promise(resolve => { releaseLate = resolve; });
   let checks = 0;
   await withPage(t, 'agent-settings', async operation => {
     if (operation === 'catalog.page') {
@@ -466,6 +468,10 @@ test('browser Agent profiles offers a command until the selected project helper 
       checks += 1;
       if (checks === 1) {
         await helperGate;
+        return new Refusal(409, 'workbench_helper_unavailable', 'refused');
+      }
+      if (checks === 3) {
+        await lateGate;
         return new Refusal(409, 'workbench_helper_unavailable', 'refused');
       }
       return { status: 'capabilities', owner_generation: '25'.repeat(16), clients: [] };
@@ -486,6 +492,7 @@ test('browser Agent profiles offers a command until the selected project helper 
       await see(main + '?.innerText.includes("Checking Workbench")');
       assert.equal(await browser.evaluate(projects + '.disabled'), false);
       assert.equal(await browser.evaluate(main + '.querySelector(\'a[href*="/workbench/"]\')'), null);
+      assert.equal(await browser.evaluate('Boolean(' + button('Copy command') + ')'), false);
       releaseHelper();
       await see(button('Copy command') + '?.disabled === false');
       await see(main + '?.innerText.includes("Keep this terminal open")');
@@ -496,13 +503,24 @@ test('browser Agent profiles offers a command until the selected project helper 
       const link = '/admin/spaces/' + project + '/workbench/search';
       await see('[...document.querySelectorAll("main a")].some(node => node.getAttribute("href") === '
         + JSON.stringify(link) + ' && node.textContent === "Open Workbench")');
-      assert.deepEqual(calls.filter(call => call.operation === 'workbench.capabilities'), [
-        { operation: 'workbench.capabilities', body: {}, method: 'POST', intent: '1', project },
-        { operation: 'workbench.capabilities', body: {}, method: 'POST', intent: '1', project },
-      ]);
+      await choose(projects, '');
+      await choose(projects, project);
+      await see(main + '?.innerText.includes("Checking Workbench")');
+      await see('performance.getEntriesByType("resource").filter(entry => entry.name.endsWith("/workbench.capabilities")).length === 2');
+      assert.equal(calls.filter(call => call.operation === 'workbench.capabilities').length, 3);
+      await choose(projects, '');
+      await see(projects + '.value === "" && !' + main + '.innerText.includes("Checking Workbench")');
+      releaseLate();
+      await see('performance.getEntriesByType("resource").filter(entry => entry.name.endsWith("/workbench.capabilities")).length === 3');
+      await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      assert.equal(await browser.evaluate('Boolean(' + button('Copy command') + ')'), false);
+      assert.equal(await browser.evaluate(main + '.querySelector(\'a[href*="/workbench/"]\')'), null);
+      assert.deepEqual(calls.filter(call => call.operation === 'workbench.capabilities'), Array.from({ length: 3 }, () =>
+        ({ operation: 'workbench.capabilities', body: {}, method: 'POST', intent: '1', project })));
     } finally {
       releaseCatalog();
       releaseHelper();
+      releaseLate();
     }
   }, project);
 });
