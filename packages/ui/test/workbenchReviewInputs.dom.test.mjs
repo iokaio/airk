@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { person } from '../../admin/test/person.mjs';
-import { browserAvailable, browserHarness, browserSkip } from './browserHarness.mjs';
+import { browserAvailable, browserHarness, browserSkip, closeFixtureServer } from './browserHarness.mjs';
 
 const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
 const output = await build({
@@ -41,10 +43,11 @@ const output = await build({
       window.requests = [];
       const main = document.createElement('main');
       document.body.append(main);
-      window.mount = (view, flow) => {
+      window.mount = (view, flow, step) => {
         render(null, main);
+        window.requests = [];
         render(h(({ editorial: Editorial, run: Run, case: Case })[view], {
-          project, items, flow, step: 'draft', next: noop, search: noop, add: noop,
+          project, items, flow, step, next: noop, search: noop, add: noop,
           ...(view === 'case' ? { report: noop } : {}),
           update: noop, ownerChanged: noop,
           witnessedRuns: { session: '11111111111111111111111111111111',
@@ -58,14 +61,21 @@ const output = await build({
 });
 
 let browser;
+let server;
 let user;
 before(async () => {
   if (!browserAvailable) return;
+  server = createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html' })
+    .end('<!doctype html><html lang="en"><title>Review fixture</title><body></body></html>'));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   browser = await browserHarness();
+  await browser.call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port });
+  await browser.observed('location.hostname === "127.0.0.1" && !!document.body && isSecureContext');
   user = person(browser);
   await browser.evaluate(output.outputFiles[0].text);
 });
-after(async () => { await browser?.close(); });
+after(async () => { try { await browser?.close(); } finally { if (server) await closeFixtureServer(server); } });
 
 const element = selector => `document.querySelector(${JSON.stringify(selector)})`;
 const button = (label, selector = 'button') =>
@@ -73,7 +83,9 @@ const button = (label, selector = 'button') =>
 const inputNotice = text => button(text, '[aria-label="Required inputs"] button');
 const focus = field => user.see(`document.activeElement === (${field})`);
 const notices = () => browser.evaluate(`[...document.querySelectorAll('[aria-label="Required inputs"] li')].map(row => row.textContent)`);
-const mount = (view, flow) => browser.evaluate(`window.mount(${JSON.stringify(view)}, ${JSON.stringify(flow ?? null)})`);
+const mount = (view, flow, step = 'draft') => browser.evaluate(`window.mount(${JSON.stringify(view)}, ${JSON.stringify(flow ?? null)}, ${JSON.stringify(step)})`);
+const settingsLink = element('[role="status"] a');
+const settingsPath = '/admin/spaces/service/manage/records';
 
 async function tabTo(control) {
   await user.see(control);
@@ -140,7 +152,7 @@ test('the mounted worksheet focuses its output picker and enables the log action
   assert.equal(await browser.evaluate('window.requests.length'), 0);
 });
 
-test('a case review focuses its witnessed-run picker, result row and fixture field by keyboard', { skip: browserSkip }, async () => {
+test('a case review focuses its witnessed-run fields and links to Record settings when recording is off', { skip: browserSkip }, async () => {
   await mount('case');
   const runNotice = inputNotice('Choose a witnessed run with an available receipt.');
   const picker = button('Find witnessed runs');
@@ -152,7 +164,7 @@ test('a case review focuses its witnessed-run picker, result row and fixture fie
   const run = '2'.repeat(32);
   const session = '1'.repeat(32);
   const receipt = {
-    project_id: 'project', format: 'manuscript_docx',
+    project_id: 'project', format: 'manuscript_docx', case_id: 'c'.repeat(64),
     fixture: { source_relative_path: 'tests/retry.docx', publication: 'reviewed', content_sha256: 'b'.repeat(64) },
     build: { relative_path: 'build/writer', artifact_sha256: 'a'.repeat(64) },
     output: { locator: 'fixture output' }, assertions: [],
@@ -187,4 +199,48 @@ test('a case review focuses its witnessed-run picker, result row and fixture fie
   await focus(present);
   assert.equal(await browser.evaluate(element('[data-case-action="qualify"]') + '.disabled'), true);
   assert.equal(await browser.evaluate('window.requests.length'), 2);
+  const field = name => element('[data-case-field="' + name + '"]');
+  for (const [name, value] of Object.entries({ build: 'a'.repeat(64), fixture: 'b'.repeat(64), present: 'Ready',
+    absent: 'Timeout', author: 'Quinn', note: 'Private fixture' })) await user.type(field(name), value);
+  assert.equal(await browser.evaluate('!!(' + settingsLink + ')'), false);
+  await user.press(button('Check this case'));
+  await user.see('window.requests.length === 3');
+  await browser.evaluate(`window.reply(2,${JSON.stringify({status:'case_qualified', run_id: run, case_id: receipt.case_id})})`);
+  await user.press(button('Accept this case'));
+  await user.see('window.requests.length === 4');
+  await browser.evaluate("window.reply(3, { status: 'recording_off' })");
+  const outcome = element('[data-case-status]');
+  await user.see(outcome + '?.innerText.includes("Recording is off for Decision records.")');
+  assert.equal(await browser.evaluate(outcome + '.querySelector("a")?.getAttribute("href")'), settingsPath);
+});
+
+test('an editorial save refused because recording is off links to Record settings', { skip: browserSkip }, async () => {
+  await mount('editorial', 'wording', 'decision');
+  const field = name => element('[data-review-field="' + name + '"]');
+  for (const [name, value] of Object.entries({ subject: 'Retry policy', firstText: 'Old', secondText: 'New',
+    owner: 'Quinn', rationale: 'Retained evidence', author: 'Tester' })) await user.type(field(name), value);
+  await user.choose(field('source'), 'policy');
+  assert.equal(await browser.evaluate('!!(' + settingsLink + ')'), false);
+  await user.press(button('Accept wording'));
+  await user.see('window.requests.length === 1');
+  await browser.evaluate("window.reply(0, { status: 'recording_off' })");
+  await user.see('document.querySelector(\'.wk-review\').innerText.includes("Recording is off for review notes.")');
+  assert.equal(await browser.evaluate(settingsLink + '?.getAttribute("href")'), settingsPath);
+  assert.equal(await browser.evaluate(field('secondText') + '.value'), 'New');
+});
+
+test('a run review refused because recording is off links to Record settings', { skip: browserSkip }, async () => {
+  await mount('run', 'hold');
+  const field = name => element('[data-run-field="' + name + '"]');
+  await user.choose(field('source'), 'policy');
+  await user.choose(field('log'), 'log');
+  for (const [name, value] of Object.entries({ title: 'Retry check', scope: 'Job',
+    followup: 'Rerun', author: 'Tester' })) await user.type(field(name), value);
+  assert.equal(await browser.evaluate('!!(' + settingsLink + ')'), false);
+  await user.press(button('Record run review'));
+  await user.see('window.requests.length === 1');
+  await browser.evaluate("window.reply(0, { status: 'recording_off' })");
+  await user.see('document.querySelector(\'.wk-review\').innerText.includes("Recording is off for review notes.")');
+  assert.equal(await browser.evaluate(settingsLink + '?.getAttribute("href")'), settingsPath);
+  assert.equal(await browser.evaluate(field('followup') + '.value'), 'Rerun');
 });

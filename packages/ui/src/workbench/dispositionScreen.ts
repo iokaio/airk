@@ -2,7 +2,7 @@
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
-import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
@@ -112,7 +112,7 @@ export function createProjectDispositions<N, Project extends {
         const [cursor, setCursor] = useState<string>();
         const [listPages, setListPages] = useState<ChoicePage[]>([]);
         const [busy, setBusy] = useState(false);
-        const [message, setMessage] = useState('');
+        const [message, setMessage] = useState<ReviewFeedback>('');
         const [summary, setSummary] = useState<Summary>();
         const [savedEvidence, setSavedEvidence] = useState<SavedDecision>();
         const activeItems = items.filter(item => !item.evidence.removed);
@@ -193,7 +193,7 @@ export function createProjectDispositions<N, Project extends {
                         setSummary(result);
                         break;
                     case 'recording_off':
-                        setMessage('Recording is off for review notes.');
+                        setMessage({ recordingOff: 'Recording is off for review notes.' });
                         break;
                     case 'missing':
                     case 'expired':
@@ -296,7 +296,7 @@ export function createProjectDispositions<N, Project extends {
                             });
                         } }, "Open source"))
                     : fragment("Citation unavailable in the current folder."))))),
-            message && h("p", { role: "status" }, message));
+            renderReviewFeedback(host, message));
     }
     return ProjectDispositions;
 }

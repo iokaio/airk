@@ -19,6 +19,7 @@ export const WORKSPACE_SWITCHING_ANCHOR = '#agents?view=workspaces';
 /** Where the user chooses a project. */
 export const PROJECTS = '/admin/spaces/service/manage/projects';
 export const INDEX_LIBRARY = '/admin/spaces/service/manage/index-library';
+export const RECORD_SETTINGS = '/admin/spaces/service/manage/records';
 export { projectId };
 export { recordId };
 

@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -35,7 +35,7 @@ export function createEditorialReview<N, Project extends {
         }>();
         const members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
-        const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+        const [busy, setBusy] = useState(false), [message, setMessage] = useState<ReviewFeedback>('');
         const version = useRef(0), attempt = useRef<SaveAttempt['current']>();
         useLayoutEffect(() => () => { version.current++; }, []);
         const [recovered, setRecovered] = useState<string>();
@@ -90,7 +90,7 @@ export function createEditorialReview<N, Project extends {
                     setSaved({ draft, index, items: props.items, receipt: result });
                 }
                 else
-                    setMessage(result.status === 'recording_off' ? 'Recording is off for review notes.' : 'Save was not confirmed.');
+                    setMessage(result.status === 'recording_off' ? { recordingOff: 'Recording is off for review notes.' } : 'Save was not confirmed.');
             }
             catch (error) {
                 if (ticket === version.current)
@@ -141,7 +141,7 @@ export function createEditorialReview<N, Project extends {
                         onClick: () => step === 'draft' ? props.next() : attempt.current?.recovery ? void recover() : void save() },
                     step === 'decision' && attempt.current?.recovery ? 'Check Records' : labels.action)),
                 feedback: fragment(editor,
-                    message && h("p", { role: "status" }, message),
+                    renderReviewFeedback(host, message),
                     confirmed && savedDecisionOutcome(h, confirmed),
                     props.openRecord && (confirmed?.id || recovered) && h("button", { type: "button",
                         onClick: () => props.openRecord!(confirmed?.id ?? recovered!) }, "Open saved review"),

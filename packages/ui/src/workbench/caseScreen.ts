@@ -6,7 +6,7 @@ import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCa
 import type { ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -14,11 +14,11 @@ type Summary = Extract<ProjectDispositionOutcome, {
     status: 'case_found';
 }>;
 const emptyInputs: ReviewedInputs = { build: '', fixture: '', present: '', absent: '' };
-function outcomeText(result: ProjectDispositionOutcome): string {
+function outcomeText(result: ProjectDispositionOutcome): ReviewFeedback {
     if (result.status === 'case_unavailable')
         return caseReason[result.reason];
     if (result.status === 'recording_off')
-        return 'Recording is off for Decision records.';
+        return { recordingOff: 'Recording is off for Decision records.' };
     if (result.status === 'expired' || result.status === 'missing')
         return 'The record is ' + result.status + '.';
     return 'The service did not confirm this case.';
@@ -65,7 +65,7 @@ export function createCaseReview<N, Project extends {
             inputs: ReviewedInputs;
         }>();
         const [author, setAuthor] = useState(''), [note, setNote] = useState('');
-        const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+        const [busy, setBusy] = useState(false), [message, setMessage] = useState<ReviewFeedback>('');
         const [editing, setEditing] = useState(true), [inspect, setInspect] = useState(false);
         const generation = useRef(0), attempt = useRef<SaveAttempt['current']>();
         const sources = props.items.filter(item => {
@@ -355,7 +355,7 @@ export function createCaseReview<N, Project extends {
                     h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || (!attempt.current?.recovery && acceptMissing.length > 0), onClick: accept },
                         attempt.current?.recovery ? "Check Records" : "Accept this case"),
                     qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded")),
-                recordId(record) && props.openRecord && (summary || /^Case accepted/.test(message))
+                recordId(record) && props.openRecord && (summary || (typeof message === 'string' && message.startsWith('Case accepted')))
                     && h("button", { type: "button", onClick: () => props.openRecord!(record) }, "Open saved decision"),
                 !summary && reviewMissingInputs(h, acceptGuidance, focusCaseInput, busy),
                 h("button", { class: "wk-link", "data-case-action": "edit", "aria-expanded": editing, onClick: () => { if (editing) closeList(); setEditing(!editing); } }, editing ? 'Close review details' : 'Review details'),
@@ -428,7 +428,7 @@ export function createCaseReview<N, Project extends {
                         h("label", null, "Saved Decision ID",
                             h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),
                         h("button", { "data-case-action": "reopen", disabled: !recordId(record), onClick: reopen }, "Reopen saved Decision"))),
-                message && h("p", { role: "status", "data-case-status": true }, message)),
+                renderReviewFeedback(host, message, { 'data-case-status': true })),
             workbench.Source(fixture ? member?.name + ' · ' + indexedSourceLabel(fixture) : 'Indexed case fixture', fixture ? h("p", null, fixture.title) : h("p", null, "Choose the fixture from indexed search results."), fragment(h("div", { class: "wk-source-actions" },
                     h("button", { disabled: !receipt, onClick: () => setInspect(!inspect) }, inspect ? 'Close receipt' : 'Open receipt'),
                     h("button", { onClick: () => fixture ? props.add(fixture) : props.search() }, "+ Add to context"),

@@ -17,6 +17,7 @@ import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresenta
 import { combinedRows } from '../../vscode/src/explorerSearch';
 import { browserWorkbenchSearch } from './workbenchSearch';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { RECORD_SETTINGS } from './browserRoutes';
 
 type AddPassage = (item: ContextItem, asked: number) => string | undefined;
 
@@ -67,7 +68,7 @@ function RecipeSource({ project, source, add, active }: {
 }) {
   const [opened, setOpened] = useState<Awaited<ReturnType<ReturnType<typeof browserWorkbenchSearch>['openCitation']>>>();
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<string | { recordingOff: string }>('');
   const [problem, setProblem] = useState('');
   const ticket = useRef(0);
   useLayoutEffect(() => {
@@ -199,7 +200,7 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
     title: string; class: unknown; inputs: Record<string, unknown>; outcome: string;
   }[]>([]);
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<string | { recordingOff: string }>('');
   const [problem, setProblem] = useState('');
   const busy = useRef(false);
   const savedGroup = useRef<HTMLDetailsElement>(null);
@@ -273,11 +274,13 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
     setGuideOutcome({ plan: reviewed, result: payload, source });
   }
 
-  async function mutate(request: RecipeMutation) {
-    check();
+  async function mutate(request: RecipeMutation, readingEpoch?: number) {
+    if (readingEpoch === undefined) check();
+    else checkReading(readingEpoch);
     const input = { selection: projectSelection(project, [index]), request };
     const result = await callProject(project.id, 'workbench.record.recipe', input);
-    check();
+    if (readingEpoch === undefined) check();
+    else checkReading(readingEpoch);
     const page = { request: input, response: result.kind === 'ok' ? result.envelope : result };
     serializeRecipeResponse(page);
     setReceipt(page);
@@ -299,7 +302,7 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
       const result = await mutate({ ...request, id: address.ref.id });
       if (result.status === 'recording_off') {
         lastSave.current = undefined;
-        setNotice('Recording is off for this saved item. Check Record settings before saving again.');
+        setNotice({ recordingOff: 'Recording is off for this saved item.' });
         return;
       }
       if (result.status !== 'saved' || result.id !== address.ref.id) throw Error('The save was not confirmed.');
@@ -364,10 +367,12 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
   }
 
   async function exportRecord(address: RecordAddress) {
-    const preview = await mutate({ operation: 'preview_removal', ...address.ref });
+    const epoch = visibility.current;
+    const preview = await mutate({ operation: 'preview_removal', ...address.ref }, epoch);
     const snapshot = fields(preview.preview).snapshot;
     if (typeof snapshot !== 'string') throw Error('The saved recipe is unavailable.');
-    const result = await mutate({ operation: 'export_record', ...address.ref, expected_snapshot: snapshot });
+    const result = await mutate({ operation: 'export_record', ...address.ref, expected_snapshot: snapshot }, epoch);
+    checkReading(epoch);
     download(result, 'airk-saved-search-or-guide');
   }
 
@@ -550,7 +555,9 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
               setTransferClasses(previous => checked ? [...previous, kind] : previous.filter(value => value !== kind));
             }} />{kind === 'saved_query' ? 'Saved searches' : 'Workflow guides'}</label>)}
           <button type="button" disabled={!transferClasses.length} onClick={() => void act(async () => {
-            const result = await mutate({ operation: 'export_classes', classes: [...transferClasses] });
+            const epoch = visibility.current;
+            const result = await mutate({ operation: 'export_classes', classes: [...transferClasses] }, epoch);
+            checkReading(epoch);
             download(result, 'airk-recipe-classes');
           })}>Export selected types</button>
         </fieldset>
@@ -623,7 +630,8 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
       <button type="button" disabled={loading} onClick={() => void act(unknownWrite.check)}>Check saved records</button>
     </section>}
     {problem && <p role="alert">{problem}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {notice && <p role="status">{typeof notice === 'string' ? notice : <>{notice.recordingOff}{' '}
+      <a href={RECORD_SETTINGS} target="_blank" rel="noopener">Record settings</a></>}</p>}
     {receipt && <>
       {workbenchPresentation.TechnicalDetails({ value: preview && preview !== receipt ? [preview, receipt] : [receipt], filename: 'airk-saved-search-or-guide.json' })}
       <WorkbenchExportControls project={project.id} kind="evidence" pages={preview && preview !== receipt ? [preview, receipt] : [receipt]} />

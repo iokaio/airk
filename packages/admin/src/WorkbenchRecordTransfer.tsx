@@ -6,7 +6,7 @@ import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
 import { RECORD_CLASSES, type KnownSpace, type RecordDisplay } from './recordBrowser';
 import { currentSession } from './session';
-import { recordId } from './browserRoutes';
+import { PROJECTS, recordId } from './browserRoutes';
 import { searchBody } from './SearchScreen';
 import { array, fields, string } from '../../ui/src/workbench/search';
 import { withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
@@ -19,10 +19,12 @@ type TransferRow = { id: string; index_id: string; kind: string; snapshot: strin
 type Preview = { selection: TransferSelection; class: string; identity: string; row: TransferRow };
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+class ExportPreviewLimit extends Error {}
+
 export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpace; record: RecordDisplay }): JSX.Element {
   const className = record.ref.class;
   const [preview, setPreview] = useState<Preview>();
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<{message: string; previewLimit: boolean}>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const running = useRef(false), generation = useRef(0);
@@ -34,10 +36,13 @@ export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpa
     const ticket = ++generation.current, session = currentSession();
     const current = () => generation.current === ticket && currentSession() === session;
     setBusy(true);
-    setProblem('');
+    setProblem(undefined);
     setNotice('');
     try { await action(current); }
-    catch (error) { if (current()) setProblem(workbenchReadProblem(error, 'exporting this record')); }
+    catch (error) {
+      if (current()) setProblem({ message: workbenchReadProblem(error, 'exporting this record'),
+        previewLimit: error instanceof ExportPreviewLimit });
+    }
     finally {
       running.current = false;
       if (current()) setBusy(false);
@@ -48,7 +53,12 @@ export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpa
     const method = body.searchCall(tool, args, 'full');
     const response = browserResult(await callProject(project.id, 'search.call', { selection, method }));
     const result = searchBody(response);
-    if (typeof fields(result.error).code === 'string') throw Error('Review the record again in the current project scope.');
+    const code = fields(result.error).code;
+    if (code === 'bundle_limit' && tool === 'workbench_records_preview') {
+      throw new ExportPreviewLimit('This project has too many records or too much record data of this type to review the export. '
+        + 'Open the record in a smaller project that includes the folder it was saved under, or view it here without downloading.');
+    }
+    if (typeof code === 'string') throw Error('Review the record again in the current project scope.');
     if (result.scope_identity !== args.scope_identity) throw Error('The service returned another project scope.');
     return result;
   }
@@ -104,9 +114,9 @@ export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpa
   const folder = (row: TransferRow) => names.resolve('index', row.index_id).label;
   return <section aria-label="Export record">
     <h3>Export record</h3>
-    {!preview && <button type="button" disabled={busy} onClick={() => void run(review)}>{problem ? 'Review record again' : 'Review record export'}</button>}
+    {!preview && !problem?.previewLimit && <button type="button" disabled={busy} onClick={() => void run(review)}>{problem ? 'Review record again' : 'Review record export'}</button>}
     {busy && ui.LoadingState({ message: 'Checking the record export…' })}
-    {problem && <p role="alert">{problem}</p>}
+    {problem && <p role="alert">{problem.message} {problem.previewLimit && <a href={PROJECTS} target="_blank" rel="noopener">Open Projects</a>}</p>}
     {notice && <p role="status">{notice}</p>}
     {preview && <>
       <dl class="wb-transfer-facts"><dt>Record</dt><dd>{preview.row.title || record.title}</dd>

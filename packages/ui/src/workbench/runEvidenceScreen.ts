@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, missingRunInputs, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
-import { checkReviewSave, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createRunEvidenceReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -24,7 +24,7 @@ export function createRunEvidenceReview<N, Project extends {
         const { flow, project, report } = props, labels = runLabels[flow];
         const [draft, setDraft] = useState<RunDraft>(emptyRunDraft);
         const [editing, setEditing] = useState(true), [inspecting, setInspecting] = useState<'source' | 'log' | 'candidate'>();
-        const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+        const [busy, setBusy] = useState(false), [message, setMessage] = useState<ReviewFeedback>('');
         const [saved, setSaved] = useState<{ content: string; receipt: Extract<ProjectDispositionOutcome, { status: 'saved' }> }>();
         const members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
@@ -80,7 +80,7 @@ export function createRunEvidenceReview<N, Project extends {
                     setSaved({ content, receipt });
                 }
                 else
-                    setMessage(receipt.status === 'recording_off' ? 'Recording is off for review notes.' : 'Save was not confirmed.');
+                    setMessage(receipt.status === 'recording_off' ? { recordingOff: 'Recording is off for review notes.' } : 'Save was not confirmed.');
             }
             catch (error) {
                 if (ticket === sequence.current)
@@ -127,7 +127,7 @@ export function createRunEvidenceReview<N, Project extends {
                         : attempt.current?.recovery ? void recover() : void save() }, attempt.current?.recovery ? 'Check Records' : labels.action),
                 settings: h("button", { type: "button", class: "wk-link", disabled: busy, onClick: () => setEditing(!editing), "aria-expanded": editing }, "Edit review"),
                 feedback: fragment(reviewMissingInputs(h, missing, focusInput, busy), editor,
-                    message && h("p", { role: "status" }, message),
+                    renderReviewFeedback(host, message),
                     confirmed && savedDecisionOutcome(h, confirmed),
                     props.openRecord && (confirmed?.id || recovered) && h("button", { type: "button",
                         onClick: () => props.openRecord!(confirmed?.id ?? recovered!) }, "Open saved review")) }),

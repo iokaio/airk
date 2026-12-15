@@ -70,10 +70,11 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
   const [roster, setRoster] = useState<Roster>();
   const [shown, setShown] = useState(PAGE_SIZE);
   const [annotations, setAnnotations] = useState<Record<string, SessionRow>>({});
-  const [listProblem, setListProblem] = useState('');
+  const [listProblem, setListProblem] = useState<{message: string; after?: string}>();
   const [listing, setListing] = useState(false);
   const generation = useRef(0), rosterGeneration = useRef(0), reading = useRef<string>(), listingNow = useRef(false);
   const loaded = useRef('');
+  const activeScope = useRef('');
   const scope = JSON.stringify([project.id, project.namespace, project.revision, project.members, index]);
   const pendingAnnotations = useRef(new Map<string, Promise<SessionRow>>());
   const copyTicket = useRef(0);
@@ -86,7 +87,7 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
   async function copyEvents() {
     const ticket = ++copyTicket.current, session = currentSession();
     const current = () => ticket === copyTicket.current && session === currentSession();
-    const { count, text } = shownTrailText(observations.flatMap(({ trail }) => 'status' in trail.result ? [trail.result] : []));
+    const { count, text } = shownTrailText(combined ? [combined] : []);
     if (!visible || !count) return;
     setCopyNotice(''); setManualCopy('');
     try {
@@ -143,7 +144,7 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
     const ticket = ++rosterGeneration.current, session = currentSession();
     const current = () => ticket === rosterGeneration.current && session === currentSession();
     setListing(true);
-    setListProblem('');
+    setListProblem(undefined);
     try {
       const result = await readSessions(project, index, after);
       if (!current()) return;
@@ -154,7 +155,7 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
       setRoster({ ...result, ids, limited: result.limited || (after !== undefined && roster?.limited === true) });
       setShown(size);
     } catch (error) {
-      if (current()) setListProblem(workbenchReadProblem(error, 'listing recorded sessions'));
+      if (current()) setListProblem({ message: workbenchReadProblem(error, 'listing recorded sessions'), after });
     } finally {
       if (current()) { listingNow.current = false; setListing(false); }
     }
@@ -163,11 +164,14 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
   useLayoutEffect(() => {
     setListing(false);
     setPending(false);
-    if (loaded.current !== scope) {
+    const changed = activeScope.current !== scope;
+    if (changed) {
+      activeScope.current = scope;
+      loaded.current = '';
       clearSelection();
-      setRoster(undefined); setAnnotations({}); setListProblem('');
-      if (visible && !chooseSession) void list();
+      setRoster(undefined); setShown(PAGE_SIZE); setAnnotations({}); setListProblem(undefined);
     }
+    if (visible && !chooseSession && loaded.current !== scope && (changed || !listProblem)) void list();
     return () => {
       generation.current++; rosterGeneration.current++;
       reading.current = undefined; listingNow.current = false;
@@ -183,9 +187,21 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
   }, [scope, roster, shown, visible]);
 
   const result = observations.at(-1)?.trail.result;
-  const page = result && 'status' in result ? result : undefined;
-  const repeated = page?.next_cursor && observations.some(observation =>
-    'status' in observation.trail.result && observation !== observations.at(-1) && observation.trail.result.next_cursor === page.next_cursor);
+  const pages = observations.flatMap(({ trail }) => 'status' in trail.result ? [trail.result] : []);
+  const page = pages.at(-1);
+  const cursor = page === result ? page?.next_cursor : null;
+  const repeated = cursor && pages.slice(0, -1).some(earlier => earlier.next_cursor === cursor);
+  const unavailable = new Map(pages.flatMap(loadedPage =>
+    (loadedPage.unavailable ?? []).map(row => [row.sequence, row] as const)));
+  const combined = page && {
+    ...page,
+    status: pages.some(loadedPage => loadedPage.status === 'found') ? 'found' as const : page.status,
+    events: pages.flatMap(loadedPage => loadedPage.events),
+    gaps: pages.flatMap(loadedPage => loadedPage.gaps),
+    unavailable: [...unavailable.values()],
+    write_folder_outside_project: pages.some(loadedPage => loadedPage.write_folder_outside_project),
+    next_cursor: repeated ? null : cursor ?? null,
+  };
   return <section class="wb-search" aria-label={chooseSession ? 'Find a witnessed run' : 'Run activity'}>
     <h2>{chooseSession ? 'Choose a recorded session' : 'Recorded sessions'}</h2>
     <div class="wb-actions">
@@ -195,7 +211,7 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
       <button type="button" disabled={!index || listing} onClick={() => void list()}>Find recorded sessions</button>
     </div>
     {listing && ui.LoadingState({ message: 'Looking for recorded sessions…' })}
-    {listProblem && <p role="alert">{listProblem} <button type="button" onClick={() => void list()}>Try again</button></p>}
+    {listProblem && <p role="alert">{listProblem.message} <button type="button" onClick={() => void list(listProblem.after)}>Try again</button></p>}
     {roster ? <>
       {roster.ids.length ? ui.CompactTable({ label: 'Recorded sessions', rows: roster.ids.slice(0, shown), key: id => id, columns: [
         { label: 'Run', cell: id => <button type="button" aria-pressed={selected === id}
@@ -219,11 +235,8 @@ export function ProjectRunActivity({ project, chooseSession, visible = true }: {
         onClick={() => void read(selected, page?.next_cursor ?? undefined)}>Try again</button></p>}
       {result && <p role="status">{trailReadStatus(result)}</p>}
       {repeated && <p role="alert">AIRK repeated the continuation. Reopen the session to check its activity.</p>}
-      {observations.map(({ trail }, position) => 'status' in trail.result && <div key={position}>
-        {renderTrailPage<JSX.Element>(h, { ...trail.result, next_cursor: position === observations.length - 1 && !repeated
-          ? trail.result.next_cursor : null }, { pending, onMore: cursor => void read(selected, cursor) })}
-      </div>)}
-      {observations.some(({ trail }) => 'status' in trail.result && trail.result.events.length > 0) &&
+      {combined && renderTrailPage<JSX.Element>(h, combined, { pending, onMore: next => void read(selected, next) })}
+      {!!combined?.events.length &&
         <button type="button" onClick={() => void copyEvents()}>Copy shown results</button>}
       {copyNotice && <p role="status">{copyNotice}</p>}
       {manualCopy && <label>Shown activity<textarea readOnly value={manualCopy} onFocus={event => event.currentTarget.select()} /></label>}

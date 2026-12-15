@@ -16,7 +16,7 @@ import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evid
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
-import { browserPath, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { browserPath, RECORD_SETTINGS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { conversationCollapsed, holdsFolder, rememberConversation } from './projectSpace';
 import { currentSession, onSessionChange } from './session';
@@ -722,12 +722,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
             window.history.replaceState(null, '', workbenchPath(project.id, 'activity') + (value ? WORKBENCH_REVIEW_ANCHOR : ''));
             setImpactMode('changes');
             setFacts(value);
-          }}>{label}</button>)}
-          <button type="button" onClick={()=>props.open({space:project.id,area:'manage',view:'agents'})}>Agent sessions</button></div>
+          }}>{label}</button>)}</div>
         <button type="button" onClick={() => {
           setRecordType(value => ({ type: 'review_note', sequence: (value?.sequence ?? 0) + 1 }));
           props.navigate('records');
         }}>Saved change reviews</button>
+        {' '}<a href={RECORD_SETTINGS} target="_blank" rel="noopener">Record settings</a>
         <div hidden={facts}><ProjectRunActivity project={project} visible={plain && current === 'activity' && !facts}/></div>
         {plain && current === 'activity' && facts && <BrowserImpact key={props.scopeKey} project={project} onContext={props.onContext} showHeading={false} initialScreen={impactMode}/>}
       </section>

@@ -74,7 +74,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
       title: 'Payout reconciliation guide', inputs: { steps: [] },
     } } } }] });
   const operations = [];
-  let namedList = false, loseImport = false, applied = false;
+  let namedList = false, loseImport = false, applied = false, guideRecordingOff = true;
   let savedPlan;
   const plan = { schema: 'airk.parse.plan/1', digest: '11'.repeat(32), tier: 'text',
     path_prefix: '', steps: [{ id: 'retry-search', tool: 'search', args: { query: 'retry policy' } }],
@@ -137,7 +137,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     if (operation === 'workbench.record.recipe' && request.request.operation === 'save_read_plan') {
       savedPlan = request.request;
       return res.writeHead(200, Object.fromEntries(cspFixture.kinds.api))
-        .end(envelope(operation, { status: 'saved', id: savedPlan.id }));
+        .end(envelope(operation, guideRecordingOff ? { status: 'recording_off' } : { status: 'saved', id: savedPlan.id }));
     }
     if (operation === 'workbench.record.recipe') {
       assert.deepEqual(request.selection.index_ids, [indexes[0].id]);
@@ -272,7 +272,13 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   const name = guide + '.querySelector(\'[aria-label="Workflow guide preview"] input\')';
   await user.type(name, 'Retry walkthrough');
   await user.press(guideButton('Save workflow guide'));
+  await user.see(`(${area}).innerText.includes('Recording is off for this saved item.')`);
+  const settings = area + '?.querySelector(\'[role="status"] a\')';
+  assert.equal(await browser.evaluate(settings + '?.getAttribute("href")'), '/admin/spaces/service/manage/records');
+  guideRecordingOff = false;
+  await user.press(guideButton('Save workflow guide'));
   await user.see(`(${area}).innerText.includes('Saved Retry walkthrough.')`);
+  assert.equal(await browser.evaluate('!!(' + settings + ')'), false);
   assert.equal(savedPlan.recipe.title, 'Retry walkthrough');
   assert.deepEqual(savedPlan.recipe.inputs, { tier: 'text', path_prefix: '', steps: [{ id: 'retry-search', tool: 'search',
     args: { query: 'retry policy' } }], budgets: { calls: 1, seconds: 5 }, output: { view: 'raw', max_bytes: 2048 } });
@@ -673,9 +679,10 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   const session = '81'.repeat(16);
   const trail = (cursor = null) => ({ schema: 'airk.workbench.trail-query/1', result: {
     status: 'found', index_id: indexes[0].id, session_id: session, client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline',
-    write_folder_outside_project: true,
-    unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' }],
-    gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
+    write_folder_outside_project: !cursor,
+    unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' },
+      ...(cursor ? [{ sequence: 8, turn_id: session, reason: 'out_of_scope' }] : [])],
+    gaps: cursor ? [] : [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
     events: [{ row: { sequence: cursor ? 2 : 1, id: session, observed_at_ms: 1796820000000, status: 'observed',
       witness: { kind: 'typed_receipt', client: 'claude_code' }, event: cursor
         ? { kind: 'command_exit', termination: { kind: 'timeout' } }
@@ -922,6 +929,16 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   assert.match(await browser.evaluate(activity + '.textContent'), /agent worked outside the indexed project/);
   await user.press(button('Load more activity'));
   await user.see(events + '[1]?.textContent.includes("Timed out")');
+  const timeline = activity + '?.querySelector(\'[aria-label="Activity timeline"]\')';
+  const coverage = await browser.evaluate(`[...${timeline}.querySelectorAll('p')].map(row => row.textContent.trim())
+    .filter(text => /recorded events? in this view|outside the indexed project|unavailable in the selected folders|could not be recorded/.test(text))`);
+  assert.deepEqual(coverage, [
+    '2 recorded events in this view.',
+    'The agent worked outside the indexed project.',
+    '2 activities are unavailable in the selected folders.',
+    'Some activity could not be recorded. See Details for the affected events.',
+  ]);
+  assert.equal(await browser.evaluate(`${timeline}.querySelectorAll('table[aria-label="Activity events"]').length`), 1);
   assert.deepEqual(calls.findLast(call => call.request.method?.tools_call?.tool === 'trail_query').request.method.tools_call.arguments,
     { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
   await captureReview(t, browser, origin, 'activity-open-run');

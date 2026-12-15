@@ -8,6 +8,7 @@ import { callProject } from './api';
 import { browserResult, composerIndexes, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { onSessionChange } from './session';
+import { RECORD_SETTINGS } from './browserRoutes';
 
 export async function projectDisposition(project: string, request: ProjectDispositionRequest, call = callProject) {
   const reply = browserResult(await call(project, 'workbench.record.disposition', request)) as ProjectDispositionOutcome;
@@ -22,4 +23,5 @@ export const reviewHost: ReviewHost<JSX.Element, KnownSpace> = {
   hooks: {useLayoutEffect, useRef, useState},
   workbench: reviewPresentation<JSX.Element>(element),
   composerIndexes, projectSelection, projectDisposition, onSessionChange, verifyReviewWrites: true,
+  recordSettingsHref: RECORD_SETTINGS,
 };

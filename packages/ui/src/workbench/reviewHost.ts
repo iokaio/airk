@@ -42,8 +42,21 @@ export interface ReviewHost<N, Project extends {id: string}> {
   projectSelection(project: Project, indexes: string[]): WindowScopeSelection;
   projectDisposition: ReviewOperation;
   verifyReviewWrites?: boolean;
+  recordSettingsHref?: string;
   openCitation?(index: string, note: string, citation: string): Promise<void>;
   onSessionChange(clear: () => void): () => void;
+}
+
+/** Show the settings link only when the service explicitly refused because recording is off. */
+export type ReviewFeedback = string | { recordingOff: string };
+export function renderReviewFeedback<N, Project extends {id: string}>(
+  { h, recordSettingsHref }: Pick<ReviewHost<N, Project>, 'h' | 'recordSettingsHref'>,
+  message: ReviewFeedback, attrs: Record<string, unknown> = {},
+): N | undefined {
+  if (!message) return;
+  if (typeof message === 'string') return h('p', { role: 'status', ...attrs }, message);
+  return h('p', { role: 'status', ...attrs }, message.recordingOff, recordSettingsHref
+    ? [' ', h('a', { href: recordSettingsHref, target: '_blank', rel: 'noopener' }, 'Record settings')] : null);
 }
 
 export function reviewPresentation<N>(element: (tag: string, attrs: Record<string, unknown> | null, ...children: (N | string | null)[]) => N) {

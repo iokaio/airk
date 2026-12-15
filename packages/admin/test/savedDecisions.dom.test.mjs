@@ -178,6 +178,8 @@ test('a decision that is being saved still reports, and does not replace what th
       await user.choose(FOLDER, importer.id);
       gate.resolve();
       await user.see(`${HAS('Recording is off for review notes.')} && !${SAVE}.disabled`);
+      const settings = `${AREA}.querySelector('[role="status"] a')`;
+      assert.equal(await browser.evaluate(settings + '?.getAttribute("href")'), '/admin/spaces/service/manage/records');
       assert.equal(await browser.evaluate(`${FOLDER}.value`), importer.id);
       assert.deepEqual(saves.map(row => [row.index_id, row.request.text]), [[exporter.id, 'Hold the export'], [exporter.id, 'Hold the import']]);
 
@@ -187,6 +189,7 @@ test('a decision that is being saved still reports, and does not replace what th
       await user.press(SAVE);
       gate.resolve();
       await user.see(`${HAS('Decision saved.')} && ${SAVED}?.selectedOptions[0].textContent === 'Hold the import'`);
+      assert.equal(await browser.evaluate('!!(' + settings + ')'), false);
     }, answer);
   } finally { gate?.resolve(); }
 });
