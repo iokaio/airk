@@ -9,6 +9,7 @@ node_modules/jsonc-parser/lib/umd/main.js
 node_modules/jsonc-parser/package.json
 out/adminUiContract.js
 out/adminUiHost.js
+out/agentCatalog.js
 out/agentFacts.js
 out/airkctl/adminChunks.js
 out/airkctl/agents/index.js
@@ -53,6 +54,7 @@ out/extension.js
 out/extensionUpdateLoader.js
 out/generated/readBudget.js
 out/help-manifest.json
+out/indexProgress.js
 out/indexingCatalog.js
 out/legacyShim.js
 out/legacyShimScript.js

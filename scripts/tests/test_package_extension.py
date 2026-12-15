@@ -425,6 +425,7 @@ class VsixContracts(unittest.TestCase):
             "out/explorerStatus.js", "out/publications.js", "out/recentSetupProjects.js",
             "out/setupObservation.js", "out/setupReadiness.js",
             "out/workbenchImpact.js", "out/workingTree.js",
+            "out/agentCatalog.js", "out/indexProgress.js",
             "out/workbenchRecordIntents.js", "out/workbenchRecordOperations.js",
             "out/workbenchSavedDecisions.js", "out/workbenchSearchRows.js", "out/workbenchSetupStep.js",
         ):

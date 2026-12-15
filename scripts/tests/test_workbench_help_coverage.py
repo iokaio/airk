@@ -106,7 +106,7 @@ class WorkbenchControlMarkTests(unittest.TestCase):
     def test_menu_without_any_page_fails(self):
         with self.assertRaisesRegex(ValueError, "Cannot identify the pages in the Workbench side menu"):
             self.roster("packages/ui/src/destinations.ts",
-                        lambda text: text.replace("label: '", "name: '"))
+                        lambda text: text.replace("id: '", "name: '"))
 
     def test_shipped_pages_and_search_controls(self):
         roster = GATE.production_roster(ROOT, GATE.read_json(ROOT, GATE.NATIVE))

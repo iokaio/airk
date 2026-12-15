@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The terminal's physical owner holds a native W4 selection.
 
-use super::{ErrorLine, PAGE_TITLES, SelectedScopeObservation, VERSION, owner_error};
+use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
 use crate::workbench::broker::WindowAuthority;
 use crate::workbench::window::{GrantedScope, LeaseRenewal};
 use airk_core::{
@@ -571,6 +571,7 @@ fn scope_unavailable() -> ErrorLine {
 #[tokio::test]
 async fn console_paints_search_notice_and_sends_w2_before_the_held_read_replies()
 -> anyhow::Result<()> {
+    use super::PAGE_TITLES;
     use super::terminal::{Screen, before_read, plain_test_frame};
     use std::sync::{Arc, mpsc};
     let temp = tempfile::tempdir()?;
@@ -618,6 +619,7 @@ async fn console_paints_search_notice_and_sends_w2_before_the_held_read_replies(
 #[cfg(all(test, windows))]
 #[tokio::test]
 async fn down_keeps_the_passage_list_visible_during_scope_check() -> anyhow::Result<()> {
+    use super::PAGE_TITLES;
     use super::terminal::{Event, Input, Screen, plain_test_frame};
     use std::sync::{Arc, Mutex};
 
