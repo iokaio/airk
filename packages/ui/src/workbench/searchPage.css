@@ -118,3 +118,25 @@
 .wk-shell .wk-indexed-file .wk-line-range input { width: 5.5em; min-height: var(--airk-control-height); padding: 2px 6px; border: 1px solid var(--wk-edge); border-radius: 3px; background: var(--wk-native-input, var(--wk-white)); color: var(--wk-ink); }
 .wk-shell .wk-unindexed-list { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .wk-shell .wk-unindexed-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+/* The Context page, and what a page says after a change. */
+.wk-shell .wk-said { margin: 0 0 6px; padding: 5px 10px; border-left: 3px solid var(--wk-green); color: var(--wk-green); background: var(--wk-white); }
+.wk-shell .refused { color: var(--wk-error); }
+.wk-context-page > * { margin-bottom: var(--airk-gap); }
+.wk-context-summary p { margin: 3px 0; }
+.wk-shell label.attach { display: flex; align-items: center; gap: 7px; }
+.wk-context-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0; }
+.wk-context-limit input { width: 6em; min-height: var(--airk-control-height); padding: 2px 6px; border: 1px solid var(--wk-edge); border-radius: 3px; background: var(--wk-native-input, var(--wk-white)); color: var(--wk-ink); }
+.wk-context-summary .wk-agent-tabs { margin: 6px 0 0; }
+.wk-shell .wk-agent-tabs button[aria-current=true] { border-bottom: 2px solid var(--wk-focus); font-weight: 700; }
+.wk-context-entry h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.wk-context-entry pre, .wk-context-entry textarea { margin: 5px 0; padding: 7px 10px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); color: var(--wk-ink); font: 13px/1.5 var(--wk-code); }
+.wk-context-entry pre { max-height: 24em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wk-context-entry textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; background: var(--wk-native-input, var(--wk-white)); }
+.wk-context-entry textarea::selection { background: var(--wk-action); color: var(--wk-action-ink); }
+.wk-context-entry details { margin-top: 5px; }
+.wk-context-removed { margin: 4px 0 6px; padding: 0; list-style: none; }
+.wk-context-removed li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 4px 0; border-top: 1px solid var(--wk-edge); }
+.wk-context-removed li:first-child { border-top: 0; }
+.wk-agent .earlier { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--wk-edge); border-radius: 3px; }
+.wk-agent .earlier p { margin: 1px 0 6px 22px; max-height: 9em; overflow: auto; }
+.wk-shell .wk-indexed-file .wk-file-line.cited { background: color-mix(in srgb, var(--wk-focus) 18%, transparent); }

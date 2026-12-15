@@ -168,7 +168,9 @@ export function reviewRows(prepared: {
       return { key: id, source, ...where, text: attached?.[position].text,
         warning: snapshotNotice(prepared.warnings?.find(row => row.item_id === id)?.status) };
     }),
-    omissions: prepared.omissions.map((omission, at) => {
+    // Only active items go to the service, so the items that the person removed are added here.
+    omissions: [...prepared.omissions, ...prepared.items.filter(item => item.evidence.removed && !prepared.omissions.some(row => row.item_id === item.evidence.id))
+      .map(item => ({ item_id: item.evidence.id, reason: 'user_removed', secret_rule: null }))].map((omission, at) => {
       const item = byId.get(omission.item_id), now = prepared.live.find(row => row.evidence.id === omission.item_id) ?? item;
       const removed = omission.reason === 'user_removed';
       return { key: omission.item_id + '-' + at, ...place(item),

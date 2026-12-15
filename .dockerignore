@@ -583,6 +583,8 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/workbench/caseReview.ts
 !packages/ui/src/workbench/caseScreen.ts
 !packages/ui/src/workbench/composeDraft.ts
+!packages/ui/src/workbench/contextList.ts
+!packages/ui/src/workbench/contextPage.ts
 !packages/ui/src/workbench/conversation.ts
 !packages/ui/src/workbench/digestText.ts
 !packages/ui/src/workbench/disposition.ts

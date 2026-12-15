@@ -62,6 +62,8 @@ export type ConversationOptions<N> = {
   /** What keeps the agent from starting, with the way out. */
   setup?: N | null;
   body: N;
+  /** Opens the one list of evidence for the next message. */
+  viewEvidence?(): void;
   evidence?: { attached: boolean; disabled: boolean; sources: readonly { path: string; lines: string }[]; bytes: number; prepared?: number; attach(value: boolean): void };
   message?: { value: string; disabled: boolean; problem: string; type(value: string): void };
   options?: N | null;
@@ -69,12 +71,13 @@ export type ConversationOptions<N> = {
   problem: string;
   send: {
     readiness: ComposerReadiness;
+    /** The page beside the conversation has the primary action, so Preview is a plain button. */
+    quiet?: boolean;
     preparing: boolean;
     busy: boolean;
     /** The sources changed after the preview. The person can look again or send what was reviewed. */
     changedSources: boolean;
     hidePreview?: boolean;
-    secondaryPreview?: boolean;
     prepare(): void;
     send(): void;
   };
@@ -182,9 +185,9 @@ export function conversationComponents<N>(h: View<N>) {
       ...(running.check ? [action(running.check.checking ? 'Checking turn status…' : 'Check turn status', running.check.run,
         { disabled: running.check.checking || running.check.busy, help: 'check-turn' })] : [])]
       : [...!send.hidePreview ? [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
-          { primary: !send.secondaryPreview && (send.preparing || !readiness.send), disabled: !readiness.preview || send.busy, help: 'prepare-turn' })] : [],
+          { primary: !send.quiet && (send.preparing || !readiness.send), disabled: !readiness.preview || send.busy, help: 'prepare-turn' })] : [],
         action(send.changedSources ? 'Send anyway' : 'Send', send.send,
-          { primary: readiness.send && !send.preparing, disabled: !readiness.send || send.busy, help: 'send-turn' })];
+          { primary: !send.quiet && readiness.send && !send.preparing, disabled: !readiness.send || send.busy, help: 'send-turn' })];
     return [h('div', { class: 'row-actions send' }, ...row), ...(why ? [why] : [])];
   }
 
@@ -217,6 +220,8 @@ export function conversationComponents<N>(h: View<N>) {
             : tab === 'Tool activity' && options.activity?.count ? `Tool activity (${options.activity.count})` : tab)), options.curate ?? null),
       options.setup ?? null,
       h('div', { class: 'wk-agent-body' }, options.body),
+      options.viewEvidence ? h('div', { class: 'row-actions' }, h('button', { type: 'button', class: 'wk-link', 'data-help-action': 'view-selected-evidence',
+        onClick: options.viewEvidence }, 'View selected evidence')) : null,
       ...(options.evidence ? Evidence(options.evidence) : []),
       message ? h('label', { class: 'message' }, h('span', null, 'Message'),
         h('textarea', { value: message.value, disabled: message.disabled, placeholder: 'Message the agent about this project…', 'data-help-action': 'message',
@@ -313,5 +318,17 @@ export function conversationComponents<N>(h: View<N>) {
       h('button', { type: 'button', class: 'wk-link', onClick: options.openProfiles }, 'Manage agent profiles'));
   }
 
-  return { Conversation, Setup, Turn, Latest, Activity, Ask, AgentFailure, Instructions };
+  /** The messages of finished turns. Each one that is kept goes out again with the next message. */
+  function EarlierMessages(options: { rows: readonly { role: 'user' | 'assistant'; agent: string; text: string; kept: boolean }[]; disabled: boolean;
+      keep(index: number, kept: boolean): void; done(): void }): N {
+    return h('section', { class: 'earlier', 'aria-label': 'Earlier messages' }, h('h3', null, 'Earlier messages'),
+      ...options.rows.flatMap((row, index) => [
+        h('label', { key: 'k-' + index, class: 'attach' }, h('input', { type: 'checkbox', checked: row.kept, disabled: options.disabled,
+          onChange: (event: Event) => options.keep(index, (event.currentTarget as HTMLInputElement).checked) }),
+        row.role === 'user' ? ' Keep my previous question' : ` Keep ${row.agent}’s previous answer`),
+        h('p', { key: 't-' + index, class: 'muted wb-compose-text' }, row.text)]),
+      h('div', { class: 'row-actions' }, action('Done', options.done, { primary: true })));
+  }
+
+  return { Conversation, EarlierMessages, Setup, Turn, Latest, Activity, Ask, AgentFailure, Instructions };
 }

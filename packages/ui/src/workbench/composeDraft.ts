@@ -11,6 +11,8 @@ export type ContextItem = {
   evidence: EvidenceDraft;
   excerpt?: string;
   sourceHash?: string;
+  /** The path that a read of the index takes, where it differs from the path in the source folder. */
+  indexedPath?: string;
 };
 
 export function browserId(): string {
