@@ -7,22 +7,6 @@ import type { ContextItem } from './composeDraft';
 import { fields, indexedVersion, searchCoverageReason, searchFolderStatus, string, type SearchCitation, type SearchCoverage } from './search';
 import { evidenceText } from './composeDraft';
 
-export const CLAIM_ROLES = [
-  { id: 'policy', label: 'Documentation', badge: 'Policy' },
-  { id: 'implementation', label: 'Implementation', badge: 'Observed' },
-  { id: 'reproduction', label: 'QA reproduction', badge: 'Reproduced' },
-] as const;
-
-export type ClaimRole = typeof CLAIM_ROLES[number]['id'];
-export type ClaimSelection = Partial<Record<ClaimRole, string>>;
-
-export function selectedClaims(items: readonly ContextItem[], roles: ClaimSelection) {
-  return CLAIM_ROLES.map(role => {
-    const item = items.find(item => item.key === roles[role.id] && !item.evidence.removed);
-    return { role, item };
-  });
-}
-
 const screenNames: Record<ScreenOperation, string> = {
   review_changes: 'Changed-file review', covering_tests: 'Covering tests',
   related_code: 'Related code', session_map: 'Session map',
@@ -51,7 +35,7 @@ export function readableScreenContext(operation: ScreenOperation, exact: string)
           ...(Array.isArray(row.reads) ? row.reads.flatMap(raw => {
             const observation = fields(raw), request = fields(observation.request), response = fields(observation.response);
             if (request.tool !== 'covering_tests' && request.tool !== 'related_code') return [];
-            if (response.isError === true) return [screenNames[request.tool] + ' could not be read. Run that read again in Evidence desk.'];
+            if (response.isError === true) return [screenNames[request.tool] + ' could not be read. Run that read again on the Evidence page.'];
             return [readableScreenContext(request.tool, JSON.stringify({
               arguments: { path }, result: response.structuredContent,
             }))];
@@ -135,34 +119,7 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
 }
 
 export function roleReviewComponents<N>(h: View<N>) {
-  const { EmptyState, TechnicalDetails } = presentationComponents(h);
-  function EmptyBrief(search: () => void): N {
-    return EmptyState({
-      title: 'No pinned evidence yet',
-      description: 'Open a search result and select Pin to brief.',
-      action: { label: 'Search the project', run: search },
-    });
-  }
-  function Claims(options: { items: readonly ContextItem[]; roles: ClaimSelection; statements: Partial<Record<ClaimRole,string>>;
-    origin(item: ContextItem): string; inspect(role: ClaimRole): void; search(): void }): N {
-    const rows = selectedClaims(options.items, options.roles);
-    const count = rows.filter(row => row.item).length;
-    return h('div', { class:'wk-claims' }, ...rows.map(({role,item}) => {
-      const statement = item && (options.statements[role.id] || evidenceText(item.evidence).trim().split('\n')[0]);
-      return h('button', { type:'button', class:'wk-claim wk-claim-'+role.id, key:role.id, onClick:()=>options.inspect(role.id) },
-        h('span', {class:'wk-eyebrow'}, role.label),
-        h('strong', {class:'wk-claim-title'}, item?.title ?? 'Choose a cited source'),
-        item ? h('small', null, options.origin(item)) : null,
-        statement ? h('span', {class:'wk-claim-excerpt'}, statement) : null);
-    }),
-      count === 0 ? EmptyState({
-        title: 'Choose a cited passage to start comparing claims',
-        description: 'Search the project and add a passage to context, or choose a source already in context.',
-        action: { label: 'Search the project', run: options.search },
-      }) : h('p', {role:'status'}, count === 1
-        ? 'Choose another cited source to compare with this passage.'
-        : 'Compare what the selected passages support.'));
-  }
+  const { TechnicalDetails } = presentationComponents(h);
   function ContextItems(items: readonly ContextItem[], open: (item: ContextItem)=>void, root: (item: ContextItem)=>string): N {
     return h('div',{class:'wk-context-items'},...items.filter(item=>!item.evidence.removed).map(item =>
       h('button',{type:'button',key:item.key,class:'wk-context-item',onClick:()=>open(item)},
@@ -216,5 +173,5 @@ export function roleReviewComponents<N>(h: View<N>) {
       h('h3',null,'Search coverage'),h('p',null,observation.members.map(row=>row.name+' · '+(row.searched?'searched':row.detail)).join('. ')),
       h('h3',null,'After indexing'),h('p',null,'Run “'+observation.query+'” again to check newly published sources.'));
   }
-  return {Claims,ContextItems,EmptyBrief,Packet,Selection,LocalSearch};
+  return {ContextItems,Packet,Selection,LocalSearch};
 }

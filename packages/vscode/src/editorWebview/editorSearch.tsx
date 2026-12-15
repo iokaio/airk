@@ -19,7 +19,7 @@ type Send = (message: Record<string, unknown>) => void;
 
 /** The passage that AIRK cut, as the drawing says it. */
 export const KEPT_PART = (bytes: number) => `Truncated to ${bytes.toLocaleString('en-US')} bytes. Open the passage to read all of it.`;
-const OTHER_FOLDER = 'This folder is not open in this VS Code window.';
+export const OTHER_FOLDER = 'This folder is not open in this VS Code window.';
 
 /** The first missing step, as the page says it, with what its buttons do. */
 export function stepCard(step: WindowStep): { heading?: string; text: ComponentChildren; actions: { label: string; message: Record<string, unknown>; primary?: boolean }[]; placeholder: string; reason: string } {

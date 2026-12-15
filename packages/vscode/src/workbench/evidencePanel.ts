@@ -2,8 +2,8 @@
 import { searchCoverageReason, type PassageIndex } from './searchProjection';
 import type { ErrorPresentation } from '../errorCatalog';
 import { workbenchName } from './searchProjection';
-import { publicationNotice } from './searchProjection';
-import { randomBytes } from 'node:crypto';
+import { evidenceAnswer, evidenceFolderLabel, evidenceReadFailure, publicationNotice } from './searchProjection';
+import { createHash, randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
 import { combinedRows, scoredSearch } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -11,20 +11,28 @@ import { materializeNativeMetadata } from '../nativeMetadata';
 import { indexedRelativePath, type TreeState, type SearchLocation, type WindowProject } from './contracts';
 import { ToolCallError, type AirkctlToolSession, type ToolTransport } from '../airkctl/tools';
 import type { EvidenceMessage, SearchState } from './contracts';
+import type { QualifiedOrigin } from '../generated/i3';
+import { failureOf } from '../workbenchSearchRows';
 import {
     checkEvidenceCitations, continuationOf, evidencePayload, selectedEvidenceIndexes,
-    type EvidenceInput, type EvidenceObservation, type EvidenceRequest, type VerifiedRead,
+    type EvidenceAnswer, type EvidenceInput, type EvidenceObservation, type EvidenceRequest, type VerifiedRead,
 } from './evidenceReads';
 
 type EvidenceState = NonNullable<SearchState['evidence']>;
+type EvidenceFolders = readonly { readonly id: string; readonly name: string }[];
+const FOLDERS_CHANGED = 'The folders of this window changed. Read the evidence again.';
 type ReadAction = Exclude<EvidenceMessage, { type: 'evidence.export' }>;
 
-/** Owns only the Evidence form lifetime. The session and native service own admission. */
+/** The reads of the Evidence page. The session and native service own admission, and the page asks for a row by its handle. */
 export class WorkbenchEvidenceController {
     private transport?: AirkctlToolSession;
     private next?: { request: EvidenceRequest; scope: string };
     private followups = new Map<string, { binding: string; plan: EvidenceInput }>();
     private generation = 0;
+    private shown?: EvidenceAnswer;
+    private places = new Map<string, SearchLocation>();
+    /** The folders that the last read answered for. */
+    selection?: EvidenceInput;
 
     constructor(private readonly deps: {
         readScope(): unknown;
@@ -32,71 +40,124 @@ export class WorkbenchEvidenceController {
         transport(): AirkctlToolSession;
         current(): EvidenceState | undefined;
         changed(state: EvidenceState): void;
+        /** The names of the folders that a read can go to. A default that the window did not list has them only in its answer. */
+        folders?(selection?: EvidenceInput): EvidenceFolders | Promise<EvidenceFolders>;
+        /** The folder of an original on this computer, where the window knows it already. */
+        root?(origin: QualifiedOrigin): string | undefined;
     }) {}
 
     cancel() {
         this.generation++;
         this.followups.clear();
+        this.places.clear();
+        this.shown = this.selection = undefined;
         this.transport?.close();
         this.transport = undefined;
         this.next = undefined;
     }
 
+    location(id: string): SearchLocation | undefined { return this.places.get(id); }
+    locations(): readonly SearchLocation[] { return [...this.places.values()]; }
+
+    /** The page gets a handle for each place. Where it is, and which version it belongs to, stays here. */
+    private publish(answer: EvidenceAnswer): EvidenceAnswer {
+        this.shown = answer;
+        this.places.clear();
+        return { ...answer, rows: answer.rows.map(row => {
+            const { source } = row;
+            if (!source) return row;
+            const id = createHash('sha256').update(source.key, 'utf8').digest('hex').slice(0, 32), root = this.deps.root?.(source.origin);
+            this.places.set(id, { id, generation: 0, indexId: source.origin.index_id, indexName: row.folder, root: root ?? '', relative: source.path,
+                startLine: source.start ?? 1, endLine: source.end ?? source.start ?? 1, name: row.title, role: '', text: row.text, sourceState: 'indexed_only',
+                coverage: 'complete', truncated: false, origin: source.origin, ...(source.hash ? { contentHash: source.hash } : {}) });
+            return { ...row, source: { ...source, key: id, ...(root ? { root } : {}) } };
+        }) };
+    }
+
     async run(message: ReadAction) {
         if (this.transport) return;
-        const generation = ++this.generation;
-        const binding = JSON.stringify(this.deps.readScope());
-        const prior = this.next;
+        const generation = ++this.generation, binding = JSON.stringify(this.deps.readScope()), prior = this.next;
         const follow = message.type === 'evidence.follow' ? this.followups.get(message.id) : undefined;
-        this.followups.clear();
-        const observations: EvidenceObservation[] = message.type === 'evidence.next' || message.type === 'evidence.follow'
-            ? [...(this.deps.current()?.observations ?? [])] : [];
-        this.next = undefined;
-        this.deps.changed({ busy: true, observations });
-        let transport: AirkctlToolSession | undefined;
+        const more = message.type === 'evidence.next', read = more || message.type === 'evidence.read', before = this.deps.current();
+        const observations: EvidenceObservation[] = [...before?.observations ?? []], kept = observations.length;
+        if (message.type === 'evidence.follow') this.followups.clear();
+        const { answer, rows, followups, omittedFollowups, folders } = before ?? { busy: false };
+        const held = { answer, rows, folders, ...(message.type === 'evidence.follow' ? {} : { followups, omittedFollowups }) };
+        const show = (state: Partial<EvidenceState>) => this.deps.changed({ busy: false, observations, ...held, rows: this.deps.current()?.rows, ...state });
+        show({ busy: message.type === 'evidence.check' ? 'check' : more ? 'continue' : read ? 'read' : 'follow', ...(message.type === 'evidence.check' ? { checking: message.source } : {}) });
+        let transport: AirkctlToolSession | undefined, named: EvidenceFolders = [];
+        const input = message.type === 'evidence.read' ? message.input : more ? prior?.request : undefined;
         try {
-            if (!binding || message.type === 'evidence.next' && prior?.scope !== binding) {
-                throw new Error('Reapply the intended workspace scope before reading evidence.');
-            }
+            if (!binding || more && prior?.scope !== binding) throw new Error(FOLDERS_CHANGED);
             const scope = this.deps.scopeArguments();
             transport = this.deps.transport();
             this.transport = transport;
-            const read = async (request: EvidenceRequest) => {
+            const live = () => generation === this.generation && binding === JSON.stringify(this.deps.readScope());
+            const ask = async (request: EvidenceRequest) => {
                 const result = await readEditorEvidence(transport!, request, scope);
-                if (generation !== this.generation || binding !== JSON.stringify(this.deps.readScope())) throw new Error('The workspace scope changed during the read.');
+                if (!live()) throw new Error(FOLDERS_CHANGED);
                 observations.push(result.observation);
-                this.deps.changed({ busy: true, observations: [...observations] });
+                if (!Object.keys(result.payload).length) {
+                    // The command was refused, so there is no reply of the tool that could say why.
+                    const error = object(object(result.observation.response).error);
+                    throw new Error(typeof error.message === 'string' ? error.message : 'AIRK gave no answer. Try again.', { cause: error });
+                }
                 return result;
             };
             if (message.type === 'evidence.follow') {
-                if (!follow || follow.binding !== binding) throw Error('Re-read the original evidence in the current workspace scope.');
+                if (!follow || follow.binding !== binding) throw Error('Read the evidence again before you follow it.');
                 const request = { name: 'airk_parse', arguments: { schema: 'airk.parse.request/1', mode: 'execute',
                     response_mode: 'full', ...object(follow.plan.query_scope), plan: follow.plan } };
                 let response: unknown;
                 try { response = await transport.request('tools/call', request, 30000); }
                 catch (error) { if (!(error instanceof ToolCallError) || !error.result) throw error; response = error.result; }
-                if (generation !== this.generation || binding !== JSON.stringify(this.deps.readScope())) return;
-                this.deps.changed({ busy: false, observations: [...observations, { request, response }] });
+                if (!live()) throw new Error(FOLDERS_CHANGED);
+                observations.push({ request, response });
+                const [step] = records(follow.plan.steps), args = object(step.args), index_ids = object(follow.plan.query_scope).index_ids;
+                const asked: EvidenceRequest = { tool: step.tool === 'symbols' ? 'airk_symbols' : 'airk_relationships', arguments: { ...args, index_ids } };
+                const body = evidencePayload(response) ?? {}, folders = this.deps.current()?.folders ?? [];
+                const found = evidenceAnswer(asked, evidencePayload(records(body.steps)[0]?.result) ?? body,
+                    id => folders.find(row => row.id === id)?.name ?? 'Unavailable folder', evidenceFolderLabel(asked, folders));
+                if ('failure' in found) { show({ failure: { ...found.failure, retry: false } }); return; }
+                this.next = undefined;
+                show({ answer: this.publish(found.answer), rows: undefined });
             } else if (message.type === 'evidence.check') {
-                const batch = await checkEvidenceCitations(message.source, input => read(message.indexId
+                const batch = await checkEvidenceCitations(message.source, input => ask(message.indexId
                     ? { ...input, arguments: { ...input.arguments, index_ids: [message.indexId] } } : input));
-                if (generation === this.generation) this.deps.changed({ busy: false, observations, batch });
+                if (generation === this.generation) show({ batch });
             } else {
-                const input = message.type === 'evidence.read' ? message.input : prior?.request;
-                if (!input) throw new Error('The native continuation is no longer available.');
-                const result = await read(input);
-                const cursor = continuationOf(result.payload);
-                if (cursor) this.next = { scope: binding, request: { ...input, arguments: { ...input.arguments, cursor } } };
-                const choices = evidenceFollowups(input, result.payload, this.deps.readScope());
-                const followups = choices.items.map(({ label, plan }) => {
+                if (!input) throw new Error('There is no further page. Read the evidence again.');
+                named = await this.deps.folders?.() ?? [];
+                const result = await ask(input), { payload } = result, selection = object(payload.selection);
+                const asked = object(object(result.observation.request).arguments).index_ids;
+                if (Array.isArray(asked) && records(payload.members).some(member => !asked.includes(member.index_id))) throw new Error('AIRK answered for other folders than the ones you asked about. Read the evidence again.');
+                named = await this.deps.folders?.(selection) ?? named;
+                if (!live()) throw new Error(FOLDERS_CHANGED);
+                const name = (id: string) => named.find(row => row.id === id)?.name ?? 'Unavailable folder';
+                const found = evidenceAnswer(input, payload, name, evidenceFolderLabel(input, named), more ? this.shown : undefined);
+                if ('failure' in found) {
+                    // The earlier answer stays, with its own replies and its own next page.
+                    show({ failure: found.failure, observations: answer ? observations.slice(0, kept) : observations });
+                    return;
+                }
+                this.next = found.next && { scope: binding, request: found.next };
+                this.selection = selection;
+                const choices = evidenceFollowups(input, payload, this.deps.readScope());
+                this.followups.clear();
+                const offered = choices.items.map(({ label, plan }) => {
                     const id = treeId();
                     this.followups.set(id, { binding, plan });
                     return { id, label };
                 });
-                this.deps.changed({ busy: false, observations, hasNext: !!this.next, followups, omittedFollowups: choices.omitted });
+                show({ answer: this.publish(found.answer), observations: more ? observations : observations.slice(kept), ...(more ? {} : { rows: undefined }),
+                    folders: named, followups: offered, omittedFollowups: choices.omitted });
             }
         } catch (error) {
-            if (generation === this.generation) this.deps.changed({ busy: false, observations, error: error instanceof Error ? error.message : String(error) });
+            if (generation !== this.generation) return;
+            const { code, message: said, transport: unreached } = failureOf(error);
+            if (message.type === 'evidence.check') show({ checkProblem: { source: message.source, message: unreached ? 'AIRK could not reach its local service.' : said ?? 'AIRK could not check this citation.' } });
+            else if (input) show({ failure: evidenceReadFailure(input, evidenceFolderLabel(input, named), { code: unreached ? undefined : code, message: said, transport: unreached }) });
+            else show({ failure: { message: said ?? FOLDERS_CHANGED, retry: false } });
         } finally {
             transport?.close();
             if (this.transport === transport) this.transport = undefined;

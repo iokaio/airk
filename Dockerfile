@@ -366,7 +366,6 @@ COPY packages/admin/src/AgentProfiles.tsx ./packages/admin/src/AgentProfiles.tsx
 COPY packages/admin/src/AgentRecovery.tsx ./packages/admin/src/AgentRecovery.tsx
 COPY packages/admin/src/AgentTrailSessions.tsx ./packages/admin/src/AgentTrailSessions.tsx
 COPY packages/admin/src/BrowserComposer.tsx ./packages/admin/src/BrowserComposer.tsx
-COPY packages/admin/src/BrowserContextPage.tsx ./packages/admin/src/BrowserContextPage.tsx
 COPY packages/admin/src/BrowserFeedback.tsx ./packages/admin/src/BrowserFeedback.tsx
 COPY packages/admin/src/browserProjectNavigation.ts ./packages/admin/src/browserProjectNavigation.ts
 COPY packages/admin/src/BrowserProjectPage.tsx ./packages/admin/src/BrowserProjectPage.tsx
@@ -479,6 +478,7 @@ COPY packages/vscode/scripts/catalog-export-check.mjs ./packages/vscode/scripts/
 COPY packages/vscode/scripts/catalog-management-journey.mjs ./packages/vscode/scripts/catalog-management-journey.mjs
 COPY packages/vscode/src/agentFacts.ts ./packages/vscode/src/agentFacts.ts
 COPY packages/vscode/src/editorWebview/evidenceDesk.ts ./packages/vscode/src/editorWebview/evidenceDesk.ts
+COPY packages/vscode/src/errorCatalog.d.ts ./packages/vscode/src/errorCatalog.d.ts
 COPY packages/vscode/src/editorWebview/evidencePage.ts ./packages/vscode/src/editorWebview/evidencePage.ts
 COPY packages/vscode/src/generated/i3.d.ts ./packages/vscode/src/generated/i3.d.ts
 COPY packages/vscode/src/management/pageState.ts ./packages/vscode/src/management/pageState.ts

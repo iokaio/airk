@@ -46,7 +46,7 @@ export function failureOf(error: unknown): NonNullable<SearchState['failure']> {
             : { code: error.code, message, transport: error.code !== 'too_large' && error.code !== 'rpc' };
     }
     const cause = record(error instanceof Error ? error.cause : undefined);
-    return typeof cause.code === 'string' ? { code: cause.code, message } : { message };
+    return typeof cause.code === 'string' ? { code: cause.code, message: typeof cause.message === 'string' ? cause.message : message } : { message };
 }
 
 /** Adds the next page of the same search. A definition or a document that the list already has stays where it is. */

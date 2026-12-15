@@ -95,7 +95,7 @@ async function readScope(label, indexes) {
     journeyStage = label + '-' + tool;
     const before = deliveries.length;
     await workbench.run({ type: 'evidence.read', input: { tool, arguments: { ...args, index_ids: indexes } } });
-    assert.equal(state.error, undefined, JSON.stringify(state));
+    assert.equal(state.failure, undefined, JSON.stringify(state));
     assert.equal(state.observations.length, 1);
     const [receipt] = state.observations;
     const matching = deliveries.slice(before).filter(row => row.argv[2] === tool);

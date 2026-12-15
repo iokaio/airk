@@ -163,7 +163,7 @@ test('Continue results reads the next page by its cursor, and folders that were 
     await user.see(HAS('1 of 2 selected folders searched.'));
     assert.equal(await browser.evaluate(`document.querySelectorAll('main .coverage').length`), 1);
     await user.press(MAIN_BUTTON('Continue results'));
-    await user.see(`(${CARDS}).length === 3 || (${CARDS}).some(el => el.innerText.includes('a later passage'))`);
+    await user.see(`(${CARDS}).length === 2 && (${CARDS})[1].innerText.includes('a later passage') && ${HAS('2 matches')}`);
     assert.equal(api.of('airk_search')[1].args.cursor, 'page-two');
     assert.equal(await browser.evaluate(`!!${MAIN_BUTTON('Continue results')}`), false);
   }, api.answer);

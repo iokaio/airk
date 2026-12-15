@@ -3,11 +3,11 @@
 // question, its result and a passage that is being added are still there on the way back.
 import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { checkEvidenceCitations, continuationOf, type EvidenceRequest, type EvidenceTask, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
-import { evidenceCoverage, projectEvidenceRows, type EvidenceBatch, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
-import { evidencePageComponents, evidencePassages, evidenceSummary, initialEvidenceDraft, type CheckedPassage, type EvidenceAnswer, type EvidenceFailure, type EvidencePassage, type EvidenceRowState } from '../../vscode/src/editorWebview/evidencePage';
+import { checkEvidenceCitations, type EvidenceRequest, type EvidenceTask, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
+import { evidenceAnswer, evidenceFolderLabel, type EvidenceBatch, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
+import { distinctPassages, evidencePageComponents, evidencePassages, initialEvidenceDraft, searchPassage, type CheckedPassage, type EvidenceAnswer, type EvidenceFailure, type EvidencePassage, type EvidenceRowState } from '../../vscode/src/editorWebview/evidencePage';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { indexedVersion, mergeCoverage, type SearchCitation } from '../../ui/src/workbench/search';
+import type { SearchCitation } from '../../ui/src/workbench/search';
 import type { QualifiedOrigin, WorkbenchExportPage } from '../../contracts-gen/i3';
 import type { browserWorkbenchSearch, NativePacket } from './workbenchSearch';
 import { composerIndexes } from './projectSpace';
@@ -26,7 +26,7 @@ export function evidenceExportPages(packets: readonly NativePacket[]): Workbench
 
 type Port = ReturnType<typeof browserWorkbenchSearch>;
 type Action = 'open' | 'add';
-const { EvidencePage } = evidencePageComponents<ComponentChildren>((tag, props, ...children) => h(tag, props, ...children));
+const { EvidencePage, PlaceFacts, AnswerFacts } = evidencePageComponents<ComponentChildren>((tag, props, ...children) => h(tag, props, ...children));
 const LEGACY_TASKS: Record<string, EvidenceTask> = {
   '#code/symbols': 'airk_symbols', '#code/references': 'airk_references', '#code/outline': 'airk_outline', '#evidence/inspector': 'airk_file_info',
 };
@@ -68,10 +68,9 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
   const name = (id: string) => project.members.find(member => member.id === id)?.name ?? 'Unavailable folder';
   const exportPages = useMemo(() => evidenceExportPages(observations), [observations]);
   const passages = useMemo(() => {
-    const found = [...evidencePassages(answer?.rows ?? []), ...citations.map((hit): EvidencePassage => ({ key: JSON.stringify([hit.indexId, hit.rootId, hit.relative,
-      hit.revision, hit.range.start, hit.range.end, hit.hash ?? null]), title: hit.title, path: hit.path, start: hit.range.start, end: hit.range.end, index: hit.indexId,
-      folder: hit.indexName, revision: hit.revision, version: indexedVersion(hit.revision), hash: hit.hash, text: hit.text }))];
-    return [...new Map(found.map(row => [row.key, row])).values()];
+    const searched = citations.map(hit => searchPassage({ key: JSON.stringify([hit.indexId, hit.rootId, hit.relative, hit.revision, hit.range.start, hit.range.end, hit.hash ?? null]),
+      title: hit.title, path: hit.path, start: hit.range.start, end: hit.range.end, index: hit.indexId, folder: hit.indexName, revision: hit.revision, hash: hit.hash, text: hit.text }));
+    return distinctPassages([...evidencePassages(answer?.rows ?? []), ...searched]);
   }, [answer, citations]);
 
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; epoch.current++; }; }, []);
@@ -105,11 +104,6 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
     const why = workbenchReadProblem(cause, 'reading evidence'), said = `AIRK could not read ${folder}.`;
     setFailure({ message: why.startsWith('AIRK could not read') ? why : said + ' ' + why, retry: true, request });
   };
-  const folderOf = (request: EvidenceRequest) => {
-    const chosen = request.arguments.index_ids;
-    return Array.isArray(chosen) && chosen.length === 1 ? name(String(chosen[0])) : indexes.length === 1 ? indexes[0].name : 'the selected folders';
-  };
-
   async function read(request: EvidenceRequest, more = false) {
     if (busy) return;
     const { current, check } = reading(), packets: NativePacket[] = [];
@@ -120,34 +114,23 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
       const capture = await port.captureEvidence(check);
       const { payload } = await capture.read(request, check, packet => packets.push(packet), true);
       check();
-      const only = request.arguments.index_ids, projected = projectEvidenceRows(payload, name, Array.isArray(only) && only.length === 1 ? String(only[0]) : undefined);
-      const { folders, readiness } = evidenceCoverage(payload, name), cursor = continuationOf(payload);
-      const refused = projected.find(row => row.problem);
-      if (refused && projected.every(row => row.problem || row.partial)) {
-        // Nothing could be read. What was shown before is still what AIRK knows.
-        const { message, nextStep, again } = refused.problem!;
-        setFailure({ message: `AIRK could not read ${folderOf(request)}. ${message} ${nextStep}`, retry: again, request });
+      const found = evidenceAnswer(request, payload, name, evidenceFolderLabel(request, indexes), more ? answer : undefined);
+      if ('failure' in found) {
+        setFailure(found.failure);
         if (!answer) setObservations(packets);
         return;
       }
-      setNext(cursor ? { ...request, arguments: { ...request.arguments, cursor } } : undefined);
-      if (more) {
-        setObservations(shown => [...shown, ...packets]);
-        setAnswer(shown => shown && { ...shown, rows: [...shown.rows.filter(row => !row.partial), ...projected], more: !!cursor,
-          folders: mergeCoverage(shown.folders, folders), readiness: [...new Set([...shown.readiness, ...readiness])] });
-      } else {
-        setObservations(packets);
-        setRows({});
-        rowTickets.current.clear();
-        setAnswer({ request, rows: projected, folders, readiness, more: !!cursor });
-      }
-      for (const row of folders) {
+      setNext(found.next);
+      setAnswer(found.answer);
+      setObservations(shown => more ? [...shown, ...packets] : packets);
+      if (!more) { setRows({}); rowTickets.current.clear(); }
+      for (const row of found.answer.folders) {
         if (!row.reasons.includes('unpublished')) continue;
         void port.indexingJob(row.indexId, check).then(job => { if (current() && job) setIndexing(shown => new Set([...shown, row.indexId])); })
           .catch(() => { /* The notice then keeps the reason that the read gave. */ });
       }
     } catch (cause) {
-      if (current()) failed(cause, folderOf(request), request);
+      if (current()) failed(cause, evidenceFolderLabel(request, indexes), request);
     } finally {
       if (current()) setBusy(undefined);
     }
@@ -271,12 +254,8 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
 
   /** The rows of a passage, wherever it was found, that know its whole origin. */
   const sourceOf = (passage: EvidencePassage) => answer?.rows.find(row => row.source?.key === passage.key)?.source;
-  const placeDetails = (folder: string, path: string, version: string, lines: string, origin: QualifiedOrigin | undefined) => <dl class="reviewed">
-    <dt>Folder</dt><dd>{folder}</dd><dt>Source</dt><dd>{[path, lines].filter(Boolean).join(' · ')}</dd>
-    <dt>Indexed version</dt><dd>{version}</dd><dt>Original location</dt><dd>{origin && original(origin) || 'Unavailable'}</dd>
-    {answer && <><dt>Coverage</dt><dd>{evidenceSummary({ ...answer, rows: [], readiness: [] }).replace(/^0 matches( · )?/, '') || 'Unavailable'}</dd>
-      <dt>Continuation</dt><dd>{answer.more ? 'Another page is available' : 'No further page'}</dd></>}
-  </dl>;
+  const placeDetails = (place: Parameters<typeof PlaceFacts>[0], origin: QualifiedOrigin | undefined) =>
+    PlaceFacts({ ...place, original: origin && original(origin) }, answer);
 
   const facts = bookmark === '#docs/facts';
   return <section aria-label="Project evidence">
@@ -309,14 +288,12 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
         }
       },
       impact,
-      details: row => <details><summary>Details</summary>{placeDetails(row.folder, row.source!.path, row.version ?? 'Unavailable',
-        lineLabel(row.source!.start!, row.source!.end ?? row.source!.start!), row.source!.origin)}
+      details: row => <details><summary>Details</summary>{placeDetails({ folder: row.folder, path: row.source!.path,
+        version: row.version ?? 'Unavailable', start: row.source!.start, end: row.source!.end }, row.source!.origin)}
         {rows[row.source!.key]?.native && workbenchPresentation.TechnicalDetails({ value: rows[row.source!.key].native, filename: 'airk-passage.json', label: 'Read as JSON' })}</details>,
-      checkedDetails: passage => <details><summary>Details</summary>{placeDetails(passage.folder, passage.path, passage.version, lineLabel(passage.start, passage.end), sourceOf(passage)?.origin)}</details>,
+      checkedDetails: passage => <details><summary>Details</summary>{placeDetails(passage, sourceOf(passage)?.origin)}</details>,
       answerDetails: exportPages.length > 0 ? <details><summary>Details</summary>
-        {answer && <dl class="reviewed"><dt>Returned</dt><dd>{evidenceSummary({ ...answer, folders: [], readiness: [] })}</dd>
-          {answer.folders.map(row => <><dt>{row.name}</dt><dd>{row.state === 'complete' ? 'Searched' : row.state === 'partial' ? 'Partly searched' : 'Not searched'}</dd></>)}
-          <dt>Continuation</dt><dd>{answer.more ? 'Another page is available' : 'No further page'}</dd></dl>}
+        {answer && AnswerFacts(answer)}
         {workbenchPresentation.TechnicalDetails({ value: exportPages, filename: 'airk-evidence.json', label: 'Replies as JSON' })}
         <WorkbenchExportControls project={project.id} kind="evidence" pages={exportPages} />
       </details> : undefined,

@@ -144,3 +144,13 @@ test('a collapsed conversation stays collapsed when the Workbench is opened agai
     assert.equal(states().at(-1).state.collapsed, true, 'the reopened Workbench keeps the conversation collapsed');
   });
 });
+
+test('the Search form names the key of this computer for its shortcut', options, async () => {
+  await withEditor(async ({ browser, user }) => {
+    const hint = `document.querySelector('main form[role=search] kbd')?.textContent`;
+    await user.see(`${hint} === 'Ctrl+K'`);
+    await browser.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel' });
+    await user.type(SEARCH_BOX, 'x');
+    await user.see(`${hint} === '⌘K'`);
+  });
+});

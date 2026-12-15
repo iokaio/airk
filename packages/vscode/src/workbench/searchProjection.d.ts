@@ -37,6 +37,13 @@ export const draftItems: {
     forget(items: readonly ContextDraft[]): { items: ContextDraft[]; forgotten: number };
 };
 
+import type { EvidenceAnswer, EvidenceFailure, EvidenceInput, EvidenceRequest } from './evidenceReads';
+type NamedFolders = readonly { readonly id: string; readonly name: string }[];
+export function evidenceAnswer(request: EvidenceRequest, payload: EvidenceInput, name: (index: string) => string, folder: string,
+    shown?: EvidenceAnswer): { answer: EvidenceAnswer; next?: EvidenceRequest } | { failure: EvidenceFailure };
+export function evidenceFolderLabel(request: EvidenceRequest, indexes: NamedFolders): string;
+export function evidenceReadFailure(request: EvidenceRequest, folder: string, cause: { code?: string; message?: string; transport?: boolean }): EvidenceFailure;
+
 type Searched = { readonly indexId: string; readonly name: string; readonly kind: 'Code' | 'Documents' | 'Scope'; readonly state: import('../generated/i3').AgentCoverage;
     readonly reasons: readonly string[]; readonly summary?: string };
 export function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut' };

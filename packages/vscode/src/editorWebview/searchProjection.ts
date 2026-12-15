@@ -8,12 +8,18 @@ export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workben
 export { CONTEXT_FULL, contextScopeNotice } from '../../../ui/src/workbench/contextList';
 import type { EditorPassageProjection, PassageIndex } from '../workbench/searchProjection';
 import type { ContextDraft, CoverageRow, SearchLocation, SearchState } from '../workbench/contracts';
+import * as desk from './evidenceDesk';
 import { contextList } from '../../../ui/src/workbench/contextList';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 
 /** The limits of the evidence list, on the items as the extension host holds them. */
 export const draftItems: typeof import('../workbench/searchProjection').draftItems = contextList<ContextDraft>({
     key: item => item.id, removed: item => item.removed, pinned: item => item.pinned, mark: (item, change) => ({ ...item, ...change }) });
+
+/** What a read gives to the Evidence page, under the same rule as in the browser. */
+export const evidenceAnswer: typeof import('../workbench/searchProjection').evidenceAnswer = desk.evidenceAnswer;
+export const evidenceFolderLabel: typeof import('../workbench/searchProjection').evidenceFolderLabel = desk.evidenceFolderLabel;
+export const evidenceReadFailure: typeof import('../workbench/searchProjection').evidenceReadFailure = desk.evidenceReadFailure;
 
 export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string {
     return createNameResolver([{ kind, id, name: typeof name === 'string' ? name : undefined }]).resolve(kind, id).label;

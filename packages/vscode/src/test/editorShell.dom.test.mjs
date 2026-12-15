@@ -369,22 +369,23 @@ test('Evidence can read a scoped project folder before any search', { skip: brow
   try {
     await loadShell(browser);
     const folder = indexes[0];
-    const state = { ...initialState(), tree: { binding: 'project-fixture', label: 'Harbor', nodes: [] },
-      reviewProjects: [{ id: project, name: 'Harbor', members: [{ id: folder.id, name: 'Harbor sources',
-        roots: [{ id: 'src_' + '34'.repeat(16), path: 'C:/private/harbor' }] }] }],
+    const state = { ...initialState(), tree: { binding: 'project-fixture', label: 'Harbor', nodes: [] }, project,
+      projects: [{ id: project, name: 'Harbor', indexes: [{ id: folder.id, name: 'Harbor sources' }, { id: indexes[1].id, name: 'Harbor notes' }] }],
       navigation: { destination: 'Evidence desk', sequence: 1 } };
     await emitter(browser)(state);
     const area = 'document.querySelector(\'[aria-label="Project evidence"]\')';
-    const picker = area + '?.querySelector(\'select[aria-label="Evidence folder"]\')';
+    const picker = area + '?.querySelector(\'[data-help-action="evidence-folder"]\')';
     const search = area + '?.querySelector("form input")';
     await browser.observed(search + ' && !(' + search + ').disabled');
     assert.deepEqual(await browser.evaluate('[...(' + picker + ').options].map(option => option.textContent)'),
-      ['All selected folders', 'Harbor sources']);
+      ['All selected folders', 'Harbor sources', 'Harbor notes']);
     await browser.evaluate('(() => { const picker = ' + picker + '; picker.selectedIndex = 1;'
       + 'picker.dispatchEvent(new Event("change",{bubbles:true})); })()');
     await browser.evaluate('(() => { const input = ' + search + '; input.value = "wb_probe";'
       + 'input.dispatchEvent(new Event("input",{bubbles:true})); })()');
-    await browser.evaluate('(' + search + ').form.requestSubmit()');
+    const submit = area + '.querySelector("button[type=submit]")';
+    await browser.observed('!' + submit + '.disabled');
+    await browser.evaluate(submit + '.click()');
     await browser.observed('posts.some(message => message.type === "evidence.read")');
     const posted = await browser.evaluate('posts.find(message => message.type === "evidence.read")');
     assert.equal(posted?.tool, 'airk_search');
@@ -778,7 +779,7 @@ test('shipped editor cards follow native scores across indexes and restore ordin
     } finally { await browser.close(); }
   });
 
-test('editor evidence renders task drafts, loading, success, error and closed technical details', { skip: browserSkip }, async t => {
+test('editor evidence shows its form, a read that goes on, an answer, a failure and closed technical details', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
@@ -787,74 +788,44 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     const present = state => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
       JSON.stringify({ type: 'state', state }) + '})); true');
     await present(initial);
-    const area = 'document.querySelector(\'[aria-label="Project evidence"]\')';
+    const area = 'document.querySelector(\'[aria-label="Project evidence"]\')', page = area + '.querySelector(".wk-evidence-page")';
     await browser.observed(navLink('Evidence'));
     await browser.evaluate(navLink('Evidence') + '.click()');
-    await browser.observed(area + '?.innerText.includes("Choose an evidence task")');
+    await browser.observed(area + '?.innerText.includes("Enter a search query.")');
     await capture('evidence-fresh');
-    await browser.evaluate('{const form=' + area + '.querySelector("form"), query=form.querySelector("input");query.value="high tide";query.dispatchEvent(new Event("input",{bubbles:true}));}');
-    const select = task => browser.evaluate('{const tool=' + area + '.querySelector("form select");tool.value=' + JSON.stringify(task)
-      + ';tool.dispatchEvent(new Event("change",{bubbles:true}));}');
+    await browser.evaluate('{const query=' + area + '.querySelector("form input");query.value="high tide";query.dispatchEvent(new Event("input",{bubbles:true}));}');
+    const select = async task => {
+      await browser.evaluate('{const tool=' + area + '.querySelector("form select");tool.value=' + JSON.stringify(task) + ';tool.dispatchEvent(new Event("change",{bubbles:true}));}');
+      await browser.observed(area + '.querySelector("form select").value === ' + JSON.stringify(task));
+    };
     await select('airk_symbols');
     await select('airk_search');
-    assert.equal(await browser.evaluate(area + '.querySelector("form input").value'), 'high tide');
-    await present({ ...initial, evidence: { busy: true, observations: [] } });
-    await browser.observed(area + '?.innerText.includes("Reading evidence")');
+    await browser.observed(area + '.querySelector("form input").value === "high tide"');
+    await present({ ...initial, evidence: { busy: 'read', observations: [] } });
+    await browser.observed(area + '?.innerText.includes("Finding passages in Survey guides")');
     await capture('evidence-loading');
-    const response = {
-      members: [{ index_id: index.id, outcome: 'complete', result: {
-        semantic_readiness: { state: 'partial' }, discovery_readiness: { state: 'ready' }, truncated: true, total: 3,
-        hits: [{ title: 'High tide', text: 'Record the observation.', citation: { path: 'Field Guide.md', start_line: 12 } }],
-      } }], publication_vector: { members: [{ index_id: index.id, publication: indexes[0].publication }] },
-      agent_evidence: { members: [{ index_id: index.id, coverage: 'partial' }] },
-    };
-    await present({ ...initial, evidence: { busy: false, observations: [{ request: { name: 'airk_search' }, response }] } });
+    const request = { tool: 'airk_search', arguments: { query: 'high tide' } }, response = { members: [] };
+    const answer = { request, rows: [{ folder: index.name, title: 'High tide', location: 'Field Guide.md · line 12', text: 'Record the observation.', version: 'Indexed version 1' }],
+      folders: [{ indexId: index.id, name: index.name, kind: 'Scope', state: 'complete', reasons: [] }], readiness: ['Source discovery ready'], more: false };
+    const observations = [{ request: { name: 'airk_search' }, response }];
+    await present({ ...initial, evidence: { busy: false, observations, answer } });
     await browser.observed(area + '?.innerText.includes("Field Guide.md")');
-    assert.match(await browser.evaluate(area + '.innerText'), /Survey guides[\s\S]*Indexed version \d+[\s\S]*Partly searched[\s\S]*Meaning-based search partly ready[\s\S]*Source discovery ready[\s\S]*Showing 1 of 3 results/);
+    assert.match(await browser.evaluate(area + '.innerText'), /1 match · 1 of 1 selected folder · Source discovery ready[\s\S]*Survey guides · Field Guide\.md · line 12 · Indexed version 1/);
     assert.equal(await browser.evaluate(area + '.querySelector("details").open'), false);
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes(index.id));
     await capture('evidence');
     await browser.evaluate(area + '.querySelector("summary").click()');
     await capture('evidence-technical-details');
-    assert.deepEqual(await browser.evaluate('JSON.parse(' + area + '.querySelector("pre").textContent)[0].response'), response);
-    await present({ ...initial, evidence: { busy: false, observations: [], error: 'workbench_search_unavailable' } });
-    await browser.observed(area + '.querySelector("[role=alert]")?.textContent.includes("reading evidence")');
-    assert.ok(!(await browser.evaluate(area + '.innerText')).includes('workbench_search_unavailable'));
-    await browser.evaluate(area + '.querySelector("form").requestSubmit()');
-    const submitted = await browser.evaluate('posts.findLast(message => message.type === "evidence.read")');
-    assert.equal(submitted.arguments.query, 'high tide');
-    const evidenceRequest = { name: submitted.tool, arguments: submitted.arguments };
-    const unavailable = { members: [{ index_id: index.id, outcome: 'failed', is_error: true,
-      result: { code: 'publication_busy', action: 'repeat_same_request', retryable: true, retry_after_ms: 2000 } }] };
-    await present({ ...initial, evidence: { busy: false, observations: [{ request: evidenceRequest, response: unavailable }] } });
-    await browser.observed(area + '.innerText.includes("Try again in 2 seconds.")');
-    assert.ok(!(await browser.evaluate(area + '.innerText')).includes('publication_busy'));
+    assert.deepEqual(await browser.evaluate('JSON.parse([...' + area + '.querySelectorAll("details pre")].at(-1).textContent)'), observations);
+    await present({ ...initial, evidence: { busy: false, observations, answer, failure: { message: 'AIRK could not read Survey guides. Try again.', retry: true, request } } });
+    await browser.observed(page + '.querySelector("[role=alert]")?.textContent.includes("AIRK could not read Survey guides.")');
+    assert.ok((await browser.evaluate(area + '.innerText')).includes('Previous result'));
     await capture('evidence-error');
     await browser.evaluate('[...' + area + '.querySelectorAll("button")].find(button=>button.textContent==="Retry").click()');
-    assert.deepEqual(await browser.evaluate('posts.filter(message => message.type === "evidence.read")'), [submitted, submitted]);
-    await present({ ...initial, evidence: { busy: false, observations: [{ request: evidenceRequest, response: {
-      members: [{ index_id: index.id, outcome: 'failed', is_error: true, result: { error: { class: 'forbidden', retryable: false } } }],
-    } }] } });
-    await browser.observed(area + '.innerText.includes("cannot access Survey guides")');
-    assert.ok(!(await browser.evaluate(area + '.innerText')).includes('Try again in'));
+    assert.deepEqual(await browser.evaluate('posts.filter(message => message.type === "evidence.read")'), [{ type: 'evidence.read', ...request }]);
+    await present({ ...initial, evidence: { busy: false, observations, failure: { message: 'AIRK cannot access Survey guides.', retry: false, request } } });
+    await browser.observed(page + '.querySelector("[role=alert]")?.textContent === "AIRK cannot access Survey guides."');
     assert.equal(await browser.evaluate('[...' + area + '.querySelectorAll("button")].some(button=>button.textContent==="Retry")'), false);
-    const minimal = { items: [
-      { name: 'sampleTide', file: 0, lines: [5, 7], signature: 'fn sampleTide()' },
-      { name: 'unbound', file: 1, lines: [5, 7] },
-    ], files: [{ path: 'harbor.rs' }], provenance: [] };
-    const showNative = (name, result) => present({ ...initial, evidence: { busy: false, observations: [{ request: { name }, response: {
-      members: [{ index_id: index.id, outcome: 'complete', result: { structuredContent: result } }],
-    } }] } });
-    await showNative('airk_symbols', { minimal });
-    const compact = area + '.querySelector(\'[aria-label="Evidence results"]\')';
-    await browser.observed(compact + '?.innerText.includes("harbor.rs · lines 5–7")');
-    assert.match(await browser.evaluate(compact + '.innerText'), /sampleTide[\s\S]*Survey guides[\s\S]*fn sampleTide\(\)/);
-    assert.doesNotMatch(await browser.evaluate(compact + '.innerText'), /unbound/);
-    await showNative('airk_outline', { read: { status: 'success' }, content: {
-      representation: 'minimal', items: [{ name: 'section', lines: [3, 3], location: { Page: { number: 4 } } }],
-      files: [{ path: 'outline.pdf' }], provenance: [],
-    } });
-    await browser.observed(compact + '?.innerText.includes("outline.pdf · Page 4")');
   } finally { await browser.close(); }
 });
 

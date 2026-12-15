@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { presentationComponents } from '../../../ui/src/presentation';
-import { presentError, type ErrorPresentation } from '../../../ui/src/errorCatalog';
+import { presentError } from '../../../ui/src/errorCatalog';
 import type { QualifiedOrigin } from '../../../contracts-gen/i3';
-import { fields, array, indexedVersion, nativeReadRefusal, publicationNotice, searchMemberCoverage, sourceLabel, string, type SearchCoverage } from '../../../ui/src/workbench/search';
-import { evidencePayload, EVIDENCE_READS, EVIDENCE_TASKS, type EvidenceTask, type EvidenceInput, type EvidenceRequest, type checkEvidenceCitations } from '../workbench/evidenceReads';
+import { fields, array, indexedVersion, mergeCoverage, nativeReadRefusal, publicationNotice, searchMemberCoverage, sourceLabel, string, type SearchCoverage } from '../../../ui/src/workbench/search';
+import { continuationOf, evidencePayload, type EvidenceInput, type EvidenceRequest, type EvidenceAnswer, type EvidenceFailure, type EvidenceProblem, type EvidenceRow, type EvidenceSource } from '../workbench/evidenceReads';
+export type { EvidenceBatch, EvidenceRow, EvidenceSource } from '../workbench/evidenceReads';
 import { nativeSavedSourceState } from '../sourceVerification';
 
-type Child<N> = N | string | null;
-type View<N> = (tag: string, props: Record<string, unknown> | null, ...children: Child<N>[]) => N;
-export type EvidenceBatch = Awaited<ReturnType<typeof checkEvidenceCitations>>;
-/** `retry`: the service said that the same request is safe to repeat. `again`: a person may ask the same question again. */
-type EvidenceProblem = ErrorPresentation & { retry: boolean; again: boolean };
-/** The place in the index that a row stands for. Only a row with one can be opened, checked or added. */
-export type EvidenceSource = { key: string; origin: QualifiedOrigin; path: string; start?: number; end?: number; hash?: string;
-    /** The row holds the text of these lines, and not only a name that AIRK found there. */
-    passage: boolean };
-export type EvidenceRow = { folder: string; title: string; location: string; text: string; source?: EvidenceSource;
-    version?: string; readiness?: readonly string[]; coverage?: string; partial?: boolean; problem?: EvidenceProblem };
-type Passage = { key: string; title: string; path: string; start: number; end: number; index: string; revision: string; hash?: string };
-export type EvidenceDraft = { task: EvidenceTask; values: Partial<Record<EvidenceTask, Record<string, string>>>; index: string; report: string; passage: string };
-export const initialEvidenceDraft: EvidenceDraft = { task: 'airk_search', values: {}, index: '', report: '', passage: '' };
 
 export function sourceVerificationLabel(value: string) {
     switch (value) {
@@ -213,80 +199,34 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
     return projected;
 }
 
-export function evidenceDeskComponents<N>(h: View<N>) {
-    const ui = presentationComponents(h);
-    function Form(props: { draft: EvidenceDraft; change(value: EvidenceDraft): void; indexes: readonly { id: string; name: string }[];
-        passages?: readonly Passage[]; disabled: boolean; read(input: EvidenceRequest): void;
-        check(source: string, index?: string): void; invalid(message: string): void; request: typeof import('../workbench/evidenceReads').evidenceTaskRequest }): N {
-        const { draft, change } = props;
-        const active = EVIDENCE_TASKS[draft.task];
-        const values = draft.values[draft.task] ?? {};
-        const index = props.indexes.some(row => row.id === draft.index) ? draft.index : '';
-        const passage = props.passages?.find(row => row.key === draft.passage);
-        return h('div', { class: 'wk-evidence-controls' },
-            h('label', null, 'Folder', h('select', { value: index, 'aria-label': 'Evidence folder', disabled: !props.indexes.length,
-                onChange: (event: Event) => change({ ...draft, index: (event.currentTarget as HTMLSelectElement).value, passage: '' }) },
-                h('option', { value: '' }, 'All selected folders'),
-                ...props.indexes.map(row => h('option', { key: row.id, value: row.id }, row.name)))),
-            h('form', { onSubmit: (event: Event) => {
-                event.preventDefault();
-                if (props.disabled) return;
-                try { props.read(props.request(draft.task, values, index)); }
-                catch (error) { props.invalid(error instanceof Error ? error.message : 'Check the evidence fields.'); }
-            }},
-                h('label', null, 'Evidence task', h('select', { value: draft.task, disabled: props.disabled,
-                    onChange: (event: Event) => change({ ...draft, task: (event.currentTarget as HTMLSelectElement).value as EvidenceTask }) },
-                    ...Object.entries(EVIDENCE_TASKS).map(([task, entry]) => h('option', { key: task, value: task }, entry.label)))),
-                ...active.fields.map(([key, label, required]) => h('label', { key }, label, h('input', {
-                    value: values[key] ?? stringOrNumber(fields(EVIDENCE_READS[draft.task][1])[key]), required, disabled: props.disabled,
-                    inputMode: key === 'start_line' || key === 'end_line' ? 'numeric' : undefined,
-                    onInput: (event: Event) => change({ ...draft, values: { ...draft.values,
-                        [draft.task]: { ...values, [key]: (event.currentTarget as HTMLInputElement).value } } }),
-                }))),
-                h('button', { type: 'submit', disabled: props.disabled }, active.label)),
-            h('form', { onSubmit: (event: Event) => {
-                event.preventDefault();
-                if (props.disabled) return;
-                if (passage) {
-                    props.check(JSON.stringify([{ path: passage.path, start_line: passage.start, end_line: passage.end,
-                        revision: passage.revision, ...(passage.hash && { known_hash: passage.hash }) }]), passage.index);
-                } else if (draft.report.trim()) props.check(draft.report, index || undefined);
-                else props.invalid('Choose a passage or enter a report with citations.');
-            }},
-                h('label', null, 'Passage to check', h('select', { value: passage?.key ?? '', disabled: props.disabled,
-                    onChange: (event: Event) => change({ ...draft, passage: (event.currentTarget as HTMLSelectElement).value }) },
-                    h('option', { value: '' }, 'Use report text'),
-                    ...(props.passages ?? []).map(row => h('option', { key: row.key, value: row.key }, row.title + ' · ' + row.path + ':' + row.start)))),
-                passage ? null : h('label', null, 'Report text', h('textarea', { rows: 3, maxLength: 65536, value: draft.report,
-                    disabled: props.disabled, onInput: (event: Event) => change({ ...draft, report: (event.currentTarget as HTMLTextAreaElement).value }) })),
-                h('button', { type: 'submit', disabled: props.disabled }, 'Check citations')));
-    }
-    function Results(props: { rows: readonly EvidenceRow[]; batch?: EvidenceBatch; name(index: string): string; observed: boolean; retry?(): void }): N {
-        if (props.batch) return h('section', { 'aria-label': 'Citation checks' },
-            ui.CompactList({ label: 'Checked citations', items: props.batch.checks.map((check, position) => ({
-                key: String(position), content: h('div', null, h('strong', null, check.citation.path + ':' + check.citation.startLine),
-                    check.status === 'outside_collection' ? h('p', null, 'Outside the selected folders')
-                        : check.members.length ? h('ul', null, ...check.members.map((member, index) =>
-                            h('li', { key: index }, props.name(string(member.index_id)) + ' · ' + sourceVerificationLabel(member.state))))
-                        : h('p', null, 'Could not verify this citation')),
-            })) }),
-            props.batch.limited ? h('p', null, 'Some citations exceeded the check limit.') : null);
-        if (!props.rows.length) return ui.EmptyState({ title: props.observed ? 'No matching evidence returned' : 'Choose an evidence task',
-            description: props.observed ? 'Check the folder or try another search.' : 'Search for a passage, inspect an indexed file or check citations.' });
-        return ui.CompactList({ label: 'Evidence results', items: props.rows.map((row, position) => ({
-            key: String(position), content: h('article', null, h('strong', null, row.title),
-                h('p', null, [row.folder, row.location, row.version].filter(Boolean).join(' · ')),
-                row.coverage || row.readiness?.length ? h('p', null, [row.coverage, ...row.readiness ?? []].filter(Boolean).join(' · ')) : null,
-                row.text ? h('p', null, row.text) : null,
-                row.problem ? h('div', null, h('p', null, row.problem.message + ' ' + row.problem.nextStep),
-                    row.problem.retryAfterSeconds ? h('p', null, 'Try again in ' + row.problem.retryAfterSeconds
-                        + (row.problem.retryAfterSeconds === 1 ? ' second.' : ' seconds.')) : null,
-                    row.problem.retry && props.retry ? h('button', { type: 'button', onClick: props.retry }, 'Retry') : null) : null),
-        })) });
-    }
-    return { Form, Results };
+/** The folder that a request goes to, as a sentence about it names it. */
+export function evidenceFolderLabel(request: EvidenceRequest, indexes: readonly { id: string; name: string }[]): string {
+    const chosen = request.arguments.index_ids, only = Array.isArray(chosen) && chosen.length === 1 ? indexes.find(row => row.id === chosen[0]) : undefined;
+    return only?.name ?? (indexes.length === 1 ? indexes[0].name : 'the selected folders');
 }
 
-function stringOrNumber(value: unknown): string {
-    return typeof value === 'number' ? String(value) : string(value);
+/** What a reply gives to the page: an answer, or a failure that leaves the earlier answer on view. With `shown`, the reply is its next page. */
+export function evidenceAnswer(request: EvidenceRequest, payload: EvidenceInput, name: (index: string) => string, folder: string,
+    shown?: EvidenceAnswer): { answer: EvidenceAnswer; next?: EvidenceRequest } | { failure: EvidenceFailure } {
+    const only = request.arguments.index_ids;
+    // A folder that the read did not reach has no card of its own. The line about the folders names it.
+    const rows = projectEvidenceRows(payload, name, Array.isArray(only) && only.length === 1 ? String(only[0]) : undefined)
+        .filter(row => row.source || row.problem || row.partial || row.coverage !== coverageLabels.unqueried);
+    const refused = rows.find(row => row.problem)?.problem;
+    // Nothing could be read. What was shown before is still what AIRK knows.
+    if (refused && rows.every(row => row.problem || row.partial)) {
+        return { failure: { message: `AIRK could not read ${folder}. ${refused.message} ${refused.nextStep}`, retry: refused.again, request } };
+    }
+    const { folders, readiness } = evidenceCoverage(payload, name), cursor = continuationOf(payload);
+    return { answer: shown ? { ...shown, rows: [...shown.rows.filter(row => !row.partial), ...rows], more: !!cursor,
+            folders: mergeCoverage(shown.folders, folders), readiness: [...new Set([...shown.readiness, ...readiness])] }
+        : { request, rows, folders, readiness, more: !!cursor },
+    ...(cursor && { next: { ...request, arguments: { ...request.arguments, cursor } } }) };
+}
+
+/** Why a read did not answer, for the page. */
+export function evidenceReadFailure(request: EvidenceRequest, folder: string, cause: { code?: string; message?: string; transport?: boolean }): EvidenceFailure {
+    const shown = cause.code && !cause.transport ? presentError({ code: cause.code }, { action: 'reading evidence', target: folder, area: 'evidence', dispatch: 'read' }) : undefined;
+    const why = cause.transport ? 'AIRK could not reach its local service.' : shown ? shown.message + ' ' + shown.nextStep : cause.message || 'Try again.';
+    return { message: why.startsWith('AIRK could not read') ? why : `AIRK could not read ${folder}. ${why}`, retry: true, request };
 }

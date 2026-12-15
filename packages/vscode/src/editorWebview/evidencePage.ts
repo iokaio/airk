@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Evidence page: one form at a time, the passages that a read found and what can be done with each.
 // Presentation only: the browser reads for itself, and the VS Code page asks its extension host.
-import { partialCoverageLine, type SearchCoverage } from '../../../ui/src/workbench/search';
-import { EVIDENCE_READS, EVIDENCE_TASKS, evidenceTaskRequest, type EvidenceRequest, type EvidenceTask } from '../workbench/evidenceReads';
-import { sourceVerificationLabel, type EvidenceBatch, type EvidenceRow } from './evidenceDesk';
+import { indexedVersion, partialCoverageLine } from '../../../ui/src/workbench/search';
+import { EVIDENCE_READS, EVIDENCE_TASKS, evidenceTaskRequest, type EvidenceAnswer, type EvidenceBatch, type EvidenceFailure, type EvidenceRequest, type EvidenceRow, type EvidenceTask } from '../workbench/evidenceReads';
+import { sourceVerificationLabel } from './evidenceDesk';
+export type { EvidenceAnswer, EvidenceFailure } from '../workbench/evidenceReads';
 
 type Child<N> = N | string | null;
 type View<N> = (tag: string, props: Record<string, unknown> | null, ...children: Child<N>[]) => N;
@@ -14,14 +15,13 @@ export type EvidencePassage = { key: string; title: string; path: string; start:
 export type EvidenceDraft = { form: 'find' | 'citation'; task: EvidenceTask; values: Partial<Record<EvidenceTask, Record<string, string>>>; index: string; report: string; passage: string };
 export const initialEvidenceDraft: EvidenceDraft = { form: 'find', task: 'airk_search', values: {}, index: '', report: '', passage: '' };
 
-/** A read that answered, with the question that it answers. */
-export type EvidenceAnswer = { request: EvidenceRequest; rows: readonly EvidenceRow[]; folders: readonly SearchCoverage[]; readiness: readonly string[]; more: boolean };
-export type EvidenceFailure = { message: string; retry: boolean; request?: EvidenceRequest };
 /** One citation that was checked on its own. Without a state, the check is still running or did not answer. */
 export type CheckedPassage = { passage: EvidencePassage; busy?: boolean; state?: string; code?: string; problem?: string };
 export type EvidenceRowState = {
     readonly opening?: boolean; readonly adding?: boolean; readonly pinning?: boolean; readonly openingFile?: boolean;
     readonly opened?: { readonly text: string; readonly truncated?: boolean };
+    /** Why this host cannot open the file. */
+    readonly away?: string;
     readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: { readonly message: string; readonly refused?: boolean } };
 };
 export type EvidencePageOptions<N> = {
@@ -29,7 +29,7 @@ export type EvidencePageOptions<N> = {
     indexes: readonly { id: string; name: string }[];
     /** Why nothing can be read now, and the one way on from there. */
     blocked?: { why: string; action?: N };
-    busy?: 'read' | 'continue' | 'check';
+    busy?: 'read' | 'continue' | 'check' | 'follow';
     answer?: EvidenceAnswer; failure?: EvidenceFailure;
     read(request: EvidenceRequest): void; retry(): void; more(): void;
     /** Indexes that are being built now, and the page that shows how far they are. */
@@ -81,6 +81,18 @@ export const evidencePassages = (rows: readonly EvidenceRow[]): EvidencePassage[
         index: source.origin.index_id, folder: row.folder, revision: source.origin.publication.token, version: row.version ?? 'the indexed version', hash: source.hash, text: row.text }] : [];
 });
 
+/** A search result in the form that the citation check takes. */
+export const searchPassage = (hit: { key: string; title: string; path: string; start: number; end: number; index: string; folder: string; revision: string; hash?: string; text?: string }): EvidencePassage =>
+    ({ ...hit, version: indexedVersion(hit.revision) });
+/** Each passage once, also when a read and the search both found it. */
+export const distinctPassages = (found: readonly EvidencePassage[]): EvidencePassage[] => {
+    const known = new Set<string>();
+    return found.filter(row => {
+        const place = JSON.stringify([row.index, row.path, row.revision, row.start, row.end]);
+        return !known.has(place) && known.add(place);
+    });
+};
+
 /** Says what the folders gave, once for the whole list. */
 export function evidenceSummary(answer: EvidenceAnswer): string {
     const searched = answer.folders.filter(row => row.state === 'complete' || row.state === 'partial').length;
@@ -119,11 +131,14 @@ export function evidencePageComponents<N>(h: View<N>) {
     const notice = (kind: 'coverage' | 'alert' | 'wk-said', text: string, ...more: Child<N>[]) =>
         h('div', { class: kind, role: kind === 'alert' ? 'alert' : 'status' }, kind === 'alert' ? h('p', null, text) : h('span', null, text), ...more);
 
+    const openFile = (state: EvidenceRowState, run: () => void, link = false) => button(state.openingFile ? 'Opening file…' : 'Open file', run,
+        { link, disabled: state.openingFile || !!state.away, busy: state.openingFile, help: 'open-evidence-file' });
+
     function Folder(options: EvidencePageOptions<N>): N {
         const { draft, change, indexes } = options, index = evidenceFolder(draft, indexes);
         return h('label', null, 'Folder', h('select', { value: index, disabled: !indexes.length, 'data-help-action': 'evidence-folder',
             onChange: (event: Event) => change({ ...draft, index: (event.currentTarget as HTMLSelectElement).value, passage: '' }) },
-            indexes.length === 1 ? null : h('option', { value: '' }, indexes.length ? 'All selected folders' : 'No folders selected'),
+            indexes.length === 1 ? null : h('option', { value: '' }, indexes.length || !options.blocked ? 'All selected folders' : 'No folders selected'),
             ...indexes.map(row => h('option', { key: row.id, value: row.id }, row.name))));
     }
 
@@ -187,7 +202,7 @@ export function evidencePageComponents<N>(h: View<N>) {
             h('p', { class: 'wb-locator' }, [`Verified against ${small(row.version ?? 'the indexed version')}`, lineRange(source.start, source.end)].filter(Boolean).join(' · ')),
             h('pre', null, state.opened!.text),
             state.opened!.truncated ? h('p', { class: 'muted' }, 'This passage is longer than one read. Open the file to see all of it.') : null,
-            actions(button(state.openingFile ? 'Opening file…' : 'Open file', () => options.open(row), { disabled: state.openingFile, busy: state.openingFile, help: 'open-evidence-file' }),
+            actions(openFile(state, () => options.open(row)),
                 source.passage ? button(held === 'pinned' ? 'Unpin from brief' : 'Pin to brief', () => options.pin(row), { disabled: state.adding && state.pinning, help: 'pin-to-brief' }) : null,
                 source.passage ? button('Check citation', () => options.change({ ...options.draft, form: 'citation', passage: source.key }), { help: 'choose-citation' }) : null),
             options.details?.(row) ?? null);
@@ -210,11 +225,12 @@ export function evidencePageComponents<N>(h: View<N>) {
             source ? actions(
                 lines ? button(state.opening ? 'Reading…' : state.opened ? 'Close passage' : 'Inspect passage', () => state.opened ? options.close(row) : options.inspect(row),
                     { link: true, disabled: state.opening, busy: state.opening, help: 'inspect-passage' }) : null,
-                button(state.openingFile ? 'Opening file…' : 'Open file', () => options.open(row), { link: true, disabled: state.openingFile, busy: state.openingFile, help: 'open-evidence-file' }),
+                openFile(state, () => options.open(row), true),
                 source.passage ? held ? button('✓ In context · Remove', () => options.remove(row), { link: true, help: 'add-evidence' })
                     : button(state.adding ? 'Adding…' : '+ Add to context', () => options.add(row), { link: true, disabled: state.adding, busy: state.adding, help: 'add-evidence' }) : null,
                 source.passage ? button('Check citation', () => options.change({ ...options.draft, form: 'citation', passage: source.key }), { link: true, help: 'choose-citation' }) : null,
-                held === 'pinned' ? h('span', { class: 'wk-badge' }, 'Pinned') : null) : null,
+                held === 'pinned' ? h('span', { class: 'wk-badge' }, 'Pinned') : null,
+                state.away ? h('span', { class: 'why' }, state.away) : null) : null,
             state.adding ? h('div', { class: 'wk-evidence-adding' }, notice('wk-said', 'Adding passage to context…'),
                 actions(button(state.pinning ? 'Pinned when added' : 'Pin to brief', () => options.pin(row), { disabled: state.pinning, help: 'pin-to-brief' })),
                 h('p', { class: 'muted' }, 'If you pin while the passage loads, it is kept once and pinned.')) : null,
@@ -238,7 +254,7 @@ export function evidencePageComponents<N>(h: View<N>) {
     }
 
     function Checked(checked: CheckedPassage, options: EvidencePageOptions<N>): N {
-        const { passage } = checked, outcome = checked.busy ? undefined : citationOutcome(checked);
+        const { passage } = checked, outcome = checked.busy ? undefined : citationOutcome(checked), state = options.row(passage.key);
         const searchAgain = () => {
             options.closeChecked();
             const draft: EvidenceDraft = { ...options.draft, form: 'find', task: 'airk_search', index: passage.index }, form = evidenceFormRequest(draft, options.indexes);
@@ -249,10 +265,12 @@ export function evidencePageComponents<N>(h: View<N>) {
             h('p', { class: 'wb-locator' }, [passage.folder, passage.path, lineRange(passage.start, passage.end)].filter(Boolean).join(' · ')),
             outcome ? notice(outcome.tone === 'ok' ? 'wk-said' : outcome.tone === 'changed' ? 'coverage' : 'alert', outcome.text) : notice('wk-said', 'Checking this citation…'),
             passage.text ? h('pre', null, passage.text) : null,
-            actions(outcome?.next === 'open' ? button('Open file', () => options.openChecked(passage), { help: 'open-evidence-file' })
+            outcome?.next === 'open' && state.problems?.file ? notice('alert', state.problems.file.message) : null,
+            actions(outcome?.next === 'open' ? openFile(state, () => options.openChecked(passage))
                 : outcome?.next === 'again' ? button('Check citation again', () => options.check(passage), { disabled: !!options.blocked, help: 'check-citation' })
                 : outcome ? button('Search the folder', searchAgain, { disabled: !!options.blocked, help: 'search-cited-folder' }) : null,
-            button('Back to Evidence', options.closeChecked, { help: 'back-to-evidence' })),
+            button('Back to Evidence', options.closeChecked, { help: 'back-to-evidence' }),
+            outcome?.next === 'open' && state.away ? h('span', { class: 'why' }, state.away) : null),
             options.checkedDetails?.(passage) ?? null);
     }
 
@@ -275,10 +293,26 @@ export function evidencePageComponents<N>(h: View<N>) {
             busy === 'read' ? notice('wk-said', `${taskOf(draft.task).busy} in ${folder ? name(folder) : 'the selected folders'}…`) : null,
             failure && !busy ? h('div', { key: 'failure' }, notice('alert', failure.message + (answer?.rows.length ? ' The previous result is still shown.' : '')),
                 failure.retry ? actions(button('Retry', options.retry, { primary: true, disabled: !!options.blocked, help: 'retry-evidence' })) : null) : null,
-            gaps && !busy && !failure ? notice('coverage', gaps, options.progress && answer!.folders.some(row => row.state === 'unavailable' && row.reasons.includes('unpublished')) ? options.progress : null) : null,
+            gaps && !busy && !failure ? notice('coverage', gaps, options.progress && answer!.folders.some(row => row.state !== 'complete' && row.reasons.includes('unpublished')) ? options.progress : null) : null,
             options.batch && draft.form === 'citation' ? Batch(options.batch, name) : null,
             answer ? Answer(answer, options) : null);
     }
 
-    return { EvidencePage };
+    /** Where a passage is, and what its read covered. */
+    function PlaceFacts(place: Pick<EvidencePassage, 'folder' | 'path' | 'version'> & { start?: number; end?: number; original?: string }, answer?: EvidenceAnswer): N {
+        return h('dl', { class: 'reviewed' }, h('dt', null, 'Folder'), h('dd', null, place.folder),
+            h('dt', null, 'Source'), h('dd', null, [place.path, lineRange(place.start, place.end)].filter(Boolean).join(' · ')),
+            h('dt', null, 'Indexed version'), h('dd', null, place.version), h('dt', null, 'Original location'), h('dd', null, place.original || 'Unavailable'),
+            ...(answer ? [h('dt', null, 'Coverage'), h('dd', null, evidenceSummary({ ...answer, rows: [], readiness: [] }).replace(/^0 matches( · )?/, '') || 'Unavailable'),
+                h('dt', null, 'Continuation'), h('dd', null, answer.more ? 'Another page is available' : 'No further page')] : []));
+    }
+    /** What the whole read returned, folder by folder. */
+    function AnswerFacts(answer: EvidenceAnswer): N {
+        return h('dl', { class: 'reviewed' }, h('dt', null, 'Returned'), h('dd', null, evidenceSummary({ ...answer, folders: [], readiness: [] })),
+            ...answer.folders.flatMap(row => [h('dt', { key: row.indexId }, row.name),
+                h('dd', { key: row.indexId + '/state' }, row.state === 'complete' ? 'Searched' : row.state === 'partial' ? 'Partly searched' : 'Not searched')]),
+            h('dt', null, 'Continuation'), h('dd', null, answer.more ? 'Another page is available' : 'No further page'));
+    }
+
+    return { EvidencePage, PlaceFacts, AnswerFacts };
 }

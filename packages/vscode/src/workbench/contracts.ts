@@ -7,7 +7,7 @@ import type {
 } from '../generated/i2';
 
 import { parseReviewListMessage, parseReviewMessage, type ReviewListMessage, type ReviewMessage, type ReviewProject } from './reviewIntents';
-import { evidenceRequest, type EvidenceObservation, type EvidenceRequest, type checkEvidenceCitations } from './evidenceReads';
+import { evidenceRequest, type EvidenceAnswer, type EvidenceBatch, type EvidenceFailure, type EvidenceObservation, type EvidenceRequest } from './evidenceReads';
 
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
 export const MAX_QUERY_BYTES = 4096;
@@ -58,6 +58,8 @@ export interface RowProblem {
 export interface ResultRowState {
     readonly opening?: boolean;
     readonly adding?: boolean;
+    /** The passage is pinned when it arrives. */
+    readonly pinning?: boolean;
     readonly openingFile?: boolean;
     readonly opened?: { readonly text: string; readonly truncated: boolean; readonly observation: EvidenceObservation };
     readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: RowProblem };
@@ -279,13 +281,20 @@ export interface SearchState {
     readonly scope?: SelectedScopeObservation;
     readonly searchRead?: EvidenceObservation;
     readonly evidence?: {
-        readonly busy: boolean;
+        readonly busy: false | 'read' | 'continue' | 'check' | 'follow';
         readonly observations: readonly EvidenceObservation[];
-        readonly batch?: Awaited<ReturnType<typeof checkEvidenceCitations>>;
-        readonly hasNext?: boolean;
+        /** Its rows carry a handle instead of their place in the index. */
+        readonly answer?: EvidenceAnswer;
+        readonly failure?: EvidenceFailure;
+        readonly rows?: Readonly<Record<string, ResultRowState>>;
+        /** The folders of the last read, for a window whose folders are known only from its answers. */
+        readonly folders?: readonly { readonly id: string; readonly name: string }[];
+        /** The citations that are being checked. The result names them again. */
+        readonly checking?: string;
+        readonly batch?: EvidenceBatch;
+        readonly checkProblem?: { readonly source: string; readonly message: string };
         readonly followups?: readonly { id: string; label: string }[];
         readonly omittedFollowups?: number;
-        readonly error?: string;
     };
     readonly sourceOpen?: { readonly citation: SearchLocation; readonly observation: EvidenceObservation; readonly dirty: boolean;
         readonly verification?: ReturnType<typeof import('../sourceVerification').nativeSavedSourceState> };

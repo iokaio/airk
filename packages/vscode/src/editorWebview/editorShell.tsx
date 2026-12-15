@@ -6,12 +6,8 @@ import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { EditorRecords } from './editorRecords';
 import { indexedVersion } from '../../../ui/src/workbench/search';
-import { fields } from '../../../ui/src/workbench/search';
-import { createNameResolver } from '../../../ui/src/nameResolver';
 import { presentError } from '../../../ui/src/errorCatalog';
 import { presentationComponents } from '../../../ui/src/presentation';
-import { evidencePayload, evidenceTaskRequest, type EvidenceRequest } from '../workbench/evidenceReads';
-import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows } from './evidenceDesk';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { workbenchComponents } from '../../../ui/src/workbench/shell';
 import { roleReviewComponents } from '../../../ui/src/workbench/roleReview';
@@ -23,6 +19,7 @@ import type { WorkbenchDestinationId } from '../../../ui/src/destinations';
 import type { ContextDraft, SearchState, WorkbenchResultDestination } from '../workbench/contracts';
 import { EditorSearch, page, StepPage } from './editorSearch';
 import { useEditorContext } from './editorContext';
+import { useEditorEvidence } from './editorEvidence';
 import { EditorConversation, turnInFlight, type InstructionCatalog } from './editorConversation';
 import '../../../ui/src/workbench/shell.css';
 import '../../../ui/src/workbench/searchPage.css';
@@ -30,7 +27,6 @@ import '../../../ui/src/workbench/records.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
 const ui = presentationComponents<ComponentChildren>(element);
-const desk = evidenceDeskComponents<ComponentChildren>(element);
 const { Tree } = workbenchComponents<ComponentChildren>(element);
 const { ContextItems } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
@@ -39,57 +35,6 @@ type Send = (message: Record<string, unknown>) => void;
 export function workbenchErrorText(error: string, action: string) {
   const diagnosis = presentError({ code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error)?.[1] }, { action, dispatch: 'read' });
   return diagnosis.message + ' ' + diagnosis.nextStep;
-}
-
-function EvidenceDesk({ state, send }: { state: SearchState; send: Send }) {
-  const [draft, setDraft] = useState(initialEvidenceDraft);
-  const [problem, setProblem] = useState('');
-  const [retry, setRetry] = useState<{ input: EvidenceRequest; scope: string }>();
-  const names = createNameResolver([...state.roots.map(row => ({ kind: 'index' as const, id: row.id, name: row.name, folder: row.root })),
-    ...(state.reviewProjects ?? []).flatMap(project => project.members.map(row => ({
-      kind: 'index' as const, id: row.id, name: row.name, folder: row.roots[0]?.path,
-    })))]);
-  const name = (id: string) => names.resolve('index', id).label;
-  const scope = state.scope?.index_ids ?? [...new Set([
-    ...state.roots.map(row => row.id),
-    ...(state.reviewProjects ?? []).flatMap(project => project.members.map(index => index.id)),
-  ])];
-  const scopeKey = JSON.stringify(state.scope ?? scope);
-  const evidence = state.evidence;
-  const error = evidence?.error && presentError({ code: evidence.error }, { action: 'reading evidence', dispatch: 'read' });
-  const receipts = evidence?.observations ?? [];
-  const rows = receipts.flatMap(value => {
-    const body = evidencePayload(value.response);
-    const selected = fields(fields(value.request).arguments).index_ids;
-    const origin = Array.isArray(selected) && selected.length === 1 && typeof selected[0] === 'string' ? selected[0] : undefined;
-    return body ? projectEvidenceRows(body, name, origin) : [];
-  });
-  const read = (input: EvidenceRequest) => {
-    setProblem('');
-    setRetry({ input, scope: scopeKey });
-    send({ type: 'evidence.read', ...input });
-  };
-  return <section aria-label="Project evidence">
-    <button type="button" onClick={() => send({ type: 'impact.open' })}>Impact and agent facts</button>
-    {desk.Form({ draft, change: value => { setRetry(undefined); setDraft(value); }, indexes: scope.map(id => ({ id, name: name(id) })), disabled: !!evidence?.busy || !scope.length,
-      passages: state.results.map(row => ({ key: row.id, title: row.name, path: row.relative, start: row.startLine,
-        end: row.endLine, index: row.indexId, revision: row.origin.publication.token, hash: row.contentHash })),
-      request: evidenceTaskRequest, invalid: setProblem,
-      read,
-      check: (source, indexId) => { setProblem(''); setRetry(undefined); send({ type: 'evidence.check', source, ...(indexId && { indexId }) }); },
-    })}
-    {evidence?.busy ? ui.LoadingState({ message: 'Reading evidence…' }) : null}
-    {problem || error ? <p role="alert">{problem || (error && error.message + ' ' + error.nextStep)}</p> : null}
-    {!evidence?.busy && !error ? desk.Results({ rows, batch: evidence?.batch, observed: !!receipts.length, name,
-      retry: retry?.scope === scopeKey ? () => read(retry.input) : undefined }) : null}
-    {evidence?.hasNext && <button type="button" onClick={() => { setRetry(undefined); send({ type: 'evidence.next' }); }}>Load more evidence</button>}
-    {evidence?.followups?.map(({ id, label }) => <button type="button" key={id} onClick={() => send({ type: 'evidence.follow', id })}>{label}</button>)}
-    {!!evidence?.omittedFollowups && <p>Some related actions did not fit in this view.</p>}
-    {!!receipts.length && <>
-      {ui.TechnicalDetails({ value: receipts, filename: 'airk-evidence.json', allowDownload: false })}
-      <button type="button" onClick={() => send({ type: 'evidence.export', target: 'evidence' })}>Export evidence</button>
-    </>}
-  </section>;
 }
 
 function asItem(item: ContextDraft): ContextItem {
@@ -166,6 +111,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
       : { ...retained.project, members: [] }
   ));
   const context = useEditorContext({ state, items, send, shown: destination === 'context' && !reviewOpen, open: () => go('context') });
+  const evidence = useEditorEvidence({ state, send, shown: destination === 'evidence' && !reviewOpen });
   // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
   const packet = c.preview?.request && !c.preview.blocked ? c.preview.request.packet_id : undefined;
   const seen = useRef<string>();
@@ -278,7 +224,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     ? searchOff ? <StepPage step={searchOff} send={send} />
       : <>{unindexedBanner}<EditorSearch state={state} send={send} inputRef={query} projectName={projectName}
         node={node} clearNode={() => selectNode(undefined)} /></>
-    : destination === 'evidence' ? <section class="wk-card wk-task"><EvidenceDesk key={state.tree?.binding} state={state} send={send} /></section>
+    : destination === 'evidence' ? evidence.page()
     : destination === 'context' ? contextPage
     : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} showSearch={false} /> : !reviewProject
       ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}

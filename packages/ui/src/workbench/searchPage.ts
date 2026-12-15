@@ -237,7 +237,7 @@ export function searchPageComponents<N>(h: View<N>) {
         placeholder: options.unavailable ?? 'Search this project',
         onInput: (event: Event) => options.type((event.currentTarget as HTMLInputElement).value) }),
       h('button', { type: 'submit', class: 'wk-primary', 'data-help-action': 'search', disabled: off || options.busy }, options.busy ? 'Searching…' : 'Search'),
-      h('kbd', null, 'Ctrl+K'),
+      h('kbd', null, /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K'),
       h('div', null, menu('Type', 'search-type', options.kind, SEARCH_KINDS, id => options.chooseKind(id as SearchKind)),
         menu('Scope', 'search-scope', options.scope, options.scopes, options.chooseScope), h('span', null, kind.description)));
   }

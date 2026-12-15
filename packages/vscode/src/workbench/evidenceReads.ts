@@ -3,6 +3,8 @@
 import { parseCitations, type ParsedCitation } from '../explorerContracts';
 import { absentFromIndex, publicationOf, type NativeTool } from '../explorerEvidenceCore';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
+import type { ErrorPresentation } from '../errorCatalog';
+import type { AgentCoverage, QualifiedOrigin } from '../generated/i3';
 
 export const EVIDENCE_READS = {
     airk_search: ['Search passages', { query: '', limit: 32 }],
@@ -57,6 +59,23 @@ export type EvidenceInput = Record<string, unknown>;
 export type EvidenceRequest = { tool: EvidenceOperation; arguments: EvidenceInput };
 export type EvidenceObservation = { request: unknown; response: unknown };
 export type VerifiedRead = { observation: EvidenceObservation; payload: EvidenceInput };
+export type EvidenceBatch = Awaited<ReturnType<typeof checkEvidenceCitations>>;
+
+/** `retry`: the service said that the same request is safe to repeat. `again`: a person may ask the same question again. */
+export type EvidenceProblem = ErrorPresentation & { retry: boolean; again: boolean };
+/** The place in the index that a row stands for. Only a row with one can be opened, checked or added. */
+export type EvidenceSource = { key: string; origin: QualifiedOrigin; path: string; start?: number; end?: number; hash?: string;
+    /** The row holds the text of these lines, and not only a name that AIRK found there. */
+    passage: boolean;
+    /** The folder of the original on this computer, where the host knows it. */
+    root?: string };
+export type EvidenceRow = { folder: string; title: string; location: string; text: string; source?: EvidenceSource;
+    version?: string; readiness?: readonly string[]; coverage?: string; partial?: boolean; problem?: EvidenceProblem };
+/** What a read said about one folder. */
+export type EvidenceFolder = { indexId: string; name: string; kind: 'Code' | 'Documents' | 'Scope'; state: AgentCoverage; reasons: readonly string[]; summary?: string };
+/** A read that answered, with the question that it answers. */
+export type EvidenceAnswer = { request: EvidenceRequest; rows: readonly EvidenceRow[]; folders: readonly EvidenceFolder[]; readiness: readonly string[]; more: boolean };
+export type EvidenceFailure = { message: string; retry: boolean; request?: EvidenceRequest };
 
 const object = (value: unknown): EvidenceInput | undefined =>
     value && typeof value === 'object' && !Array.isArray(value) ? value as EvidenceInput : undefined;

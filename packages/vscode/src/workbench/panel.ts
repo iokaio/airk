@@ -13,7 +13,7 @@ import { citationRead, defaultCodeSearch, type EvidenceObservation, type Evidenc
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { CONTEXT_FULL, contextScopeNotice, draftItems, joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex } from './searchProjection';
+import { CONTEXT_FULL, contextScopeNotice, draftItems, joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -155,10 +155,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private state: SearchState = blankState();
     private readonly evidenceTools = new WorkbenchEvidenceController({
         readScope: () => this.deps.host.windowScope.retryScope(),
-        scopeArguments: () => this.deps.host.windowScope.readRoute()?.state === 'workspace' ? openCombinedScope : this.combinedScopeArguments(),
+        scopeArguments: () => this.evidenceScope(),
         transport: () => this.evidenceTransport(),
         current: () => this.state.evidence,
-        changed: evidence => { this.state = { ...this.state, evidence }; this.send(); },
+        changed: evidence => {
+            if (!evidence.rows) this.endRows(id => !this.state.results.some(row => row.id === id));
+            this.state = { ...this.state, evidence }; this.send();
+        },
+        folders: selection => this.evidenceFolders(selection),
+        root: origin => this.knownRoot(origin),
     });
     private readonly tree = new WindowProjectTree({
         scope: () => {
@@ -207,7 +212,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private ticket = 0;
     private openingFile = 0;
     /** The file that is checked before it opens, and where to say that it did not. */
-    private checkingFile?: { readonly request: number; refuse(problem: string): void };
+    private checkingFile?: { readonly request: number; /** Another search does not end it. */ readonly kept: boolean; refuse(problem: string): void };
     private itemsTicket = 0;
     private itemsRead?: Promise<void>;
     /** The folders that the window had last, and what left the context when they changed. */
@@ -507,8 +512,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.cancelRead();
             this.pages = undefined;
             this.laterReads = [];
-            this.rowTickets.clear();
-            this.openingFile++;
+            this.endRows(id => !this.evidenceTools.location(id));
+            if (!this.checkingFile?.kept) this.openingFile++;
             this.state = { ...this.state, ...NO_RESULTS, generation: ++this.generation, query: asked.query, asked, busy: true, sourceOpen: undefined, problem: undefined };
             this.send();
             return this.generation;
@@ -885,6 +890,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const indexedRoots = [...catalogIndexes, ...indexes].map(index => path.resolve(index.root));
         const missing: MissingRoot[] = [];
         for (const folder of folders) {
+            const whole = folder.uri.fsPath;
+            // Nothing in this folder is indexed yet, so one index for all of it is the next step.
+            if (!indexedRoots.some(indexed => inside(indexed, whole) || inside(whole, indexed))) {
+                missing.push({ root: whole, name: path.basename(whole) });
+                continue;
+            }
             let entries: [string, vscode.FileType][] = [];
             try { entries = await vscode.workspace.fs.readDirectory(folder.uri); }
             catch { /* A provider that cannot enumerate still gets exact indexed roots, without inventing missing ones. */ }
@@ -899,7 +910,54 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private location(id: string) {
-        return this.state.results.find(row=>row.id===id) ?? this.tree.file(id,this.generation);
+        return this.state.results.find(row=>row.id===id) ?? this.evidenceTools.location(id) ?? this.tree.file(id,this.generation);
+    }
+    /** What an earlier press on these rows still finds is dropped. */
+    private endRows(ended: (id: string) => boolean): void {
+        for (const id of this.rowTickets.keys()) if (ended(id)) this.rowTickets.delete(id);
+    }
+    /** What one read of the Evidence page covers: the folders of the current project, or those of the workspace default. */
+    private evidenceScope(): Record<string, unknown> {
+        if (this.deps.host.windowScope.readRoute()?.state === 'workspace') return openCombinedScope;
+        const window = this.combinedScopeArguments(), project = this.currentProject();
+        if (window.project_ids.length < 2 || !project) return window;
+        const indexes = this.tree.projectIndexes().find(row => row.id === project)?.indexes ?? [];
+        return { project_ids: [project], ...(indexes.length ? { index_ids: indexes.map(row => row.id) } : {}), member_availability: 'report' };
+    }
+    private async evidenceFolders(selection?: Record<string, unknown>): Promise<readonly { id: string; name: string }[]> {
+        const owner = this.deps.host.windowScope;
+        if (owner.readRoute()?.state === 'workspace') {
+            if (!selection) return this.state.evidence?.folders ?? this.state.roots;
+            const roots = await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision).catch(() => []);
+            return roots.map(({ id, name }) => ({ id, name }));
+        }
+        const project = this.currentProject(), listed = this.tree.projectIndexes().find(row => row.id === project)?.indexes;
+        if (listed?.length) return listed;
+        const names = owner.searchScopeChoices()?.indexes ?? [];
+        return this.combinedScopeArguments().index_ids.map(id => ({ id, name: workbenchName('index', id, names.find(row => row.id === id)?.name) }));
+    }
+    private knownRoot(origin: SearchLocation['origin']): string | undefined {
+        const root = this.tree.reviewProjects().flatMap(project => project.members).find(member => member.id === origin.index_id)
+            ?.roots.find(candidate => candidate.id === origin.source_root_id);
+        return root && displayPath(root.path);
+    }
+    /** A passage of an evidence read does not say where its folder is. The catalog does. */
+    private async sourceRoot({ origin }: SearchLocation): Promise<string> {
+        const known = this.knownRoot(origin);
+        if (known) return known;
+        const owner = this.deps.host.windowScope, { index_id, source_root_id, project_ids } = origin;
+        if (owner.readRoute()?.state === 'workspace') {
+            const revision = record((this.evidenceTools.selection ?? this.state.scope)?.selection).catalog_revision;
+            return displayPath(String((await owner.openSourceRoot(index_id, source_root_id, revision)).canonical_path));
+        }
+        const transport = this.evidenceTransport();
+        try {
+            await owner.loadChoices();
+            const found = await this.tree.passageIndexes(transport, [index_id], new Map([[index_id, new Set(project_ids)]]), () => !this.disposed);
+            const source = 'indexes' in found ? found.indexes[0]?.sources.find(row => row.source_root_id === source_root_id) : undefined;
+            if (typeof source?.original_root !== 'string') throw new Error('AIRK could not find the folder of this file. Refresh the project files, then open it again.');
+            return displayPath(source.original_root);
+        } finally { transport.close(); }
     }
 
     /** The folder of a result has to be open in this window before VS Code can show its file. */
@@ -909,7 +967,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     /** Only the last press opens a file. An earlier one that is still checked does not take the editor. */
     private async openFile(id: string, item?: ContextDraft): Promise<void> {
-        const request = ++this.openingFile, prior = Object.entries(this.state.rows ?? {}).find(([, row]) => row.openingFile)?.[0];
+        const request = ++this.openingFile, prior = Object.entries({ ...this.state.rows, ...this.state.evidence?.rows }).find(([, row]) => row.openingFile)?.[0];
         if (prior) this.row(prior, { openingFile: false });
         if (item || this.state.itemFile) this.state = { ...this.state, itemFile: item && { id, busy: true } };
         if (item) this.send();
@@ -919,7 +977,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, ...(item ? { itemFile: { id, problem: message } } : { problem: message }) };
             this.send();
         };
-        this.checkingFile = { request, refuse };
+        this.checkingFile = { request, kept: !!item || !!this.evidenceTools.location(id), refuse };
         const latest = () => {
             if (request !== this.openingFile) return false;
             this.checkingFile = undefined;
@@ -954,19 +1012,20 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     /** Changes what one result shows. Without `problem`, the last problem of `action` goes. */
     private row(id: string, change: Partial<ResultRowState>, action?: 'open' | 'add' | 'file', problem?: RowProblem): boolean {
-        if (!this.state.results.some(row => row.id === id)) return false;
-        const held = this.state.rows?.[id] ?? {};
-        this.state = { ...this.state, rows: { ...this.state.rows, [id]: { ...held, ...change, ...(action ? { problems: { ...held.problems, [action]: problem } } : {}) } } };
+        const evidence = this.evidenceTools.location(id) && this.state.evidence, shown = evidence ? evidence.rows : this.state.rows;
+        if (!evidence && !this.state.results.some(row => row.id === id)) return false;
+        const held = shown?.[id] ?? {}, rows = { ...shown, [id]: { ...held, ...change, ...(action ? { problems: { ...held.problems, [action]: problem } } : {}) } };
+        this.state = { ...this.state, ...(evidence ? { evidence: { ...evidence, rows } } : { rows }) };
         this.send();
         return true;
     }
     private async openPassage(id: string): Promise<void> {
-        const result = this.state.results.find(row => row.id === id);
+        const result = this.state.results.find(row => row.id === id) ?? this.evidenceTools.location(id);
         if (!result) return;
         const current = this.press(id);
         this.row(id, { opening: true }, 'open');
         try {
-            const { text, truncated, observation } = await this.readPassage(result, OPEN_BYTES);
+            const { text, truncated, observation } = await this.readPassage(result, OPEN_BYTES, !!this.evidenceTools.location(id));
             if (current()) this.row(id, { opening: false, opened: { text, truncated, observation } });
         } catch (error) {
             if (current()) this.row(id, { opening: false }, 'open', rowProblem(error));
@@ -976,12 +1035,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     async openResult(id: string, inspect = false, latest = () => true): Promise<void> {
         const result = this.location(id);
         if (!result) throw new Error('The selected Workbench result is no longer current. Search again.');
-        await this.openLocation(result, inspect, latest);
+        await this.openLocation(result, inspect, latest, !!this.evidenceTools.location(id));
     }
     /** Checks the source of a citation, and opens it at the cited line. With `keep`, a later search does not end the check. */
     private async openLocation(result: SearchLocation, inspect: boolean, latest: () => boolean, keep = false): Promise<void> {
         const relative = indexedRelativePath(result.relative);
         if (!relative) throw new Error('The cited Workbench path is not a canonical indexed-relative path.');
+        if (!result.root) result = { ...result, root: await this.sourceRoot(result) };
         const sourceRoot = path.resolve(result.root), target = path.resolve(sourceRoot, ...(indexedRelativePath(result.origin.source_relative_path) ?? relative).split('/'));
         if (!inside(target, sourceRoot)) throw new Error('The cited Workbench path escapes its indexed source root.');
         const folder = (vscode.workspace.workspaceFolders ?? []).find(item => inside(result.root, item.uri.fsPath) || inside(item.uri.fsPath, result.root));
@@ -1484,7 +1544,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.send();
         };
         if (!(on ?? !(pin ? active && held.pinned || waiting?.pinned : active || waiting))) {
-            if (waiting && pin) waiting.pinned = false;
+            if (waiting && pin) { waiting.pinned = false; for (const row of waiting.rows) this.row(row, { pinning: false }); }
             else if (waiting) { this.adding.delete(passage); for (const row of waiting.rows) this.row(row, { adding: false }, 'add'); }
             if (active && pin) pinned(false);
             else if (active) this.composer({ items: draftItems.remove(items(), held.id).items });
@@ -1503,14 +1563,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         // The passage is read once, also when it is on view twice.
         if (waiting && this.location(waiting.row.id)) {
             waiting.pinned ||= pin;
-            if (!waiting.rows.has(id)) { waiting.rows.add(id); this.row(id, { adding: true, kept: undefined }, 'add'); }
+            waiting.rows.add(id);
+            for (const row of waiting.rows) this.row(row, { adding: true, pinning: waiting.pinned, kept: undefined }, 'add');
             return;
         }
         pin ||= !!waiting?.pinned;
         if (!draftItems.room(items(), id)) { refuse({ message: CONTEXT_FULL }); return; }
         const ask = { pinned: pin, row: result, rows: new Set([id]) }, wanted = () => this.adding.get(passage) === ask;
         this.adding.set(passage, ask);
-        this.row(id, { adding: true, kept: undefined }, 'add');
+        this.row(id, { adding: true, pinning: pin, kept: undefined }, 'add');
         let read: Awaited<ReturnType<WorkbenchSearchPanel['readPassage']>>;
         try {
             read = await this.readPassage(result, undefined, true);
@@ -1538,9 +1599,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             || !this.location(result.id))) throw new Error('The originating selection is no longer current.');
         const open = this.deps.host.windowScope.readRoute()?.state === 'workspace';
         const projects = result.origin.project_ids;
-        const admitted = open ? this.state.scope : this.combinedScopeArguments();
-        if (!admitted?.index_ids.includes(result.indexId) || (!open && !projects.length)
-            || !projects.every(id => admitted.project_ids.includes(id))) {
+        // A workspace default is known from its answers: to the last search, and to the last evidence read.
+        const admitted = open ? [this.state.scope, this.evidenceTools.selection] : [this.combinedScopeArguments()];
+        const covers = (ids: unknown, wanted: readonly string[]) => Array.isArray(ids) && wanted.every(id => ids.includes(id));
+        if (!open && !projects.length || !admitted.some(scope => covers(scope?.index_ids, [result.indexId]) && covers(scope?.project_ids, projects))) {
             throw new Error('This result is outside what this window searches now. Search again.');
         }
         const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
@@ -2068,7 +2130,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
-        const marks = contextMarks(this.state.composer.items, this.state.results);
+        const places = this.evidenceTools.locations(), marks = contextMarks(this.state.composer.items, [...this.state.results, ...places]);
         this.state = { ...this.state, ...marks };
         if (!this.panel) return;
         const scoringLines = this.state.scoring && scoringStatusLines(this.state.scoring);
@@ -2079,7 +2141,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (scope && currentReview) this.dropImport(this.imports.reconcile(currentReview, scope));
         void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects,
             recordScopeGeneration: this.recordScopeGeneration, recordTransferNotice: this.transfers.notice(project), recordImportRecovery: project && this.imports.recovery(project),
-            projects: this.tree.projectIndexes(), project, step: this.step(), elsewhere: this.state.results.filter(row => !this.inWindow(row)).map(row => row.id),
+            projects: this.tree.projectIndexes(), project, step: this.step(), elsewhere: [...this.state.results, ...places.filter(row => row.root)].filter(row => !this.inWindow(row)).map(row => row.id),
             composer: { ...this.state.composer, folders, folder: this.folder() },
             exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }

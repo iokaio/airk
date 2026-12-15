@@ -1401,6 +1401,64 @@ test('a whole indexed workspace is not reported as missing and dot metadata fold
     panel.dispose();
 });
 
+test('a workspace folder without any index is offered itself, and not its subfolders', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const workspaceRoot = f.stub.workspace.workspaceFolders[0].uri.fsPath;
+    f.stub.workspace.fs.readDirectory = async () => [['docs', 2], ['payments', 2]];
+    const folder = { tombstone: false, name: 'Docs', id: roots[0].id }, choices = { indexes: [] as object[], indexSets: {} };
+    f.host.windowScope.searchScopeChoices = () => choices;
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    assert.deepEqual((await panel.workspaceIndexes()).missing, [{ root: workspaceRoot, name: path.basename(workspaceRoot) }]);
+    choices.indexes = [{ ...folder, backing: { root: path.join(workspaceRoot, 'docs') } }];
+    assert.deepEqual((await panel.workspaceIndexes()).missing.map((row: { name: string }) => row.name), ['payments'], 'beside an indexed subfolder, the others are offered');
+    panel.dispose();
+});
+
+test('the retry advice of a refusal reaches the failed search without its code', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const message = 'Review the project worker startup log, then use Restart project to retry.';
+    f.session.invoke = async () => ({ exitCode: 1, class: 'refused', stderr: '', stdout: JSON.stringify({ isError: true,
+        content: [{ type: 'text', text: JSON.stringify({ error: { code: 'worker_start_exhausted', message, retryable: false } }) }] }) });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        assert.deepEqual(panel.snapshot().failure, { code: 'worker_start_exhausted', message });
+    } finally { panel.dispose(); }
+});
+
+test('Evidence reads the default of a folder before any search, and its passage can be opened and added', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub), native = f.session.invoke, rootId = 'src_' + '5'.repeat(32);
+    const scope = { workspace: path.resolve('/workspace'), workspaceDefault: 'stored' };
+    Object.assign(f.host.windowScope, { readRoute: () => ({ state: 'workspace', ...scope }), retryScope: () => scope,
+        searchScopeSummary: () => ({ active: false }), openIndexRoots: async () => roots });
+    const result = combinedPayload(), location = result.agent_evidence.members[0].locations[0];
+    const { origin } = location, cited = { path: origin.source_relative_path, start_line: location.start_line ?? 1, end_line: location.end_line ?? 1 };
+    const incarnation = '39'.repeat(16), revision = '94'.repeat(32), collection = 'scope-fixture';
+    const publication = { token: ['airk-r1', incarnation, 3, revision].join(':'), collection, generation: 3, incarnation, revision };
+    f.session.invoke = async (argv, ...rest) => {
+        if (argv[2] !== 'airk_search') return native(argv, ...rest);
+        f.invocations.push([...argv]);
+        const body = { schema: 'airk.combined-read/1', selection: { ...selectedScope, selection: { ...selectedScope.selection, owner: 'agent' } },
+            members: [{ index_id: origin.index_id, outcome: 'complete', result: { hits: [{ text: 'Settlement date.', citation: cited }] } }],
+            publication_vector: { members: [{ index_id: origin.index_id, state: 'published', publication }] },
+            ranking: [{ index_id: origin.index_id, result_pointer: '/members/0/result/hits/0', origin: { ...origin, source_root_id: origin.source_root_id ?? rootId } }] };
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(body) }] }) };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open();
+        f.send({ type: 'evidence.read', tool: 'airk_search', arguments: { query: 'settlement date' } });
+        await until(() => !!panel.snapshot().evidence?.answer, 'the default of the folder gave no answer');
+        const args = JSON.parse(f.invocations[0][4]);
+        assert.deepEqual([args.project_ids, args.index_ids], [[], undefined], 'the default says which folders are read');
+        const { answer, folders } = panel.snapshot().evidence!;
+        assert.deepEqual(folders, roots.map(({ id, name }: { id: string; name: string }) => ({ id, name })));
+        const id = answer.rows[0].source.key;
+        f.send({ type: 'context', id, on: true });
+        await until(() => panel.snapshot().context.includes(id), 'the passage was not added');
+    } finally { panel.dispose(); }
+});
+
 test('selection search uses the admitted index even when the first catalog page omits it', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const workspaceRoot = f.stub.workspace.workspaceFolders[0].uri.fsPath;
@@ -1448,7 +1506,8 @@ test('context and pin narrow the live WindowScope without an OpenScope selector'
 test('a Code search without a usable index list says what is missing, also beside folders that have no index', async () => {
     const list = 'AIRK could not read the list of indexed folders. Search again.';
     for (const [name, selected, choices, expected] of [
-        ['nothing is chosen', [], { indexes: [] }, 'Choose folders for this window first.'],
+        ['nothing is chosen', [], { indexes: [{ id: roots[0].id, name: 'Workspace', tombstone: false, backing: { root: path.resolve('/workspace') } }] }, 'Choose folders for this window first.'],
+        ['nothing is indexed', [], { indexes: [] }, 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.'],
         ['the list could not be read', indexIds, undefined, list],
         ['the chosen folders are not in the list', indexIds, { indexes: [] },
             'AIRK could not find the folders of this window in the list of indexed folders. Choose folders for this window again.'],
@@ -1459,8 +1518,7 @@ test('a Code search without a usable index list says what is missing, also besid
         f.stub.workspace.fs.readDirectory = async () => unindexed ? [['docs', 2]] : [];
         const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
         await panel.open('settlement date');
-        assert.equal(panel.snapshot().error, unindexed && !selected.length
-            ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.' : expected, name);
+        assert.equal(panel.snapshot().error, expected, name);
         assert.equal(f.invocations.length, 0, 'nothing is searched');
         panel.dispose();
     }
