@@ -287,6 +287,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 private commandChecks = 0;
                 constructor(private readonly options: Pick<AirkctlOptions, 'gate' | 'beforeCheck'>) {}
                 get state() { return state; }
+                get installation() {
+                    return options.connectRequests && state.kind === 'ready' ? { pointer: { install_id: 'fixture-installation' } } : undefined;
+                }
                 get checkingForCommand() { return this.commandChecks > 0; }
                 checkForCommand = RealAirkctl.prototype.checkForCommand;
                 private setupProgress = setupIndexProgress('idle');
@@ -309,7 +312,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
                             if (options.scopeDefaults instanceof Error) throw options.scopeDefaults;
                             return options.scopeDefaults;
                         }
-                        if (argv[1] === 'connect') options.connectRequests?.push([...argv]);
+                        if (argv[1] === 'connect') {
+                            options.connectRequests?.push([...argv]);
+                            return { changed: true, hooks: { changed: true } };
+                        }
                         if (argv[0] !== 'index') {
                             assert.equal(argv[0], 'agents');
                             return options.agentRead ? options.agentRead() : options.agentInventory;
@@ -1281,7 +1287,7 @@ test('Connect Coding Agent opens the folder default form without writing a selec
         const prompt = deferred(), answer = deferred();
         const offer = ['Set folder default', 'Not now'];
         const shouldOffer = scenario !== 'covered' && scenario !== 'refused';
-        const connected = 'Codex is configured for ' + atlasSetup.folder + '. Restart the agent to connect.';
+        const connected = 'AIRK saved the Codex connection for ' + atlasSetup.folder + '. Restart the agent to connect. Recording hooks installed.';
         await inExtension(ready, async host => {
             const connecting = Promise.resolve(host.registered.get('airk.setupAgent')!());
             if (shouldOffer) {
@@ -1317,7 +1323,7 @@ test('Connect Coding Agent opens the folder default form without writing a selec
             }
         }, {
             setup: { ...atlasSetup, inScope: false, async status() { return settledReply('ready'); } },
-            connectRequests, scopeRequests, agentInventory: noAgentEntries,
+            connectRequests, scopeRequests, agentInventory: noAgentEntries, approve: true,
             indexSetupReply: scenario === 'accept' ? () => assert.fail('Opening the editor does not dispatch an Admin call') : undefined,
             scopeDefaults: scenario === 'refused' ? Error('fixture scope defaults refusal') : { schema: 1, entries: scenario === 'covered' ? [
                 { folder: atlasSetup.folder, index_ids: [atlasSetup.index], index_set_ids: [], applied_unix_ms: 1 },

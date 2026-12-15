@@ -31,7 +31,7 @@ import {
     type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { refusalOf } from './airkctl/features/windowAgents';
-import { agentConnectRefusalGuidance } from './managementStatus';
+import { agentConnectHookOutcome, agentConnectRefusalGuidance, agentConnectReview } from './managementStatus';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import type { WindowStep } from './workbench/contracts';
@@ -1271,6 +1271,7 @@ export class SplitExtension implements vscode.Disposable {
         );
         if (!picked) return;
         const folder = picked.folder.uri.fsPath;
+        const installation = this.airkctl.installation?.pointer.install_id;
         const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
         const catalog = AGENT_CATALOG[platform];
         const choices = catalog.flatMap(({ display_name, connect_client }) => connect_client
@@ -1284,12 +1285,34 @@ export class SplitExtension implements vscode.Disposable {
             await vscode.commands.executeCommand('airk.management2.agents');
             return;
         }
-        if (!vscode.workspace.isTrusted || !this.folders().includes(folder)) {
-            this.notify('warning', 'The selected folder or workspace trust changed. Choose the folder again.', agentActions);
+        const current = () => !this.disposed && vscode.workspace.isTrusted && nativeExecutionAllowed()
+            && this.folders().includes(folder) && this.airkctl.state.kind === 'ready'
+            && installation !== undefined && this.airkctl.installation?.pointer.install_id === installation;
+        const verify = () => {
+            if (current()) return true;
+            this.notify('warning', 'The selected folder, workspace trust or AIRK installation changed. Choose the folder again.', agentActions);
+            return false;
+        };
+        if (!verify()) return;
+        const review = agentConnectReview(client.label);
+        const choice = await vscode.window.showWarningMessage(review.title + '?', {
+            modal: true,
+            detail: [`Workspace folder: ${folder}`, review.entry, review.hooks].join('\n'),
+        }, 'Connect');
+        if (choice !== 'Connect' || !verify()) return;
+        const checked = await this.airkctl.checkForCommand(true);
+        if (checked.kind !== 'ready') {
+            this.notifyUnavailable(checked);
             return;
         }
+        if (!verify()) return;
+
+        let result;
         try {
-            await connectAgent(this.airkctl, client.client, folder);
+            result = await connectAgent(this.airkctl, client.client, folder) as {
+                changed?: boolean; hooks?: { changed?: boolean; skipped?: string; recovery?: { message?: string } };
+                recovery?: { message?: string };
+            };
         } catch (error) {
             const refusal = refusalOf(error);
             const guidance = agentConnectRefusalGuidance(refusal?.reason);
@@ -1308,8 +1331,11 @@ export class SplitExtension implements vscode.Disposable {
         }
         this.refreshSetup(true);
 
-        const connected = `${client.label} is configured for ${folder}. Restart the agent to connect.`;
-        const installation = this.airkctl.installation?.pointer.install_id;
+        const connected = [
+            result.changed === true ? `AIRK saved the ${client.label} connection for ${folder}. Restart the agent to connect.`
+                : `The ${client.label} connection for ${folder} was already configured.`,
+            result.hooks && agentConnectHookOutcome(result.hooks), result.recovery?.message, result.hooks?.recovery?.message,
+        ].filter(Boolean).join(' ');
         try {
             const entries = workspaceDefaultEntries(await workspaceDefaults(this.airkctl));
             if (defaultFor(entries, folder)) {
@@ -1321,15 +1347,12 @@ export class SplitExtension implements vscode.Disposable {
             this.notify('info', connected + ' Check the folder default in Projects.', scopeActions);
             return;
         }
-        const canOpen = () => !this.disposed && vscode.workspace.isTrusted && nativeExecutionAllowed()
-            && this.folders().includes(folder) && this.airkctl.state.kind === 'ready'
-            && this.airkctl.installation?.pointer.install_id === installation;
-        const changed = () => this.notify('warning',
-            'The folder or AIRK readiness changed. Review the folder default in Projects.', scopeActions);
-        if (!canOpen()) { changed(); return; }
+        const changed = (message = '') => this.notify('warning',
+            message + 'The folder or AIRK readiness changed. Review the folder default in Projects.', scopeActions);
+        if (!current()) { changed(connected + ' '); return; }
         const accept = 'Set folder default';
         if (await vscode.window.showInformationMessage(connected, accept, 'Not now') !== accept) return;
-        if (!canOpen()) { changed(); return; }
+        if (!current()) { changed(); return; }
         await openFolderDefault(folder);
     }
 

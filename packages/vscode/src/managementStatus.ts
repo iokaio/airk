@@ -3,6 +3,19 @@
 // module so windows running the 1.9.0 extension can load the staged update.
 import type { PublicManagementObservation } from './management/pageState';
 
+export function agentConnectReview(name: string) {
+  return {
+    title: 'Connect ' + name,
+    entry: 'Add the AIRK entry to the ' + name + ' configuration.',
+    hooks: 'AIRK also tries to install user-level activity recording hooks.',
+  };
+}
+
+export function agentConnectHookOutcome(hook: { skipped?: unknown; changed?: unknown }): string {
+  return typeof hook.skipped === 'string' ? 'AIRK could not install the recording hooks. Check Activity recording for this client.'
+    : hook.changed === true ? 'Recording hooks installed.' : 'Recording hooks were already configured.';
+}
+
 export function agentConnectRefusalGuidance(reason: unknown): { title: string; nextStep: string } | undefined {
   switch (reason) {
     case 'automatic_policy': return { title: 'AIRK could not add the connection',

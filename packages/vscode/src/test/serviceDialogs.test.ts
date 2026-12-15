@@ -33,6 +33,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     const warnings: [string, string][] = [];
     const commands: string[] = [];
     let informationChoice: string | (() => string | undefined) | undefined;
+    let afterReview: (() => void) | undefined;
     const workspaceState = new Map<string, unknown>();
     const readyState = { kind: 'ready', capabilities: ['agents-entry-remove/1'], version: '1.9.1', disabled: [], signature: 'signed' };
     let serviceState: { kind: string } = readyState;
@@ -77,6 +78,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
             assert.equal(options.modal, true);
             modals.push({ message, detail: options.detail, action: typeof action === 'string' ? action : action.title });
             if (dismiss) assert.deepEqual(dismiss, { title: 'Keep entries', isCloseAffordance: true });
+            afterReview?.();
             return confirmations.shift() ? action : dismiss;
         },
     };
@@ -134,7 +136,8 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                         return { schema: 1, blockers: [], actions: [{ file, serverKey: old.serverKey, changed: true, error: null }] };
                     case 'connect':
                         if (connectFailure) throw connectFailure;
-                        return { schema: 1, blockers: [], actions: [] };
+                        return { schema: 1, changed: true, hooks: { skipped: 'The hook file is unavailable.' },
+                            recovery: { message: 'The recovery copy holds your earlier settings.' } };
                     case 'endpoint':
                         return endpointReply();
                     case 'defaults':
@@ -157,6 +160,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
         setupDialogs, setupPanel, setupHtml: () => setupHtml, reviewTabs, reveals: () => reveals, definitions: () => definitions,
         warningActions, clipboard,
         refuseConnect: (failure: AirkctlCommandError, choice: string) => { connectFailure = failure; warningChoice = choice; },
+        afterReview: (run: () => void) => { afterReview = run; },
         setInformationChoice: (choice: string | (() => string | undefined)) => { informationChoice = choice; },
         setServiceState: (state: { kind: string }) => { serviceState = state; },
         copilot: { setTrust: (value: boolean) => { editor.workspace.isTrusted = value; },
@@ -505,14 +509,26 @@ test('Not now suppresses the install offer only in the current window', { skip: 
     ]]);
 });
 
-test('Connect shows named workspaces and clients and writes only the selected pair', async () => {
+test('dismissing the Connect review after picking a client writes nothing', async () => {
     const f = fixture(['Coastal Atlas', 'Codex']);
+    await f.extension.connectAgent(async () => { assert.fail('Cancellation does not open Folder defaults.'); });
+    assert.deepEqual(f.nativeCalls, []);
+    assert.deepEqual(f.modals, [{
+        message: 'Connect Codex?',
+        detail: 'Workspace folder: C:/fictional/coastal-atlas\nAdd the AIRK entry to the Codex configuration.\nAIRK also tries to install user-level activity recording hooks.',
+        action: 'Connect',
+    }]);
+});
+
+test('Connect shows named workspaces and clients and writes only the selected pair', async () => {
+    const f = fixture(['Coastal Atlas', 'Codex'], [true]);
     await f.extension.connectAgent(async () => { assert.fail('The person did not request the Folder defaults form.'); });
     assert.deepEqual(f.quickPickLabels, [['Northwind', 'Coastal Atlas'],
         ['Claude Code', 'GitHub Copilot', 'Codex', 'Open Agents']]);
     assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder], ['scope', 'defaults']]);
     assert.deepEqual(f.information, [[
-        'Codex is configured for C:/fictional/coastal-atlas. Restart the agent to connect.',
+        'AIRK saved the Codex connection for C:/fictional/coastal-atlas. Restart the agent to connect. '
+            + 'AIRK could not install the recording hooks. Check Activity recording for this client. The recovery copy holds your earlier settings.',
         'Set folder default', 'Not now',
     ]]);
     const agents = fixture(['Coastal Atlas', 'Open Agents']);
@@ -538,7 +554,7 @@ test('Connect offers the typed recovery refusal and can copy the exact native ma
                 manual: { client: 'codex', scope: 'project', file, format: 'toml', text } } },
     });
     for (const choice of ['Copy entry', 'Open Agents']) {
-        const f = fixture(['Coastal Atlas', 'Codex']);
+        const f = fixture(['Coastal Atlas', 'Codex'], [true]);
         f.refuseConnect(error, choice);
         await f.extension.connectAgent(async () => { assert.fail('The person did not request the Folder defaults form.'); });
         assert.deepEqual(f.warnings, [[
@@ -552,8 +568,21 @@ test('Connect offers the typed recovery refusal and can copy the exact native ma
     }
 });
 
+test('Connect refuses a confirmed review after the installation or trust changes', async () => {
+    for (const changed of ['installation', 'trust']) {
+        const f = fixture(['Coastal Atlas', 'Codex'], [true]);
+        f.afterReview(() => {
+            if (changed === 'installation') f.copilot.setInstallation('replacement-installation');
+            else f.copilot.setTrust(false);
+        });
+        await f.extension.connectAgent(async () => { assert.fail('The review is stale.'); });
+        assert.deepEqual(f.nativeCalls, []);
+        assert.match(f.notices.at(-1) ?? '', /installation changed/);
+    }
+});
+
 test('Connect cannot open a folder default under a replacement installation', async () => {
-    const f = fixture(['Coastal Atlas', 'Codex']);
+    const f = fixture(['Coastal Atlas', 'Codex'], [true]);
     f.setInformationChoice(() => {
         f.copilot.setInstallation('replacement-installation');
         return 'Set folder default';

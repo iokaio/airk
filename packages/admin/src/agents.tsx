@@ -12,7 +12,7 @@ import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentError } from '../../ui/src/errorCatalog';
 import { presentResult, type OutcomeSummary } from '../../ui/src/resultPresenter';
-import { agentConnectRefusalGuidance } from '../../vscode/src/managementStatus';
+import { agentConnectHookOutcome, agentConnectRefusalGuidance, agentConnectReview } from '../../vscode/src/managementStatus';
 import type { AgentConnectionClient, AgentConnectionNotice, AgentConnectionReviewScope, PublicManagementObservation } from '../../vscode/src/management/pageState';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
@@ -520,6 +520,7 @@ function ConnectionOutcome({ editor, observation }: {
   const config = str(output?.file);
   const target = connect && client ? agentName(client) : 'the workspace agent connections';
   const hook = obj(output?.hooks);
+  const hookRecoveryMessage = str(obj(hook?.recovery)?.message);
   const check = editor.pending ? undefined : { label: 'Check connections again', run: editor.readConnections };
   const summary: OutcomeSummary = connect ? {
     title: output?.changed === true ? 'Connection added' : 'Connections checked',
@@ -529,8 +530,7 @@ function ConnectionOutcome({ editor, observation }: {
       ...(folder ? [{ label: 'Workspace folder', value: readableFolderPath(folder) }] : []),
       ...(config ? [{ label: 'Configuration', value: readableFolderPath(config) }] : []),
       ...(hook ? [{ label: 'User-level activity recording',
-        value: typeof hook.skipped === 'string' ? 'AIRK could not install the recording hooks. Check Activity recording for this client.'
-          : hook.changed === true ? 'Recording hooks installed.' : 'Recording hooks were already configured.' }] : []),
+        value: agentConnectHookOutcome(hook) }] : []),
     ],
   } : {
     action: observation.ok ? undefined : check,
@@ -605,6 +605,7 @@ function ConnectionOutcome({ editor, observation }: {
       <p>{recoveryMessage}</p>
       <CopyButton label="Copy recovery path" text={recoveryPath} />
     </>}
+    {hookRecoveryMessage && <p>{hookRecoveryMessage}</p>}
     {!!cells.length && ui.CompactTable({ label: 'Connection outcomes', rows: cells,
       key: row => [row.file, row.client, row.status].join('|'), columns: [
         { label: 'Agent', cell: row => row.client },
@@ -767,17 +768,17 @@ function Connections({ editor, endpoint, manualSetup }: {
   }
   function reviewPanel(active: ConnectionReview, blocked?: string) {
     const connect = active.kind === 'connect';
-    const name = connect ? agentName(active.client) : undefined;
+    const copy = connect ? agentConnectReview(agentName(active.client)) : undefined;
     const action = connect ? 'Connect' : active.kind === 'repair' ? 'Repair connections' : 'Disconnect agents';
-    return <section class="panel agent-feedback" aria-label={connect ? 'Connect ' + name : action}>
-      <h3>{connect ? 'Connect ' + name : action}</h3>
+    return <section class="panel agent-feedback" aria-label={copy?.title ?? action}>
+      <h3>{copy?.title ?? action}</h3>
       {connect ? <p>Workspace folder: {readableFolderPath(active.folder)}</p> : <ul>
         {active.folders.map(path => <li key={path}>{readableFolderPath(path)}</li>)}
       </ul>}
-      <p>{connect ? 'Add the AIRK entry to the ' + name + ' configuration.'
+      <p>{copy ? copy.entry
         : active.kind === 'repair' ? 'Check and repair AIRK entries for these workspace folders.'
         : 'Remove the matching AIRK connections from these workspace folders.'}</p>
-      {connect && <p>AIRK also tries to install user-level activity recording hooks.</p>}
+      {copy && <p>{copy.hooks}</p>}
       <div class="actions">
         <button ref={confirm} type="button" class="wk-primary" disabled={!!blocked} onClick={() => {
           const reviewed = { folders: active.folders, installation: active.installation };

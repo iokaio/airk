@@ -37,17 +37,19 @@ MiniLM encodes indexed evidence for local retrieval. Use `find_code` to locate c
 
 ## Select scope and provision the actual client
 
-**Connect (U110).** In **AIRK: Connect and Repair Agents**, pick the agent
-(Claude Code, Codex or VS Code / GitHub Copilot) and **Connect**; the page then
-shows its status, the endpoint with **Copy**, and this window's workspace
-default. From a terminal, choose the client you want to connect:
+**Connect (U110).** In VS Code, run **AIRK: Connect Coding Agent…** and pick a
+folder and agent. Review the AIRK configuration entry and user-level activity
+recording hooks, then choose **Connect**. AIRK reports the result and offers
+**Set folder default** when the folder has no saved default. From a terminal,
+choose the client you want to connect:
 
 ```console
 airk agents connect --client claude|codex|vscode [--user] [--project-folder <folder>]
 ```
 
-Connect writes only AIRK's entry in the agent's configuration file: the
-endpoint URL, the header `X-AIRK-Response-Mode: terse` and, with `--scope`,
+Connect writes AIRK's entry in the agent's configuration file and tries to
+install user-level recording hooks. The connection includes the endpoint URL,
+the header `X-AIRK-Response-Mode: terse` and, with `--scope`,
 the `X-AIRK-Scope` header. It writes no
 `Authorization`, no `headersHelper`/`http_headers_helper` and creates no
 connection; entries are recognized by URL. Other servers, comments, disabled

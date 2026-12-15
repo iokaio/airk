@@ -80,7 +80,7 @@ Workbench never signs in for you. A CLI that is not signed in shows as unavailab
 
 ## Connect a coding agent over MCP
 
-Agents can also call AIRK directly. Run **AIRK: Connect Coding Agent** to write the entry for Claude Code, Codex or VS Code / GitHub Copilot, then reconnect that client. Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. Because there is no token, any local program that can reach that address can read the indexes this installation serves. An agent reads the scope in its entry or the saved workspace default; it cannot widen its own scope.
+Agents can also call AIRK directly. Run **AIRK: Connect Coding Agent…**, choose a client and review its folder, configuration entry and user-level activity recording hooks. Choose **Connect**, then reconnect the client if AIRK changed its entry. Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. Because there is no token, any local program that can reach that address can read the indexes this installation serves. An agent reads the scope in its entry or the saved workspace default; it cannot widen its own scope.
 
 The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/agent-integration.md)
 
