@@ -156,7 +156,7 @@ const ready = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [],
  * agent helper. They can wait before they answer.
  */
 export async function withEditor(exercise, { answer = () => undefined, control = () => undefined, owner, choose, folders = [workspace], trusted = true,
-  searched = true, state = ready, project: opened, size = { width: 1280, height: 800 } } = {}) {
+  searched = true, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
   const appearance = { mode: 'dark' }, stub = vscodeStub({ folders: folders.map(local), trusted, appearance, choose });
   const { registerWorkbenchVscode, WindowScope } = loadExtension(stub.vscode);
   const reads = [], requests = [], output = [], events = new stub.vscode.EventEmitter();
@@ -200,7 +200,8 @@ export async function withEditor(exercise, { answer = () => undefined, control =
   const airkctl = { session, state, checkForCommand: async () => airkctl.state };
   const store = new Map(), context = { extensionUri: stub.vscode.Uri.file(local(workspace)), subscriptions: [],
     globalState: { get: key => store.get(key), update: async (key, value) => { store.set(key, value); } } };
-  const workbench = registerWorkbenchVscode(context, host, airkctl, { appendLine: line => output.push(line) });
+  // `setup` stands for the Setup view's reads: `step()` names what the window still needs, and `changed` says when it changes.
+  const workbench = registerWorkbenchVscode(context, host, airkctl, { appendLine: line => output.push(line) }, undefined, setup);
   let browser, server;
   const violations = [], failures = [];
   try {

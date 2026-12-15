@@ -237,7 +237,9 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     let observedScope: any = structuredClone(selectedScope);
     const host = { ensureWorkspaceScope: async (_source?: { fsPath: string }) => {}, windowScope: {
         automaticIndex: (): { id: string; name: string; root: string } | undefined => undefined, readRoute: () => undefined, loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, searchScopeSummary: () => ({ active: true, scopeIdentity: selectedScope.selection.scope_identity, catalogRevision: 1, indexIds, projectIds: selectedScope.project_ids }), retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
-    const context = { extensionUri: uri('/extension'), subscriptions: [] };
+    const remembered = new Map<string, unknown>();
+    const context = { extensionUri: uri('/extension'), subscriptions: [],
+        globalState: { get: (key: string) => remembered.get(key), update: async (key: string, value: unknown) => { remembered.set(key, value); } } };
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
         disposePanel: () => disposePanel?.(), changeVisibility: (visible: boolean) => changeVisibility?.(visible) };
 }

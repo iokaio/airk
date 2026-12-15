@@ -41,7 +41,7 @@ export function stepCard(step: WindowStep): { heading?: string; text: ComponentC
       actions: [next('Open Service')], placeholder: off, reason: 'AIRK Service is not ready.' };
     case 'index': return { heading: 'Add a folder to search',
       text: <>{folder} is open in this window and has no index. AIRK indexes a folder so you can search it, and your files stay in place.</>,
-      actions: [next('Index this folder'), choose(false)], placeholder: 'Index this project to search', reason: 'Add a folder to search.' };
+      actions: [next('Index this folder'), choose(false)], placeholder: 'Index this project to search', reason: 'Add a folder to this project first.' };
     case 'indexing': return { heading: 'Indexing is still running',
       text: <>Text indexing of {folder}{step.done !== undefined && step.total !== undefined
         ? `: ${step.done.toLocaleString('en-US')} of ${step.total.toLocaleString('en-US')} files` : ''}. Search opens when it finishes.</>,

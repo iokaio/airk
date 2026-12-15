@@ -40,6 +40,8 @@ const OPEN_BYTES = 32768;
 const ITEMS_FULL = 'Agent chat context holds up to 128 items.';
 const FOLDERS_CHANGED = 'The folders of this window changed.';
 const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
+/** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
+const CONVERSATION_COLLAPSED = 'airk.workbench.conversationCollapsed';
 const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
 const SEND_UNCONFIRMED = 'Send is unconfirmed. AIRK is checking the turn.';
 const READ_AGAIN = 'AIRK could not read this turn. It tries again.';
@@ -206,7 +208,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     constructor(private readonly context: vscode.ExtensionContext, private readonly deps: WorkbenchSearchDependencies) {
         if (deps.native) this.native = deps.native;
+        this.state = { ...this.state, collapsed: this.collapsedBefore() };
     }
+
+    private collapsedBefore(): boolean { return this.context.globalState.get(CONVERSATION_COLLAPSED) === true; }
 
     isOpen(): boolean { return !!this.panel; }
     snapshot(): SearchState { return structuredClone(this.state); }
@@ -317,7 +322,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
                     this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++;
-                    this.state = { ...blankState(), generation: this.generation, query: this.state.query };
+                    this.state = { ...blankState(), generation: this.generation, query: this.state.query, collapsed: this.collapsedBefore() };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
             }));
@@ -1052,7 +1057,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, notices: notices.filter((_, index) => index !== at), problem: problem === message.text ? undefined : problem };
             this.send(); return;
         }
-        if (message.type === 'collapse') { this.state = { ...this.state, collapsed: message.collapsed }; this.send(); return; }
+        if (message.type === 'collapse') {
+            this.state = { ...this.state, collapsed: message.collapsed }; this.send();
+            void Promise.resolve(this.context.globalState.update(CONVERSATION_COLLAPSED, message.collapsed)).catch(error =>
+                this.deps.output.appendLine('AIRK Workbench could not remember the conversation choice: ' + messageOf(error)));
+            return;
+        }
         if (message.type === 'project') {
             if (!this.deps.host.windowScope.managementSelection?.()?.project_ids.includes(message.id)) throw new Error('This window no longer searches that project. Choose another one.');
             this.chooseProject(message.id); return;
