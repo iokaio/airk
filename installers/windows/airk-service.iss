@@ -1601,7 +1601,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, Image, CompletionRequired, Projection, Backup, Deletion: String;
+  Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure: String;
   Handoff, Purge: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
@@ -1650,11 +1650,15 @@ begin
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
-      SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt', Utf8Encode('failed' + #10 + GetExceptionMessage + #10 +
-        'Resume the same original uninstaller with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' + RecoveryUninstallRequest(Operation) +
-        '" /AIRKRECOVERYIMAGE="' + Image + '". Preserve its matching EXE and DAT.' + #10), False);
-      Log(GetExceptionMessage);
-      if not UninstallSilent then MsgBox(GetExceptionMessage, mbError, MB_OK);
+      Failure := GetExceptionMessage;
+      if (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
+        Failure := Failure + #13#10 + #13#10 + 'Preserve the original uninstaller EXE and DAT. Resume with:' + #13#10 +
+          '"' + ExpandConstant('{uninstallexe}') + '" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' +
+          RecoveryUninstallRequest(Operation) + '" /AIRKRECOVERYIMAGE="' + Image + '"';
+      SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
+        Utf8Encode('failed' + #10 + Failure + #10), False);
+      Log(Failure);
+      if not UninstallSilent then MsgBox(Failure, mbError, MB_OK);
       { Abort stops Inno's tracked-file removal (pinned Inno 6.7.1). }
       Abort;
     end;

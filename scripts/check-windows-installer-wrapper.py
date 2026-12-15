@@ -33,19 +33,29 @@ using System.IO;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 class Stub {
  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr p,int c,IntPtr b,int n,out int r);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateMutex(IntPtr a,bool o,string n);
- [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int a,bool i,int p);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(int a,bool i,int p);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+ static extern bool QueryFullProcessImageNameW(IntPtr process,int flags,StringBuilder path,ref int length);
  [DllImport("kernel32.dll",SetLastError=true)] static extern bool DuplicateHandle(IntPtr a,IntPtr b,IntPtr c,out IntPtr d,int e,bool f,int g);
  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
- static string Lease() {
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+ static extern IntPtr CreateFileW(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+ static int ParentPid() {
   IntPtr data=Marshal.AllocHGlobal(IntPtr.Size*6);int length;
-  if(NtQueryInformationProcess(GetCurrentProcess(),0,data,IntPtr.Size*6,out length)!=0) throw new Exception("inert ancestry unavailable");
-  int parent=Marshal.ReadIntPtr(data,IntPtr.Size*5).ToInt32();Marshal.FreeHGlobal(data);
-  IntPtr target=OpenProcess(0x40,false,parent),mutex=CreateMutex(IntPtr.Zero,false,"Local\\MUTEX_NAME"),result;
+  try {
+   if(NtQueryInformationProcess(GetCurrentProcess(),0,data,IntPtr.Size*6,out length)!=0)
+    throw new Exception("direct parent process is unavailable");
+   return Marshal.ReadIntPtr(data,IntPtr.Size*5).ToInt32();
+  } finally { Marshal.FreeHGlobal(data); }
+ }
+ static string Lease() {
+  IntPtr target=OpenProcess(0x40,false,ParentPid()),mutex=CreateMutex(IntPtr.Zero,false,"Local\\MUTEX_NAME"),result;
   if(!DuplicateHandle(GetCurrentProcess(),mutex,target,out result,0,false,2)) throw new Exception("inert mutex duplication failed");
   CloseHandle(target);CloseHandle(mutex);return result.ToInt64().ToString();
  }
@@ -64,6 +74,37 @@ class Stub {
      catch(DirectoryNotFoundException) { break; }
   }
   return full;
+ }
+ static void ObserveLauncher(string folder,string installed) {
+  // Match the native inspector's process rights: duplicate handles, read
+  // process memory, and query standard and limited process information.
+  const int inspectionAccess=0x40 | 0x10 | 0x400 | 0x1000;
+  IntPtr parent=OpenProcess(inspectionAccess,false,ParentPid());
+  if(parent==IntPtr.Zero)
+   throw new Exception("direct parent would not grant inspection access: "+Marshal.GetLastWin32Error());
+  try {
+   var image=new StringBuilder(32768);
+   int length=image.Capacity;
+   if(!QueryFullProcessImageNameW(parent,0,image,ref length))
+    throw new Exception("could not resolve the direct parent image: "+Marshal.GetLastWin32Error());
+   string launcher=Scoped(SCENARIO_ROOT,image.ToString());
+   if(!String.Equals(Path.GetFileName(launcher),"_unins.tmp",StringComparison.OrdinalIgnoreCase))
+    throw new Exception("direct parent is not Inno's second-phase copy: "+launcher);
+   using(var installedFile=File.Open(installed,FileMode.Open,FileAccess.Read,FileShare.Read))
+   using(var launcherFile=File.Open(launcher,FileMode.Open,FileAccess.Read,FileShare.Read))
+   using(var sha=SHA256.Create()) {
+    if(launcherFile.Length!=installedFile.Length)
+     throw new Exception("direct parent image length differs from the installed uninstaller");
+    string expected=BitConverter.ToString(sha.ComputeHash(installedFile)).Replace("-","").ToLowerInvariant();
+    string observed=BitConverter.ToString(sha.ComputeHash(launcherFile)).Replace("-","").ToLowerInvariant();
+    if(observed!=expected)
+     throw new Exception("direct parent image SHA-256 differs from the installed uninstaller");
+    string observation=new JavaScriptSerializer().Serialize(new {
+     image=launcher, bytes=launcherFile.Length, sha256=observed, access=inspectionAccess
+    });
+    File.WriteAllText(Path.Combine(folder,"observed-inno-launcher.json"),observation,new UTF8Encoding(false));
+   }
+  } finally { CloseHandle(parent); }
  }
  static IEnumerable<string> PrivateJson(string directory) {
   foreach(string file in Directory.GetFiles(directory,"*.json"))
@@ -116,7 +157,30 @@ class Stub {
   if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
    var locations=(Dictionary<string,object>)value["locations"];
    string program=Scoped(SCENARIO_ROOT,(string)locations["program"]);
-   if ((string)value["kind"]!="uninstall" || Directory.GetFiles(program,"unins*.dat").Length!=1) return 95;
+   string[] logs=Directory.GetFiles(program,"unins*.dat");
+   if ((string)value["kind"]!="uninstall" || logs.Length!=1) return 95;
+   try {
+    using (var stream=File.Open(Scoped(SCENARIO_ROOT,logs[0]),FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete)) {
+     File.WriteAllText(Path.Combine(folder,"error.txt"),"Inno released its DAT before native finish");
+     return 95;
+    }
+   } catch (IOException error) {
+    if ((Marshal.GetHRForException(error)&0xffff)!=32) throw;
+   }
+   File.WriteAllText(Path.Combine(folder,"observed-exclusive-dat.txt"),"sharing violation");
+   string exe=Scoped(SCENARIO_ROOT,Path.ChangeExtension(logs[0],".exe"));
+   IntPtr handle=CreateFileW(exe,0x80010000,5,IntPtr.Zero,3,0x00200000,IntPtr.Zero);
+   if (handle==new IntPtr(-1)) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"Inno EXE delete access refused: "+Marshal.GetLastWin32Error());
+    return 95;
+   }
+   CloseHandle(handle);
+   try {
+    ObserveLauncher(folder,exe);
+   } catch(Exception error) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"Could not verify the direct Inno launcher: "+error.Message);
+    return 95;
+   }
    if (File.Exists(Path.Combine(folder,"reject-program-cleanup"))) {
     File.WriteAllText(Path.Combine(folder,"error.txt"),"inert program cleanup refused");
     return 96;
@@ -777,7 +841,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     if name in ("uninstall-handoff","uninstall-resume"):
         pairs=list(program.glob("unins*.exe"))
         if len(pairs)!=1:raise AssertionError("ambiguous finalized fixture pair")
-        final=(digest(pairs[0])+"\n"+digest(pairs[0].with_suffix(".dat"))+"\n").encode("ascii")
+        exe_digest = digest(pairs[0])
+        exe_bytes = pairs[0].stat().st_size
+        final=(exe_digest+"\n"+digest(pairs[0].with_suffix(".dat"))+"\n").encode("ascii")
         if (work / "pair-post.txt").read_bytes()!=final or (work / "pair-done.txt").read_bytes()!=final:
             raise AssertionError("uninstall EXE/DAT changed after wrapper finalization event")
         original=next((work / "private").rglob("observed-complete.json"))
@@ -797,18 +863,24 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if name=="uninstall-handoff":
             if removed.returncode==0 or not uninstallers[0].exists() or not (program / "service/airksvc.exe").exists():
                 raise AssertionError("native program cleanup refusal did not fail before tracked removal")
-            outcomes = [path.read_text() for path in (work / "private").rglob("wrapper-outcome.txt")]
-            if not any(text.startswith("failed\n") and "inert program cleanup refused" in text for text in outcomes):
-                raise AssertionError("native program cleanup refusal lost its recovery diagnostic")
+            outcomes = [path.read_text(encoding="utf-8") for path in (work / "private").rglob("wrapper-outcome.txt")]
+            failure, = [text for text in outcomes if text.startswith("failed\n") and "inert program cleanup refused" in text]
             if any(text.startswith("complete\n") and hashlib.sha256(raw).hexdigest() in text for text in outcomes):
                 raise AssertionError("native program cleanup refusal reported completion")
+            resume_match = re.search(
+                r'^"([^"]+)" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="([^"]+)" /AIRKRECOVERYIMAGE="([^"]+)"$',
+                failure, re.MULTILINE,
+            )
+            if resume_match is None:
+                raise AssertionError("native program cleanup refusal lost its printed recovery command")
+            wrapper, saved_request, retained_image = (
+                fixture_path(work, Path(value)) for value in resume_match.groups()
+            )
+            if wrapper != uninstallers[0] or saved_request.read_bytes() != raw:
+                raise AssertionError("printed recovery command changed uninstall authority")
             reject_cleanup.unlink()
-            retained_image = next(path for path in (work / "private").rglob("airk-setup.exe")
-                                  if "AIRK Service" not in path.parts
-                                  and (path.parent / "wrapper-outcome.txt").is_file()
-                                  and "inert program cleanup refused" in (path.parent / "wrapper-outcome.txt").read_text())
-            removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation),
-                                  "/AIRKRECOVERYIMAGE="+str(retained_image), "/LOG="+str(work / "uninstall-retry.log"))
+            removed = run_installer(work, wrapper, "/AIRKOPERATION=" + str(saved_request),
+                                    "/AIRKRECOVERYIMAGE=" + str(retained_image), "/LOG=" + str(work / "uninstall-retry.log"))
         if name=="uninstall-resume":
             if removed.returncode==0 or not (program / "service/airksvc.exe").exists(): raise AssertionError("failed outer removal was not preserved")
             retained_images=list((work / "private").rglob("airk-setup.exe"))
@@ -822,6 +894,14 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if operation.with_name("observed-complete.json").read_bytes()!=raw: raise AssertionError("uninstaller recreated the handed-off operation")
         if operation.with_name("observed-program-cleanup.json").read_bytes()!=raw:
             raise AssertionError("native program cleanup did not precede tracked-file removal with the original operation")
+        if operation.with_name("observed-exclusive-dat.txt").read_text() != "sharing violation":
+            raise AssertionError("the compiled wrapper did not hold the DAT through native finish")
+        launcher = json.loads(operation.with_name("observed-inno-launcher.json").read_bytes())
+        launcher_image = fixture_path(work, Path(launcher["image"]))
+        if launcher_image.name.casefold() != "_unins.tmp" or (
+            launcher["bytes"], launcher["sha256"], launcher["access"]
+        ) != (exe_bytes, exe_digest, 0x1450):
+            raise AssertionError("the direct launcher was not the byte-identical, inspectable Inno copy")
     journey = {}
     if name == "populated-reinstall":
         original, = (work / "private").rglob("observed-complete.json")

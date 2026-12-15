@@ -8,6 +8,9 @@ use airk_core::install_record::inno_handoff::{
 use airk_core::install_record::{inno_handoff::InnoHandoff, setup_recovery::InstallationImage};
 
 #[cfg(windows)]
+pub(super) mod locked_data;
+
+#[cfg(windows)]
 use {
     airk_core::install_record::setup_recovery::active::Target,
     airk_ipc::private_record,
@@ -235,6 +238,7 @@ fn require_wrapper_files(
     program: &Path,
     image: &InstallationImage,
     live_handoff: Option<&[u8]>,
+    verify_locked_data: impl FnOnce(&std::fs::File, &InnoHandoff) -> Result<()>,
 ) -> Result<bool> {
     let remaining = files::list_files(program)?;
     let tracked: Vec<&str> = remaining
@@ -264,10 +268,41 @@ fn require_wrapper_files(
         "the program location contains files that do not belong to the original Inno uninstaller"
     );
     let _messages = has_messages
-        .then(|| hold_wrapper_file(root, &messages))
+        .then(|| hold_removable_wrapper_file(root, program, &messages))
         .transpose()
         .context("inno_custody_unverified: unsafe uninstaller messages file")?;
-    verify_wrapper_pair(root, program, &handoff)?;
+    verify_wrapper_digest(
+        hold_removable_wrapper_file(root, program, exe)?,
+        &handoff.uninstaller,
+    )?;
+    let name = OsStr::new(data);
+    match root.open_file(name) {
+        Ok(file) => {
+            require_wrapper_file(root, name, &file)?;
+            verify_wrapper_digest(file, &handoff.data)?;
+        }
+        Err(error)
+            if error.raw_os_error()
+                == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32) =>
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+                FILE_SHARE_WRITE, READ_CONTROL,
+            };
+
+            // The pinned program root retains every ancestor. A metadata-only
+            // open can coexist with Inno's exclusive read/write data handle.
+            let metadata = std::fs::OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(program.join(name))?;
+            require_wrapper_file(root, name, &metadata)?;
+            verify_locked_data(&metadata, &handoff)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
     if retained.is_none() {
         private_record::write_private_at(custody, HANDOFF_FILE, raw, MAX_HANDOFF_BYTES, false)?;
         custody.sync_all()?;
@@ -279,23 +314,60 @@ fn require_wrapper_files(
 fn hold_wrapper_file(root: &OpenedDirectory, name: &str) -> Result<std::fs::File> {
     let name = OsStr::new(name);
     let held = root.open_file(name)?;
-    airk_ipc::endpoint::require_private_metadata_handle(&held)?;
-    root.require_default_stream(name, &held)?;
+    require_wrapper_file(root, name, &held)?;
     Ok(held)
 }
 
 #[cfg(windows)]
-fn verify_wrapper_pair(
+fn hold_removable_wrapper_file(
     root: &OpenedDirectory,
     program: &Path,
-    handoff: &InnoHandoff,
-) -> Result<()> {
+    name: &str,
+) -> Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    };
+
+    let name = OsStr::new(name);
+    airk_process::directory::validate_child_name(name)?;
+    // Probe delete sharing while Abort is still possible. Do not mark the
+    // file for deletion: Inno owns removal after its first phase exits.
+    let held = std::fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_GENERIC_READ)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(program.join(name))
+        .with_context(|| {
+            format!(
+                "could not open original wrapper file {}",
+                name.to_string_lossy()
+            )
+        })?;
+    require_wrapper_file(root, name, &held)?;
+    Ok(held)
+}
+
+#[cfg(windows)]
+fn require_wrapper_file(root: &OpenedDirectory, name: &OsStr, held: &std::fs::File) -> Result<()> {
+    airk_ipc::endpoint::require_private_metadata_handle(held)?;
+    root.require_default_stream(name, held)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verify_wrapper_digest(held: std::fs::File, expected: &Executable) -> Result<()> {
+    ensure!(
+        files::digest_open_file(held)? == (expected.sha256, expected.bytes),
+        "inno_custody_unverified: finalized uninstaller files changed"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verify_wrapper_pair(root: &OpenedDirectory, handoff: &InnoHandoff) -> Result<()> {
     for expected in [&handoff.uninstaller, &handoff.data] {
-        let _held = hold_wrapper_file(root, &expected.path)?;
-        ensure!(
-            files::digest_file(&program.join(&expected.path))? == (expected.sha256, expected.bytes),
-            "inno_custody_unverified: finalized uninstaller files changed"
-        );
+        verify_wrapper_digest(hold_wrapper_file(root, &expected.path)?, expected)?;
     }
     Ok(())
 }
@@ -303,6 +375,20 @@ fn verify_wrapper_pair(
 /// Complete native cleanup before Inno commits tracked removal. Inno 6.7.1
 /// releases the launching uninstaller with success before usPostUninstall.
 pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
+    #[cfg(windows)]
+    {
+        finish_removal_with(request, locked_data::verify_inno)
+    }
+    #[cfg(not(windows))]
+    {
+        finish_removal_with(request)
+    }
+}
+
+pub(super) fn finish_removal_with(
+    request: &SetupRequest,
+    #[cfg(windows)] verify_locked_data: impl FnOnce(&std::fs::File, &InnoHandoff) -> Result<()>,
+) -> Result<()> {
     #[cfg(windows)]
     {
         let raw = files::read_operation(&request.operation)?;
@@ -371,8 +457,14 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
                     });
                 }
             }
-            let inno_remains =
-                require_wrapper_files(&root, &custody, program, image, handoff.as_deref())?;
+            let inno_remains = require_wrapper_files(
+                &root,
+                &custody,
+                program,
+                image,
+                handoff.as_deref(),
+                verify_locked_data,
+            )?;
             let (_, directories) = files::list_program(program)?;
             ensure!(
                 directories.is_empty(),
@@ -553,7 +645,7 @@ fn require_start_custody_with(
         handoff
             .validate_for(image)
             .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
-        verify_wrapper_pair(&root, Path::new(&image.record.locations.program), &handoff)?;
+        verify_wrapper_pair(&root, &handoff)?;
         signature(
             &image.record.signing,
             &[Path::new(&image.record.locations.program)

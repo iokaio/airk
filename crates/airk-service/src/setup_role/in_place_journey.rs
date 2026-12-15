@@ -865,6 +865,198 @@ async fn uninstall_registry_wal(purge: bool) -> Result<()> {
 }
 
 #[tokio::test]
+async fn inno_removal_finishes_while_the_uninstaller_owns_the_exclusive_dat() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(84, OperationKind::Install))
+        .await?;
+    let operation = journey.purge(85).await?;
+    let program = journey.program();
+    let data_path = program.join("unins000.dat");
+    let mut data = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&data_path)?;
+    let original_cursor = std::io::Seek::seek(&mut data, std::io::SeekFrom::Start(4))?;
+    assert_eq!(
+        fs::File::open(&data_path).unwrap_err().raw_os_error(),
+        Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32)
+    );
+
+    finish_with_fixture_inno(&journey)?;
+    assert_eq!(std::io::Seek::stream_position(&mut data)?, original_cursor);
+    assert!(!program.join(HANDOFF_FILE).try_exists()?);
+    assert!(program.join("unins000.exe").try_exists()?);
+    assert_eq!(
+        data.metadata()?.len(),
+        b"fixture uninstall log".len() as u64
+    );
+    drop(data);
+
+    journey.remove_tracked_files()?;
+    journey
+        .run(&operation, SetupMode::FinishInnoRemoval)
+        .await?;
+    assert!(!program.try_exists()?);
+    journey
+        .install(&journey.operation(86, OperationKind::Install))
+        .await?;
+    Ok(())
+}
+
+fn finish_with_fixture_inno(journey: &ReinstallJourney) -> Result<()> {
+    inno::finish_removal_with(
+        &SetupRequest {
+            operation: journey.request.clone(),
+            mode: SetupMode::FinishInnoRemoval,
+            wrapper_script: None,
+            wrapper_silent: true,
+            cli_alias: None,
+            cli_alias_search_path: None,
+        },
+        |metadata, handoff| {
+            use windows_sys::Win32::System::Threading::GetCurrentProcess;
+            // The test models the authenticated wrapper with its own real
+            // exclusive handle. Production additionally authenticates the
+            // process image and ancestry before inspecting any handles.
+            inno::locked_data::verify_from_process(
+                unsafe { GetCurrentProcess() },
+                metadata,
+                &handoff.data,
+            )
+        },
+    )
+}
+
+#[tokio::test]
+async fn inno_removal_refuses_modified_pair_and_does_not_adopt_a_foreign_lock() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(87, OperationKind::Install))
+        .await?;
+    let operation = journey.purge(88).await?;
+    let program = journey.program();
+    let handoff = program.join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let exe = program.join("unins000.exe");
+    let data = program.join("unins000.dat");
+
+    let original = fs::read(&exe)?;
+    write(&exe, b"fixture uninstalles")?;
+    let error = journey
+        .run(&operation, SetupMode::FinishInnoRemoval)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("finalized uninstaller files changed"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    write(&exe, &original)?;
+
+    let original = fs::read(&data)?;
+    write(&data, b"fixture uninstall fog")?;
+    let lock_data = || {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&data)
+    };
+    let lock = lock_data()?;
+    let error = finish_with_fixture_inno(&journey).unwrap_err();
+    assert!(format!("{error:#}").contains("finalized uninstaller files changed"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    drop(lock);
+    write(&data, &original)?;
+
+    let lock = lock_data()?;
+    let error = journey
+        .run(&operation, SetupMode::FinishInnoRemoval)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("inno_program_cleanup_incomplete"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    assert_eq!(fs::read(&journey.request)?, canonical(&operation));
+    drop(lock);
+    journey
+        .run(&operation, SetupMode::FinishInnoRemoval)
+        .await?;
+    assert!(!handoff.try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_removal_refuses_a_link_an_alternate_stream_and_a_public_dat() -> Result<()> {
+    use std::{ffi::OsString, os::windows::fs::OpenOptionsExt};
+
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(89, OperationKind::Install))
+        .await?;
+    let operation = journey.purge(90).await?;
+    let program = journey.program();
+    let handoff = program.join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let data = program.join("unins000.dat");
+    let alias = journey.request.with_file_name("uninstaller-link");
+    let lock_data = || {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&data)
+    };
+
+    fs::hard_link(&data, &alias)?;
+    let lock = lock_data()?;
+    let error = finish_with_fixture_inno(&journey).unwrap_err();
+    assert!(format!("{error:#}").contains("aliased private metadata"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    drop(lock);
+    fs::remove_file(alias)?;
+
+    let mut stream = OsString::from(data.as_os_str());
+    stream.push(":foreign");
+    let stream = PathBuf::from(stream);
+    fs::write(&stream, b"foreign stream")?;
+    let lock = lock_data()?;
+    let error = finish_with_fixture_inno(&journey).unwrap_err();
+    assert!(format!("{error:#}").contains("alternate streams"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    drop(lock);
+    fs::remove_file(stream)?;
+
+    let tool =
+        PathBuf::from(std::env::var_os("SystemRoot").context("missing Windows system root")?)
+            .join("System32/icacls.exe");
+    let change_access = |args: &[&str]| -> Result<()> {
+        let output = Command::new(&tool).arg(&data).args(args).output()?;
+        ensure!(
+            output.status.success(),
+            "fixture ACL change failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    };
+    change_access(&["/grant", "*S-1-1-0:(R)"])?;
+    let lock = lock_data()?;
+    let error = finish_with_fixture_inno(&journey).unwrap_err();
+    assert!(format!("{error:#}").contains("foreign"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    drop(lock);
+    change_access(&["/remove:g", "*S-1-1-0"])?;
+
+    journey
+        .run(&operation, SetupMode::FinishInnoRemoval)
+        .await?;
+    assert!(!handoff.try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_removal_refuses_unknown_files_and_wrong_base_messages() -> Result<()> {
     let journey = ReinstallJourney::new()?;
     journey
@@ -1037,6 +1229,21 @@ async fn inno_program_cleanup_returns_failure_and_preserves_recovery_for_retry()
             .any(|row| row.reason.contains("original wrapper handoff"))
     );
     drop(locked);
+
+    // Even a reader that allows other readers can block Inno's eventual
+    // deletion of its original EXE. Abort while the original pair is intact.
+    let locked_exe = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(journey.program().join("unins000.exe"))?;
+    let error = journey
+        .run(&remove, SetupMode::FinishInnoRemoval)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("could not open original wrapper file unins000.exe"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    assert_eq!(fs::read(&journey.request)?, canonical(&remove));
+    drop(locked_exe);
 
     journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
     assert!(!handoff.try_exists()?);

@@ -809,14 +809,24 @@ during tracked cleanup. The native role verifies the settled original
 operation and inventory, retains that inventory with its private receipts,
 then removes exact payload files, their empty directories and the handoff.
 Inno retains custody of its verified EXE/DAT pair and, if present, one `.msg`
-file with the same base name. Native cleanup verifies that this sibling is a
-same-user private regular file with one link and no alternate streams. Inno
-removes these files through its normal tracked cleanup. Native cleanup removes
-the program root when the Inno files are absent and the root is empty.
-A sharing violation, changed
-entry, nonempty owned directory or missing custody fails cleanup and
-prevents the wrapper from reporting completion. The original operation,
-native settlement receipt and cleanup diagnostics remain available for retry.
+file with the same base name. Native cleanup checks the owner, access rights,
+regular file type, single link and default stream for these entries, and the
+sealed length and SHA-256 of the EXE and DAT. It probes delete sharing for
+the EXE and optional messages file before Inno can signal success. Inno 6.7.1 holds the DAT open
+for exclusive read/write access before any uninstall script callback. On a
+DAT sharing violation, native cleanup checks the direct launcher's image
+against the sealed EXE bytes, finds a matching open file in that process and
+compares its native identity to a no-follow, metadata-only handle for the
+installed DAT. It hashes the complete DAT through a read-only view of that
+same open file without advancing Inno's file position. Both digest proofs
+use the existing sealed handoff format.
+
+Inno removes its files and registration through normal tracked cleanup.
+Native cleanup removes the program root when the Inno files are absent and
+the root is empty. An unrelated share conflict, changed entry, nonempty
+owned directory or missing custody fails cleanup before the wrapper reports
+completion. The original operation, native settlement receipt and cleanup
+diagnostics remain available for retry.
 
 Outer producer exclusion uses an actual kernel lease, not an expiry or env
 boolean. Unix --wrapper-lease-script execs /bin/bash with only the original

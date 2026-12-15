@@ -48,9 +48,13 @@ pub(crate) fn digest_file(path: &Path) -> Result<(Sha256Digest, u64)> {
     let parent = airk_process::directory::OpenedDirectory::open(
         path.parent().context("payload parent missing")?,
     )?;
-    let mut file = parent.open_file(path.file_name().context("payload filename missing")?)?;
+    let file = parent.open_file(path.file_name().context("payload filename missing")?)?;
     #[cfg(windows)]
     airk_process::directory::require_default_stream(path, &file)?;
+    digest_open_file(file)
+}
+
+pub(super) fn digest_open_file(mut file: std::fs::File) -> Result<(Sha256Digest, u64)> {
     let mut hash = Sha256::new();
     let bytes = std::io::copy(&mut file, &mut hash)?;
     Ok((Sha256Digest::from_bytes(hash.finalize().into()), bytes))

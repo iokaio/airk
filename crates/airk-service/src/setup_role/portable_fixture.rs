@@ -39,7 +39,7 @@ fn check_caller(fixture: &Fixture, program: &Path, removing: bool) -> Result<()>
     );
     let launcher = airk_process::client_owner::observe()?;
     fixture.require_client(
-        &launcher.windows_fixture_launcher_image()?,
+        &launcher.windows_direct_launcher_image()?,
         removing,
         program,
     )?;

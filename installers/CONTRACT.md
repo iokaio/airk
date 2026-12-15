@@ -6,7 +6,7 @@ The native setup role owns I4 operations, ownership, placement admission, recove
 
 All public wrappers accept exact `--silent`. This means no prompts or stdin reads; there is no certificate trust to consent to (local trust plan C: loopback is plain HTTP, and the Windows `/TRUST` switch, the shell wrappers' trust prompt and the operation's `trust` option are gone; setup only retires an HTTPS build's owned CA on upgrade). A required user-consent operation refuses with an actionable nonzero result. Existing platform silent aliases remain accepted. A failed post-placement setup or PATH update returns nonzero, even when the platform installer has placed files successfully. Windows reserves exit 11 for this finalization failure.
 
-Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An existing folder is never adopted or recursively deleted. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
+Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An existing folder is never adopted or recursively deleted. Windows keeps its private recovery directory after success as well as failure. There is no automatic expiry or cleanup. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
 
 Windows uses Inno Setup GetCustomSetupExitCode for sticky post-install failure; PrepareToInstall failures retain its native nonzero exit. See the [official event contract](https://jrsoftware.org/ishelp/topic_scriptevents.htm) and [silent flags](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). Wrapper fixtures exercise compiled Inno events with inert payloads and isolated AppIds; they do not qualify native installed journeys.
 
@@ -99,10 +99,20 @@ Native `placement-required` and `completion-required` are independent: unfinishe
 
 Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. Before Inno starts its tracked cleanup, it calls the retained native runtime
 to remove the exact original payload, empty payload directories and handoff.
-Any native cleanup failure aborts the outer uninstall before Inno can signal
-success. The original uninstaller EXE and DAT and any verified same-base `.msg`
-remain under Inno's custody until it removes its tracked files and registration.
-Partial failure retains the original request, full native recovery runtime, uninstaller files and wrapper diagnostic. Fresh removal uses the existing native admission path; neither recovery projection nor a file name alone authorizes removal.
+Inno 6.7.1 holds the DAT exclusively during this callback. Native cleanup
+authenticates the launching uninstaller and verifies the full sealed DAT digest
+through the matching open file in that process. Native cleanup also checks
+delete access for the EXE and any messages file. Any native cleanup failure
+aborts the outer uninstall before Inno can signal success. The original EXE
+and DAT and any verified same-base `.msg` stay with Inno until its ordinary
+tracked file and registration cleanup.
+
+Partial failure retains the original request, full native recovery runtime,
+uninstaller files and wrapper diagnostic. Once it has retained the exact
+request and runtime, the uninstaller prints the command to resume those inputs
+with the original uninstaller. Fresh removal uses the existing native
+admission path. Recovery projection and file names alone grant no removal
+authority.
 
 
 A native-owned producer lease spans preparation, file placement, native completion and outer wrapper cleanup. Unix wrappers use `--wrapper-lease-script <absolute current script>` to re-execute the verified wrapper with the exact original request, forwarding `--wrapper-silent` when needed. An inherited descriptor is accepted only through native exact-file/actual-lock proof (`wrapper-lease-held`), never an environment boolean; copying descendants retain it until their actual exit. Windows receives a native duplicated mutex handle for the protected current-user Global kernel object, not a caller PID or handwritten ACL. Inno acquires it with WaitForSingleObject(0), retains it through PATH/seal or tracked uninstaller cleanup and releases/closes it on deinitialization. Native validates the actual launching process ancestry/birth before transfer. Concurrent producers refuse rather than copying over each other; process death does not manufacture successful setup.
