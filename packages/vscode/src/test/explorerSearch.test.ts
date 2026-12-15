@@ -14,6 +14,10 @@ const project = 'ab'.repeat(32), hash = 'ba'.repeat(32);
 const message = (fields: Partial<SearchInput> = {}): SearchInput =>
     ({ v: 1, type: 'search.run', requestId: 'r', query: 'refreshSession', mode: 'policy', limit: 2, maxBytes: 16384, fullChunks: false, ...fields });
 const failure = (code: string) => (error: unknown) => error instanceof EvidenceFailure && error.error.code === code;
+const says = (message: string) => (error: unknown) => failure('EVIDENCE_MISMATCH')(error) && (error as EvidenceFailure).error.message === message;
+/** The reply is about other folders, or its scoring cannot be trusted. Each has its own message. */
+const otherFolders = says('The search reply does not match the folders that this window searches.');
+const unverified = says('The search reply could not be verified. Search again.');
 // Shape captured from a real 1.4.4 airk_search reply (vectors disabled, two hits).
 const payload = {
     collection: 'probe', truncated: true,
@@ -159,20 +163,22 @@ test('local scoring retains the original passages and toggles order without anot
     assert.deepEqual(searchView(project, message(), original, undefined, new RefRegistry(), {}, original, stopped).scoring?.scores,
         [{ ordinaryRank: 1, score: 0.4, scoredPassageTokens: 480 }]);
     for (const bad of [{ eligible_count: 1 }, { eligible_count: undefined }, { scored_query_tokens: 0 },
-        { scored: [{ ordinary_rank: 1, score: 0.4, scored_passage_tokens: 510 }] }]) {
-        assert.throws(() => scoredSearch({ ...meta, ...bad }, original, capture), failure('EVIDENCE_MISMATCH'));
+        { scored: [{ ordinary_rank: 1, score: 0.4, scored_passage_tokens: 510 }] }, { scored: [{ ordinary_rank: 3, score: 0.4 }] },
+        { scored: [] }, { state: 'future' }, { state: 'ordinary', reason: 'Timed out!' }]) {
+        assert.throws(() => scoredSearch({ ...meta, ...bad }, original, capture), unverified);
     }
-    assert.throws(() => scoredSearch(meta, original, undefined), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => scoredSearch(meta, original, { ...capture, identity: '7'.repeat(64) }), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => scoredSearch(meta, original, { ...capture, indexes: ['idx_' + '7'.repeat(32)] }), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => scoredSearch({ ...meta, ordinary_count: 4, eligible_count: 4 }, original, capture), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch(meta, original, undefined), unverified, 'there is no window to compare it with');
+    assert.throws(() => scoredSearch(meta, original, { ...capture, identity: '7'.repeat(64) }), otherFolders);
+    assert.throws(() => scoredSearch(meta, original, { ...capture, indexes: ['idx_' + '7'.repeat(32)] }), otherFolders);
+    assert.throws(() => scoredSearch({ ...meta, scope: { ...scope, catalog_revision: 6 } }, original, capture), otherFolders);
+    assert.throws(() => scoredSearch({ ...meta, ordinary_count: 4, eligible_count: 4 }, original, capture), unverified);
     const twelve = { ...original, hits: Array.from({ length: 12 }, (_, i) => ({ ...original.hits[0], text: String(i + 1) })) };
     const firstTen = { ...meta, ordinary_count: 12, eligible_count: 10 };
     const prefix = scoredSearch(firstTen, twelve, capture)!;
     assert.deepEqual(orderSearchHits(twelve.hits, prefix, false).map(hit => hit.text),
         ['2', '1', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
     assert.match(scoringMessage(prefix), /Scored 2 of the first 10 results before the time limit; the rest are in ordinary order/);
-    assert.throws(() => scoredSearch({ ...firstTen, eligible_count: 8 }, twelve, capture), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch({ ...firstTen, eligible_count: 8 }, twelve, capture), unverified);
     original.scope_observation.members[0].source_root_ids = [];
     assert.throws(() => scoredSearch(meta, original, capture), failure('EVIDENCE_MISMATCH'));
 });
@@ -197,10 +203,12 @@ test('combined Find Code validates the scoped member selected by its native resu
         content:[], structuredContent:child, scope_observation:{...scope,selection:{...stamp,catalog_revision:9}}}}] };
     assert.throws(()=>scoredSearch(undefined,split,expected),failure('EVIDENCE_MISMATCH'));
     assert.throws(()=>scoredSearch(undefined,{...native,ranking:[{...directRank,result_pointer:'/members/0/result/missing'}]},expected),failure('EVIDENCE_MISMATCH'));
+    const misplaced = { ...native, ranking: [{ ...native.ranking[0], origin: { ...native.ranking[0].origin, source_relative_path: '../payout.rs' } }] };
+    assert.throws(() => scoredSearch(undefined, misplaced, expected), unverified, 'a path that cannot be a source path says nothing about folders');
     child.scope_observation = { ...scope, members: [{ ...scope.members[0], source_root_ids: ['src_' + '5'.repeat(32)] }] };
-    assert.throws(() => scoredSearch(undefined, native, expected), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch(undefined, native, expected), otherFolders);
     child.scope_observation = { ...scope, selection: { ...stamp, catalog_revision: 9 } };
-    assert.throws(() => scoredSearch(undefined, native, expected), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch(undefined, native, expected), otherFolders);
 });
 
 test('host-memory fallback is visible and keeps every ordinary passage in order', () => {

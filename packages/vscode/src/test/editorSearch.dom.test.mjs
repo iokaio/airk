@@ -5,7 +5,7 @@ import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { indexes, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { readReply, withEditor } from './editorFixture.mjs';
-import { MAIN_HEADING, PANE_SAYS, SEARCH_BOX, WORK_BUTTON, WORK_SAYS, waitUntil } from './editorPerson.mjs';
+import { MAIN_HEADING, PANE_SAYS, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 
@@ -23,6 +23,11 @@ test('a definition and its use in the same lines are one Code result, and the ot
     for (const text of ['src/csv.rs', '0.40']) assert.ok(shown[1].includes(text), shown[1]);
     assert.equal(shown.filter(row => row.includes('tests/payout.rs')).length, 1);
     assert.ok(shown.slice(2).every(row => !/0\.\d\d/.test(row)));
+    // A name is searched like any question: one list of results, and no card in its place.
+    const page = await browser.evaluate('document.body.innerText');
+    for (const gone of ['Where does', 'Find the definition behind the code', 'Result order and pin controls']) assert.equal(page.includes(gone), false, gone);
+    assert.deepEqual(await browser.evaluate(`[document.querySelectorAll('ul[aria-label="Search results"]').length, document.querySelectorAll('#results, #search, #coverage, #counts').length]`),
+      [1, 0], 'one list of results, and nothing of the old search form');
   }, { answer: async (tool, args) => {
     if (tool !== 'airk_find_code') return undefined;
     const reply = readReply(tool, args), body = reply.structuredContent;
@@ -82,7 +87,38 @@ test('a window that cannot search yet names its first missing step, and each ste
     for (const listener of listeners) listener(undefined);
     await user.see(`${SEARCH_BOX}.disabled === false`);
     assert.equal(await browser.evaluate(MAIN_HEADING), 'Search');
+    // The browser offers the same types, in this order and with these words.
+    const type = WORK_MENU('Type');
+    assert.deepEqual(await browser.evaluate(`[...${type}.options].map(option => option.textContent)`), ['Passages', 'Code', 'Document facts by name']);
+    assert.equal(await browser.evaluate(`${type}.value`), 'passages');
+    await user.see(WORK_SAYS('Passages find code and text by words or meaning.'));
+    await user.choose(type, 'documents');
+    await user.see(WORK_SAYS('Document facts find a named heading, table or definition in a document.'));
   }, { setup });
+});
+
+test('a search of any type that no folder could answer fails with the reason of AIRK, and offers the same search again', options, async () => {
+  const reason = 'The folder could not be read.';
+  await withEditor(async ({ browser, user, reads }) => {
+    for (const [kind, tool] of [['passages', 'airk_search'], ['code', 'airk_find_code'], ['documents', 'airk_document_facts']]) {
+      await user.choose(WORK_MENU('Type'), kind);
+      await searchFor(user, kind);
+      await user.see(`${WORK_ALERTS}.some(node => node.innerText.includes('Search failed. ' + ${JSON.stringify(reason)}))`);
+      assert.equal(reads.at(-1).tool, tool);
+      assert.equal(await browser.evaluate(WORK_SAYS('No matches')), false, kind + ': a failed search is not an empty one');
+      const before = reads.length;
+      await user.press(WORK_BUTTON('Try again'));
+      await waitUntil(() => reads.length > before, kind + ': Try again asks again');
+      assert.deepEqual(reads.at(-1), reads[before - 1]);
+      await user.see(`${WORK_ALERTS}.length === 1`);
+    }
+  }, { answer: (tool, args) => {
+    const reply = readReply(tool === 'airk_document_facts' ? 'airk_search' : tool, args), body = reply.structuredContent;
+    Object.assign(body, { partial: true, ranking: [], members: body.members.map(({ index_id }) => ({ index_id, outcome: 'failed', is_error: true,
+      result: { structuredContent: { error: { code: 'root_unavailable', message: reason } } } })) });
+    if (body.agent_evidence) body.agent_evidence.members = body.agent_evidence.members.map(member => ({ ...member, coverage: 'unavailable', locations: [], reasons: ['root_unavailable'] }));
+    return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
+  } });
 });
 
 test('a collapsed conversation stays collapsed when the Workbench is opened again, and Chat · draft opens it', options, async () => {

@@ -30,10 +30,13 @@ const matchingIds = (observed: unknown, expected: readonly string[]) =>
 
 /** Only project native scores attached to this exact admitted ordinary response. */
 export function scoredSearch(raw: unknown, payload: Value, expected?: SearchReadScope): WorkbenchSearchScoring | undefined {
-    const refusal = () => new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The search reply does not match the folders that this window searches.'));
+    // Nothing here compares a citation with the index, so the general sentence of this code would be wrong.
+    const failed = (message: string) => new EvidenceFailure({ code: 'EVIDENCE_MISMATCH', message });
+    const refusal = () => failed('The search reply does not match the folders that this window searches.');
+    const unverified = () => failed('The search reply could not be verified. Search again.');
     if (!expected) {
         if (raw === undefined) return undefined;
-        throw refusal();
+        throw unverified();
     }
     const value = obj(raw);
     const matches = (scope: unknown) => {
@@ -55,9 +58,10 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
             const roots = Array.isArray(bound.source_root_ids) ? bound.source_root_ids : [];
             const memberships = Array.isArray(bound.memberships) ? bound.memberships.map(obj) : [];
             const relative = row.origin.source_relative_path;
+            const placed = !!relative && !/[\\:\u0000-\u001f]/.test(relative) && !relative.split('/').some(part => !part || part === '.' || part === '..');
             if (!matches(scope.selection) || bound.index_id !== row.origin.index_id || !roots.includes(row.origin.source_root_id)
-                || !row.origin.project_ids.every(id => expected.projects.includes(id) && memberships.some(item => item.project_id === id))
-                || !relative || /[\\:\u0000-\u001f]/.test(relative) || relative.split('/').some(part => !part || part === '.' || part === '..')) throw refusal();
+                || !row.origin.project_ids.every(id => expected.projects.includes(id) && memberships.some(item => item.project_id === id))) throw refusal();
+            if (!placed) throw unverified();
         }
     } else {
         const scope = obj(payload.scope_observation);
@@ -68,7 +72,7 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
     if (raw === undefined) return undefined;
     if (!matches(value.scope)) throw refusal();
     if (value.state === 'ordinary') {
-        if (typeof value.reason !== 'string' || !/^[a-z_]{1,40}$/.test(value.reason)) throw refusal();
+        if (typeof value.reason !== 'string' || !/^[a-z_]{1,40}$/.test(value.reason)) throw unverified();
         return value as unknown as WorkbenchSearchScoring;
     }
     const hits = combined ? payload.ranking : payload.hits;
@@ -82,7 +86,7 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
         || new Set(rows.map(row => row.ordinary_rank)).size !== rows.length
         || rows.some((row, index) => typeof row.ordinary_rank !== 'number' || !Number.isSafeInteger(row.ordinary_rank)
             || row.ordinary_rank < 1 || row.ordinary_rank > rows.length || typeof row.score !== 'number'
-            || !(row.score >= 0 && row.score <= 1) || (index > 0 && Number(rows[index - 1].score) < row.score))) throw refusal();
+            || !(row.score >= 0 && row.score <= 1) || (index > 0 && Number(rows[index - 1].score) < row.score))) throw unverified();
     return value as unknown as WorkbenchSearchScoring;
 }
 

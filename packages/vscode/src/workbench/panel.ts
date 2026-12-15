@@ -43,7 +43,11 @@ const LEFT_EARLY = 'You left the page before the preview was ready. Preview this
 const FILE_LEFT = 'You left the page before the file was ready. Open it again.';
 const STOPPED_EARLY = 'Stopped before the message was sent. Preview it again to send it.';
 const ITEMS_UNCONFIRMED = 'AIRK could not confirm that this window can still read the selected evidence. Try Preview again.';
-const itemsLeft = (count: number): string => (count === 1 ? '1 item' : count + ' items') + ' left the context. This window no longer searches the folder.';
+const itemsLeft = (count: number): string => count === 1 ? '1 item left the context. It is outside what this window searches now.'
+    : count + ' items left the context. They are outside what this window searches now.';
+/** Text from a screen belongs to the folders that the window had, whether or not they stay. */
+const screensLeft = (count: number): string => count === 1 ? '1 item left the context. It was read before the folders of this window changed.'
+    : count + ' items left the context. They were read before the folders of this window changed.';
 /** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
 const CONVERSATION_COLLAPSED = 'airk.workbench.conversationCollapsed';
 const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
@@ -353,9 +357,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const items = !selection ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
             ? identity === origin.screen_context.read_scope_id : selection.index_ids.includes(origin.index_id)
                 && (!origin.project_ids.length || origin.project_ids.some(id => selection.project_ids.includes(id))));
-        const gone = composer.items.filter(item => !item.removed && !items.includes(item)).length;
+        const left = composer.items.filter(item => !item.removed && !items.includes(item));
+        const screens = left.filter(({ origin }) => 'screen_context' in origin).length, gone = left.length - screens;
         const said = [...notices ?? [], ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED)),
-            ...(gone ? [itemsLeft(gone)] : [])];
+            ...(gone ? [itemsLeft(gone)] : []), ...(screens ? [screensLeft(screens)] : [])];
         this.adding.clear();
         const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, ...draft } = composer;
         this.state = { ...blankState(), generation: this.generation, query, collapsed, notices: said,
@@ -503,8 +508,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (generation !== this.generation || this.disposed) return;
             if (!open && !workspace.indexes.length) {
                 const { missing } = workspace;
-                const route = this.deps.host.windowScope.readRoute();
+                const route = owner.readRoute(), chosen = !!owner.searchScopeSummary().indexIds?.length;
+                // Without the list, every folder looks as if it had no index. So the list comes first.
                 this.searchFailed(new Error(route?.state === 'failed' || route?.state === 'not_readable' ? route.message
+                    : chosen && !owner.searchScopeChoices() ? 'AIRK could not read the list of indexed folders. Search again.'
+                    : chosen ? 'AIRK could not find the folders of this window in the list of indexed folders. Choose folders for this window again.'
                     : missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.'
                         : 'Choose folders for this window first.'), { partial: true, missing, roots: [] });
                 return;
@@ -1086,7 +1094,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'scoring.settings') {
-            if (!this.state.initialized || !vscode.workspace.isTrusted || !this.state.scope) {
+            if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace first.');
+            if (!this.state.initialized || !this.state.scope) {
                 throw new Error('Search the project before you review local scoring.');
             }
             const generation = this.generation;
@@ -1342,7 +1351,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const admitted = open ? this.state.scope : this.combinedScopeArguments();
         if (!admitted?.index_ids.includes(result.indexId) || (!open && !projects.length)
             || !projects.every(id => admitted.project_ids.includes(id))) {
-            throw new Error('This window no longer searches the folder of this result.');
+            throw new Error('This result is outside what this window searches now. Search again.');
         }
         const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
             hash: result.contentHash, start: result.startLine, end: result.endLine });

@@ -225,7 +225,8 @@ test('Passages keeps the native order and host-memory fallback inside the bookma
   assert.equal(visible.scoring.reason, 'insufficient_host_memory');
   assert.deepEqual(used[0].project_ids, [project]);
   crossedRoot = true;
-  await assert.rejects(port.search(query, unchanged, undefined, 'passages'), /scope|grant/);
+  await assert.rejects(port.search(query, unchanged, undefined, 'passages'),
+    { message: 'The search reply does not match the folders that this window searches.' });
   crossedRoot = false;
   await assert.rejects(port.search(query, () => {
     if (used.length === 3) stale = true;

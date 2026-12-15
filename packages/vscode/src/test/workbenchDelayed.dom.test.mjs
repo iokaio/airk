@@ -569,6 +569,8 @@ test('13. Refresh agents handles missing agent, unknown permission returning nul
 test('14. delayed initial agents load shows Checking agents, keeps Search usable, and settles to Type a message', options, async () => {
   const holdInit = Promise.withResolvers();
   const owner = ownerChannel({
+    clients: [codex, { ...claude, available: false, edit_modes: [], status_label: 'Not signed in. Run `claude auth login` to sign in.' },
+      { ...claude, adapter_id: 'grok', executable: 'C:\\Tools\\grok.exe', available: false, edit_modes: [], status_label: 'This version is not supported.' }],
     override: async (method) => {
       if (method === 'capabilities') await holdInit.promise;
       return undefined;
@@ -584,6 +586,10 @@ test('14. delayed initial agents load shows Checking agents, keeps Search usable
 
       holdInit.resolve();
       await user.see(`${PANE_SAYS('Type a message.')} && !${PANE_SAYS('Checking agents…')}`);
+      // Nobody asked for the agents. Each one says whether it can take the message.
+      assert.deepEqual(await browser.evaluate(`[...${PANE_MENU('Agent')}.options].map(option => [option.textContent, option.disabled])`),
+        [['Codex · Ready', false], ['Claude Code · Not signed in', false], ['Grok · Not available', true]]);
+      assert.deepEqual(await browser.evaluate(`[${PANE_BUTTON('Preview outgoing turn')}.disabled, ${PANE_BUTTON('Send')}.disabled]`), [true, true]);
     });
   } finally { holdInit.resolve(); }
 });
@@ -761,6 +767,9 @@ test('18. concurrent Open and Add on the same row settle independently, keep fai
       assert.equal(await browser.evaluate(`${ROW_TEXT(0)}.includes('Opening…')`), true);
       open1.resolve();
       await user.see(`!!${ROW(0)}.querySelector('pre')`);
+      assert.equal(await browser.evaluate(`!!${IN_ROW(0, 'Open file')}`), true);
+      await user.press(IN_ROW(0, 'Pin to brief'));
+      await user.see(`!!${IN_ROW(0, 'Unpin from brief')}`);
 
       await user.press(IN_ROW(0, 'Close'));
       await user.see(`!${ROW(0)}.querySelector('pre')`);
@@ -898,6 +907,9 @@ test('21. Preview works without a prior search, and changing Working folder inva
     await user.choose(PANE_MENU('Working folder'), local(second));
     await user.see(`${PANE_BUTTON('Send')}.disabled === true && ${PANE_SAYS('The draft changed. Preview it again before sending.')}`);
     assert.equal(await browser.evaluate(`${PANE_MENU('Working folder')}.value`), local(second));
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}.disabled === false`);
+    assert.deepEqual(owner.of('prepare_turn').map(body => body.working_directory), [local(workspace), local(second)], 'the agent gets the chosen folder');
   }, { folders: [workspace, second] });
 });
 
@@ -1040,6 +1052,7 @@ test('24. tool activity joins multiple trail pages oldest first and keeps prior 
     assert.equal(rows.length, 2);
     assert.ok(rows[0].includes('Read · src/retry.rs'), 'oldest event first');
     assert.ok(rows[1].includes('Command exited with code 1'), 'newest event second');
+    assert.doesNotMatch(await browser.evaluate(PANE_TEXT), /waiting_for_approval|file_action|command_exit/, 'the names that AIRK uses inside are not shown');
 
     failTrail = true;
     const details = `${ACTIVITY}.querySelector('details')`;
@@ -1143,14 +1156,18 @@ const regrant = async (scope, session, selection, identity, granted = () => {}) 
 
 test('26. a passage leaves Context when the window no longer searches its project, also when its folder is still searched', options, async () => {
   const whole = indexes.map(index => [project, index, '']);
-  await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session }) => {
+  await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session, workbench }) => {
     await readyChat(user);
     await addPassages(user, query, ['Exporter']);
     await user.press(MENU_ENTRY('Context'));
     await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('src/csv.rs')}`);
+    // Text from a screen was read for the folders of that moment. It says so, and not that its folder left.
+    await workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, 'map', 'Session map');
+    await user.see(CONTEXT_COUNT(2));
 
     await regrant(scope, session, { project_ids: [otherProject], index_ids: [exporter.id] }, '84');
-    await user.see(`${CONTEXT_COUNT(0)} && ${WORK_SAYS('1 item left the context. This window no longer searches the folder.')}`);
+    await user.see(`${CONTEXT_COUNT(0)} && ${WORK_SAYS('1 item left the context. It is outside what this window searches now.')}
+      && ${WORK_SAYS('1 item left the context. It was read before the folders of this window changed.')}`);
     assert.equal(await browser.evaluate(WORK_SAYS('src/csv.rs')), false);
   }, { control: membershipsOf(() => [...whole, [otherProject, exporter, 'public']]) });
 });
@@ -1164,7 +1181,7 @@ test('26b. a passage leaves Context when its project no longer covers its path, 
     await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('src/csv.rs')}`);
     path = 'sr';
     await regrant(scope, session, { project_ids: [project] }, '84');
-    await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. This window no longer searches the folder.')}`);
+    await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. It is outside what this window searches now.')}`);
     assert.deepEqual(panel.posted.at(-1).state.composer.items.map(item => item.origin.index_id), [importer.id], 'a longer folder name does not count');
 
     // The folder itself, and the exact file, are both enough.
@@ -1195,7 +1212,7 @@ test('26c. Preview waits until AIRK has checked the items in Context, and checks
       await user.see(`!!${PANE_BUTTON('Preparing preview…')}`);
       assert.equal(owner.of('prepare_turn').length, 0, 'nothing is prepared before the check');
       held.resolve();
-      await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. This window no longer searches the folder.')}`);
+      await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. It is outside what this window searches now.')}`);
       assert.equal(await browser.evaluate(WORK_SAYS('Checking that this window can still read these items…')), false);
 
       // A check that fails keeps the item, says so, and Preview makes it again.

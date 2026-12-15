@@ -506,13 +506,20 @@ test('tree search sends exact native node filters and refuses foreign hits befor
                 ranking:nothingFound?[]:[{index_id:index,origin:location,result_pointer:'/members/0/result/hits/0'}]};
         return {exitCode:0,class:'success',stdout:JSON.stringify({content:[{type:'text',text:JSON.stringify(body)}],structuredContent:body}),stderr:''};
     };
-    const panel = new panelApi.WorkbenchSearchPanel(f.context,{session:f.session,host:f.host,output:{appendLine(){}}});
+    const managed:unknown[][]=[];
+    const panel = new panelApi.WorkbenchSearchPanel(f.context,{session:f.session,host:f.host,output:{appendLine(){}},
+        focusIndex:async(...shown:unknown[])=>{managed.push(shown);}});
     try {
         await panel.open();
         const tree=()=>f.posted.filter(item=>item.type==='state').at(-1)?.state.tree?.nodes[0];
         f.send({type:'tree.overview'});
         await until(()=>!!tree()?.children?.[0]?.children?.[0],'expected a scoped source node');
         const source=()=>tree().children[0].children[0];
+        for(const screen of ['jobs','indexes']) f.send({type:'tree.manage',id:tree().children[0].id,screen});
+        f.send({type:'tree.manage',id:source().id,screen:'jobs'});
+        await until(()=>managed.length===3,'the index actions did not reach Management');
+        assert.deepEqual(managed.map(([screen,target])=>[screen,(target as {index:string}).index,(target as {project:string}).project]),
+            [['jobs',index,project],['indexes',index,project],['jobs',index,project]],'Jobs and logs opens the logs of the index, also from its source folder');
         f.send({type:'tree.expand',id:source().id,more:false});
         await until(()=>!!source().children?.length,'expected the listed source file');
         for(const file of [false,true]){
@@ -864,6 +871,30 @@ test('Workbench selection search reads the stored workspace scope without an act
             project_ids: [], member_availability: 'report', response_mode: 'full' });
         assert.equal(panel.snapshot().error, undefined);
         assert.equal(panel.snapshot().results.length, 4);
+    } finally { panel.dispose(); }
+});
+
+test('a passage opens and is added in a window that searches the default of its folder', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub), native = f.session.invoke;
+    const scope = { workspace: path.resolve('/workspace'), workspaceDefault: 'stored' };
+    Object.assign(f.host.windowScope, { readRoute: () => ({ state: 'workspace', ...scope }), retryScope: () => scope,
+        searchScopeSummary: () => ({ active: false }), openIndexRoots: async () => roots });
+    f.session.invoke = async (argv, ...rest) => {
+        if (argv[2] !== 'airk_find_code') return native(argv, ...rest);
+        // The request names no project. AIRK answers with the projects of the default.
+        const payload = { ...combinedPayload(), selection: { ...selectedScope, selection: { ...selectedScope.selection, owner: 'agent' } } };
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(payload) }] }) };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        const { id, origin } = panel.snapshot().results[0];
+        assert.deepEqual(origin.project_ids, [originProject]);
+        f.send({ type: 'row.open', id });
+        await until(() => !!panel.snapshot().rows?.[id]?.opened, 'the passage did not open: ' + JSON.stringify(panel.snapshot().rows));
+        f.send({ type: 'context', id, on: true });
+        await until(() => panel.snapshot().context.includes(id), 'the passage was not added');
+        assert.deepEqual(Object.values(panel.snapshot().rows?.[id]?.problems ?? {}).filter(Boolean), []);
     } finally { panel.dispose(); }
 });
 
@@ -1306,6 +1337,46 @@ test('context and pin narrow the live WindowScope without an OpenScope selector'
     }
 });
 
+test('a Code search without a usable index list says what is missing, also beside folders that have no index', async () => {
+    const list = 'AIRK could not read the list of indexed folders. Search again.';
+    for (const [name, selected, choices, expected] of [
+        ['nothing is chosen', [], { indexes: [] }, 'Choose folders for this window first.'],
+        ['the list could not be read', indexIds, undefined, list],
+        ['the chosen folders are not in the list', indexIds, { indexes: [] },
+            'AIRK could not find the folders of this window in the list of indexed folders. Choose folders for this window again.'],
+    ] as const) for (const unindexed of [false, true]) {
+        const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub), { searchScopeSummary } = f.host.windowScope;
+        Object.assign(f.host.windowScope, { searchScopeChoices: () => choices,
+            searchScopeSummary: () => ({ ...searchScopeSummary(), active: selected.length > 0, indexIds: selected }) });
+        f.stub.workspace.fs.readDirectory = async () => unindexed ? [['docs', 2]] : [];
+        const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+        await panel.open('settlement date');
+        assert.equal(panel.snapshot().error, unindexed && !selected.length
+            ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.' : expected, name);
+        assert.equal(f.invocations.length, 0, 'nothing is searched');
+        panel.dispose();
+    }
+});
+
+test('the local scoring link asks for trust in an untrusted window, and for a search otherwise', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    await panel.open();
+    f.send({ type: 'scoring.settings' });
+    await until(() => !!panel.snapshot().problem, 'the refusal did not show');
+    assert.equal(panel.snapshot().problem, 'Search the project before you review local scoring.');
+    await panel.open('settlement date');
+    f.stub.workspace.isTrusted = false;
+    f.send({ type: 'scoring.settings' });
+    await until(() => panel.snapshot().problem === 'Trust this workspace first.', 'the page did not ask for trust');
+    const opened = () => f.posted.filter(message => message.command === 'airk.management2.scoring').length;
+    assert.equal(opened(), 0);
+    f.stub.workspace.isTrusted = true;
+    f.send({ type: 'scoring.settings' });
+    await until(() => opened() === 1, 'after a search, the link opens Local scoring');
+    panel.dispose();
+});
+
 test('a cited origin outside the current WindowScope is refused before invoking I2', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
@@ -1317,7 +1388,7 @@ test('a cited origin outside the current WindowScope is refused before invoking 
     } });
     // The refusal shows on the row that was pressed.
     await panel.contextResult(result.id, true);
-    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /This window no longer searches the folder of this result\./);
+    assert.equal(panel.snapshot().rows?.[result.id]?.problems?.add?.message, 'This result is outside what this window searches now. Search again.');
     assert.equal(f.invocations.length, 1);
     assert.deepEqual(panel.snapshot().composer.items, []);
     panel.dispose();

@@ -68,6 +68,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     discoveryReads(): number;
     browserOpens: readonly (readonly string[])[];
     editorFolderOpens: readonly string[];
+    indexFromWorkbench(folder: string): Promise<void>;
     managementPanels: readonly { visible: boolean }[];
     managementMessages: readonly { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number } } }[];
     managementMessage(message: unknown): void;
@@ -125,6 +126,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
     const notifications: string[][] = [];
     const browserOpens: (readonly string[])[] = [];
     const editorFolderOpens: string[] = [];
+    let indexFromWorkbench: ((folder: string) => Promise<void>) | undefined;
     const managementPanels: { visible: boolean }[] = [];
     const managementMessages: { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number } } }[] = [];
     const pendingManagementReplies = new Map<string, () => void>();
@@ -415,7 +417,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
         } };
         if (name === './workbench/index') return {
             ...original.call(loader, name, ...args) as object,
-            registerWorkbenchVscode: () => mockRegistration,
+            registerWorkbenchVscode: (...args: unknown[]) => {
+                indexFromWorkbench = args[6] as typeof indexFromWorkbench;
+                return mockRegistration;
+            },
         };
         return original.call(loader, name, ...args);
     };
@@ -440,7 +445,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
             assert.ok(provider, 'Activation must register the AIRK view.');
             await verify({
                 provider, commands, registered, notifications, status, workbenchOpens: () => workbenchOpens, nativeStarts: () => nativeStarts,
-                browserOpens, editorFolderOpens, managementPanels, managementMessages,
+                browserOpens, editorFolderOpens, indexFromWorkbench: async folder => { await indexFromWorkbench!(folder); }, managementPanels, managementMessages,
                 managementMessage: message => { assert.ok(managementMessage); managementMessage(message); },
                 waitForManagementReply: requestId => managementMessages.some(message => message.type === 'management.admin-result' && message.requestId === requestId)
                     ? Promise.resolve() : new Promise<void>(resolve => pendingManagementReplies.set(requestId, resolve)),
@@ -720,6 +725,8 @@ test('The sidebar Add this folder sends the active workspace folder to the edito
         assert.equal(host.context('airk.setup.indexed'), false);
         await host.registered.get('airk.setupAddFolder')!();
         assert.deepEqual(host.editorFolderOpens, [atlasSetup.folder]);
+        await host.indexFromWorkbench('/workspace/payments');
+        assert.deepEqual(host.editorFolderOpens, [atlasSetup.folder, '/workspace/payments'], 'Index this folder in the Workbench keeps its folder');
         assert.deepEqual(host.browserOpens, []);
         assert.equal(host.managementSetup().facts.indexCount, 0);
     }, { setup: { ...atlasSetup, notCovered: () => true, async status() {

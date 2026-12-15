@@ -228,7 +228,7 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     let delivered = Promise.resolve();
     panel.deliver = message => delivered = delivered.then(() => browser.evaluate(
       `window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(message)} })); true`)).catch(error => { failures.push(error.message); });
-    await exercise({ browser, user: person(browser), panel, scope, host, airkctl, session, reads, requests, output, events, store, ...stub,
+    await exercise({ browser, user: person(browser), panel, scope, host, airkctl, session, reads, requests, output, events, store, workbench, ...stub,
       open: value => stub.commands.get('airk.workbench2.open')(value) });
     await delivered;
     assert.deepEqual(violations, [], 'the page stays within its Content Security Policy');

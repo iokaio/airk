@@ -90,6 +90,7 @@ test('editor connection keeps the title and navigation before the host sends sta
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
+    assert.doesNotMatch(workbenchHtml('fixture'), /settlement date|cut scene|payout|exporter patch/i, 'no role or sample question is in the page');
     await browser.observed(current + ' === "Search"');
     assert.match(await browser.evaluate('document.querySelector(".wk-title-bar").innerText'), /AIRK Workbench/);
     assert.match(await browser.evaluate('document.querySelector(".wk-main [role=status]").innerText'), /Connecting to the Workbench/);
@@ -156,6 +157,8 @@ test('the editor permission controls dispatch the native save and clear requests
     await present(false);
     const options = '[...document.querySelectorAll("details.wk-conversation-options")][0]';
     await browser.observed(options + '?.querySelector("summary")?.textContent === "Instructions and saved permission"');
+    assert.deepEqual(await browser.evaluate('[...document.querySelector(\'[data-help-action="permission-level"]\').options].map(option=>option.textContent)'),
+      ['Ask before editing', 'Edit automatically', 'Full access']);
     assert.equal(await browser.evaluate(options + '.open'), false);
     await browser.evaluate(options + '.querySelector("summary").click()');
     await browser.observed(buttonNamed('Save for this agent'));
@@ -239,7 +242,7 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       const state = {...initial,roots:[{ id: indexes[0].id, name: 'Survey guides', root: 'C:/Fixture/Survey guides' }],
         project, projects: [{ id: project, name: 'Coastal Atlas', indexes: [folderRow] }],
         tree:{binding:'fixture',label:'Coastal Atlas',nodes:[{id:'p',kind:'project',label:'Project',
-        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Some items aren\u2019t shown',partial:true}]}};
+        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root',children:[{id:'f',kind:'file',label:'survey.md',path:'fixture/root/survey.md'}]}]}],status:'Some items aren\u2019t shown',partial:true}]}};
       const present = composer => emit({ ...state, composer });
       await present(initial.composer);
       await browser.observed(buttonNamed('Browse files'));
@@ -253,6 +256,14 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       await browser.observed(index+'.querySelector(":scope > .wk-tree-status")?.textContent.replaceAll("\\u2009"," ")==="1 root · Update monitoring paused · Searched · Index status unknown"');
       const width = await browser.evaluate('(()=>{const row='+index+'.querySelector(":scope > .wk-tree-status");return {needed:row.scrollWidth,available:row.clientWidth};})()');
       assert.ok(width.needed<=width.available+1,'Expanded root status width '+JSON.stringify(width));
+      // A file of the tree opens the file itself. It is not a passage, so the tree does not add its first line.
+      const treeFile = 'document.querySelector(\'.wk-project-tree [data-tree-id="f"]\')';
+      assert.equal(await browser.evaluate(treeFile + '.textContent'), 'survey.md');
+      assert.doesNotMatch(await browser.evaluate('document.querySelector(".wk-project-tree").textContent'), /Add to context|Open cited file|First indexed line/);
+      await browser.evaluate(treeFile + '.click()');
+      await browser.evaluate(index + '.querySelector(\'[data-tree-id="i/jobs"]\').click()');
+      assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="open"||message.type==="tree.manage")'),
+        [{ type: 'open', id: 'f' }, { type: 'tree.manage', id: 'i', screen: 'jobs' }]);
 
       const attachment = JSON.stringify({ schema: 'airk.workbench.attachment/1', items: [{
         origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
@@ -272,6 +283,11 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       const preview = { request, clientId: client.id, draftRevision: composer.revision,
         binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination, effective_edit_mode: 'ask_before_editing' },
         receipt: { included_item_ids: [excerpt.nativeId], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
+      await present(composer);
+      await browser.observed(buttonNamed('Preview outgoing turn') + '?.disabled === false');
+      const pane = 'document.querySelector(".wk-agent")';
+      assert.equal(await browser.evaluate(pane + '.querySelector(\'[data-help-action="include-context"]\').parentElement.textContent.trim()'), 'Attach selected evidence (1 item)');
+      assert.doesNotMatch(await browser.evaluate(pane + '.textContent'), /sub-agents|Propose Options|Use in draft|Send screen context/i, 'the message has no control that does nothing');
       await present({ ...composer, preview });
       const review = 'document.querySelector(\'[aria-label="Outgoing message"]\')';
       await browser.observed('document.querySelector(".wk-header h1")?.textContent === "Review outgoing message" && ' + review);
@@ -282,7 +298,8 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       assert.equal(await browser.evaluate(review + '.querySelector("details").open'), false);
       assert.equal(await browser.evaluate(review + '.querySelector("details pre").textContent'), 'Cite the indexed tide measurement instructions.');
       const reviewed = 'document.querySelector(".wk-agent dl.reviewed")';
-      assert.match(await browser.evaluate(reviewed + '.innerText'), /Agent\s+Harbor Code[\s\S]*Working folder\s+C:\\Workspaces\\Coastal Atlas\\Survey guides[\s\S]*Permission\s+Ask before editing/);
+      assert.match(await browser.evaluate(reviewed + '.innerText'), /Agent\s+Harbor Code[\s\S]*Working folder\s+C:\\Workspaces\\Coastal Atlas\\Survey guides[\s\S]*Permission\s+Ask before editing[\s\S]*Billing\s+Unknown[\s\S]*Sub-agents\s+Off\. The terminal Workbench can allow them with \/subagents on\./);
+      assert.equal(await browser.evaluate(pane + '.querySelectorAll("input").length'), 0, 'Sub-agents is information, not a control');
       assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), false);
       await capture('outgoing-preview');
 
@@ -508,6 +525,22 @@ test('shipped editor cards follow native scores across indexes and restore ordin
         assert.deepEqual(await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent)'), { search: searchRead, outlines: [] });
       }
       await browser.observed('document.querySelector(".wb-citations .passage")?.innerText.includes("Full Alpha")');
+      // What the search left out waits in Details, and is said once. Above the results there is only the status line.
+      const notes = ['Outlines are limited to 25 files.', 'Local scoring was withheld because the reply could not be matched exactly to the stored workspace default.'];
+      await present({ ...state, generation: 3, initialized: true, query: 'combined', asked: { query: 'combined', kind: 'code' }, results, coverage,
+        codeScoring: scored, searchLimitNote: notes[0], scoringWithheld: notes[1], scoring: { state: 'fixture' }, scoringLines: ['Local scoring is on.'] });
+      await browser.observed(details + '?.textContent.includes(' + JSON.stringify(notes[0]) + ')');
+      const card = 'document.querySelector(".wk-work section.wk-task")';
+      assert.deepEqual(await browser.evaluate('(()=>{const card=' + card + ',list=card.querySelector(".wb-citations");return [...card.children].slice(0,[...card.children].indexOf(list)).map(node=>node.className||node.tagName);})()'),
+        ['results-head', 'DETAILS']);
+      assert.equal(await browser.evaluate(details + '.open'), false);
+      const shown = await browser.evaluate(card + '.innerText'), all = await browser.evaluate(card + '.textContent');
+      for (const note of [...notes, '2 of 3 passages scored before the time limit.']) {
+        assert.equal(shown.includes(note), false, 'closed: ' + note);
+        assert.equal(all.split(note).length, 2, 'once: ' + note);
+      }
+      await browser.evaluate(buttonNamed('Open Local scoring settings') + '.click()');
+      assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="scoring.settings")'), [{ type: 'scoring.settings' }]);
       await capture('search');
       for (const [scene, disposition, selector, text] of [
         ['search-fresh', {}, '.wk-work .empty', 'Search for a name, a setting or a question'],
@@ -520,6 +553,7 @@ test('shipped editor cards follow native scores across indexes and restore ordin
         await present({ ...state, ...disposition });
         await browser.observed('document.querySelector(' + JSON.stringify(selector) + ')?.innerText.includes(' + JSON.stringify(text) + ')');
         assert.equal(await browser.evaluate(current), 'Search');
+        assert.equal(await browser.evaluate(buttonNamed('Open Local scoring settings')), null, scene + ': scoring is offered only beside its state');
         await capture(scene);
       }
       assert.ok(!(await browser.evaluate('document.querySelector(".wk-work [role=alert]").innerText')).includes('workbench_search_unavailable'));

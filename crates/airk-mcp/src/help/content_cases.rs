@@ -593,8 +593,7 @@ fn workbench_help_states_the_current_record_disclosure() {
         "Local programs running as you can read saved records when full text is enabled.",
         "Turning it off revokes that access and invalidates older loopback cursors.",
         "Private CLI and VS Code reads can return admitted full text independently of the loopback setting.",
-        "Expand one record's details to request that record's text or excerpts.",
-        "The browser makes no details request before expansion and cannot change disclosure policy.",
+        "In the browser, choose a title or open its bookmarked address to request that record.",
         "Every `read_work` surface excludes conversation prompts, replies, attachments and hashes.",
     ] {
         assert!(body.contains(text), "missing record disclosure: {text}");
