@@ -42,6 +42,15 @@ function reviewReadUnavailable(file: unknown): boolean {
     });
 }
 
+function impactRefusal(error: NativeDiagnostic, target: string): string {
+    if (error.code === 'tool_disabled') {
+        return 'AIRK reports that this evidence tool is turned off. Keep your inputs and check again when the tool is available.';
+    }
+    const result = presentError(error, { action: 'reading this evidence', target, area: 'evidence', dispatch: 'read' });
+    return [result.message, result.nextStep, result.retryAfterSeconds ? 'Try again in ' + result.retryAfterSeconds + ' seconds.' : '']
+        .filter(Boolean).join(' ');
+}
+
 const changeNames: Record<string, string> = {
     modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed',
     untracked: 'Untracked', conflicted: 'Conflict',
@@ -230,11 +239,8 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             }
         } catch (error) {
             if (current()) {
-                const text = refusal ? presentError(refusal, { action: 'reading this evidence',
-                    target: selectedMember?.name ?? project.name, area: 'evidence', dispatch: 'read' }) : undefined;
                 setProblem(error instanceof AgentFactInputError ? error.message
-                    : refusal?.code === 'tool_disabled' ? 'AIRK reports that this evidence tool is turned off. Keep your inputs and check again when the tool is available.'
-                    : text ? [text.message, text.nextStep, text.retryAfterSeconds ? 'Try again in ' + text.retryAfterSeconds + ' seconds.' : ''].filter(Boolean).join(' ')
+                    : refusal ? impactRefusal(refusal, selectedMember?.name ?? project.name)
                     : 'AIRK could not finish this evidence read. Check again or open Jobs and logs.');
                 setRejected(seen);
             }
@@ -320,7 +326,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             </>}
             {factViews.map((view, index) => <section key={index} aria-label="Related evidence">
                 <h3><Text value={view.title} /></h3>
-                {view.facts?.error ? <p role="alert">AIRK couldn’t read this part of the selection. Check the selected folder and try again.</p>
+                {view.facts?.error ? <p role="alert">{impactRefusal(view.facts.error, view.title)}</p>
                     : view.facts ? <>
                     <p><Text value={screen === 'map' ? focusLabels[focus] : view.facts.headline} /></p>
                     {view.facts.cuts.length > 0 && <p role="status">Some evidence was omitted or could not be checked. See Details for the limits of this result.</p>}

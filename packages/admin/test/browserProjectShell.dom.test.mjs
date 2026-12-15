@@ -454,7 +454,7 @@ test('the second view of Activity reads agent facts from the chosen index, and R
   { skip: browserSkip, timeout: 80_000 }, async t => {
     let hold, crossed = false;
     let nextHeldRead;
-    let relatedDisabled = false;
+    let relatedRefusal = '';
     const sourcePath = 'src/csv.rs';
     const savedSession = 'b5'.repeat(16);
     const observedAt = 1796659200000;
@@ -512,8 +512,10 @@ test('the second view of Activity reads agent facts from the chosen index, and R
         ] }],
         total: 2, read_errors: true, candidate_basis: 'static_candidates',
       });
-      if (tool.tool === 'airk_related_code' && relatedDisabled) return {
-        status: 'tool_result', result: { isError: true, structuredContent: { error: { code: 'tool_disabled' } } },
+      if (tool.tool === 'airk_related_code' && relatedRefusal) return {
+        status: 'tool_result', result: { isError: true, structuredContent: { error: {
+          code: relatedRefusal, retryable: relatedRefusal === 'project_capacity_busy', retry_after_ms: 1900,
+        } } },
       };
       if (tool.tool === 'airk_related_code') return native({
         scope_observation: observation, schema: 'airk.agent.related/1', purpose: tool.arguments.purpose, limit_reached: 'time',
@@ -617,12 +619,17 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await select(1, 'related');
       await select(2, indexes[0].id);
       await enter('input', sourcePath, 'input');
-      relatedDisabled = true;
+      relatedRefusal = 'tool_disabled';
       await run();
       await seen('AIRK reports that this evidence tool is turned off.');
       await capture('impact-disabled', area + '.querySelector("[role=alert]")');
       assert.equal(await browser.evaluate(area + '.innerText.includes("tool_disabled")'), false);
       assert.equal(await browser.evaluate(details + '.open'), false);
+      relatedRefusal = 'project_capacity_busy';
+      await run();
+      await seen('Another project is using the available workers.');
+      await seen('Try again in 2 seconds.');
+      assert.equal(await browser.evaluate(area + '.innerText.includes("project_capacity_busy")'), false);
 
       await select(1, 'changes');
       await select(2, indexes[0].id);
@@ -643,7 +650,7 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(indexes[1].id) + ')'), false);
       await capture('project-evidence-changes-error', area + '.querySelector("[role=alert]")');
       crossed = false;
-      relatedDisabled = false;
+      relatedRefusal = '';
       const personUsingImpact = person(browser);
       const started = fixture.requests.length;
       nextHeldRead = Promise.withResolvers();
