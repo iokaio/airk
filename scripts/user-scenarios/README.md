@@ -45,3 +45,27 @@ python -B -m unittest discover -s scripts/tests -p test_user_scenario_project_gu
 ```
 
 Set `AIRK_SCENARIO_BENCHMARK=1` to include the synthetic timing test. It generates and removes its own repository with 20,000 tracked corpus files and 5,000 ignored corpus files.
+
+## Protect agent settings for A-11 to A-13
+
+Use [Protect the owner's settings](../../docs/development/testing/user-scenario-testing.md#protect-the-owners-settings) before Connect. Review which files AIRK announces for the actual Claude Code, Codex and Copilot configurations. Record exactly those paths, including paths that are absent. Use a checked common root such as the verified user's profile for user settings. Run a separate named guard when project settings live under another root. The sample paths below are for a generated fixture. Substitute only the reviewed relative settings paths.
+
+```powershell
+$scope = @('--root', $verifiedSettingsRoot, '--run', 'connect-01', '--human-sid', $verifiedHumanSid)
+python -B scripts/user-scenarios/settings_guard.py record @scope --file claude/settings.json --file codex/config.toml --file copilot/settings.json
+# Connect. Stop the settings writers before taking each observation.
+python -B scripts/user-scenarios/settings_guard.py compare @scope --observation connected
+# Compare the actual change with the announced change privately. Disconnect, then stop the writers.
+python -B scripts/user-scenarios/settings_guard.py compare @scope --observation disconnected
+# After reviewing an unexpected difference, restore from that exact observation.
+python -B scripts/user-scenarios/settings_guard.py restore @scope --observation disconnected
+python -B scripts/user-scenarios/settings_guard.py compare @scope --observation restored
+```
+
+On Linux and macOS omit `--human-sid` and run under the verified human. Use a fresh `--run` name and a fresh `--observation` name for each capture. Compare returns 0 for a match, 1 for a difference, and 2 for an unsafe or unverified observation. Output rows contain only the designated root-relative path, byte count and SHA-256. A pair of dashes represents an absent file. The list is explicit so the tool never discovers account or credential files on its own.
+
+`artifacts/agent-settings/<run>/baseline.json` contains the original bytes and private path evidence. Observation files contain hashes and metadata. Keep that folder private, and exclude it from reports, commits and shared captures. Verify its inherited access policy before recording. Inspect the semantic Connect change in a private view, and log only a redacted issue when the comparison fails. Restore reports the final byte comparison. It restores a deleted original, rewrites an altered original and removes a named file that was absent at the start and matches the reviewed observation. It preserves other paths and refuses links and hard links. Restore preserves original bytes and file mode. File timestamps and filesystem identities are outside the restoration contract.
+
+Close the agents, editors and any other settings writers before recording, comparing or restoring. Windows uses an exclusive open and refuses a conflicting handle. Unix honors advisory file locks. An ordinary Unix open without a lock is invisible to this guard. Recheck after an interrupted restore. The starting copy remains available even when a filesystem error interrupts restoration across several files.
+
+Run `python -B -m unittest discover -s scripts/tests -p test_user_scenario_settings_guard.py -v`. The tests use generated files, including an actual competing process with an exclusive handle or lock.
