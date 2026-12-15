@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 13 December 2026:** planned. Nothing has run. It starts when all ten screens have landed.
+**Status, 15 December 2026:** step 1, the code and test plan review, is under way on the frozen source `6e21450ff`. Nothing has been tested as a user yet.
 
 ## Assignments
 
@@ -100,7 +100,7 @@ Fill this in during the run.
 
 | Item | Value |
 | --- | --- |
-| Reviewed commit | |
+| Reviewed commit | `6e21450ff`. Later commits before the review change only records and tests. |
 | Candidate version, source commit and SHA-256 values | |
 | Agent CLI versions and models | |
 | Test project commit and starting record | |
