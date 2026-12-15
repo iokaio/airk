@@ -13,7 +13,7 @@ Case 13.1 opens the Activity Bar entry and checks the singleton Workbench editor
 
 Case 13.12 is an operator check in the coordinator's private desktop lane. The 10 December owner decision retired editable native requests from the editor and kept exact operations in the `airk` CLI. Browser Workbench owns the portable transfer in **Local records**. [Owner decision](../../docs/campaigns/workbench-v2/ui-fix-inventory.md#owner-decisions-on-the-interface) · [N15 operator check](../../docs/campaigns/workbench-v2/ui-manual-verification-1.9.md#run-activity-and-records)
 
-1. Confirm the coordinator's desktop lane routes browser handoffs to its private browser profile. Open the private VS Code profile against the disposable installation. In Management, apply one fixture project and one of its indexes in **Workspaces**.
+1. Confirm the coordinator's desktop lane routes browser handoffs to its private browser profile. Open the private VS Code profile against the disposable installation. In Management, apply one fixture project and one of its indexes in **Projects**.
 2. Open **Record settings**, choose **Saved searches and workflow guides**, then choose **Import saved searches and guides** and **Open browser Workbench**.
 3. Verify the new browser page is already signed in and shows **Saved records** for the exact fixture project at `/admin/spaces/<project-id>/workbench/records`. Keep the final route and a private capture as the 13.12 receipt. The 6.11 browser download and native v3 round trip cover the transfer itself.
 

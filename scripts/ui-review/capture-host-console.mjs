@@ -214,7 +214,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await shot('n09-scope-error', notices, 'Review the scope');
             await reconnectScreens();
             await start('Connect');
-            await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
+            await shot('n12-connect-client', visible, 'GitHub Copilot');
             await key('Escape', 27);
             await start('Copilot Connection');
             await shot('n13-copilot-choice', visible, 'Disable the AIRK connection for Copilot');
