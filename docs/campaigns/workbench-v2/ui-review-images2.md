@@ -2224,7 +2224,7 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 [ae]: ../../../packages/admin/src/WorkbenchEvidenceScreen.tsx
 [ai]: ../../../packages/admin/src/impact/BrowserImpact.tsx
 [ac]: ../../../packages/admin/src/BrowserComposer.tsx
-[ax]: ../../../packages/admin/src/ComposerContext.tsx
+[ax]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ComposerContext.tsx
 [rec]: ../../../packages/admin/src/ProjectRecords.tsx
 [tr]: ../../../packages/admin/src/WorkbenchRecordTransfer.tsx
 [wr]: ../../../packages/admin/src/WorkbenchRecipes.tsx
