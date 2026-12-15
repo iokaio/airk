@@ -18,7 +18,7 @@ BROWSER_CONTROLS = (
     "packages/admin/src/BrowserProjectPage.tsx", "packages/admin/src/BrowserWorkbench.tsx",
     "packages/admin/src/BrowserSearch.tsx", "packages/admin/src/BrowserContextPage.tsx",
     "packages/admin/src/ComposerContext.tsx",
-    "packages/admin/src/ProjectRecords.tsx",
+    "packages/admin/src/RecordsPage.tsx",
     "packages/ui/src/workbench/searchPage.ts", "packages/ui/src/workbench/conversation.ts",
 )
 # A control names itself in markup or in an element's properties. The conversation also takes
