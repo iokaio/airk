@@ -166,13 +166,13 @@ Remedy: [management-workbench-navigation-fix.md](management-workbench-navigation
 | --- | --- | --- | --- | --- | --- |
 | AGY-BM-03 | blocker | No Workbench link in browser Management; index detail Open Workbench suppressed; Add folder result leads nowhere | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "adding a folder shows its project without a reload and leads to the Workbench" and "Open Workbench in the menu opens the last project, the only project, or the Projects page" |
 | grok-known-03 | blocker | Open group has only Help and Project spaces; Search and Review open the same picker; empty picker dead-ends | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "Open Workbench in the menu opens the last project, the only project, or the Projects page" and "without a project, the Projects page gives the step that creates one" |
-| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Open | `55b767a9a`, `47db7ec66` | Menu and Local scoring page fixed; the old Search and Records addresses remain for SCR-05 |
-| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Open | `55b767a9a`, `47db7ec66` | Menu and Local scoring page fixed; the old Search and Records addresses remain for SCR-05 |
+| grok-003 | major | Browser "Search and evidence" and "Review" render only the project picker | Closed | `55b767a9a`, `47db7ec66`, `82f503032`, `3da3356ee` | `packages/admin/test/workbenchDelayed.dom.test.mjs`, "old Search and Review addresses preserve their named tool after the person opens a project" |
+| fable-BMG-02 | major | Search and evidence, Review and the scoring page are project pickers; scoring links in a loop | Closed | `55b767a9a`, `47db7ec66`, `82f503032`, `3da3356ee` | `packages/admin/test/workbenchDelayed.dom.test.mjs`, "old Search and Review addresses preserve their named tool after the person opens a project" |
 | ASTRA-003 | major | VS Code "Open Workbench" on an index discards the index and opens the current scope | Open | | |
 | COP-M01 | major | VS Code index "Open Workbench" opens a generic Workbench | Open | | |
 | OPUS-053 | major | Workbench "Switch workspace" and "Project picker" land on Indexes and sources | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | OPUS-034 | minor | Browser index detail never shows "Open Workbench" because `onUseScope` is not passed | Closed | `55b767a9a` | `packages/admin/test/projects.dom.test.mjs`, "an index in a project names the project and offers no second way to make it readable" and captures of the index page |
-| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Open | `55b767a9a`, `47db7ec66` | Menu and Local scoring page fixed; the old Search and Records addresses remain for SCR-05 |
+| SOL-048 | minor | Search and evidence loses its guided task when routed through the picker | Closed | `55b767a9a`, `47db7ec66`, `82f503032`, `3da3356ee` | `packages/admin/test/workbenchDelayed.dom.test.mjs`, "old Search and Review addresses preserve their named tool after the person opens a project" |
 
 ## WP-07 · Agent conversation readiness
 
@@ -284,18 +284,18 @@ Remedy: [design-sample-content-fix.md](design-sample-content-fix.md).
 | fable-VWB-07 | major | Role guides and Role menu put fixture queries into the user's project | Open | | |
 | fable-VWB-08 | major | Review flows have fixture titles, closed forms and raw-ID case inputs | Open | | |
 | OPUS-004 | major | Role guides fill sample queries; VS Code Role menu overwrites the typed query | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
-| OPUS-005 | major | Scenario launchers name the design mock's story | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
-| OPUS-019 | major | Run activity and Change reports open different screens per host | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
-| fable-BWB-05 | major | Same rail entry opens different screens in browser and VS Code | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
-| ASTRA-022 | major | Browser Change reports opens the activity trail | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
+| OPUS-005 | major | Scenario launchers name the design mock's story | Open | `47db7ec66`, `82f503032`, `3da3356ee` | The browser bundle has no story launchers; VS Code follows in the VS Code half of SCR-05 |
+| OPUS-019 | major | Run activity and Change reports open different screens per host | Open | `47db7ec66`, `82f503032`, `3da3356ee` | Browser Run activity and Change reports open Activity and Records; VS Code follows in the VS Code half of SCR-05 |
+| fable-BWB-05 | major | Same rail entry opens different screens in browser and VS Code | Open | `47db7ec66`, `82f503032`, `3da3356ee` | Browser Run activity and Change reports open Activity and Records; VS Code follows in the VS Code half of SCR-05 |
+| ASTRA-022 | major | Browser Change reports opens the activity trail | Closed | `47db7ec66`, `82f503032`, `3da3356ee` | `packages/admin/test/browserProjectShell.dom.test.mjs`, `packages/admin/test/workbenchSearch.dom.test.mjs`, "the second view of Activity reads agent facts from the chosen index, and Run activity lists a session" and "records open from clean storage, keep newer details, and Activity keeps the opened run beside its sessions" |
 | AGY-VS-09 | major | Query records opens Record settings; Assignments and Policy settings duplicate Agents | Open | | |
 | ASTRA-023 | major | VS Code Query records opens record settings, browser opens records | Open | | |
-| AGY-UI-03 | major | Case review requires typed run ID, decision ID and two SHA-256 values | Open | `46a0fab25` | The run list is built and tested; both hosts still have to pass it to the form |
-| ASTRA-032 | major | Witnessed-case flow needs an opaque run ID before any work | Open | `46a0fab25` | The run list is built and tested; both hosts still have to pass it to the form |
-| AGY-UI-04 | major | Editorial and run review start collapsed with a disabled main button | Open | `46a0fab25` | The forms list each missing input and focus its field; entry from Records follows in SCR-05 |
-| ASTRA-033 | major | Required review inputs and their reasons are hidden in Edit review | Open | `46a0fab25` | The forms list each missing input and focus its field; entry from Records follows in SCR-05 |
-| grok-042 | minor | Role-gated launchers and Compare remedies; case producer limits unexplained | Open | | |
-| SOL-033 | minor | Generic review introduced as "Review exporter patch" | Open | `47db7ec66` | The launchers left browser Search; Records and Activity follow in SCR-05 |
+| AGY-UI-03 | major | Case review requires typed run ID, decision ID and two SHA-256 values | Open | `46a0fab25`, `82f503032`, `3da3356ee` | The browser case review lists witnessed runs from the chosen folder; VS Code follows in the VS Code half of SCR-05 |
+| ASTRA-032 | major | Witnessed-case flow needs an opaque run ID before any work | Open | `46a0fab25`, `82f503032`, `3da3356ee` | The browser case review lists witnessed runs from the chosen folder; VS Code follows in the VS Code half of SCR-05 |
+| AGY-UI-04 | major | Editorial and run review start collapsed with a disabled main button | Open | `46a0fab25`, `82f503032`, `3da3356ee` | Browser Records opens the review forms; VS Code follows in the VS Code half of SCR-05 |
+| ASTRA-033 | major | Required review inputs and their reasons are hidden in Edit review | Open | `46a0fab25`, `82f503032`, `3da3356ee` | Browser Records opens the review forms; VS Code follows in the VS Code half of SCR-05 |
+| grok-042 | minor | Role-gated launchers and Compare remedies; case producer limits unexplained | Open | `82f503032`, `3da3356ee` | The browser bundle has no story launchers; VS Code follows in the VS Code half of SCR-05 |
+| SOL-033 | minor | Generic review introduced as "Review exporter patch" | Open | `47db7ec66`, `82f503032`, `3da3356ee` | The browser bundle has no story launchers; VS Code follows in the VS Code half of SCR-05 |
 | ASTRA-034 | minor | "Use … search" fills the box in the browser but runs a search in VS Code | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 
 ## WP-10 · Inspect a passage where it was selected
@@ -372,12 +372,12 @@ Remedy: [search-consistency-fix.md](search-consistency-fix.md).
 | fable-VWB-21 | minor | Tree file citation is fixed at lines 1–1 | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | SOL-018 | minor | Same tree label opens a first-line preview in the browser, the original in VS Code | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | COP-M08 | major | Tree open/add result drawn after all content with no focus or busy state | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses" |
-| AGY-BW-07 | major | Save workflow guide name hidden; imported saved search discards result; rows display-only | Open | | |
-| ASTRA-017 | major | Save workflow guide depends on an input in another closed panel | Open | | |
-| SOL-020 | major | Save workflow guide needs a name from a different disclosure | Open | | |
-| ASTRA-018 | major | Saved-search results are unusable text rows | Open | | |
-| ASTRA-049 | major | Workflow guide outcome rows cannot be selected or attached | Open | | |
-| SOL-047 | major | Guide results have locations but no source actions | Open | | |
+| AGY-BW-07 | major | Save workflow guide name hidden; imported saved search discards result; rows display-only | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "browser recipes reject out-of-scope replies and drop a pending result when the index changes" |
+| ASTRA-017 | major | Save workflow guide depends on an input in another closed panel | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "browser recipes reject out-of-scope replies and drop a pending result when the index changes" |
+| SOL-020 | major | Save workflow guide needs a name from a different disclosure | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "browser recipes reject out-of-scope replies and drop a pending result when the index changes" |
+| ASTRA-018 | major | Saved-search results are unusable text rows | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "browser recipes reject out-of-scope replies and drop a pending result when the index changes" |
+| ASTRA-049 | major | Workflow guide outcome rows cannot be selected or attached | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "browser recipes reject out-of-scope replies and drop a pending result when the index changes" |
+| SOL-047 | major | Guide results have locations but no source actions | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "browser recipes reject out-of-scope replies and drop a pending result when the index changes" |
 | fable-VWB-13 | minor | Missing indexes lists every unindexed subfolder, never the workspace folder | Open | | |
 | ASTRA-002 | major | Index this folder loses the chosen folder | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence" |
 | fable-VWB-12 | major | `openIndexing` never supplied, so Index this folder opens a generic list | Open | | |
@@ -440,16 +440,16 @@ Remedy: [browser-workbench-navigation-fix.md](browser-workbench-navigation-fix.m
 | AGY-BW-09 | major | Search options Context is a separate local list | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
 | fable-BWB-07 | minor | Second "Workbench activities" row duplicates the rail | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
 | OPUS-015 | minor | Hidden second activity row with its own Context | Closed | `47db7ec66` | `packages/admin/test/workbenchShell.dom.test.mjs`, "the Workbench shell keeps the seven destinations, state and Back without reloading" |
-| ASTRA-007 | major | Record bookmarks resolve only from this browser's history | Open | | |
-| AGY-BW-11 | minor | Record bookmark depends on `localStorage` | Open | | |
+| ASTRA-007 | major | Record bookmarks resolve only from this browser's history | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "records open from clean storage, keep newer details, and Activity keeps the opened run beside its sessions" |
+| AGY-BW-11 | minor | Record bookmark depends on `localStorage` | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, "records open from clean storage, keep newer details, and Activity keeps the opened run beside its sessions" |
 | SOL-015 | major | Compose ID does not reopen a saved conversation | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "an address of an earlier conversation says that it was not saved here, and starts a new one" |
-| ASTRA-008 | major | Saved sessions are names with no open action | Open | | |
+| ASTRA-008 | major | Saved sessions are names with no open action | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchDelayed.dom.test.mjs`, `packages/admin/test/browserProjectShell.dom.test.mjs`, "Activity discards an old session read after a newer selection and retains its roster on failed activity" and "the second view of Activity reads agent facts from the chosen index, and Run activity lists a session" |
 | ASTRA-010 | major | Tree Jobs and logs loses the index and the jobs view | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | SOL-008 | minor | Tree log action discards the selected root | Open | `47db7ec66` | Browser done; VS Code follows in SCR-03 |
 | OPUS-048 | minor | Open Local scoring settings leaves the Workbench | Closed | `47db7ec66` | `packages/admin/test/workbenchResults.dom.test.mjs`, "passages appear while outlines are pending, scored order toggles, busy index does not auto-retry, and a superseded search is dropped" |
 | fable-BWB-10 | minor | Read scope and workspace folder chooser unclear; choosing clears results | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence" |
 | OPUS-014 | minor | "Choose workspace folder" purpose unclear | Closed | `47db7ec66` | `packages/admin/test/workbenchProject.dom.test.mjs`, "Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence" |
-| ASTRA-019 | major | "Copy complete export" exports only the shown page | Open | | |
+| ASTRA-019 | major | "Copy complete export" exports only the shown page | Closed | `82f503032`, `3da3356ee` | `packages/admin/test/workbenchSearch.dom.test.mjs`, `packages/admin/test/workbenchDelayed.dom.test.mjs`, "records open from clean storage, keep newer details, and Activity keeps the opened run beside its sessions" and "a late Records list stays off Activity, and a failed continuation preserves shown rows and Details" |
 | SOL-016 | minor | Impact toggle drops Evidence desk state | Open | | |
 
 ## WP-17 · Browser Management pages
