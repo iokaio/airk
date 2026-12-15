@@ -46,16 +46,18 @@ fn recover<T>(
 ) -> Result<Option<T>, ErrorLine> {
     let mut tries = 0;
     let mut due = now();
+    let mut stop_pressed = false;
     loop {
-        let notice = if editor.idle_exit.armed(now()) {
-            format!(
-                "{}\n{}",
-                manual_notice.unwrap_or(CONNECTING),
-                super::terminal::EXIT_NOTICE
-            )
-        } else {
-            manual_notice.unwrap_or(CONNECTING).into()
-        };
+        let mut notice = manual_notice.unwrap_or(CONNECTING).to_owned();
+        for (shown, text) in [
+            (stop_pressed, super::terminal::STOP_OFFLINE),
+            (editor.idle_exit.armed(now()), super::terminal::EXIT_NOTICE),
+        ] {
+            if shown {
+                notice.push('\n');
+                notice.push_str(text);
+            }
+        }
         match poll(&notice, editor.visible())? {
             Some(Input::Interrupt) => {
                 if editor.idle_exit.press(now()) {
@@ -69,6 +71,7 @@ fn recover<T>(
                 due = now();
             }
             Some(key) => {
+                stop_pressed |= matches!(key, Input::Stop);
                 if !editor.edit_offline(key) {
                     return Ok(None);
                 }
@@ -417,6 +420,54 @@ mod tests {
     }
 
     #[test]
+    fn f8_while_disconnected_keeps_the_draft_explains_itself_and_is_never_sent_later() {
+        let clock = Instant::now();
+        for palette in [false, true] {
+            let mut editor = Editor {
+                composer: "unsent review".into(),
+                filter: palette.then(|| "exc".to_owned()),
+                ..Default::default()
+            };
+            let polls = Cell::new(0);
+            let mut notices = Vec::new();
+            let reopened = recover(
+                None,
+                &mut editor,
+                || clock + Duration::from_secs(polls.get()),
+                |notice, _| {
+                    notices.push(notice.to_owned());
+                    polls.set(polls.get() + 1);
+                    Ok((polls.get() == 1).then_some(Input::Stop))
+                },
+                || {
+                    if polls.get() < 3 {
+                        Err(super::super::channel_lost())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(reopened, Some(()), "F8 must not end the session");
+            assert_eq!(notices[0], CONNECTING);
+            let explained =
+                format!("{CONNECTING}\nA running turn cannot be stopped until AIRK reconnects.");
+            assert_eq!(notices[1..], [explained.clone(), explained]);
+
+            // An F8 that arrives while the new window is admitted is dropped as well.
+            let mut queued = [Input::Stop, Input::Character('!')].into_iter();
+            assert!(editor.drain_offline(|| Ok(queued.next())).unwrap());
+            let (composer, filter) = if palette {
+                ("unsent review", Some("exc!"))
+            } else {
+                ("unsent review!", None)
+            };
+            assert_eq!(editor.composer, composer);
+            assert_eq!(editor.filter.as_deref(), filter);
+        }
+    }
+
+    #[test]
     fn failed_reconnect_keeps_the_draft_until_retry_or_quit_and_never_replays_input() {
         let clock = Instant::now();
         let tick = Cell::new(0);
@@ -452,18 +503,16 @@ mod tests {
         .unwrap();
         assert_eq!(result, Some("unsent review"));
         assert_eq!((attempts.get(), manual_polls), (4, 2));
-        for key in [Input::Quit, Input::Stop] {
-            let mut key = Some(key);
-            let quit = recover(
-                None,
-                &mut Editor::default(),
-                Instant::now,
-                |_, _| Ok(key.take()),
-                || -> Result<(), ErrorLine> { panic!("quit must not reconnect") },
-            )
-            .unwrap();
-            assert!(quit.is_none());
-        }
+        let mut key = Some(Input::Quit);
+        let quit = recover(
+            None,
+            &mut Editor::default(),
+            Instant::now,
+            |_, _| Ok(key.take()),
+            || -> Result<(), ErrorLine> { panic!("quit must not reconnect") },
+        )
+        .unwrap();
+        assert!(quit.is_none());
         for code in [
             "service_transport",
             "service_rebind_required",

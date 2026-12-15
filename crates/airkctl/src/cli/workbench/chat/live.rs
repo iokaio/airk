@@ -790,20 +790,17 @@ impl Chat {
                 terminal::Event::Run(line) => (Input::Command, Some(line)),
                 terminal::Event::Refresh | terminal::Event::Idle => continue,
             };
-            let key = if matches!(key, Input::Interrupt) {
-                if self.active.is_some() {
-                    idle_exit.clear();
-                    *filter = None;
-                    Input::Stop
-                } else {
-                    if idle_exit.press(std::time::Instant::now()) {
-                        return Ok(());
-                    }
-                    continue;
+            let key = terminal::stop_running(key, self.active.is_some(), filter, idle_exit);
+            if matches!(key, Input::Interrupt) {
+                if idle_exit.press(std::time::Instant::now()) {
+                    return Ok(());
                 }
-            } else {
-                key
-            };
+                continue;
+            }
+            if matches!(key, Input::Stop) && self.active.is_some() {
+                // The case note stays in the composer while Stop shows its result.
+                case_note = None;
+            }
             if let Some(query) = filter.as_mut() {
                 match key {
                     _ if terminal::edit_filter(query, &key) => selected = 0,

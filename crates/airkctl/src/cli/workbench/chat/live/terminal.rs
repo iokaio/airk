@@ -38,6 +38,7 @@ pub(super) struct Editor {
 }
 
 pub(super) const EXIT_NOTICE: &str = "Press Ctrl+C again within two seconds to exit.";
+pub(super) const STOP_OFFLINE: &str = "A running turn cannot be stopped until AIRK reconnects.";
 
 pub(super) fn before_read<R>(
     screen: &Screen<'_>,
@@ -78,6 +79,44 @@ impl IdleExit {
     }
 }
 
+/// A running turn takes Ctrl+C and F8 from every view, also with the Actions list open.
+pub(super) fn stop_running(
+    key: Input,
+    active: bool,
+    filter: &mut Option<String>,
+    idle_exit: &mut IdleExit,
+) -> Input {
+    if active && matches!(key, Input::Interrupt | Input::Stop) {
+        idle_exit.clear();
+        *filter = None;
+        Input::Stop
+    } else {
+        key
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn f8_and_ctrl_c_stop_a_running_turn_behind_the_actions_list() {
+    for stop in [Input::Stop, Input::Interrupt] {
+        let mut filter = Some("/exc".to_owned());
+        let mut exit = IdleExit::default();
+        assert_eq!(
+            stop_running(stop, true, &mut filter, &mut exit),
+            Input::Stop
+        );
+        assert_eq!(filter, None, "the closed list lets the turn receive Stop");
+    }
+    // With no running turn, each key keeps its own meaning and the list stays.
+    for idle in [Input::Stop, Input::Interrupt] {
+        let mut filter = Some("/exc".to_owned());
+        let same = matches!(idle, Input::Stop);
+        let key = stop_running(idle, false, &mut filter, &mut IdleExit::default());
+        assert_eq!(matches!(key, Input::Stop), same);
+        assert_eq!(filter.as_deref(), Some("/exc"));
+    }
+}
+
 impl Editor {
     pub fn visible(&self) -> &str {
         self.filter.as_deref().unwrap_or(&self.composer)
@@ -85,7 +124,7 @@ impl Editor {
 
     // Disconnected input can edit the focused field or quit. No action is queued.
     pub fn edit_offline(&mut self, key: Input) -> bool {
-        if matches!(key, Input::Quit | Input::Stop) {
+        if matches!(key, Input::Quit) {
             return false;
         }
         if matches!(key, Input::Interrupt) {
