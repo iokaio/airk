@@ -308,9 +308,10 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       await present({ ...composer, clients: [{ ...client, editModes: ['automatic'] }], preview });
       await browser.observed('document.querySelector(".wk-agent .why")?.textContent === "Choose a permission."');
       assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), true);
-      await present({ ...composer, preview: undefined, previewStale: true });
+      await present({ ...composer, preview, previewStale: true });
       await browser.observed('document.querySelector(".wk-agent .why")?.textContent === "The draft changed. Preview it again before sending."');
-      assert.equal(await browser.evaluate(review), null, 'A preview that no longer holds leaves the review');
+      assert.match(await browser.evaluate(review + '.innerText'), /^The draft changed after this preview\./, 'the review stays and says that it is out of date');
+      assert.equal(await browser.evaluate('document.querySelector(".wk-header h1").textContent'), 'Review outgoing message');
       assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), true);
       assert.equal(await browser.evaluate(buttonNamed('Preview outgoing turn') + '.disabled'), false);
       await capture('outgoing-changed');

@@ -232,7 +232,10 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     requestAnimationFrame(() => heading.current?.focus());
   }, [packet]);
   function go(next: WorkbenchDestinationId) {
-    if (next !== destination && (c.preparing || packet && seen.current !== packet)) send({ type: 'composer.left' });
+    if (next !== destination) {
+      send({ type: 'page.left' });
+      if (c.preparing || packet && seen.current !== packet) send({ type: 'composer.left' });
+    }
     if (next === 'management') { send({ type: 'management.open', screen: 'open' }); return; }
     if (next === 'help') { send({ type: 'help' }); return; }
     setReviewOpen(false);
@@ -313,7 +316,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
         {request.skill ? <><h3>Outgoing instructions</h3><pre>{request.skill.text}</pre></> : null}
         {ui.TechnicalDetails({ value: preview!.receipt, filename: 'airk-outgoing-preview.json', allowDownload: false })}
       </details>,
-      editSelection: () => { setReviewOpen(false); setDestination('context'); },
+      editSelection: () => go('context'),
       back: () => { setReviewOpen(false); setDestination('search'); requestAnimationFrame(() => query.current?.focus()); },
     });
   })() : null;
@@ -324,6 +327,8 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     <label>Evidence attachment limit (KB) <input type="number" min={4} max={32} step="any" value={c.attachmentBudgetBytes / 1024}
       onChange={event => send({ type: 'composer.budget', bytes: Math.round(Number(event.currentTarget.value) * 1024) })} /></label>
     <p class="muted">The review of the outgoing message shows the attachment size and any omitted excerpts.</p>
+    {c.itemsCheck === 'checking' ? <p role="status">Checking that this window can still read these items…</p>
+      : c.itemsCheck ? <p role="alert">AIRK could not confirm that this window can still read these items. Preview checks them again.</p> : null}
     {c.items.map(item => <EditExcerpt key={item.id} item={item} send={send} folder={
       'screen_context' in item.origin ? '' : indexName(item.origin.index_id) ?? 'Unavailable folder'} />)}
     {!included.length ? <div class="empty"><p>No evidence is selected.</p>

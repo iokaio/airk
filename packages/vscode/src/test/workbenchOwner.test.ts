@@ -329,8 +329,8 @@ test('repeated Stop during feedback sends one frame and replies before delivery 
     assert.equal(owner.kills, 0);
     owner.reply(reviewRequestId, hostHandler({ feedback_submit: {} }));
     assert.equal((await delivery).status, 'posted');
-    assert.equal(stopped.stop_status, 'stopped');
-    assert.equal(stopped.receipt.click_id, running.receipt.click_id);
+    assert.equal(stopped!.stop_status, 'stopped');
+    assert.equal(stopped!.receipt.click_id, running.receipt.click_id);
     assert.deepEqual(sameStop, stopped);
     assert.deepEqual(owner.requests.filter(request => 'stop' in request), [expectedStop]);
     assert.equal(f.children.length, 1);
@@ -555,7 +555,7 @@ test('an answer that did not arrive stays on offer, and a read from before Stop 
     const late = concurrent.client.pendingPermissions();
     await started;
     const stopped = await concurrent.client.stop();
-    assert.equal(stopped.phase, 'terminal');
+    assert.equal(stopped!.phase, 'terminal');
     releaseRead();
     const after = await late;
     assert.equal(after.turn.phase, 'terminal', 'the read went out before Stop');
@@ -636,8 +636,8 @@ test('reads and Stop order turn state with withTurn and return ordered turn, req
     assert.equal(firstPage.turn.phase, 'waiting_for_approval');
     assert.deepEqual(firstPage.transcript, { text: 'Hello ', gap: false });
     const stopped = await f.client.stop();
-    assert.equal(stopped.phase, 'terminal');
-    assert.equal(stopped.stop_status, 'stopped');
+    assert.equal(stopped!.phase, 'terminal');
+    assert.equal(stopped!.stop_status, 'stopped');
     const afterStop = await f.client.pendingPermissions();
     assert.equal(afterStop.turn.phase, 'terminal', 'a lagging read after Stop stays terminal');
     assert.deepEqual(afterStop.permissions, []);
@@ -675,7 +675,7 @@ test('reads and Stop order turn state with withTurn and return ordered turn, req
     const earlyRead = concurrent.client.pendingPermissions();
     await started;
     const nonTerminalStop = await concurrent.client.stop();
-    assert.equal(nonTerminalStop.phase, 'streaming');
+    assert.equal(nonTerminalStop!.phase, 'streaming');
     releaseRead();
     const resolvedEarly = await earlyRead;
     assert.equal(resolvedEarly.turn.phase, 'streaming', 'read counted from when it went out, so newer non-terminal Stop wins');
@@ -688,7 +688,7 @@ test('reads and Stop order turn state with withTurn and return ordered turn, req
     assert.deepEqual(completed.permissions, []);
     stopPhase = { phase: 'terminal', stop_status: 'running', terminal_kind: 'completed' };
     const staleStop = await concurrent.client.stop();
-    assert.equal(staleStop.stop_status, 'stopped', 'stop orders its reply with withTurn');
+    assert.equal(staleStop!.stop_status, 'stopped', 'stop orders its reply with withTurn');
 });
 
 test('a refused claim or send leaves no active turn and keeps an earlier turn readable', { timeout: 10_000 }, async t => {
@@ -738,7 +738,7 @@ test('a refused claim or send leaves no active turn and keeps an earlier turn re
     await assert.rejects(f.client.send(p5, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_send_claim_expired');
     assert.equal((await f.client.pendingPermissions()).turn.receipt.click_id, firstTurn.receipt.click_id);
     const stopped = await f.client.stop();
-    assert.equal(stopped.receipt.click_id, firstTurn.receipt.click_id);
+    assert.equal(stopped!.receipt.click_id, firstTurn.receipt.click_id);
 });
 
 test('a lost reply to send throws WorkbenchSendUnconfirmedError and keeps a live turn readable or reports lost session', { timeout: 10_000 }, async t => {
@@ -769,8 +769,8 @@ test('a lost reply to send throws WorkbenchSendUnconfirmedError and keeps a live
     assert.equal(followed.turn.phase, 'streaming');
     assert.deepEqual(followed.transcript, { text: 'Running', gap: false });
     const stopped = await live.client.stop();
-    assert.equal(stopped.receipt.click_id, sentClickId);
-    assert.equal(stopped.phase, 'terminal');
+    assert.equal(stopped!.receipt.click_id, sentClickId);
+    assert.equal(stopped!.phase, 'terminal');
 
     // 2) On the real AirkctlSession, a send timeout throws WorkbenchSendUnconfirmedError and loses the session;
     //    pendingPermissions and stop then fail with code workbench_turn_lost.
@@ -817,3 +817,35 @@ test('owner Prepare preserves native context fallback and refuses a scored ID ou
     try { await assert.rejects(forged.client.prepare(draft, hex('9')), /does not match this preview/); }
     finally { forged.client.close(); forged.session.dispose(); }
 });
+
+for (const answer of ['held', 'snapshot_warning', 'refused'] as const) {
+    test(`Stop during admission gives the claim back and sends nothing, whatever AIRK answers (${answer})`, async t => {
+        let hold = false;
+        const f = factory(request => hold && request.workbench_admission_claim?.prepared ? undefined
+            : request.workbench_admission_claim?.scope_changed ? { status: 'workbench_admission_revoked' } : hostHandler(request));
+        t.after(() => f.client.close());
+        // An earlier turn is over. Nothing may reach it.
+        await f.client.send(nativePreview(await f.client.prepare(draft, '9'.repeat(32))), client, false);
+        const preview = nativePreview(await f.client.prepare(draft, '8'.repeat(32))), owner = f.children[0];
+        hold = true;
+        const sending = f.client.send(preview, client, false), refused = assert.rejects(sending,
+            error => error instanceof WorkbenchOwnerError && error.code === 'workbench_send_stopped');
+        const claim = owner.requestIds.at(-1)!, asked = owner.requests.at(-1).workbench_admission_claim.prepared;
+        assert.equal(await f.client.stop(), undefined);
+        assert.equal(await f.client.stop(), undefined, 'a second press changes nothing');
+
+        const next = f.client.prepare(draft, '7'.repeat(32));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(owner.requests.at(-1).workbench_admission_claim.prepared, asked, 'the next preview waits for the claim');
+        hold = false;
+        owner.reply(claim, answer === 'held' ? { status: 'workbench_admission_held' } : answer === 'refused'
+            ? { status: 'refused', code: 'workbench_scope_changed', retryable: false } : { status: 'snapshot_warning', sources: [] });
+        await refused;
+        assert.equal((await next as { result: { outcome: { status: string } } }).result.outcome.status, 'ready');
+        assert.deepEqual(owner.requests.slice(-2).map(request => Object.keys(request)[0]), ['workbench_admission_claim', 'prepare_turn']);
+        assert.deepEqual(owner.requests.at(-2), { workbench_admission_claim: { scope_changed: { owner_generation: hex('1'), conversation_id: asked.conversation_id } } });
+        assert.equal(owner.requests.filter(request => 'send' in request).length, 1);
+        assert.equal(owner.requests.some(request => 'stop' in request), false);
+        await assert.rejects(f.client.stop(), /no longer holds this turn/);
+    });
+}

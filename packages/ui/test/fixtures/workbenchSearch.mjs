@@ -106,7 +106,10 @@ export function respond(operation, request, indexed = false) {
   const accepted = indexed ? indexes : indexes.slice(0, 2);
   if (operation === 'project.describe') return describe(accepted);
   if (operation === 'catalog.detail') {
-    const index = accepted.find(index => index.id === request.catalog_detail.entity.id);
+    const { kind, id } = request.catalog_detail.entity, source = kind === 'source' && accepted.find(index => index.rootId === id);
+    if (source) return { detail: { namespace, revision, item: item('source', { id, index_id: source.id,
+      canonical_path: source.root, enabled: true, owner: true, aliases: [] }) } };
+    const index = accepted.find(index => index.id === id);
     return { detail: { namespace, revision, item: index ? item('index', { id: index.id, name: index.name,
       tombstone: false, source_import: 'complete', backing: { root: index.root, collection: index.collection } }) : null } };
   }

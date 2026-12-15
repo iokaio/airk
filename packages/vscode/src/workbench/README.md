@@ -25,6 +25,12 @@ the transport's error code and message.
 
 Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airk workbench owner-stdio` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
 
+A change to the draft keeps the review of its preview on view and marks it as out of date. Send stays off until the next Preview. Stop during the admission check belongs to the new click: the owner client gives the claim back and the message never reaches the agent.
+
+When the folders of the window change, Context keeps an item only where a granted project of that item still covers its source root and path in the catalog. The other items leave with a notice. Preview waits for that check, and repeats one that failed.
+
+An Open file that is still checked ends when the person goes to another page. Its result row says so, and the next press opens the file.
+
 Feedback and issue reporting opens the same panel owner form from Workbench,
 Management and the `AIRK: Feedback and Issue Reporting` command. The native
 owner supplies the form schema, pinned `github.com/iokaio/airk-feedback`

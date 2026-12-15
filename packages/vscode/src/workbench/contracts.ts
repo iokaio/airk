@@ -142,6 +142,8 @@ export interface ComposerState {
     readonly attachmentBudgetBytes: number;
     readonly askBeforeEditing: boolean;
     readonly items: readonly ContextDraft[];
+    /** Whether the folders that this window has now still cover the items. Without it they do. */
+    readonly itemsCheck?: 'checking' | 'failed';
     readonly clients: readonly ComposerClient[];
     readonly selectedClient: string;
     readonly preview?: PreviewProjection;
@@ -163,6 +165,7 @@ export interface ComposerState {
     readonly permissionUnknown?: boolean;
     readonly changingPermission?: boolean;
     readonly preparing?: boolean;
+    /** The draft changed after `preview`. It stays on view and cannot be sent. */
     readonly previewStale?: boolean;
     readonly stopping?: boolean;
     readonly answering?: readonly string[];
@@ -306,6 +309,8 @@ export type WebviewMessage =
     | { readonly type: 'composer.instructions'; readonly base: boolean; readonly activity: string }
     | { readonly type: 'composer.folder'; readonly path: string }
     | { readonly type: 'composer.left' }
+    /** The person went to another page, so a file that is still checked no longer takes the editor. */
+    | { readonly type: 'page.left' }
     | { readonly type: 'composer.helpChat'; readonly enabled: boolean }
     | { readonly type: 'composer.budget'; readonly bytes: number }
     | { readonly type: 'composer.client'; readonly id: string }
@@ -396,7 +401,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             if (row.scope === undefined) return {type:'search', query, kind};
             return typeof row.scope === 'string' && /^idx_[a-f0-9]{32}$/.test(row.scope) ? {type:'search', query, kind, scope:row.scope} : undefined;
         }
-        case 'search.more': case 'search.clear': case 'folders.find': case 'folders.close': case 'setup.next': case 'setup.folders': case 'composer.left':
+        case 'search.more': case 'search.clear': case 'folders.find': case 'folders.close': case 'setup.next': case 'setup.folders': case 'composer.left': case 'page.left':
             return keys.length === 1 ? { type: row.type } : undefined;
         case 'row.open': case 'row.close':
             return keys.length === 2 && resultId(row.id) ? { type: row.type, id: row.id } : undefined;

@@ -394,6 +394,7 @@
     {"kind":"vscode_action","id":"composer.folder","topic":"workbench-workspaces","owner":"WP-21","reason":"The Working folder menu is not described"},
     {"kind":"vscode_action","id":"collapse","topic":"workbench-conversation","owner":"WP-21","reason":"Collapsing and reopening the conversation is not described"},
     {"kind":"vscode_action","id":"composer.left","topic":"workbench-preview","owner":"WP-21","reason":"Leaving the review before it is ready, which stops the preview, is not described"},
+    {"kind":"vscode_action","id":"page.left","topic":"workbench-search","owner":"WP-21","reason":"Going to another page, which ends an Open file that is still checked, is not described"},
     {"kind":"browser_screen","id":"search","topic":"workbench-search","owner":"WP-21","reason":"The topic names \"Search across indexes\", a workspace folder list and the role guide, which the Search page no longer has"},
     {"kind":"browser_screen","id":"evidence","topic":"workbench-evidence","owner":"WP-21","reason":"The topic describes keeping an excerpt for chat and says nothing about the Evidence page"},
     {"kind":"browser_menu","id":"search","topic":"workbench-search","owner":"WP-21","reason":"The topic names \"Search across indexes\", a workspace folder list and the role guide, which the Search page no longer has"},

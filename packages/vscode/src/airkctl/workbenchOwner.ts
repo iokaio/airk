@@ -78,6 +78,9 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private conversationId = id();
     private readonly previews = new Map<string, PreviewOwner>();
     private activeAttempt?: ActiveAttempt;
+    /** The click that AIRK is asked to admit. It has no turn yet, and Stop belongs to it. */
+    private admitting?: { stopped: boolean; readonly conversationId: string; readonly settled: Promise<unknown> };
+    private releasing?: Promise<void>;
     private feedbackSubmitting = false;
     private feedbackClosed?: () => void;
     private readonly listener: { dispose(): void };
@@ -190,7 +193,10 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         const scope = draft.scope;
         if (!scope) throw invalid('The native selected-scope observation is unavailable.');
         if (!draft.client) throw invalid('Choose a verified Workbench client before Preview.');
-        const channel = await this.ensure(), generation = this.generation, conversationId = this.conversationId;
+        const channel = await this.ensure();
+        // Giving back a stopped click ends every preview of the conversation, so the next one is made after that.
+        await this.releasing;
+        const generation = this.generation, conversationId = this.conversationId;
         this.requireFeedbackIdle();
         this.previews.clear();
         const revision = String(viewedRevision && /^[0-9a-f]{32}$/.test(String(viewedRevision)) ? viewedRevision : id());
@@ -240,12 +246,15 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)
             || !preview.binding || JSON.stringify(preview.binding) !== JSON.stringify(pending.binding)) throw invalid('The prepared Workbench binding changed before Send.');
         pending.claimed = true;
-        const held = await this.request(channel, { workbench_admission_claim: { prepared: {
+        const claim = this.request(channel, { workbench_admission_claim: { prepared: {
             conversation_id: pending.conversationId, click_id: pending.clickId, packet_id: pending.packet.packet_id,
             // The broker uses the approved selection to take a fresh native observation.
             current_scope: pending.previewBinding.scope, preview_binding: pending.previewBinding,
             ...(preview.snapshotWarnings?.length ? {send_anyway: true} : {}),
         } } });
+        const admitting = this.admitting = { stopped: false, conversationId: pending.conversationId, settled: claim.catch(() => {}) };
+        const held = await claim.catch(error => { if (!admitting.stopped) throw error; }).finally(() => { if (this.admitting === admitting) this.admitting = undefined; });
+        if (admitting.stopped || !held) throw new WorkbenchOwnerError('workbench_send_stopped', 'This Send was stopped before it started.');
         if (held.status === 'snapshot_warning') {
             pending.claimed = false;
             throw new WorkbenchSnapshotWarningError(held.sources);
@@ -300,8 +309,18 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         return attempt.turn!;
     }
 
-    async stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot> {
-        const attempt = this.activeAttempt, channel = this.channel;
+    /** Answers with the stopped turn, or with nothing when the click was not admitted yet and never goes to the agent. */
+    async stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot | undefined> {
+        const attempt = this.activeAttempt, channel = this.channel, admitting = this.admitting;
+        if (admitting) {
+            if (turn) throw invalid('The Stop request crossed a Workbench turn.');
+            if (!admitting.stopped) {
+                admitting.stopped = true;
+                this.activeAttempt = undefined;
+                this.releasing = admitting.settled.then(() => this.release(channel, admitting.conversationId));
+            }
+            return undefined;
+        }
         if (!attempt || !channel?.current() || attempt.generation !== this.generation || attempt.conversationId !== this.conversationId)
             throw new WorkbenchOwnerError('workbench_turn_lost', 'AIRK no longer holds this turn.');
         if (turn && (turn.receipt.click_id !== attempt.clickId || turn.receipt.conversation_id !== attempt.conversationId))
@@ -316,6 +335,12 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
                 return attempt.turn!;
             }).finally(() => { attempt.stopping = undefined; });
         return attempt.stopping;
+    }
+
+    /** Gives back a claim that is not used. One that cannot be given back lapses in AIRK by itself. */
+    private async release(channel: WorkbenchOwnerChannel | undefined, conversation_id: string): Promise<void> {
+        if (!channel || channel.hello.status !== 'hello') return;
+        await this.request(channel, { workbench_admission_claim: { scope_changed: { owner_generation: channel.hello.owner_id, conversation_id } } }).catch(() => {});
     }
 
     async feedbackForm(): Promise<WorkbenchFeedbackForm> {
@@ -414,7 +439,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private reset(): void {
         if (this.leaseTimer) clearTimeout(this.leaseTimer);
         this.leaseTimer = undefined; this.channel = undefined; this.opening = undefined;
-        this.previews.clear(); this.activeAttempt = undefined; this.conversationId = id(); this.generation++;
+        this.previews.clear(); this.activeAttempt = undefined; this.admitting = undefined; this.conversationId = id(); this.generation++;
     }
     private scheduleRenewal(channel: WorkbenchOwnerChannel, leaseMs: number): void {
         if (!leaseMs || this.closed || channel !== this.channel || !channel.current()) return;

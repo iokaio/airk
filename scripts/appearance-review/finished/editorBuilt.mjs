@@ -114,11 +114,15 @@ export const built = {
     ready: `!!${PANE_BUTTON('Preparing preview…')}` },
   review: { steps: async context => { await withSearch(context); await previewed(context.user); }, ready: '!!document.querySelector(\'main section[aria-label="Outgoing message"]\')' },
   'review-changed': { steps: async context => {
-      await withSearch(context); await previewed(context.user);
-      await context.user.press(WORK_BUTTON('Back to search'));
-      await context.user.type(MESSAGE_BOX, ' Also name the tests.');
+      const { user } = context;
+      await withSearch(context);
+      await user.press(IN_ROW(1, '+ Add to context')); await user.press(IN_ROW(1, '✓ In context · Remove'));
+      await previewed(user);
+      // The draft changes while its review is on view, and the message can then be edited beside it.
+      await user.press(WORK_BUTTON('Restore'));
+      await user.type(MESSAGE_BOX, MESSAGE + ' Also name the tests.');
     },
-    ready: `${WORK_SAYS('The draft changed. Preview it again before sending.')} || ${PANE_SAYS('The draft changed. Preview it again before sending.')}` },
+    ready: `${WORK_SAYS('The draft changed after this preview.')} && ${PANE_SAYS('The draft changed. Preview it again before sending.')}` },
   running: { steps: async context => { await withSearch(context); await sent(context.user); context.owner.pushEvent({ kind: 'output', text: 'Reading src/config/retry.ts…' }); },
     ready: `!!${PANE_BUTTON('Stop')} && ${REPLY}?.innerText.includes('Reading')` },
   permission: { steps: async context => { await withSearch(context); await sent(context.user); context.owner.pushEvent(permission); }, ready: `!!${ASK}` },

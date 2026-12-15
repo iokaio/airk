@@ -40,6 +40,10 @@ const OPEN_BYTES = 32768;
 const ITEMS_FULL = 'Agent chat context holds up to 128 items.';
 const FOLDERS_CHANGED = 'The folders of this window changed.';
 const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
+const FILE_LEFT = 'You left the page before the file was ready. Open it again.';
+const STOPPED_EARLY = 'Stopped before the message was sent. Preview it again to send it.';
+const ITEMS_UNCONFIRMED = 'AIRK could not confirm that this window can still read the selected evidence. Try Preview again.';
+const itemsLeft = (count: number): string => (count === 1 ? '1 item' : count + ' items') + ' left the context. This window no longer searches the folder.';
 /** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
 const CONVERSATION_COLLAPSED = 'airk.workbench.conversationCollapsed';
 const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
@@ -184,6 +188,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly rowTickets = new Map<string, number>();
     private ticket = 0;
     private openingFile = 0;
+    /** The file that is checked before it opens. */
+    private checkingFile?: { readonly id: string; readonly request: number; readonly row: boolean };
+    private itemsTicket = 0;
+    private itemsRead?: Promise<void>;
     private folderTicket = 0;
     /** Passages that are read to be added. Another search does not end them. */
     private readonly adding = new Map<string, { pinned: boolean; readonly row: SearchLocation }>();
@@ -247,7 +255,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.searchRequest++;
         this.cancelRead();
         this.evidenceTools.cancel();
-        this.composer({});
+        this.composer({ preview: undefined });
         const { query, composer, feedback, navigation, collapsed, notices, turnActivity } = this.state;
         this.state = { ...blankState(), generation: ++this.generation, project: id, query, composer, feedback, navigation, collapsed, notices, turnActivity };
         this.send();
@@ -321,7 +329,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
-                    this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++;
+                    this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++; this.itemsTicket++;
                     this.state = { ...blankState(), generation: this.generation, query: this.state.query, collapsed: this.collapsedBefore() };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
@@ -343,19 +351,51 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         // Nothing is known while the service restarts. The evidence waits for the next folders.
         const identity = record(this.deps.host.windowScope.retryScope()).scope_identity;
         const items = !selection ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
-            ? identity === origin.screen_context.read_scope_id : selection.index_ids.includes(origin.index_id));
+            ? identity === origin.screen_context.read_scope_id : selection.index_ids.includes(origin.index_id)
+                && (!origin.project_ids.length || origin.project_ids.some(id => selection.project_ids.includes(id))));
         const gone = composer.items.filter(item => !item.removed && !items.includes(item)).length;
         const said = [...notices ?? [], ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED)),
-            ...(gone ? [(gone === 1 ? '1 item' : gone + ' items') + ' left the context. This window no longer searches the folder.'] : [])];
+            ...(gone ? [itemsLeft(gone)] : [])];
         this.adding.clear();
         const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, ...draft } = composer;
         this.state = { ...blankState(), generation: this.generation, query, collapsed, notices: said,
             project: project && selection?.project_ids.includes(project) ? project : undefined,
             ...(searching ? { problem: FOLDERS_CHANGED + ' Search again.' } : {}),
-            composer: { ...draft, items, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: false,
+            composer: { ...draft, items, itemsCheck: undefined, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: false,
                 answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, problem: undefined, hint: undefined,
                 ...(running ? { turn, submission, sending, unconfirmed, stopping, earlierScope: true } : { turn: undefined, submission: undefined, sending: false }) } };
         this.send();
+        this.checkItems();
+    }
+    /**
+     * A project can stay while its folders change. The catalog says which items the window still covers, and under which
+     * of their projects. The others leave. Until that is known, nothing is prepared with them.
+     */
+    private checkItems(): void {
+        const owner = this.deps.host.windowScope, ticket = ++this.itemsTicket;
+        const held = this.state.composer.items.flatMap(({ nativeId, origin }) => 'screen_context' in origin ? [] : [{ nativeId, origin }]);
+        this.itemsRead = undefined;
+        if (!held.length || !owner.managementSelection?.()?.project_ids.length || !owner.admittingProjects) {
+            if (this.state.composer.itemsCheck) this.turn({ itemsCheck: undefined });
+            return;
+        }
+        const read = owner.admittingProjects(held.map(item => item.origin)), latest = () => !this.disposed && ticket === this.itemsTicket;
+        this.turn({ itemsCheck: 'checking' });
+        this.itemsRead = read.then(projects => {
+            if (!latest()) return;
+            const admitted = new Map(held.map(({ nativeId, origin }, at) => [nativeId, origin.project_ids.length
+                ? origin.project_ids.filter(id => projects[at].includes(id)) : projects[at]]));
+            const { items } = this.state.composer, kept = items.flatMap(item => {
+                const found = admitted.get(item.nativeId);
+                if (!found || 'screen_context' in item.origin) return [item];
+                return !found.length ? [] : found.length === item.origin.project_ids.length ? [item] : [{ ...item, origin: { ...item.origin, project_ids: found } }];
+            });
+            const gone = items.filter(item => !item.removed && admitted.get(item.nativeId)?.length === 0).length;
+            if (gone) this.state = { ...this.state, notices: [...this.state.notices ?? [], itemsLeft(gone)] };
+            // A preview that waits for this goes on, unless it would now go out with less than the person chose.
+            if (gone) this.composer({ items: kept, itemsCheck: undefined });
+            else this.turn({ items: kept, itemsCheck: undefined });
+        }, () => { if (latest()) this.turn({ itemsCheck: 'failed' }); });
     }
 
     /** A window whose folder is indexed gets its own scope, so that opening the Workbench is enough to search. */
@@ -793,14 +833,29 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const request = ++this.openingFile, prior = Object.entries(this.state.rows ?? {}).find(([, row]) => row.openingFile)?.[0];
         if (prior) this.row(prior, { openingFile: false });
         const shown = this.row(id, { openingFile: true }, 'file');
+        this.checkingFile = { id, request, row: shown };
         try {
-            await this.openResult(id, false, () => request === this.openingFile);
+            await this.openResult(id, false, () => {
+                if (request !== this.openingFile) return false;
+                this.checkingFile = undefined;
+                return true;
+            });
             if (request === this.openingFile) this.row(id, { openingFile: false });
         } catch (error) {
             if (request !== this.openingFile) return;
             if (!shown) throw error;
             this.row(id, { openingFile: false }, 'file', { message: messageOf(error) });
         }
+    }
+    /** A file that is still checked when the person goes to another page stays closed, and its row says so. */
+    private leaveFile(): void {
+        const file = this.checkingFile;
+        this.checkingFile = undefined;
+        if (!file || file.request !== this.openingFile) return;
+        this.openingFile++;
+        if (file.row) { this.row(file.id, { openingFile: false }, 'file', { message: FILE_LEFT }); return; }
+        this.state = { ...this.state, problem: FILE_LEFT };
+        this.send();
     }
     /** The last press on a row decides. What an earlier one finds later is dropped. */
     private press(id: string): () => boolean {
@@ -1100,12 +1155,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.composer({ clients: this.state.composer.clients.map(client => ({ ...client, workingDirectory: message.path })) });
             return;
         }
+        if (message.type === 'page.left') { this.leaveFile(); return; }
         if (message.type === 'composer.left') {
             const { preparing, preview } = this.state.composer;
             if (!preparing && !preview) return;
             // Send stays off until the person has seen what goes out.
             this.cancelPreview();
-            this.turn({ preview: undefined, problem: LEFT_EARLY });
+            this.turn({ preview: undefined, previewStale: false, problem: LEFT_EARLY });
             return;
         }
         if (message.type === 'composer.skill') {
@@ -1189,11 +1245,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'feedback.submit') { await this.submitFeedback(message.reviewId); return; }
     }
 
-    /** Something that the message goes out with changed. A preview that was read no longer holds. */
+    /** Something that the message goes out with changed. Its preview stays on view, marked as out of date, and cannot be sent. */
     private composer(change: Partial<ComposerState>): void {
         const { preview, preparing, previewStale, revision } = this.state.composer;
         this.cancelPreview();
-        this.turn({ previewStale: previewStale || !!preview || !!preparing, problem: undefined, ...change, revision: revision + 1, preview: undefined, previewError: undefined });
+        this.turn({ previewStale: previewStale || !!preview || !!preparing, problem: undefined, preview: preview?.blocked ? undefined : preview,
+            ...change, revision: revision + 1, previewError: undefined });
     }
     /** What the page shows of the agent and its turn. The message that goes out stays the same. */
     private turn(change: Partial<ComposerState>): void {
@@ -1434,9 +1491,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || latest.recording_address?.index_id!==address.index_id || latest.recording_address?.session_id!==address.session_id) {
                 throw Error('The recorded turn changed during the trail read.');
             }
-            // The read of the turn took its news with it, so the page shows that too.
-            this.observed(observed);
+            // The read of the turn took its news with it, so the page shows that too. It comes last: an ended turn is read once more.
             show({page,more:!!cursor});
+            this.observed(observed);
         } catch(error) {
             if(current()) show({failure:failureOf(error).transport ? 'AIRK could not reach its local service.' : messageOf(error)});
         } finally {session.close();}
@@ -1455,9 +1512,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.maybeReadTurnActivity(result.turn);
     }
     private maybeReadTurnActivity(turn: import('../generated/i2').WorkbenchTurnSnapshot): void {
-        if (this.state.composer.earlierScope || !turn.recording_address || this.state.turnActivity?.reading) return;
+        if (this.state.composer.earlierScope || !turn.recording_address) return;
         const key = turn.receipt.click_id + ':' + (turn.phase === 'terminal' ? 'terminal' : 'live');
         if (this.activityAutoRead === key) return;
+        // A read that is still pending belongs to its own turn. It holds up neither the next turn nor the last read of an ended one.
         if (turn.phase !== 'terminal' && this.state.turnActivity?.click === turn.receipt.click_id) return;
         this.activityAutoRead = key;
         void this.readTurnActivity();
@@ -1478,7 +1536,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const sent = submission?.preview.request?.prompt ?? '';
         const said = [...(sent ? [{ role: 'user' as const, text: sent, kept: false }] : []), ...(transcript?.text ? [{ role: 'assistant' as const, text: transcript.text, kept: false }] : [])];
         // An answered message is done. After a stop or a failure it stays, to be sent again.
-        this.composer({ ...over, history: [...history, ...said].slice(-KEPT_HISTORY), previewStale: false,
+        this.composer({ ...over, history: [...history, ...said].slice(-KEPT_HISTORY), preview: undefined, previewStale: false,
             ...(turn.terminal_kind === 'completed' && prompt === sent ? { prompt: '' } : {}) });
     }
     /** Reads the turn until it ends. A read that fails is made again, and the page says so meanwhile. Answers whether the turn was read. */
@@ -1595,9 +1653,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         return scope;
     }
     private async preparePreview(): Promise<void> {
-        const captured = ++this.previewGeneration;
-        this.turn({ preparing: true, preview: undefined, previewError: undefined, previewStale: false, problem: undefined });
+        const captured = ++this.previewGeneration, { preview: prior, previewStale } = this.state.composer;
+        // A review that is out of date stays on view until the next one replaces it.
+        const shown = previewStale && prior ? { preview: prior, previewStale: true } : { preview: undefined, previewStale: false };
+        this.turn({ preparing: true, ...shown, previewError: undefined, problem: undefined });
         try {
+            if (this.state.composer.itemsCheck === 'failed') this.checkItems();
+            await this.itemsRead;
+            if (captured !== this.previewGeneration || this.disposed) return;
+            if (this.state.composer.itemsCheck) throw new Error(ITEMS_UNCONFIRMED);
             this.workingDirectory();
             if (!this.state.composer.clients.length) throw new Error('Choose or refresh clients before Preview.');
             const scope = await this.readScope();
@@ -1613,16 +1677,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }
             const bound = { ...result, draftRevision: revision, clientId: composer.selectedClient,
                 askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, draftDigest: this.digestDraft(composer, scope) };
-            this.turn({ preparing: false, preview: bound, consumedPacketId: undefined, previewError: undefined });
+            this.turn({ preparing: false, preview: bound, previewStale: false, consumedPacketId: undefined, previewError: undefined });
         } catch (error) {
             if (captured !== this.previewGeneration || this.disposed) return;
-            this.turn({ preparing: false, preview: undefined, previewError: messageOf(error) });
+            this.turn({ preparing: false, ...shown, previewError: messageOf(error) });
         }
     }
     private async sendTurn(): Promise<void> {
         if (this.state.composer.sending) return;
         if (turnRunning(this.state.composer)) throw new Error('A turn is still running. Stop it, or wait until it ends.');
         this.workingDirectory();
+        if (this.state.composer.previewStale) throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The approved draft changed. Preview again before Send.');
         const preview = this.state.composer.preview, client = this.state.composer.clients.find(item => item.id === this.state.composer.selectedClient);
         if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? `Send is blocked: ${preview.blocked.reason}.` : 'Preview and freeze the native packet before Send.');
         if (!client) throw new Error('Choose a verified client before Send.');
@@ -1669,13 +1734,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.maybeReadTurnActivity(turn);
             if (this.panel) void this.readTurn();
         } catch (error) {
+            if (this.state.composer.submission !== submission || this.disposed) return;
             if (error instanceof WorkbenchSnapshotWarningError) {
                 const current = !this.disposed && generation === this.previewGeneration && this.state.composer.revision === preview.draftRevision;
                 this.turn({ ...earlier, sending: false, submission: undefined,
                     consumedPacketId: undefined, preview: current ? {...preview, snapshotWarnings: error.sources} : undefined });
                 return;
             }
-            if (this.state.composer.submission !== submission || this.disposed) return;
             if (error instanceof WorkbenchSendUnconfirmedError) {
                 // The agent may have the message. The turn says so, and until then nothing is sent again.
                 this.turn({ sending: false, unconfirmed: true, hint: SEND_UNCONFIRMED });
@@ -1699,6 +1764,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         try {
             const stopped = await this.nativePort().stop(turn);
             if (!current()) return;
+            if (!stopped) {
+                // The message never went out, so there is no turn to follow. The earlier one has ended and does not come back.
+                if (this.state.composer.earlierScope) this.closeNative();
+                this.turn({ submission: undefined, turn: undefined, transcript: undefined, sending: false, stopping: false, problem: STOPPED_EARLY,
+                    ...(this.state.composer.earlierScope ? { earlierScope: false, checked: false } : {}) });
+                return;
+            }
             this.turn({ turn: stopped, stopping: false, sending: false });
         } catch (error) {
             if (!current()) return;

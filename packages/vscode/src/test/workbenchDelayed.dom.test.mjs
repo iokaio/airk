@@ -13,7 +13,7 @@ import {
   ACTIVITY, ASK, ASK_CHOOSABLE, ASK_CHOICES, CONTEXT_COUNT, IN_ROW, LATEST,
   MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, OPTIONS_DRAWER,
   PANE_ALERTS, PANE_BUTTON, PANE_MENU, PANE_SAYS, PANE_TEXT, REVIEW, REPLY,
-  ROW, ROWS, ROW_TEXT, SEARCH_BOX, waitUntil, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS,
+  addPassages, previewAndSend, ROW, ROWS, ROW_TEXT, SEARCH_BOX, searchFor, waitUntil, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS,
 } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
@@ -1072,3 +1072,312 @@ test('24. tool activity joins multiple trail pages oldest first and keeps prior 
     },
   });
 });
+
+const completed = owner => {
+  Object.assign(owner.state, { phase: 'terminal', stop: 'stopped', terminal: 'completed' });
+  owner.pushEvent({ kind: 'turn', turn: owner.turn() });
+};
+const sendTurn = async (owner, user, count, prompt) => {
+  await user.see(`${MESSAGE_BOX}?.disabled === false`);
+  await previewAndSend(user, prompt);
+  await waitUntil(() => owner.of('send').length === count, 'Send ' + count + ' reached the agent helper');
+};
+const exitEvent = (owner, sessionId, code) => trailEvent({ id: 'exit-' + code, indexId: exporter.id, sessionId, turnId: owner.state.clickId,
+  event: { kind: 'command_exit', termination: { kind: 'exit', code } } });
+
+// Case 25: the draft changes while its review is on view (drawing 31)
+test('25. a draft that changes keeps its review on view, says so, and turns Send off until the next preview', options, async () => {
+  const owner = ownerChannel();
+  await withEditorTurns(owner, async ({ browser, user }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await user.press(IN_ROW('Importer', '✓ In context · Remove'));
+    await user.see(CONTEXT_COUNT(1));
+    await user.type(MESSAGE_BOX, msg);
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW} && !!${MAIN_BUTTON('Restore')} && ${PANE_BUTTON('Send')}.disabled === false`);
+
+    await user.press(MAIN_BUTTON('Restore'));
+    await user.see(WORK_SAYS('The draft changed after this preview.'));
+    await user.see(PANE_SAYS('The draft changed. Preview it again before sending.'));
+    assert.deepEqual(await browser.evaluate(`({ heading: ${MAIN_HEADING}, said: ${REVIEW}.querySelector('.said').textContent, restore: !!${MAIN_BUTTON('Restore')},
+      edit: !!${MAIN_BUTTON('Edit selection')}, back: !!${MAIN_BUTTON('Back to search')}, send: ${PANE_BUTTON('Send')}.disabled })`),
+    { heading: 'Review outgoing message', said: msg, restore: false, edit: true, back: true, send: true });
+
+    // The message can be changed beside the review. The review keeps what was prepared.
+    await user.type(MESSAGE_BOX, msg + ' Name the tests.');
+    await user.see(`${MESSAGE_BOX}.value === ${JSON.stringify(msg + ' Name the tests.')}`);
+    assert.equal(await browser.evaluate(`${REVIEW}.querySelector('.said').textContent`), msg);
+    assert.equal(owner.of('send').length, 0);
+
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`${REVIEW}?.querySelector('.said').textContent === ${JSON.stringify(msg + ' Name the tests.')} && ${PANE_BUTTON('Send')}.disabled === false`);
+    assert.equal(await browser.evaluate(WORK_SAYS('The draft changed after this preview.')), false);
+    await user.press(PANE_BUTTON('Send'));
+    await waitUntil(() => owner.of('send').length === 1, 'the new preview was sent');
+    assert.equal(owner.of('send')[0].packet.prompt, msg + ' Name the tests.');
+  });
+});
+
+// Case 26: the window's grant changes under passages that are already in Context
+const otherProject = 'prj_' + '2b'.repeat(16);
+/** The catalog of a window whose folders can change: `scopes()` names each membership and its path. */
+const membershipsOf = scopes => method => {
+  const asked = method.catalog_page?.request;
+  if (asked?.kind !== 'projects' && asked?.kind !== 'memberships') return undefined;
+  const items = asked.kind === 'projects'
+    ? [[project, 'Developer fixtures'], [otherProject, 'Public guides']].map(([id, name]) => ({ kind: 'project', value: { id, name } }))
+    : scopes().filter(([id, index]) => (!asked.project_id || asked.project_id === id) && (!asked.index_id || asked.index_id === index.id))
+      .map(([id, index, path]) => ({ kind: 'membership', value: { project_id: id, index_id: index.id, scope: [{ source_root_id: index.rootId, kind: 'subtree', path }] } }));
+  for (const { value } of items) Object.assign(value, { revision: 1, definition_revision: 1, source_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [] });
+  return { status: 'catalog_page', page: { namespace, revision, items, continuation: null } };
+};
+/** Chooses folders as Management does. `granted` runs when AIRK grants them, before the Workbench hears of it. */
+const regrant = async (scope, session, selection, identity, granted = () => {}) => {
+  session.scopeSelect = async asked => {
+    granted();
+    return { status: 'scope', scope_identity: identity.repeat(32), catalog_revision: asked.expected_catalog_revision, expires_at_ms: Date.now() + 3_600_000 };
+  };
+  await scope.applyManagementSelection(selection, { namespace, revision });
+};
+
+test('26. a passage leaves Context when the window no longer searches its project, also when its folder is still searched', options, async () => {
+  const whole = indexes.map(index => [project, index, '']);
+  await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter']);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('src/csv.rs')}`);
+
+    await regrant(scope, session, { project_ids: [otherProject], index_ids: [exporter.id] }, '84');
+    await user.see(`${CONTEXT_COUNT(0)} && ${WORK_SAYS('1 item left the context. This window no longer searches the folder.')}`);
+    assert.equal(await browser.evaluate(WORK_SAYS('src/csv.rs')), false);
+  }, { control: membershipsOf(() => [...whole, [otherProject, exporter, 'public']]) });
+});
+
+test('26b. a passage leaves Context when its project no longer covers its path, and the others stay', options, async () => {
+  let path = '';
+  await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session, panel }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('src/csv.rs')}`);
+    path = 'sr';
+    await regrant(scope, session, { project_ids: [project] }, '84');
+    await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. This window no longer searches the folder.')}`);
+    assert.deepEqual(panel.posted.at(-1).state.composer.items.map(item => item.origin.index_id), [importer.id], 'a longer folder name does not count');
+
+    // The folder itself, and the exact file, are both enough.
+    path = 'src';
+    await regrant(scope, session, { project_ids: [project], index_ids: [importer.id] }, '85');
+    await waitUntil(() => panel.posted.at(-1).state.composer.itemsCheck === undefined, 'the check ended');
+    assert.equal(await browser.evaluate(CONTEXT_COUNT(1)), true);
+  }, { control: membershipsOf(() => [[project, exporter, path], [project, importer, path && 'src/csv.rs']]) });
+});
+
+test('26c. Preview waits until AIRK has checked the items in Context, and checks again after a failure', options, async () => {
+  let paths = { [exporter.id]: '', [importer.id]: '' }, held, refuse = false, granted;
+  const owner = ownerChannel(), catalog = membershipsOf(() => indexes.map(index => [project, index, paths[index.id] ?? '']));
+  try {
+    await withEditorTurns(owner, async ({ browser, user, scope, session }) => {
+      await readyChat(user);
+      await addPassages(user, query, ['Exporter', 'Importer']);
+      await user.type(MESSAGE_BOX, msg);
+      await user.press(MENU_ENTRY('Context'));
+      await user.see(`${MAIN_HEADING} === 'Context'`);
+
+      granted = () => ({ identity: scope.searchScopeSummary().scopeIdentity, ...scope.managementSelection() });
+      paths = { ...paths, [exporter.id]: 'public' };
+      await regrant(scope, session, { project_ids: [project] }, '84', () => { held = Promise.withResolvers(); });
+      await user.see(WORK_SAYS('Checking that this window can still read these items…'));
+      await user.see(`${PANE_BUTTON('Preview outgoing turn')}?.disabled === false`);
+      await user.press(PANE_BUTTON('Preview outgoing turn'));
+      await user.see(`!!${PANE_BUTTON('Preparing preview…')}`);
+      assert.equal(owner.of('prepare_turn').length, 0, 'nothing is prepared before the check');
+      held.resolve();
+      await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. This window no longer searches the folder.')}`);
+      assert.equal(await browser.evaluate(WORK_SAYS('Checking that this window can still read these items…')), false);
+
+      // A check that fails keeps the item, says so, and Preview makes it again.
+      held = undefined;
+      await regrant(scope, session, { project_ids: [project], index_ids: [importer.id] }, '85', () => { refuse = true; });
+      await user.see(`${WORK_SAYS('AIRK could not confirm that this window can still read these items. Preview checks them again.')} && ${CONTEXT_COUNT(1)}`);
+      refuse = false;
+      await user.press(PANE_BUTTON('Preview outgoing turn'));
+      await user.see(`!!${REVIEW}`);
+      assert.deepEqual(owner.of('prepare_turn').map(row => row.draft.evidence.map(item => item.origin.index_id)), [[importer.id]]);
+    }, {
+      control: async method => {
+        if (method.catalog_page?.request.kind === 'memberships') {
+          await held?.promise;
+          if (refuse) return { status: 'refused', code: 'catalog_busy' };
+        }
+        return catalog(method);
+      },
+      // The service names the folders that this window has now.
+      answer: (tool, args) => {
+        if (tool !== 'airk_query_scope' || args.view !== 'indexes' || !granted) return undefined;
+        const { structuredContent: body } = readReply(tool, args), { identity, index_ids, project_ids } = granted();
+        return toolResult({ ...body, selection: { ...body.selection, index_ids, project_ids, selection: { ...body.selection.selection, scope_identity: identity } } });
+      },
+    });
+  } finally { held?.resolve(); }
+});
+
+// Case 27: the last read of Tool activity follows the end of its own turn
+for (const [pending, pressed] of [['the first read', false], ['a Refresh', true]]) {
+  test(`27. a turn that ends during ${pending} of its Tool activity still gets its last events`, options, async () => {
+    const release = Promise.withResolvers(), arrived = Promise.withResolvers(), sessionId = 'ses_' + '11'.repeat(16);
+    const owner = ownerChannel(), slow = pressed ? 2 : 1;
+    owner.state.recordingAddress = { index_id: exporter.id, session_id: sessionId };
+    let count = 0;
+    try {
+      await withEditorTurns(owner, async ({ browser, user, panel }) => {
+        await readyChat(user);
+        await sendTurn(owner, user, 1, msg);
+        if (pressed) {
+          await user.see(`${LATEST}?.innerText.includes('Command exited with code 1')`);
+          await user.press(PANE_BUTTON('Show 1 event'));
+          await user.press(`${ACTIVITY}.querySelector('details summary')`);
+          await user.press(PANE_BUTTON('Refresh'));
+          await user.press(PANE_BUTTON('Conversation'));
+        }
+        await arrived.promise;
+        completed(owner);
+        await user.see(PANE_SAYS('Completed'));
+        // The last read does not wait for the older one, and the older reply does not replace it.
+        await user.see(`${LATEST}?.innerText.includes('Command exited with code 9')`);
+        release.resolve();
+        await user.press(MENU_ENTRY('Context'));
+        await user.see(`${MAIN_HEADING} === 'Context' && ${LATEST}?.innerText.includes('Command exited with code 9')`);
+        assert.equal(count, slow + 1, 'one last read');
+        assert.equal(panel.posted.at(-1).state.turnActivity.reading, undefined);
+      }, {
+        answer: async tool => {
+          if (tool !== 'trail_query') return undefined;
+          const n = ++count, events = [exitEvent(owner, sessionId, 1)];
+          if (n > slow) events.push(exitEvent(owner, sessionId, 9));
+          if (n === slow) { arrived.resolve(); await release.promise; }
+          return trailPage({ indexId: exporter.id, sessionId, events });
+        },
+      });
+    } finally { release.resolve(); }
+  });
+}
+
+test('27b. a new turn reads its own Tool activity while the read of the turn before it is still pending', options, async () => {
+  const release = Promise.withResolvers(), first = 'ses_' + '11'.repeat(16), second = 'ses_' + '12'.repeat(16);
+  const owner = ownerChannel(), asked = [];
+  owner.state.recordingAddress = { index_id: exporter.id, session_id: first };
+  try {
+    await withEditorTurns(owner, async ({ browser, user }) => {
+      await readyChat(user);
+      await sendTurn(owner, user, 1, msg);
+      await waitUntil(() => asked.includes(first), 'the first turn asks for its activity');
+      completed(owner);
+      await user.see(PANE_SAYS('Completed'));
+      owner.state.recordingAddress = { index_id: exporter.id, session_id: second };
+      await sendTurn(owner, user, 2, 'And the second one?');
+      await user.see(`${LATEST}?.innerText.includes('Command exited with code 9')`);
+      release.resolve();
+      owner.pushEvent(textDelta('Second answer.'));
+      await user.see(`${REPLY}?.innerText.includes('Second answer.') && ${LATEST}?.innerText.includes('Command exited with code 9')`);
+      assert.equal(await browser.evaluate(`${LATEST}.innerText.includes('code 1')`), false);
+      assert.equal(asked.filter(id => id === second).length, 1);
+    }, {
+      answer: async (tool, args) => {
+        if (tool !== 'trail_query') return undefined;
+        asked.push(args.session);
+        const events = [exitEvent(owner, args.session, args.session === first ? 1 : 9)];
+        if (args.session === first) await release.promise;
+        return trailPage({ indexId: exporter.id, sessionId: args.session, events });
+      },
+    });
+  } finally { release.resolve(); }
+});
+
+// Case 28: the person goes to another page while a file is still checked
+test('28. Open file that is still checked ends when the person leaves the page, says so, and opens on the next press', options, async () => {
+  let held, checks = 0;
+  try {
+    await withEditorTurns(ownerChannel(), async ({ browser, user, opened, panel }) => {
+      await searchFor(user, query);
+      await user.see(`${ROWS}.length === 3`);
+      await user.press(`${ROW(0)}.querySelector('.wk-result-title')`);
+      await user.see(`!!${ROW(0)}.querySelector('pre')`);
+
+      held = Promise.withResolvers();
+      const before = checks;
+      await user.press(IN_ROW(0, 'Open file'));
+      await waitUntil(() => checks === before + 1, 'the file is checked');
+      await user.press(MENU_ENTRY('Context'));
+      await user.see(`${MAIN_HEADING} === 'Context'`);
+      const from = panel.posted.length, stale = held;
+      held = undefined; stale.resolve();
+      await user.press(MENU_ENTRY('Search'));
+      await user.see(`${MAIN_HEADING} === 'Search' && ${ROW_TEXT(0)}.includes('You left the page before the file was ready. Open it again.')`);
+      assert.deepEqual(opened, [], 'the file does not take the editor');
+      assert.equal(panel.posted.slice(from).some(message => message.state?.sourceOpen), false);
+
+      // A press after that opens the file, also when the person stays on Search meanwhile.
+      await user.press(IN_ROW(0, 'Open file'));
+      await waitUntil(() => opened.length === 1, 'the file opened');
+      assert.equal(opened[0].line, 88);
+      await user.see(`!${ROW_TEXT(0)}.includes('You left the page')`);
+    }, {
+      answer: async tool => {
+        if (tool !== 'airk_read_file') return undefined;
+        checks++;
+        await held?.promise;
+        return undefined;
+      },
+    });
+  } finally { held?.resolve(); }
+});
+
+// Case 29: Stop while AIRK still admits the message
+for (const [which, earlier] of [['the first message', false], ['a second message', true]]) {
+  test(`29. Stop while ${which} is being admitted keeps it from the agent and leaves every other turn alone`, options, async () => {
+    const admitted = Promise.withResolvers();
+    let hold = false, asked = 0;
+    const owner = ownerChannel({
+      override: async (method, body) => {
+        if (method !== 'workbench_admission_claim' || !body.prepared) return undefined;
+        asked++;
+        if (hold) { hold = false; await admitted.promise; }
+        return undefined;
+      },
+    });
+    try {
+      await withEditorTurns(owner, async ({ browser, user }) => {
+        await readyChat(user);
+        if (earlier) {
+          await sendTurn(owner, user, 1, 'An earlier question');
+          owner.pushEvent(textDelta('An earlier answer.'));
+          await user.see(`${REPLY}?.innerText.includes('An earlier answer.')`);
+          completed(owner);
+          await user.see(PANE_SAYS('Completed'));
+        }
+        const sends = owner.of('send').length, claims = asked;
+        hold = true;
+        await previewAndSend(user, msg);
+        await waitUntil(() => asked === claims + 1, 'AIRK is asked to admit the message');
+        await user.press(PANE_BUTTON('Stop'));
+        await user.see(`!${PANE_BUTTON('Stop')} && ${PANE_SAYS('Stopped before the message was sent. Preview it again to send it.')}`);
+        assert.deepEqual(owner.of('stop'), [], 'no other turn is stopped');
+        assert.equal(await browser.evaluate(`${PANE_SAYS('An earlier answer.')} || ${PANE_SAYS('was not stopped')} || ${PANE_SAYS('Completed')}`), false);
+        assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), msg);
+
+        // The next message waits until AIRK let go of this one, and then goes out.
+        await user.press(PANE_BUTTON('Preview outgoing turn'));
+        admitted.resolve();
+        await user.see(`${PANE_BUTTON('Send')}?.disabled === false`);
+        assert.equal(owner.of('send').length, sends, 'the stopped message never reached the agent');
+        assert.equal(owner.of('workbench_admission_claim').filter(body => body.scope_changed).length, 1, 'the admission is given back');
+        await user.press(PANE_BUTTON('Send'));
+        await waitUntil(() => owner.of('send').length === sends + 1, 'the new message was sent');
+        assert.notEqual(owner.of('send').at(-1).click_id, owner.of('workbench_admission_claim').filter(body => body.prepared).at(-2).prepared.click_id);
+      });
+    } finally { admitted.resolve(); }
+  });
+}

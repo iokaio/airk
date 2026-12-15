@@ -80,8 +80,9 @@ export function EditorConversation(props: {
   const messageBytes = textBytes(text);
   const tooLong = messageBytes > MAX_MESSAGE ? 'The message exceeds 8,192 bytes.'
     : keptBytes > MAX_KEPT ? 'The kept messages exceed 16,384 bytes. Keep fewer of them.' : '';
-  const blocked = c.preview?.blocked;
-  const ready = !!c.preview?.request && !blocked;
+  // A preview that the draft has left behind stays in the review. Here it counts as none.
+  const preview = c.previewStale ? undefined : c.preview, blocked = preview?.blocked;
+  const ready = !!preview?.request && !blocked;
   const acknowledge = !!client && !c.helpChat && !!c.permission?.acknowledgement_required;
   const unread = !!c.permissionUnknown && !c.helpChat;
   const goneAgent = c.checked && agents.length && c.selectedClient && !client ? agentDisplayName(c.selectedClient) : '';
@@ -102,10 +103,10 @@ export function EditorConversation(props: {
     : found.preview && !c.helpChat && client && !client.editModes.includes(effective) ? stopped('Choose a permission.') : found;
   const reviewingNow = props.reviewOpen && reviewable(c);
   const instructionNames = c.helpChat ? 'None' : [c.includeBase !== false ? 'Base instruction' : '', c.activity ?? ''].filter(Boolean).join(', ') || 'None';
-  const binding = c.preview?.binding;
+  const binding = preview?.binding;
   const project = state.projects?.find(row => row.id === state.project);
   const reviewed = reviewingNow ? [
-    { label: 'Agent', value: binding?.destination ?? c.preview?.request?.destination ?? agent },
+    { label: 'Agent', value: binding?.destination ?? preview?.request?.destination ?? agent },
     { label: 'Working folder', value: binding?.working_directory ?? folder, code: true },
     { label: 'Permission', value: EDIT_LEVEL_LABELS[binding?.effective_edit_mode ?? effective] },
     { label: 'Can read', value: (c.helpChat ? ['Release guides'] : project?.indexes.map(index => index.name) ?? []).join(', ') || 'No readable folders' },
@@ -159,7 +160,7 @@ export function EditorConversation(props: {
       ? ui.TechnicalDetails({ value: toolActivity.rows, filename: 'airk-turn-activity.json', allowDownload: false }) : null) : null}
   </>;
   const sourceBytes = included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0);
-  const prepared = ready ? textBytes(c.preview!.request!.attachment_utf8) : undefined;
+  const prepared = ready ? textBytes(preview!.request!.attachment_utf8) : undefined;
   const modes = client?.editModes.length ? MODES.filter(mode => client.editModes.includes(mode)) : MODES;
   const levels = c.helpChat ? ['read_only'] as const : c.permission ? LEVELS : modes;
   const recipientOff = off || !!step || !client || !usable(client) || !folders.length;
@@ -209,12 +210,12 @@ export function EditorConversation(props: {
     notices: [
       c.helpChat ? <p>Read only. Release documentation only. Claude API usage may be billed.</p> : null,
       !reviewingNow && kept.length ? <p class="wk-history-count">Curated history · {kept.length} messages · {keptBytes.toLocaleString('en-US')} bytes</p> : null,
-      c.preview?.snapshotWarnings?.length ? <p role="status">{snapshotWarningText(c.preview.snapshotWarnings, id => project?.indexes.find(index => index.id === id)?.name)}</p> : null,
+      preview?.snapshotWarnings?.length ? <p role="status">{snapshotWarningText(preview.snapshotWarnings, id => project?.indexes.find(index => index.id === id)?.name)}</p> : null,
       inFlight && c.admissionWarnings?.length ? <p role="status">{snapshotWarningText(c.admissionWarnings, id => project?.indexes.find(index => index.id === id)?.name)}</p> : null,
       state.feedback.submitting ? <p class="notice" role="status">Feedback is still posting. Preview and Send are available when it finishes.</p> : null,
     ],
     problem,
-    send: { readiness, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!c.preview?.snapshotWarnings?.length,
+    send: { readiness, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!preview?.snapshotWarnings?.length,
       prepare: () => send({ type: 'composer.preview' }), send: () => send({ type: 'composer.send' }) },
     running: inFlight ? { stop: () => send({ type: 'composer.stop' }) } : undefined,
   })}</div>;

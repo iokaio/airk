@@ -424,7 +424,7 @@ export function ownerChannel({
         };
       }
       case 'workbench_admission_claim':
-        return { status: 'workbench_admission_held' };
+        return { status: body.scope_changed ? 'workbench_admission_revoked' : 'workbench_admission_held' };
       case 'send':
         events.length = 0; sequence = 0;
         Object.assign(state, {

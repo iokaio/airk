@@ -22,7 +22,8 @@ export interface WorkbenchNativePort {
     answerPermission?(permissionId: string, choiceId: string): Promise<void>;
     prepare(draft: ComposerDraft, previewedRevision: unknown): Promise<unknown>;
     send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean): Promise<WorkbenchTurnSnapshot>;
-    stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot>;
+    /** Nothing comes back when the message was stopped before AIRK admitted it. It then never reaches the agent. */
+    stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot | undefined>;
     feedbackForm?(): Promise<WorkbenchFeedbackForm>;
     feedbackPrepare?(draft: WorkbenchFeedbackDraft): Promise<WorkbenchFeedbackReview>;
     feedbackSubmit?(reviewId: string, duplicateRiskDigest?: string): Promise<WorkbenchFeedbackResult>;
@@ -108,7 +109,7 @@ export function initialFeedback(): import('./contracts').FeedbackState {
 }
 export function includedContextItems(state: ComposerState): ContextDraft[] {
     const preview = state.preview, request = preview?.request, receipt = object(preview?.receipt);
-    if (!state.contextEnabled || !request || preview?.blocked || !Array.isArray(receipt.included_item_ids)) return [];
+    if (!state.contextEnabled || state.previewStale || !request || preview?.blocked || !Array.isArray(receipt.included_item_ids)) return [];
     const included = new Set(receipt.included_item_ids.filter((id): id is string => typeof id === 'string'));
     return state.items.filter(item => !item.removed && included.has(item.nativeId));
 }

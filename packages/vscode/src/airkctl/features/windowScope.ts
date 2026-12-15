@@ -960,6 +960,39 @@ export class WindowScope {
         throw new WindowScopeError('index_set_membership_limit', 'This project has too many indexes to select at once. Choose individual indexes in Projects.');
     }
 
+    /**
+     * The projects of the live grant that admit each source, by the rule that AIRK applies to a read: the path itself, or
+     * a folder above it, spelled exactly. A catalog that cannot be read for this grant is an error, and no answer.
+     */
+    async admittingProjects(sources: readonly { readonly index_id: string; readonly source_root_id: string; readonly source_relative_path: string }[]): Promise<string[][]> {
+        const selection = this.managementSelection(), identity = this.identity();
+        const check = () => {
+            if (!selection || this.identity() !== identity || !this.managementSelection()) throw new WindowScopeError('request_superseded', 'The window scope changed.');
+        };
+        check();
+        const { namespace, expected_catalog_revision: revision, project_ids, index_ids } = selection!;
+        const enabled = new Map<string, boolean>(), found = sources.map(() => new Set<string>());
+        for (const project of project_ids) {
+            for await (const member of this.setMemberships(project, revision, namespace, check)) {
+                const index = catalogId(member.index_id, 'idx_');
+                if (!index_ids.includes(index)) continue;
+                for (const atom of validateCatalogScope(member.scope)) {
+                    const covered = sources.flatMap((source, at) => source.index_id === index && source.source_root_id === atom.source_root_id
+                        && (source.source_relative_path === atom.path || atom.kind === 'subtree' && (!atom.path || source.source_relative_path.startsWith(atom.path + '/'))) ? [at] : []);
+                    if (!covered.length) continue;
+                    if (!enabled.has(atom.source_root_id)) {
+                        const root = await this.openCatalogDetail({ kind: 'source', id: atom.source_root_id }, revision, namespace);
+                        check();
+                        enabled.set(atom.source_root_id, root.index_id === index && root.enabled === true);
+                    }
+                    if (enabled.get(atom.source_root_id)) for (const at of covered) found[at].add(project);
+                }
+            }
+        }
+        check();
+        return found.map(projects => [...projects]);
+    }
+
     /** The active-file notice uses catalog metadata for the exact live grant. */
     async containsFile(file: string, current: () => boolean): Promise<boolean | undefined> {
         const selection = this.managementSelection(), identity = this.identity();
