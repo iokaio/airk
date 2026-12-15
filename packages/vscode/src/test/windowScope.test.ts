@@ -52,6 +52,35 @@ function memento(initial: Record<string, unknown> = {}) {
 const ready = () => ['session/2', 'tools/1', 'window-scope/1'];
 const base = () => ({ command: '/install/airk', installDir: '/install', root: '/src/demo' });
 
+test('a stored default admits a source by its index or by a project that covers the path, and no folders admit nothing', async () => {
+    const enabled = new Map([[idx(1), true], [idx(4), true]]);
+    const root = (index: string) => 'src_' + index.slice(4);
+    const fake: any = {
+        control: async (input: any) => {
+            const detail = input.catalog_detail, request = input.catalog_page?.request;
+            if (detail) {
+                const index = 'idx_' + detail.entity.id.slice(4);
+                return { status: 'catalog_detail', detail: { namespace, revision: 7, item: { kind: 'source', value: { id: detail.entity.id, index_id: index, enabled: enabled.get(index) } } } };
+            }
+            if (request.kind === 'indexes') return page(7, [index(1)]);
+            return page(7, [membership(1, 1, [{ source_root_id: root(idx(1)), kind: 'subtree', path: 'src' }])]);
+        },
+        scopeSelect: async () => { throw new Error('unexpected select'); },
+        scopeRelease: async () => ({ status: 'scope_released' }),
+    };
+    const workspaceDefault = JSON.stringify({ folder: '/src/demo', index_ids: [idx(4)], index_set_ids: [prj(1)], applied_unix_ms: 1 });
+    const scope = new WindowScope(fake, ready, memento(), base, undefined, { resolveFolder: async () => ({ workspace: '/src/demo', workspaceDefault }) } as any);
+    const at = (id: string, path: string) => ({ index_id: id, source_root_id: root(id), source_relative_path: path });
+    const sources = [at(idx(4), 'any/file.rs'), at(idx(1), 'src/lib.rs'), at(idx(1), 'srcs/lib.rs')];
+    await assert.rejects(scope.admissions(sources), (error: any) => error.code === 'request_superseded');
+    await scope.ensureDefault('/src/demo');
+    assert.deepEqual(await scope.admissions(sources), [{ projects: [], whole: true }, { projects: [prj(1)], whole: false }, { projects: [], whole: false }]);
+    enabled.set(idx(4), false);
+    assert.deepEqual((await scope.admissions(sources))[0], { projects: [], whole: false }, 'a folder that is no longer read');
+    await scope.clearSearchScope();
+    await assert.rejects(scope.admissions(sources), (error: any) => error.code === 'request_superseded');
+});
+
 test('automatic workspace grants resolve the admitted project name through canonical catalog detail', async () => {
     const s = session(() => 7);
     const selection = { namespace, expected_catalog_revision: 7, project_ids: [prj(1)], index_ids: [idx(1)] };

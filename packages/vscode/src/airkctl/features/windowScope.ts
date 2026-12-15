@@ -329,6 +329,10 @@ export class WindowScope {
      * index reached only through sets, the sets that grant it; a directly named index reads whole.
      */
     async openDefaultSelection(workspaceDefault: string): Promise<OpenDefaultSelection> {
+        const { direct: _direct, namespace: _namespace, ...selection } = await this.storedSelection(workspaceDefault);
+        return selection;
+    }
+    private async storedSelection(workspaceDefault: string): Promise<OpenDefaultSelection & { direct: string[]; namespace: string }> {
         let stored: CatalogObject;
         try { stored = catalogObject(JSON.parse(workspaceDefault)); }
         catch { throw new WindowScopeError('window_scope_selection_invalid', 'The stored workspace default is invalid.'); }
@@ -342,7 +346,7 @@ export class WindowScope {
                 if (!direct.includes(index)) { (via[index] ??= []).push(set); }
             }
         }
-        return { revision: expected, indexes: [...direct, ...Object.keys(via)], projects: sets, via };
+        return { revision: expected, indexes: [...direct, ...Object.keys(via)], projects: sets, via, direct, namespace };
     }
     /**
      * Re-resolve this window's folder after an Open read. False when the stored default is no longer
@@ -961,17 +965,31 @@ export class WindowScope {
     }
 
     /**
-     * The projects of the live grant that admit each source, by the rule that AIRK applies to a read: the path itself, or
-     * a folder above it, spelled exactly. A catalog that cannot be read for this grant is an error, and no answer.
+     * How the folders of this window admit each source, by the rule that AIRK applies to a read: the path itself, or a
+     * folder above it, spelled exactly. `projects` are those that do. `whole` is an index that is read without a project:
+     * a stored workspace default can name one, and so can a grant without projects. Without folders, or when the catalog
+     * cannot be read for them, this is an error, and no answer.
      */
-    async admittingProjects(sources: readonly { readonly index_id: string; readonly source_root_id: string; readonly source_relative_path: string }[]): Promise<string[][]> {
-        const selection = this.managementSelection(), identity = this.identity();
+    async admissions(sources: readonly { readonly index_id: string; readonly source_root_id: string; readonly source_relative_path: string }[]): Promise<{ readonly projects: string[]; readonly whole: boolean }[]> {
+        const scope = JSON.stringify(this.retryScope());
         const check = () => {
-            if (!selection || this.identity() !== identity || !this.managementSelection()) throw new WindowScopeError('request_superseded', 'The window scope changed.');
+            if (!scope || JSON.stringify(this.retryScope()) !== scope) throw new WindowScopeError('request_superseded', 'The window scope changed.');
         };
         check();
-        const { namespace, expected_catalog_revision: revision, project_ids, index_ids } = selection!;
-        const enabled = new Map<string, boolean>(), found = sources.map(() => new Set<string>());
+        const grant = this.managementSelection(), stored = grant ? undefined : await this.storedSelection(this.route?.workspaceDefault ?? '');
+        check();
+        const { namespace, revision, project_ids, index_ids, whole } = grant
+            ? { ...grant, revision: grant.expected_catalog_revision, whole: grant.project_ids.length ? [] : grant.index_ids }
+            : { namespace: stored!.namespace, revision: stored!.revision, project_ids: stored!.projects, index_ids: stored!.indexes, whole: stored!.direct };
+        const roots = new Map<string, boolean>(), found = sources.map(() => new Set<string>());
+        const enabled = async (id: string, index: string) => {
+            if (!roots.has(id)) {
+                const root = await this.openCatalogDetail({ kind: 'source', id }, revision, namespace);
+                check();
+                roots.set(id, root.index_id === index && root.enabled === true);
+            }
+            return roots.get(id)!;
+        };
         for (const project of project_ids) {
             for await (const member of this.setMemberships(project, revision, namespace, check)) {
                 const index = catalogId(member.index_id, 'idx_');
@@ -980,17 +998,15 @@ export class WindowScope {
                     const covered = sources.flatMap((source, at) => source.index_id === index && source.source_root_id === atom.source_root_id
                         && (source.source_relative_path === atom.path || atom.kind === 'subtree' && (!atom.path || source.source_relative_path.startsWith(atom.path + '/'))) ? [at] : []);
                     if (!covered.length) continue;
-                    if (!enabled.has(atom.source_root_id)) {
-                        const root = await this.openCatalogDetail({ kind: 'source', id: atom.source_root_id }, revision, namespace);
-                        check();
-                        enabled.set(atom.source_root_id, root.index_id === index && root.enabled === true);
-                    }
-                    if (enabled.get(atom.source_root_id)) for (const at of covered) found[at].add(project);
+                    if (await enabled(atom.source_root_id, index)) for (const at of covered) found[at].add(project);
                 }
             }
         }
+        const answers: { projects: string[]; whole: boolean }[] = [];
+        for (const [at, { index_id, source_root_id }] of sources.entries())
+            answers.push({ projects: [...found[at]], whole: whole.includes(index_id) && await enabled(source_root_id, index_id) });
         check();
-        return found.map(projects => [...projects]);
+        return answers;
     }
 
     /** The active-file notice uses catalog metadata for the exact live grant. */

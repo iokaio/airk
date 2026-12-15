@@ -1003,6 +1003,22 @@ test('a passage opens and is added in a window that searches the default of its 
         f.send({ type: 'context', id, on: true });
         await until(() => panel.snapshot().context.includes(id), 'the passage was not added');
         assert.deepEqual(Object.values(panel.snapshot().rows?.[id]?.problems ?? {}).filter(Boolean), []);
+
+        // The default goes and comes back. The excerpt waits for AIRK's answer about it.
+        const posted = () => f.posted.filter(event => event.type === 'state').at(-1)!.state.composer;
+        const { text } = panel.snapshot().composer.items[0];
+        assert.equal(posted().items[0].text, text);
+        const answers: ((value: unknown) => void)[] = [];
+        let now: unknown;
+        Object.assign(f.host.windowScope, { retryScope: () => now, admissions: () => new Promise(resolve => answers.push(resolve)) });
+        f.send({ type: 'ready' });
+        assert.deepEqual([posted().itemsCheck, posted().items[0].text, posted().items[0].withheld], ['no_folders', '', true]);
+        now = scope;
+        f.send({ type: 'ready' });
+        assert.deepEqual([posted().itemsCheck, posted().items[0].text, posted().items[0].withheld], ['checking', '', true]);
+        answers[0]([{ projects: [], whole: true }]);
+        await until(() => !posted().itemsCheck, 'the check did not end');
+        assert.deepEqual([posted().items[0].text, posted().items[0].origin.project_ids], [text, [originProject]]);
     } finally { panel.dispose(); }
 });
 
@@ -1538,6 +1554,7 @@ test('the local scoring link asks for trust in an untrusted window, and for a se
     const opened = () => f.posted.filter(message => message.command === 'airk.management2.scoring').length;
     assert.equal(opened(), 0);
     f.stub.workspace.isTrusted = true;
+    await panel.open('settlement date');
     f.send({ type: 'scoring.settings' });
     await until(() => opened() === 1, 'after a search, the link opens Local scoring');
     panel.dispose();
@@ -1552,9 +1569,10 @@ test('a cited origin outside the current WindowScope is refused before invoking 
     f.host.windowScope.retryScope = () => ({ ...previous, window_scope_selection: {
         ...previous.window_scope_selection, project_ids: ['prj_' + '0b'.repeat(16)],
     } });
-    // The refusal shows on the row that was pressed.
+    // The results of the earlier folders left the page, so the refusal names the passage.
     await panel.contextResult(result.id, true);
-    assert.equal(panel.snapshot().rows?.[result.id]?.problems?.add?.message, 'This result is outside what this window searches now. Search again.');
+    assert.deepEqual(panel.snapshot().results, []);
+    assert.match(panel.snapshot().notices?.join() ?? '', /^Not added to context: src\/probe\.rs, line 1\. The folders of this window changed\.$/);
     assert.equal(f.invocations.length, 1);
     assert.deepEqual(panel.snapshot().composer.items, []);
     panel.dispose();
@@ -2144,7 +2162,8 @@ test('loss of workspace trust refuses a cited read before native I/O', async () 
     const result = panel.snapshot().results[0], calls = f.invocations.length;
     f.stub.workspace.isTrusted = false;
     await panel.contextResult(result.id, false);
-    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /no longer in the list/);
+    assert.deepEqual(panel.snapshot().results, []);
+    assert.match(panel.snapshot().notices?.join() ?? '', /^Not added to context: src\/probe\.rs, line 1\. The folders of this window changed\.$/);
     assert.equal(f.invocations.length, calls);
     assert.deepEqual(panel.snapshot().context, []);
     panel.dispose();

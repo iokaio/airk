@@ -95,6 +95,7 @@ export function useEditorContext({ state, items, send, shown, open }: { state: S
       const file = state.itemFile;
       return <>
         {!items.some(item => item.withheld) ? null : c.itemsCheck === 'checking' ? <p role="status">Checking that this window can still read these items…</p>
+          : c.itemsCheck === 'no_folders' ? <p role="status">This window has no folders to read now, so excerpts are hidden. They come back when AIRK confirms its folders.</p>
           : <div class="coverage"><span role="alert">AIRK could not confirm that this window can still read these items.</span>
             <button type="button" onClick={() => { send({ type: 'composer.check' }); setFocus({}); }}>Check again</button></div>}
         {context.ContextPage({

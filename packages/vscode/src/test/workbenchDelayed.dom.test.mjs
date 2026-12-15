@@ -1586,6 +1586,120 @@ test('26f. a hidden item can be removed, and one that AIRK no longer covers leav
   }, { control });
 });
 
+// A window loses its folders in more than one way. After each of them nothing of an excerpt goes to the page.
+const NO_FOLDERS = 'This window has no folders to read now, so excerpts are hidden.';
+// Without folders their names are not known, so an item is found by its place in the list.
+const HELD = place => `[...document.querySelectorAll('main .wk-context-entry')].filter(el => el.checkVisibility())[${place}]`;
+const ON_HELD = (place, label) => `[...(${HELD(place)}?.querySelectorAll('button') ?? [])].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+for (const [cause, lose] of [
+  ['the person clears them', ({ scope }) => scope.clearSearchScope()],
+  ['the service stops', ({ scope }) => scope.lost()],
+  ['AIRK says that they are out of date', ({ scope }) => scope.refused('scoped_read_unavailable')],
+  ['the workspace is not trusted', ({ vscode, panel }) => { vscode.workspace.isTrusted = false; panel.shown.fire({ webviewPanel: panel }); }],
+]) test(`26g. an excerpt is hidden when ${cause}, and comes back after AIRK confirms its folder`, options, async () => {
+  const { held, control } = heldMemberships(() => indexes.map(index => [project, index, '']));
+  await withEditorTurns(ownerChannel(), async editor => {
+    const { browser, user, scope, session, panel, vscode, workbench } = editor;
+    const last = () => panel.posted.findLast(row => row.state).state;
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, 'Map of the old folders', 'Session map');
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(IN_ENTRY('Exporter', 'Edit excerpt'));
+    await user.type(`${ENTRY('Exporter')}.querySelector('textarea')`, 'Rewritten by the person');
+    await user.press(IN_ENTRY('Exporter', 'Save excerpt'));
+    await user.type(MESSAGE_BOX, 'Keep my typed draft');
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW}`);
+    const texts = ['Rewritten by the person', 'Map of the old folders', ...last().composer.items.flatMap(item => [item.text, item.originalText])];
+    const before = panel.posted.length;
+
+    await lose(editor);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS(NO_FOLDERS)} && ${HELD(0)}?.innerText.includes(${JSON.stringify(HIDDEN)})`);
+    await captureScene(browser, 'editor-excerpts-no-folders');
+    const nothingShown = async where => {
+      const page = await browser.evaluate(`document.body.textContent + [...document.querySelectorAll('textarea, input')].filter(el => el !== ${MESSAGE_BOX}).map(el => el.value).join()`);
+      const posted = JSON.stringify(panel.posted.slice(before));
+      for (const text of texts) {
+        assert.equal(page.includes(text), false, `${where} shows: ${text}`);
+        assert.equal(posted.includes(JSON.stringify(text).slice(1, -1)), false, `the page was sent: ${text}`);
+      }
+    };
+    await nothingShown('Context');
+    assert.deepEqual(last().composer.items.map(item => [item.label, item.withheld, item.edit]),
+      [['csv.rs', true, 'edited'], ['csv.rs', true, 'original'], ['Session map', true, 'original']]);
+    assert.deepEqual(await browser.evaluate(`[...${HELD(0)}.querySelectorAll('button')].map(el => el.textContent.trim())`), ['Pin', 'Remove item']);
+    assert.equal(await browser.evaluate(WORK_BUTTON('Check again') + ' === undefined'), true, 'there is nothing to check without folders');
+    assert.equal(await browser.evaluate(`(${MESSAGE_BOX}).value`), 'Keep my typed draft');
+    assert.equal(await browser.evaluate(`!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled !== false`), true);
+    await user.press(PANE_BUTTON('Context (3)'));
+    await user.see(PANE_SAYS(HIDDEN));
+    await nothingShown('the conversation');
+    await user.press(ON_HELD(1, 'Remove item'));
+    await user.see(`!!${HELD(1)} && !${HELD(2)}`);
+    await user.press(`[...document.querySelectorAll('main [aria-label="Context filter"] button')].find(el => el.textContent === 'Removed')`);
+    await user.see(WORK_BUTTON('Restore csv.rs'));
+    await nothingShown('the list of removed items');
+    await user.press(`[...document.querySelectorAll('main [aria-label="Context filter"] button')].find(el => el.textContent === 'All')`);
+
+    // The folders come back. The excerpt waits for AIRK's answer about them.
+    const gate = Promise.withResolvers();
+    await scope.readSearchScope();
+    await regrant(scope, session, { project_ids: [project], index_ids: [exporter.id] }, '84', () => { held.answer = () => gate.promise; vscode.workspace.isTrusted = true; });
+    await user.see(WORK_SAYS('Checking that this window can still read these items…'));
+    await nothingShown('Context during the check');
+    gate.resolve();
+    await user.see(`${ENTRY('Exporter')}?.querySelector('pre')?.textContent === 'Rewritten by the person' && !${WORK_SAYS(NO_FOLDERS)}`);
+    assert.deepEqual(last().composer.items.map(item => [item.origin.index_id, item.withheld]), [[exporter.id, undefined]], 'what the window no longer covers left');
+  }, { control });
+});
+
+test('26h. a turn that runs when the window loses its folders goes on, without its evidence on the page', options, async () => {
+  const owner = ownerChannel();
+  await withEditorTurns(owner, async ({ browser, user, scope, panel }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter']);
+    await previewAndSend(user, msg);
+    await waitUntil(() => owner.of('send').length === 1, 'the turn went out');
+    await user.see(`!!${PANE_BUTTON('Stop')}`);
+    const { text } = panel.posted.findLast(row => row.state).state.composer.items[0], before = panel.posted.length;
+    await scope.clearSearchScope();
+    await user.see(PANE_SAYS('Turn started in a previous scope. Stop is available.'));
+    owner.pushEvent(textDelta('Reply about the old folders'));
+    await user.press(PANE_BUTTON('Stop'));
+    await user.see(`!${PANE_BUTTON('Stop')}`);
+    const posted = JSON.stringify(panel.posted.slice(before));
+    assert.equal(posted.includes(JSON.stringify(text).slice(1, -1)), false);
+    assert.equal(posted.includes('Reply about the old folders'), false);
+    assert.equal(await browser.evaluate(`document.body.textContent.includes(${JSON.stringify(text)})`), false);
+  });
+});
+
+for (const [cause, lose] of [['the person clears the folders', scope => scope.clearSearchScope()], ['the service stops', scope => scope.lost()]])
+  test(`26i. a source that is open in a review loses its excerpt when ${cause}`, options, async () => {
+    await withEditorTurns(ownerChannel(), async ({ browser, user, scope, panel }) => {
+      await readyChat(user);
+      await addPassages(user, query, ['Exporter']);
+      const { text } = panel.posted.findLast(row => row.state).state.composer.items[0];
+      await user.press(MENU_ENTRY('Records'));
+      await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
+      await user.press(WORK_BUTTON('Check a recorded run’s result'));
+      const picker = `document.querySelector('main [data-run-field="source"]')`;
+      await user.choose(picker, await user.see(`[...(${picker}).options].find(row => row.textContent.includes('Exporter'))?.value`));
+      await user.press(WORK_BUTTON('Open earlier worksheet'));
+      const held = `document.body.textContent.includes(${JSON.stringify(text)})`;
+      await user.see(`document.querySelector('main .wk-inspector pre')?.textContent === ${JSON.stringify(text)}`);
+      const before = panel.posted.length;
+      await lose(scope);
+      await user.see(`!${held}`);
+      await user.press(MENU_ENTRY('Search'));
+      await user.press(MENU_ENTRY('Records'));
+      assert.equal(await browser.evaluate(held), false);
+      assert.equal(JSON.stringify(panel.posted.slice(before)).includes(JSON.stringify(text).slice(1, -1)), false);
+    });
+  });
+
 test('26d. a Send that AIRK refuses for changed folders ends the old folders, so the next preview cannot go out with them', options, async () => {
   const refusals = [];
   let granted;

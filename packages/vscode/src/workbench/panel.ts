@@ -136,12 +136,14 @@ const notAdded = (row: SearchLocation, reason: string): string => 'Not added to 
 
 /**
  * What the page may have of the evidence. Until AIRK confirms its folder, an excerpt stays here, with what the person
- * made of it. So does the evidence of a turn that was sent from earlier folders.
+ * made of it. So does the evidence of a turn that was sent from earlier folders. Text from a screen belongs to the
+ * folders of that moment, so it needs no check while they last, and stays here while there are none.
  */
 function confirmedText(composer: ComposerState): ComposerState {
     const { itemsCheck, items, earlierScope, submission } = composer, request = submission?.preview.request;
     return { ...composer,
-        ...(itemsCheck ? { items: items.map(item => 'screen_context' in item.origin ? item : { ...item, text: '', originalText: '', withheld: true }) } : {}),
+        ...(itemsCheck ? { items: items.map(item => 'screen_context' in item.origin && itemsCheck !== 'no_folders' ? item
+            : { ...item, text: '', originalText: '', withheld: true }) } : {}),
         ...(earlierScope && submission && request ? { submission: { ...submission, preview: { ...submission.preview, request: { ...request, attachment_utf8: '' } } } } : {}) };
 }
 
@@ -227,7 +229,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const selection=this.deps.host.windowScope.managementSelection?.();
             const project=this.tree.reviewProjects().find(row=>row.id===projectId);
             if (!vscode.workspace.isTrusted || !this.deps.host.trusted() || !selection || !project) return;
-            return {selection,project,items:this.state.composer.items,unconfirmed:!!this.state.composer.itemsCheck};
+            return {selection,project,items:this.state.composer.items,unconfirmed:this.scope!==this.currentScope()||!!this.state.composer.itemsCheck};
         },
         confirm: async (title,detail) => await vscode.window.showWarningMessage(title,{modal:true,detail},'Confirm save')==='Confirm save',
         call: (project,request) => this.deps.session.projectDisposition(project,request),
@@ -251,6 +253,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     /** The file that is checked before it opens, and where to say that it did not. */
     private checkingFile?: { readonly request: number; /** Another search does not end it. */ readonly kept: boolean; refuse(problem: string): void };
     private itemsTicket = 0;
+    /** The folders that the state on view belongs to, as the service names them. */
+    private scope?: string;
     private itemsRead?: Promise<void>;
     /** The folders that the window had last, and what left the context when they changed. */
     private lastFolders?: string;
@@ -400,14 +404,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
         panel.webview.html = workbenchHtml(freshNonce(), currentAppearance());
         this.panel = panel;
-        let scope = JSON.stringify(this.deps.host.windowScope.retryScope());
+        this.scope = this.currentScope();
         this.lastFolders = this.foldersOf();
-        const scopeListener = this.deps.host.windowScope.onDidChange?.(() => {
-            const current = JSON.stringify(this.deps.host.windowScope.retryScope());
-            if (current === scope) return;
-            scope = current;
-            this.scopeChanged();
-        });
+        const scopeListener = this.deps.host.windowScope.onDidChange?.(() => { this.followScope(); });
         if (scopeListener) this.listeners.push(scopeListener);
         const appearance = bindAppearance(panel.webview);
         const setup = this.deps.setup;
@@ -433,6 +432,18 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }));
     }
 
+    /** The folders that this window may read now. Without any, or in a workspace that is not trusted, nothing is read or shown. */
+    private currentScope(): string | undefined {
+        return vscode.workspace.isTrusted ? JSON.stringify(this.deps.host.windowScope.retryScope()) : undefined;
+    }
+    /** Every state that goes to the page passes here first, so none is sent under folders that the window no longer has. */
+    private followScope(): boolean {
+        const now = this.currentScope();
+        if (now === this.scope) return false;
+        this.scope = now;
+        this.scopeChanged();
+        return true;
+    }
     /**
      * The folders of this window changed. The message, the agent and the evidence that can still be read stay. A turn
      * goes on, and is followed to its end without showing what it says about folders that this window left.
@@ -441,17 +452,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.recordScopeGeneration++;
         this.recordPageEpoch++;
         this.transfers.clear();
-        const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.deps.host.windowScope.managementSelection?.();
+        const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.scope ? this.deps.host.windowScope.managementSelection?.() : undefined;
         const running = this.composerHasActiveTurn(), searching = busy && !this.scopeBusy;
         this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
         this.unknownPermissions.clear(); this.activityAutoRead = undefined;
         if (!running) { this.turnTicket++; this.closeNative(); }
         this.generation++; this.pages = undefined; this.rowTickets.clear();
         this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel(); this.impactTools.cancel();
-        // Nothing is known while the service restarts. The evidence waits for the next folders.
+        // Without folders nothing is known. The evidence waits for the next ones.
         const identity = record(this.deps.host.windowScope.retryScope()).scope_identity;
-        const items = !selection ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
-            ? identity === origin.screen_context.read_scope_id : selection.index_ids.includes(origin.index_id)
+        const items = !this.scope ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
+            ? identity === origin.screen_context.read_scope_id : !selection || selection.index_ids.includes(origin.index_id)
                 && (!origin.project_ids.length || origin.project_ids.some(id => selection.project_ids.includes(id))));
         const left = composer.items.filter(item => !item.removed && !items.includes(item));
         const screens = left.filter(({ origin }) => 'screen_context' in origin).length, gone = left.length - screens;
@@ -476,28 +487,34 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     /**
      * A project can stay while its folders change. The catalog says which items the window still covers, and under which
-     * of their projects. The others leave. Until that is known, nothing is prepared with them.
+     * of their projects. The others leave. Until that is known, nothing is prepared with them. Only that answer brings
+     * their excerpts back.
      */
     private checkItems(): void {
         const owner = this.deps.host.windowScope, ticket = ++this.itemsTicket;
         const held = this.state.composer.items.flatMap(({ nativeId, origin }) => 'screen_context' in origin ? [] : [{ nativeId, origin }]);
         this.itemsRead = undefined;
-        if (!held.length || !owner.managementSelection?.()?.project_ids.length || !owner.admittingProjects) {
+        if (!this.scope) { this.turn({ itemsCheck: 'no_folders' }); return; }
+        if (!held.length) {
             if (this.state.composer.itemsCheck) this.turn({ itemsCheck: undefined });
             return;
         }
-        const read = owner.admittingProjects(held.map(item => item.origin)), latest = () => !this.disposed && ticket === this.itemsTicket;
+        const read = owner.admissions(held.map(item => item.origin)), latest = () => !this.disposed && ticket === this.itemsTicket;
         this.turn({ itemsCheck: 'checking' });
-        this.itemsRead = read.then(projects => {
+        this.itemsRead = read.then(admissions => {
             if (!latest()) return;
-            const admitted = new Map(held.map(({ nativeId, origin }, at) => [nativeId, origin.project_ids.length
-                ? origin.project_ids.filter(id => projects[at].includes(id)) : projects[at]]));
+            // An item without a place here was added since, under these folders. One that has none left leaves.
+            const admitted = new Map(held.map(({ nativeId, origin: { project_ids: own } }, at) => {
+                const { projects, whole } = admissions[at], kept = whole ? own : own.length ? own.filter(id => projects.includes(id)) : projects;
+                return [nativeId, whole || kept.length ? kept : null];
+            }));
             const { items } = this.state.composer, kept = items.flatMap(item => {
                 const found = admitted.get(item.nativeId);
-                if (!found || 'screen_context' in item.origin) return [item];
-                return !found.length ? [] : found.length === item.origin.project_ids.length ? [item] : [{ ...item, origin: { ...item.origin, project_ids: found } }];
+                if (found === null) return [];
+                return !found || 'screen_context' in item.origin || found.length === item.origin.project_ids.length ? [item]
+                    : [{ ...item, origin: { ...item.origin, project_ids: [...found] } }];
             });
-            const gone = items.filter(item => !item.removed && admitted.get(item.nativeId)?.length === 0).length;
+            const gone = items.filter(item => !item.removed && admitted.get(item.nativeId) === null).length;
             if (gone) { this.departed.gone.paths += gone; this.sayDeparted(); }
             // A preview that waits for this goes on, unless it would now go out with less than the person chose.
             if (gone) this.composer({ items: kept, itemsCheck: undefined });
@@ -1217,6 +1234,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async receive(message: WebviewMessage): Promise<void> {
+        this.followScope();
         if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
             || message.type === 'records.save' || message.type === 'records.recipes'
             || message.type === 'records.import.preview' || message.type === 'records.import.apply'
@@ -1978,6 +1996,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             throw error;
         }
     }
+    private requireCheckedItems(): void {
+        const { itemsCheck } = this.state.composer;
+        if (itemsCheck) throw new Error(itemsCheck === 'no_folders' ? 'Choose folders for this window first.' : ITEMS_UNCONFIRMED);
+    }
     private async preparePreview(): Promise<void> {
         const captured = ++this.previewGeneration, { preview: prior, previewStale } = this.state.composer;
         // A review that is out of date stays on view until the next one replaces it.
@@ -1987,7 +2009,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (this.state.composer.itemsCheck === 'failed') this.checkItems();
             await this.itemsRead;
             if (captured !== this.previewGeneration || this.disposed) return;
-            if (this.state.composer.itemsCheck) throw new Error(ITEMS_UNCONFIRMED);
+            this.requireCheckedItems();
             this.workingDirectory();
             if (!this.state.composer.clients.length) throw new Error('Choose an agent before you preview. If the list is empty, press Refresh agents.');
             const scope = await this.readScope();
@@ -2191,6 +2213,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
+        if (this.followScope()) return;
         const places = this.evidenceTools.locations(), marks = contextMarks(this.state.composer.items, [...this.state.results, ...places]);
         this.state = { ...this.state, ...marks };
         if (!this.panel) return;

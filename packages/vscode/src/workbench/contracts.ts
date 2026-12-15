@@ -161,8 +161,8 @@ export interface ComposerState {
     /** The evidence for the next message. Items that the person removed come after the others, the oldest first. */
     readonly items: readonly ContextDraft[];
     readonly changed?: ContextResult;
-    /** Whether the folders that this window has now still cover the items. Without it they do. */
-    readonly itemsCheck?: 'checking' | 'failed';
+    /** Why the excerpts are hidden: AIRK has not confirmed that the window's folders cover the items, or it has no folders. Without it they are covered. */
+    readonly itemsCheck?: 'checking' | 'failed' | 'no_folders';
     readonly clients: readonly ComposerClient[];
     readonly selectedClient: string;
     readonly preview?: PreviewProjection;
