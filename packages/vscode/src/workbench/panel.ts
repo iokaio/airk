@@ -506,7 +506,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 const route = this.deps.host.windowScope.readRoute();
                 this.searchFailed(new Error(route?.state === 'failed' || route?.state === 'not_readable' ? route.message
                     : missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.'
-                        : 'Choose a search scope for the active workspace.'), { partial: true, missing, roots: [] });
+                        : 'Choose folders for this window first.'), { partial: true, missing, roots: [] });
                 return;
             }
             transport = this.evidenceTransport();
@@ -1087,7 +1087,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'scoring.settings') {
             if (!this.state.initialized || !vscode.workspace.isTrusted || !this.state.scope) {
-                throw new Error('Select an active Workbench search scope to review local scoring.');
+                throw new Error('Search the project before you review local scoring.');
             }
             const generation = this.generation;
             await vscode.commands.executeCommand('airk.management2.scoring');
@@ -1342,7 +1342,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const admitted = open ? this.state.scope : this.combinedScopeArguments();
         if (!admitted?.index_ids.includes(result.indexId) || (!open && !projects.length)
             || !projects.every(id => admitted.project_ids.includes(id))) {
-            throw new Error('The cited origin is outside the current search scope.');
+            throw new Error('This window no longer searches the folder of this result.');
         }
         const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
             hash: result.contentHash, start: result.startLine, end: result.endLine });
@@ -1909,7 +1909,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const retry = record(this.deps.host.windowScope.retryScope()), selection = record(retry.window_scope_selection);
         if (!Array.isArray(selection.project_ids) || !selection.project_ids.every(value => typeof value === 'string')
             || !Array.isArray(selection.index_ids) || !selection.index_ids.every(value => typeof value === 'string'))
-            throw new Error('The live WindowScope selection is unavailable. Choose a search scope before searching.');
+            throw new Error('Choose folders for this window before you search.');
         return { project_ids: [...selection.project_ids], index_ids: [...selection.index_ids], member_availability: 'report' };
     }
     private folders(): string[] {

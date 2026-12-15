@@ -1317,7 +1317,7 @@ test('a cited origin outside the current WindowScope is refused before invoking 
     } });
     // The refusal shows on the row that was pressed.
     await panel.contextResult(result.id, true);
-    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /outside the current search scope/);
+    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /This window no longer searches the folder of this result\./);
     assert.equal(f.invocations.length, 1);
     assert.deepEqual(panel.snapshot().composer.items, []);
     panel.dispose();

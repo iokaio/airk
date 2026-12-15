@@ -30,7 +30,7 @@ const matchingIds = (observed: unknown, expected: readonly string[]) =>
 
 /** Only project native scores attached to this exact admitted ordinary response. */
 export function scoredSearch(raw: unknown, payload: Value, expected?: SearchReadScope): WorkbenchSearchScoring | undefined {
-    const refusal = () => new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The Search reply differs from the live search scope.'));
+    const refusal = () => new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The search reply does not match the folders that this window searches.'));
     if (!expected) {
         if (raw === undefined) return undefined;
         throw refusal();

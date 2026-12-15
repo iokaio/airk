@@ -20,15 +20,12 @@ const packages = fileURLToPath(new URL('../../', import.meta.url));
 
 // Shown on the extension's pages today.
 const onPages = {
-  'SCR-03': ['"select a workspace" in "Select a workspace"'],
   'SCR-06': ['"workspaces" in "Workspaces"', '"workspaces" in "Open Workspaces"'],
 };
 
 // How many old names each source file still writes.
 const written = {
   'SCR-02': { 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
-  'SCR-03': { 'vscode/src/editorWebview/editorShell.tsx': 6, 'vscode/src/explorerSearch.ts': 1,
-    'vscode/src/workbench/panel.ts': 4 },
   'SCR-05': { 'admin/src/recordSettings.tsx': 1, 'ui/src/helpRoute.ts': 1 },
   'SCR-06': { 'vscode/src/airkctl/features/adminOpener.ts': 2,
     'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/version.ts': 1,
@@ -58,12 +55,14 @@ test('no extension page shows a name that "project" replaced',
         .map(([screen, ready]) => ['Management ' + screen, managementHtml, { ...management, screen }, ready]),
       ['Management indexes, no folders', managementHtml, { ...management, screen: 'indexes', workspaceChoices: [], observations: [] }, 'Indexes and sources'],
       ['Workbench connecting', workbenchHtml, undefined, 'Connecting to the Workbench'],
-      ['Workbench, no project', workbenchHtml, initialState(), 'Search the project'],
-      ['Workbench', workbenchHtml, { ...initialState(), tree }, 'Payout exporter'],
+      ['Workbench, no project', workbenchHtml, initialState(), 'No project'],
+      ['Workbench, choose folders', workbenchHtml, { ...initialState(), step: { id: 'folders', folder: 'payments' } }, 'this window does not search it yet'],
+      ['Workbench', workbenchHtml, { ...initialState(), tree, project, projects: [{ id: project, name: 'Payout exporter', indexes: indexes.map(({ id, name }) => ({ id, name })) }] },
+        'Payout exporter', '[data-help-action=browse-files]', '[aria-label="Project files"]'],
     ];
     const browser = await browserHarness(), shown = [];
     try {
-      for (const [name, render, state, ready] of pages) {
+      for (const [name, render, state, ready, open, opened] of pages) {
         const nonce = 'old-names-fixture', tag = '<script nonce="' + nonce + '">';
         await browser.call('Page.navigate', { url: 'about:blank' });
         const { frameTree } = await browser.call('Page.getFrameTree');
@@ -72,6 +71,10 @@ test('no extension page shows a name that "project" replaced',
         if (state) await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({ type: 'state', state }) + '})); true');
         await browser.observed(`document.body.innerText.includes(${JSON.stringify(ready)})`)
           .catch(async () => assert.fail(`${name} did not show "${ready}": ` + (await browser.evaluate('document.body.innerText')).slice(0, 600)));
+        if (open) {
+          await browser.evaluate(`document.querySelector(${JSON.stringify(open)}).click()`);
+          await browser.observed(`!!document.querySelector(${JSON.stringify(opened)})`);
+        }
         shown.push([name, await browser.evaluate(`(${renderedText})()`)]);
       }
     } finally { await browser.close(); }
