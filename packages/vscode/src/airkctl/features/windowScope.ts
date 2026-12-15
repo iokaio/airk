@@ -400,6 +400,7 @@ export class WindowScope {
         const held = this.managementSelection();
         if (!held || this.current?.scopeIdentity !== scope.selection.scope_identity
             || held.expected_catalog_revision !== scope.selection.catalog_revision) return;
+        const identity = this.identity();
         const { namespace, expected_catalog_revision: revision } = held;
         const name = async (kind: 'project' | 'index', id: string) => {
             try {
@@ -415,6 +416,7 @@ export class WindowScope {
             })),
             Promise.all(scope.index_ids.map(async id => ({ id, name: await name('index', id) }))),
         ]);
+        if (identity !== this.identity() || !this.managementSelection()) return;
         return { projects, folders };
     }
     private async openCatalogDetail(entity: { kind: 'index' | 'source' | 'project'; id: string } |

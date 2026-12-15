@@ -1788,6 +1788,80 @@ function frozenPreview(caseIndex = 0, itemId = panelId(88), draft?: any) {
 const panelId = (value: number | string) => typeof value === 'string' ? value : Number(value).toString(16).padStart(32, '0');
 const panelHash = (value: string) => value.repeat(64 / value.length);
 
+test('preview names both bound projects and discards names read after the scope changes', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const { WindowScope } = require('../airkctl/features/windowScope') as typeof import('../airkctl/features/windowScope');
+    const other = 'prj_' + '0c'.repeat(16), namespace = 'ab'.repeat(16);
+    const projectIds = [originProject, other], at = { namespace, revision: 1 };
+    const observed = { ...selectedScope, project_ids: projectIds, member_availability: 'report' as const,
+        selection: { ...selectedScope.selection, owner: 'window' as const } };
+    const bound = { ...observed, project_ids: [other, originProject] };
+    const membership = (i: number) => ({ kind: 'membership', value: {
+        project_id: projectIds[i], index_id: indexIds[i], revision: 1,
+        scope: [{ source_root_id: 'src_' + '8f'.repeat(16), kind: 'subtree', path: '' }],
+    } });
+    const projects = projectIds.map((id, i) => ({ kind: 'project', value: {
+        id, name: ['Payments', 'Checkout'][i], definition_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [],
+    } }));
+    const folders = indexIds.map((id: string, i: number) => ({ kind: 'index', value: {
+        id, name: ['Exporter', 'Importer'][i], tombstone: false, source_revision: 1, definition_revision: 1, backing: { root: roots[i].root },
+    } }));
+    let enter!: () => void, continueRead!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const release = new Promise<void>(resolve => { continueRead = resolve; });
+    let pause = false;
+    const scope = new WindowScope({
+        async control(method: any) {
+            if (method.catalog_detail) {
+                const { kind, id } = method.catalog_detail.entity;
+                assert.equal(method.catalog_detail.expected_catalog_revision, 1);
+                if (id === indexIds[1]) return { status: 'failure', code: 'catalog_unavailable' };
+                if (pause && id === other) { enter(); await release; }
+                const item = (kind === 'project' ? projects : folders).find((row: any) => row.value.id === id);
+                return { status: 'catalog_detail', detail: { ...at, item } };
+            }
+            const { kind, project_id } = method.catalog_page.request;
+            const items = kind === 'indexes' ? folders : kind === 'projects' ? projects
+                : projectIds.map((_, i) => membership(i)).filter(row => !project_id || row.value.project_id === project_id);
+            return { status: 'catalog_page', page: { ...at, items, continuation: null } };
+        },
+        async scopeSelect() { return { status: 'scope', scope_identity: observed.selection.scope_identity, catalog_revision: 1, expires_at_ms: 99 }; },
+        async scopeRelease() { return { status: 'scope_released' }; },
+    }, () => ['session/2', 'tools/1', 'window-scope/1'], { get: () => undefined, update: async () => {} },
+    () => ({ command: '/fixture/airk', installDir: '/fixture', root: '/workspace' }));
+    await scope.readSearchScope();
+    await scope.applyManagementSelection({ project_ids: projectIds, index_ids: indexIds }, at);
+    scope.observeSelectedScope(observed);
+    let lookedUp: Promise<Awaited<ReturnType<typeof scope.previewScopeNames>>> | undefined;
+    const readNames = scope.previewScopeNames.bind(scope);
+    scope.previewScopeNames = value => (lookedUp = readNames(value));
+    const client = { id: 'claude', executable: '/fixture/claude', version: 'fixture', destination: 'fixture',
+        workingDirectory: '/workspace', capabilitiesVerified: true, editModes: ['automatic'] };
+    const host = { ...f.host, windowScope: scope };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host, output: { appendLine() {} },
+        native: { clients: async () => [client], prepare: async (draft: any) => frozenPreview(0, panelId(88), { ...draft, scope: bound }) } });
+    try {
+        await panel.open();
+        f.send({ type: 'composer.clients' });
+        await until(() => panel.snapshot().composer.checked, 'agents did not load');
+        f.send({ type: 'composer.prompt', text: 'Discuss the evidence.' });
+        f.send({ type: 'composer.preview' });
+        await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
+        assert.deepEqual(panel.snapshot().composer.preview?.scopeNames, {
+            projects: [{ id: other, name: 'Checkout', members: [indexIds[1]] },
+                { id: originProject, name: 'Payments', members: [indexIds[0]] }],
+            folders: [{ id: indexIds[0], name: 'Exporter' }, { id: indexIds[1], name: undefined }],
+        });
+        pause = true;
+        f.send({ type: 'composer.preview' });
+        await entered;
+        scope.lost();
+        continueRead();
+        assert.equal(await lookedUp, undefined, 'a lost scope must not return late names');
+        assert.equal(panel.snapshot().composer.preview, undefined);
+    } finally { continueRead(); panel.dispose(); }
+});
+
 test('composer preview and Send use only native frozen bytes; non-Send actions start zero agents', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const client = { id: 'claude', label: 'Claude Code', version: 'fixture-1', executable: 'C:/fixture/fake-claude.exe', workingDirectory: '/workspace',
