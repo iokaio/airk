@@ -137,7 +137,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                     case 'connect':
                         if (connectFailure) throw connectFailure;
                         return { schema: 1, changed: true, hooks: { skipped: 'The hook file is unavailable.' },
-                            recovery: { message: 'The recovery copy holds your earlier settings.' } };
+                            recovery: { message: 'The recovery copy holds your earlier settings.', path: file + '.before' } };
                     case 'endpoint':
                         return endpointReply();
                     case 'defaults':
@@ -522,13 +522,15 @@ test('dismissing the Connect review after picking a client writes nothing', asyn
 
 test('Connect shows named workspaces and clients and writes only the selected pair', async () => {
     const f = fixture(['Coastal Atlas', 'Codex'], [true]);
+    f.setInformationChoice('Copy recovery path');
     await f.extension.connectAgent(async () => { assert.fail('The person did not request the Folder defaults form.'); });
+    assert.deepEqual(f.clipboard, [file + '.before']);
     assert.deepEqual(f.quickPickLabels, [['Northwind', 'Coastal Atlas'],
         ['Claude Code', 'GitHub Copilot', 'Codex', 'Open Agents']]);
     assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder], ['scope', 'defaults']]);
-    assert.deepEqual(f.information, [[
+    assert.deepEqual(f.information, [['The recovery copy holds your earlier settings.', 'Copy recovery path'], [
         'AIRK saved the Codex connection for C:/fictional/coastal-atlas. Restart the agent to connect. '
-            + 'AIRK could not install the recording hooks. Check Activity recording for this client. The recovery copy holds your earlier settings.',
+            + 'AIRK could not install the recording hooks. Check Activity recording for this client.',
         'Set folder default', 'Not now',
     ]]);
     const agents = fixture(['Coastal Atlas', 'Open Agents']);

@@ -842,6 +842,15 @@ the latter uses the existing outcome-unknown exit class. Conflict explicitly
 discloses that proposed bytes may be published. Under U110 connect names no
 connection; the private manual-recovery location remains visible on later
 failure.
+
+For a refused recording hooks edit during an otherwise successful
+`agents connect`, decision 146 retains `hooks.skipped` with its original message.
+If the hook editor supplies a typed file refusal, `hooks` also carries the same
+`reason`, `detail`, `file` and `manual` fields as the native connection-file
+refusal. The hook result may report `conflict_retained` or `outcome_unknown`
+even when the connection entry saved successfully. It does not claim a
+successful recovery copy for either outcome.
+
 Repair/remove preserve per-action errors and omit `reason` for a general
 refusal. The optional `recovery_copy_unavailable` reason identifies a retention
 prerequisite that failed before publication. `conflict_retained` and

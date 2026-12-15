@@ -1310,8 +1310,9 @@ export class SplitExtension implements vscode.Disposable {
         let result;
         try {
             result = await connectAgent(this.airkctl, client.client, folder) as {
-                changed?: boolean; hooks?: { changed?: boolean; skipped?: string; recovery?: { message?: string } };
-                recovery?: { message?: string };
+                changed?: boolean;
+                hooks?: { changed?: boolean; skipped?: string; reason?: string; detail?: string; recovery?: { message: string; path: string } };
+                recovery?: { message: string; path: string };
             };
         } catch (error) {
             const refusal = refusalOf(error);
@@ -1334,8 +1335,14 @@ export class SplitExtension implements vscode.Disposable {
         const connected = [
             result.changed === true ? `AIRK saved the ${client.label} connection for ${folder}. Restart the agent to connect.`
                 : `The ${client.label} connection for ${folder} was already configured.`,
-            result.hooks && agentConnectHookOutcome(result.hooks), result.recovery?.message, result.hooks?.recovery?.message,
+            result.hooks && agentConnectHookOutcome(result.hooks),
         ].filter(Boolean).join(' ');
+        for (const copy of [result.recovery, result.hooks?.recovery]) {
+            if (!copy?.message || !copy.path) continue;
+            void Promise.resolve(vscode.window.showInformationMessage(copy.message, 'Copy recovery path')).then(choice =>
+                choice === 'Copy recovery path' ? vscode.env.clipboard.writeText(copy.path) : undefined,
+            ).catch(error => this.output.appendLine(String(error)));
+        }
         try {
             const entries = workspaceDefaultEntries(await workspaceDefaults(this.airkctl));
             if (defaultFor(entries, folder)) {

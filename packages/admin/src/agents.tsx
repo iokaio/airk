@@ -481,6 +481,14 @@ function WorkspaceFolderSelect({ folders, selected, onSelect }: {
   </div>;
 }
 
+function RecoveryCopy({ value }: { value: unknown }): JSX.Element | null {
+  const recovery = obj(value), message = str(recovery?.message), path = str(recovery?.path);
+  return message && path ? <div>
+    <p>{message}</p>
+    <CopyButton label="Copy recovery path" text={path} />
+  </div> : null;
+}
+
 function ConnectionOutcome({ editor, observation }: {
   editor: AgentConnectionView; observation: PublicManagementObservation & { id?: string };
 }): JSX.Element {
@@ -498,8 +506,6 @@ function ConnectionOutcome({ editor, observation }: {
   const connectRecoveryRefused = connectRefusal?.reason === 'recovery_copy_unavailable';
   const manualRequired = connectRecoveryRefused || connectRefusal?.reason === 'automatic_policy';
   const manual = manualRequired && isManualEntry(connectRefusal?.manual) ? connectRefusal.manual : undefined;
-  const recoveryMessage = str(recovery?.message);
-  const recoveryPath = str(recovery?.path);
   const changes = Array.isArray(result?.actions) ? result.actions.map(obj) : [];
   const blocked = Array.isArray(result?.blockers) ? result.blockers.map(obj) : [];
   const rows = changes.map(row => {
@@ -507,6 +513,7 @@ function ConnectionOutcome({ editor, observation }: {
     const error = str(row?.error);
     const recoveryRefused = error !== undefined && row?.changed === null && row?.reason === 'recovery_copy_unavailable';
     return { file: str(row?.file), agent: str(found?.agent), changed: row?.changed === true, error, recoveryRefused,
+      recovery: row?.changed === true ? row.recovery : undefined,
       reason: error !== undefined && row?.changed === null ? str(row.reason) : undefined };
   });
   const count = rows.filter(row => row.changed).length;
@@ -520,7 +527,7 @@ function ConnectionOutcome({ editor, observation }: {
   const config = str(output?.file);
   const target = connect && client ? agentName(client) : 'the workspace agent connections';
   const hook = obj(output?.hooks);
-  const hookRecoveryMessage = str(obj(hook?.recovery)?.message);
+  const hookRecovery = hook?.changed === true ? hook.recovery : undefined;
   const check = editor.pending ? undefined : { label: 'Check connections again', run: editor.readConnections };
   const summary: OutcomeSummary = connect ? {
     title: output?.changed === true ? 'Connection added' : 'Connections checked',
@@ -579,18 +586,18 @@ function ConnectionOutcome({ editor, observation }: {
     next: row.reason === 'outcome_unknown' ? 'The file may have changed. Check connections again before trying again.'
       : row.reason === 'conflict_retained' ? 'Compare the file with the kept copy before changing it again.'
       : row.recoveryRefused ? manualChange : row.error !== undefined ? 'Check the configuration and review again.' : 'No further action needed.',
-    error: row.error,
+    error: row.error, recovery: row.recovery,
   })) : repair && observation.ok ? entries.map(entry => ({
     client: agentName(str(entry?.agent) ?? ''),
     file: str(entry?.file),
     status: entry?.status === 'ok' ? 'Connected' : 'Configuration inspected',
     next: entry?.status === 'ok' ? 'No further action needed.' : 'Check the connection in the client.',
-    error: undefined,
+    error: undefined, recovery: undefined,
   })) : [];
   for (const blocker of blocked) {
     const file = str(blocker?.file) ?? str(blocker?.path);
     cells.push({ client: 'Workspace configuration', file, status: 'Could not inspect',
-      next: 'Check that AIRK can read this configuration, then check connections again.', error: undefined });
+      next: 'Check that AIRK can read this configuration, then check connections again.', error: undefined, recovery: undefined });
   }
   return <section aria-label="Connection result" class="panel agent-connection-result">
     {ui.Outcome(view)}
@@ -601,17 +608,15 @@ function ConnectionOutcome({ editor, observation }: {
         <pre>{manual.text}</pre>
       </figure>
     </>}
-    {recoveryMessage && recoveryPath && <>
-      <p>{recoveryMessage}</p>
-      <CopyButton label="Copy recovery path" text={recoveryPath} />
-    </>}
-    {hookRecoveryMessage && <p>{hookRecoveryMessage}</p>}
+    <RecoveryCopy value={recovery} />
+    <RecoveryCopy value={hookRecovery} />
     {!!cells.length && ui.CompactTable({ label: 'Connection outcomes', rows: cells,
       key: row => [row.file, row.client, row.status].join('|'), columns: [
         { label: 'Agent', cell: row => row.client },
         { label: 'Result', cell: row => row.status },
         { label: 'Next action', cell: row => <>{row.next}{row.error && <div>{row.error}</div>}
-          {row.file && <details><summary>Configuration</summary><p>{readableFolderPath(row.file)}</p></details>}</> },
+          {row.file && <details><summary>Configuration</summary><p>{readableFolderPath(row.file)}</p></details>}
+          <RecoveryCopy value={row.recovery} /></> },
       ] })}
     {connect && observation.ok && output?.changed === true && <p>Restart {target} so it reads the new configuration, then ask it which folders AIRK can search.</p>}
     {connect && observation.ok && observation.id && <FolderDefaultOffer editor={editor} receipt={observation.id} />}
@@ -937,6 +942,7 @@ export function AgentActivityHooks({ owner, selectedAgent }: {
       ? <p role="status">{installed ? `${installed.length} activity ${installed.length === 1 ? 'hook' : 'hooks'} installed for ${agentName(client)}.`
         : hookResult?.changed === true ? 'The client configuration was updated.' : 'AIRK reported no configuration changes.'}</p>
       : <p role="alert">AIRK could not check or change activity hooks for {agentName(client)}.</p>)}
+    {hooks?.ok && hookResult?.changed === true && <RecoveryCopy value={hookResult.recovery} />}
     {hooks?.ok && events?.length ? ui.CompactTable({
       label: 'Agent recording hooks', rows: events, key: row => String(obj(row)?.event),
       columns: [

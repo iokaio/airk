@@ -22,6 +22,10 @@ The I2 Entry and its Agent, Scope, Class and Transport data live in
 reexports those same types and retains classification, labels, findings and
 editing behavior; contract generation has no dependency on these adapters.
 
+Connect returns hook edit outcomes separately from the connection edit. See
+the [CLI result contract](../../contract/CONTRACT.md#fixtures) for the refusal
+fields in `hooks` (decision 146).
+
 ## Retained existing-file publication
 
 The approved [D8 decision](../../../../../docs/split/contracts.md#313-approved-d8-decision-retaining-displaced-agent-configuration)

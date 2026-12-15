@@ -251,6 +251,14 @@ fn include_recovery(result: &mut Value, recovery: Option<&Path>) {
     }
 }
 
+fn connect_hook_result(result: Result<Value, ErrorLine>) -> Value {
+    result.unwrap_or_else(|line| {
+        let mut outcome = line.native.unwrap_or_else(|| json!({}));
+        outcome["skipped"] = json!(line.message);
+        outcome
+    })
+}
+
 /// `agents connect` (U110): write the entry naming the live endpoint URL
 /// with the `X-AIRK-Response-Mode` header and, with `--scope`, the
 /// `X-AIRK-Scope` header naming the index set or index the agent reads
@@ -295,8 +303,7 @@ pub fn connect(
     // Connecting a client installs its hooks at user level with the MCP entry (questions 16 and 17
     // of section 6.10; Copilot's hooks serve its CLI and VS Code alike). A refused hook edit (no
     // installation, a shared folder) does not undo the MCP entry; it is reported.
-    let hooks = hooks(inputs, "install", false, Some(hook_flavor(client)))
-        .unwrap_or_else(|line| json!({"skipped": line.message}));
+    let hooks = connect_hook_result(hooks(inputs, "install", false, Some(hook_flavor(client))));
     let mut result = json!({
         "schema": 1,
         "client": agent.name(),
@@ -867,6 +874,36 @@ mod retained_action_tests {
 #[cfg(test)]
 mod hook_transaction_tests {
     use super::{UserEnv, checked_hook_source, config::hooks::HookFlavor, hook_file};
+
+    #[test]
+    fn connect_retains_the_hook_edit_refusal() {
+        use super::{ErrorLine, ExitClass, connect_hook_result, json};
+        for (reason, class) in [
+            ("automatic_policy", ExitClass::Refused),
+            ("recovery_copy_unavailable", ExitClass::Refused),
+            ("conflict_retained", ExitClass::Refused),
+            ("outcome_unknown", ExitClass::OutcomeUnknown),
+        ] {
+            let mut line = ErrorLine::new(
+                class,
+                "fixture_error",
+                false,
+                "Hook configuration edit failed.",
+            );
+            line.native = Some(json!({
+                "reason": reason, "detail": "Inspect the hook edit receipt.",
+                "file": "C:/Fixture/hooks.json", "manual": null
+            }));
+            assert_eq!(
+                connect_hook_result(Err(line)),
+                json!({
+                    "skipped": "Hook configuration edit failed.",
+                    "reason": reason, "detail": "Inspect the hook edit receipt.",
+                    "file": "C:/Fixture/hooks.json", "manual": null
+                })
+            );
+        }
+    }
 
     #[test]
     fn relative_client_homes_and_relative_fallback_home_are_refused() {

@@ -1730,6 +1730,36 @@ window.adminReply = function(message) {
   await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(recovery.path));
   assert.equal(await browser.evaluate('window.copiedAgentRecoveryPath'), recovery.path);
   assert.equal(await browser.evaluate(panel + '.innerText.includes("private diagnostic")'), false);
+  const hooksRecovery = {
+    path: 'C:/Fixture/agent-edits/v1/18/hooks.json.before',
+    message: 'The earlier hooks are in C:/Fixture/agent-edits/v1/18/hooks.json.before.',
+  };
+  const connectedWithHooks = { ...connect, output: { ...connect.output,
+    hooks: { changed: true, recovery: hooksRecovery } } };
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
+    agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
+    observations: [checkedAgents('Sign in with codex login'), connectedWithHooks, connectionList] });
+  await contains(hooksRecovery.message);
+  const copies = `[...${connectionOutcome}.querySelectorAll('button')].filter(button => ['Copy recovery path', 'Copied'].includes(button.textContent))`;
+  assert.equal(await browser.evaluate(copies + '.length'), 2);
+  await browser.evaluate(copies + '.at(-1).click()');
+  await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(hooksRecovery.path));
+
+  for (const [reason, status] of [
+    ['conflict_retained', 'Compare the file with the kept copy'],
+    ['outcome_unknown', 'The file may have changed'],
+  ]) {
+    const uncertainHooks = { ...connect, output: { ...connect.output,
+      hooks: { skipped: 'Native hook edit detail', reason, detail: 'Native hook edit detail', file: 'C:/Fixture/hooks.json', manual: null } } };
+    await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
+      observations: [checkedAgents('Sign in with codex login'), uncertainHooks, connectionList] });
+    await contains(status);
+    await contains('Connection added');
+  }
+
+  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
+    agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
+    observations: [checkedAgents('Sign in with codex login'), connect, connectionList] });
   await click('Save this folder as the default scope', copilotRow + ' button');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-default', receipt: 'agents.connect' });
   await show('agents', { ...multiAgentState, observations: [connect, { ...connectionList, ok: false, output: null }] });
@@ -1784,7 +1814,7 @@ window.adminReply = function(message) {
 
   const reviewed = { entries: [agentEntry, { ...agentEntry, agent: 'codex', file: folder + '\\.codex\\config.toml' }] };
   const removalResult = { reviewedList: reviewed, result: { actions: [
-    { file: config, serverKey: 'airk', changed: true, error: null },
+    { file: config, serverKey: 'airk', changed: true, error: null, recovery },
     { file: reviewed.entries[1].file, serverKey: 'airk', changed: null, error: 'The configuration changed during review.' },
   ], blockers: [] } };
   const partial = { ...observation('agents.remove', removalResult), ok: false };
@@ -1797,7 +1827,15 @@ window.adminReply = function(message) {
   assert.deepEqual(await browser.evaluate('[...(' + outcomes + ').tBodies[0].rows].map(row => [row.cells[0].textContent, row.cells[1].textContent])'),
     [['GitHub Copilot', 'Removed'], ['Codex', 'Could not change']]);
   await contains('The configuration changed during review.');
+  await contains(recovery.message);
+  await click('Copy recovery path', '[aria-label="Connection outcomes"] button');
+  await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(recovery.path));
   await capture('editor-agents-connection-partial');
+  const repaired = observation('agents.repair', { reviewedList: reviewed, result: {
+    actions: [{ file: config, serverKey: 'airk', changed: true, error: null, recovery }], blockers: [] } });
+  await show('agents', { ...multiAgentState, observations: [connectionList, repaired] });
+  await contains(recovery.message);
+  await click('Copy recovery path', '[aria-label="Connection outcomes"] button');
 
   for (const [operation, reason, title, next] of [
     ['agents.repair', 'conflict_retained', 'Changed, but another edit happened at the same time',
@@ -1876,6 +1914,16 @@ window.adminReply = function(message) {
   await contains('This changes whether AIRK records future hook events');
   await capture('editor-agents-activity-recording-review');
   await click('Cancel');
+  for (const action of ['install', 'repair', 'remove']) {
+    const path = 'C:/Fixture/agent-edits/' + action + '/hooks.json.before';
+    const saved = { path, message: 'The earlier settings are in ' + path + '.' };
+    const result = { ...observation('agents.hooks', { action, changed: true, recovery: saved }),
+      input: { argv: ['agents', 'hooks', action, '--client', 'codex'] } };
+    await show('agents', { ...activityState, observations: [activityList, activityMetadata, result] });
+    await contains(saved.message);
+    await click('Copy recovery path', '#shared-management button');
+    await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(path));
+  }
   await click('Back to Agents', '#shared-management button');
   await openDetail('Browse saved run activity');
   const agentsSession = 'document.querySelector(' + JSON.stringify('select:has(option[value="' + savedSession + '"])') + ')';
