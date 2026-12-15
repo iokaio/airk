@@ -51,6 +51,13 @@ filter = 'package(airk-cli) & binary(tools) & test(=airkctl_agents_connect_list_
 test-group = "native-service"
 threads-required = "num-test-threads"
 
+# The whole-index status read in this fixture has a deadline that other native
+# fixtures can exhaust. The owner approved running it alone on 15 December 2026.
+[[profile.ci.overrides]]
+filter = 'package(airk-cli) & binary(combined_reads) & test(=combined_reads::management_evidence::management_evidence_reads_the_same_owned_i4_publication)'
+test-group = "native-service"
+threads-required = "num-test-threads"
+
 # Linux CLI integration cases start independent native fixtures with short
 # wire deadlines. Use the same slot across those binaries to bound host load.
 [[profile.ci.overrides]]
