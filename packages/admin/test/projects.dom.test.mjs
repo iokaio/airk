@@ -55,9 +55,9 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       field.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
       window.oldSignOut = performance.timeOrigin + performance.now();
     })()`);
-    await see('document.querySelector("#browser-sign-out-note")?.innerText.includes("including unsent messages")');
-    assert.match(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'),
-      /An agent that is already working keeps running\. Answer its permission questions or stop it before you sign out\./);
+    assert.equal(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'),
+      'Signing out ends access in every AIRK tab in this browser and clears unsent messages. Run airk open to open AIRK again. '
+      + 'An agent that is already working keeps running. Answer its permission questions or stop it before you sign out.');
     const unconfirmed = () => see('document.querySelector("#browser-sign-out-note [role=alert]")?.innerText.includes("could not confirm sign-out")');
     dropReply = true;
     await press(signOut);
@@ -104,6 +104,50 @@ test('browser sign-out stays open after lost or refused replies and ends only af
     assert.equal(await browser.evaluate('!!document.querySelector(".sign-out")'), false);
     assert.deepEqual(seen.map(({ method, path, headers, body }) => [method, path, headers['x-airk-request'], headers.origin, body]),
       Array.from({ length: lostAttempts + 2 }, () => ['POST', '/admin/api/v1/session/logout', '1', fixture.origin, '']));
+  } finally {
+    try { await browser?.close(); } finally { await fixture.close(); }
+  }
+});
+
+test('a Workbench tab that misses sign-out clears its draft at the next refused request', options, async () => {
+  let signedOut = false;
+  let refused = 0;
+  const fixture = await projectShellFixture(files, {
+    logout: (_request, reply) => { signedOut = true; reply.writeHead(204).end(); },
+    exchange: ({ path }) => {
+      if (signedOut && path.includes('/' + fixtureProject + '/')) {
+        refused++;
+        return { status: 401, envelope: { ok: false, error: { class: 'unauthenticated', code: 'session_expired', retryable: false } } };
+      }
+    },
+  });
+  let browser;
+  try {
+    browser = await browserHarness();
+    const { see, press } = person(browser);
+    await browser.call('Page.navigate', { url: fixture.origin + indexLibrary });
+    const opened = await browser.call('Runtime.evaluate', {
+      expression: 'window.otherTab = window.open(' + JSON.stringify(workbenchOf(fixtureProject)) + '); Boolean(window.otherTab)',
+      userGesture: true, returnByValue: true,
+    });
+    assert.equal(opened.result.value, true);
+    const draft = 'window.otherTab.document.querySelector("textarea[data-help-action=\\"message\\"]")';
+    const otherTabTextForMissedLogout = 'window.otherTab.document.body.innerText';
+    await see('!!' + draft);
+    await browser.evaluate(`(() => {
+      const draft = ${draft};
+      draft.value = 'Unsent message in an idle tab';
+      draft.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
+      BroadcastChannel.prototype.postMessage = () => {};
+    })()`);
+    await press('document.querySelector(".sign-out")');
+    await see(shows('You signed out'));
+    assert.equal(await browser.evaluate(draft + '.value'), 'Unsent message in an idle tab');
+    await browser.evaluate(`window.otherTab.dispatchEvent(
+      new window.otherTab.PageTransitionEvent('pageshow', { persisted: true }))`);
+    await see('!' + draft);
+    assert.ok(refused > 0);
+    assert.equal(await browser.evaluate(otherTabTextForMissedLogout + '.includes("Payout demo")'), false);
   } finally {
     try { await browser?.close(); } finally { await fixture.close(); }
   }

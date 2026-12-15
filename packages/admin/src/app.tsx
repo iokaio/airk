@@ -449,8 +449,7 @@ export function App(props: { initialGate: Gate; browserView: ManageView; service
       </nav>
       <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
         {session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
-          Signing out clears open AIRK tabs that receive the notice, including unsent messages. Other tabs lose access on their next request.
-          {' '}Run <code>airk open</code> to open AIRK again.
+          Signing out ends access in every AIRK tab in this browser and clears unsent messages. Run <code>airk open</code> to open AIRK again.
           {' '}An agent that is already working keeps running. Answer its permission questions or stop it before you sign out.
           {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
         </div>}
