@@ -25,7 +25,9 @@ const onPages = {
 
 // How many old names each source file still writes.
 const written = {
-  'SCR-02': { 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
+  'SCR-02': { 'admin/src/workbenchSearch.ts': 5 },
+  // The approved drawing of SCR-04 says that a folder was outside the scope of a read.
+  'SCR-04': { 'ui/src/workbench/impactResult.ts': 1 },
   'SCR-06': { 'vscode/src/airkctl/features/adminOpener.ts': 2,
     'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/version.ts': 1,
     'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 1, 'vscode/src/management/native.ts': 2 },

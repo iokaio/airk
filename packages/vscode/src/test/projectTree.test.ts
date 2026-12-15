@@ -99,14 +99,14 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     revision++;
     const current=tree.snapshot()!.nodes[0];
     assert.notEqual(current.id,p.id);
-    await assert.rejects(tree.expand(source.id,true),/no longer current/);
+    await assert.rejects(tree.expand(source.id,true),/This item is no longer in the project files\. Refresh them\./);
     assert.equal(requests,7);
-    await assert.rejects(tree.readStatus(i.id),/no longer current/);
+    await assert.rejects(tree.readStatus(i.id),/This item is no longer in the project files\. Refresh them\./);
     for (const watch_state of [undefined, null, 'unexpected', 'constructor']) {
         answer=()=>catalog([{...indexRow,watch_state}],'indexes');
         await tree.expand(current.id,false);
         assert.equal(current.children,undefined);
-        assert.match(current.problem ?? '',/no recognized watch state/);
+        assert.match(current.problem ?? '',/could not read whether this folder updates itself/);
     }
     const watchStates = [
         ['watching', 'Watching'], ['paused', 'Watch paused'],

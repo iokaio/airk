@@ -708,7 +708,10 @@ test('browser run and editorial recoveries keep the same record after a scope re
     if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation) ||
       (operation === 'search.call' && /^airk_(read_file|query_scope)$/.test(body.method?.tools_call?.tool) &&
         Array.isArray(body.method.tools_call.arguments.index_ids))) {
-      return respond(operation, body, true);
+      const reply = respond(operation, body, true);
+      // The folders of a project come from the same version of the catalog as the project itself.
+      if (operation === 'catalog.page') reply.page.revision = 7 + scopeRevision;
+      return reply;
     }
   }, ({ operation, body }) => {
     if (operation !== 'workbench.record.disposition') return;

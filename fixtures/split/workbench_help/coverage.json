@@ -431,6 +431,7 @@
     {"kind":"browser_action","id":"search-cited-folder","topic":"workbench-evidence","owner":"WP-21","reason":"Searching again after a citation no longer holds is not described"},
     {"kind":"browser_action","id":"find-evidence-form","topic":"workbench-evidence","owner":"WP-21","reason":"The way from the citation form back to the search form is not described"},
     {"kind":"browser_action","id":"back-to-evidence","topic":"workbench-evidence","owner":"WP-21","reason":"The way from a checked citation back to Evidence is not described"},
+    {"kind":"vscode_action","id":"composer.check","topic":"workbench-context","owner":"WP-21","reason":"Checking again whether this window can read a hidden excerpt is not described"},
     {"kind":"vscode_action","id":"impact.read","topic":"workbench-evidence","owner":"WP-21","reason":"Reading the impact of changed files in VS Code is not described"},
     {"kind":"vscode_action","id":"impact.next","topic":"workbench-evidence","owner":"WP-21","reason":"Reading further changed files is not described"},
     {"kind":"vscode_action","id":"impact.attach","topic":"workbench-evidence","owner":"WP-21","reason":"Adding an impact result to context is not described"},
