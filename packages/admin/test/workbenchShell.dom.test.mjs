@@ -99,6 +99,8 @@ test('the project Management page lists every installation Management page in a 
     await user.see(`${MAIN_HEADING} !== null`);
     assert.equal(await browser.evaluate(MAIN_HEADING), 'Management');
     assert.deepEqual(await browser.evaluate(CURRENT_ENTRIES), ['Management']);
+    // The links come with the project, which is read after the heading is there.
+    await user.see(`[...document.querySelectorAll('main a[href]')].some(node => node.checkVisibility() && ${NAME_OF}(node) === 'Overview')`);
 
     const links = await browser.evaluate(`[...document.querySelectorAll('main a[href]')].filter(node => node.checkVisibility()).map(node => ({
       name: ${NAME_OF}(node),
