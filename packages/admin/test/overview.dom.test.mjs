@@ -200,6 +200,9 @@ test('Overview keeps observed states and full public replies in the real Browser
         await seen('The service is running');
         assert.ok(requests.some(row => row.operation === 'indexes.list' && row.input.projects.after === null));
         assert.equal(await browser.evaluate('document.body.innerText.includes("Add an index to follow its activity.")'), true);
+        assert.equal(await browser.evaluate('!!' + button('Open Indexes and sources')), false);
+        assert.equal(await browser.evaluate(button('Add a folder') + '.classList.contains("secondary")'), false);
+        assert.equal(await browser.evaluate(button('Refresh') + '.classList.contains("secondary")'), true);
         await capture('overview-empty');
       });
       await t.test('named folders replace binding fields', async () => {

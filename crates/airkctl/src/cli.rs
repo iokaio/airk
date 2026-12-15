@@ -128,7 +128,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open AIRK Management Overview or a saved browser screen.
+    /// Open the AIRK project picker or a saved browser screen.
     Open {
         /// Open an exact saved Admin route.
         #[arg(long, conflicts_with = "page")]

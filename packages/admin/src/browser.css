@@ -50,7 +50,8 @@
   text-align: center;
   text-decoration: none;
 }
-.wk-theme :is(.admin-action.secondary,button.secondary,button.small) {
+.wk-theme :is(.admin-action.secondary,button.secondary,button.small),
+.admin-console .airk-technical-actions button {
   background: var(--wk-white);
   border-color: var(--wk-edge);
   color: var(--wk-purple);

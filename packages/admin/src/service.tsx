@@ -56,7 +56,7 @@ function PurgeLocation(props: { kind: 'cache' | 'logs'; title: string }): JSX.El
           : 'Deletes closed log files only; the log the service is writing stays.'}{' '}
         Nothing is deleted until you review the plan and type the location&apos;s path.
       </p>
-      <button type="button" disabled={plan.phase === 'pending' || purge.phase === 'pending'} onClick={() => {
+      <button type="button" class="secondary" disabled={plan.phase === 'pending' || purge.phase === 'pending'} onClick={() => {
         setTyped('');
         void runPlan(OPS.storagePurgePlan, body.storagePurgePlan(props.kind));
       }}>
@@ -304,7 +304,7 @@ function VerificationReads({ selected, allowExecute, active, visible, reviewOrig
         { label: 'Outcome', cell: row => checkLabel(checkOutcomes, field(field(row, 'outcome'), 'state'), 'Not recorded') },
       ],
     })}
-    {listing?.next && <button type="button" disabled={items.phase === 'pending'} onClick={() => void readItems(listing.next)}>Load more</button>}
+    {listing?.next && <button type="button" class="secondary" disabled={items.phase === 'pending'} onClick={() => void readItems(listing.next)}>Load more</button>}
     {ready && review === undefined && <button ref={opener} type="button" onClick={() => setReview(preview)}>Run verification</button>}
     {review !== undefined && <section class="panel" ref={reviewPanel}>
       <h4>Run verification for {selected.label}</h4>

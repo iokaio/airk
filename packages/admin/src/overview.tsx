@@ -226,10 +226,7 @@ export function Overview(props: {
         { label: 'Source folder', cell: row => <Text value={row.folder || 'Folder unavailable'} /> },
         { label: 'Indexing', cell: row => row.paused === true ? 'Paused' : row.paused === false ? 'Enabled' : 'Status unavailable' },
       ] })}
-      {indexes.phase === 'done' && !indexFailed && !rows.length && ui.EmptyState({
-        title: 'No registered indexes',
-        action: props.onIndexes ? { label: 'Open Indexes and sources', run: props.onIndexes } : undefined,
-      })}
+      {indexes.phase === 'done' && !indexFailed && !rows.length && ui.EmptyState({ title: 'No registered indexes' })}
       {isDigest(cursor) && <button type="button" class="secondary" disabled={indexesBusy || continuationInvalid} onClick={() => void load(cursor)}>Load more indexes</button>}
       <CatalogObservation state={indexes} input={indexesInput} label="Index list" />
     </Panel>
