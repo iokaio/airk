@@ -595,13 +595,14 @@ test('Search Selection explains a closed gate or missing editor and never search
 });
 
 /** The open command with two projects in the catalog, of which the window searches the first. */
-function openProjectFixture() {
-    const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
+function openProjectFixture(combined = false) {
+    const f = vscodeFixture(), { api, panelApi } = loadWithVscode(f.stub);
     const [payments, checkout] = [originProject, 'prj_' + '0a'.repeat(16)];
     const names = new Map([[payments, 'Payments'], [checkout, 'Checkout']]);
     const asked: { message: string; detail?: string; actions: string[] }[] = [], granted: string[] = [];
     const answers: (string | undefined | Promise<string | undefined>)[] = [];
     let selected = payments;
+    const selectedProjects = () => combined ? [payments, checkout] : [selected];
     const ask = async (message: string, ...rest: any[]) => {
         const { detail } = typeof rest[0] === 'object' ? rest.shift() : { detail: undefined };
         asked.push({ message, ...(detail ? { detail } : {}), actions: rest });
@@ -609,9 +610,9 @@ function openProjectFixture() {
     };
     Object.assign(f.stub.window, { showWarningMessage: ask, showErrorMessage: ask, showInformationMessage: ask });
     const scope = {
-        managementSelection: () => ({ namespace: 'ab'.repeat(16), expected_catalog_revision: 1, project_ids: [selected], index_ids: [...indexIds] }),
+        managementSelection: () => ({ namespace: 'ab'.repeat(16), expected_catalog_revision: 1, project_ids: selectedProjects(), index_ids: [...indexIds] }),
         searchScopeSummary: () => ({ active: true, label: names.get(selected), scopeIdentity: 'cd'.repeat(32), catalogRevision: 1 }),
-        retryScope: () => ({ scope_identity: 'cd'.repeat(32), window_scope_selection: { project_ids: [selected] } }),
+        retryScope: () => ({ scope_identity: 'cd'.repeat(32), window_scope_selection: { project_ids: selectedProjects() } }),
         async selectProject(id: string) { granted.push(id); selected = id; },
     };
     Object.assign(f.host.windowScope, scope);
@@ -623,7 +624,7 @@ function openProjectFixture() {
     const owner = api.registerWorkbenchVscode(f.context, f.host, airkctl as any, { appendLine() {} });
     const state = () => f.posted.filter(value => value?.type === 'state').at(-1)?.state;
     const commands = () => f.posted.filter(item => item.command && item.command !== 'setContext').map(item => item.command);
-    return { ...f, owner, payments, checkout, names, asked, granted, answers, airkctl, session, scope, state, commands,
+    return { ...f, owner, panelApi, payments, checkout, names, asked, granted, answers, airkctl, session, scope, state, commands,
         open: f.commands.get('airk.workbench2.open')! };
 }
 
@@ -673,6 +674,40 @@ test('opening another project keeps an existing Workbench draft on Stay here', a
         assert.equal(f.state().project, f.checkout);
         assert.equal(f.state().composer.prompt, '');
     } finally { f.owner.dispose(); }
+});
+
+test('switching projects asks about a kept completed reply and clears the exchange after discard', async () => {
+    const f = openProjectFixture(true);
+    const prototype = f.panelApi.WorkbenchSearchPanel.prototype;
+    const openProject = prototype.openProject;
+    let hostPanel: any;
+    prototype.openProject = function (id: string, previousProject: string | undefined) {
+        hostPanel = this;
+        return openProject.call(this, id, previousProject);
+    };
+    try {
+        assert.equal(await f.open(f.payments), true);
+        // The host already received the terminal exchange. No prompt or attached evidence is left.
+        const original = hostPanel.state;
+        hostPanel.state = { ...original, composer: { ...original.composer,
+            history: [{ role: 'assistant', text: 'A reply from Payments', kept: true }] },
+            turnActivity: { notice: 'Activity from Payments' } };
+        f.answers.push('Stay here');
+        assert.equal(await f.open(f.checkout), false);
+        assert.deepEqual(f.asked.at(-1)?.actions, ['Open in a new tab', 'Switch and discard', 'Stay here']);
+        assert.equal(hostPanel.state.composer.history[0].text, 'A reply from Payments');
+        f.answers.push('Switch and discard');
+        assert.equal(await f.open(f.checkout), true);
+        assert.deepEqual(f.state().composer.history, []);
+        assert.equal(f.state().turnActivity, undefined);
+        assert.deepEqual(f.granted, [], 'the window still reads both projects');
+        f.asked.length = 0;
+        hostPanel.state = { ...hostPanel.state, composer: { ...hostPanel.state.composer,
+            history: [{ role: 'assistant', text: 'An unchecked reply from Checkout', kept: false }] } };
+        assert.equal(await f.open(f.payments), true);
+        assert.deepEqual(f.asked, []);
+        assert.deepEqual(f.state().composer.history, []);
+    } finally { prototype.openProject = openProject; f.owner.dispose(); }
 });
 
 test('a project that AIRK no longer knows gives one message and opens the choice of folders', async () => {

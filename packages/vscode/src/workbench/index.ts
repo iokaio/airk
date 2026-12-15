@@ -154,7 +154,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             if (!latest()) return false;
         }
         if (protectedWork) panel.discardProjectDraft(originalProject);
-        const opened = await panel.openProject(id);
+        const opened = await panel.openProject(id, originalProject);
         if (opened && latest() && rememberProject) {
             try { await rememberProject(id, name); }
             catch { output.appendLine('AIRK could not save the recent project.'); }

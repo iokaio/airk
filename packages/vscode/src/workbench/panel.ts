@@ -309,7 +309,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const c = this.state.composer;
         const project = this.currentProject();
         return !!this.panel && project !== id && (this.composerHasActiveTurn()
-            || !!c.prompt.trim() || c.items.some(item => !item.removed) || c.preparing === true || !!c.preview
+            || !!c.prompt.trim() || c.history.some(message => message.kept) || c.items.some(item => !item.removed)
+            || c.preparing === true || !!c.preview
             || (!!project && this.reviewWorkProject === project) || this.reviews.hasPendingWrite()
             || this.imports.hasUnconfirmed() || this.transfers.hasUnconfirmed(project));
     }
@@ -338,23 +339,31 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     /** Opens the Workbench on a project that this window already searches. */
-    async openProject(id: string): Promise<boolean> {
+    async openProject(id: string, previousProject: string | undefined): Promise<boolean> {
         if (this.disposed || !vscode.workspace.isTrusted) return false;
         if (!this.deps.host.windowScope.managementSelection()?.project_ids.includes(id)) return false;
-        this.chooseProject(id);
+        this.chooseProject(id, previousProject);
         await this.open();
         return this.state.project === id;
     }
 
-    /** Another project starts with an empty list. The query, the draft and the chosen evidence stay. */
-    private chooseProject(id: string): void {
-        if (this.state.project === id) return;
+    /** A different project has its own conversation and activity. */
+    private chooseProject(id: string, previousProject: string | undefined): void {
+        if (previousProject === id) {
+            this.state = { ...this.state, project: id };
+            this.send();
+            return;
+        }
         this.searchRequest++;
         this.cancelRead();
         this.evidenceTools.cancel(); this.impactTools.cancel();
-        this.composer({ preview: undefined });
-        const { query, composer, feedback, navigation, collapsed, notices, turnActivity } = this.state;
-        this.state = { ...blankState(), generation: ++this.generation, project: id, query, composer, feedback, navigation, collapsed, notices, turnActivity };
+        this.cancelPreview();
+        this.turnTicket++;
+        this.clientTicket++;
+        this.activityAutoRead = undefined;
+        this.closeNative();
+        const { query, feedback, navigation, collapsed, notices } = this.state;
+        this.state = { ...blankState(), generation: ++this.generation, project: id, query, feedback, navigation, collapsed, notices };
         this.send();
     }
 
