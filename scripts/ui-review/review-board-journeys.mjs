@@ -82,8 +82,9 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     if(architect){
       await indexedSource('QA exports','QA-17','runs/qa-17.md');
       await indexedSource('QA exports','AMBER LANTERN','out/manuscript-old.docx');
-      await navigation(browser?'Context':'Conflicts');
-      if (browser) await openDisclosure('Compare sources');
+      // Both hosts compare sources on the Context page.
+      await navigation('Context');
+      await openDisclosure('Compare sources');
       await click('.wk-review-launch');
     } else {
       await indexedSource('QA exports','QA-18','runs/qa-18.md');
@@ -166,7 +167,7 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       ?'Inspect the earlier two-scene worksheet and the exported DOCX.':'Compare the patched retest report with its recorded activity.';
     await input('[data-help-action=message]',prompt);
     await click('[data-help-action=prepare-turn]');
-    await until(browser?selector('section[aria-label="Outgoing message"]'):selector('[aria-label="Attachment text"]')+'?.textContent');
+    await until(selector('section[aria-label="Outgoing message"]'));
     await click('[data-help-action=send-turn]');
     await until(selector('[aria-label="Current turn"]')+'?.textContent.includes("Completed") || '+selector('[aria-label="Current turn"]')+'?.textContent.includes("Failed")');
     const report=await read(selector('[aria-label="Agent reply"]')+'?.textContent');
@@ -212,11 +213,11 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       const logDigests=await read('[...document.querySelectorAll(".wk-run-log code")].map(x=>[x.textContent,x.title])');
       assert.ok(logDigests.length && logDigests.every(([short,full])=>/^[a-f0-9]{64}$/i.test(full) && short===full.slice(0,12)+'…'));
       // Exercise a trail taller than its viewport after preserving the accepted capture.
-      const trailSelector = browser ? '.wk-agent .activity' : '.wk-inline-activity';
+      // Both hosts show the shared conversation, where the list has its own tab.
+      const trailSelector = '.wk-agent .activity';
       await interact('document.querySelector('+q(trailSelector)+').style.minHeight="150vh"');
-      // In the browser the list has its own tab. It starts under the tabs, and the page scrolls to the rest of it.
-      if (browser) await until('(()=>{const block=document.querySelector('+q(trailSelector)+').getBoundingClientRect(),tabs=document.querySelector(".wk-agent-tabs").getBoundingClientRect();return block.bottom>innerHeight && block.top>=tabs.bottom && block.top<tabs.bottom+24 && block.top<innerHeight})()');
-      else await until('(()=>{const block=document.querySelector('+q(trailSelector)+').getBoundingClientRect(),body=document.querySelector(".wk-agent-body").getBoundingClientRect();return block.bottom>body.bottom && block.top>=body.top-1 && block.top<body.top+2})()');
+      // The list starts under the tabs, and the page scrolls to the rest of it.
+      await until('(()=>{const block=document.querySelector('+q(trailSelector)+').getBoundingClientRect(),tabs=document.querySelector(".wk-agent-tabs").getBoundingClientRect();return block.bottom>innerHeight && block.top>=tabs.bottom && block.top<tabs.bottom+24 && block.top<innerHeight})()');
       await interact('document.querySelector('+q(trailSelector)+').style.removeProperty("min-height")');
     }
     if(!worksheet){
