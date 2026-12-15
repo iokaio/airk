@@ -2,7 +2,7 @@
 import { absoluteRoot, array, enrichPassageOutlines, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
 export { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchCoverageReason, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from '../../../ui/src/workbench/search';
-export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
+export { appendEvent, emptyTranscript, withTurn } from '../../../ui/src/workbench/turnTranscript';
 export { turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
 import type { EditorPassageProjection, PassageIndex } from '../workbench/searchProjection';

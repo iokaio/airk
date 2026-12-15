@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { appendEvent, emptyTranscript, type OwnerTranscript } from '../workbench/searchProjection';
+import { appendEvent, emptyTranscript, withTurn, type OwnerTranscript } from '../workbench/searchProjection';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
@@ -23,7 +23,7 @@ interface PreviewOwner {
     readonly adapterId: string; readonly editMode: EditMode; claimed: boolean;
 }
 type PermissionPage = { turn: WorkbenchTurnSnapshot; permissions: PendingPermission[]; transcript:{text:string;gap:boolean} };
-interface ActiveAttempt { transcript?:OwnerTranscript; reading?: Promise<PermissionPage>; cursor?: WorkbenchTurnCursor; pending?: Map<string, PendingPermission>; readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
+interface ActiveAttempt { transcript: OwnerTranscript; order: number; reading?: Promise<PermissionPage>; cursor?: WorkbenchTurnCursor; readonly answering: Set<string>; readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
 export class WorkbenchOwnerError extends Error {
     constructor(readonly code: string, message: string, readonly retryable = false) { super(message); this.name = 'WorkbenchOwnerError'; }
 }
@@ -31,6 +31,18 @@ export class WorkbenchOwnerError extends Error {
 export class WorkbenchSnapshotWarningError extends Error {
     constructor(readonly sources: readonly WorkbenchSnapshotWarning[]) {
         super('The frozen preview has a source warning.');
+    }
+}
+
+export class WorkbenchSendUnconfirmedError extends Error {
+    readonly code = 'workbench_send_unconfirmed';
+    constructor(
+        readonly address: { readonly conversation_id: string; readonly click_id: string },
+        message = 'Send is unconfirmed. Check the current turn status.',
+        override readonly cause?: unknown,
+    ) {
+        super(message);
+        this.name = 'WorkbenchSendUnconfirmedError';
     }
 }
 
@@ -114,41 +126,62 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     }
 
     private async readPermissions(active: ActiveAttempt, channel: WorkbenchOwnerChannel, ownerId: string): Promise<PermissionPage> {
-        const { conversationId, clickId } = active;
+        const { conversationId, clickId } = active, at = ++active.order;
         const reply = await this.request(channel, { read: { conversation_id: conversationId, click_id: clickId, ...(active.cursor ? { cursor: active.cursor } : {}) } });
         if (reply.status !== 'turn_read' || this.activeAttempt !== active || this.channel !== channel || !channel.current()
             || reply.turn.receipt.owner_id !== ownerId || reply.turn.receipt.conversation_id !== conversationId
             || reply.turn.receipt.click_id !== clickId) throw invalid('Permission read crossed a turn.');
-        const pending = active.pending ??= new Map();
-        let transcript=active.transcript ?? emptyTranscript;
-        if (reply.gap) { pending.clear(); transcript={...transcript,gap:true}; }
+        const shown = active.transcript;
+        let transcript: OwnerTranscript = reply.gap ? { ...shown, gap: true, permissions: [] } : shown;
         let sequence = active.cursor?.sequence ?? 0;
         for (const event of reply.events) {
             if (event.cursor.sequence <= sequence || event.cursor.owner_id !== ownerId || event.cursor.conversation_id !== conversationId || event.cursor.click_id !== clickId) {
-                pending.clear(); throw invalid('Permission event crossed a turn.');
+                active.transcript = { ...active.transcript, permissions: [] };
+                throw invalid('Permission event crossed a turn.');
             }
             sequence = event.cursor.sequence;
-            transcript=appendEvent(transcript,event);
-            if (event.kind === 'permission_request') pending.set(event.permission_id, event);
-            if (event.kind === 'permission_resolved') pending.delete(event.permission_id);
+            if (event.kind === 'turn') {
+                if (event.cursor.sequence > transcript.through) {
+                    transcript = withTurn({
+                        ...transcript,
+                        through: event.cursor.sequence,
+                        gap: transcript.gap || event.cursor.sequence > transcript.through + 1,
+                    }, event.turn, at);
+                }
+            } else {
+                transcript = appendEvent(transcript, event);
+            }
         }
-        if (reply.turn.phase === 'terminal' || reply.turn.phase === 'uncertain') pending.clear();
+        transcript = withTurn(transcript, reply.turn, at);
+        if (transcript.turn?.phase === 'terminal' || transcript.turn?.phase === 'uncertain') {
+            transcript = { ...transcript, permissions: [] };
+        }
         active.cursor = reply.next_cursor ?? active.cursor;
-        active.turn = reply.turn;
-        active.transcript=transcript;
-        return { turn: reply.turn, permissions: [...pending.values()], transcript:{text:transcript.text,gap:transcript.gap} };
+        active.turn = transcript.turn;
+        active.transcript = transcript;
+        return { turn: transcript.turn!, permissions: [...transcript.permissions], transcript: { text: transcript.text, gap: transcript.gap } };
     }
 
     async answerPermission(permissionId: string, choiceId: string): Promise<void> {
         const active = this.activeAttempt, channel = this.channel;
-        if (active?.reading) await active.reading;
-        const event = active?.pending?.get(permissionId);
-        if (!active || this.activeAttempt !== active || !event || !channel?.current() || active.generation !== this.generation
-            || !event.options.some(option => option.choice_id === choiceId)) throw invalid('This permission option is no longer offered.');
-        active.pending!.delete(permissionId);
-        const reply = await this.request(channel, { decide_permission: { conversation_id: active.conversationId, click_id: active.clickId,
-            permission_id: permissionId, choice_id: choiceId } });
-        if (reply.status !== 'permission_relayed' || reply.permission_id !== permissionId || this.activeAttempt !== active) throw invalid('Permission reply was not confirmed.');
+        if (!active || !channel?.current() || active.generation !== this.generation) throw invalid('This permission option is no longer offered.');
+        if (active.answering.has(permissionId)) throw invalid('An answer for this permission request is already under way.');
+        active.answering.add(permissionId);
+        try {
+            if (active.reading) await active.reading;
+            const event = active.transcript.permissions.find(row => row.permission_id === permissionId);
+            if (this.activeAttempt !== active || !event || !channel.current() || active.generation !== this.generation
+                || !event.options.some(option => option.choice_id === choiceId)) throw invalid('This permission option is no longer offered.');
+            const reply = await this.request(channel, { decide_permission: { conversation_id: active.conversationId, click_id: active.clickId,
+                permission_id: permissionId, choice_id: choiceId } });
+            if (reply.status !== 'permission_relayed' || reply.permission_id !== permissionId || this.activeAttempt !== active) throw invalid('Permission reply was not confirmed.');
+            active.transcript = {
+                ...active.transcript,
+                permissions: active.transcript.permissions.filter(row => row.permission_id !== permissionId),
+            };
+        } finally {
+            active.answering.delete(permissionId);
+        }
     }
 
     async prepare(draft: ComposerDraft, viewedRevision: unknown): Promise<unknown> {
@@ -220,15 +253,50 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         if (held.status !== 'workbench_admission_held') throw invalid('Workbench admission was not held.');
         if (channel !== this.channel || !channel.current() || pending.generation !== this.generation)
             throw invalid('The Workbench owner changed while the admission claim was held.');
-        this.activeAttempt = { generation: pending.generation, conversationId: pending.conversationId, clickId: pending.clickId };
-        const sent = await this.request(channel, { send: {
-            conversation_id: pending.conversationId, click_id: pending.clickId, packet: pending.packet,
-            adapter_id: pending.binding.adapter_id, history: pending.binding.history, turn_kind: pending.binding.turn_kind,
-            edit_mode: pending.binding.effective_edit_mode, allow_subagents: false,
-        } });
-        if (sent.status !== 'turn' || channel !== this.channel || !channel.current()) throw invalid('Workbench owner did not admit the turn on the current session.');
-        this.activeAttempt = { generation: pending.generation, turn: sent.turn, conversationId: pending.conversationId, clickId: pending.clickId };
-        return sent.turn;
+        const previous = this.activeAttempt;
+        const attempt: ActiveAttempt = {
+            generation: pending.generation, conversationId: pending.conversationId, clickId: pending.clickId,
+            transcript: emptyTranscript, order: 0, answering: new Set(),
+        };
+        this.activeAttempt = attempt;
+        let outcome: WorkbenchOwnerOutcome;
+        try {
+            if (channel !== this.channel || !channel.current()) throw invalid('The Workbench owner is unavailable.');
+            outcome = await channel.request({ send: {
+                conversation_id: pending.conversationId, click_id: pending.clickId, packet: pending.packet,
+                adapter_id: pending.binding.adapter_id, history: pending.binding.history, turn_kind: pending.binding.turn_kind,
+                edit_mode: pending.binding.effective_edit_mode, allow_subagents: false,
+            } }, this.requestTimeoutMs);
+        } catch (error) {
+            if (error instanceof SessionError && !error.sent || (error as { code?: unknown })?.code === 'workbench_owner_invalid_response') {
+                if (this.activeAttempt === attempt) this.activeAttempt = previous;
+                throw this.mapError(error);
+            }
+            throw new WorkbenchSendUnconfirmedError(
+                { conversation_id: attempt.conversationId, click_id: attempt.clickId },
+                'Send is unconfirmed. Check the current turn status.',
+                this.mapError(error),
+            );
+        }
+        if (this.closed) {
+            throw new WorkbenchSendUnconfirmedError(
+                { conversation_id: attempt.conversationId, click_id: attempt.clickId },
+                'Send is unconfirmed. Check the current turn status.',
+            );
+        }
+        if (outcome.status === 'refused') {
+            if (this.activeAttempt === attempt) this.activeAttempt = previous;
+            throw accepted(outcome);
+        }
+        if (outcome.status !== 'turn' || channel !== this.channel || !channel.current()) {
+            throw new WorkbenchSendUnconfirmedError(
+                { conversation_id: attempt.conversationId, click_id: attempt.clickId },
+                'Send is unconfirmed. Check the current turn status.',
+            );
+        }
+        attempt.transcript = withTurn(attempt.transcript, outcome.turn, ++attempt.order);
+        attempt.turn = attempt.transcript.turn;
+        return attempt.turn!;
     }
 
     async stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot> {
@@ -242,8 +310,9 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
             .then(outcome => {
                 if (outcome.status !== 'turn' || channel !== this.channel || !channel.current())
                     throw invalid('Workbench owner Stop was not acknowledged.');
-                attempt.turn = outcome.turn;
-                return outcome.turn;
+                attempt.transcript = withTurn(attempt.transcript, outcome.turn, ++attempt.order);
+                attempt.turn = attempt.transcript.turn;
+                return attempt.turn!;
             }).finally(() => { attempt.stopping = undefined; });
         return attempt.stopping;
     }

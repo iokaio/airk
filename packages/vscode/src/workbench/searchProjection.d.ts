@@ -13,9 +13,10 @@ export function searchMemberSummary(folder: string, member: Record<string, unkno
     publication: Record<string, unknown> | undefined, options: { state: import('../generated/i3').AgentCoverage; reasons?: readonly string[] }): string;
 export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string;
 export function codeCoverageReasons(member: unknown, reasons: readonly string[]): readonly string[];
-export interface OwnerTranscript {text:string;through:number;gap:boolean;turn?:WorkbenchTurnSnapshot;permissions:Extract<WorkbenchOwnerEvent,{kind:'permission_request'}>[]}
+export interface OwnerTranscript {at:number;text:string;through:number;gap:boolean;turn?:WorkbenchTurnSnapshot;permissions:Extract<WorkbenchOwnerEvent,{kind:'permission_request'}>[]}
 export const emptyTranscript: OwnerTranscript;
 export function appendEvent(transcript:OwnerTranscript, event:WorkbenchOwnerEvent): OwnerTranscript;
+export function withTurn(transcript:OwnerTranscript, turn:WorkbenchTurnSnapshot, at?:number): OwnerTranscript;
 export function turnActivityPage(turn:WorkbenchTurnSnapshot, page:unknown):ActivityProjection;
 import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../generated/i2';
 export const dispositionLabels: Record<Extract<ProjectDispositionRequest['request'], { action: 'save' }>['disposition'], string>;

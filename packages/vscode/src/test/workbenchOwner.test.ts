@@ -6,8 +6,8 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import type { SelectedScopeObservation, WorkbenchPublicationBinding } from '../generated/i2';
-import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
-import { AirkctlSession, FrameReader } from '../airkctl/session';
+import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
+import { AirkctlSession, FrameReader, SessionError } from '../airkctl/session';
 import { draftFor, initialComposer, nativePreview } from '../workbench/model';
 
 const hex = (value: string) => value.repeat(32);
@@ -477,6 +477,312 @@ test('editor reads one offered choice and refuses unknown or replayed answers', 
     await f.client.answerPermission(permissionId,'deny');
     await assert.rejects(f.client.answerPermission(permissionId,'deny'), /no longer offered/);
     assert.equal(f.children[0].requests.filter(request => 'decide_permission' in request).length,1);
+});
+
+/** A direct WorkbenchOwnerChannel stub that can answer concurrent requests out of order. */
+function channelClient(handler: (request: any) => Promise<unknown> | unknown) {
+    const requests: any[] = [];
+    let open = true;
+    const session = {
+        onEvent: () => ({ dispose() {} }),
+        async connectWorkbench() {
+            return {
+                hello: { status: 'hello', protocol: 1, owner_id: hex('1'), lease_ms: 0 },
+                current: () => open,
+                async request(request: any) {
+                    requests.push(request);
+                    return handler(request);
+                },
+            };
+        },
+    } as unknown as AirkctlSession;
+    const ownerClient = new WorkbenchOwnerClient(session, () => '/workspace', 1500);
+    return { client: ownerClient, requests, close: () => { open = false; ownerClient.close(); } };
+}
+
+function turnOf(address: { conversation_id: string; click_id: string }, change: object, packetId = hex('3')) {
+    const turn = { ...snapshot(packetId), ...change };
+    return { ...turn, receipt: { ...turn.receipt, owner_id: hex('1'), conversation_id: address.conversation_id, click_id: address.click_id } };
+}
+
+test('an answer that did not arrive stays on offer, and a read from before Stop does not bring the turn back', { timeout: 10_000 }, async t => {
+    const permissionId = hex('7');
+    let answers = 0;
+    const f = factory(request => {
+        if ('read' in request) {
+            const { conversation_id, click_id } = request.read;
+            const cursor = { owner_id: hex('1'), conversation_id, click_id, sequence: 1 };
+            const event = { kind: 'permission_request', cursor, permission_id: permissionId, child_id: null, action: 'Edit sample.txt',
+                target_path: '/fixture/sample.txt', target_root: '/fixture', outside_write_root: false, options: [{ choice_id: 'deny', label: 'Deny' }] };
+            return { status: 'turn_read', turn: turnOf(request.read, { phase: 'waiting_for_approval', stop_status: 'running' }),
+                events: request.read.cursor ? [] : [event], next_cursor: cursor, gap: false };
+        }
+        // AIRK could not give the first answer to the agent.
+        if ('decide_permission' in request) return ++answers === 1 ? { status: 'refused', code: 'workbench_permission_unavailable', retryable: true }
+            : { status: 'permission_relayed', permission_id: permissionId };
+        return hostHandler(request);
+    });
+    t.after(() => { f.client.close(); f.session.dispose(); });
+    await f.client.send(nativePreview(await f.client.prepare(draft, hex('8'))), client, false);
+    assert.equal((await f.client.pendingPermissions()).permissions.length, 1);
+    await assert.rejects(f.client.answerPermission(permissionId, 'deny'), /refused the request/);
+    const again = await f.client.pendingPermissions();
+    assert.deepEqual(again.permissions.map(row => row.permission_id), [permissionId], 'the agent still waits, so the choice is offered again');
+
+    // Concurrent read-vs-Stop runs on a stub channel because AirkctlSession serializes one Workbench frame at a time.
+    let reads = 0;
+    let releaseRead!: () => void;
+    let readHeld!: () => void;
+    const held = new Promise<void>(resolve => { releaseRead = resolve; });
+    const started = new Promise<void>(resolve => { readHeld = resolve; });
+    const concurrent = channelClient(async request => {
+        if ('read' in request) {
+            const { conversation_id, click_id } = request.read;
+            const cursor = { owner_id: hex('1'), conversation_id, click_id, sequence: 1 };
+            const event = { kind: 'permission_request', cursor, permission_id: permissionId, child_id: null, action: 'Edit sample.txt',
+                target_path: '/fixture/sample.txt', target_root: '/fixture', outside_write_root: false, options: [{ choice_id: 'deny', label: 'Deny' }] };
+            const reply = { status: 'turn_read', turn: turnOf(request.read, { phase: 'waiting_for_approval', stop_status: 'running' }),
+                events: request.read.cursor ? [] : [event], next_cursor: cursor, gap: false };
+            if (++reads === 2) { readHeld(); await held; }
+            return reply;
+        }
+        if ('stop' in request) return { status: 'turn', turn: turnOf(request.stop, { phase: 'terminal', stop_status: 'stopped', terminal_kind: 'cancelled' }) };
+        return hostHandler(request);
+    });
+    t.after(() => { releaseRead(); concurrent.close(); });
+    await concurrent.client.send(nativePreview(await concurrent.client.prepare(draft, hex('8'))), client, false);
+    assert.equal((await concurrent.client.pendingPermissions()).permissions.length, 1);
+    const late = concurrent.client.pendingPermissions();
+    await started;
+    const stopped = await concurrent.client.stop();
+    assert.equal(stopped.phase, 'terminal');
+    releaseRead();
+    const after = await late;
+    assert.equal(after.turn.phase, 'terminal', 'the read went out before Stop');
+    assert.deepEqual(after.permissions, []);
+});
+
+test('a second answer while one is under way is refused before sending, and turn resolution removes the request', { timeout: 10_000 }, async t => {
+    const permissionId = hex('7');
+    let releaseAnswer!: () => void;
+    let answerStarted!: () => void;
+    const gate = new Promise<void>(resolve => { releaseAnswer = resolve; });
+    const started = new Promise<void>(resolve => { answerStarted = resolve; });
+    let reads = 0, answerCalls = 0;
+    const concurrent = channelClient(async request => {
+        if ('read' in request) {
+            const { conversation_id, click_id } = request.read;
+            const seq = ++reads;
+            const cursor = { owner_id: hex('1'), conversation_id, click_id, sequence: seq };
+            const event = seq === 1
+                ? { kind: 'permission_request', cursor, permission_id: permissionId, child_id: null, action: 'Edit sample.txt',
+                    target_path: '/fixture/sample.txt', target_root: '/fixture', outside_write_root: false, options: [{ choice_id: 'deny', label: 'Deny' }] }
+                : { kind: 'permission_resolved', cursor, permission_id: permissionId, choice_id: 'deny' };
+            return { status: 'turn_read', turn: turnOf(request.read, { phase: seq === 1 ? 'waiting_for_approval' : 'streaming', stop_status: 'running' }),
+                events: [event], next_cursor: cursor, gap: false };
+        }
+        if ('decide_permission' in request) {
+            // Only the first call waits; any duplicate call replies immediately so a missing guard fails fast.
+            if (++answerCalls === 1) {
+                answerStarted();
+                await gate;
+                return { status: 'refused', code: 'workbench_permission_unavailable', retryable: true };
+            }
+            return { status: 'permission_relayed', permission_id: permissionId };
+        }
+        return hostHandler(request);
+    });
+    t.after(() => { releaseAnswer(); concurrent.close(); });
+    await concurrent.client.send(nativePreview(await concurrent.client.prepare(draft, hex('8'))), client, false);
+    assert.equal((await concurrent.client.pendingPermissions()).permissions.length, 1);
+
+    const first = concurrent.client.answerPermission(permissionId, 'deny');
+    await started;
+    await assert.rejects(concurrent.client.answerPermission(permissionId, 'deny'), /already under way/);
+    assert.equal(concurrent.requests.filter(request => 'decide_permission' in request).length, 1, 'second answer sends nothing');
+    releaseAnswer();
+    await assert.rejects(first, /refused the request/);
+
+    // Turn resolves the permission via permission_resolved event; request disappears and cannot be answered.
+    const resolved = await concurrent.client.pendingPermissions();
+    assert.deepEqual(resolved.permissions, []);
+    await assert.rejects(concurrent.client.answerPermission(permissionId, 'deny'), /no longer offered/);
+    assert.equal(concurrent.requests.filter(request => 'decide_permission' in request).length, 1);
+});
+
+test('reads and Stop order turn state with withTurn and return ordered turn, requests, text and gap', { timeout: 10_000 }, async t => {
+    const permissionId = hex('7');
+    // 1) Sequential read after Stop on the real AirkctlSession does not regress terminal state, and returns text and gap.
+    let seqReads = 0;
+    const f = factory(request => {
+        if ('send' in request) return { status: 'turn', turn: turnOf(request.send, { phase: 'streaming', stop_status: 'running' }, request.send.packet.packet_id) };
+        if ('read' in request) {
+            const { conversation_id, click_id } = request.read;
+            const n = ++seqReads;
+            const seq = n === 1 ? 1 : 3;
+            const cursor = { owner_id: hex('1'), conversation_id, click_id, sequence: seq };
+            const events = n === 1
+                ? [{ kind: 'output', cursor, text: 'Hello ' }]
+                : [{ kind: 'output', cursor, text: 'world' }];
+            return { status: 'turn_read', turn: turnOf(request.read, { phase: 'waiting_for_approval', stop_status: 'running' }),
+                events, next_cursor: cursor, gap: false };
+        }
+        if ('stop' in request) return { status: 'turn', turn: turnOf(request.stop, { phase: 'terminal', stop_status: 'stopped', terminal_kind: 'cancelled' }) };
+        return hostHandler(request);
+    });
+    t.after(() => { f.client.close(); f.session.dispose(); });
+    await f.client.send(nativePreview(await f.client.prepare(draft, hex('8'))), client, false);
+    const firstPage = await f.client.pendingPermissions();
+    assert.equal(firstPage.turn.phase, 'waiting_for_approval');
+    assert.deepEqual(firstPage.transcript, { text: 'Hello ', gap: false });
+    const stopped = await f.client.stop();
+    assert.equal(stopped.phase, 'terminal');
+    assert.equal(stopped.stop_status, 'stopped');
+    const afterStop = await f.client.pendingPermissions();
+    assert.equal(afterStop.turn.phase, 'terminal', 'a lagging read after Stop stays terminal');
+    assert.deepEqual(afterStop.permissions, []);
+    assert.deepEqual(afterStop.transcript, { text: 'Hello world', gap: true });
+
+    // 2) A read counts from when it goes out: non-terminal Stop arriving later wins over an earlier-started read.
+    let releaseRead!: () => void;
+    let readStarted!: () => void;
+    const readGate = new Promise<void>(resolve => { releaseRead = resolve; });
+    const started = new Promise<void>(resolve => { readStarted = resolve; });
+    let stopPhase: { phase: string; stop_status: string; terminal_kind?: string | null } = { phase: 'streaming', stop_status: 'running' };
+    let readCalls = 0;
+    const concurrent = channelClient(async request => {
+        if ('send' in request) return { status: 'turn', turn: turnOf(request.send, { phase: 'admitted', stop_status: 'running' }, request.send.packet.packet_id) };
+        if ('read' in request) {
+            const { conversation_id, click_id } = request.read;
+            const n = ++readCalls;
+            const cursor = { owner_id: hex('1'), conversation_id, click_id, sequence: n };
+            if (n === 1) {
+                readStarted();
+                await readGate;
+                return { status: 'turn_read', turn: turnOf(request.read, { phase: 'waiting_for_approval', stop_status: 'running' }),
+                    events: [{ kind: 'permission_request', cursor, permission_id: permissionId, child_id: null, action: 'Edit',
+                        target_path: '/f', target_root: '/', outside_write_root: false, options: [{ choice_id: 'deny', label: 'Deny' }] }],
+                    next_cursor: cursor, gap: true };
+            }
+            return { status: 'turn_read', turn: turnOf(request.read, { phase: 'terminal', stop_status: 'stopped', terminal_kind: 'completed' }),
+                events: [], next_cursor: cursor, gap: false };
+        }
+        if ('stop' in request) return { status: 'turn', turn: turnOf(request.stop, stopPhase) };
+        return hostHandler(request);
+    });
+    t.after(() => { releaseRead(); concurrent.close(); });
+    await concurrent.client.send(nativePreview(await concurrent.client.prepare(draft, hex('8'))), client, false);
+    const earlyRead = concurrent.client.pendingPermissions();
+    await started;
+    const nonTerminalStop = await concurrent.client.stop();
+    assert.equal(nonTerminalStop.phase, 'streaming');
+    releaseRead();
+    const resolvedEarly = await earlyRead;
+    assert.equal(resolvedEarly.turn.phase, 'streaming', 'read counted from when it went out, so newer non-terminal Stop wins');
+    assert.deepEqual(resolvedEarly.permissions.map(row => row.permission_id), [permissionId]);
+    assert.equal(resolvedEarly.transcript.gap, true);
+
+    // 3) Stop cannot regress terminal/stopped back to terminal/running.
+    const completed = await concurrent.client.pendingPermissions();
+    assert.equal(completed.turn.stop_status, 'stopped');
+    assert.deepEqual(completed.permissions, []);
+    stopPhase = { phase: 'terminal', stop_status: 'running', terminal_kind: 'completed' };
+    const staleStop = await concurrent.client.stop();
+    assert.equal(staleStop.stop_status, 'stopped', 'stop orders its reply with withTurn');
+});
+
+test('a refused claim or send leaves no active turn and keeps an earlier turn readable', { timeout: 10_000 }, async t => {
+    let refuseClaim = true, refuseSend = false;
+    const f = factory(request => {
+        if ('workbench_admission_claim' in request && refuseClaim) {
+            return { status: 'refused', code: 'workbench_scope_changed', retryable: false };
+        }
+        if ('send' in request) {
+            if (refuseSend) return { status: 'refused', code: 'workbench_send_claim_expired', retryable: false };
+            return { status: 'turn', turn: turnOf(request.send, { phase: 'streaming', stop_status: 'running' }, request.send.packet.packet_id) };
+        }
+        if ('read' in request) {
+            return { status: 'turn_read', turn: turnOf(request.read, { phase: 'streaming', stop_status: 'running' }),
+                events: [], next_cursor: { owner_id: hex('1'), conversation_id: request.read.conversation_id, click_id: request.read.click_id, sequence: 0 }, gap: false };
+        }
+        if ('stop' in request) return { status: 'turn', turn: turnOf(request.stop, { phase: 'terminal', stop_status: 'stopped', terminal_kind: 'cancelled' }) };
+        return hostHandler(request);
+    });
+    t.after(() => { f.client.close(); f.session.dispose(); });
+
+    // Refused claim with no earlier turn leaves no active turn.
+    const p1 = nativePreview(await f.client.prepare(draft, hex('1')));
+    await assert.rejects(f.client.send(p1, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_scope_changed');
+    await assert.rejects(f.client.pendingPermissions(), /No current turn/);
+    await assert.rejects(f.client.stop(), /no active Workbench turn/);
+
+    // Refused send with no earlier turn leaves no active turn.
+    refuseClaim = false; refuseSend = true;
+    const p2 = nativePreview(await f.client.prepare(draft, hex('2')));
+    await assert.rejects(f.client.send(p2, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_send_claim_expired');
+    await assert.rejects(f.client.pendingPermissions(), /No current turn/);
+    await assert.rejects(f.client.stop(), /no active Workbench turn/);
+
+    // Start an earlier turn, then refuse a second claim and a third send: the earlier turn remains readable and stoppable.
+    refuseSend = false;
+    const p3 = nativePreview(await f.client.prepare(draft, hex('3')));
+    const firstTurn = await f.client.send(p3, client, false);
+
+    refuseClaim = true;
+    const p4 = nativePreview(await f.client.prepare(draft, hex('4')));
+    await assert.rejects(f.client.send(p4, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_scope_changed');
+    assert.equal((await f.client.pendingPermissions()).turn.receipt.click_id, firstTurn.receipt.click_id);
+
+    refuseClaim = false; refuseSend = true;
+    const p5 = nativePreview(await f.client.prepare(draft, hex('5')));
+    await assert.rejects(f.client.send(p5, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_send_claim_expired');
+    assert.equal((await f.client.pendingPermissions()).turn.receipt.click_id, firstTurn.receipt.click_id);
+    const stopped = await f.client.stop();
+    assert.equal(stopped.receipt.click_id, firstTurn.receipt.click_id);
+});
+
+test('a lost reply to send throws WorkbenchSendUnconfirmedError and keeps a live turn readable or reports lost session', { timeout: 10_000 }, async t => {
+    // 1) Live channel loses the reply to send: turn remains readable and stoppable, and the same Send cannot be repeated.
+    let sentClickId = '';
+    const live = channelClient(async request => {
+        if ('send' in request) {
+            sentClickId = request.send.click_id;
+            throw new SessionError('workbench_owner_timeout', true);
+        }
+        if ('read' in request) {
+            const { conversation_id, click_id } = request.read;
+            const cursor = { owner_id: hex('1'), conversation_id, click_id, sequence: 1 };
+            return { status: 'turn_read', turn: turnOf(request.read, { phase: 'streaming', stop_status: 'running' }),
+                events: [{ kind: 'output', cursor, text: 'Running' }], next_cursor: cursor, gap: false };
+        }
+        if ('stop' in request) return { status: 'turn', turn: turnOf(request.stop, { phase: 'terminal', stop_status: 'stopped', terminal_kind: 'cancelled' }) };
+        return hostHandler(request);
+    });
+    t.after(() => live.close());
+    const preview = nativePreview(await live.client.prepare(draft, hex('8')));
+    await assert.rejects(live.client.send(preview, client, false), error =>
+        error instanceof WorkbenchSendUnconfirmedError && !(error instanceof WorkbenchOwnerError)
+        && error.address.click_id === sentClickId);
+    await assert.rejects(live.client.send(preview, client, false), /already consumed/);
+    const followed = await live.client.pendingPermissions();
+    assert.equal(followed.turn.receipt.click_id, sentClickId);
+    assert.equal(followed.turn.phase, 'streaming');
+    assert.deepEqual(followed.transcript, { text: 'Running', gap: false });
+    const stopped = await live.client.stop();
+    assert.equal(stopped.receipt.click_id, sentClickId);
+    assert.equal(stopped.phase, 'terminal');
+
+    // 2) On the real AirkctlSession, a send timeout throws WorkbenchSendUnconfirmedError and loses the session;
+    //    pendingPermissions and stop then fail with code workbench_owner_invalid_response.
+    const timedOut = factory(request => 'send' in request ? undefined : hostHandler(request), 40);
+    t.after(() => { timedOut.client.close(); timedOut.session.dispose(); });
+    const p = nativePreview(await timedOut.client.prepare(draft, hex('9')));
+    await assert.rejects(timedOut.client.send(p, client, false), error =>
+        error instanceof WorkbenchSendUnconfirmedError && !(error instanceof WorkbenchOwnerError));
+    await assert.rejects(timedOut.client.pendingPermissions(), (error: any) =>
+        error?.code === 'workbench_owner_invalid_response' && /No current turn/.test(error.message));
+    await assert.rejects(timedOut.client.stop(), (error: any) =>
+        error?.code === 'workbench_owner_invalid_response' && /no active Workbench turn/.test(error.message));
 });
 
 test('owner Prepare preserves native context fallback and refuses a scored ID outside the submitted draft', async () => {
