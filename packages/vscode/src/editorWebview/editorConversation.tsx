@@ -3,7 +3,7 @@
 // keeps the draft, checks the agents and runs the turn; this page shows them and says what the person pressed.
 import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { agentState, blockedPreviewMessage, conversationComponents, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../../ui/src/workbench/conversation';
+import { agentReplacement, agentState, blockedPreviewMessage, conversationPermissionNotice, conversationComponents, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../../ui/src/workbench/conversation';
 import { composerReadiness, EDIT_LEVEL_LABELS, evidenceText, signInCommand, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import { turnState } from '../../../ui/src/workbench/turnActivity';
 import { turnSettled } from '../../../ui/src/workbench/turnTranscript';
@@ -110,7 +110,7 @@ export function EditorConversation(props: {
   const ready = !!preview?.request && !blocked;
   const acknowledge = !!client && !c.helpChat && !!c.permission?.acknowledgement_required;
   const unread = !!c.permissionUnknown && !c.helpChat;
-  const goneAgent = c.checked && agents.length && c.selectedClient && !client ? agentDisplayName(c.selectedClient) : '';
+  const goneAgent = c.checked && !c.checkFailed && c.selectedClient && !client ? agentDisplayName(c.selectedClient) : '';
   const found = composerReadiness({
     host: 'vscode', projectId: state.project ?? '', turnRunning: inFlight,
     agentsChecked: !!c.checked && !c.checking, helperMissing: false, agentCount: agents.length,
@@ -124,6 +124,7 @@ export function EditorConversation(props: {
     : goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
     : c.checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : unread && !inFlight ? stopped('Press Refresh agents to read the permission again.')
+    : !c.helpChat && c.permission && !c.permission.effective && !inFlight ? stopped('Choose a permission.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
     : props.blocked && found.preview && !c.helpChat && c.contextEnabled && included.length ? stopped(props.blocked)
     : found.preview && !c.helpChat && client && !client.editModes.includes(effective) ? stopped('Choose a permission.') : found;
@@ -214,6 +215,10 @@ export function EditorConversation(props: {
         : [{ id: '', label: step ? 'No folder yet' : 'No local folder' }],
       choose: path => send({ type: 'composer.folder', path }) },
     permission: { value: c.helpChat ? 'read_only' : c.permission?.requested.level ?? effective, disabled: recipientOff || c.helpChat || unread,
+      notice: goneAgent ? `${goneAgent} is no longer available. Choose an agent.` : [
+        c.replacedAgent ? agentReplacement(c.replacedAgent, c.selectedClient) : '',
+        c.permissionChanged ? conversationPermissionNotice(c.permission?.effective) : '',
+      ].filter(Boolean).join(' '),
       rows: levels.map(level => ({ id: level, label: EDIT_LEVEL_LABELS[level] })),
       choose: id => {
         if (c.permission) { if ((LEVELS as readonly string[]).includes(id)) send({ type: 'composer.level', level: id }); }

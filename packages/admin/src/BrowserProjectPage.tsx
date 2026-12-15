@@ -6,6 +6,7 @@ import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRAR
 import { useBrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
+import type { BrowserConversationChoice } from './BrowserComposer';
 import { unsettledSaveLine, waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProjectScope, lastObservedIndexing, listProjects, projectHolds, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
 import { contextItems, contextScopeNotice, type ContextChange } from '../../ui/src/workbench/contextList';
@@ -18,7 +19,7 @@ import { IndexLibrary } from './indexLibrary';
 import { folderLabels } from './folderPicker';
 import { isCatalogId, isDigest } from './operations';
 import { Logs } from './pages';
-import { currentSession, onSessionChange } from './session';
+import { currentSession, onSessionChange, selectBrowserProject } from './session';
 import { fields } from '../../ui/src/workbench/search';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { workbench } from './graphicalWorkbench';
@@ -85,12 +86,16 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [report, setReport] = useState(() => managementBookmarkParams('help', window.location.hash).get('report') === '1');
   const sequence = useRef(0);
   const lastScope = useRef<string>();
+  const conversationChoice = useRef<BrowserConversationChoice>();
   const lastProject = useRef<{ id: string; namespace: string }>();
   useLayoutEffect(() => onSessionChange((session, end) => {
     if (end === 'logged_out') setSignedOut(true);
     else if (session?.kind === 'browser') setSignedOut(false);
     lastScope.current = undefined;
     lastProject.current = undefined;
+    if (!session) conversationChoice.current = undefined;
+    setWaiting({ message: false, items: 0 });
+    removedAt.current.clear();
     changeItems([]);
     setRemovedNotice('');
     setSwitchTarget(undefined);
@@ -177,15 +182,19 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }, []);
 
   useLayoutEffect(() => {
-    const open = () => {
-      const found = parseBrowserPath(window.location.pathname);
-      if (found?.space !== props.route.space) return;
+    window.history.replaceState({ ...window.history.state, workbenchProject: props.route.space }, '');
+    const open = (event?: PopStateEvent) => {
+      const found = parseBrowserPath(window.location.pathname), session = currentSession();
+      if (!found || found.space === 'service' || session?.kind !== 'browser') return;
+      // Only a Workbench navigation can switch the project in this tab's history.
+      if (found.space !== session.space && event?.state?.workbenchProject !== found.space) return;
+      if (!selectBrowserProject(found.space)) return;
       if (found.area === 'workbench' && found.view === 'search' && window.location.hash === LOCAL_SCORING_ANCHOR) {
         window.location.replace(browserPath({ space: 'service', area: 'manage', view: 'scoring' }));
         return;
       }
       const next = currentPage(found), anchor = next.area === 'workbench' && next.view === 'activity' ? window.location.hash : '';
-      if (browserPath(next) !== window.location.pathname) window.history.replaceState(null, '', browserPath(next) + anchor);
+      if (browserPath(next) !== window.location.pathname) window.history.replaceState(window.history.state, '', browserPath(next) + anchor);
       setRoute(next);
       setSetup(undefined);
       if (next.area === 'manage' && next.view === 'logs') {
@@ -206,7 +215,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     open();
     window.addEventListener('popstate', open);
     return () => window.removeEventListener('popstate', open);
-  }, [props.route.space]);
+  }, []);
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
@@ -219,10 +228,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }, [route.space]);
 
   function openPage(next: BrowserRoute, nextLogIndex?: string) {
+    if (next.space !== route.space && !selectBrowserProject(next.space)) return;
     const path = browserPath(next);
     const logs = next.area === 'manage' && next.view === 'logs';
     const url = logs && nextLogIndex ? managementBookmark(path, { index: nextLogIndex }) : path;
-    if (url !== window.location.pathname + window.location.hash) window.history.pushState(null, '', url);
+    if (url !== window.location.pathname + window.location.hash) window.history.pushState({ workbenchProject: next.space }, '', url);
     if (logs) setLogBookmark(previous => ({ index: nextLogIndex, seq: previous.seq + 1 }));
     setRoute(next);
     setSetup(undefined);
@@ -253,7 +263,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   };
 
   const space = route.space;
-  const project = observation?.state !== 'not_found' ? observation : undefined;
+  const project = observation?.id === space && observation.state !== 'not_found' ? observation : undefined;
   const [indexing, setIndexing] = useState<{ project: KnownSpace; at?: number; failed?: boolean }>();
   const [indexingAttempt, checkIndexing] = useState(0);
   const projectOverview = route.area === 'manage' && route.view === 'overview';
@@ -285,7 +295,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             waitingText,
             <span class="row-actions">
               <a href={switchHref} target="_blank" rel="noopener" onClick={() => setSwitchTarget(undefined)}>Open {switchTarget.name} in a new tab</a>
-              <button type="button" onClick={() => window.location.assign(switchHref)}>
+              <button type="button" onClick={() => openPage({ space: switchTarget.id, area: 'workbench', view: 'search' })}>
                 {waiting.runningAgent ? 'Switch anyway' : 'Switch and discard'}
               </button>
               <button type="button" onClick={() => { setSwitchTarget(undefined); projectSelect.current?.focus(); }}>
@@ -351,8 +361,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       const next = new URLSearchParams(params);
       if (report) next.set('report', '1');
       const url = managementBookmark(browserPath({ space, area: 'manage', view: 'help' }), next);
-      if (replace) window.history.replaceState(null, '', url);
-      else window.history.pushState(null, '', url);
+      if (replace) window.history.replaceState({ workbenchProject: space }, '', url);
+      else window.history.pushState({ workbenchProject: space }, '', url);
       setHelp(previous => ({ params: next, seq: previous.seq + 1 }));
     }}
     destinations={{ ...browserHelpDestinations(space), report: project ? { open: () => {
@@ -414,7 +424,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             setSwitchTarget(target);
             return;
           }
-          window.location.assign(workbenchPath(target.id, 'search'));
+          openPage({ space: target.id, area: 'workbench', view: 'search' });
         }}
       >
         {options.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
@@ -432,7 +442,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     <p>Run <code>airk open</code> to open AIRK again.</p>
   </main>;
   if (project) {
-    return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
+    return <BrowserWorkbench key={project.id} conversationChoice={conversationChoice} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
       onWaiting={setWaiting} onChanged={readAgain} foldersCheck={foldersCheck}
       onContext={keepExcerpt} updateItem={updateItem} forgetRemoved={forgetRemoved}

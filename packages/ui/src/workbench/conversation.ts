@@ -5,6 +5,7 @@ import type { PermissionReview, WorkbenchAgentFailure, WorkbenchOwnerEvent } fro
 import { digestText } from './digestText';
 import { EDIT_LEVEL_LABELS, evidenceBytesLine, PERMISSION_SOURCE_LABELS, type ComposerReadiness } from './composeDraft';
 import { indexedVersion } from './search';
+import { agentDisplayName } from './roleSurface';
 import { activityProblems, type ActivityRow } from './turnActivity';
 
 type Child<N> = N | string | null;
@@ -16,8 +17,18 @@ export type ConversationMenu = {
   value: string;
   rows: readonly { id: string; label: string; disabled?: boolean }[];
   disabled: boolean;
+  notice?: string;
   choose(id: string): void;
 };
+
+export function conversationPermissionNotice(level: PermissionReview['effective']): string {
+  return level ? `Permission changed. Now using ${EDIT_LEVEL_LABELS[level]}.`
+    : 'The previous permission is unavailable. Choose a permission before you send.';
+}
+
+export function agentReplacement(previous: string, next: string): string {
+  return `${agentDisplayName(previous)} is no longer available. You chose ${agentDisplayName(next)}.`;
+}
 
 /** A command that the person runs in a terminal. */
 export type ConversationCommand = { text: string; copy(event: Event): void; /** What came of the copy. */ copied: string };
@@ -140,7 +151,8 @@ export function conversationComponents<N>(h: View<N>) {
     return [h('label', { for: FIELD + name }, label), h('span', null,
       h('select', { id: FIELD + name, value: menu.value, disabled: menu.disabled, 'data-help-action': name,
         onChange: (event: Event) => menu.choose((event.currentTarget as HTMLSelectElement).value) },
-      ...menu.rows.map(row => h('option', { key: row.id, value: row.id, disabled: row.disabled, selected: row.id === menu.value }, row.label))), extra)];
+      ...menu.rows.map(row => h('option', { key: row.id, value: row.id, disabled: row.disabled, selected: row.id === menu.value }, row.label))), extra,
+      menu.notice ? h('small', { role: 'status' }, menu.notice) : null)];
   }
 
   /** The command, a button that copies it and what came of that. */

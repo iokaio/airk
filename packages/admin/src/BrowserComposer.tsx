@@ -5,7 +5,7 @@ import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, Permis
 import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { contextSources } from '../../ui/src/workbench/contextList';
 import { requestLimitMessage, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
-import { agentState, blockedPreviewMessage, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
+import { agentReplacement, agentState, blockedPreviewMessage, conversationPermissionNotice, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
@@ -77,6 +77,9 @@ function problemText(error: unknown, fallback: string): string {
 const refusalOf = (error: unknown): string | undefined => /^([a-z][a-z0-9_]+)$|\(([a-z][a-z0-9_]+)\)$/.exec(message(error, ''))?.slice(1).find(Boolean);
 
 /** Refusals that the helper gives before it saves anything. After any other failure the change may have been saved. */
+type ConversationPermission = { agent: PermissionReview['policy']['agent']; saved: PermissionLevel | null; level: PermissionLevel; effective: PermissionLevel | null };
+export type BrowserConversationChoice = { client: string; edit: EditMode; permission?: ConversationPermission; activity: string; includeBase: boolean };
+
 const UNCHANGED = ['workbench_permission_review_expired', 'settings_revision_changed'];
 
 const ANSWER_ARRIVED = 'The helper received your permission answer.';
@@ -94,6 +97,7 @@ function withObservation(shown: Transcript, look: Look): Transcript {
 
 export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; visible: boolean;
+  choice: { current: BrowserConversationChoice | undefined };
   /** The conversation is on view. Agents are checked the first time it is. */
   shown: boolean; items: ContextItem[];
   /** The same items as the pages may draw them, and whether the folders of the project are read again. */
@@ -141,8 +145,8 @@ export function BrowserComposer(props: {
   const capturedTurn = useRef<string>();
   const [conversation] = useState(browserId);
   const [prompt, setPrompt] = useState('');
-  const [includeBase, setIncludeBase] = useState(true);
-  const [activity, setActivity] = useState('');
+  const [includeBase, setIncludeBase] = useState(props.choice.current?.includeBase ?? true);
+  const [activity, setActivity] = useState(props.choice.current?.activity ?? '');
   const selectedActivity = activityInstructions.find(row => row.name === activity);
   const helpChat = activity === 'Help chat';
   const instruction = visibleInstruction(!helpChat && includeBase, selectedActivity);
@@ -152,8 +156,9 @@ export function BrowserComposer(props: {
   const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
   const [folder, setFolder] = useState(folders[0] ?? '');
   const [helper, setHelper] = useState<Awaited<ReturnType<ReturnType<typeof composerApi>['capabilities']>>>();
-  const [clientId, setClientId] = useState('');
-  const [edit, setEdit] = useState<EditMode>('ask_before_editing');
+  const [clientId, setClientId] = useState(props.choice.current?.client ?? '');
+  const [edit, setEdit] = useState<EditMode>(props.choice.current?.edit ?? 'ask_before_editing');
+  const [permissionNotice, setPermissionNotice] = useState('');
   const [permission, setPermission] = useState<PermissionReview>();
   const permissionTicket = useRef(0), checkTicket = useRef(0);
   /** The agents whose saved permission is not known, each with the last check of the agents that was made before that. */
@@ -195,8 +200,8 @@ export function BrowserComposer(props: {
   if (client || known.current?.id !== clientId) known.current = client;
   const live = useRef({ helper, clientId, permission, edit });
   live.current = { helper, clientId, permission, edit };
-  const permissionUnknown = unknownPermissions.has(clientId);
-  const goneAgent = helper && agents.length && clientId && !client ? agentDisplayName(clientId) : '';
+  const permissionUnknown = unknownPermissions.has(clientId) || !!props.choice.current?.permission && !permission;
+  const goneAgent = helper && clientId && !client ? agentDisplayName(clientId) : '';
   const phase = transcript.turn?.phase;
   const failure = transcript.turn?.agent_failure;
   const inFlight = Boolean(address && (failure ? !turnSettled(transcript.turn) : phase !== 'terminal'));
@@ -250,7 +255,7 @@ export function BrowserComposer(props: {
     sentPrompt.current = '';
     setTranscript(emptyTranscript);
     setHelper(undefined);
-    setClientId('');
+    setPermissionNotice('');
     setFolder(folders[0] ?? '');
     setCheckingClients(false);
     setCheckFailed(false);
@@ -275,17 +280,54 @@ export function BrowserComposer(props: {
     return { ...observed, at };
   }
 
+  function remember(update: Partial<BrowserConversationChoice>) {
+    props.choice.current = { client: clientId, edit, activity, includeBase, ...props.choice.current, ...update };
+  }
+
+  function showPermission(review?: PermissionReview, mode: EditMode = review?.effective ?? 'read_only', id = clientId) {
+    setPermission(review);
+    setEdit(mode);
+    const held = review?.requested.source === 'draft'
+      ? { agent: review.policy.agent, saved: review.policy.saved_level ?? null, level: review.requested.level, effective: review.effective ?? null } : undefined;
+    remember({ client: id, edit: mode, permission: held });
+  }
+
   function choose(next?: ComposerClient) {
-    const { clientId, permission, edit } = live.current, client = known.current;
+    const { clientId, permission, edit } = live.current;
     invalidate();
     permissionTicket.current++;
     setClientId(next?.id ?? '');
     const choice = next?.id === clientId && permission?.requested.source === 'draft'
       && next.permission?.policy.settings_revision === permission.policy.settings_revision ? { ...permission, action_token: next?.permission?.action_token } : next?.permission;
-    setPermission(choice);
-    const kept = client && client.id === next?.id && client.modes.includes(edit) && next.modes.includes(edit) ? edit : undefined;
-    setEdit(choice?.effective ?? kept ?? (next?.modes.includes('automatic') ? 'automatic'
-      : !next?.modes.length || next.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only'));
+    const kept = next?.id === clientId && next?.modes.includes(edit) ? edit : undefined;
+    setPermissionNotice('');
+    showPermission(choice, choice?.effective ?? kept ?? (next?.modes.includes('automatic') ? 'automatic'
+      : !next?.modes.length || next.modes.includes('ask_before_editing') ? 'ask_before_editing' : 'read_only'), next?.id ?? '');
+  }
+
+  async function restorePermission(held: ConversationPermission, next: ComposerClient, current: () => boolean) {
+    const replacement = next.id !== held.agent, policy = next.permission?.policy;
+    remember({ client: next.id, permission: held });
+    setClientId(next.id);
+    setPermission(undefined);
+    invalidate(true);
+    try {
+      if (!policy) throw Error('Missing permission policy');
+      const { agent, saved_level: saved } = policy;
+      const reconsider = replacement || (saved ?? null) !== held.saved;
+      const cap = reconsider ? saved ?? 'full_access' : 'full_access';
+      const before = reconsider ? held.effective ?? held.level : held.level;
+      const level = cap === 'ask_before_editing' || cap === 'automatic' && before === 'full_access' ? cap : before;
+      const review = await api.reviewPermission(agent, level);
+      if (review.policy.settings_revision !== policy.settings_revision) throw Error('Permission policy changed');
+      if (!current()) return;
+      const note = level !== held.level || (review.effective ?? null) !== held.effective ? conversationPermissionNotice(review.effective) : '';
+      setPermissionNotice([replacement ? agentReplacement(held.agent, agent) : '', note].filter(Boolean).join(' '));
+      showPermission(review, undefined, next.id);
+    } catch {
+      // Until a fresh review arrives, the remembered choice blocks preparing and sending.
+      if (current()) setPermissionNotice('Press Refresh agents to read the permission again.');
+    }
   }
 
   function changePermission(draft?: PermissionLevel, change?: PermissionChange) {
@@ -312,7 +354,7 @@ export function BrowserComposer(props: {
           return;
         }
         if (!current()) return;
-        if (present) { setPermission(present); setEdit(present.effective ?? 'read_only'); }
+        if (present) showPermission(present);
         setProblem(present && present.policy.settings_revision !== settings_revision
           ? 'The change could not be confirmed. The setting that is in effect now is shown.' : 'The permission was not changed. Try again.');
         return;
@@ -325,8 +367,8 @@ export function BrowserComposer(props: {
       if (unread) setProblem('The change is saved. The permission for this message could not be read, so choose it again.');
       if (saved) setHelper(current => current ? {...current, clients: current.clients.map(row =>
         row.id === saved.policy.agent ? {...row, permission: saved} : row)} : current);
-      setPermission(next);
-      setEdit(next.effective ?? 'read_only');
+      setPermissionNotice('');
+      showPermission(next);
     });
   }
 
@@ -358,8 +400,14 @@ export function BrowserComposer(props: {
       if (value) setUnknownPermissions(shown => new Map([...shown].filter(([id, read]) => read >= ticket || !reply.clients.some(row => row.id === id && row.permission))));
       if (!value || !next) invalidate(true);
       else if (changed.has(next.id)) { if (!unchanged) invalidate(); }
-      else if (unchanged) setPermission(held => held && { ...held, action_token: next.permission?.action_token });
-      else choose(next);
+      else if (unchanged && (!props.choice.current?.permission || live.current.permission)) {
+        setPermission(held => held && { ...held, action_token: next.permission?.action_token });
+      }
+      else {
+        const held = props.choice.current?.permission, change = permissionTicket.current;
+        if (held) await restorePermission(held, next, () => current() && change === permissionTicket.current);
+        else choose(next);
+      }
     } catch (error) {
       if (!current()) return;
       invalidate(true);
@@ -638,6 +686,7 @@ export function BrowserComposer(props: {
     : goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
     : checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : unread && !inFlight ? stopped('Press Refresh agents to read the permission again.')
+    : !helpChat && permission && !permission.effective && !inFlight ? stopped('Choose a permission.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
     : found.preview && !helpChat && !client?.modes.includes(effectiveEdit) ? stopped('Choose a permission.') : found;
 
@@ -714,8 +763,8 @@ export function BrowserComposer(props: {
 
   const options = workbench.Instructions({
     disabled: off, helpChat, activities: activityInstructions, activity,
-    base: { on: includeBase, text: baseInstruction, set: on => { setIncludeBase(on); invalidate(); } },
-    choose: name => { setActivity(name); invalidate(); },
+    base: { on: includeBase, text: baseInstruction, set: on => { setIncludeBase(on); remember({ includeBase: on }); invalidate(); } },
+    choose: name => { setActivity(name); remember({ activity: name }); invalidate(); },
     permission: client && permission ? { agent, review: permission, unread,
       save: () => changePermission(undefined, { action: 'save', level: permission.requested.level }),
       clear: () => changePermission(undefined, { action: 'clear' }),
@@ -737,16 +786,22 @@ export function BrowserComposer(props: {
         const state = agentState({ available: row.modes.length > 0, statusLabel: row.statusLabel });
         return { id: row.id, label: agentDisplayName(row.id) + ' · ' + state, disabled: state === 'Not available' && row.id !== clientId };
       })] : [{ id: '', label: helper ? 'No agent found' : checkFailed ? 'Not checked' : 'Checking agents…' }],
-      choose: id => choose(agents.find(row => row.id === id)) },
+      choose: id => {
+        const next = agents.find(row => row.id === id), held = props.choice.current?.permission;
+        if (!next || !goneAgent || !held) { choose(next); return; }
+        const ticket = ++permissionTicket.current, scope = selectedScope;
+        void restorePermission(held, next, () => mounted.current && ticket === permissionTicket.current && scope === liveScope.current);
+      } },
     refresh: { run: () => void checkClients(), disabled: busy || checkingClients },
     folder: { value: folders.includes(folder) ? folder : '', disabled: recipientOff,
       rows: [...folders.includes(folder) ? [] : [{ id: '', label: folders.length ? 'Choose a folder' : 'No folder yet' }], ...folders.map(path => ({ id: path, label: path }))],
       choose: path => { setFolder(path); invalidate(); } },
     permission: { value: helpChat ? 'read_only' : permission?.requested.level ?? edit, disabled: recipientOff || helpChat || permissionUnknown,
+      notice: goneAgent ? `${goneAgent} is no longer available. Choose an agent.` : permissionNotice,
       rows: levels.map(level => ({ id: level, label: EDIT_LEVEL_LABELS[level] })),
       choose: id => {
         const level = LEVELS.find(row => row === id), mode = modes.find(row => row === id);
-        if (permission) { if (level) changePermission(level); } else if (mode) { setEdit(mode); invalidate(); }
+        if (permission) { if (level) changePermission(level); } else if (mode) { setEdit(mode); remember({ edit: mode }); invalidate(); }
       } },
     writesElsewhere: !!client?.modes.length && !client.writeRootEnforced && !readOnly && folders.includes(folder),
     ask, tab, selected: included.length, activity: address || props.caseActivity ? { count: toolActivity?.rows?.length } : undefined, setup, body,

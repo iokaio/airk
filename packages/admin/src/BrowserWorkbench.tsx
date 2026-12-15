@@ -22,7 +22,7 @@ import { workbenchDestination, workbenchPath } from './browserProjectNavigation'
 import { conversationCollapsed, projectHolds, rememberConversation } from './projectSpace';
 import { currentSession, onSessionChange } from './session';
 import { CaseReview } from './CaseReview';
-import { BrowserComposer, type OutgoingReview } from './BrowserComposer';
+import { BrowserComposer, type BrowserConversationChoice, type OutgoingReview } from './BrowserComposer';
 import { FolderPicker } from './folderPicker';
 import { RunEvidenceReview } from './RunEvidenceReview';
 import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
@@ -107,6 +107,7 @@ function notCompared(verification: unknown): string {
 }
 
 export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace; route: BrowserRoute; items: ContextItem[];
+  conversationChoice: { current: BrowserConversationChoice | undefined };
   onContext(item: ContextItem): ContextChange<ContextItem>; updateItem(item: ContextItem): ContextChange<ContextItem>; forgetRemoved(): number;
   /** Whether the person removed this item after `asked`, a time of `performance.now()`. */
   removedSince(key: string, asked: number): boolean;
@@ -950,7 +951,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     work, beside,
     collapsed: beside && collapsed ? <span class="chat-closed"><button type="button" ref={chat} onClick={() => collapse(false)}>
       {(waiting.permission || waiting.draft) && <span class="dot" />}{waiting.permission ? 'Chat · permission requested' : waiting.draft ? 'Chat · draft' : 'Chat'}</button></span> : undefined,
-    conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key="current"
+    conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key="current" choice={props.conversationChoice}
       reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
       reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
       collapse={() => collapse(true)} onWaiting={next => {

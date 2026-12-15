@@ -66,6 +66,13 @@ export function adoptBrowserSpace(space: string, serviceInstance: string | null,
   publish(Object.freeze({ kind: 'browser', space, serviceInstance, ...(previousExit && { previousExit }) }));
 }
 
+/** Move the project view within this tab's existing browser session. */
+export function selectBrowserProject(space: string): boolean {
+  if (current?.kind !== 'browser' || current.space === 'service' || space === 'service') return false;
+  if (current.space !== space) publish(Object.freeze({ ...current, space }));
+  return true;
+}
+
 export function adoptNativeSession(lifetime: NativeSessionLifetime): NativeUiSession | null {
   if (nativeLifetimeOf(lifetime.session) !== lifetime || !lifetime.isOpen()) return null;
   const prior = current;

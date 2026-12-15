@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { ProjectDispositionRefused, type AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
+import type { PermissionLevel, PermissionReview } from '../generated/i2';
 import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchRequestTooLargeError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
 import { canonical } from '../evidenceRows';
 import { AirkctlToolSession } from '../airkctl/tools';
@@ -71,6 +72,11 @@ const instructionOf = (base: boolean, activity: string): Pick<ComposerState, 'in
     const skill = helpChat ? null : visibleInstruction(base, activityInstructions.find(row => row.name === activity));
     return { includeBase: base, activity, helpChat, skillName: skill?.name ?? '', skillText: skill?.text ?? '' };
 };
+type ConversationPermission = { agent: PermissionReview['policy']['agent']; saved: PermissionLevel | null; level: PermissionLevel; effective: PermissionLevel | null };
+function conversationPermission(review?: PermissionReview): ConversationPermission | undefined {
+    return review?.requested.source === 'draft'
+        ? { agent: review.policy.agent, saved: review.policy.saved_level ?? null, level: review.requested.level, effective: review.effective ?? null } : undefined;
+}
 const blankState = (): SearchState => {
     const state = initialState();
     return { ...state, composer: { ...state.composer, ...instructionOf(true, '') } };
@@ -262,6 +268,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private chosenFolder?: string;
     private clientTicket = 0;
     private permissionTicket = 0;
+    private heldPermission?: ConversationPermission;
     private permissionChanges: string[] = [];
     private readonly unknownPermissions = new Map<string, number>();
     private turnTicket = 0;
@@ -334,8 +341,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.dropImport(this.imports.discard());
         this.cancelPreview();
         this.closeNative();
-        this.state = { ...this.state, composer: blankState().composer, turnActivity: undefined };
+        this.state = { ...this.state, composer: this.composerForProjectChange(), turnActivity: undefined };
         this.send();
+    }
+
+    private composerForProjectChange(): ComposerState {
+        const { selectedClient, askBeforeEditing, helpChat, activity, includeBase, skillName, skillText,
+            contextEnabled, attachmentBudgetBytes, permission } = this.state.composer;
+        this.permissionTicket++;
+        this.heldPermission ??= conversationPermission(permission);
+        return { ...blankState().composer, selectedClient, askBeforeEditing, helpChat, activity, includeBase,
+            skillName, skillText, contextEnabled, attachmentBudgetBytes, permissionUnknown: !!this.heldPermission };
     }
 
     /** Opens the Workbench on a project that this window already searches. */
@@ -363,7 +379,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.activityAutoRead = undefined;
         this.closeNative();
         const { query, feedback, navigation, collapsed, notices } = this.state;
-        this.state = { ...blankState(), generation: ++this.generation, project: id, query, feedback, navigation, collapsed, notices };
+        this.state = { ...blankState(), generation: ++this.generation, project: id, query, feedback, navigation, collapsed, notices,
+            composer: this.composerForProjectChange() };
         this.send();
     }
 
@@ -431,7 +448,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.impactTools.cancel(); this.closeNative();
-                    this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++; this.itemsTicket++;
+                    this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.heldPermission = undefined;
+                    this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++; this.permissionTicket++; this.itemsTicket++;
                     this.state = { ...blankState(), generation: this.generation, query: this.state.query, collapsed: this.collapsedBefore() };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
@@ -480,11 +498,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.sayDeparted();
         const said = this.state.notices;
         this.adding.clear();
-        const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, ...draft } = composer;
+        const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, permission, ...draft } = composer;
+        this.heldPermission ??= conversationPermission(permission);
         this.state = { ...blankState(), generation: this.generation, query, collapsed, notices: said,
             project: project && selection?.project_ids.includes(project) ? project : undefined,
             ...(searching ? { problem: FOLDERS_CHANGED + ' Search again.' } : {}),
-            composer: { ...draft, items, itemsCheck: undefined, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: false,
+            composer: { ...draft, items, itemsCheck: undefined, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: !!this.heldPermission,
                 answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, tooLarge: undefined, problem: undefined, hint: undefined,
                 ...(running ? { turn, submission, sending, unconfirmed, stopping, earlierScope: true } : { turn: undefined, submission: undefined, sending: false }) } };
         // The check starts first, so that no excerpt of a folder that may have left goes to the page again.
@@ -1498,7 +1517,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'composer.client') {
             const client = this.state.composer.clients.find(row => row.id === message.id);
-            if (client) this.chooseClient(client, this.state.composer.clients);
+            if (client) {
+                const { selectedClient, clients, permission } = this.state.composer;
+                const lost = !clients.some(row => row.id === selectedClient && row.executable !== 'Unknown');
+                const held = lost ? this.heldPermission ?? conversationPermission(permission) : undefined;
+                this.heldPermission = undefined;
+                const ticket = ++this.permissionTicket;
+                this.chooseClient(client, clients);
+                if (held) await this.restorePermission(held, client, () => ticket === this.permissionTicket && !this.disposed);
+            }
             return;
         }
         if (message.type === 'composer.level' || message.type === 'composer.saveLevel' || message.type === 'composer.clearLevel'
@@ -1733,7 +1760,33 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             && prior.policy.settings_revision === client?.permission?.policy.settings_revision ? { ...prior, action_token: client?.permission?.action_token } : client?.permission;
         const ask = permission ? permission.effective === 'ask_before_editing'
             : Boolean(client?.editModes.includes('ask_before_editing') && (!client.editModes.includes('automatic') || (same && previous.askBeforeEditing)));
-        this.composer({ clients, selectedClient: client?.id ?? '', permission, askBeforeEditing: ask, permissionUnknown: !!client && this.unknownPermissions.has(client.id) });
+        this.composer({ clients, selectedClient: client?.id ?? '', permission, askBeforeEditing: ask,
+            permissionUnknown: !!client && this.unknownPermissions.has(client.id), permissionChanged: false, replacedAgent: undefined });
+    }
+
+    private async restorePermission(held: ConversationPermission, client: ComposerState['clients'][number], current: () => boolean): Promise<void> {
+        const policy = client.permission?.policy;
+        const replacement = client.id !== held.agent;
+        this.composer({ permission: undefined, permissionUnknown: true });
+        try {
+            if (!policy) throw Error('Missing permission policy');
+            const { agent, saved_level: saved } = policy;
+            const reconsider = replacement || (saved ?? null) !== held.saved;
+            const cap = reconsider ? saved ?? 'full_access' : 'full_access';
+            const before = reconsider ? held.effective ?? held.level : held.level;
+            const level = cap === 'ask_before_editing' || cap === 'automatic' && before === 'full_access' ? cap : before;
+            const review = await this.nativePort().permission?.(agent, level);
+            if (!review || review.policy.settings_revision !== policy.settings_revision) throw Error('Permission policy changed');
+            if (!current()) return;
+            this.heldPermission = undefined;
+            this.composer({ permission: review, permissionUnknown: false, askBeforeEditing: review.effective === 'ask_before_editing',
+                permissionChanged: level !== held.level || (review.effective ?? null) !== held.effective,
+                replacedAgent: replacement ? held.agent : undefined });
+        } catch {
+            if (!current()) return;
+            this.heldPermission = held;
+            this.turn({ permissionUnknown: true });
+        }
     }
 
     private async permissionPreference(message: Extract<WebviewMessage, { type: 'composer.level' | 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }>): Promise<void> {
@@ -1784,7 +1837,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             next = await native.permission(agent, forMessage).catch(() => { unread = true; return next; });
         }
         const permission = saved;
-        done({ ...shown(next), ...(permission ? { clients: this.state.composer.clients.map(client => client.id === agent ? { ...client, permission } : client) } : {}),
+        done({ ...shown(next), permissionChanged: false, replacedAgent: undefined, ...(permission ? { clients: this.state.composer.clients.map(client => client.id === agent ? { ...client, permission } : client) } : {}),
             ...(unread ? { problem: 'The change is saved. The permission for this message could not be read, so choose it again.' } : {}) });
     }
 
@@ -1979,9 +2032,22 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (recorded < ticket && read.some(row => row.id === id && !!row.permission)) this.unknownPermissions.delete(id);
         }
         const checked = { checking: false, checked: true, permissionUnknown: this.unknownPermissions.has(next?.id ?? chosen) };
-        if (next && (same || changed.has(next.id))) this.turn({ ...checked, clients, permission: permission && { ...permission, action_token: next.permission?.action_token ?? permission.action_token } });
+        const held = this.heldPermission ?? (!same && conversationPermission(permission));
+        if (next && held && !changed.has(next.id)) {
+            const choice = this.permissionTicket;
+            const current = () => ticket === this.clientTicket && choice === this.permissionTicket && !this.disposed;
+            this.turn({ clients });
+            await this.restorePermission(held, next, current);
+            if (ticket === this.clientTicket && !this.disposed) this.turn({ checking: false, checked: true });
+        } else if (next && (same || changed.has(next.id))) {
+            this.turn({ ...checked, clients, permission: permission && { ...permission, action_token: next.permission?.action_token } });
+        }
         else if (next) { this.chooseClient(next, clients); this.turn(checked); }
-        else this.composer({ ...checked, clients, selectedClient: chosen, permission: undefined });
+        else {
+            if (held) this.heldPermission = held;
+            this.composer({ ...checked, clients, selectedClient: chosen, permission: undefined,
+                permissionUnknown: !!held || checked.permissionUnknown });
+        }
     }
     /** Preview names the folders that the agent may read. Without a search they are read here. */
     private async readScope(): Promise<import('../generated/i2').SelectedScopeObservation> {
@@ -2020,6 +2086,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await this.itemsRead;
             if (captured !== this.previewGeneration || this.disposed) return;
             this.requireCheckedItems();
+            const { helpChat, permissionUnknown, permission } = this.state.composer;
+            if (!helpChat && permissionUnknown) throw new Error('Press Refresh agents to read the permission again.');
+            if (!helpChat && permission && !permission.effective) throw new Error('Choose a permission before you preview.');
             this.workingDirectory();
             if (!this.state.composer.clients.length) throw new Error('Choose an agent before you preview. If the list is empty, press Refresh agents.');
             const scope = await this.readScope();

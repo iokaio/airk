@@ -710,6 +710,84 @@ test('switching projects asks about a kept completed reply and clears the exchan
     } finally { prototype.openProject = openProject; f.owner.dispose(); }
 });
 
+test('project changes re-read the chosen agent and keep the conversation permission', async () => {
+    const f = openProjectFixture(true);
+    const prototype = f.panelApi.WorkbenchSearchPanel.prototype;
+    const nativePort = prototype.nativePort;
+    type Level = 'full_access' | 'automatic' | 'ask_before_editing';
+    let saved: Level = 'full_access', revision = 'first';
+    let installed = ['claude', 'codex'];
+    const requests: [string, Level | undefined][] = [];
+    const review = (agent: string, draft?: Level) => ({
+        policy: { agent, settings_revision: revision, saved_level: saved, full_access_acknowledged: revision === 'first' },
+        requested: { level: draft ?? saved, source: draft ? 'draft' : 'saved' },
+        effective: draft ?? saved, action_token: 'fixture-' + requests.length, acknowledgement_required: false, warning: 'fixture warning',
+    });
+    prototype.nativePort = () => ({
+        clients: async () => installed.map(id => ({
+            id, label: id, version: 'fixture', executable: '/fixture/' + id, workingDirectory: '/workspace',
+            capabilitiesVerified: true, editModes: ['full_access', 'automatic', 'ask_before_editing'], permission: review(id),
+        })),
+        permission: async (id: string, draft?: Level) => { requests.push([id, draft]); return review(id, draft); },
+        updatePermission: async () => { throw new Error('A conversation permission must not write settings'); },
+    });
+    async function check() {
+        f.send({ type: 'composer.clients' });
+        await until(() => f.state().composer.checked && !f.state().composer.checking, 'agent check did not finish');
+    }
+    async function permission(level: Level) {
+        f.send({ type: 'composer.level', level });
+        await until(() => f.state().composer.permission?.requested.level === level, 'permission review did not finish');
+    }
+    try {
+        assert.equal(await f.open(f.payments), true);
+        await check();
+        await f.send({ type: 'composer.client', id: 'codex' });
+        await permission('ask_before_editing');
+        await f.send({ type: 'composer.helpChat', enabled: true });
+        const token = f.state().composer.permission.action_token;
+        for (const project of [f.checkout, f.payments]) {
+            assert.equal(await f.open(project), true);
+            assert.equal(f.state().composer.permission, undefined, 'the earlier review is cleared during switch');
+            await check();
+            const next = f.state().composer;
+            assert.equal(next.selectedClient, 'codex');
+            assert.equal(next.permission.effective, 'ask_before_editing');
+            assert.notEqual(next.permission.action_token, token);
+            assert.equal(next.helpChat, true);
+            assert.equal(next.prompt, '');
+            assert.deepEqual(requests.at(-1), ['codex', 'ask_before_editing']);
+            if (project === f.checkout) {
+                assert.deepEqual(f.asked, []);
+                await f.send({ type: 'composer.prompt', text: 'Discard this draft.' });
+                f.answers.push('Switch and discard');
+            }
+        }
+        assert.deepEqual(f.asked.at(-1)?.actions, ['Open in a new tab', 'Switch and discard', 'Stay here']);
+        await permission('automatic');
+        revision = 'second';
+        saved = 'ask_before_editing';
+        assert.equal(await f.open(f.checkout), true);
+        await check();
+        const next = f.state().composer;
+        assert.equal(next.permission.effective, 'ask_before_editing');
+        assert.equal(next.permission.policy.full_access_acknowledged, false);
+        assert.equal(next.permissionChanged, true);
+        assert.deepEqual(requests.at(-1), ['codex', 'ask_before_editing']);
+
+        installed = ['claude'];
+        revision = 'third';
+        saved = 'full_access';
+        await check();
+        assert.equal(f.state().composer.selectedClient, 'codex', 'a missing agent is not replaced without a choice');
+        assert.equal(f.state().composer.permission, undefined);
+        f.send({ type: 'composer.client', id: 'claude' });
+        await until(() => f.state().composer.replacedAgent === 'codex', 'replacement permission review did not finish');
+        assert.equal(f.state().composer.permission.effective, 'ask_before_editing');
+        assert.deepEqual(requests.at(-1), ['claude', 'ask_before_editing']);
+    } finally { prototype.nativePort = nativePort; f.owner.dispose(); }
+});
+
 test('a project that AIRK no longer knows gives one message and opens the choice of folders', async () => {
     const f = openProjectFixture();
     try {

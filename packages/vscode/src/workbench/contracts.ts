@@ -190,6 +190,8 @@ export interface ComposerState {
     readonly checkFailed?: boolean;
     /** The saved permission of the chosen agent could not be read after a change. */
     readonly permissionUnknown?: boolean;
+    readonly permissionChanged?: boolean;
+    readonly replacedAgent?: string;
     readonly changingPermission?: boolean;
     readonly preparing?: boolean;
     /** The draft changed after `preview`. It stays on view and cannot be sent. */

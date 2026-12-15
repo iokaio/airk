@@ -8,7 +8,7 @@ import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { describe, indexes, namespace, project, query, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { CARD, CARD_BUTTON, CARD_LINE, CARD_SAYS, indexedFile, retryPath } from './workbenchFileFixture.mjs';
-import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_SAYS, passages, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
+import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_MENU, PANE_SAYS, passages, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
 import { addPassages, searchPage, turnService } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 90_000 };
@@ -93,6 +93,71 @@ test('the project menu names every project while its list loads, and changes at 
   } finally {
     gate.resolve();
   }
+});
+
+test('browser project changes keep the chosen agent and re-read the conversation permission', options, async () => {
+  const service = projects();
+  const agent = PANE_MENU('Agent'), permission = PANE_MENU('Permission');
+  let saved = 'full_access', revision = 'first', foldersChanged = false;
+  let installed = ['codex', 'claude'];
+  const reads = [];
+  const review = (agent, draft) => ({
+    policy: { agent, settings_revision: revision, saved_level: saved, full_access_acknowledged: revision === 'first' },
+    requested: { level: draft ?? saved, source: draft ? 'draft' : 'saved' },
+    effective: draft ?? saved, warning: 'Fixture warning', acknowledgement_required: false,
+  });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await user.see(`[...(${PROJECT}?.options ?? [])].length === 2 && ${agent}?.value === 'codex'`);
+    await user.choose(agent, 'claude');
+    await user.choose(permission, 'ask_before_editing');
+    await user.see(`${permission}?.value === 'ask_before_editing'`);
+    for (const name of ['Payments desk', 'Developer fixtures']) {
+      await chooseProject(page, name);
+      if (name === 'Developer fixtures') await user.press(MAIN_BUTTON('Switch and discard'));
+      await user.see(`${CHOSEN} === ${JSON.stringify(name)} && ${agent}?.value === 'claude' && ${permission}?.value === 'ask_before_editing' && !${permission}.disabled`);
+      assert.deepEqual(reads.at(-1), { agent: 'claude', draft: 'ask_before_editing' });
+      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), '');
+      if (name === 'Payments desk') await user.type(MESSAGE_BOX, message);
+    }
+    await user.choose(permission, 'automatic');
+    await user.see(`${permission}?.value === 'automatic'`);
+    revision = 'second';
+    saved = 'ask_before_editing';
+    foldersChanged = true;
+    await user.press(MENU_ENTRY('Management'));
+    await user.press(MAIN_BUTTON('Refresh project'));
+    await user.press(MENU_ENTRY('Search'));
+    await user.see(PANE_SAYS('Permission changed. Now using Ask before editing.'));
+    assert.equal(await browser.evaluate(`${permission}.value`), 'ask_before_editing');
+    assert.deepEqual(reads.at(-1), { agent: 'claude', draft: 'ask_before_editing' });
+
+    installed = ['codex'];
+    revision = 'third';
+    saved = 'full_access';
+    await user.press(PANE_BUTTON('Refresh agents'));
+    await user.see(PANE_SAYS('Claude Code is no longer available. Choose an agent.'));
+    await user.choose(agent, 'codex');
+    await user.see(PANE_SAYS('Claude Code is no longer available. You chose Codex.'));
+    assert.equal(await browser.evaluate(`${permission}.value`), 'ask_before_editing');
+    assert.deepEqual(reads.at(-1), { agent: 'codex', draft: 'ask_before_editing' });
+
+    const instructions = 'document.querySelector(".wk-conversation-options > summary")';
+    await user.press(instructions);
+    await user.choose(PANE_MENU('Activity skill'), 'Help chat');
+    await chooseProject(page, 'Payments desk');
+    await user.see(`${CHOSEN} === 'Payments desk' && ${agent}?.value === 'codex' && ${permission}?.value === 'read_only'`);
+  }, (operation, body) => {
+    if (operation === 'project.describe' && foldersChanged) return describe(indexes.slice(1, 2), { catalog_revision: 8 });
+    if (operation === 'workbench.capabilities') return { status: 'capabilities', owner_generation: 'aa'.repeat(16),
+      clients: installed.map(id => ({ adapter_id: id, adapter_version: '1', available: true,
+        executable: 'C:\\fixture\\' + id + '.exe', destination: id, edit_modes: ['full_access', 'automatic', 'ask_before_editing'],
+        write_root_enforced: false, status_label: 'Ready', permission: review(id) })) };
+    if (operation === 'workbench.permission.review') {
+      reads.push(body);
+      return review(body.agent, body.draft);
+    }
+  }, service.exchange);
 });
 
 test('a project list that cannot be read says so beside the menu, and only that read is repeated', options, async () => {
