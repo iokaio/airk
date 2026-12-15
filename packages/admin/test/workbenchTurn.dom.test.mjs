@@ -96,6 +96,44 @@ test('Send starts one turn, its request is answered once, and Stop works while t
   } finally { answered.resolve(); }
 });
 
+test('signing out in Management closes the live reply in another tab', options, async () => {
+  const held = Promise.withResolvers();
+  const output = 'Text from the still-running agent';
+  const service = turnService({
+    async stream({ event }) {
+      event({ kind: 'output', text: output });
+      await held.promise;
+    },
+  });
+  await withTurns(service, async ({ browser, fixture, user }) => {
+    try {
+      await browser.evaluate(`(() => {
+        const fetchRequest = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (String(url).endsWith('/events')) window.turnSignal = options.signal;
+          return fetchRequest(url, options);
+        };
+      })()`);
+      await send(user);
+      await user.see(PANE_SAYS(output));
+      const opened = await browser.call('Runtime.evaluate', {
+        expression: 'window.management = window.open(' + JSON.stringify(fixture.origin + '/admin/spaces/service/manage/overview') + '); Boolean(window.management)',
+        userGesture: true, returnByValue: true,
+      });
+      assert.equal(opened.result.value, true);
+      const signOut = 'window.management.document.querySelector(".sign-out")';
+      await user.see('!!' + signOut);
+      assert.equal(await browser.evaluate('window.turnSignal?.aborted'), false);
+      await browser.evaluate(signOut + '.click()');
+      await user.see('document.querySelector("main")?.innerText.includes("You signed out") && window.turnSignal.aborted');
+      assert.equal(await browser.evaluate('document.body.innerText.includes(' + JSON.stringify(output) + ')'), false);
+      assert.deepEqual(service.of('workbench.turn.stop'), []);
+    } finally {
+      held.resolve();
+    }
+  });
+});
+
 const request = { kind: 'permission_request', permission_id: permissionId, action: 'Edit target', target_path: 'src/csv.rs',
   target_root: 'C:\\workbench-fixture\\exporter', outside_write_root: false, child_id: null,
   options: [{ choice_id: 'deny', label: 'Deny' }, { choice_id: 'allow', label: 'Allow once' }] };

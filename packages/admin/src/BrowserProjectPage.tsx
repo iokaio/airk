@@ -64,6 +64,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const projectSelect = useRef<HTMLSelectElement>(null);
   const [focusSearch, setFocusSearch] = useState(0);
   const [observation, setObservation] = useState<ProjectSpace>();
+  const [signedOut, setSignedOut] = useState(false);
   const [problem, setProblem] = useState('');
   const [changed, setChanged] = useState(false);
   const [removedNotice, setRemovedNotice] = useState('');
@@ -85,7 +86,9 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const sequence = useRef(0);
   const lastScope = useRef<string>();
   const lastProject = useRef<{ id: string; namespace: string }>();
-  useEffect(() => onSessionChange(() => {
+  useLayoutEffect(() => onSessionChange((session, end) => {
+    if (end === 'logged_out') setSignedOut(true);
+    else if (session?.kind === 'browser') setSignedOut(false);
     lastScope.current = undefined;
     lastProject.current = undefined;
     changeItems([]);
@@ -424,6 +427,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     </>;
   };
   const mainRef = (node: HTMLElement | null) => { main.current = node; };
+  if (signedOut) return <main aria-label="Workbench session">
+    <h1>You signed out</h1>
+    <p>Run <code>airk open</code> to open AIRK again.</p>
+  </main>;
   if (project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}

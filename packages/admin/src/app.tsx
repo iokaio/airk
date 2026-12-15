@@ -12,7 +12,7 @@ import type { CallState } from './render';
 import { Agents } from './agents';
 import { AdminAgentProfiles } from './BrowserAgentProfiles';
 import { BrowserScoringStatus, Overview, ServiceWorkspace } from './pages';
-import { currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
+import { browserSignOutStartedAt, confirmBrowserSignOut, currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
@@ -370,6 +370,7 @@ export function App(props: { initialGate: Gate; browserView: ManageView; service
       checking?.abort();
       if (next !== null) return;
       if (end) {
+        if (end === 'logged_out') setPage('overview');
         setGate(previous => previous ?? { kind: end });
         return;
       }
@@ -393,14 +394,14 @@ export function App(props: { initialGate: Gate; browserView: ManageView; service
   const signOutBrowser = async (): Promise<void> => {
     if (session?.kind !== 'browser' || currentSession() !== session || pendingSignOut.current) return;
     pendingSignOut.current = session;
+    const startedAt = browserSignOutStartedAt();
     setSignOut({ owner: session, state: 'pending' });
     try {
       const reply = await sendBrowserPost('/admin/api/v1/session/logout', undefined, AbortSignal.timeout(5_000));
       if (currentSession() !== session) return;
       if (reply.status === 204) {
         setSignOut(undefined);
-        if (latest.current.page === 'help') setPage('overview');
-        dropSession('logged_out');
+        confirmBrowserSignOut(startedAt);
       } else setSignOut({ owner: session, state: 'unconfirmed' });
     } catch {
       if (currentSession() === session) setSignOut({ owner: session, state: 'unconfirmed' });
@@ -448,8 +449,9 @@ export function App(props: { initialGate: Gate; browserView: ManageView; service
       </nav>
       <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
         {session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
-          Signing out closes access in every AIRK tab in this browser. Run <code>airk open</code> to open AIRK again.
-          {' '}Any agent already working keeps running. Reopen AIRK to answer its permission questions.
+          Signing out clears open AIRK tabs that receive the notice, including unsent messages. Other tabs lose access on their next request.
+          {' '}Run <code>airk open</code> to open AIRK again.
+          {' '}An agent that is already working keeps running. Answer its permission questions or stop it before you sign out.
           {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
         </div>}
         {session === null ? page === 'help'

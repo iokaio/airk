@@ -15,6 +15,33 @@ export type SessionEnd = 'expired' | 'service-unreachable' | 'logged_out';
 
 let current: Session | null = null;
 let stopNativeObservation: (() => void) | null = null;
+let browserSignOut: BroadcastChannel | undefined;
+let browserOpenedAt = 0;
+
+function browserClock(): number {
+  return performance.timeOrigin + performance.now();
+}
+
+export function browserSignOutStartedAt(): number {
+  return browserClock();
+}
+
+export function confirmBrowserSignOut(startedAt: number): void {
+  browserSignOut?.postMessage({ kind: 'signed_out', startedAt });
+  dropSession('logged_out');
+}
+
+function observeBrowserSignOut(): void {
+  if (browserSignOut || typeof window === 'undefined' || !window.BroadcastChannel) return;
+  browserSignOut = new window.BroadcastChannel('airk-browser-sign-out');
+  browserSignOut.onmessage = ({ data }) => {
+    if (current?.kind === 'browser' && data?.kind === 'signed_out'
+        && typeof data.startedAt === 'number' && Number.isFinite(data.startedAt)
+        && data.startedAt >= browserOpenedAt) {
+      dropSession('logged_out');
+    }
+  };
+}
 const listeners = new Set<(session: Session | null, end?: SessionEnd) => void>();
 
 export function currentSession(): Session | null {
@@ -34,6 +61,8 @@ function publish(session: Session | null, end?: SessionEnd): void {
 export function adoptBrowserSpace(space: string, serviceInstance: string | null, previousExit?: PreviousServiceExit): void {
   stopNativeObservation?.();
   stopNativeObservation = null;
+  browserOpenedAt = browserClock();
+  observeBrowserSignOut();
   publish(Object.freeze({ kind: 'browser', space, serviceInstance, ...(previousExit && { previousExit }) }));
 }
 

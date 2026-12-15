@@ -8,6 +8,7 @@ import { adminBundle } from './adminBundle.mjs';
 import { catalogControls } from './catalogSetup.mjs';
 import { person } from './person.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { project as fixtureProject } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
@@ -39,8 +40,24 @@ test('browser sign-out stays open after lost or refused replies and ends only af
     const { see, press } = person(browser);
     await browser.call('Page.navigate', { url: fixture.origin + indexLibrary });
     const signOut = 'document.querySelector(".sign-out")';
-    await see('document.querySelector("#browser-sign-out-note")?.innerText.includes("every AIRK tab")');
-    assert.match(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'), /airk open.*permission questions/s);
+    const opened = await browser.call('Runtime.evaluate', {
+      expression: 'window.otherTab = window.open(' + JSON.stringify(workbenchOf(fixtureProject)) + '); Boolean(window.otherTab)',
+      userGesture: true, returnByValue: true,
+    });
+    assert.equal(opened.result.value, true);
+    const otherTabText = 'window.otherTab.document.body.innerText';
+    await see(otherTabText + '.includes("Payout demo")');
+    const draft = 'window.otherTab.document.querySelector("textarea[data-help-action=\\"message\\"]")';
+    await see('!!' + draft);
+    await browser.evaluate(`(() => {
+      const field = ${draft};
+      field.value = 'Unsent project message';
+      field.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
+      window.oldSignOut = performance.timeOrigin + performance.now();
+    })()`);
+    await see('document.querySelector("#browser-sign-out-note")?.innerText.includes("including unsent messages")');
+    assert.match(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'),
+      /An agent that is already working keeps running\. Answer its permission questions or stop it before you sign out\./);
     const unconfirmed = () => see('document.querySelector("#browser-sign-out-note [role=alert]")?.innerText.includes("could not confirm sign-out")');
     dropReply = true;
     await press(signOut);
@@ -64,6 +81,20 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       if (status === 403) await unconfirmed();
     }
     await see(shows('You signed out'));
+    await see(otherTabText + '.includes("You signed out")');
+    assert.equal(await browser.evaluate(otherTabText + '.includes("Payout demo") || !!' + draft), false);
+    // Reload stands in for a freshly authenticated tab. The fixture starts it with a valid session.
+    await browser.evaluate('window.otherTab.location.reload(); true');
+    await see(otherTabText + '.includes("Payout demo") && !!' + draft);
+    assert.equal(await browser.evaluate(draft + '.value'), '');
+    await browser.evaluate(`new Promise(resolve => {
+      const name = 'airk-browser-sign-out';
+      const sender = new BroadcastChannel(name);
+      const delivered = new window.otherTab.BroadcastChannel(name);
+      delivered.onmessage = () => { delivered.close(); sender.close(); resolve(true); };
+      sender.postMessage({ kind: 'signed_out', startedAt: window.oldSignOut });
+    })`);
+    assert.equal(await browser.evaluate(otherTabText + '.includes("Payout demo")'), true);
     const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
     const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
     if (directory && (!scenes || scenes.includes('gate-signout'))) {
