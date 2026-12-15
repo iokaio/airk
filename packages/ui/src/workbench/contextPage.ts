@@ -142,7 +142,7 @@ export function contextPageComponents<N>(h: View<N>) {
         h('label', null, 'Evidence attachment limit (KB) ', h('input', { type: 'number', min: MIN_ATTACHMENT_KB, max: MAX_ATTACHMENT_KB, step: 'any', value: field.value,
           'aria-invalid': field.problem ? 'true' : undefined, 'aria-describedby': 'wk-context-limit-range',
           onInput: (event: Event) => field.type((event.currentTarget as HTMLInputElement).value), onChange: field.leave })),
-        h('span', { id: 'wk-context-limit-range', class: 'muted' }, `${MIN_ATTACHMENT_KB} to ${MAX_ATTACHMENT_KB} KiB`),
+        h('span', { id: 'wk-context-limit-range', class: 'muted' }, `${MIN_ATTACHMENT_KB} to ${MAX_ATTACHMENT_KB} KB`),
         field.problem ? h('span', { class: 'refused', role: 'alert' }, field.problem) : null)
         : h('p', { class: 'muted' }, `Evidence attachment limit: ${number(limit as number)} bytes per turn.`),
       h('div', { class: 'wk-agent-tabs', role: 'group', 'aria-label': 'Context filter' }, ...CONTEXT_FILTERS.map(filter =>

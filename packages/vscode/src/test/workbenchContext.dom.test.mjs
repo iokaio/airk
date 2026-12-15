@@ -187,7 +187,9 @@ test('the evidence limit marks its own field when the number is not allowed, and
     await addPassages(user, query, ['Exporter']);
     await openContext(user);
     assert.equal(await browser.evaluate(`${LIMIT}.value`), '4');
-    await user.see(WORK_SAYS('4 to 32 KiB'));
+    await user.see(WORK_SAYS('4 to 32 KB'));
+    assert.match(await browser.evaluate(`${LIMIT}.closest('label').textContent`), /\(KB\)/);
+    assert.equal(await browser.evaluate(`document.querySelector('main').textContent.includes('KiB')`), false, 'the page has one unit');
     assert.equal(await browser.evaluate(`${LIMIT}.getBoundingClientRect().width >= 64`), true, 'the number fits in its field');
     await user.type(MESSAGE_BOX, 'Check it.');
     for (const value of ['3', '33']) {
