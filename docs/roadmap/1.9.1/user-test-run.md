@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** step 1, the code and test plan review, is under way on the frozen source `6e21450ff`. Nothing has been tested as a user yet.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). Step 3 is next and needs the private test build. Nothing has been tested as a user yet.
 
 ## Assignments
 
