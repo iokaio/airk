@@ -1,43 +1,182 @@
 # AIRK 1.9.1 manual checklist
 
-Use the signed candidate on this Windows PC. First read the [installed suite receipts](../../development/testing/integrated-suite.md) and the [user test results](user-test-run.md#results). Those runs cover native search comparisons, saved records, service recovery, setup entry points and the nine agent combinations. This checklist covers the remaining observations that need a person at the controls or a native installer or console. The [1.9.0 checklist](../../campaigns/workbench-v2/ui-manual-verification-1.9.md) keeps its dated results.
+Date ________________
 
-- **Candidate and date** ____________________
-- **Windows installer version and SHA-256** ____________________
-- **VSIX version and SHA-256** ____________________
-- **Starting version, service and login startup state** ____________________
-- **Installed suite and user test receipts** ____________________
+Allow **45–60 minutes** on Windows once the coordinator has set everything up. Allow **20–35 minutes** on each available Unix computer. Record what you see, even if a check fails.
 
-Use the disposable Windows installation and a separate private browser and VS Code profile. Index only the test fixtures. Use the published 1.9.0 predecessor where the upgrade calls for it. Keep verified copies before any approved agent settings changes. Have Claude Code, Codex and GitHub Copilot ready for the scheduled user test. Agents may also list Antigravity, and Gemini CLI is listed as unavailable in Workbench. Reuse the scheduled turns and their records. Prepare the fixtures and receipts before the sitting.
+## Before you start
 
-Allow about **60–80 minutes** for the Windows checks after preparation. Linux and macOS have their own sessions at the end. For each result record Pass, Fail, Blocked or Not run, with a receipt or a short note. Record timings where asked. Keep captures private.
+The coordinator prepares the following. You only need to sign in to Claude Code, Codex and GitHub Copilot if they ask.
 
-## Windows
+- A separate Windows test installation, the AIRK 1.9.1 installer and a VS Code window with the AIRK extension. The installer is open on the first page. Use the browser and VS Code windows the coordinator points out.
+- The indexed `D:\code\github\munarium` project for read-only searches. The coordinator keeps its private ignored files out of search.
+- Two separate test projects named **Harbor** and **Weather Desk**. Their folders are `C:\Users\tdotn\AIRK-check\Harbor` and `C:\Users\tdotn\AIRK-check\Weather Desk`. **Harbor** has a passage containing `harbor sample` and enough saved activity to page back.
+- Test agent settings in the separate VS Code window, with one connection to repair and no connections to remove. An agent AIRK can detect and one it cannot find. The coordinator keeps copies of the settings before you change them. They put the earlier connection and recording files in `C:\Users\tdotn\AIRK-check\Before` for you to compare.
+- Terminal windows prepared for one-project and two-project checks, and a saved message review at `C:\Users\tdotn\AIRK-check\preview.json`. The coordinator puts an unrelated shortcut and a separate agent setting in the test installation so you can see that removal leaves them alone.
+- If you are doing Linux or macOS, two prepared Linux sessions for the command path check, the AIRK disk image on the Mac, and a folder called `Harbor` in your home folder on each computer. The coordinator tells you which agent is set up to be found only after signing in.
 
-| Step | Open | Do | See | Result |
-| --- | --- | --- | --- | --- |
-| 1 | Candidate installer, from a fresh disposable slot | Check the plan for a first install, read the finish page and leave **Open AIRK Management to add your first folder** selected. Open **AIRK Management** from Start afterward. Read the opening line of the packaged README at normal desktop scaling. | Fresh setup skips **Earlier AIRK installations**. Both launches lead to **Overview**, where **Add a folder** is reachable. The finish instructions and README render clearly. | |
-| 2 | Browser Workbench and VS Code **Workbench**, **Management** and **Help** | Switch to Light and navigate away and back. Close and reopen the browser page. In VS Code turn on a high-contrast theme, narrow the pane and navigate with the keyboard. | Light is retained without a dark flash. Each editor panel follows high contrast, explains the unavailable colour switch and keeps focus and controls visible. | |
-| 3 | **Projects** in browser Management | Use **Open Workbench** on the intended fixture. Time a representative **Search** in VS Code from submission to usable results. Read the folder names and version on **Search** and **Evidence**, then copy a citation into Notepad. | The handoff opens the intended project. Record the time separately from the search and evidence verdicts. The shown and copied source, lines and version agree with the fixture. | |
-| 4 | Workbench **Context** and **Preview outgoing turn** | In a prepared browser fixture, try an outgoing request above 64 KiB and below the item limit. Inspect per-item sizes. Remove enough evidence and preview again without sending. | The size warning keeps the message and evidence and disables Send until the request fits. | |
-| 5 | Workbench **Evidence** on a kept fixture citation | If a read was interrupted in the scheduled service recovery, use **Retry** or **Try again** on that original read after the external Start. Compare the reopened passage with the saved lines and revision. | The initial failure explains what happened. The retry uses the original admissible citation and does not reveal a removed folder. | |
-| 6 | Workbench **Records → New review → Review a witnessed test case** | Use the prepared witnessed run. Use the independently recorded **Expected executable SHA-256** and **Expected fixture SHA-256**. Mismatch each once, then use the correct values. | Each mismatch is refused before sign-off. The matching case refers to the selected run and the evidence actually witnessed. | |
-| 7 | VS Code Management **Agents** and **Repair Agent Connections…** | Use the prepared private file for **Repair** and **Activity recording**. Compare the named changes before choosing the action. On the approved change, use **Copy recovery path** and compare the copied file with the saved original. | Each changed file has its own notice and working copy action. The final connection and hook results are separate and unrelated entries stay. Use A-11/A-13 receipts for a refused backup and an unconfirmed change; check the file before trying again. | |
-| 8 | Browser Management **Agents** | Choose **Find installed agents**, then open **Folders searched** and inspect an absent client. Show the browser connection guidance beside VS Code's actual connection command. | The folders visited and absent client are understandable. Browser guidance points to VS Code without reporting a sign-in check it cannot make. | |
-| 9 | Terminal Workbench with two fixture projects | Open **F1 Actions**, enter an invalid choice in the project picker and correct it. Use F3 on a selected result, page to older activity, open the older entry and use **F10 Exit** at the end. Compare the Action choices with the graphical Workbench. | The picker explains the bad choice and permits a correction. Details and earlier activity are readable. Navigation responds. The available console actions and the surface to use for the rest are discoverable. | |
-| 10 | Disposable terminal Workbench with an unindexed fixture folder | Use the displayed setup action to add the test folder, then open it when ready. In a test draft use the trim action twice on the same excerpt, once by line number as described in the command's Help. | Successful Add stays successful. Repeated text and numeric trim are accepted and the preview describes the actual retained excerpt. | |
-| 11 | Shell running the installed candidate | Open `airk workbench --web` with one then two fixture projects, and try a bad choice and a stopped service. Read the console handoff and browser address. Use `airk workbench send --preview-file` with the disposable reviewed fixture. Check refusal with no live terminal, then use the approved live terminal lane with a stand-in or a scheduled turn. | Each launch opens the intended project or lists choices with usable IDs. The terminal says what it is keeping open and why. Failures distinguish the unavailable service from a bad project. Reviewed send explains the live owner on refusal and accepts only the matching live review. | |
+### 1. Finish setup and open AIRK
 
-## Finding coverage
+1. Read the installation plan in the open AIRK installer.
+2. Select **Install**.
+3. Read the last page.
+4. Leave **Open AIRK Management to add your first folder** selected.
+5. Select **Finish**.
+6. Open **AIRK Management** from the Windows **Start** menu.
+7. Read the first line of the packaged `README.txt` that the coordinator opened.
 
-The IDs below point to rows in the [findings tracker](findings-tracker.md). A named suite or scenario receipt can carry the finding. Where a row has two platform observations, retain both. The two occurrences of AGY-IN-05 belong to different work packages and share the same final removal observation.
+**You should see**
+
+A first installation skips **Earlier AIRK installations**. **Finish** and the **Start** shortcut both open **Overview** in AIRK Management. **Add a folder** is visible. The last page tells you what to do next and the first line of the README has no garbled characters.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+### 2. Check light and high-contrast colours
+
+1. In browser Workbench, turn off **Dark** in the title bar.
+2. Select **Evidence** in the Workbench menu.
+3. Select **Search** in the same menu.
+4. Close the browser tab.
+5. In PowerShell, run `airk open`.
+6. In VS Code, choose **Preferences: Color Theme** from the **Command Palette**.
+7. Choose **Dark High Contrast**.
+8. Look at each open **AIRK Workbench**, **AIRK Management** and **AIRK Help** tab.
+9. Make the VS Code editor pane narrow.
+10. Press **Tab** to move through the visible controls.
+
+**You should see**
+
+The browser stays light when you move between pages and when you open AIRK again. It does not flash dark first. The VS Code tabs follow the high-contrast theme. **Dark** cannot be changed there, and the title bar says **High contrast from VS Code**. In a narrow pane you can still see which control has focus and reach each control you need.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+### 3. Find a line in munarium
+
+1. In browser AIRK Management, select **Projects** in the side menu.
+2. Select **munarium**.
+3. Select **Open Workbench** on that project.
+4. In the prepared munarium window in VS Code, open **AIRK Workbench**.
+5. Select **Search** in Workbench.
+6. Type `pin_matrix_root` in **Search this project**.
+7. Start timing when you select **Search**.
+8. Stop timing when you can open the first result.
+9. Select the result from `server/tools/matrix_pin.py`.
+10. In browser Workbench, select **Evidence** in the menu.
+11. Under **Find evidence**, choose **Read indexed lines** from **Task**.
+12. Enter `server/tools/matrix_pin.py` in **Indexed file path**.
+13. Enter `58` in **First line**.
+14. Enter `63` in **Last line**.
+15. Select **Read indexed lines**.
+16. Open **Details** below the answer.
+17. Open **Replies as JSON**.
+18. Select **Copy JSON**.
+19. Paste into Notepad.
+
+**You should see**
+
+The browser opens Workbench on **munarium**. The VS Code result identifies the file and its indexed version. The source in **Evidence** is the same file and shows lines 58 to 63. The pasted JSON matches the file and lines in the answer.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Time to the first usable result** __________ **Note** _______________________
+
+### 4. Check copies of earlier agent settings
+
+1. In the separate test window in VS Code, open **AIRK: Repair Agent Connections…** from the **Command Palette**.
+2. Read the list of changes before choosing **Repair connections**.
+3. Select **Repair connections**.
+4. Copy the **Recovery path** from the file's row in **Recovery copies** on the **Agent connection repair** page.
+5. Paste the path into File Explorer's address bar.
+6. Compare the copy with the corresponding file in `C:\Users\tdotn\AIRK-check\Before`.
+7. In VS Code AIRK Management, select **Agents**.
+8. Select **Agent settings** for the prepared client.
+9. Open **Activity recording**.
+10. Choose **Repair activity recording…**.
+11. Select **Repair activity recording** in the review.
+12. Select **Copy recovery path** for the changed recording settings.
+13. Paste the second path into File Explorer's address bar.
+14. Compare the copy with the earlier recording file in `C:\Users\tdotn\AIRK-check\Before`.
+
+**You should see**
+
+The two reviews describe the changes before they happen. The connection report lists the earlier file under **Recovery copies**. **Activity recording** shows **Copy recovery path** for the earlier recording file. The copies match the earlier settings. The connection and recording results are shown separately. The unrelated setting remains in place.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+### 5. Check where AIRK looks for agents
+
+1. In browser AIRK Management, select **Agents** in the side menu.
+2. Select **Find installed agents**.
+3. Open **Folders searched** below the **Detected agents** table.
+4. Find the agent marked **Not found** in **Location**.
+5. Read the connection instructions on the same page.
+6. In VS Code, find **AIRK: Connect Coding Agent…** in the **Command Palette**.
+
+**You should see**
+
+AIRK names the folders it looked in. It marks the missing agent clearly. The browser tells you to use VS Code for connection setup without claiming it checked whether you are signed in.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+### 6. Check terminal controls
+
+1. In the prepared terminal with two projects, run `airk workbench`.
+2. Type `999` in the project list and press **Enter**.
+3. Enter the number shown next to **Harbor**.
+4. Press **F1** for **Actions**.
+5. Find **Search · Search indexed passages** in **Actions**.
+6. Press **Esc** to return.
+7. Enter `/search harbor sample`.
+8. Use **Down** to select the result.
+9. Press **F3** for **Full result**.
+10. Enter `/trail current`.
+11. Enter `/trail more`.
+12. Select an older event.
+13. Press **F10** for **Exit**.
+
+**You should see**
+
+The list explains that your first number has no project and lets you correct it. **Actions** helps you find Search. **Full result** shows readable details. The activity list loads older entries and the selected entry opens. **F10** exits the console.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+### 7. Open browser Workbench from a terminal
+
+1. In the terminal prepared with only **Harbor**, run `airk workbench --web`.
+2. Read the message in that terminal.
+3. Look at the project name in the browser.
+4. In the terminal prepared with both projects, run `airk workbench --web`.
+5. Run `airk workbench --web --project prj_00000000000000000000000000000001` in that terminal.
+6. In the separate test installation, run `airk service stop`.
+7. Run `airk workbench --web` there again.
+8. Run `airk service start`.
+9. Run `airk workbench send --preview-file "C:\Users\tdotn\AIRK-check\preview.json"`.
+10. Go to the terminal Workbench with the prepared message.
+11. In the open terminal Workbench, enter `/preview` on the prepared message.
+12. Enter `/send` to see the review.
+13. Press **Esc** without confirming.
+
+**You should see**
+
+With one project, the browser opens **Harbor**. With two, the terminal lists the projects and their IDs. The invalid ID and the stopped service give different explanations. The browser launch tells you to keep the terminal open for agent chat and identifies the working folder. The command with the saved preview file cannot send from that file. It tells you to run `airk workbench` and use `/preview` and `/send` there. No agent starts in this check.
+
+- **Result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+## Appendix for the coordinator
+
+The table maps all open rows in the [findings tracker](findings-tracker.md) to checks. The coordinator records versions, SHA-256 values, starting state, installed suite evidence and user test results in [user-test-run.md](user-test-run.md#results). The two AGY-IN-05 rows track separate work packages.
 
 | Finding | Where to record the result |
-| --- | --- |
+| --- | --- | --- |
 | COP-B01 | Windows 1 and scenario M-01/M-02 |
 | AGY-IN-01 | Windows 1 and Unix 1 |
 | grok-002 | Windows 1 |
-| ASTRA-045 | Windows 1 and Unix 1, with first fixture search |
+| ASTRA-045 | Windows 1 and Unix 1, with the first search in Harbor |
 | SOL-044 | Windows 1 |
 | fable-INS-01 | Windows 1 |
 | OPUS-046 | Windows 1 |
@@ -46,49 +185,112 @@ The IDs below point to rows in the [findings tracker](findings-tracker.md). A na
 | AGY-IN-03 | Unix 1 |
 | AGY-IN-04 | Unix 1 |
 | ASTRA-015 | Installed 9.1–9.4 and 15.4; scenarios I-02 and I-07 |
-| grok-035 | Unix 1, Mac consent leg |
+| grok-035 | Unix 1, Mac consent check |
 | SOL-045 | Unix 1 |
 | AGY-IN-05, WP-03 | Final removal, compare every installed hook client and unrelated entries |
 | AGY-IN-07 | Windows 1 and Unix 1, packaged README |
-| OPUS-045 | Windows 11, browser handoff and retained terminal |
+| OPUS-045 | Windows 7, browser handoff and retained terminal |
 | AGY-CLI-05 | The terminal cells of the user test and A-05 |
 | SOL-040 | The terminal A-05 receipt |
 | AGY-IN-05, WP-07 | Final removal, compare each removed client's hook list |
-| SOL-041 | Windows 10 |
-| SOL-042 | Windows 10 |
+| SOL-041 | T-01, prepared terminal Add and trim |
+| SOL-042 | T-01, prepared terminal Add and trim |
 | AGY-CLI-01 | T-02 in both Windows console hosts |
 | AGY-CLI-02 | T-03, including the disconnected draft |
-| AGY-CLI-03 | Windows 11 |
-| ASTRA-041 | Windows 11 |
-| SOL-043 | Windows 11 |
-| grok-024 | Windows 11 |
-| AGY-CLI-06 | Windows 9 |
+| AGY-CLI-03 | Windows 7 |
+| ASTRA-041 | Windows 7 |
+| SOL-043 | Windows 7 |
+| grok-024 | Windows 7 |
+| AGY-CLI-06 | Windows 6 |
 | AGY-CLI-07 | T-02 in both Windows console hosts |
-| OPUS-044 | T-02 and Windows 9 |
-| grok-033 | Windows 9 |
-| fable-TRM-03 | Windows 11 |
-| ASTRA-014 | Windows 9 |
-| SOL-039 | Windows 9 and 11 |
+| OPUS-044 | T-02 and Windows 6 |
+| grok-033 | Windows 6 |
+| fable-TRM-03 | Windows 7 |
+| ASTRA-014 | Windows 6 |
+| SOL-039 | Windows 6 and 11 |
 | ASTRA-043 | T-02 in both Windows console hosts |
-| ASTRA-044 | Windows 9 |
-| fable-TRM-02 | Windows 9 and the browser, editor and terminal scenario receipts |
-| AGY-CLI-09 | Windows 11 |
-| grok-015 | Windows 11 |
+| ASTRA-044 | Windows 6 |
+| fable-TRM-02 | Windows 6 and the browser, editor and terminal scenario receipts |
+| AGY-CLI-09 | Windows 7 |
+| grok-015 | Windows 7 |
 | fable-BWB-08 | The approved 1.9.1 display is **Unknown**. No installed proof of a billing value is expected. |
 
-Installed 6.14 and G-09 cover the sign-out note, two tabs and reopening AIRK. R-02 covers item counts. I-07 through I-10 carry the plain and interrupted upgrade, startup retention and ignored-option checks on Unix. 13.12 and scenario R-05 cover the browser import handoff and the Windows Save dialog. Installed 6.13 and scenarios S-11/S-12 cover removed and unconfirmed folders. Scenario G-07 covers folder defaults after reload. Installed 13.19 and 13.20 cover the two-project review and the private Codex Connect/Cancel flow. Scenarios A-08 and A-10 cover terminal sub-agents and revoking Full access acknowledgement. Use their recorded results for those behaviors.
+Installed 6.14 and G-09 cover the sign-out note, two tabs and reopening AIRK. R-02 covers the context item and attachment byte limits. I-07 through I-10 cover the plain and interrupted upgrade, startup retention and ignored-option checks on Unix. 13.12 and R-05 cover the browser import handoff and the Windows Save dialog. Installed 6.13 and S-11/S-12 cover removed and unconfirmed folders. G-07 covers folder defaults after reload. Installed 13.19 and 13.20 cover the two-project review and the private Codex Connect/Cancel flow. A-08 and A-10 cover terminal sub-agents and revoking Full access acknowledgement.
+
+Astra runs the four prepared checks taken out of the owner's sitting without starting an agent. The attachment-size check is R-02, the evidence retry is R-03, the witnessed test case is R-10 and terminal Add and trim are T-01.
 
 ## Linux and macOS
 
-Use matching rehearsal receipts for I-04 and I-07 through I-10. For a missing leg, use a disposable login, public fixture sources and the documented native installer. These sessions take roughly **30–60 minutes per platform** with a retained index, excluding provisioning and repeated upgrade rehearsals.
+Do this part only on the computers the coordinator prepared for it.
 
-| Step | Open | Do | See | Result |
-| --- | --- | --- | --- | --- |
-| Unix 1 | Candidate installer terminal and the packaged README | Read the first-run lines and follow them from a new terminal. Check an installation that creates the `~/.local/bin` link and one whose PATH needs an extra step. On the **Mac**, observe the consent request and open the named settings pane. Reach **Overview**, add or open the fixture and find an indexed passage. | The printed commands resolve to the installed candidate. PATH advice matches what was created. The next-step guidance and README render clearly. The Mac consent step names the settings pane that opens. | Linux: __ Mac: __ |
-| Unix 2 | Browser Management **Agents** in the disposable Unix login | With a client available only through login PATH, choose **Find installed agents** three times. If the login starts `ssh-agent`, count its processes before and after. Check whether the same client is offered in Workbench **Agent**. | Discovery does not multiply login startup processes. Record separately what Management found and what Workbench can start. | Linux: __ Mac: __ |
+### Unix 1. Read the next step after installation
 
-## Removal last
+1. On Linux, in the prepared installer terminal, run `./install.sh`.
+2. On the Mac, open **Install AIRK.command** from the AIRK disk image.
+3. Read the last instructions shown by the installer.
+4. Read the first line of the packaged `README.txt`.
+5. If the Mac asks for approval, open **System Settings**.
+6. Select **General**.
+7. Select **Login Items**.
+8. Allow **AIRK**.
+9. Open a new terminal.
+10. Run `airk open` in the Linux session with the prepared command link.
+11. In the other Linux session, run `"$HOME/.local/lib/airk-service/bin/airk" open`.
+12. In the Mac terminal prepared with AIRK on the command path, run `airk open`.
+13. In **Overview**, select **Add a folder**.
+14. Choose the **Harbor** folder in your home folder.
+15. Select **Review setup**.
+16. Select **Add folder** in the review.
+17. Select **Open Workbench** for **Harbor** in **Projects** when it is ready.
+18. In **Search**, look for `harbor sample`.
 
-| Step | Open | Do | See | Result |
-| --- | --- | --- | --- | --- |
-| Final | Windows **Settings → Installed apps → AIRK Service**, or the documented Linux/macOS uninstall command in its disposable lane | After every other check, remove AIRK under the approved retention choice. Use the installed keep-data and purge receipts for the other policy. Before testing a file-in-use refusal use only the designated disposable Windows slot. Check that the uninstaller has finished, then inspect the shortcuts, login setting, agent hooks and source files. | The selected retention policy matches what remains. The program, owned shortcut and owned hook entries are gone. Unrelated agent settings, custom shortcuts and source files stay. Any file-in-use limitation is recorded with its actual outcome. | Windows: __ Linux: __ Mac: __ |
+**You should see**
+
+The installer tells you which command to run next and when you need a new terminal. The Linux instructions match whether an `airk` link was made in `~/.local/bin`. The Mac consent instructions name **Login Items**. The README opens without garbled characters. **Overview** leads to adding **Harbor**, and the first search finds its passage.
+
+- **Linux result** ☐ Pass ☐ Fail ☐ Not tried
+- **Mac result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+### Unix 2. Find agents after login
+
+1. In the terminal prepared for this check, run `pgrep -u "$(id -u)" -x ssh-agent | wc -l`.
+2. In browser AIRK Management, select **Agents** in the side menu.
+3. Select **Find installed agents**.
+4. Select **Find installed agents** two more times.
+5. In the same terminal, run `pgrep -u "$(id -u)" -x ssh-agent | wc -l` again.
+6. In browser Workbench, open the **Agent** menu.
+7. Note whether the agent shown in Management also appears in Workbench.
+
+**You should see**
+
+Repeated discovery does not leave more copies of `ssh-agent` running. Record separately what Management finds and what Workbench offers to start.
+
+- **Linux result** ☐ Pass ☐ Fail ☐ Not tried
+- **Mac result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
+
+## Remove AIRK last
+
+### Final. Remove the test installation
+
+1. On Windows, open **Settings → Apps → Installed apps**.
+2. Find **AIRK Service**.
+3. Choose **Uninstall** from its menu.
+4. Under **Uninstall AIRK Service**, select **Keep my indexes and settings (recommended)**.
+5. Select **Uninstall**.
+6. On a prepared Linux or Mac installation, run `airk service uninstall --yes --purge-indexes` after the coordinator confirms that installation's indexes can be deleted.
+7. Wait for the uninstaller to finish.
+8. Check that the **AIRK Management** shortcut is gone from Windows **Start**.
+9. Check that the unrelated shortcut remains.
+10. Check that AIRK is no longer set to start when you sign in.
+11. Check the saved comparison files with the coordinator.
+
+**You should see**
+
+Windows keeps the indexes and settings as chosen. The Linux or Mac command removes the indexes for that test installation. The program and the shortcut created by AIRK are gone. AIRK's entries that record agent activity are removed. Other agent settings, unrelated shortcuts and source files stay. If a file in use prevented removal, record what the uninstaller showed.
+
+- **Windows result** ☐ Pass ☐ Fail ☐ Not tried
+- **Linux result** ☐ Pass ☐ Fail ☐ Not tried
+- **Mac result** ☐ Pass ☐ Fail ☐ Not tried
+- **Note** ________________________________________________________________
