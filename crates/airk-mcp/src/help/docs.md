@@ -83,8 +83,8 @@ words: install, installation, download, installer, setup, get started, getting s
 
 1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.
 2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.
-3. Open a new terminal after installation. Follow **How do I check that AIRK installed correctly?** to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.
-4. If the service is stopped, follow **How do I start, stop or restart the service?**, then open AIRK Management to create your first index. Open **Agents** if you want to connect a client.
+3. Open a new terminal after installation. Follow “How do I check that AIRK installed correctly?” to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.
+4. If the service is stopped, follow “How do I start, stop or restart the service?”, then open AIRK Management to create your first index. Open **Agents** if you want to connect a client.
 5. If setup reports a failure, read the message before trying again. Use the installation check guide to tell whether setup finished and whether AIRK is available in the new terminal.
 
 The release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, AIRK Management and standalone agents all work without VS Code.
@@ -207,9 +207,9 @@ words: how do I index a folder, make a folder searchable, index a folder, add an
 
 Choose a folder on this computer so AIRK can find passages in its files.
 
-1. **Open Indexes and sources.** In Management, choose **Add a folder** and select the folder you want to search. In VS Code, choose **Create an index for this folder** when it is offered.
-2. **Review the folder.** Check the folder path and index name. AIRK reads the original files and stores a searchable copy separately.
-3. **Start indexing.** Confirm the setup, then follow progress in **Jobs and logs**. When the index is ready to search, open it in Workbench. Setup also creates an index set with the same name so agents and Workbench can read it.
+1. In Management, open **Indexes and sources**, choose **Add a folder** and select the folder you want to search. In VS Code, choose **Create an index for this folder** when it is offered.
+2. Review the folder path and index name. AIRK reads the original files and stores a searchable copy separately.
+3. Confirm the setup, then follow progress in **Jobs and logs**. When the index is ready to search, open it in Workbench. Setup also creates a project with the same name so agents and Workbench can read it.
 
 ### Command line
 
@@ -266,7 +266,7 @@ Check the watcher status for unavailable folders or a folder-count limit. Check 
 title: How do I pause or resume indexing?
 words: pause, resume, stop indexing, cancel job, cancel indexing, paused, hold indexing, retry job
 
-Open **Indexes and sources**, choose the folder, then select **Pause** or **Resume** as offered. Pausing keeps the service and saved index available. Turning off watching controls work after future edits.
+In browser Management, open **Indexes and sources**, choose the index, then open **Settings** and choose **Pause indexing…** or **Resume indexing…** as offered. Pausing keeps the service and saved index available. Turning off watching controls work after future edits.
 
 To stop or retry one job, open **Jobs and logs** and choose it by folder and time. Check whether it is queued, active or already finished before you act. Read the job outcome afterward.
 
@@ -287,12 +287,12 @@ Permanent exclusions belong to one index. In Management open Indexes and select 
 A path filter in Search applies to the current query. Another index covering the same folder has its own policy.
 
 ## index-sets
-title: What is an index set?
-words: index set, set of indexes, project set, group indexes, set create, memberships, combine indexes, list indexes, library list, library show
+title: What is a project?
+words: project, group indexes, memberships, combine indexes, list indexes, library list, library show
 
-An index set groups searchable folders under one name. Review the member indexes, then check which folders the set can read. AIRK divides the read time among members that have a result and byte allowance. The original deadline still bounds the request.
+A project groups searchable folders under one name. Review the member indexes and check which folders the project can read. AIRK divides the read time among members that have a result and byte allowance. The original deadline still bounds the request.
 
-Use **Indexes and sources** to create, rename or remove a set. Setup creates a set named after its new index. Removing a set keeps its indexes and their stored data.
+In browser Management, use **Projects** to create, rename or delete a project. Setup creates a project named after its new index. Deleting a project keeps its indexes and their stored data.
 
 ## index-remove
 title: How do I remove an index?
@@ -314,11 +314,11 @@ Use `--mode lexical` to match words, `--mode vector` to match meaning, or `--mod
 
 ## scope-which-index
 title: Which index does my agent read?
-words: scope, which index, agent scope, read scope, index set, default scope, workspace default, x-airk-scope, what can the agent see
+words: scope, which index, agent scope, read scope, project, default scope, workspace default, x-airk-scope, what can the agent see
 
 Your agent reads the folders you selected when you connected it, or the default folders for this workspace.
 
-1. Check the index or index set chosen when the agent was connected. A shared name selects the index set first.
+1. Check the index or project the agent selected, or the saved default for its working folder. A shared name selects the project first.
 2. If the connection has no assigned folders, AIRK starts with the folder chosen by the agent client. It uses the nearest saved workspace default, checking that folder and then its parent folders.
 3. If neither choice is available, connect the agent with the intended folders or save a workspace default before repeating the read.
 
@@ -330,7 +330,7 @@ The agent client supplies its chosen folder through MCP roots. On Windows AIRK c
 title: How do I set the default scope for a folder?
 words: scope default, workspace default, set scope, change scope, search scope, scope defaults, default index for folder
 
-Open **Workspace switching** in Management. Choose the workspace folder and the indexes or set it should search, then review and save the default. Clear the saved choice to remove the default for that folder.
+In Management, open **Settings**, then **Folder defaults**. Choose the workspace folder and the project or indexes it should search, then review and save the default. Clear the saved choice to remove the default for that folder.
 
 Defaults persist after restart and apply to the agent's next call. Review the selected files when a folder belongs to more than one workspace. In the terminal, use `airk scope default --workspace FOLDER --help` for the options accepted by your build.
 
@@ -340,13 +340,13 @@ words: scope_required, scope required, scope_refused, scope_name_unknown, scope_
 
 Check the folders selected on the agent's connection. If no folders are selected and the workspace has no default, connect the agent with the intended folders or save a workspace default in Management.
 
-If the name matches more than one index or set, open Indexes and sources and choose the named row with the intended folder. For a file outside the current selection, review the folder before giving the agent access.
+Check **Projects** for a project name and **Indexes and sources** for an index name. Choose the entry for the intended folder. For a file outside the current selection, review the folder before giving the agent access.
 
 ## connect-agent
 title: How do I connect Claude Code, Codex or VS Code to AIRK?
 words: connect agent, connect an agent, connect claude code, connect codex, connect vs code, copilot, agents connect, mcp setup, add airk to claude, enable airk, register mcp
 
-Start the service and create an index. In Management, open **Agents**, choose your client and select **Connect**. Review the configuration file AIRK will update and choose the index or set of folders the agent can read.
+Start the service and create an index. In VS Code Management, open **Agents** and choose the folder and client. Select **Connect** to review the configuration change and the user-level activity recording hooks. Confirm with **Connect**. In browser Management, open **Agents**, open the agent's details and choose **Copy command**. Run that command from the project folder.
 
 Reload the connection in the client. Claude Code may need its reconnect action, Codex may need a restart, and VS Code may need to restart its tool connection. For Claude Code, connecting also installs AIRK's recording hooks. Ask the agent to find a named symbol and check that the source belongs to the intended folder.
 
@@ -356,25 +356,25 @@ words: what does connect write, mcp.json, config.toml, .codex, .vscode, claude s
 
 AIRK updates its own entry with the local service address, response preference and folder selection you approved. It preserves other servers, comments, disabled entries and policies.
 
-Review the configuration path shown in **Agents** before applying the change. Claude Code uses a project or user configuration file, Codex uses project or user settings, and VS Code and Copilot Chat use their tool connection settings. For Claude Code, AIRK also registers recording hooks in user settings. After connecting, check **Agents** for the observed connection or any refused edit.
+Review the configuration path shown in **Agents** before applying the change. Claude Code uses a project or user configuration file, Codex uses project or user settings, and VS Code and Copilot Chat use their tool connection settings. When connecting Claude Code, Codex or GitHub Copilot, AIRK also tries to install user-level activity recording hooks. After connecting, check **Agents** for the observed connection or any refused edit.
 
 ## connect-manual
 title: How do I set up the agent connection by hand?
 words: manual setup, manual entry, copy entry, agents manual, edit config myself, set up manually, paste config
 
-In **Agents**, open **Manual setup** for the client you want to connect. Review the named configuration file and merge the AIRK entry without replacing other settings. This is useful if AIRK cannot protect both the requested file and a recovery copy for an automatic edit. If the service address changes, open a fresh manual setup and review it before editing.
+In VS Code Management, open **Agents** and expand **Manual setup** for the client you want to connect. Review the named configuration file and merge the AIRK entry without replacing other settings. This is useful if AIRK cannot protect both the requested file and a recovery copy for an automatic edit. If the service address changes, open a fresh manual setup and review it before editing.
 
 ## connect-repair
 title: My agent entry is old or broken. How do I fix it?
 words: repair, agents repair, broken entry, https entry, token, headershelper, wrong port, port changed, reconnect, agents list
 
-In **Agents**, choose a client and open **Review repair**. Compare the saved address and configuration file with the current local service. Repair replaces stale addresses and removes obsolete local credentials from the AIRK entry. It preserves unrelated settings. Once applied, reload the connection in the client and check its status. For the terminal equivalent, see the command-line reference for `airk agents repair`.
+In VS Code Management, open **Agents** and choose **Review repairs**. Compare the saved address and configuration file with the current local service. Repair replaces stale addresses and removes obsolete local credentials from the AIRK entry. It preserves unrelated settings. Once applied, reload the connection in the client and check its status. For the terminal equivalent, see the command-line reference for `airk agents repair`.
 
 ## connect-remove
 title: How do I remove AIRK from my agent's configuration?
 words: disconnect agent, remove agent, remove entry, agents remove, unplug, delete mcp entry, undo connect
 
-Open **Agents** in Management. Choose the client entry and review the project or user configuration path before disconnecting it. If the entry changed during review, refresh and check it again. The operation preserves unrelated settings. To remove Claude Code recording hooks as well, review the separate hook removal.
+In VS Code Management, open **Agents** and choose **Review disconnection**. Review the listed workspace folders before selecting **Disconnect agents**. If the entry changed during review, refresh and check it again. The operation preserves unrelated settings. To remove Claude Code recording hooks as well, review the separate hook removal.
 
 ## agent-endpoint
 title: What is the MCP endpoint, and does it need a token?
@@ -729,9 +729,9 @@ Search reranking and Screen context selection each default on. Their effective v
 title: What is the AIRK Workbench?
 words: workbench, open workbench, evidence plan, parse, management, plan steps, slash files, evidence transcript, airk parse
 
-The Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. For the current controls, open the Workbench start and search guides.
+The Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar and choose **Open Workbench**. You can also run AIRK: Open Workbench or use **Search Selection in Workbench** from an editor. Its Help works with no project. For the current controls, open the Workbench start and search guides.
 
-Use **Light** or **Dark** at the right of the AIRK title bar. Dark is the default. Browser tabs on the same AIRK site share their appearance choice. VS Code views share the AIRK appearance setting. In a high-contrast VS Code theme, AIRK uses the editor’s colors.
+Use the **Dark** switch at the right of the AIRK title bar to change the appearance. Dark is the default. Browser tabs on the same AIRK site share their appearance choice. VS Code views share the AIRK appearance setting. In a high-contrast VS Code theme, AIRK uses the editor’s colors.
 
 Use Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Open the command-line reference for the evidence plan command. Review copy and export destinations when the selected session contains source excerpts.
 
@@ -739,7 +739,7 @@ Use Recipes in Management Records to prepare a plan for review. An evidence plan
 title: What is AIRK Management and how do I open it?
 words: admin, browser admin, admin console, open admin, bookmark, help before setup, management ui, airk management, airk open
 
-AIRK Management connects to your local AIRK Service in the browser. Run `airk open` from a local terminal. Use `airk open --page help` to open Help before selecting a project. Run `airk open --help` for the page options.
+AIRK Management connects to your local AIRK Service in the browser. Run `airk open` from a local terminal to open Overview. Use `airk open --page help` to open Help before selecting a project. Run `airk open --help` for the page options.
 
 `airk admin url` prints the local bookmark. `airk open` redeems a single-use browser entry proof and the service sets the local access cookie. The saved bookmark opens again while that browser retains its access. If the page asks you to reconnect, open it again through the CLI. The local service must be running.
 
@@ -753,7 +753,7 @@ words: admin pages, admin overview, index library, activity, storage, recovery, 
 - Jobs and logs: follow indexing work and check its outcome.
 - Agents: find clients and see their connection options.
 - Storage: locations and sizes, with guarded cache and log cleanup.
-- Service and recovery: start and stop the service, check sign-in startup and review recovery options.
+- Service and recovery: check service status and sign-in startup, stop the service or review recovery options. To start a stopped service, use VS Code or follow the service startup guide.
 - Usage: calls and failures per client and operation.
 - Help: installed guides and feedback.
 
@@ -765,7 +765,7 @@ words: airk, cli, command line, commands, list of commands, rk, terminal, what c
 
 Use `airk` from a terminal to work with the local service. List commands with `airk --help` and flags with `airk COMMAND --help`. Common global options: `--output json|text`, `--root FOLDER` (the project folder, default the current one), `--service-project`, `--service-runtime-dir`, `--data-dir` and `--collection`.
 
-Groups: service (start, stop, status, logs), library (list, inspect and set up indexes and index sets), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, usage, the read commands  and tools (list, help, call, shell). Keep complete `--output json` results when reporting a problem.
+Groups: service (start, stop, status, logs), library (list, inspect and set up indexes and projects), index, progress, status, watch, agents (connect, hooks, sessions, silence), scope, admin, usage, the read commands  and tools (list, help, call, shell). Keep complete `--output json` results when reporting a problem.
 
 ## cli-read-commands
 title: Which airk commands read the index?
@@ -864,7 +864,7 @@ title: How do I tell whether an index is healthy and ready?
 words: index health, ready, readiness, not readable, publication, counts, semantic readiness, watcher failure, index status
 
 Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.
-An index without an index set can be unavailable to search. Review its memberships in AIRK Management in VS Code or in the browser before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.
+An index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.
 Freshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.
 The work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.
 
@@ -914,7 +914,7 @@ words: workbench search, editor selection, missing index, partial coverage, sour
 
 ### Search and open a source
 
-Open **Search** in Workbench and enter your query. In VS Code you can also run **Search Selection in Workbench** for selected text. In the browser, use **Find unindexed folders…** to check for missing indexes. Select a result title to see the indexed passage, then use **Add to context** to keep it. For a review, open **Records**, choose **New review** and select your task.
+Open **Search** in Workbench and enter your query. In VS Code you can also run **Search Selection in Workbench** for selected text. In the browser, choose **Browse files**, then **Find unindexed folders…**. Select a result title to see the indexed passage, then use **Add to context** to keep it. For a review, open **Records**, choose **New review** and select your task.
 
 Check the listed coverage and missing roots. Select Index this folder to open setup for an eligible missing root, complete setup explicitly, then repeat the query. Open Indexes and sources in Management to set up another folder. Return to Workbench after checking progress. Open a result to verify its root and original location. An unsaved editor buffer stays separate from the indexed revision.
 
@@ -1062,7 +1062,7 @@ The panel shows its query and reported index coverage. Opening the panel starts 
 
 ### Open Workbench in the browser
 
-Open **Workbench** from the current project in the browser, then choose **Search**. Use **Find unindexed folders…** to check which indexes are missing. Use **Help** to open the guide, including before project setup.
+Open **Workbench** from the current project in the browser, then choose **Search**. Choose **Browse files**, then **Find unindexed folders…** to check for folders without an index. Use **Help** to open the guide, including before project setup.
 
 The browser keeps the project's selected Workbench page visible while you use the conversation. Guide lookup and opening the Workbench start zero agents.
 
@@ -1323,7 +1323,7 @@ words: transfer records, records export, export records, export or import select
 
 ### Transfer selected records
 
-Open **Records** in the project and select a title. Use **Export** to review that record and its omitted citations before downloading it in the browser or saving it in VS Code. For a saved-search or workflow-guide bundle, open **Import records…** and review the destination and records before importing.
+Open **Records** in the project and select a title. In the browser, choose **Export record…**. In VS Code, choose **Review record export**. Review the record and any omitted citations before downloading or saving it. To import saved searches or workflow guides, choose **Import records…** in VS Code or **Import saved searches and guides** under **Record settings** in browser Management.
 
 Portable v3 keeps each admitted citation's source index and saved revision. If a citation falls outside the export scope, the receipt shows a typed omission and withholds the record body. Review an import against the target project before applying it. The receipt reports unavailable citations and duplicates. Import requires the current portable transfer format. If AIRK cannot read an older file, keep it and export a new version from the original installation. If a private archive cannot be reused, keep the original and import the portable transfer into a new archive.
 
@@ -1380,7 +1380,7 @@ Windows versions checked.
 
 If Send is unavailable, copy the reviewed prompt and use the vendor's terminal.
 
-Open **How do I discover the active Workbench MCP catalog?** to learn about the private connection and its trail.
+Open “How do I discover the active Workbench MCP catalog?” to learn about the private connection and its trail.
 
 ### Manage AIRK skills for an agent
 
@@ -1606,8 +1606,8 @@ words: feedback, review a Workbench feedback report before sending
 
 ### Review feedback before sending
 
-In AIRK Management, open **Help**, expand **Report feedback or an issue**, and choose your project. If the project helper is unavailable, run the command shown in the form.
+In browser Management, open **Help** and select **Report a problem**, then choose your project. In browser Workbench, open **Help** and select **Report a problem** for the current project. If the project helper is unavailable, run the command shown in the form.
 
-Choose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Submit**.
+Choose the report type and enter a title and details. Diagnostics are optional. Choose **Preview issue** to see the exact public title, body and GitHub destination. Edit any flagged fields and preview again before choosing **Request issue confirmation**.
 
 The helper prints the same review in its console. Type the displayed challenge and press F8 to post, or press Esc to cancel. If the helper warns that an earlier submission may have posted, check the tracker before confirming the separate duplicate challenge. Choose **Check status** in the browser for the result.

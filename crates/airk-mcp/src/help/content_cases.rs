@@ -513,7 +513,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         (
             "index-health",
             vec![
-                "An index without an index set can be unavailable to search.",
+                "An index outside every project can be unavailable to search.",
                 "memberships",
                 "Publication identity",
             ],

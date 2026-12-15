@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(import.meta.url)('../../vscode/scripts/build-explorer.cjs');
@@ -15,6 +15,26 @@ test('bundled Workbench Search Help describes the approved route from a result t
   for (const topic of manifest.native.topics) {
     assert.doesNotMatch(topic.text, /fill the search box from a sample|open the role guide|Choose or refresh clients|Open citation and check|Add excerpt to chat|Pin excerpt for chat|\*\*Project dispositions\*\*/i, topic.id);
   }
+});
+
+test('bold control names in Help exist in the AIRK surfaces', async () => {
+  const docs = await readFile(new URL('../../../crates/airk-mcp/src/help/docs.md', import.meta.url), 'utf8');
+  const source = (await Promise.all(['admin', 'ui', 'vscode'].map(async pkg => {
+    const dir = new URL('../../' + pkg + '/src/', import.meta.url);
+    const files = (await readdir(dir, { recursive: true })).filter(file =>
+      /\.[jt]sx?$/.test(file) && !/^(test|generated)[/\\]/.test(file));
+    return Promise.all(files.map(file => readFile(new URL(file.replaceAll('\\', '/'), dir), 'utf8')));
+  }))).flat().join('\n');
+  const external = new Set([
+    'AIRK: Open Help', 'Extensions', 'Install from VSIX…', 'Search Selection in Workbench',
+    'Workspaces: Manage Workspace Trust', 'Keep my indexes and settings (recommended)', 'Remove everything',
+  ]);
+  const missing = [...new Set([...docs.matchAll(/\*\*([^*\r\n]+)\*\*/g)].map(match => match[1]))].filter(label => {
+    if (external.has(label)) return false;
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return !new RegExp("(['\x60\"])"+ escaped + "\\1|>\\s*" + escaped + "(?:\\s*[<{]|\\s+\\{)").test(source);
+  });
+  assert.deepEqual(missing, []);
 });
 
 test('shared native guide body preserves multiline commands and tables exactly after its heading', () => {

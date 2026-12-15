@@ -176,7 +176,7 @@ AIRK command-line client: reaches the AIRK service through its local control end
 Usage: airk [OPTIONS] <COMMAND>
 
 Commands:
-  open           Open the AIRK project picker or a saved browser screen
+  open           Open AIRK Management Overview or a saved browser screen
   rotate         Replace the browser HTTP access token and invalidate browser cookies
   feedback       Review and submit a public bug report, feature request or feedback
   case           Run and inspect bounded native QA cases
@@ -3279,7 +3279,7 @@ Options:
 ## airk open
 
 ```text
-Open the AIRK project picker or a saved browser screen
+Open AIRK Management Overview or a saved browser screen
 
 Usage: airk open [OPTIONS]
 
