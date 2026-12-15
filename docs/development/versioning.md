@@ -8,7 +8,7 @@ root entries in each package lockfile. Compiled images, runtime metadata,
 native packages and VSIX must match that source version. Allocate one approved unused version per changed installable candidate and preserve earlier binary, package and receipt identities.
 
 ```console
-python scripts/release-version.py check --expected 1.9.0
+python scripts/release-version.py check --expected 1.9.1
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
