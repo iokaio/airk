@@ -2018,13 +2018,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const composer = this.state.composer, revision = composer.revision;
             const draft = draftFor(composer, scope);
             const result = nativePreview(await this.asked(this.nativePort().prepare(draft, revision)));
+            const scopeNames = result.previewBinding
+                ? await this.deps.host.windowScope.previewScopeNames?.(result.previewBinding.scope) : undefined;
             if (captured !== this.previewGeneration || revision !== this.state.composer.revision || this.state.composer.selectedClient !== composer.selectedClient
                 || this.state.composer.askBeforeEditing !== composer.askBeforeEditing) return;
             if (result.request) {
                 const actual = previewBytes(result), disclosed = receiptAttachmentBytes(result);
                 if (disclosed !== actual) throw new Error('The size of the prepared message does not match its text. Preview this turn again.');
             }
-            const bound = { ...result, draftRevision: revision, clientId: composer.selectedClient,
+            const bound = { ...result, scopeNames, draftRevision: revision, clientId: composer.selectedClient,
                 askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, draftDigest: this.digestDraft(composer, scope) };
             this.turn({ preparing: false, preview: bound, previewStale: false, consumedPacketId: undefined, previewError: undefined });
         } catch (error) {

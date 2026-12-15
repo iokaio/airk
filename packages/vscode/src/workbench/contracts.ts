@@ -138,6 +138,10 @@ export interface PreviewProjection {
     readonly receipt: unknown;
     readonly binding?: WorkbenchAdmissionBinding;
     readonly previewBinding?: WorkbenchPublicationBinding;
+    readonly scopeNames?: {
+        readonly projects: readonly { id: string; name?: string; members?: readonly string[] }[];
+        readonly folders: readonly { id: string; name?: string }[];
+    };
     readonly receiptAddress?: { readonly owner_generation:string; readonly conversation_id:string; readonly click_id:string };
     readonly draftRevision?: number;
     readonly clientId?: string;

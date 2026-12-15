@@ -532,6 +532,10 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
         attachment_utf8:attachment,attachment_budget_bytes:4096,context_enabled:true};
       const preview = { request, clientId: client.id, draftRevision: composer.revision,
         binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination, effective_edit_mode: 'ask_before_editing' },
+        previewBinding: { scope: { project_ids: [project, 'prj_other'], index_ids: [indexes[0].id, indexes[1].id, 'idx_unknown'] } },
+        scopeNames: { projects: [{ id: project, name: 'Coastal Atlas', members: [indexes[0].id] },
+          { id: 'prj_other', name: 'Dune Survey', members: [indexes[1].id] }],
+          folders: [{ id: indexes[0].id, name: 'Survey guides' }, { id: indexes[1].id, name: 'Tide charts' }] },
         receipt: { included_item_ids: [excerpt.nativeId], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
       await present(composer);
       await browser.observed(buttonNamed('Preview outgoing turn') + '?.disabled === false');
@@ -548,6 +552,8 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       assert.equal(await browser.evaluate(review + '.querySelector("details").open'), false);
       assert.equal(await browser.evaluate(review + '.querySelector("details pre").textContent'), 'Cite the indexed tide measurement instructions.');
       const reviewed = 'document.querySelector(".wk-agent dl.reviewed")';
+      assert.match(await browser.evaluate(reviewed + '.innerText'),
+        /Can read\s+Coastal Atlas: Survey guides[\s\S]*Dune Survey: Tide charts[\s\S]*AIRK could not name folder idx_unknown/);
       assert.match(await browser.evaluate(reviewed + '.innerText'), /Agent\s+Harbor Code[\s\S]*Working folder\s+C:\\Workspaces\\Coastal Atlas\\Survey guides[\s\S]*Permission\s+Ask before editing[\s\S]*Billing\s+Unknown[\s\S]*Sub-agents\s+Off\. The terminal Workbench can allow them with \/subagents on\./);
       assert.equal(await browser.evaluate(pane + '.querySelectorAll("input").length'), 0, 'Sub-agents is information, not a control');
       assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), false);

@@ -12,7 +12,7 @@ import { presentationComponents } from '../../../ui/src/presentation';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
 import { AGENT_CATALOG } from '../../../contracts-gen/i3.agent-catalog';
 import { AgentRecovery } from '../../../admin/src/AgentRecovery';
-import type { ComposerClient, ComposerState, SearchState, WindowStep } from '../workbench/contracts';
+import type { ComposerClient, ComposerState, PreviewProjection, SearchState, WindowStep } from '../workbench/contracts';
 import { requestProblem } from './editorContext';
 import { stepCard } from './editorSearch';
 
@@ -51,6 +51,26 @@ async function copyText(text: string): Promise<string> {
 
 /** Whether the review of the prepared message can be on view: it is ready, current and nothing runs. */
 const reviewable = (c: ComposerState) => !!c.preview?.request && !c.preview.blocked && !c.previewStale && !turnInFlight(c);
+
+function readableScope(preview?: PreviewProjection): string {
+  const scope = preview?.previewBinding?.scope;
+  if (!scope) return 'AIRK could not name the readable folders.';
+  if (!scope.project_ids.length && !scope.index_ids.length) return 'No readable folders';
+  const names = preview.scopeNames;
+  const assigned = new Set<string>();
+  const folder = (id: string) => names?.folders.find(row => row.id === id)?.name ?? 'AIRK could not name folder ' + id;
+  const projects = scope.project_ids.map(id => {
+    const project = names?.projects.find(row => row.id === id);
+    const members = scope.index_ids.filter(index => project?.members?.includes(index));
+    members.forEach(index => assigned.add(index));
+    const name = project?.name ?? 'AIRK could not name project ' + id;
+    return name + ': ' + (members.length ? members.map(folder).join(', ')
+      : project?.members ? 'No folders in this preview' : 'AIRK could not confirm the folders for this project');
+  });
+  const remaining = scope.index_ids.filter(id => !assigned.has(id)).map(folder);
+  return [...projects, ...(projects.length && remaining.length
+    ? ['Folders without a confirmed project: ' + remaining.join(', ')] : remaining)].join(' · ');
+}
 
 export function EditorConversation(props: {
   state: SearchState; send: Send; items: readonly ContextItem[]; catalog: InstructionCatalog;
@@ -115,7 +135,7 @@ export function EditorConversation(props: {
     { label: 'Agent', value: binding?.destination ?? preview?.request?.destination ?? agent },
     { label: 'Working folder', value: binding?.working_directory ?? folder, code: true },
     { label: 'Permission', value: EDIT_LEVEL_LABELS[binding?.effective_edit_mode ?? effective] },
-    { label: 'Can read', value: (c.helpChat ? ['Release guides'] : project?.indexes.map(index => index.name) ?? []).join(', ') || 'No readable folders' },
+    { label: 'Can read', value: (c.helpChat ? 'Release guides · ' : '') + readableScope(preview) },
     { label: 'Billing', value: 'Unknown' },
     { label: 'Earlier messages', value: kept.length ? kept.length + (kept.length === 1 ? ' message' : ' messages') : 'None' },
     { label: 'Instructions', value: instructionNames },

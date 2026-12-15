@@ -395,6 +395,28 @@ export class WindowScope {
         const row = cached ?? await this.openCatalogDetail({ kind: 'project', id: project }, selection.expected_catalog_revision, selection.namespace);
         if (identity === this.identity() && this.managementSelection() && typeof row?.name === 'string' && row.name) return row.name;
     }
+    /** Names and membership for the preview's pinned catalog revision, independent of the Evidence tree. */
+    async previewScopeNames(scope: SelectedScopeObservation) {
+        const held = this.managementSelection();
+        if (!held || this.current?.scopeIdentity !== scope.selection.scope_identity
+            || held.expected_catalog_revision !== scope.selection.catalog_revision) return;
+        const { namespace, expected_catalog_revision: revision } = held;
+        const name = async (kind: 'project' | 'index', id: string) => {
+            try {
+                const row = await this.openCatalogDetail({ kind, id }, revision, namespace);
+                return typeof row.name === 'string' && row.name ? row.name : undefined;
+            } catch { return undefined; }
+        };
+        const [projects, folders] = await Promise.all([
+            Promise.all(scope.project_ids.map(async id => {
+                const projectName = name('project', id);
+                const members = await this.members([id], revision, namespace).catch(() => undefined);
+                return { id, name: await projectName, members };
+            })),
+            Promise.all(scope.index_ids.map(async id => ({ id, name: await name('index', id) }))),
+        ]);
+        return { projects, folders };
+    }
     private async openCatalogDetail(entity: { kind: 'index' | 'source' | 'project'; id: string } |
         { kind: 'membership'; index_id: string; project_id: string }, revision: unknown, namespace?: string): Promise<CatalogObject> {
         const expected = catalogRevision(revision);
