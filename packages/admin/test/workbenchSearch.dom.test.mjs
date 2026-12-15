@@ -15,7 +15,6 @@ import { PATIENCE_MS, person } from './person.mjs';
 import { SEARCH_BOX } from './workbenchFixture.mjs';
 import { inspectLayout } from '../../../scripts/integrated-suite/browser-evidence.mjs';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
-import { exerciseClaimSelections } from '../../../scripts/ui-review/workbench-claims-journey.mjs';
 
 async function captureReview(t, browser, origin, scene) {
   const directory = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
@@ -94,7 +93,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     let reply = operation === 'workbench.scope' ? {
       index_ids: request.index_ids, project_ids: [project],
       selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision },
-    } : describe(indexes.slice(0, 2), { name: 'Payout operations' });
+    } : operation === 'catalog.page' ? respond(operation, request) : describe(indexes.slice(0, 2), { name: 'Payout operations' });
     if (operation === 'search.call' && request.method.tools_call.arguments.view === 'project_list') {
       assert.deepEqual(request.method.tools_call.arguments, { view: 'project_list', project_id: project });
       reply = { status: 'tool_result', result: { isError: false, structuredContent: {
@@ -289,72 +288,6 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await user.press(sources + '.querySelector("button")');
   await user.see(sources + '?.querySelector("pre")');
   await captureReview(t, browser, origin, 'guide-source');
-});
-
-test('Compare sources on Context describes only selected sources and resets when cleared', { skip: browserSkip }, async t => {
-  const server = createServer(async (req, res) => {
-    if (req.url === projectBase + '/workbench/search') {
-      res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
-    } else if (req.url === '/admin/assets/test.js' || req.url === '/admin/assets/test.css') {
-      const js = req.url.endsWith('.js');
-      res.writeHead(200, { 'Content-Type': js ? 'application/javascript' : 'text/css' }).end(js ? javascript : stylesheet);
-    } else if (req.method === 'POST') {
-      const parts = [];
-      for await (const part of req) parts.push(part);
-      const args = JSON.parse(Buffer.concat(parts).toString());
-      const operation = req.url.split('/').at(-1);
-      res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, respond(operation, args, true)));
-    } else res.writeHead(404).end();
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  const browser = await browserHarness();
-  t.after(() => browser.close());
-  const origin = 'http://127.0.0.1:' + server.address().port;
-  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
-  await browser.call('Page.navigate', { url: origin + projectBase + '/workbench/search' });
-  const wait = browser.observed;
-  const click = async selector => {
-    await wait(selector);
-    await browser.evaluate('(' + selector + ').click()');
-  };
-  const rail = name => '[...document.querySelectorAll(".wk-rail a")].find(link=>link.textContent.startsWith(' + JSON.stringify(name) + '))';
-  const active = name => rail(name) + '?.getAttribute("aria-current") === "page"';
-  const button = name => '[...document.querySelectorAll("button")].find(node=>node.checkVisibility() && node.textContent.trim()===' + JSON.stringify(name) + ')';
-  const compare = '[...document.querySelectorAll("summary")].find(node=>node.textContent==="Compare sources")';
-  const emptyAction = 'document.querySelector(".wk-claims .airk-empty-state button")';
-  await click(rail('Context'));
-  await wait(active('Context') + ' && ' + button('Search the project'));
-  assert.equal(await browser.evaluate(compare), undefined);
-  await click(button('Search the project'));
-  await wait(active('Search') + ' && ' + SEARCH_BOX);
-
-  const user = person(browser);
-  async function search(kind) {
-    await user.choose('document.querySelector(\'main select[aria-label="Type"]\')', kind);
-    await user.type(SEARCH_BOX, query);
-    await user.key('Enter');
-  }
-  async function collect(path) {
-    const result = '[...document.querySelectorAll(".wk-result")].find(row=>row.querySelector(".wb-locator").textContent.includes(' + JSON.stringify(path) + '))';
-    await click(result + '?.querySelector(".wk-result-add")');
-    await wait(result + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"');
-  }
-  const paths = ['Payments.xlsx', 'src/csv.rs', 'tests/payout.rs'];
-  await search('code');
-  await collect(paths[1]);
-  await collect(paths[2]);
-  await search('documents');
-  await collect(paths[0]);
-  await click(rail('Context'));
-  await wait(active('Context'));
-  await click(compare);
-  await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate,
-    capture: scene => captureReview(t, browser, origin, scene) }, paths);
-  await click(emptyAction);
-  await wait(active('Search') + ' && ' + SEARCH_BOX);
-  assert.equal(await browser.evaluate('document.querySelector(".project-pick select").selectedOptions[0].textContent'), 'Developer fixtures');
 });
 
 test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {

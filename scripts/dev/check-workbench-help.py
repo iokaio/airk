@@ -16,8 +16,7 @@ I3_SCHEMA = "packages/contracts-gen/i3.schema.json"
 # Every file that draws a control of the browser Workbench. A file that moves or loses its marks fails the check.
 BROWSER_CONTROLS = (
     "packages/admin/src/BrowserProjectPage.tsx", "packages/admin/src/BrowserWorkbench.tsx",
-    "packages/admin/src/BrowserSearch.tsx", "packages/admin/src/BrowserContextPage.tsx",
-    "packages/admin/src/ComposerContext.tsx",
+    "packages/admin/src/BrowserSearch.tsx", "packages/ui/src/workbench/contextPage.ts",
     "packages/admin/src/RecordsPage.tsx",
     "packages/ui/src/workbench/searchPage.ts", "packages/ui/src/workbench/conversation.ts",
 )

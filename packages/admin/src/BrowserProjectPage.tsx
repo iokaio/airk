@@ -7,7 +7,8 @@ import { useBrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { describeProject, holdsFolder, lastObservedIndexing, listProjects, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
+import { describeProjectScope, lastObservedIndexing, listProjects, projectHolds, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
+import { contextItems, contextScopeNotice, type ContextChange } from '../../ui/src/workbench/contextList';
 import type { KnownSpace } from './recordBrowser';
 import { AgentSettings } from './settings';
 import { AgentProfiles } from './AgentProfiles';
@@ -70,6 +71,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [listReload, setListReload] = useState(0);
   const [switchTarget, setSwitchTarget] = useState<KnownProject>();
   const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
   const [logBookmark, setLogBookmark] = useState<{ index?: string; job?: string; seq: number }>({ seq: 0 });
   const [help, setHelp] = useState(() => ({ params: managementBookmarkParams('help', window.location.hash), seq: 0 }));
   const [report, setReport] = useState(() => managementBookmarkParams('help', window.location.hash).get('report') === '1');
@@ -102,10 +105,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     let live = true;
     setProblem('');
     setChanged(false);
-    void describeProject(route.space).then(async project => {
+    void describeProjectScope(route.space, () => { if (!live) throw Error('Cancelled.'); }).then(async project => {
       if (!live) return;
+      // Evidence that cannot be checked against the project's folders is neither kept as checked nor thrown away.
+      if (project.state !== 'not_found' && project.revision !== null && project.members.length && !project.scope && itemsRef.current.length) {
+        throw Error('The project folders could not be read.');
+      }
       const scope = project.state === 'not_found' ? project.id
-        : JSON.stringify([project.id, project.namespace, project.revision, project.state, project.members, project.truncated]);
+        : JSON.stringify([project.id, project.namespace, project.revision, project.state, project.members, project.truncated, project.scope]);
       if (project.state === 'not_found') {
         lastScope.current = scope;
         lastProject.current = undefined;
@@ -117,17 +124,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         if (scope !== lastScope.current) {
           lastScope.current = scope;
           if (sameProject) {
-            const stays = ({ evidence: { origin } }: ContextItem) => 'index_id' in origin && holdsFolder(project, origin.index_id, origin.source_root_id);
-            const prior = itemsRef.current;
-            const gone = prior.filter(item => !item.evidence.removed && !stays(item));
-            const screens = gone.filter(item => 'screen_context' in item.evidence.origin).length, files = gone.length - screens;
-            changeItems(prior.filter(stays));
-            setRemovedNotice([
-              files === 1 ? '1 item was removed from your context because its folder is no longer in this project.'
-                : files ? `${files} items were removed from your context because their folders are no longer in this project.` : '',
-              screens === 1 ? '1 screen item was removed from your context because the project changed. Add it again from its page.'
-                : screens ? `${screens} screen items were removed from your context because the project changed. Add them again from their pages.` : '',
-            ].filter(Boolean).join(' '));
+            const gone = { folders: 0, paths: 0, screens: 0 };
+            changeItems(itemsRef.current.filter(({ evidence: { origin, removed } }) => {
+              const place = 'index_id' in origin ? projectHolds(project, origin) : undefined;
+              if (place === 'held') return true;
+              if (!removed) gone[place === undefined ? 'screens' : place === 'file_gone' ? 'paths' : 'folders']++;
+              return false;
+            }));
+            setRemovedNotice(gone.folders || gone.paths || gone.screens ? contextScopeNotice('project', gone, waitingRef.current.message) : '');
           } else {
             changeItems([]);
             setRemovedNotice('');
@@ -214,18 +218,27 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }
   function navigate(id: WorkbenchDestinationId) { openPage(parseBrowserPath(workbenchPath(route.space, id))!); }
 
-  function keepExcerpt(item: ContextItem): boolean {
-    const held = itemsRef.current, existing = held.find(row => row.key === item.key);
-    if (!existing && held.length >= 128) return false;
-    changeItems(existing ? held.map(row => row === existing ? { ...row,
-      evidence: { ...row.evidence, removed: false, pinned: row.evidence.pinned || item.evidence.pinned } } : row) : [...held, item]);
-    return true;
+  function took(change: ContextChange<ContextItem>) {
+    if (change.items !== itemsRef.current) changeItems(change.items);
+    return change;
   }
-  function updateItem(item: ContextItem) {
-    const held = itemsRef.current;
-    if (item.evidence.removed && held.some(row => row.key === item.key && !row.evidence.removed)) removedAt.current.set(item.key, performance.now());
-    changeItems(held.map(row => row.key === item.key ? item : row));
+  const keepExcerpt = (item: ContextItem) => took(contextItems.add(itemsRef.current, item));
+  /** Writes an item as it is now. Removing and restoring follow the limits of the list. */
+  function updateItem(item: ContextItem): ContextChange<ContextItem> {
+    const held = itemsRef.current, before = held.find(row => row.key === item.key);
+    if (!before) return { items: held, outcome: 'missing' };
+    if (item.evidence.removed !== before.evidence.removed) {
+      if (!item.evidence.removed) return took(contextItems.restore(held, item.key, item.evidence.pinned));
+      removedAt.current.set(item.key, performance.now());
+      return took(contextItems.remove(held, item.key));
+    }
+    return took({ items: held.map(row => row === before ? item : row), outcome: 'present' });
   }
+  const forgetRemoved = () => {
+    const { items: left, forgotten } = contextItems.forget(itemsRef.current);
+    changeItems(left);
+    return forgotten;
+  };
 
   const space = route.space;
   const project = observation?.state !== 'not_found' ? observation : undefined;
@@ -405,7 +418,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
       onWaiting={setWaiting}
-      onContext={keepExcerpt} updateItem={updateItem}
+      onContext={keepExcerpt} updateItem={updateItem} forgetRemoved={forgetRemoved}
       removedSince={(key, asked) => (removedAt.current.get(key) ?? -1) > asked}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {
         if (project.members.some(member => member.id === id)) setSetup({ params: new URLSearchParams({ index: id }), seq: ++sequence.current });

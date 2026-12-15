@@ -521,7 +521,6 @@ scripts/dev/workbench-probes/**
 !packages/admin/src/CatalogProjectSettings.tsx
 !packages/admin/src/composeEvents.ts
 !packages/admin/src/composerApi.ts
-!packages/admin/src/ComposerContext.tsx
 !packages/admin/src/EditorialReview.tsx
 !packages/admin/src/graphicalWorkbench.ts
 !packages/admin/src/help.css

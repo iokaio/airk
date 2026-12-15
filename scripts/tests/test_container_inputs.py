@@ -406,6 +406,7 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
     def test_manifest_matches_source_copy_and_dockerignore_admissions(self):
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
         expected = set(manifest["files"]) | set(manifest["trees"])
+        self.assertEqual([name for name in sorted(expected) if not (ROOT / name).exists()], [])
         actual = set()
         source = False
         for opcode, arguments in BUILD.docker_instructions((ROOT / "Dockerfile").read_text()):

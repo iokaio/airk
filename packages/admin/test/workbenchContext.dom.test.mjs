@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Context page of the browser Workbench: its limits, what each control does to the next message, and what
+// leaves when a project loses a folder or a part of one.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { browserSkip } from '../../ui/test/browserHarness.mjs';
+import { describe, exporterText, indexes, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { MENU_ENTRY, NAME_OF, SEARCH_BOX, passages, withWorkbench } from './workbenchFixture.mjs';
+import { indexedFile } from './workbenchFileFixture.mjs';
+import { addPassages, attachmentOf, MAIN_BUTTON, searchPage, turnService, withTurns } from './workbenchTurnFixture.mjs';
+
+const options = { skip: browserSkip, timeout: 180_000 };
+const MAIN_HAS = text => `document.querySelector('main').innerText.includes(${JSON.stringify(text)})`;
+const MAIN_LACKS = text => `!document.querySelector('main').innerText.includes(${JSON.stringify(text)})`;
+const COUNT = count => `/\\b${count}$/.test(${MENU_ENTRY('Context')}?.innerText.trim() ?? '')`;
+const EMPTY = `!/\\d$/.test(${MENU_ENTRY('Context')}?.innerText.trim() ?? '')`;
+const ROWS = '[...document.querySelectorAll("main ul[aria-label=\'Search results\'] > li")].filter(el => el.checkVisibility())';
+const ADD = index => `(${ROWS})[${index}]?.querySelector('.wk-result-add')`;
+const ENTRIES = '[...document.querySelectorAll("main .wk-context-entry")].filter(el => el.checkVisibility())';
+const IN_ENTRY = (index, label) => `[...(${ENTRIES})[${index}].querySelectorAll('button')].find(el => ${NAME_OF}(el) === ${JSON.stringify(label)})`;
+const FILTER = label => `[...document.querySelectorAll('main [aria-label="Context filter"] button')].find(el => el.textContent === ${JSON.stringify(label)})`;
+const CHAT = label => `[...document.querySelectorAll('#project-chat button')].find(el => el.checkVisibility() && ${NAME_OF}(el) === ${JSON.stringify(label)})`;
+const MESSAGE = '[...document.querySelectorAll("#project-chat textarea")].find(el => el.checkVisibility())';
+const ENTRY_TEXT = index => `(${ENTRIES})[${index}].querySelector('pre').textContent`;
+const exporter = indexes[0];
+
+async function search(user, words) {
+  await user.type(SEARCH_BOX, words);
+  await user.key('Enter');
+  await user.see(`(${ROWS}).length >= 2`);
+}
+/** Selects the word under the pointer with a double click, and returns what is selected. */
+async function selectWord(browser, user, area) {
+  const { x, y } = await user.see(`(() => { const box = (${area}).getBoundingClientRect(); return { x: box.left + 60, y: box.top + 14 }; })()`);
+  for (const clickCount of [1, 2]) {
+    for (const type of ['mousePressed', 'mouseReleased']) await browser.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount });
+  }
+  return user.see(`(() => { const { value, selectionStart, selectionEnd } = (${area}); return value.slice(selectionStart, selectionEnd); })()`);
+}
+/** Holds each read of a passage until the test lets its answer go. */
+function holdReads() {
+  const read = [], wait = new Map();
+  return {
+    entered(n) {
+      if (read[n]) return Promise.resolve(read[n]);
+      if (!wait.has(n)) wait.set(n, Promise.withResolvers());
+      return wait.get(n).promise;
+    },
+    async answer(op, body) {
+      if (op !== 'search.call' || body.method.tools_call.tool !== 'airk_read_file') return undefined;
+      const gate = Promise.withResolvers();
+      read.push({ args: body.method.tools_call.arguments, release: gate.resolve });
+      wait.get(read.length - 1)?.resolve(read.at(-1));
+      await gate.promise;
+      return respond(op, body);
+    },
+    finish() { read.forEach(row => row.release()); },
+  };
+}
+/** The project as it is after its Exporter folder shrank to `path`. Importer stays whole. */
+function narrowed(path, op, body) {
+  if (op === 'project.describe') return describe(undefined, { name: 'Narrowed project', catalog_revision: 8 });
+  if (op !== 'catalog.page') return undefined;
+  const current = respond(op, body);
+  current.page.revision = 8;
+  if (body.catalog_page.request.kind === 'memberships') {
+    current.page.items.find(row => row.value.index_id === exporter.id).value.scope = [{ source_root_id: exporter.rootId, kind: 'subtree', path }];
+  }
+  return current;
+}
+async function refreshNarrowed(user) {
+  await user.press(MENU_ENTRY('Management'));
+  await user.press(MAIN_BUTTON('Refresh project'));
+  await user.see('document.querySelector("aside").innerText.includes("Narrowed project")');
+}
+const scopeMenu = `[...document.querySelectorAll('main select')].find(el => ${NAME_OF}(el) === 'Scope')`;
+
+test('an add that ends after its part of the folder left the project is refused with the reason', options, async () => {
+  const hold = holdReads();
+  let small = false;
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    try {
+      await user.choose(scopeMenu, exporter.id);
+      await user.type(SEARCH_BOX, 'payout date');
+      await user.key('Enter');
+      await user.press(ADD(0));
+      const pending = await hold.entered(0);
+      assert.equal(pending.args.path, 'src/csv.rs');
+      small = true;
+      await refreshNarrowed(user);
+      pending.release();
+      await user.see(MAIN_HAS('Not added to context: src/csv.rs, lines 88–89. Its file is no longer in this project.'));
+      assert.equal(await browser.evaluate(EMPTY), true);
+    } finally { hold.finish(); }
+  }, (op, body) => (small ? narrowed('docs', op, body) : undefined) ?? hold.answer(op, body));
+});
+
+test('an add that ends after the project shrank to the part with its file is kept', options, async () => {
+  const hold = holdReads();
+  let small = false;
+  await withWorkbench(searchPage, async ({ user }) => {
+    try {
+      await user.choose(scopeMenu, exporter.id);
+      await user.type(SEARCH_BOX, 'payout date');
+      await user.key('Enter');
+      await user.press(ADD(0));
+      const pending = await hold.entered(0);
+      small = true;
+      await refreshNarrowed(user);
+      pending.release();
+      await user.see(COUNT(1));
+    } finally { hold.finish(); }
+  }, (op, body) => (small ? narrowed('src', op, body) : undefined) ?? hold.answer(op, body));
+});
+
+test('an item whose part of the folder left the project leaves Context, the message stays and the page says why', options, async () => {
+  const service = turnService();
+  let small = false;
+  const answer = service.answer;
+  service.answer = (op, body) => (small ? narrowed('docs', op, body) : undefined) ?? answer(op, body);
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer']);
+    await user.type(MESSAGE, 'Which row writes the date?');
+    small = true;
+    await refreshNarrowed(user);
+    await user.see(MAIN_HAS('The folders of this project changed. Your message was kept; 1 context item was removed because the project no longer includes its file.'));
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`(${ENTRIES}).length === 1 && (${ENTRIES})[0].innerText.includes('Importer')`);
+    assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
+    await user.press(FILTER('Removed'));
+    await user.see(MAIN_HAS('No removed items.'));
+  });
+});
+
+test('each excerpt control changes only the draft, and the preview carries exactly what the page shows', options, async () => {
+  const service = turnService();
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user);
+    await user.press(CHAT('View selected evidence'));
+    await user.see(MAIN_HAS('1 in context · 0 removed · 0 pinned'));
+    await user.see(MAIN_HAS('1 from search'));
+    await user.see(MAIN_HAS('Evidence attachment limit: 4,096 bytes per turn.'));
+    assert.equal(await browser.evaluate(MAIN_LACKS('Compare sources')), true);
+    // Edit, then Cancel: the attached text is as it was.
+    const area = `(${ENTRIES})[0].querySelector('textarea')`;
+    await user.press(IN_ENTRY(0, 'Edit excerpt'));
+    await user.type(area, 'not this');
+    await user.press(IN_ENTRY(0, 'Cancel'));
+    assert.equal(await user.see(ENTRY_TEXT(0)), exporterText);
+    await user.press(IN_ENTRY(0, 'Edit excerpt'));
+    await user.type(area, 'The date comes last.');
+    await user.press(IN_ENTRY(0, 'Save excerpt'));
+    await user.see(MAIN_HAS('Excerpt saved in this draft.'));
+    await user.see(`(${ENTRIES})[0].querySelector('h2').innerText.includes('· Edited') && ${ENTRY_TEXT(0)} === 'The date comes last.'`);
+    for (const label of ['Restore original excerpt', 'Open file', 'Pin', 'Remove item', 'Trim excerpt', 'Edit excerpt']) {
+      assert.equal(await browser.evaluate(`Boolean(${IN_ENTRY(0, label)})`), true, label + ' stays on an edited item');
+    }
+    await user.press(IN_ENTRY(0, 'Pin'));
+    await user.see(MAIN_HAS('Pinned in context.'));
+    await user.type(MESSAGE, 'Check it.');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(`${MAIN_HAS('Included evidence')} && ${MAIN_HAS('The date comes last.')}`);
+    const sent = service.of('workbench.prepare_turn')[0].draft;
+    assert.deepEqual(sent.evidence.map(({ edit, pinned, removed }) => ({ edit, pinned, removed })),
+      [{ edit: { replace: 'The date comes last.' }, pinned: true, removed: false }]);
+    await user.press(MAIN_BUTTON('Edit selection'));
+    await user.press(IN_ENTRY(0, 'Restore original excerpt'));
+    await user.see(MAIN_HAS('Original excerpt restored.'));
+    assert.equal(await user.see(ENTRY_TEXT(0)), exporterText);
+    // Trim needs a selection, and keeps exactly that.
+    await user.press(IN_ENTRY(0, 'Trim excerpt'));
+    await user.press(IN_ENTRY(0, 'Keep selection'));
+    await user.see(MAIN_HAS('Select text in the original excerpt.'));
+    const first = await selectWord(browser, user, area);
+    assert.ok(first && first !== exporterText && exporterText.includes(first), 'a part of the excerpt is selected');
+    await user.press(IN_ENTRY(0, 'Keep selection'));
+    await user.see(MAIN_HAS('Selection kept in this draft.'));
+    assert.equal(await browser.evaluate(ENTRY_TEXT(0)), first);
+    await user.press(IN_ENTRY(0, 'Unpin'));
+    await user.see(MAIN_HAS('Unpinned. The passage is still in context.'));
+    await user.see(MAIN_HAS('1 in context · 0 removed · 0 pinned'));
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Included evidence'));
+    assert.deepEqual(JSON.parse(attachmentOf(service.of('workbench.prepare_turn')[1].draft)).items.map(item => item.text), [first]);
+  });
+});
+
+test('Remove, Restore and Forget keep the filter, and only active items go to the service', options, async () => {
+  const service = turnService();
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer']);
+    await user.press(MENU_ENTRY('Context'));
+    const title = await user.see(`(${ENTRIES})[0].getAttribute('aria-label')`);
+    await user.press(IN_ENTRY(0, 'Pin'));
+    await user.press(FILTER('Pinned'));
+    await user.see(`(${ENTRIES}).length === 1`);
+    await user.press(IN_ENTRY(0, 'Remove item'));
+    await user.see(MAIN_HAS(title + ' removed.'));
+    assert.equal(await browser.evaluate(`${FILTER('Pinned')}.getAttribute('aria-current')`), 'true', 'the filter stays after Remove');
+    await user.see(MAIN_HAS('1 in context · 1 removed · 0 pinned'));
+    await user.type(MESSAGE, 'Check it.');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('You removed it'));
+    assert.equal(service.of('workbench.prepare_turn')[0].draft.evidence.length, 1, 'a removed item takes no place in the packet');
+    await user.press(`[...document.querySelectorAll('main .review button')].find(el => el.textContent === 'Restore')`);
+    await user.see(COUNT(2));
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(FILTER('All'));
+    await user.press(IN_ENTRY(1, 'Remove item'));
+    await user.press(FILTER('Removed'));
+    await user.press(`[...document.querySelectorAll('main .wk-context-removed button')][0]`);
+    await user.see(MAIN_HAS(title + ' restored to context.'));
+    await user.see(`(${ENTRIES}).length === 2`);
+    await user.press(IN_ENTRY(1, 'Remove item'));
+    await user.press(FILTER('Removed'));
+    await user.press(MAIN_BUTTON('Forget removed items'));
+    await user.see(MAIN_HAS('Forget 1 removed item?'));
+    await user.press(MAIN_BUTTON('Cancel'));
+    await user.see(MAIN_HAS('1 in context · 1 removed'));
+    await user.press(MAIN_BUTTON('Forget removed items'));
+    await user.press(MAIN_BUTTON('Forget removed items'));
+    await user.see(MAIN_HAS('Removed items forgotten.'));
+    await user.see(MAIN_HAS('1 in context · 0 removed · 0 pinned'));
+  });
+});
+
+/** A page of 32 passages, each in a file of its own, from the number in the query. */
+function resultPage(body) {
+  const reply = passages('search.call', body), raw = reply.result.structuredContent;
+  const start = Number(body.method.tools_call.arguments.query.split(' ').at(-1));
+  const member = raw.members[0].result.structuredContent, template = member.hits[0], origin = raw.ranking[0].origin;
+  for (const row of raw.members) row.result.structuredContent.hits = [];
+  raw.ranking = [];
+  for (let n = 0; n < 32; n++) {
+    const path = 'src/item-' + String(start + n).padStart(3, '0') + '.rs';
+    member.hits.push({ ...template, citation: { ...template.citation, path } });
+    raw.ranking.push({ index_id: origin.index_id, origin: { ...origin, source_relative_path: path }, result_pointer: '/members/0/result/structuredContent/hits/' + n });
+  }
+  reply.result.content = [{ type: 'text', text: JSON.stringify(raw) }];
+  return reply;
+}
+
+test('128 active and 32 removed items: an add and a restore are refused, and one removal makes room', { skip: browserSkip, timeout: 420_000 }, async () => {
+  const answer = (op, body) => {
+    const tool = op === 'search.call' ? body.method.tools_call.tool : '';
+    return tool === 'airk_search' ? resultPage(body) : tool === 'airk_read_file' ? respond(op, body) : undefined;
+  };
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    const fill = async (start, from, to, counted) => {
+      await search(user, 'batch ' + start);
+      await user.see(`(${ROWS})[0]?.innerText.includes(${JSON.stringify('item-' + String(start).padStart(3, '0'))})`);
+      for (let at = from; at < to; at++) {
+        await user.press(ADD(at));
+        await user.see(COUNT(counted + at - from + 1));
+      }
+    };
+    await fill(1, 0, 32, 0);
+    // The first 32 go to the removed list, and then 128 others fill the active one.
+    await user.press(MENU_ENTRY('Context'));
+    for (let left = 31; left >= 0; left--) {
+      await user.press(IN_ENTRY(0, 'Remove item'));
+      await user.see(MAIN_HAS(`${left} in context · ${32 - left} removed · 0 pinned`));
+    }
+    await user.press(MENU_ENTRY('Search'));
+    for (const start of [101, 133, 165, 197]) await fill(start, 0, 32, start - 101);
+    await search(user, 'batch 229');
+    await user.see(`(${ROWS})[0]?.innerText.includes('item-229')`);
+    await user.press(ADD(0));
+    await user.see(MAIN_HAS('Context is full. Remove one active item before restoring or adding another. Nothing was removed.'));
+    assert.equal(await browser.evaluate(COUNT(128)), true);
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(FILTER('Removed'));
+    await user.see(MAIN_HAS('128 in context · 32 removed · 0 pinned'));
+    await user.see(MAIN_HAS('Context is full. Remove one active item before restoring or adding another.'));
+    assert.equal(await browser.evaluate(`document.querySelectorAll('main .wk-context-removed button:disabled').length`), 32);
+    const oldest = await browser.evaluate(`document.querySelector('main .wk-context-removed li').innerText`);
+    assert.match(oldest, /item-001/);
+    await user.press(MAIN_BUTTON('View active items'));
+    await user.press(IN_ENTRY(0, 'Remove item'));
+    await user.see(MAIN_HAS('The oldest removed item was forgotten.'));
+    await user.see(MAIN_HAS('127 in context · 32 removed · 0 pinned'));
+    await user.press(FILTER('Removed'));
+    assert.equal(await browser.evaluate(`document.querySelector('main .wk-context-removed').innerText.includes('item-001')`), false);
+    await user.press(`[...document.querySelectorAll('main .wk-context-removed button')][0]`);
+    await user.see(MAIN_HAS('128 in context · 31 removed · 0 pinned'));
+    await user.press(FILTER('Removed'));
+    await user.press(MAIN_BUTTON('Forget removed items'));
+    await user.see(MAIN_HAS('Forget 31 removed items?'));
+    await user.see(MAIN_HAS('Your 128 active items stay attached.'));
+    await user.press(MAIN_BUTTON('Forget removed items'));
+    await user.see(MAIN_HAS('31 removed items forgotten.'));
+    await user.see(MAIN_HAS('128 in context · 0 removed · 0 pinned'));
+  }, answer);
+});
+
+test('pinned evidence over the limit opens Context with the size of each item and a way to make it fit', options, async () => {
+  let over = true;
+  const service = turnService({ alter: (reply, body) => over ? { ...reply, click_id: null, outcome: { status: 'blocked', reason: 'oversized_pins',
+    pin_ids: body.draft.evidence.map(row => row.id), required_bytes: 4318, attachment_budget_bytes: 4096, omissions: [] } } : reply });
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user);
+    await user.type(MESSAGE, 'Check it.');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Pinned evidence needs 4,318 bytes. This turn allows 4,096 bytes. Trim an excerpt, or unpin or remove a pinned item, then preview again.'));
+    await user.see(`(${ENTRIES}).length === 1 && /[\\d,]+ bytes in the attachment/.test((${ENTRIES})[0].innerText)`);
+    const evidence = service.of('workbench.prepare_turn')[0].draft.evidence[0];
+    const size = Buffer.byteLength(JSON.stringify({ origin: evidence.origin, lines: evidence.lines, state: 'original', text: evidence.original_text }));
+    assert.equal(await browser.evaluate(MAIN_HAS(size.toLocaleString('en-US') + ' bytes in the attachment')), true);
+    assert.equal(await browser.evaluate(`${CHAT('Send')}.disabled`), true);
+    over = false;
+    await user.press(IN_ENTRY(0, 'Edit excerpt'));
+    await user.type(`(${ENTRIES})[0].querySelector('textarea')`, 'short');
+    await user.press(IN_ENTRY(0, 'Save excerpt'));
+    await user.see(MAIN_HAS('The evidence changed. Preview the turn again to check its size.'));
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Included evidence'));
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(MAIN_LACKS('Outgoing evidence'));
+  });
+});
+
+test('the attach switch of the page and of the conversation is one switch', options, async () => {
+  const service = turnService();
+  await withTurns(service, async ({ browser, user }) => {
+    await user.press(MENU_ENTRY('Context'));
+    const onPage = `document.querySelector('main .wk-context-summary input[type=checkbox]')`, inChat = `document.querySelector('#project-chat label.attach input')`;
+    await user.see(MAIN_HAS('No evidence in this draft'));
+    assert.equal(await browser.evaluate(`${onPage}.disabled && !${onPage}.checked`), true);
+    await user.press(MAIN_BUTTON('Find evidence'));
+    await user.press(MENU_ENTRY('Search'));
+    await addPassages(user);
+    await user.press(MENU_ENTRY('Context'));
+    await user.check(onPage, false);
+    await user.see(`!${inChat}.checked`);
+    await user.type(MESSAGE, 'Check it.');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('No evidence goes with this message.'));
+    assert.equal(service.of('workbench.prepare_turn')[0].draft.context_enabled, false);
+    await user.press(MAIN_BUTTON('Edit selection'));
+    await user.see(MAIN_HAS('1 in context'));
+  });
+});
+
+test('Open file shows the cited lines of a held item after another search, and Back returns to Context', options, async () => {
+  const file = indexedFile({ path: 'src/csv.rs', lines: Array.from({ length: 300 }, (_, at) => 'line ' + (at + 1)) });
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await addPassages(user);
+    await user.type(SEARCH_BOX, 'settlement');
+    await user.key('Enter');
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(IN_ENTRY(0, 'Open file'));
+    await user.see(MAIN_BUTTON('Back to Context'));
+    await user.see(`[...document.querySelectorAll('main .wk-file-line.cited .wk-file-num')].map(el => el.textContent).join() === '88,89'`);
+    await user.press(MAIN_BUTTON('Show earlier lines'));
+    await user.see(`document.querySelector('main .wk-file-num').textContent === '1'`);
+    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('main .wk-file-num')].map(el => Number(el.textContent)).every((n, at) => n === at + 1)`), true);
+    await user.press(MAIN_BUTTON('Back to Context'));
+    await user.see(`(${ENTRIES}).length === 1`);
+  }, (op, body) => {
+    const call = op === 'search.call' ? body.method.tools_call : undefined;
+    return call?.tool === 'airk_read_file' && call.arguments.start_line === 88 && call.arguments.end_line === 89 ? undefined : file.answer(op, body);
+  });
+});
+
+test('earlier messages are offered only after a finished turn, and the kept ones go with the next', options, async () => {
+  const service = turnService();
+  service.state.phase = 'terminal';
+  service.state.terminal = 'completed';
+  await withTurns(service, async ({ browser, user }) => {
+    assert.equal(await browser.evaluate(`Boolean(${CHAT('Curate messages')})`), false);
+    await user.type(MESSAGE, 'Which pages use it?');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.press(CHAT('Send'));
+    await user.press(CHAT('Curate messages'));
+    const keep = `[...document.querySelectorAll('#project-chat .earlier label')].find(el => el.textContent.includes('Keep my previous question'))?.querySelector('input')`;
+    await user.check(keep);
+    await user.see(`document.querySelector('#project-chat .earlier').innerText.includes('Which pages use it?')`);
+    await user.press(CHAT('Done'));
+    await user.see(`!document.querySelector('#project-chat .earlier')`);
+    await user.type(MESSAGE, 'And now?');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Earlier messages'));
+    assert.deepEqual(service.of('workbench.prepare_turn')[1].draft.history.map(row => [row.choice, row.entry.role, row.entry.text]), [['keep', 'user', 'Which pages use it?']]);
+  });
+});

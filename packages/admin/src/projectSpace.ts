@@ -12,12 +12,24 @@ export type ProjectMember = { id: string; name: string; state: 'catalogued' | 'u
 export type ProjectSpace =
   | { id: string; state: 'not_found' }
   | { id: string; state: 'catalogued' | 'unindexed' | 'partial'; name: string;
-      namespace: string; revision: number | null; members: ProjectMember[]; truncated: boolean };
+      namespace: string; revision: number | null; members: ProjectMember[]; truncated: boolean;
+      /** What each membership admits of its folder. Absent when the catalog could not be read. */
+      scope?: readonly ScopePath[] };
+/** One file, or a folder with everything below it. An empty path is the whole source folder. */
+export type ScopePath = { index: string; folder: string; kind: 'exact' | 'subtree'; path: string };
 
-/** Evidence stays with a project for as long as its folder does. */
-export function holdsFolder(project: Exclude<ProjectSpace, { state: 'not_found' }>, index: string, folder: string): boolean {
-  return project.members.some(member => member.state === 'catalogued' && member.id === index
-    && member.roots.some(root => !root.missing && root.id === folder));
+/**
+ * Whether evidence still belongs to a project: its folder must be there, and the project must include its file.
+ * AIRK applies the same rule to a read: the path itself, or a folder above it, spelled exactly.
+ */
+export function projectHolds(project: Exclude<ProjectSpace, { state: 'not_found' }>,
+    source: { index_id: string; source_root_id: string; source_relative_path: string }): 'held' | 'folder_gone' | 'file_gone' | 'unchecked' {
+  const { index_id: index, source_root_id: folder, source_relative_path: file } = source;
+  if (!project.members.some(member => member.state === 'catalogued' && member.id === index
+    && member.roots.some(root => !root.missing && root.id === folder))) return 'folder_gone';
+  if (!project.scope) return 'unchecked';
+  return project.scope.some(row => row.index === index && row.folder === folder
+    && (row.path === file || row.kind === 'subtree' && (!row.path || file.startsWith(row.path + '/')))) ? 'held' : 'file_gone';
 }
 
 export class BrowserReadFailure extends Error {
@@ -91,12 +103,12 @@ export function rememberConversation(collapsed: boolean): void {
 export type KnownProject = { id: string; name: string };
 type ProjectCatalogIdentity = { namespace?: string; revision: number | null };
 
-async function projectCatalogRows(kind: 'projects' | 'memberships', check: () => void, identity: ProjectCatalogIdentity, indexId?: string) {
+async function projectCatalogRows(kind: 'projects' | 'memberships', check: () => void, identity: ProjectCatalogIdentity, of: { indexId?: string; projectId?: string } = {}) {
   const rows: Record<string, unknown>[] = [], cursors = new Set<string>();
   let after: unknown = null;
   for (let page = 0; page < 128; page++) {
     check();
-    const input = body.catalogPage(kind, indexId ? { indexId } : {}, after, identity.revision);
+    const input = body.catalogPage(kind, of, after, identity.revision);
     const response = fields(fields(browserResult(await call(OPS.catalogPage, input))).page);
     check();
     const observed = string(response.namespace);
@@ -120,6 +132,32 @@ async function projectCatalogRows(kind: 'projects' | 'memberships', check: () =>
   throw Error('The project catalog exceeds the browser page limit.');
 }
 
+/** The project with the paths that it admits. The catalog can change between the two reads, so they are made again once. */
+export async function describeProjectScope(id: string, check: () => void): Promise<ProjectSpace> {
+  for (let attempt = 0; ; attempt++) {
+    const project = await describeProject(id);
+    check();
+    if (project.state === 'not_found' || project.revision === null || !project.members.length) return project;
+    try {
+      const rows = await projectCatalogRows('memberships', check, { namespace: project.namespace, revision: project.revision }, { projectId: id });
+      const scope = rows.flatMap(row => {
+        if (row.project_id !== id || typeof row.index_id !== 'string' || !Array.isArray(row.scope)) throw Error('The service returned a different project membership.');
+        const index = row.index_id;
+        return row.scope.map((value): ScopePath => {
+          const { source_root_id: folder, kind, path } = fields(value);
+          if (typeof folder !== 'string' || (kind !== 'exact' && kind !== 'subtree') || typeof path !== 'string') throw Error('The service returned an invalid project folder.');
+          return { index, folder, kind, path };
+        });
+      });
+      return { ...project, scope };
+    } catch {
+      check();
+      // Pages that do not use evidence still open. Evidence is not accepted until the paths are known.
+      if (attempt) return project;
+    }
+  }
+}
+
 function namedProjects(rows: Record<string, unknown>[]): KnownProject[] {
   const seen = new Set<string>();
   return rows.map(value => {
@@ -137,7 +175,7 @@ export async function listProjects(check: () => void): Promise<KnownProject[]> {
 export async function projectsForIndex(indexId: string, check: () => void): Promise<KnownProject[]> {
   if (!isCatalogId('idx_', indexId)) throw Error('Choose a catalogued index.');
   const identity: ProjectCatalogIdentity = { revision: null };
-  const members = await projectCatalogRows('memberships', check, identity, indexId);
+  const members = await projectCatalogRows('memberships', check, identity, { indexId });
   const projects = new Set<string>();
   for (const member of members) {
     if (member.index_id !== indexId || !projectId(member.project_id)) throw Error('The project catalog returned a different membership.');

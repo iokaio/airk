@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
-import { CURRENT_ENTRIES, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_CHECKBOX, PANE_MENU, PANE_SAYS, PANE_TEXT, SEARCH_BOX } from './workbenchFixture.mjs';
+import { CURRENT_ENTRIES, MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_CHECKBOX, PANE_MENU, PANE_SAYS, PANE_TEXT, SEARCH_BOX } from './workbenchFixture.mjs';
 import { addPassages, attachmentOf, codex, digestOf, exporterText, owner, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
@@ -81,7 +81,7 @@ test('an item that was taken out is named with Restore, and a changed draft must
     await user.type(MESSAGE_BOX, question);
     await user.press(PANE_BUTTON('Preview outgoing turn'));
     await user.see(REVIEW_SAYS('Left out of this message Importer · src/csv.rs · lines 88–89 You removed it'));
-    assert.deepEqual(service.prepared().draft.evidence.map(row => row.removed), [false, true]);
+    assert.deepEqual(service.prepared().draft.evidence.map(row => row.removed), [false], 'only the items in context go to the service');
     assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), false);
 
     // Restoring it changes the draft. The review stays, says so, and Send is off.
@@ -113,11 +113,10 @@ test('the review shows the edited excerpt, the chosen instructions and a message
 
     // Edit selection closes the review and opens the items of this message.
     await user.press(REVIEW_BUTTON('Edit selection'));
-    await user.see(`${MAIN_HEADING} === 'Search' && ${PANE_BUTTON('Context (1)')}.getAttribute('aria-pressed') === 'true'`);
-    await user.press(inPane('summary', 'csv.rs'));
-    await user.press(PANE_BUTTON('Edit excerpt'));
-    await user.type(inPane('label', 'Edited excerpt') + '.querySelector("textarea")', replacement);
-    await user.press(PANE_BUTTON('Save excerpt'));
+    await user.see(`${MAIN_HEADING} === 'Context'`);
+    await user.press(MAIN_BUTTON('Edit excerpt'));
+    await user.type('document.querySelector(\'main section[aria-label="Edit csv.rs"] textarea\')', replacement);
+    await user.press(MAIN_BUTTON('Save excerpt'));
     await user.see(PANE_SAYS('The draft changed. Preview it again before sending.'));
     await user.press(PANE_BUTTON('Preview outgoing turn'));
     await user.see(`${REVIEW}?.querySelector('pre').textContent === ${JSON.stringify(replacement)}`);
@@ -125,7 +124,6 @@ test('the review shows the edited excerpt, the chosen instructions and a message
     assert.equal(service.prepared().draft.evidence[0].original_text, exporterText);
 
     await user.press(REVIEW_BUTTON('Back to search'));
-    await user.press(PANE_BUTTON('Conversation'));
     await user.open(inPane('details', 'Instructions and saved permission'));
     await user.check(PANE_CHECKBOX('Include base instruction'), false);
     await user.choose(inPane('label', 'Activity skill') + '.querySelector("select")', 'Search');
@@ -160,7 +158,12 @@ test('a preview that is refused or cannot be verified gives its reason, keeps th
       damage = problem;
       await user.press(PANE_BUTTON('Preview outgoing turn'));
       await user.see(`[...document.querySelectorAll('[aria-label="Agent conversation"] [role="alert"]')].some(node => node.innerText.includes(${JSON.stringify(text)}))`);
-      assert.equal(await browser.evaluate(`${RESULTS} && ${MAIN_HEADING} === 'Search' && !${REVIEW}`), true, problem);
+      // Pinned evidence that is too large opens the list where it can be made to fit.
+      if (problem === 'pins') {
+        await user.see(`${MAIN_HEADING} === 'Context' && !${REVIEW}`);
+        await user.press(MENU_ENTRY('Search'));
+      }
+      await user.see(`${RESULTS} && ${MAIN_HEADING} === 'Search' && !${REVIEW}`);
       assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), true, problem);
       assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), question);
     }
@@ -220,7 +223,7 @@ test('the review keeps scoring lines, stale excerpt warnings, earlier messages, 
 
     // Keep both earlier messages so they travel with the next turn.
     await user.press(PANE_BUTTON('Curate messages'));
-    const historyChecks = `[...document.querySelectorAll('[aria-label="Curate messages"] input')]`;
+    const historyChecks = `[...document.querySelectorAll('[aria-label="Earlier messages"] input')]`;
     await user.see(`${historyChecks}.length === 2`);
     await user.check(historyChecks + '[0]');
     await user.check(historyChecks + '[1]');

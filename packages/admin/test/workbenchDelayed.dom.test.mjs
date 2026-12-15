@@ -329,7 +329,7 @@ test('file lines that are being added arrive after another search and after a re
       await user.see(SIDE_SAYS('1 indexed folder'));
       addGate.resolve();
       await user.see(MAIN_SAYS(`Not added to context: ${filePath}, line 2. Its folder is no longer in this project.`));
-      assert.equal(await browser.evaluate(MAIN_SAYS('2 items were removed from your context')), true);
+      assert.equal(await browser.evaluate(MAIN_SAYS('The folders of this project changed. 2 context items from the old folders were removed.')), true);
     }, async (operation, body) => {
       if (operation === 'project.describe') { described++; if (left) return describe(indexes.slice(1, 2), { catalog_revision: 8 }); }
       return file.answer(operation, body);
@@ -369,7 +369,7 @@ test('file lines that arrive after the same lines were removed stay removed, and
       gates[1].resolve();
       await user.see(`${COUNT(1)} && ${CARD_SAYS('Lines 3–4 are in context.')}`);
       await user.press(MENU_ENTRY('Context'));
-      await user.press(MAIN_BUTTON('Remove from context'));
+      await user.press(MAIN_BUTTON('Remove item'));
       await user.see(none);
       await user.press(MENU_ENTRY('Search'));
 

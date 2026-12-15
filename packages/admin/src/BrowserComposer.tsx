@@ -3,11 +3,12 @@ import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
 import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { contextSources } from '../../ui/src/workbench/contextList';
+import type { ContextOverLimit } from '../../ui/src/workbench/contextPage';
 import { agentState, blockedPreviewMessage, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
-import { ComposerContext } from './ComposerContext';
 import { AgentRecovery } from './AgentRecovery';
 import { workbench } from './graphicalWorkbench';
 import { useTurnActivity } from './TurnActivity';
@@ -91,14 +92,20 @@ function withObservation(shown: Transcript, look: Look): Transcript {
 export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; visible: boolean;
   /** The conversation is on view. Agents are checked the first time it is. */
-  shown: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
+  shown: boolean; items: ContextItem[];
+  /** Whether the next message takes the selected evidence. The Context page has the same switch. */
+  attached: boolean; onAttach(value: boolean): void;
+  /** Opens the one list of evidence, at its top or at an item. */
+  viewEvidence(): void; openItem(key: string): void;
+  onOverLimit(over: ContextOverLimit | undefined): void;
+  /** The page beside the conversation has the primary action. */
+  quiet?: boolean;
   reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
   reportAccess?(value:WriteAccess):void; openAgents():void; openProfiles():void; reviewSummary?:string; caseActivity?:JSX.Element;
   reviewOpen?: boolean;
   /** The page beside the conversation. A preview that is ready after the person left it does not open. */
   place?: string;
   onReview?(update: OutgoingReview | undefined | ((previous: OutgoingReview | undefined) => OutgoingReview | undefined)): void;
-  editSelection?: number;
   collapse?(): void;
   /** Reports what waits here, for the collapsed Chat button and project switching. */
   onWaiting?(waiting: { draft: boolean; permission: boolean; message: boolean; items: number; runningAgent?: string }): void;
@@ -109,6 +116,8 @@ export function BrowserComposer(props: {
   const [history, setHistory] = useState<HistoryDraft[]>([]);
   const sentPrompt = useRef('');
   const sentAgent = useRef('Agent');
+  /** The agent of each earlier message, in the order of `history`. */
+  const historyAgents = useRef<string[]>([]);
   const sentWork = useRef<{click:string;folder:string}>();
   const sentPacket = useRef<FrozenContext>();
   const historyScope = useRef<string>();
@@ -122,14 +131,6 @@ export function BrowserComposer(props: {
   }
   const scopeEpoch = useRef(0);
   liveScope.current = selectedScope;
-  const editor = useRef<HTMLDetailsElement>(null);
-  function editContext() {
-    if (editor.current) {
-      editor.current.open = true;
-      editor.current.querySelector('summary')?.focus();
-    }
-  }
-  useLayoutEffect(() => { if (props.editSelection) { setTab('Context'); editContext(); } }, [props.editSelection]);
   const capturedTurn = useRef<string>();
   const [conversation] = useState(browserId);
   const [prompt, setPrompt] = useState('');
@@ -139,7 +140,7 @@ export function BrowserComposer(props: {
   const helpChat = activity === 'Help chat';
   const instruction = visibleInstruction(!helpChat && includeBase, selectedActivity);
   const instructionsLabel = helpChat ? 'None' : [!helpChat && includeBase ? 'Base instruction' : '', selectedActivity?.name ?? ''].filter(Boolean).join(', ') || 'None';
-  const [context, setContext] = useState(true);
+  const context = props.attached;
   const indexes = composerIndexes(project);
   const folders = [...new Set(indexes.flatMap(index => index.roots.filter(root => !root.missing).map(root => root.path)))];
   const [folder, setFolder] = useState(folders[0] ?? '');
@@ -202,6 +203,7 @@ export function BrowserComposer(props: {
     const entries: HistoryDraft[] = [];
     if (sentPrompt.current) entries.push({choice:'exclude',entry:{role:'user',text:sentPrompt.current}});
     if (transcript.text) entries.push({choice:'exclude',entry:{role:'assistant',text:transcript.text}});
+    historyAgents.current = [...historyAgents.current, ...entries.map(() => sentAgent.current)].slice(-32);
     setHistory(prior=>[...prior,...entries].slice(-32));
     // An answered message is done. After a stop or a failure it stays, to be sent again.
     if (transcript.turn?.terminal_kind === 'completed') setPrompt(value => value === sentPrompt.current ? '' : value);
@@ -231,6 +233,7 @@ export function BrowserComposer(props: {
     permissionTicket.current++;
     setPermission(undefined);
     setHistory([]);
+    historyAgents.current = [];
     setCurating(false);
     historyScope.current = undefined;
     sentPacket.current = undefined;
@@ -252,7 +255,7 @@ export function BrowserComposer(props: {
       setTranscript(emptyTranscript);
     }
   }, [selectedScope]);
-  useLayoutEffect(() => { invalidate(false); }, [items]);
+  useLayoutEffect(() => { invalidate(false); }, [items, context]);
   useLayoutEffect(() => { invalidate(true); }, [selectedScope, props.visible]);
   useLayoutEffect(() => () => { mounted.current = false; revision.current++; }, []);
 
@@ -364,11 +367,6 @@ export function BrowserComposer(props: {
     void checkClients();
   }, [selectedScope, props.shown]);
 
-  function attach(value: boolean) {
-    setContext(value);
-    invalidate();
-  }
-
   const copyCommand = (text: string): ConversationCommand => ({ text, copied, copy: event => { void copyText(text, event).then(setCopied); } });
 
   useEffect(() => {
@@ -467,12 +465,15 @@ export function BrowserComposer(props: {
       try {
         const selection = projectSelection(project, indexes.map(index => index.id).sort());
         const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
-          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat ? [] : draftItems.map(item => item.evidence) }, check);
+          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check);
         if (next.outcome.status === 'blocked') {
           props.onReview?.(undefined);
           setProblem(blockedPreviewMessage(next.outcome));
+          const { reason, required_bytes: required, attachment_budget_bytes: allowed } = next.outcome;
+          if (reason === 'oversized_pins' && required != null && allowed != null && visit.current === from) props.onOverLimit({ required, allowed });
           return;
         }
+        props.onOverLimit(undefined);
         if (visit.current !== from) {
           // Send stays off until the person has seen what goes out.
           props.onReview?.(undefined);
@@ -663,26 +664,24 @@ export function BrowserComposer(props: {
       { disabled: busy || !readiness.preview, run: prepare }) : null}
   </section>;
 
+  const screens = included.filter(item => 'screen_context' in item.evidence.origin).length;
   const measured = publishedBytes !== undefined ? publishedBytes.toLocaleString() + ' bytes' : sourceBytes.toLocaleString() + ' source bytes';
   const body = <>
-    {curating && !reviewingNow && <section aria-label="Curate messages"><h3>Curate messages</h3>
-      {history.map((row, index) => <label key={index}><input type="checkbox" checked={row.choice === 'keep'} disabled={off}
-        onChange={event => {
-          const kept = event.currentTarget.checked;
-          setHistory(rows => rows.map((item, at) => at === index ? { ...item, choice: kept ? 'keep' : 'exclude' } : item));
-          invalidate();
-        }} />{row.entry.role} · {row.entry.text}</label>)}</section>}
+    {curating && !reviewingNow && history.length > 0 && workbench.EarlierMessages({ disabled: off, done: () => setCurating(false),
+      rows: history.map((row, index) => ({ role: row.entry.role, agent: historyAgents.current[index] ?? sentAgent.current, text: row.entry.text, kept: row.choice === 'keep' })),
+      keep: (index, kept) => {
+        setHistory(rows => rows.map((item, at) => at === index ? { ...item, choice: kept ? 'keep' : 'exclude' } : item));
+        invalidate();
+      } })}
     {tab === 'Conversation' && reviewingNow && <p>The message and its evidence are ready for your review.</p>}
     {tab === 'Conversation' && turn}
     {tab === 'Conversation' && toolActivity && workbench.Latest(toolActivity, transcript.permissions.length > 0, () => setTab('Tool activity'))}
     <div hidden={tab !== 'Context'}><h3>Context for the next message</h3>
-      <p>{included.length} items you added{included.length && included.every(item => !('screen_context' in item.evidence.origin)) ? ' from search' : ''} · {preview?.outcome.status === 'ready' ? preview.outcome.receipt.attachment_bytes.toLocaleString() + ' of ' + preview.outcome.receipt.attachment_budget_bytes.toLocaleString() + ' bytes' : measured} · <button type="button" class="wk-link" onClick={editContext}>Edit</button></p>
-      {workbench.ContextItems(items, editContext, item => {
+      <p>{contextSources(included.length - screens, screens) || 'No evidence is selected'} · {preview?.outcome.status === 'ready' ? preview.outcome.receipt.attachment_bytes.toLocaleString() + ' of ' + preview.outcome.receipt.attachment_budget_bytes.toLocaleString() + ' bytes' : measured}</p>
+      {workbench.ContextItems(items, item => props.openItem(item.key), item => {
         const { origin } = item.evidence;
         return 'screen_context' in origin ? 'Screen' : project.members.find(member => member.id === origin.index_id)?.name ?? 'Indexed source';
-      })}<details ref={editor} class="wk-edit-context"><summary>Edit context</summary>
-        {!helpChat ? <ComposerContext enabled={context} disabled={off} items={items}
-          onEnabled={attach} onChange={item => { props.onContext(item); invalidate(); }} /> : null}</details></div>
+      })}</div>
     {tab === 'Tool activity' && props.caseActivity}
     {tab === 'Tool activity' && toolActivity && workbench.Activity(toolActivity, toolActivity.rows?.length
       ? workbenchPresentation.TechnicalDetails({ value: toolActivity.rows, filename: 'airk-turn-activity.json', label: 'Events as JSON' }) : null)}
@@ -729,7 +728,7 @@ export function BrowserComposer(props: {
     ask, tab, selected: included.length, activity: address || props.caseActivity ? { count: toolActivity?.rows?.length } : undefined, setup, body,
     selectTab: next => { setTab(next); },
     curate: !reviewingNow && history.length ? <button type="button" class="wk-curate" aria-expanded={curating} onClick={() => setCurating(!curating)}>Curate messages</button> : null,
-    evidence: !reviewingNow && !inFlight && !helpChat && included.length ? { attached: context, disabled: off, attach,
+    evidence: !reviewingNow && !inFlight && !helpChat && included.length ? { attached: context, disabled: off, attach: props.onAttach,
       bytes: sourceBytes, prepared: publishedBytes,
       sources: included.map(({ title, evidence: { origin, lines } }) => ({
         path: 'screen_context' in origin ? title : origin.source_relative_path,
@@ -745,7 +744,8 @@ export function BrowserComposer(props: {
       snapshotWarnings.length > 0 ? <p role="status">{snapshotWarningText(snapshotWarnings, id => indexes.find(index => index.id === id)?.name)}</p> : null,
     ],
     problem,
-    send: { readiness, preparing, busy, changedSources: snapshotWarnings.length > 0, prepare, send },
+    viewEvidence: reviewingNow ? undefined : props.viewEvidence,
+    send: { readiness, quiet: props.quiet, preparing, busy, changedSources: snapshotWarnings.length > 0, prepare, send },
     running: inFlight ? { stop: () => void stop(), check: { checking: checkingTurn, busy, run: () => { setHint(''); setObserve(value => value + 1); } } } : undefined,
   })}</div>;
 }

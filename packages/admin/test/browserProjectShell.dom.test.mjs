@@ -91,7 +91,7 @@ test('every project bookmark opens in the one Workbench page with its entry mark
       ['manage/search', 'Search', 'Agent conversation', 'workbench/search'],
       ['workbench/search', 'Search', 'Agent conversation'],
       ['workbench/evidence', 'Evidence', 'Evidence desk'],
-      ['workbench/context', 'Context', 'No evidence is selected.'],
+      ['workbench/context', 'Context', 'No evidence in this draft'],
       ['workbench/activity', 'Activity', 'Run activity'],
       ['workbench/records', 'Records', 'New review'],
       ['workbench/records/' + record, 'Records', 'Filter titles on this page'],

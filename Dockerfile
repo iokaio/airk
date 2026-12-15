@@ -382,7 +382,6 @@ COPY packages/admin/src/CatalogObservation.tsx ./packages/admin/src/CatalogObser
 COPY packages/admin/src/CatalogProjectSettings.tsx ./packages/admin/src/CatalogProjectSettings.tsx
 COPY packages/admin/src/composeEvents.ts ./packages/admin/src/composeEvents.ts
 COPY packages/admin/src/composerApi.ts ./packages/admin/src/composerApi.ts
-COPY packages/admin/src/ComposerContext.tsx ./packages/admin/src/ComposerContext.tsx
 COPY packages/admin/src/EditorialReview.tsx ./packages/admin/src/EditorialReview.tsx
 COPY packages/admin/src/graphicalWorkbench.ts ./packages/admin/src/graphicalWorkbench.ts
 COPY packages/admin/src/help.css ./packages/admin/src/help.css

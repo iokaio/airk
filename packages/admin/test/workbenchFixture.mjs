@@ -14,13 +14,30 @@ const files = await adminBundle();
 export { passages } from '../../ui/test/fixtures/workbenchSearch.mjs';
 export * from '../../ui/test/pageControls.mjs';
 
+/** A page of the fixture catalog, at the revision and with the members of the project that a test described. */
+export function catalogPage(body, described) {
+  const reply = respond('catalog.page', body);
+  if (!described || described.project_id !== project || described.catalog_revision === null) return reply;
+  const { kind } = body.catalog_page.request;
+  return { ...reply, page: { ...reply.page, revision: described.catalog_revision, items: kind !== 'memberships' ? reply.page.items
+    : described.members.filter(member => member.roots.length).map(member => ({ kind: 'membership', value: { project_id: project, index_id: member.index_id,
+      scope: member.roots.map(root => ({ source_root_id: root.id, kind: 'subtree', path: '' })) } })) } };
+}
+
 /** `exchange` sees every request first. It can refuse one or answer it with a live view. */
 export async function withWorkbench(path, exercise, answer = () => undefined, exchange) {
+  // The catalog pages belong to the project as it was described last.
+  let described;
   const fixture = await projectShellFixture(files, {
     exchange,
     scopedResult: async ({ operation, body }) => {
       const own = await answer(operation, body);
-      if (own !== undefined) return own;
+      if (own !== undefined) {
+        if (operation === 'project.describe') described = own;
+        return own;
+      }
+      if (operation === 'catalog.page') return catalogPage(body, described);
+      if (operation === 'project.describe') described = undefined;
       // The project has two indexes, Exporter and Importer.
       if (['project.describe', 'catalog.detail', 'catalog.page', 'files.browse'].includes(operation)) return respond(operation, body);
       if (operation === 'workbench.capabilities') {

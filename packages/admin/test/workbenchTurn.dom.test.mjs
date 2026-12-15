@@ -364,10 +364,11 @@ test('earlier messages go with the next turn only when they are kept', options, 
     await user.see(PANE_SAYS('Type a message.'));
 
     await user.press(PANE_BUTTON('Curate messages'));
-    const rows = `[...document.querySelectorAll('[aria-label="Curate messages"] input')]`;
+    const rows = `[...document.querySelectorAll('[aria-label="Earlier messages"] input')]`;
     await user.see(`${rows}.length === 2 && ${rows}.every(node => !node.checked)`);
     await user.check(rows + '[0]');
     await user.check(rows + '[1]');
+    await user.press(PANE_BUTTON('Done'));
     await user.see(PANE_SAYS('Curated history · 2 messages'));
     await user.type(MESSAGE_BOX, 'And the settlement date?');
     await user.press(PANE_BUTTON('Preview outgoing turn'));

@@ -448,7 +448,7 @@ test('two adds that arrive together never put more than 128 items in Context', {
     const from = Number(request.method.tools_call.arguments.query.split(' ').at(-1));
     return passages(request, { from, count: from === 97 ? 31 : from === 128 ? 3 : 32 });
   } });
-  const full = 'Agent chat context holds up to 128 items.';
+  const full = 'Context is full. Remove one active item before restoring or adding another. Nothing was removed.';
   await withWorkbench(searchPage, async ({ browser, user }) => {
     for (const from of [1, 33, 65, 97, 128]) {
       await user.type(SEARCH_BOX, 'payout ' + from);

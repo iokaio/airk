@@ -118,7 +118,7 @@ export function BrowserSearch(props: {
   /** Gives the reason if the passage cannot be added. `asked` is the time of the person's request, from `performance.now()`. */
   onChatContext(item: ContextItem, asked: number): string | undefined;
   /** Says what was not added, and why, when its row is no longer on view. */
-  onNotAdded(passage: string, index: string, folder: string, reason: string): void;
+  onNotAdded(passage: string, source: { index_id: string; source_root_id: string; source_relative_path: string }, reason: string): void;
 }): JSX.Element {
   const readable = useMemo(
     () => props.project.members.filter(member => member.roots.length > 0),
@@ -420,7 +420,7 @@ export function BrowserSearch(props: {
         retainedKey(currentHit), currentHit.title, origin, text,
         { first: currentHit.range.start, last: currentHit.range.end },
       );
-      const refused = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash }, asked);
+      const refused = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash, indexedPath: currentHit.path }, asked);
       return refused ? { refused: true, message: refused } : undefined;
     };
     const opened = rows[key]?.open;
@@ -444,7 +444,8 @@ export function BrowserSearch(props: {
     }
     if (session !== currentSession()) return;
     if (!alive()) {
-      if (error) props.onNotAdded(`${currentHit.relative}, ${formatLocatorLabel(currentHit.label)}`, currentHit.indexId, currentHit.rootId, error.message);
+      if (error) props.onNotAdded(`${currentHit.relative}, ${formatLocatorLabel(currentHit.label)}`,
+        { index_id: currentHit.indexId, source_root_id: currentHit.rootId, source_relative_path: currentHit.relative }, error.message);
       return;
     }
     settleRow(key, 'add', { adding: false }, error);
@@ -466,7 +467,7 @@ export function BrowserSearch(props: {
       retainedKey(citation), citation.title, opened.origin, opened.text,
       { first: citation.range.start, last: citation.range.end }, true,
     );
-    const refused = props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash }, performance.now());
+    const refused = props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash, indexedPath: citation.path }, performance.now());
     if (refused) settleRow(citation.key, 'add', {}, { refused: true, message: refused });
   }
 

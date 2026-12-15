@@ -391,7 +391,7 @@ test('a turn with more events than the page reads says so, and a turn without a 
   }, answer, service.exchange);
 });
 
-test('a collapsed conversation says what waits in it, and Edit selection opens it', options, async () => {
+test('a collapsed conversation says what waits in it, and Edit selection opens the evidence', options, async () => {
   const ask = Promise.withResolvers();
   const service = recordedService({ async stream({ event }) {
     event({ kind: 'output', text: 'Working.' });
@@ -408,8 +408,9 @@ test('a collapsed conversation says what waits in it, and Edit selection opens i
       await user.press(PANE_BUTTON('› Collapse'));
       await user.see(HEADER_BUTTON('Chat · draft'));
       await user.press(MAIN_BUTTON('Edit selection'));
-      await user.see(`${PANE}?.checkVisibility() && ${PANE_BUTTON('Context (1)')}.getAttribute('aria-pressed') === 'true'`);
-      await user.press(PANE_BUTTON('Conversation'));
+      await user.see(`document.querySelector('main').innerText.includes('1 in context · 0 removed · 0 pinned')`);
+      await user.press(HEADER_BUTTON('Chat · draft'));
+      await user.see(`${PANE}?.checkVisibility()`);
       await user.press(PANE_BUTTON('Send'));
       await user.see(PANE_SAYS('Codex · Responding'));
       await user.press(PANE_BUTTON('› Collapse'));
