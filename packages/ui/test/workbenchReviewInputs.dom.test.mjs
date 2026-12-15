@@ -18,8 +18,9 @@ const output = await build({
       import { createEditorialReview } from '../../ui/src/workbench/editorialScreen';
       import { createRunEvidenceReview } from '../../ui/src/workbench/runEvidenceScreen';
       import { createCaseReview } from '../../ui/src/workbench/caseScreen';
-      const members = [{ id: 'index', name: 'Indexer' }];
-      const project = { id: 'project' };
+      const members = [{ id: 'index', name: 'Indexer', state: 'catalogued',
+        roots: [{ id: 'root', path: 'C:/workspace', missing: false }] }];
+      const project = { id: 'project', namespace: 'fixture', revision: 1, members };
       const items = [
         ['policy', 'Retry policy', 'docs/retry.md'], ['log', 'Run log', 'tests/worker.log'],
         ['candidate', 'Changed file', 'src/worker.ts'], ['fixture', 'Retry fixture', 'tests/retry.docx'],

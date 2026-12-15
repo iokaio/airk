@@ -281,6 +281,7 @@ test('SCR-05 Activity reads one recorded session and a case chooses a witnessed 
       await browser.observed('document.querySelector("input[data-case-field=build]") && document.querySelector("input[data-case-field=fixture]")');
       assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("input[data-case-field=build],input[data-case-field=fixture]")].map(input => input.value)'), ['', '']);
       assert.equal(await browser.evaluate('document.querySelector("input[data-case-field=run],input[data-case-field=record]")'), null);
+      await browser.observed('document.querySelector("select[data-case-field=index]")?.labels[0].firstChild.textContent.trim() === "Save under"');
       await capture('witness-selected');
       const user = person(browser), draft = 'a'.repeat(64), build = 'document.querySelector("input[data-case-field=build]")';
       await user.type(build, draft);
@@ -920,6 +921,9 @@ test('editor reviews a recipe file inline and checks an unconfirmed import befor
     await browser.evaluate(buttonNamed('Import records…') + '.click()');
     const region = 'document.querySelector(\'[aria-label="Import records"]\')';
     await browser.observed(region + '?.innerText.includes("Destination folder")');
+    const fileInput = region + '.querySelector("input[type=file]")';
+    assert.equal(await browser.evaluate(fileInput + '.getAttribute("aria-label")'), 'Choose file');
+    assert.doesNotMatch(await browser.evaluate(region + '.innerText'), /Choose file…/);
     const destination = region + '.querySelector("select")';
     await browser.evaluate(destination + '.value=' + JSON.stringify(index.id) + '; ' + destination + '.dispatchEvent(new Event("change",{bubbles:true})); true');
     await chooseFile();
@@ -970,6 +974,36 @@ test('editor reviews a recipe file inline and checks an unconfirmed import befor
     await browser.observed(region + '?.innerText.includes("Destination folder")');
     assert.doesNotMatch(await browser.evaluate(region + '.innerText'), /Harbor inventory/);
   } finally { await browser.close(); }
+});
+
+
+test('SCR-05 automatic import recovery keeps the check result until Cancel', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  await loadShell(browser, t);
+  const user = person(browser), [folder] = indexes;
+  const state = { ...initialState(), project, reviewProjects: [{ id: project, name: 'Coastal Atlas', binding: 'c2'.repeat(32),
+    namespace: '5a'.repeat(16), revision: 8, members: [{ id: folder.id, name: folder.name,
+      roots: [{ id: folder.rootId, path: folder.root, missing: false }] }] }] };
+  await emitter(browser)({ ...state, recordImportRecovery: folder.id });
+  await user.press(navLink('Records'));
+  await user.press(WORK_BUTTON('Check saved records'));
+  const posted = 'posts.find(post => post.type === "records.import.check")';
+  await user.see(posted);
+  const { ticket, index } = await browser.evaluate(posted);
+  assert.equal(index, folder.id);
+  await emitter(browser)(state);
+  const key = { id: 'ac'.repeat(16), origin_scope: 'source-index', kind: 'saved_query' };
+  const bundle = JSON.stringify({ manifest: { classes: ['saved_query'] }, items: [
+    { ...key, payload: { body: { class: 'saved_query', recipe: { title: 'Recovered harbor inventory' } } } },
+  ] });
+  await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+    type: 'records.result', ticket, result: { bundle, plan: { items: [{ key, class: 'saved_query', outcome: 'already_imported' }] } },
+  }) + '})); true');
+  await user.see(WORK_SAYS('Recovered harbor inventory · Already imported'));
+  await user.press(WORK_BUTTON('Cancel'));
+  await user.see('!document.querySelector(\'[aria-label="Import records"]\')');
+  assert.equal(await browser.evaluate('posts.some(post => post.type === "records.import.apply")'), false);
 });
 
 test('editor Records reopens the saved decision and original receipt with two project folders', { skip: browserSkip }, async t => {

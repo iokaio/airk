@@ -58,7 +58,7 @@ for (const result of ['saved', 'unconfirmed']) {
     const finish = Promise.withResolvers(), output = 'C:/fixture/retained-receipt.json';
     const { answer } = airk([[row]]);
     try {
-      await withRecords(async ({ user, vscode, airkctl }) => {
+      await withRecords(async ({ browser, user, vscode, airkctl }) => {
         vscode.window.showSaveDialog = async () => ({ scheme: 'file', fsPath: output });
         airkctl.oneShotJson = async (_args, { input }) => {
           const { scope, request } = JSON.parse(input);
@@ -80,7 +80,13 @@ for (const result of ['saved', 'unconfirmed']) {
         await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Search')`);
         finish.resolve();
         await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Records')`);
-        await user.see(has(result === 'saved' ? 'Export saved to ' + output : 'Export to ' + output + ' was not confirmed'), { patience: 3000 });
+        const notice = result === 'saved' ? 'Export saved to ' + output : 'Export to ' + output + ' was not confirmed';
+        await user.see(has(notice), { patience: 3000 });
+        await user.press(button('Dismiss'));
+        await user.see('!' + has(notice));
+        await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Search')`);
+        await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Records')`);
+        assert.equal(await browser.evaluate(has(notice)), false);
       }, (tool, args) => tool === 'read_work' && args.view === 'detail'
         ? toolResult({ schema: 'airk.workbench.read-work/1', result: { status: 'found', ref: args.ref, view: 'detail',
           disclosure: 'full_text', references: [], next_cursor: null,

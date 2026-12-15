@@ -49,6 +49,10 @@ export class RecordTransfers {
         const status = this.exports.get(project)?.status;
         return status === 'pending' || status === 'unconfirmed';
     }
+    dismiss(project?: string): void {
+        if (project && this.exports.get(project)?.status !== 'pending') this.exports.delete(project);
+    }
+
     notice(project?: string): string | undefined {
         const receipt = project ? this.exports.get(project) : undefined;
         return receipt?.show ? receipt.notice : undefined;
@@ -192,7 +196,9 @@ export class RecordImports {
                 if (!active() || applied.status !== 'applied' || !Array.isArray(fields(applied.result).items)) {
                     throw Error('AIRK could not confirm the import. Check saved records.');
                 }
-                this.reviewed = undefined;
+                // The owner confirmed the write, but the webview may miss its receipt.
+                previous.unconfirmed = false;
+                previous.hasNew = false;
                 return { result: applied.result };
             }
             let request = previous?.request;

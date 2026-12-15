@@ -22,7 +22,7 @@ export type RecordActionMessage = {
 } & (
     | { type: 'records.copy'; exportRequest: WorkbenchExportRequest }
     | { type: 'records.preview' | 'records.save'; record: TransferAddress }
-    | { type: 'records.recipes' | 'records.cancel-transfer' }
+    | { type: 'records.recipes' | 'records.cancel-transfer' | 'records.dismiss-transfer' }
     | ImportIntent
 );
 
@@ -43,7 +43,7 @@ export function parseRecordAction(row: Record<string, unknown>): RecordActionMes
             if (Object.keys(row).length === 5 && typeof row.index === 'string' && /^idx_[a-f0-9]{32}$/.test(row.index))
                 return { ...base, type: row.type, index: row.index };
             break;
-        case 'records.recipes': case 'records.cancel-transfer':
+        case 'records.recipes': case 'records.cancel-transfer': case 'records.dismiss-transfer':
             if (Object.keys(row).length === 4) return { ...base, type: row.type };
             break;
         case 'records.preview': case 'records.save': {

@@ -101,6 +101,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             await vscode.commands.executeCommand('airk.management2.workspace');
             return false;
         }
+        const originalProject = panel.currentProject();
         const protectedWork = panel.projectChangeWouldLeaveWork(id);
         if (protectedWork) {
             const newTab = 'Open in a new tab', discard = 'Switch and discard', stay = 'Stay here';
@@ -118,7 +119,16 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
                     return false;
                 }
             }
-            if (answer !== discard || !await panel.stopForProjectChange() || !latest()) return false;
+            if (answer !== discard) return false;
+            const stopped = await panel.stopForProjectChange();
+            if (!latest() || stopped === 'unsettled') return false;
+            if (stopped === 'lost') {
+                const proceed = 'Switch anyway';
+                const confirmed = await vscode.window.showWarningMessage('Switch without a confirmed stop?', {
+                    modal: true, detail: 'AIRK could not confirm that the agent stopped. It may still be working in its folder.',
+                }, proceed, stay);
+                if (!latest() || confirmed !== proceed) return false;
+            }
         }
         if (!scope.managementSelection()?.project_ids.includes(id)) {
             const searched = scope.searchScopeSummary().label;
@@ -139,7 +149,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             }
             if (!latest()) return false;
         }
-        if (protectedWork) panel.discardProjectDraft();
+        if (protectedWork) panel.discardProjectDraft(originalProject);
         const opened = await panel.openProject(id);
         if (opened && latest() && rememberProject) {
             try { await rememberProject(id, name); }

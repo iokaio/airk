@@ -124,6 +124,7 @@ export function EditorRecords({ project, destination, items, send, search, recor
   const [recipeNotice, setRecipeNotice] = useState('');
   const [importOpen, showImport] = useState(false);
   useLayoutEffect(() => { setRecipeNotice(''); }, [admission]);
+  useLayoutEffect(() => { if (importRecovery) showImport(true); }, [importRecovery]);
   async function recipe() {
     setRecipeNotice('');
     try { await request.call({ type: 'records.recipes' }); }
@@ -165,6 +166,7 @@ export function EditorRecords({ project, destination, items, send, search, recor
     <div hidden={destination !== 'records' || reviewOpen}>
       {recipeNotice && <p role="alert">{recipeNotice}</p>}
       <RecordsPage project={space} visible={destination === 'records' && !reviewOpen} paused={offline} bookmark={selected} open={select} host={host} statusNotice={transferNotice}
+        dismissNotice={() => void request.call({ type: 'records.dismiss-transfer' }).catch(() => {})}
         decision={opened => renderReview({ page: 'records' }, opened)}
         actions={<>
           <button type="button" onClick={() => showImport(true)}>Import records…</button>
@@ -215,8 +217,8 @@ function RecordImport({ project, recovery, call, close }: { project: KnownSpace;
   const generation = useRef(0);
   useLayoutEffect(() => () => { generation.current++; }, []);
   const folder = folders.find(folder => folder.id === index);
-  const [selectedScope, retainScope] = useState<string>();
   const folderScope = folder && JSON.stringify([project.namespace, folder.roots.map(root => JSON.stringify([root.id, root.path])).sort()]);
+  const [selectedScope, retainScope] = useState(recovery ? folderScope : undefined);
   useLayoutEffect(() => {
     if (!index || (folder && (!selectedScope || selectedScope === folderScope))) return;
     generation.current++;
@@ -301,14 +303,16 @@ function RecordImport({ project, recovery, call, close }: { project: KnownSpace;
     reset();
     close();
   }
-  return <section aria-label="Import records">
+  return <section class="wb-search" aria-label="Import records">
     <h3>Import records</h3>
-    <label>Destination folder
-      <select value={index} disabled={locked} onChange={event => { reset(); select(event.currentTarget.value); }}>
-        <option value="">Choose a folder</option>
-        {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-      </select>
-    </label>
+    <div class="wb-lookup">
+      <label>Destination folder
+        <select value={index} disabled={locked} onChange={event => { reset(); select(event.currentTarget.value); }}>
+          <option value="">Choose a folder</option>
+          {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+        </select>
+      </label>
+    </div>
     <fieldset disabled={locked}>
       <legend>Record type</legend>
       {recipeImportClasses.map(kind => <label key={kind}><input type="checkbox" checked={classes.includes(kind)}
@@ -317,12 +321,12 @@ function RecordImport({ project, recovery, call, close }: { project: KnownSpace;
           setClasses(event.currentTarget.checked ? [...classes, kind] : classes.filter(value => value !== kind));
         }}/>{kind === 'saved_query' ? 'Saved searches' : 'Workflow guides'}</label>)}
     </fieldset>
-    <label>Choose file…<input type="file" accept=".json,application/json" disabled={!folder || !classes.length || locked}
+    <input type="file" aria-label="Choose file" accept=".json,application/json" disabled={!folder || !classes.length || locked}
       onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (file) void review(file);
-      }}/></label>
+      }}/>
     {phase === 'preview' && <p role="status">Reviewing the selected file…</p>}
     {phase === 'apply' && <p role="status">Importing reviewed items…</p>}
     {phase === 'check' && <p role="status">Checking saved records…</p>}
@@ -363,7 +367,12 @@ function RecordExport({ record, call }: { record: RecordDisplay; call<T>(payload
   return <section aria-label="Export record">
     <h3>Export record</h3>
     {busy && <p role="status">Checking the record export…</p>}
-    {message && <p role={error ? 'alert' : 'status'}>{message}</p>}
+    {message && <div class="wb-actions"><p role={error ? 'alert' : 'status'}>{message}</p>
+      <button type="button" onClick={() => {
+        setMessage('');
+        void call({ type: 'records.dismiss-transfer' }).catch(() => {});
+      }}>Dismiss</button>
+    </div>}
     {review ? <>
       <p>{review.title || record.title}</p>
       <p>Citations omitted {review.omitted.length}</p>

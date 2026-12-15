@@ -880,6 +880,32 @@ test('record import retains the owner-reviewed bytes and requires a check after 
 });
 
 
+
+test('a confirmed import can be checked after its webview receipt is lost', async () => {
+    const { recordsApi } = loadWithVscode(vscodeFixture().stub);
+    const imports = new recordsApi.RecordImports();
+    const [index] = indexIds;
+    const project = { id: originProject, name: 'Harbor', binding: 'ab'.repeat(32), namespace: 'ac'.repeat(16), revision: 7,
+        members: [{ id: index, name: 'One', roots: [{ id: 'first', path: '/harbor', missing: false }] }] };
+    const selection = { project_ids: [project.id], index_ids: [index], namespace: project.namespace, expected_catalog_revision: project.revision };
+    const bundle = '{"manifest":{"classes":["saved_query"]}}';
+    const operations: string[] = [];
+    let saved = false;
+    const run = (intent: import('../workbenchRecordIntents').ImportIntent) => imports.run(intent, project, selection, () => true, async request => {
+        operations.push(request.operation);
+        assert.equal(request.bundle, bundle);
+        if (request.operation === 'apply_bundle') {
+            saved = true;
+            return { status: 'applied', result: { items: [{ outcome: 'imported' }] } };
+        }
+        return { status: 'previewed', review: 'ad'.repeat(16), plan: { items: [{ outcome: saved ? 'already_imported' : 'imported' }] } };
+    });
+    await run({ type: 'records.import.preview', index, bundle, classes: ['saved_query'] });
+    await run({ type: 'records.import.apply', index });
+    assert.deepEqual(await run({ type: 'records.import.check', index }), { bundle, plan: { items: [{ outcome: 'already_imported' }] } });
+    assert.deepEqual(operations, ['preview_bundle', 'apply_bundle', 'preview_bundle']);
+});
+
 test('unconfirmed recipe import releases a destination that the project no longer admits', async () => {
     const { recordsApi } = loadWithVscode(vscodeFixture().stub);
     const imports = new recordsApi.RecordImports();

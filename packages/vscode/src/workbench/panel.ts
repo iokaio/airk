@@ -273,13 +273,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             (composer.lost === true && !composer.turn && !!composer.submission);
     }
 
-    async stopForProjectChange(): Promise<boolean> {
-        if (!this.composerHasActiveTurn()) return true;
-        await this.stopTurn();
-        return !this.composerHasActiveTurn();
+    async stopForProjectChange(): Promise<'settled' | 'lost' | 'unsettled'> {
+        if (!this.composerHasActiveTurn()) return 'settled';
+        const stop = await this.stopTurn();
+        return !this.composerHasActiveTurn() ? 'settled' : stop === 'lost' ? 'lost' : 'unsettled';
     }
 
-    discardProjectDraft(): void {
+    discardProjectDraft(project = this.currentProject()): void {
+        this.transfers.dismiss(project);
         this.reviewWorkProject = undefined;
         this.dropImport(this.imports.discard());
         this.cancelPreview();
@@ -509,7 +510,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, ...change, busy: false, initialized: true, error: messageOf(error), failure: failureOf(error) };
         this.send();
     }
-    private currentProject(): string | undefined {
+    currentProject(): string | undefined {
         const projects = this.deps.host.windowScope.managementSelection?.()?.project_ids ?? [];
         return projects.find(id => id === this.state.project) ?? projects[0];
     }
@@ -1086,7 +1087,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             || message.type === 'records.save' || message.type === 'records.recipes'
             || message.type === 'records.import.preview' || message.type === 'records.import.apply'
             || message.type === 'records.import.check' || message.type === 'records.import.cancel'
-            || message.type === 'records.cancel-transfer') {
+            || message.type === 'records.cancel-transfer' || message.type === 'records.dismiss-transfer') {
             const panel = this.panel, owner = this.deps.host.windowScope;
             const selection = owner.managementSelection(), identity = owner.identity(), epoch = this.recordPageEpoch;
             const project = this.tree.reviewProjects().find(row => row.id === message.project && row.binding === message.scope);
@@ -1111,6 +1112,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     case 'records.preview': case 'records.save':
                         if (!this.deps.recordOwner) throw Error('The record export is unavailable.');
                         result = await this.transfers.run(this.deps.recordOwner, message.record, message.type === 'records.save', project, selection, current);
+                        break;
+                    case 'records.dismiss-transfer':
+                        this.transfers.dismiss(project.id);
+                        this.send();
                         break;
                     case 'records.cancel-transfer':
                         this.transfers.clear(project.id);
@@ -1681,7 +1686,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             ...(turn.terminal_kind === 'completed' && prompt === sent ? { prompt: '' } : {}) });
     }
     /** Reads the turn until it ends. A read that fails is made again, and the page says so meanwhile. Answers whether the turn was read. */
-    private async readTurn(): Promise<boolean> {
+    private async readTurn(lostObservation?: () => void): Promise<boolean> {
         clearTimeout(this.permissionTimer);
         const native = this.nativePort(), { submission, turn, unconfirmed } = this.state.composer;
         if (!native.pendingPermissions || !turn && !unconfirmed) return false;
@@ -1704,6 +1709,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     this.turnEnded({ turn: ended, permissions: [], transcript: this.state.composer.transcript });
                     return false;
                 }
+                lostObservation?.();
                 this.unsureAnswers.clear();
                 this.turn({ sending: false, unconfirmed: false, lost: true, stopping: false, pendingPermissions: [], answering: [], hint: undefined, problem: TURN_LOST });
                 return false;
@@ -1896,12 +1902,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.turn({ ...earlier, sending: false, previewError: messageOf(error) });
         }
     }
-    private async stopTurn(): Promise<void> {
+    private async stopTurn(): Promise<'lost' | void> {
         const { turn, submission, stopping } = this.state.composer;
         if (!turn && !submission) throw new Error('There is no active turn to stop or reconcile.');
         if (stopping) return;
         const current = () => !this.disposed && this.state.composer.submission === submission;
         this.turn({ stopping: true, problem: undefined });
+        let stopLost = false;
         try {
             const stopped = await this.nativePort().stop(turn);
             if (!current()) return;
@@ -1916,11 +1923,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         } catch (error) {
             if (!current()) return;
             const code = codeOf(error);
+            stopLost = code === 'workbench_turn_lost';
             // Only AIRK's own refusal says that nothing changed.
             this.turn({ stopping: false, ...(turnRunning(this.state.composer) || this.state.composer.sending
                 ? { problem: code?.startsWith('workbench_') && code !== 'workbench_owner_invalid_response' ? STOP_REFUSED : STOP_UNCONFIRMED } : {}) });
         }
-        await this.readTurn();
+        let readLost = false;
+        await this.readTurn(() => { readLost = true; });
+        if (current() && stopLost && readLost) return 'lost';
     }
     private async prepareFeedback(draft: Extract<WebviewMessage, { type: 'feedback.prepare' }>): Promise<void> {
         const { open, busy, form, submitting } = this.state.feedback;

@@ -210,12 +210,13 @@ function SelectedRecord({ project, record, detail, close, retry, host }: {
   </section>;
 }
 
-export function RecordsPage({ project, bookmark, visible, paused = false, open, typeRequest, reviewLauncher, host, actions, decision, statusNotice, children }: {
+export function RecordsPage({ project, bookmark, visible, paused = false, open, typeRequest, reviewLauncher, host, actions, decision, statusNotice, dismissNotice, children }: {
   project: KnownSpace; bookmark?: string; visible: boolean; paused?: boolean;
   open: (id?: string) => void;
   typeRequest?: { type: WorkReadClass; sequence: number };
   reviewLauncher?: JSX.Element;
   statusNotice?: string;
+  dismissNotice?: () => void;
   host: RecordsHost;
   actions?: JSX.Element;
   decision?: (opened: boolean) => JSX.Element;
@@ -366,7 +367,9 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
   }
 
   return <section id="project-records" class="wb-search wb-records" aria-label="Records">
-    {statusNotice && <p role="status">{statusNotice}</p>}
+    {statusNotice && <div class="wb-actions"><p role="status">{statusNotice}</p>
+      {dismissNotice && <button type="button" onClick={dismissNotice}>Dismiss</button>}
+    </div>}
     {!bookmark && <div class="wb-actions" role="group" aria-label="Record actions">
       <button type="button" class={decisionOpen ? undefined : 'wk-primary'} aria-expanded={decisionOpen}
         onClick={() => setDecisionOpen(!decisionOpen)}>{decisionOpen ? 'Close decision form' : 'New decision'}</button>

@@ -361,7 +361,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
         case 'records.read': return parseRecordRead(row);
-        case 'records.copy': case 'records.preview': case 'records.save': case 'records.recipes': case 'records.cancel-transfer':
+        case 'records.copy': case 'records.preview': case 'records.save': case 'records.recipes':
+        case 'records.cancel-transfer': case 'records.dismiss-transfer':
         case 'records.import.preview': case 'records.import.apply': case 'records.import.check': case 'records.import.cancel':
             return parseRecordAction(row);
         case 'review.work-state':

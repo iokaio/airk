@@ -690,6 +690,7 @@ test('a browser case review reads witnesses in its chosen recording folder and k
     publication: folder.publication.token, content_sha256: fixtureHash, lines: null };
   let reads = 0;
   const request = [], dispositions = [];
+  let revoked = false;
   const runButton = `[...document.querySelectorAll('[data-case-field="run"]')].find(node => node.checkVisibility()&&node.textContent.includes("src/csv.rs"))`;
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
@@ -717,6 +718,7 @@ test('a browser case review reads witnesses in its chosen recording folder and k
       await user.press(runButton);
       const field = name => `document.querySelector('[data-case-field="${name}"]')`;
       await user.see(`${field('build')}?.value === '' && ${field('fixture')}?.value === ''`);
+      await user.see(`${field('index')}?.labels[0].firstChild.textContent.trim() === "Save under"`);
       await user.choose(field('source'), await user.see(`${field('source')}?.options[1]?.value`));
       for (const [name, hash] of [['build', executable], ['fixture', fixtureHash]]) {
         await user.press(field(name));
@@ -743,7 +745,14 @@ test('a browser case review reads witnesses in its chosen recording folder and k
       assert.deepEqual(dispositions.map(value => value.request.action), ['read_case_run', 'qualify_case', 'accept_case', 'reopen_case']);
       assert.equal(dispositions.at(-2).id, dispositions.at(-1).id);
       assert.equal(dispositions.at(-2).index_id, dispositions.at(-1).index_id);
+      revoked = true;
+      await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+      await user.see(MAIN_SAYS('Choose a current recorded session.'));
+      assert.equal(await browser.evaluate(MAIN_SAYS('src/csv.rs')), false);
+      assert.equal(await browser.evaluate(field('note') + '?.value'), 'One fixture');
+      assert.equal(await browser.evaluate(MAIN_BUTTON('Find witnessed runs') + '?.disabled'), true);
     }, async (operation, body) => {
+      if (operation === 'project.describe' && revoked) return describe(indexes.slice(1, 2), { catalog_revision: 8 });
       if (operation !== 'search.call') return;
       const { tool, arguments: args } = body.method.tools_call;
       if (tool === 'workbench_trail_sessions') return packet({ schema: 'airk.workbench.trail-sessions/1',

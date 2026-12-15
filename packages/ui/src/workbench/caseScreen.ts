@@ -173,7 +173,7 @@ export function createCaseReview<N, Project extends {
         useLayoutEffect(() => { invalidate(); }, [fixture?.key, fixtureOrigin?.publication.token]);
         useReviewAdmission(host, project, attempt, unconfirmed => {
             closeList(); closeDisclosure();
-            setRun(''); setRecord('');
+            setRun(''); setRecord(''); setEditing(true);
             if (!members.some(member => member.id === index)) setIndex('');
             setMessage(unconfirmed ? reviewFoldersChanged : '');
         });
@@ -373,7 +373,7 @@ export function createCaseReview<N, Project extends {
                 editing && h("fieldset", { class: "wk-review-editor", disabled: busy },
                     h("legend", null, "Review details"),
                     h("label", null,
-                        "Record index",
+                        "Save under",
                         h("select", { "data-case-field": "index", value: index, onChange: e => {
                                 closeDisclosure();
                                 setIndex(e.currentTarget.value);

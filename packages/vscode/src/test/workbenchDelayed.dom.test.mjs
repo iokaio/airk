@@ -196,6 +196,39 @@ for (const stopReply of ['confirmed', 'refused', 'lost', 'lost with no turn obse
 }
 
 
+
+test('SCR-05 asks once more before switching after both Stop and its read report a lost turn', options, async () => {
+  let stopSent = false, accept = false;
+  const owner = ownerChannel({
+    override(method) {
+      if (method === 'stop') stopSent = true;
+      if (method === 'stop' || (method === 'read' && stopSent))
+        return { status: 'refused', code: 'workbench_turn_lost', retryable: false };
+    },
+  });
+  const choices = [];
+  await withEditorTurns(owner, async ({ user, scope, open, asked }) => {
+    await sendMessage(user);
+    await user.see(PANE_SAYS('Responding'));
+    assert.equal(await open(checkoutProject), false);
+    assert.equal(asked.at(-1)?.message, 'Switch without a confirmed stop?');
+    assert.equal(asked.at(-1)?.detail, 'AIRK could not confirm that the agent stopped. It may still be working in its folder.');
+    assert.deepEqual(choices, [['Switch anyway', 'Stay here']]);
+    assert.deepEqual(scope.managementSelection().project_ids, [project]);
+    accept = true;
+    assert.equal(await open(checkoutProject), true);
+    assert.deepEqual(scope.managementSelection().project_ids, [checkoutProject]);
+    assert.deepEqual(choices, [['Switch anyway', 'Stay here'], ['Switch anyway', 'Stay here']]);
+    assert.equal(owner.of('stop').length, 2);
+  }, { control: checkoutCatalog, choose: dialog => {
+    if (dialog.actions.includes('Switch and discard')) return 'Switch and discard';
+    if (dialog.actions.includes('Switch anyway')) {
+      choices.push(dialog.actions);
+      return accept ? 'Switch anyway' : 'Stay here';
+    }
+  } });
+});
+
 for (const page of ['Records', 'Activity']) {
   test('SCR-05 ' + page + ' retains the open result, filter and draft through permission and service stop', options, async t => {
     const owner = ownerChannel({

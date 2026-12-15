@@ -19,6 +19,7 @@ import { browserWorkbenchSearch } from './workbenchSearch';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { RECORD_SETTINGS } from './browserRoutes';
 import { RecipeImportPreview, recipeImportClasses as classes, recipeImportItems, recipeImportLabels, recipeImportPlan } from './RecordsPage';
+import { recordScope } from './recordReads';
 
 type AddPassage = (item: ContextItem, asked: number) => string | undefined;
 
@@ -125,8 +126,7 @@ export function WorkbenchRecipes({ project, query, add, active = true, importReq
   const members = project.members.filter(member => member.roots.length > 0);
   const [surface, setSurface] = useState(() => ({ session: currentSession(), epoch: 0 }));
   useLayoutEffect(() => onSessionChange(session => setSurface(previous => ({ session, epoch: previous.epoch + 1 }))), []);
-  const roster = JSON.stringify([surface.epoch, project.id, project.namespace, project.revision,
-    members.map(member => [member.id, member.roots.map(root => root.id)])]);
+  const roster = JSON.stringify([surface.epoch, recordScope(project)]);
   const [selected, select] = useState<{ roster: string; id: string }>();
   const [visited, setVisited] = useState<{ roster: string; ids: string[] }>();
   const member = selected?.roster === roster ? members.find(member => member.id === selected.id) : undefined;
