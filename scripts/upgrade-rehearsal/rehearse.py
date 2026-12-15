@@ -230,7 +230,7 @@ def choose_install(probe, existing, system=None, remove=None):
     return previous
 
 
-def settled_purge(pointer, observed_paths):
+def settled_purge(pointer, observed_paths, expected_operation=None):
     # Recognize native history after a purge without treating an unknown
     # program, integration, or an unfinished removal as permission to proceed.
     history = pointer.with_name("active-setup.json")
@@ -241,14 +241,17 @@ def settled_purge(pointer, observed_paths):
         if (owner["schema"] != "airk-active-setup/1" or owner["stage"] != "settled"
                 or operation["kind"] not in ("uninstall", "purge")
                 or operation["options"]["delete_indexes"] != "purge"
-                or not re.fullmatch(r"[0-9a-f]{32}", operation["operation_id"])):
+                or not re.fullmatch(r"[0-9a-f]{32}", operation["operation_id"])
+                or (expected_operation is not None and
+                    (operation["operation_id"], owner["operation_sha256"]) != expected_operation)):
             return False
         roots = [Path(path) for path in operation["locations"].values()]
         state = Path(operation["locations"]["state"])
         receipt = state / "setup" / (operation["operation_id"] + ".json")
         checked_file(receipt)
         result = json.loads(receipt.read_bytes())
-        if (result["operation_sha256"] != owner["operation_sha256"] or not result["closed"]
+        if (result["operation_id"] != operation["operation_id"] or result["kind"] != operation["kind"]
+                or result["operation_sha256"] != owner["operation_sha256"] or not result["closed"]
                 or result["failure"] is not None):
             return False
         metadata = {pointer.parent, state / "setup"}
@@ -538,7 +541,7 @@ class Journey:
                                       self.args.settings_baseline, self.args.human_sid)
                 removal["result"] = dict(result, status="settled")
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-                removal["result"] = {"status": "refused or unsettled", "detail": str(error)}
+                removal["result"] = unconfirmed_removal(error)
                 raise
             finally:
                 self.commands.retain()
@@ -663,24 +666,140 @@ def await_removal(pending, installed, pointer, timeout=300):
             require(document["operation_id"] == operation and document["kind"] == "uninstall",
                     "Removal receipt belongs to a different operation.")
             if document["closed"]:
-                require(document["failure"] is None, "Native purge closed with failure; preserve its receipt.")
+                if document["failure"] is not None:
+                    raise RemovalFailed(f"Native purge closed with failure. Preserve {receipt}.")
                 if not os.path.lexists(pointer):
                     return {"operation_id": operation, "receipt": str(receipt), "sha256": digest(receipt)}
         wait(min(0.05, max(0, deadline - time.monotonic())))
     raise ValueError("Native removal did not settle before the deadline.")
 
 
+class RemovalFailed(ValueError):
+    """The owner returned a terminal removal failure."""
+
+
+def unconfirmed_removal(error):
+    return {"status": "failed" if isinstance(error, RemovalFailed) else "not confirmed",
+            "detail": str(error)}
+
+
+def inno_recovery_folders(local):
+    return {entry for entry in local.iterdir() if re.fullmatch(r"airk-setup-recovery-[0-9a-f]{32}", entry.name)}
+
+
+def inno_removal_requests(local, before, installed):
+    for folder in sorted(inno_recovery_folders(local) - before):
+        require(folder.is_dir() and folder.resolve() == folder, "Windows removal recovery folder is unsafe.")
+        for operation in folder.iterdir():
+            match = re.fullmatch(r"airk-setup-([0-9a-f]{32})", operation.name)
+            if not match:
+                continue
+            request = operation / "operation-request.json"
+            if not os.path.lexists(request):
+                continue
+            require(checked_file(request).st_size <= 65536, "Windows removal request is too large.")
+            raw = request.read_bytes()
+            if not raw.endswith(b"\n"):
+                continue
+            observed = json.loads(raw)
+            if (observed["schema"] == "airk-setup-operation/1" and observed["requested_by"] == "inno"
+                    and observed["kind"] == "uninstall" and observed["operation_id"] == match[1]
+                    and observed["options"]["delete_indexes"] == "purge"
+                    and observed["locations"].keys() == installed["locations"].keys()
+                    and all(Path(path) == Path(installed["locations"][role])
+                            for role, path in observed["locations"].items())):
+                yield (request, match[1], hashlib.sha256(raw).hexdigest())
+
+
+def await_inno_removal(installed, pointer, local, before, timeout=300,
+                       clock=time.monotonic, wait=None):
+    wait = Event().wait if wait is None else wait
+    deadline = clock() + timeout
+    selected = None
+    outcome = None
+    while clock() < deadline:
+        matches = list(inno_removal_requests(local, before, installed))
+        require(len(matches) <= 1, "Windows removal not confirmed. More than one matching request was found.")
+        if matches:
+            require(selected is None or matches[0] == selected,
+                    "Windows removal not confirmed. Its retained request changed.")
+            selected = matches[0]
+            request, operation, expected = selected
+            outcome = request.parent.parent / "wrapper-outcome.txt"
+            if os.path.lexists(outcome):
+                require(checked_file(outcome).st_size <= 65536, "Windows removal result is too large.")
+                raw = outcome.read_bytes()
+                lines = raw.decode("utf-8-sig").splitlines()
+                if lines and lines[0] == "failed":
+                    raise RemovalFailed(f"Windows removal failed. Preserve {outcome}.")
+                # Inno replaces the pending text in place. Wait for a complete write.
+                if raw.endswith(b"\n") and lines and lines[0] in (
+                        "native-complete-wrapper-removal-pending", "complete"):
+                    require(lines[1:] == [f"operation_sha256={expected}"],
+                            f"Windows removal not confirmed. The result at {outcome} belongs to a stale operation.")
+                    if lines[0] == "complete":
+                        require(not os.path.lexists(pointer) and
+                                settled_purge(pointer, [], (operation, expected)),
+                                f"Windows removal not confirmed. No matching settled native receipt for {outcome}.")
+                        return {"operation_id": operation, "operation_sha256": expected,
+                                "request": str(request), "wrapper_result": str(outcome)}
+        wait(min(0.05, max(0, deadline - clock())))
+    raise ValueError(f"Windows removal not confirmed before the deadline. Preserve receipts at {outcome or local}.")
+
+
+def inno_installation_targets(installed):
+    program = Path(installed["locations"]["program"])
+    login_receipt = Path(installed["locations"]["state"]) / "login" / "login-owner.json"
+    task = None
+    path_entry = None
+    if os.path.lexists(login_receipt):
+        checked_file(login_receipt)
+        owner = json.loads(login_receipt.read_bytes())
+        require(owner["schema"] == 1 and re.fullmatch(r"airk-service-[0-9a-f]{32}", owner["id"])
+                and Path(owner["data_root"]) == login_receipt.parent.parent,
+                "Windows startup task ownership could not be established.")
+        task = owner["id"]
+    path_receipt = program / "user-path-owner.txt"
+    if os.path.lexists(path_receipt):
+        checked_file(path_receipt)
+        lines = path_receipt.read_text(encoding="utf-8-sig").splitlines()
+        require(len(lines) == 6 and lines[:2] == ["airk-user-path/1", "owned"]
+                and Path(lines[2]) == program / "bin", "Windows PATH ownership could not be established.")
+        path_entry = lines[2]
+    return program, task, path_entry
+
+
+def windows_removal_probe(sid, program, task, path_entry):
+    command = ["pwsh", "-NoProfile", "-NonInteractive", "-File",
+               str(Path(__file__).with_name("preflight-windows.ps1")),
+               "-Action", "removal", "-HumanSid", sid, "-Path", str(program)]
+    if task is not None:
+        command += ["-TaskName", task]
+    if path_entry is not None:
+        command += ["-PathEntry", path_entry]
+    return json.loads(read_command(command).stdout)
+
+
 def native_purge(system, installed, pointer, commands, log, baselines, sid):
     command = uninstall_command(system, installed, log)
-    verify_settings_baselines(baselines, sid)
     if installed["installed_by"]["installer"] == "inno":
-        done = commands.run(command, timeout=300)
-        result = {"exit_code": done.returncode}
-    else:
-        pending = commands.run(command, timeout=300, json_result=True)
-        result = await_removal(pending, installed, pointer)
-    require(not os.path.lexists(pointer), "The native installation pointer still exists.")
-    return result
+        local = pointer.parents[2]  # Fixed LocalAppData/AIRK/install-pointer/current.json.
+        before = inno_recovery_folders(local)
+        targets = inno_installation_targets(installed)
+        verify_settings_baselines(baselines, sid)
+        done = commands.run(command, timeout=300, allowed=range(256))
+        if done.returncode:
+            raise RemovalFailed(f"Windows removal launcher failed ({done.returncode}). Preserve {log}.")
+        result = await_inno_removal(installed, pointer, local, before)
+        left = windows_removal_probe(sid, *targets)
+        expected = {"program", "startup_task", "user_path", "shortcut", "installed_app"}
+        require(left.keys() == expected and all(value is False for value in left.values()),
+                f"Windows removal not confirmed. Teardown observations: {left}. Preserve {result['wrapper_result']}.")
+        return dict(result, exit_code=0, remaining=left)
+
+    verify_settings_baselines(baselines, sid)
+    pending = commands.run(command, timeout=300, json_result=True)
+    return await_removal(pending, installed, pointer)
 
 
 def cleanup(args):
@@ -706,17 +825,16 @@ def cleanup(args):
     else:
         require(folder.stat().st_uid == os.getuid() and not folder.stat().st_mode & 0o022,
                 "Unsafe cleanup receipt folder.")
-    verify_settings_baselines(args.settings_baseline, args.human_sid)
-    program = Path(report["roots"]["program"])
-    sentinel = program / FOREIGN
-    if os.path.lexists(sentinel) and "foreign" in report:
-        info = checked_file(sentinel)
-        require([info.st_dev, info.st_ino] == report["foreign"]["identity"]
-                and digest(sentinel) == report["foreign"]["sha256"], "Foreign canary changed; preserving it.")
-        sentinel.unlink()
     commands = mac.Commands(folder, report)
-    native_purge(system, installed, pointer, commands, folder / "uninstall.log",
-                 args.settings_baseline, args.human_sid)
+    try:
+        result = native_purge(system, installed, pointer, commands, folder / "uninstall.log",
+                              args.settings_baseline, args.human_sid)
+        report["cleanup_removal"] = dict(result, status="settled")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        report["cleanup_removal"] = unconfirmed_removal(error)
+        raise
+    finally:
+        commands.retain()
     for mount in reversed(report["mounts"]):
         if not mount["detached"]:
             require(Path(mount["path"]).parent == folder, "Unrecognized mount location.")

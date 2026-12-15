@@ -252,8 +252,97 @@ class RehearsalTests(unittest.TestCase):
             rehearse.verify_settings_baselines(baselines, None)
             (folder / "agent.json").write_bytes(b"changed after the first verification")
             with self.assertRaisesRegex(ValueError, "Settings baseline"):
-                rehearse.native_purge("Windows", {}, self.root / "pointer", command,
+                rehearse.native_purge("Windows", {"installed_by": {"installer": "portable"}},
+                                      self.root / "pointer", command,
                                       self.root / "uninstall.log", baselines, None)
+
+    def test_inno_launcher_waits_for_its_terminal_result_and_checks_teardown(self):
+        operation_id = "d" * 32
+        await_result = rehearse.await_inno_removal
+        clear = dict.fromkeys(("program", "startup_task", "user_path", "shortcut", "installed_app"), False)
+        for phase in ("absent", "pending", "failed", "stale", "complete", "pending then complete",
+                      "stale native", "shortcut left"):
+            with self.subTest(phase=phase):
+                local = self.root / phase
+                pointer = local / "AIRK" / "install-pointer" / "current.json"
+                pointer.parent.mkdir(parents=True)
+                locations = {role: str(local / role) for role in ("program", "data", "state", "cache", "logs")}
+                installed = {"locations": locations, "installed_by": {"installer": "inno"}}
+                operation = {"schema": "airk-setup-operation/1", "requested_by": "inno",
+                             "operation_id": operation_id, "kind": "uninstall", "locations": locations,
+                             "options": {"delete_indexes": "purge"}}
+                raw = json.dumps(operation).encode("utf-8") + b"\n"
+                sha = hashlib.sha256(raw).hexdigest()
+                native_sha = "e" * 64 if phase == "stale native" else sha
+                complete = f"complete\noperation_sha256={sha}\n"
+                pending = f"native-complete-wrapper-removal-pending\noperation_sha256={sha}\n"
+                outcome_text = {"absent": None, "pending": pending, "pending then complete": pending,
+                                "failed": "failed\nfixture failure\n",
+                                "stale": f"complete\noperation_sha256={'0' * 64}\n"}
+                recovery = local / ("airk-setup-recovery-" + "c" * 32)
+                request = recovery / ("airk-setup-" + operation_id) / "operation-request.json"
+                outcome = recovery / "wrapper-outcome.txt"
+                old = local / ("airk-setup-recovery-" + "b" * 32)
+                prior = old / request.parent.name
+                prior.mkdir(parents=True)
+                (prior / request.name).write_bytes(raw)
+                (old / outcome.name).write_text(complete, encoding="utf-8")
+                tick = 0
+
+                def launch(command, **kwargs):
+                    self.assertEqual(command, ["inno fixture"])
+                    request.parent.mkdir(parents=True)
+                    request.write_bytes(raw)
+                    receipt = Path(locations["state"]) / "setup" / (operation_id + ".json")
+                    receipt.parent.mkdir(parents=True)
+                    receipt.write_text(json.dumps({"operation_id": operation_id, "kind": "uninstall",
+                                                   "closed": True, "failure": None,
+                                                   "operation_sha256": native_sha}), encoding="utf-8")
+                    pointer.with_name("active-setup.json").write_text(json.dumps({
+                        "schema": "airk-active-setup/1", "stage": "settled", "operation": operation,
+                        "operation_sha256": native_sha,
+                    }), encoding="utf-8")
+                    text = outcome_text.get(phase, complete)
+                    if text is not None:
+                        outcome.write_text(text, encoding="utf-8")
+                    return SimpleNamespace(returncode=0)
+
+                def wait(seconds):
+                    nonlocal tick
+                    tick += seconds
+                    if phase == "pending then complete":
+                        outcome.write_text(complete, encoding="utf-8")
+
+                def observe(*args):
+                    return await_result(*args, timeout=0.1, clock=lambda: tick, wait=wait)
+
+                def purge():
+                    return rehearse.native_purge("Windows", installed, pointer, SimpleNamespace(run=launch),
+                                                 local / "uninstall.log", [], "fixture-sid")
+
+                left = dict(clear, shortcut=phase == "shortcut left")
+                with patch.object(rehearse, "uninstall_command", return_value=["inno fixture"]), \
+                     patch.object(rehearse, "verify_settings_baselines"), \
+                     patch.object(rehearse, "await_inno_removal", side_effect=observe), \
+                     patch.object(rehearse, "windows_removal_probe", return_value=left) as probe:
+                    if phase in ("complete", "pending then complete"):
+                        result = purge()
+                        self.assertEqual(result["operation_sha256"], sha)
+                        self.assertEqual(result["wrapper_result"], str(outcome))
+                        self.assertEqual(result["remaining"], clear)
+                        probe.assert_called_once_with("fixture-sid", Path(locations["program"]), None, None)
+                    else:
+                        reason = {"failed": "removal failed", "stale": "stale operation",
+                                  "stale native": "No matching settled native receipt",
+                                  "shortcut left": "Teardown observations"}.get(phase, "deadline")
+                        with self.assertRaisesRegex(ValueError, reason) as caught:
+                            purge()
+                        status = "failed" if phase == "failed" else "not confirmed"
+                        self.assertEqual(rehearse.unconfirmed_removal(caught.exception)["status"], status)
+                        self.assertEqual(probe.call_count, int(phase == "shortcut left"))
+                self.assertTrue(request.exists())
+                if phase in ("pending then complete", "absent", "pending"):
+                    self.assertGreater(tick, 0)
 
     def test_native_async_purge_requires_closed_matching_receipt_and_absent_pointer(self):
         operation = "b" * 32
