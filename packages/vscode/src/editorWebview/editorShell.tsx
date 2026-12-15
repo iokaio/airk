@@ -237,7 +237,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
       ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}
     {reviewProject && <EditorRecords key={reviewProject.id} project={reviewProject} offline={!!searchOff}
       transferNotice={state.recordTransferNotice} importRecovery={state.recordImportRecovery}
-      destination={recordsPage ? destination : ''} items={items} send={send} navigation={state.navigation}
+      destination={recordsPage ? destination : ''} items={items} send={send} navigation={state.navigation} showItem={key => { context.show(key); go('context'); }}
       search={() => { go('search'); requestAnimationFrame(() => query.current?.focus()); }} records={() => go('records')} />}
   </>;
   const pending = turnInFlight(c) && !!c.pendingPermissions?.length;

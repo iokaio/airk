@@ -387,6 +387,30 @@ test('earlier messages are offered only after a finished turn, and the kept ones
   });
 });
 
+test('the source card of a review shows its item in Context, also after it was removed', options, async () => {
+  await withEditorTurns(ownerChannel(), async ({ browser, user }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    const openForm = async () => {
+      await user.press(MENU_ENTRY('Records'));
+      if (await browser.evaluate(`!!document.querySelector('main [data-run-field="source"]')?.checkVisibility()`)) return;
+      await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
+      await user.press(WORK_BUTTON('Check a recorded run’s result'));
+    };
+    await openForm();
+    const picker = `document.querySelector('main [data-run-field="source"]')`;
+    await user.choose(picker, await user.see(`[...(${picker}).options].find(row => row.textContent.includes('Importer'))?.value`));
+    await user.press(WORK_BUTTON('Show in context'));
+    await user.see(`${MAIN_HEADING} === 'Context' && (${ENTRIES}).length === 2 && document.activeElement === (${ENTRIES})[1].querySelector('h2')`);
+    await user.press(IN_ENTRY(1, 'Remove item'));
+    await user.see(`(${ENTRIES}).length === 1`);
+    await openForm();
+    await user.see(WORK_SAYS('csv.rs was removed from context.'));
+    await user.press(WORK_BUTTON('Restore to context'));
+    await user.see(`${MAIN_HEADING} === 'Context' && (${ENTRIES}).length === 2 && ${WORK_SAYS('csv.rs restored to context.')} && document.activeElement === (${ENTRIES})[1].querySelector('h2')`);
+  });
+});
+
 /** Chooses folders as Management does. */
 const regrant = async (scope, session, selection, identity) => {
   session.scopeSelect = async asked => ({ status: 'scope', scope_identity: identity.repeat(32), catalog_revision: asked.expected_catalog_revision, expires_at_ms: Date.now() + 3_600_000 });

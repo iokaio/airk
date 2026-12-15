@@ -44,11 +44,13 @@ const output = await build({
       window.requests = [];
       const main = document.createElement('main');
       document.body.append(main);
-      window.mount = (view, flow, step, withheld) => {
-        render(null, main);
+      window.mount = (view, flow, step, withheld, removed = []) => {
+        if (!removed.length) render(null, main);
+        window.calls = [];
         window.requests = [];
         render(h(({ editorial: Editorial, run: Run, case: Case })[view], {
-          project, items: withheld ? items.map(item => ({ ...item, withheld, evidence: { ...item.evidence, original_text: '' } })) : items, flow, step, next: noop, search: noop, add: noop,
+          project, flow, step, next: noop, search: () => window.calls.push('search'), add: item => window.calls.push('add ' + item.key),
+          items: items.map(item => ({ ...item, withheld, evidence: { ...item.evidence, removed: removed.includes(item.key), ...(withheld ? { original_text: '' } : {}) } })),
           ...(view === 'case' ? { report: noop } : {}),
           update: noop, ownerChanged: noop,
           witnessedRuns: { session: '11111111111111111111111111111111',
@@ -167,6 +169,28 @@ test('a review names a source whose excerpt is hidden, and says why its text is 
   await user.choose(element('[data-review-field="source"]'), 'policy');
   await user.press(button('Inspect source →'));
   await user.see(`[...document.querySelectorAll('main pre')].some(el => el.textContent === ${JSON.stringify(hidden)})`);
+});
+
+test('the source card of a review finds, shows or restores its item, and never offers to add what is in context', { skip: browserSkip }, async () => {
+  const show = (view, flow, removed = []) => browser.evaluate(`window.mount(${JSON.stringify(view)}, ${JSON.stringify(flow)}, 'draft', false, ${JSON.stringify(removed)})`);
+  for (const [view, flow, picker, key, title] of [
+    ['editorial', 'architecture', '[data-review-field="source"]', 'policy', 'Retry policy'],
+    ['run', 'hold', '[data-run-field="source"]', 'policy', 'Retry policy'],
+    ['case'], // Its fixture can only be chosen once a witnessed receipt is open.
+  ]) {
+    await show(view, flow);
+    assert.equal(await browser.evaluate(`document.querySelector('main').innerText.includes('Add to context')`), false, view);
+    await user.press(button('Find a source'));
+    await user.see(`window.calls.join() === 'search'`);
+    if (!picker) continue;
+    await user.choose(element(picker), key);
+    await user.press(button('Show in context'));
+    assert.deepEqual(await browser.evaluate('window.calls'), ['search', 'add ' + key]);
+    await show(view, flow, [key]);
+    await user.see(`document.querySelector('main').innerText.includes(${JSON.stringify(title + ' was removed from context.')})`);
+    await user.press(button('Restore to context'));
+    assert.deepEqual(await browser.evaluate('window.calls'), ['add ' + key]);
+  }
 });
 
 test('a case review focuses its witnessed-run fields and links to Record settings when recording is off', { skip: browserSkip }, async () => {

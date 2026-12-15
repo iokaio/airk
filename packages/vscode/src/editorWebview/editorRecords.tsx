@@ -19,9 +19,11 @@ const reviewChoices = [
   ['Review documentation wording', { page: 'editorial', flow: 'wording', step: 'draft' }],
 ] as const satisfies readonly (readonly [string, ReviewView])[];
 
-export function EditorRecords({ project, destination, items, send, search, records, navigation, offline,
+export function EditorRecords({ project, destination, items, send, search, showItem, records, navigation, offline,
   transferNotice, importRecovery }: {
   project: ReviewProject; destination: string; items: ContextItem[]; send: Send; search(): void; records(): void;
+  /** Opens Context at this item. */
+  showItem(key: string): void;
   navigation?: SearchState['navigation'];
   offline: boolean; transferNotice?: string; importRecovery?: string;
 }) {
@@ -115,6 +117,7 @@ export function EditorRecords({ project, destination, items, send, search, recor
         const retained = items.find(row => row.key === item.key);
         if (!retained) return false;
         if (retained.evidence.removed) send({ type: 'composer.item', id: item.key, action: 'restore' });
+        showItem(item.key);
         return true;
       }}
       update={item => send({ type: 'composer.item', id: item.key, action: item.evidence.removed ? 'remove' : 'pin' })} />;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { contextAction, removedSource } from './contextList';
 import { dispositionEvidence, shownExcerpt, type ContextItem } from './composeDraft';
 import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
@@ -31,6 +32,7 @@ export function createRunEvidenceReview<N, Project extends {
         const items = props.items.filter(item => !item.evidence.removed && 'index_id' in item.evidence.origin);
         const item = (key: string) => items.find(value => value.key === key);
         const source = item(draft.source), log = item(draft.log), candidate = item(draft.candidate);
+        const card = props.items.find(value => value.key === draft.source), inContext = contextAction(card?.evidence);
         const inspected = inspecting === 'log' ? log : inspecting === 'candidate' ? candidate : inspecting === 'source' ? source : undefined;
         const output = flow === 'worksheet' ? worksheetPassages(log, items) : [];
         const retained = [...new Set([source, log, flow === 'patch' ? candidate : undefined].filter((v): v is ContextItem => !!v))];
@@ -146,9 +148,9 @@ export function createRunEvidenceReview<N, Project extends {
             workbench.Source(source?.title ?? labels.source, source ? h("p", null,
                 root(source),
                 " \u00B7 ",
-                indexedSourceLabel(source)) : h("p", null, "Choose a source from the current project in Edit review."), fragment(h("div", { class: "wk-source-actions" },
+                indexedSourceLabel(source)) : h("p", null, card ? removedSource(card) : "Choose a source from the current project in Edit review."), fragment(h("div", { class: "wk-source-actions" },
                     h("button", { type: "button", disabled: !source, onClick: () => setInspecting(inspecting === 'source' ? undefined : 'source') }, flow === 'patch' ? 'Open governing passage' : 'Open earlier worksheet'),
-                    h("button", { type: "button", onClick: () => source ? props.add(source) : props.search() }, "+ Add to context"),
+                    h("button", { type: "button", onClick: () => card ? props.add(card) : props.search() }, inContext.label),
                     h("button", { type: "button", disabled: !source, onClick: () => source && props.update({ ...source, evidence: { ...source.evidence, pinned: !source.evidence.pinned } }) }, source?.evidence.pinned ? 'Unpin from brief' : 'Pin to brief'),
                     candidate && h("button", { type: "button", onClick: () => setInspecting('candidate') }, "Inspect candidate")),
                 inspected && h("section", { class: "wk-inspector" },

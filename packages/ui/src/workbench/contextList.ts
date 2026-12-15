@@ -89,6 +89,9 @@ export function contextAction(item: { removed: boolean } | undefined): { id: 'fi
   return item.removed ? { id: 'restore', label: 'Restore to context' } : { id: 'show', label: 'Show in context' };
 }
 
+/** Why a source card names no source, although the person chose one. */
+export const removedSource = (item: { title: string }): string => item.title + ' was removed from context.';
+
 /** Active items that left with a change of folders: the folder left, only the file did, or the item came from a screen. */
 export type ContextDepartures = { folders: number; paths: number; screens: number };
 

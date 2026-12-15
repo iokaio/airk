@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { contextAction, removedSource } from './contextList';
 import { dispositionEvidence, shownExcerpt, type ContextItem } from './composeDraft';
 import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
@@ -67,6 +68,7 @@ export function createEditorialReview<N, Project extends {
         const redline = flow === 'wording' && step === 'draft';
         const edited = items.find(item => item.key === draft.editedSource);
         const source = redline ? edited : governing;
+        const card = props.items.find(item => item.key === (redline ? draft.editedSource : draft.source)), inContext = contextAction(card?.evidence);
         const inspected = inspection === 'governing' ? governing : inspection === 'current' ? source : undefined;
         useLayoutEffect(() => inspect(undefined), [step, source?.key, governing?.key]);
         useLayoutEffect(() => props.ownerChanged(draft.owner), [draft.owner, props.ownerChanged]);
@@ -163,12 +165,9 @@ export function createEditorialReview<N, Project extends {
                 ? h("p", null,
                     sourceRoot,
                     " \u00B7 ",
-                    indexedSourceLabel(source)) : h("p", null, "Select a passage from search and link it in Edit review."), fragment(h("div", { class: "wk-source-actions" },
+                    indexedSourceLabel(source)) : h("p", null, card ? removedSource(card) : "Select a passage from search and link it in Edit review."), fragment(h("div", { class: "wk-source-actions" },
                     h("button", { type: "button", disabled: !source, onClick: () => inspect(inspection === 'current' ? undefined : 'current') }, flow === 'wording' && step === 'decision' ? 'Open cited passage' : 'Inspect source →'),
-                    h("button", { type: "button", onClick: () => { if (source)
-                            props.add(source);
-                        else
-                            props.search(); } }, "+ Add to context"),
+                    h("button", { type: "button", onClick: () => card ? props.add(card) : props.search() }, inContext.label),
                     h("button", { type: "button", disabled: !source, onClick: () => {
                             if (source)
                                 props.update({ ...source, evidence: { ...source.evidence, pinned: !source.evidence.pinned } });

@@ -4,6 +4,7 @@ import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
 import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCase, witnessedFormat,
     witnessedRunPage, type CaseTrailBinding, type ReviewedInputs } from './caseReview';
 import type { ContextItem } from './composeDraft';
+import { contextAction, removedSource } from './contextList';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
 import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
@@ -77,6 +78,7 @@ export function createCaseReview<N, Project extends {
             return !item.evidence.removed && 'index_id' in origin && origin.index_id === index && origin.project_ids.includes(project.id);
         });
         const fixture = sources.find(item => item.key === fixtureKey);
+        const card = props.items.find(item => item.key === fixtureKey), inContext = contextAction(card?.evidence);
         const origin = fixture?.evidence.origin;
         const fixtureOrigin = origin && 'index_id' in origin ? origin : undefined;
         const focusInput = useReviewInputFocus(host.hooks, 'data-case-field', editing, () => setEditing(true));
@@ -444,9 +446,9 @@ export function createCaseReview<N, Project extends {
                             h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),
                         h("button", { "data-case-action": "reopen", disabled: !recordId(record), onClick: reopen }, "Reopen saved Decision"))),
                 renderReviewFeedback(host, message || saveAction.notice, { 'data-case-status': true })),
-            workbench.Source(fixture ? member?.name + ' · ' + indexedSourceLabel(fixture) : 'Indexed case fixture', fixture ? h("p", null, fixture.title) : h("p", null, "Choose the fixture from indexed search results."), fragment(h("div", { class: "wk-source-actions" },
+            workbench.Source(fixture ? member?.name + ' · ' + indexedSourceLabel(fixture) : 'Indexed case fixture', fixture ? h("p", null, fixture.title) : h("p", null, card?.evidence.removed ? removedSource(card) : "Choose the fixture from indexed search results."), fragment(h("div", { class: "wk-source-actions" },
                     h("button", { disabled: !receipt, onClick: () => setInspect(!inspect) }, inspect ? 'Close receipt' : 'Open receipt'),
-                    h("button", { onClick: () => fixture ? props.add(fixture) : props.search() }, "+ Add to context"),
+                    h("button", { onClick: () => card ? props.add(card) : props.search() }, inContext.label),
                     h("button", { disabled: !fixture, onClick: () => fixture && props.update({ ...fixture, evidence: { ...fixture.evidence, pinned: !fixture.evidence.pinned } }) }, fixture?.evidence.pinned ? 'Unpin from brief' : 'Pin to brief')),
                 inspect && witness && h("dl", { class: "wk-case-hashes" },
                     h("dt", null, "Tested build"),
