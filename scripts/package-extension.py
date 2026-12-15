@@ -58,10 +58,10 @@ MODULES = (
     "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js",
     "managementStatus.js",
     "management/native.js", "management/helpPanel.js", "management/webview.js",
-    "management/serviceWebview.js", "management/serviceRequestPage.js", "workbenchRecipes.js",
+    "management/serviceWebview.js", "management/serviceRequestPage.js", "workbenchImpact.js", "workbenchRecipes.js",
     "workbenchRecordIntents.js", "workbenchRecordOperations.js",
     "workbenchRecipeScope.js", "evidenceRows.js", "workbenchSavedDecisions.js", "workbenchSearchRows.js",
-    "workbenchSetupStep.js",
+    "workbenchSetupStep.js", "workingTree.js",
 )
 # esbuild outputs; referenced by URI or path from host modules, never require()d.
 BUNDLES = ("workbenchHelpWebview.js", "resultPanelWebview.js", "help-manifest.json")

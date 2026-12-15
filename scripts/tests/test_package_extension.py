@@ -424,6 +424,7 @@ class VsixContracts(unittest.TestCase):
             "out/airkctl/agents/locations.js", "out/managementStatus.js",
             "out/explorerStatus.js", "out/publications.js", "out/recentSetupProjects.js",
             "out/setupObservation.js", "out/setupReadiness.js",
+            "out/workbenchImpact.js", "out/workingTree.js",
             "out/workbenchRecordIntents.js", "out/workbenchRecordOperations.js",
             "out/workbenchSavedDecisions.js", "out/workbenchSearchRows.js", "out/workbenchSetupStep.js",
         ):

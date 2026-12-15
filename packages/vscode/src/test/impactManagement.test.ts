@@ -89,7 +89,7 @@ function fixture(action: string) {
     } : original.call(loader, name, ...args);
     let register: typeof import('../management/impact/impact').registerImpactManagement;
     try {
-        for (const file of ['../management/impact/impact', '../management/impact/workingTree', '../reviewGitChanges', '../workbench/export']) {
+        for (const file of ['../management/impact/impact', '../workingTree', '../reviewGitChanges', '../workbench/export']) {
             delete require.cache[require.resolve(file)];
         }
         ({ registerImpactManagement: register } = require('../management/impact/impact'));

@@ -8,7 +8,7 @@ import { errorOf } from '../../airkctl/index';
 import { presentError } from '../../errorCatalog';
 import { HostResultPanel } from './resultPanel';
 import type { ResultPage, ResultState, ResultSummary, ResultTable } from './resultData';
-import { GitUnavailable, workingTreeChanges } from './workingTree';
+import { GitUnavailable, workingTreeChanges } from '../../workingTree';
 import { chooseWorkbenchExport } from '../../workbench/export';
 import type { WorkbenchExportPage } from '../../generated/i3';
 import type { ScreenContextOrigin, ScreenOperation } from '../../generated/i2';

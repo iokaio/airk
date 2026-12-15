@@ -98,6 +98,7 @@ out/workbench/reviewOperations.js
 out/workbench/searchProjection.js
 out/workbench/webview.js
 out/workbenchHelpWebview.js
+out/workbenchImpact.js
 out/workbenchRecipeScope.js
 out/workbenchRecipes.js
 out/workbenchRecordIntents.js
@@ -105,4 +106,5 @@ out/workbenchRecordOperations.js
 out/workbenchSavedDecisions.js
 out/workbenchSearchRows.js
 out/workbenchSetupStep.js
+out/workingTree.js
 package.json

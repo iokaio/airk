@@ -550,7 +550,7 @@ test('an answer that did not arrive stays on offer, and a read from before Stop 
     t.after(() => { f.client.close(); f.session.dispose(); });
     await f.client.send(nativePreview(await f.client.prepare(draft, hex('8'))), client, false);
     assert.equal((await f.client.pendingPermissions()).permissions.length, 1);
-    await assert.rejects(f.client.answerPermission(permissionId, 'deny'), /refused the request/);
+    await assert.rejects(f.client.answerPermission(permissionId, 'deny'), { code: 'workbench_permission_unavailable' });
     const again = await f.client.pendingPermissions();
     assert.deepEqual(again.permissions.map(row => row.permission_id), [permissionId], 'the agent still waits, so the choice is offered again');
 
@@ -626,7 +626,7 @@ test('a second answer while one is under way is refused before sending, and turn
     await assert.rejects(concurrent.client.answerPermission(permissionId, 'deny'), /already under way/);
     assert.equal(concurrent.requests.filter(request => 'decide_permission' in request).length, 1, 'second answer sends nothing');
     releaseAnswer();
-    await assert.rejects(first, /refused the request/);
+    await assert.rejects(first, { code: 'workbench_permission_unavailable' });
 
     // Turn resolves the permission via permission_resolved event; request disappears and cannot be answered.
     const resolved = await concurrent.client.pendingPermissions();

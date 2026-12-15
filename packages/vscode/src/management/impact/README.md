@@ -1,6 +1,6 @@
 # Editor Workbench impact
 
-The Workbench shows Impact on its Evidence page. `../../workbench/impactPanel.ts`
+The Workbench shows Impact on its Evidence page. `../../workbenchImpact.ts`
 makes the reads there, and `packages/ui/src/workbench/impactResult.ts` draws the
 result in VS Code and in the browser.
 

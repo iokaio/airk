@@ -73,9 +73,10 @@ export function impactRows(project: ImpactProject, index: string, files: readonl
 
 /** How many other files the rows name, and which folders the read did not cover. */
 export function impactSummary(rows: readonly ImpactRow[], changed: readonly string[], outside: readonly string[]): string {
-    const files = new Set(rows.filter(row => row.kind === 'related').map(row => row.source?.path ?? row.location.replace(/:\d+(–\d+)?$/, '')));
+    const files = new Set(rows.filter(row => row.kind === 'related').map(row => row.source?.path ?? row.location.replace(/:\d+(–\d+)?$/, ''))), listed = files.size;
     changed.forEach(path => files.delete(path));
-    const found = files.size === 1 ? '1 related file found.' : (files.size || 'No') + ' related files found.';
+    const found = files.size === 1 ? '1 related file found.' : files.size ? files.size + ' related files found.'
+        : `No related files found${listed ? ' outside the changed files' : ''}.`;
     const names = outside.length > 3 ? outside.length + ' other folders' : outside.length < 2 ? outside.join('') : outside.slice(0, -1).join(', ') + ' and ' + outside.at(-1);
     return names ? `${found} ${names} ${outside.length === 1 ? 'was' : 'were'} outside this read scope.` : found;
 }

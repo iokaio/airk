@@ -12,7 +12,7 @@ import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceObservation, type EvidenceRequest } from './evidenceReads';
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
-import { WorkbenchImpactController } from './impactPanel';
+import { WorkbenchImpactController } from '../workbenchImpact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { CONTEXT_FULL, contextScopeNotice, draftItems, joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';

@@ -4,11 +4,11 @@
 import * as vscode from 'vscode';
 import { isAbsolute, relative, sep } from 'node:path';
 import { realpath } from 'node:fs/promises';
-import { caseFold, displayPath } from '../../explorerSource';
-import { catalogItems } from '../../indexingCatalog';
-import { materializeNativeMetadata } from '../../nativeMetadata';
-import { changedPaths } from '../../reviewGitChanges';
-import { evidencePayload } from '../../workbench/evidenceReads';
+import { caseFold, displayPath } from './explorerSource';
+import { catalogItems } from './indexingCatalog';
+import { materializeNativeMetadata } from './nativeMetadata';
+import { changedPaths } from './reviewGitChanges';
+import { evidencePayload } from './workbench/evidenceReads';
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 

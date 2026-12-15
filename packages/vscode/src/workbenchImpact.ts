@@ -2,15 +2,15 @@
 // Impact on the Evidence page of the VS Code Workbench: what the changed files of one folder touch. The changes come
 // from Git in VS Code, or from what the person pasted when Git cannot be read.
 import { createHash } from 'node:crypto';
-import type { ImpactPlace, ImpactTask, ImpactView } from '../../../ui/src/workbench/impactTypes';
-import { ToolCallError, type AirkctlToolSession } from '../airkctl/tools';
-import { nativeRefusal } from '../agentFacts';
-import { GitUnavailable, workingTreeChanges } from '../management/impact/workingTree';
-import { confirmedNativeMetadata } from '../nativeMetadata';
-import { failureOf } from '../workbenchSearchRows';
-import { evidencePayload, type EvidenceInput, type EvidenceObservation } from './evidenceReads';
-import { diagnosticOf, impactRefusal, impactView } from './searchProjection';
-import type { ImpactMessage, ImpactState, SearchLocation } from './contracts';
+import type { ImpactPlace, ImpactTask, ImpactView } from '../../ui/src/workbench/impactTypes';
+import { ToolCallError, type AirkctlToolSession } from './airkctl/tools';
+import { nativeRefusal } from './agentFacts';
+import { GitUnavailable, workingTreeChanges } from './workingTree';
+import { confirmedNativeMetadata } from './nativeMetadata';
+import { failureOf } from './workbenchSearchRows';
+import { evidencePayload, type EvidenceInput, type EvidenceObservation } from './workbench/evidenceReads';
+import { diagnosticOf, impactRefusal, impactView } from './workbench/searchProjection';
+import type { ImpactMessage, ImpactState, SearchLocation } from './workbench/contracts';
 
 type Grant = { namespace: unknown; revision: unknown; identity: string; projects: readonly string[]; indexes: readonly string[] };
 type Folder = { readonly id: string; readonly name: string };
