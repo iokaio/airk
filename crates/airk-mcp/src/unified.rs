@@ -125,7 +125,7 @@ impl Unified {
     fn project_required(&self) -> Value {
         failure(
             "PROJECT_REQUIRED",
-            "This connection serves several projects and has no default. Ask the user to set a default project for this agent connection in AIRK Management, or pass project from the CLI.",
+            "This connection serves several projects and has no default. Ask the user to open Settings, then Folder defaults, in AIRK Management, or pass project from the CLI.",
         )
     }
     async fn help(&self, mut args: Map<String, Value>) -> Value {
@@ -690,6 +690,20 @@ mod tests {
             assert!(error.is::<serde_json::Error>(), "{error:#}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn project_required_names_the_folder_defaults_page() {
+        let unified = Unified {
+            projects: BTreeMap::new(),
+            default: None,
+        };
+        let result = unified.project_required();
+        let error = &result["structuredContent"]["error"];
+        assert_eq!(error["code"], "PROJECT_REQUIRED");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("Settings"));
+        assert!(message.contains("Folder defaults"));
     }
 
     #[test]

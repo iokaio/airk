@@ -132,7 +132,7 @@ After an upgrade:
 - Run `airk agents list`. For an old entry (a token, a helper, an https:// address) run `airk agents repair`.
 - Reload external agents that cached an older tool list.
 
-An interrupted or failed setup keeps recovery evidence. Do not delete installation files by hand.
+An interrupted or failed setup keeps recovery evidence. Do not delete installation files by hand. On Linux or macOS, if AIRK does not start after an interrupted upgrade, run the same installer again and follow the command it prints.
 
 ## uninstall-airk
 title: How do I uninstall AIRK?
@@ -1370,6 +1370,8 @@ words: manage agents, check which agent clients are available, Claude Code, Code
 ### Check the client list
 
 In browser Management, open **Agents** and choose **Find installed agents**. In VS Code Management, **Agents** shows availability and connections. Check the agent's effective permission in the conversation preview.
+
+On Linux and macOS, AIRK may ask your login shell for its PATH. The shell runs its login startup files. A startup file can test `AIRK_RESOLVING_PATH=1` to skip work during that lookup.
 
 Windows versions checked.
 

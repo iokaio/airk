@@ -229,8 +229,10 @@ fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
                     && PUBLIC_TOOLS.contains(&token.as_str());
                 let native_tool =
                     topic.id == "tools" && NATIVE_TOOLS_TOPIC_NAMES.contains(&token.as_str());
+                let login_path_env = topic.id == "workbench-manage-agents"
+                    && token.as_str() == "AIRK_RESOLVING_PATH";
                 assert!(
-                    offset % 2 == 1 && (public_tool || native_tool),
+                    offset % 2 == 1 && (public_tool || native_tool || login_path_env),
                     "{}: {}",
                     topic.id,
                     token.as_str()
@@ -340,6 +342,29 @@ fn help_content_manifest_matches_native_owners() {
         saved, value,
         "regenerate AIRK_WRITE_HELP_CONTENT=1 and review complete native Help content/schema/catalog"
     );
+}
+
+#[test]
+fn upgrade_guide_explains_interrupted_unix_setup() {
+    let guide = all_topics()
+        .into_iter()
+        .find(|entry| entry.id == "upgrade-airk")
+        .unwrap();
+    assert!(
+        guide
+            .text
+            .contains("run the same installer again and follow the command it prints")
+    );
+}
+
+#[test]
+fn agent_guide_explains_login_path_and_startup_files() {
+    let guide = all_topics()
+        .into_iter()
+        .find(|entry| entry.id == "workbench-manage-agents")
+        .unwrap();
+    assert!(guide.text.contains("login startup files"));
+    assert!(guide.text.contains("AIRK_RESOLVING_PATH=1"));
 }
 
 #[test]
