@@ -99,7 +99,7 @@
 .wk-context-items {display:grid;gap:9px}
 .wk-shell .wk-context-item {background:var(--wk-native-card,#f7f8fb);display:grid;grid-template-columns:auto 1fr;align-items:center;gap:5px 10px;text-align:left;color:var(--wk-ink);padding:9px 12px}
 .wk-shell .wk-context-item :is(code,.wk-context-excerpt) {grid-column:1/-1;font:13px/1.25 var(--wk-code)}
-.wk-context-item .wk-badge {background:var(--wk-native-card,#ddf2e8);color:var(--wk-native-good,#006f60)}
+.wk-context-item .wk-badge {background:var(--wk-mint);color:var(--wk-green)}
 .wk-shell details>summary {cursor:pointer}
 .wk-shell .wk-rail nav {display:block;width:auto;max-width:none;min-width:0;background:none;border:0;padding:0;overflow:visible}
 .wk-rail nav :is(button,a) {white-space:nowrap}
@@ -283,6 +283,9 @@
 .wk-case-activity strong {font-size:14px}
 /* The inputs of Impact, in both hosts. */
 .project-impact .project-impact-fields {
+  margin: 5px 0;
+  padding: 0;
+  border: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
   gap: var(--airk-gap);

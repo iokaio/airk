@@ -1509,7 +1509,7 @@ test('26e. an excerpt stays hidden until AIRK confirms its folder, and comes bac
   const { held, control } = heldMemberships(() => [[project, exporter, ''], [project, importer, '']]);
   let gate = Promise.withResolvers();
   await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session, panel }) => {
-    const posted = () => panel.posted.at(-1).state.composer;
+    const posted = () => panel.posted.findLast(row => row.state).state.composer;
     await readyChat(user);
     await addPassages(user, query, ['Exporter', 'Importer']);
     await user.type(MESSAGE_BOX, 'Which row writes the date?');

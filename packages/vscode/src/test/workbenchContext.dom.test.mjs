@@ -99,6 +99,7 @@ test('Remove, Restore and Forget keep the filter, and only active items go to th
     await workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, 'map', 'Session map');
     await openContext(user);
     await user.see(WORK_SAYS('2 from search · 1 from a screen'));
+    assert.deepEqual(await browser.evaluate(`(${ENTRIES}).map(el => el.querySelector('.wb-locator').innerText.split('From this screen').length - 1)`), [0, 0, 1], 'a screen is named once');
     const title = await user.see(`(${ENTRIES})[0].getAttribute('aria-label')`);
     await user.press(IN_ENTRY(0, 'Pin'));
     await user.press(FILTER('Pinned'));
@@ -193,9 +194,9 @@ test('the evidence limit marks its own field when the number is not allowed, and
       await user.type(LIMIT, value);
       await user.key('Tab');
       await user.see(`${LIMIT}.getAttribute('aria-invalid') === 'true' && ${WORK_SAYS('Enter a number from 4 to 32.')}`);
-      await captureScene(browser, 'editor-limit-invalid');
     }
     await user.see(`${PREVIEW}.disabled && ${PANE_SAYS('Correct the evidence attachment limit on the Context page.')}`);
+    await captureScene(browser, 'editor-limit-invalid');
     assert.equal(await browser.evaluate(WORK_SAYS('The Workbench request is invalid or exceeds its byte limit.')), false);
     // The field keeps what was typed through a visit to another page.
     await user.press(MENU_ENTRY('Search'));

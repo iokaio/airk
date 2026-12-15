@@ -41,7 +41,7 @@ export function useEditorImpact({ state, send, indexes, blocked }: {
     page: (back: () => void): JSX.Element => <section class="wk-card project-impact" aria-label="Impact and agent facts">
       <h2 ref={heading} tabIndex={-1}>Impact and agent facts</h2>
       {blocked ? <div class="coverage" role="status"><span>{blocked.why}</span>{blocked.action}</div> : null}
-      {failure ? <div class="alert" role="alert"><p>{failure.message}{failure.reason ? ' ' + failure.reason : ''}{view ? ' The earlier result is still shown.' : ''}</p></div> : null}
+      {failure ? <div class={failure.paste || failure.settings ? 'coverage' : 'alert'} role="alert"><p>{failure.message}{failure.reason ? ' ' + failure.reason : ''}{view ? ' The earlier result is still shown.' : ''}</p></div> : null}
       <form onSubmit={event => { event.preventDefault(); if (!paste) read(); else if (text.trim()) read({ format: isDiff(text) ? 'diff' : 'paths', text }); }}>
         <fieldset class="project-impact-fields" aria-label="Impact inputs">
           <label>Task <select value={task} onChange={event => setTask(event.currentTarget.value as ImpactTask)}>

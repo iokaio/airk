@@ -875,7 +875,9 @@ export function partialCoverageLine(coverage: readonly SearchCoverage[], indexin
       sentences.push(row.name + ' is still indexing.');
       continue;
     }
-    const reasons = [...new Set(row.reasons.map(reason =>
+    // A folder that has its own reason is not also reported as one that the read did not reach.
+    const own = row.reasons.filter(reason => reason !== 'member_not_queried');
+    const reasons = [...new Set((own.length ? own : row.reasons).map(reason =>
       reason === 'unpublished' ? 'it has no published index yet' : coverageReason(reason)).filter(Boolean))].join(', ');
     const verb = row.state === 'partial' ? ' was partly searched' : ' was not searched';
     sentences.push(row.name + verb + (reasons ? ': ' + reasons.replace(/\.$/, '') : '') + '.');

@@ -190,7 +190,7 @@ export function contextPageComponents<N>(h: View<N>) {
     return h('section', { class: 'wk-card wk-context-entry', key: item.key, 'aria-label': title },
       h('h2', { tabIndex: -1, ref: (node: HTMLElement | null) => options.itemRef?.(item.key, node) },
         title, edit === 'original' ? null : 'trim' in edit ? ' · Trimmed' : ' · Edited', evidence.pinned ? h('span', { class: 'wk-badge' }, 'Pinned') : null),
-      h('p', { class: 'wb-locator' }, where.filter(Boolean).join(' · ')),
+      h('p', { class: 'wb-locator' }, [...new Set(where)].filter(Boolean).join(' · ')),
       // The original text goes with an edited or trimmed item, so it counts in the request.
       options.over && !withheld ? h('p', { class: 'muted' }, options.over.request ? inKB(textBytes(JSON.stringify(evidence))) + ' in the request'
         : number(attachedItemBytes(evidence)) + ' bytes in the attachment') : null,

@@ -168,7 +168,7 @@ test('Continue results reads the next page by its cursor, and folders that were 
   }) });
   await withWorkbench(page, async ({ browser, user }) => {
     await find(user);
-    await user.see(HAS('1 of 2 selected folders searched.'));
+    await user.see(HAS('1 of 2 selected folders searched. Importer was not searched: it has no published index yet.'));
     await captureScene(browser, 'browser-partial');
     assert.equal(await browser.evaluate(`document.querySelectorAll('main .coverage').length`), 1);
     await user.press(MAIN_BUTTON('Continue results'));
@@ -372,6 +372,7 @@ test('Impact says that its checks are off and where to turn them on, and keeps t
     await user.type(FIELD('Review pasted changes'), 'src/csv.rs');
     await user.press(MAIN_BUTTON('Read impact'));
     await user.see(HAS('Impact checks are off for Exporter. In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.'));
+    assert.equal(await browser.evaluate(`(() => { const said = document.querySelector('main .project-impact .coverage[role=alert]'); return !!said && !!(said.compareDocumentPosition(document.querySelector('main .project-impact form')) & 4); })()`), true, 'the reason stands above the form');
     await captureScene(browser, 'browser-impact-refused');
     assert.equal(await browser.evaluate(`(${FIELD('Review pasted changes')}).value`), 'src/csv.rs');
     assert.equal(await browser.evaluate(HAS('tool_disabled')), false);

@@ -142,7 +142,8 @@ export function impactResultComponents<N>(h: View<N>, text: (value: string) => C
             disabled: opening !== undefined, onClick: () => open(source, lines) }, opening === source.key ? 'Opening file…' : 'Open file');
         const impact = view.task === 'impact';
         return [
-            view.status ? h('p', { key: 'status', role: 'status' }, view.status) : null,
+            view.status ? h('p', { key: 'status', role: 'status', class: view.rows.length && !view.problem ? 'wk-said' : undefined }, view.status) : null,
+            view.problem ? h('div', { key: 'problem', class: 'coverage', role: 'alert' }, view.problem) : null,
             view.task !== 'changes' && view.rows.length ? ui.CompactTable({
                 label: impact ? 'Related files' : 'Covering tests', rows: view.rows.map((row, key) => ({ ...row, key })), key: row => String(row.key),
                 columns: [
@@ -163,7 +164,6 @@ export function impactResultComponents<N>(h: View<N>, text: (value: string) => C
                 ],
             }),
             view.proposed ? h('p', { key: 'proposed' }, 'Proposed tests are marked Not run.') : null,
-            view.problem ? h('p', { key: 'problem', role: 'alert' }, view.problem) : null,
         ].filter((node): node is N => node !== null);
     }
     return { ImpactResult };

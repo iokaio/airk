@@ -62,6 +62,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
     const [sessionId, setSessionId] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
+    const [off, setOff] = useState(false);
     const [rejected, setRejected] = useState<{ request: unknown; reply: unknown }>();
     const [lastFact, setLastFact] = useState<{ request: AgentFactRequest; result: Record<string, unknown> }>();
     const [pages, setPages] = useState<WorkbenchExportPage[]>([]);
@@ -252,6 +253,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             }
         } catch (error) {
             if (current()) {
+                setOff(refusal?.code === 'tool_disabled');
                 setProblem(error instanceof AgentFactInputError ? error.message
                     : refusal ? impactRefusal(refusal, selectedMember?.name ?? project.name)
                     : 'AIRK could not finish this evidence read. Check again or open Jobs and logs.');
@@ -262,8 +264,10 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
         }
     }
 
-    return <section class="project-impact" aria-label="Workbench impact and agent facts">
+    // On the Evidence page this is a card of its own, as in VS Code.
+    return <section class={back ? 'wk-card project-impact' : 'project-impact'} aria-label="Workbench impact and agent facts">
         {back && <h2 ref={heading} tabIndex={-1}>Impact and agent facts</h2>}
+        {problem ? <div class={off ? 'coverage' : 'alert'} role="alert"><p>{problem}{pages.length ? ' Showing the last available results.' : ''}</p></div> : null}
         <form onSubmit={event => { event.preventDefault(); void run(); }}>
             <fieldset class="project-impact-fields" aria-label="Task inputs">
                 <label>Task <select value={screen} onChange={event => {
@@ -311,7 +315,6 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
         {back && <div class="row-actions"><button type="button" onClick={back}>Back to Evidence</button></div>}
         {screen === 'trail' && trailPicker && <AgentTrailSessions {...trailPicker} />}
         {busy ? ui.LoadingState({ message: screen === 'trail' ? 'Reading recorded activity…' : 'Reading indexed evidence…' }) : null}
-        {problem ? <p role="alert">{problem}{pages.length ? ' Showing the last available results.' : ''}</p> : null}
         {opening?.problem && <p role="alert">{opening.problem}</p>}
         {pages.length ? <>
             {view && Array.isArray(observation.files) && ImpactResult({ view, opening: opening && !opening.problem ? opening.key : undefined, open: (source, lines) => void open(source, lines) })}

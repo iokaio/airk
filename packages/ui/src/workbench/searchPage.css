@@ -145,13 +145,14 @@
 .wk-shell .wk-evidence-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px var(--airk-gap); margin: 5px 0; }
 .wk-shell .wk-evidence-form label { display: grid; gap: 2px; min-width: 0; max-width: 100%; color: var(--wk-muted); font-size: 13px; }
 .wk-shell .wk-evidence-form label.wide { flex: 1 0 100%; }
-.wk-shell .wk-evidence-form :is(input, select, textarea) { max-width: 100%; box-sizing: border-box; min-height: var(--airk-control-height); padding: 3px 7px; border: 1px solid var(--wk-edge);
+.wk-shell :is(.wk-evidence-form, .project-impact-fields) :is(input:not([type=checkbox]), select, textarea) { max-width: 100%; box-sizing: border-box; min-height: var(--airk-control-height); padding: 3px 7px; border: 1px solid var(--wk-edge);
   border-radius: 3px; background: var(--wk-native-input, var(--wk-white)); color: var(--wk-ink); font: inherit; }
 .wk-shell .wk-evidence-form textarea { width: 100%; resize: vertical; }
 .wk-evidence-row { padding: 6px 4px; border-top: 1px solid var(--wk-edge); }
 .wk-evidence-row.open { background: var(--wk-native-card, color-mix(in srgb, var(--wk-lilac) 35%, transparent)); box-shadow: inset 2px 0 var(--wk-purple); }
 .wk-evidence-row h3 { margin: 0; font-size: var(--airk-body-size); }
-.wk-evidence-row pre { max-height: 14em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0; }
+.wk-evidence-page pre { max-height: 24em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0; padding: 7px 10px; border: 1px solid var(--wk-edge); background: var(--wk-canvas); }
+.wk-evidence-row pre { max-height: 14em; }
 .wk-evidence-row .passage { margin-top: 6px; }
 .wk-evidence-row .passage pre { max-height: 24em; }
 .wk-evidence-row :is(.alert, .wk-said) { margin-top: 6px; }

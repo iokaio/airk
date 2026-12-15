@@ -337,6 +337,9 @@ test('the line for an index that was not searched names it and gives the reason 
   assert.equal(owner.partialCoverageLine([ready], new Set()), '');
   assert.equal(owner.partialCoverageLine([ready, docs], new Set(['payments-docs'])), 'Partial coverage · payments-docs is still indexing.');
   assert.equal(owner.partialCoverageLine([ready, docs], new Set()), 'Partial coverage · payments-docs was not searched: it has no published index yet.');
+  assert.equal(owner.partialCoverageLine([ready, row('payments-docs', 'unavailable', ['unpublished', 'member_not_queried'])], new Set()),
+    'Partial coverage · payments-docs was not searched: it has no published index yet.', 'the reason says it without the missing read');
+  assert.equal(owner.partialCoverageLine([row('payments-docs', 'unavailable', ['member_not_queried'])], new Set()), 'Partial coverage · payments-docs was not searched: the read did not reach this folder.');
   assert.equal(owner.partialCoverageLine([ready, web], new Set()), 'Partial coverage · payments-web was not searched: a source folder was unavailable.');
   assert.equal(owner.partialCoverageLine([ready, docs, web], new Set(['payments-docs'])),
     'Partial coverage · payments-docs is still indexing. payments-web was not searched: a source folder was unavailable.');
