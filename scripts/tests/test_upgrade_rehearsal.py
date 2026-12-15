@@ -444,6 +444,32 @@ class RehearsalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             rehearse.await_removal(dict(pending, receipt=str(self.root / "another.json")), installed, pointer)
 
+    @unittest.skipUnless(os.name == "nt", "The roaming profile is Windows only.")
+    def test_settled_purge_admits_only_an_empty_roaming_folder(self):
+        local, roaming = self.root / "Local" / "AIRK", self.root / "Roaming" / "AIRK"
+        pointer, state = local / "install-pointer" / "current.json", self.root / "state"
+        (state / "setup").mkdir(parents=True)
+        pointer.parent.mkdir(parents=True)
+        (roaming / "airk" / "services").mkdir(parents=True)
+        operation = {"operation_id": "a" * 32, "kind": "uninstall", "options": {"delete_indexes": "purge"},
+                     "locations": {"state": str(state)}}
+        pointer.with_name("active-setup.json").write_text(json.dumps({
+            "schema": "airk-active-setup/1", "stage": "settled", "operation": operation,
+            "operation_sha256": "b" * 64}), encoding="utf-8")
+        (state / "setup" / ("a" * 32 + ".json")).write_text(json.dumps({
+            "operation_id": "a" * 32, "kind": "uninstall", "operation_sha256": "b" * 64,
+            "closed": True, "failure": None}), encoding="utf-8")
+        other = self.root / "Roaming" / "Other"
+        other.mkdir()
+        with patch.dict(os.environ, {"APPDATA": str(self.root / "Roaming")}):
+            self.assertTrue(rehearse.settled_purge(pointer, [str(state), str(roaming)]))
+            self.assertFalse(rehearse.settled_purge(pointer, [str(other)]))
+            (roaming / "airk" / "services" / "registry.json").write_bytes(b"{}")
+            self.assertFalse(rehearse.settled_purge(pointer, [str(roaming)]))
+            (roaming / "airk" / "services" / "registry.json").unlink()
+            pointer.with_name("active-setup.json").unlink()
+            self.assertFalse(rehearse.settled_purge(pointer, [str(roaming)]))
+
     def test_wrong_host_refuses_before_package_and_os_probes(self):
         self.args.disposable = "another-target"
         with patch.object(rehearse.platform, "system", return_value="Windows"), \

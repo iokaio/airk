@@ -242,6 +242,11 @@ def choose_install(probe, existing, system=None, remove=None):
     return previous
 
 
+def empty_directory_tree(path):
+    return (path.is_absolute() and path.is_dir() and path.resolve() == path
+            and all(empty_directory_tree(child) for child in path.iterdir()))
+
+
 def settled_purge(pointer, observed_paths, expected_operation=None):
     # Recognize native history after a purge without treating an unknown
     # program, integration, or an unfinished removal as permission to proceed.
@@ -277,7 +282,11 @@ def settled_purge(pointer, observed_paths, expected_operation=None):
             if not any(root == path or root.is_relative_to(path) for root in (*roots, *metadata)):
                 return False
             return all(known_directory(child) for child in path.iterdir())
-        return all(known_directory(Path(path)) for path in observed_paths)
+        # Earlier Windows versions left empty folders in the roaming profile.
+        roaming = os.environ.get("APPDATA") if os.name == "nt" else None
+        return all(known_directory(Path(path)) or
+                   (roaming is not None and Path(path) == Path(roaming) / "AIRK" and empty_directory_tree(Path(path)))
+                   for path in observed_paths)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
