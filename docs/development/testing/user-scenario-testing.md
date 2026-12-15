@@ -77,15 +77,15 @@ Judge an agent's work by the facts in its answer, the files it changed and what 
 
 ### Protect the test project
 
-Real questions and edits run in `D:\code\github\munarium`. Nothing from a test is ever committed there.
+Real questions and edits run in a disposable copy of the pinned public munarium commit. Create it from the tracked public files in a separate checkout and point every AIRK index, editor workspace and agent working folder at that copy. Leave the owner's repositories, other source folders and private ignored files outside the fixture. Use separate disposable indexes for any scenario that removes a project member.
 
-**Before the run,** record the current commit, branches, tags, stash list, Git configuration hash, staged and unstaged changes, untracked files, and the name, size and time of ignored files. Copy each file an edit scenario will change to private storage. Use Git commands with `--no-optional-locks`, so that reading the state does not write to the repository.
+**Before the run,** record the fixture's commit, references, stash list, configuration hash and working-tree status. Copy the fixture files named in edit scenarios to private storage. Use Git commands with `--no-optional-locks` for read-only status checks. Verify that indexes and records were created for the fixture paths.
 
 **During the run:**
 - Agents may edit only the files the scenario names. Each edit request says not to commit.
 - No commit, push, stash, reset, branch change or configuration change, by a tester or an agent.
-- **Full access** runs only in a disposable copy outside the project, because the agent would not ask before acting.
-- Some ignored files there are private. Do not open, search for, capture or quote them.
+- **Full access** runs in its own disposable fixture copy outside the normal test workspace.
+- Leave the owner's real repositories and any private ignored files outside search, indexing, evidence and captures.
 
 **After each edit scenario,** compare the changed files with the list AIRK shows, then restore the saved copies and remove only files that the scenario created. Compare the whole state with the starting record.
 
@@ -95,7 +95,7 @@ Real questions and edits run in `D:\code\github\munarium`. Nothing from a test i
 
 ### Protect the owner's settings
 
-Connecting an agent changes that agent's own settings file. Copy the exact files before the connection scenarios, compare the change with what AIRK said it would write, disconnect, and compare again. Keep the copies private. Restore them if the comparison fails, and log an issue.
+Use private settings for rehearsal and refusal controls. When the 1.9.1 run explicitly uses the owner's signed-in agent settings, keep verified private copies of the exact files first. Review the connection and recording changes separately, cancel once and compare the bytes, then perform the approved change. Check each **Copy recovery path** against the retained bytes. Compare after removal, preserving unrelated settings and hooks. If a change is unconfirmed, inspect the files and the connection list before attempting another change. Restore from the saved copies if the comparison fails, and log an issue.
 
 ### Keep evidence
 
