@@ -29,7 +29,7 @@ const cspFixture = JSON.parse(await readFile(new URL('../../../fixtures/split/i3
 const digest = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
 const app = (await build({ absWorkingDir: root, entryPoints: ['src/main.tsx'], bundle: true, write: false,
   platform: 'browser', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' })).outputFiles[0].contents;
-const instrument = 'window.violations=[];window.detailResponses=0;addEventListener("securitypolicyviolation",e=>window.violations.push(e.violatedDirective));const original=window.fetch;window.fetch=async (...args)=>{const reply=await original(...args);if(String(args[0]).endsWith("workbench.record.details")){await reply.clone().text();window.detailResponses++;}return reply;};\n';
+const instrument = 'window.violations=[];window.detailResponses=0;window.nativeReceiptReplies=0;addEventListener("securitypolicyviolation",e=>window.violations.push(e.violatedDirective));const original=window.fetch;window.fetch=async (...args)=>{const reply=await original(...args);if(String(args[0]).endsWith("workbench.record.details")){await reply.clone().text();window.detailResponses++;}if(String(args[0]).endsWith("workbench.record.disposition")){await reply.clone().text();window.nativeReceiptReplies++;}return reply;};\n';
 const javascript = Buffer.concat([Buffer.from(instrument), app]);
 const stylesheet = (await build({ absWorkingDir: root, entryPoints: ['src/browser.css'], bundle: true, write: false })).outputFiles[0].contents;
 const shell = (await readFile(new URL('../src/index.html', import.meta.url), 'utf8'))
@@ -640,6 +640,19 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   const calls = [];
   const releaseFirstDetail = Promise.withResolvers();
   const staleText = 'The collapsed expansion returned this obsolete fixture text.';
+  const firstReceipt = Promise.withResolvers();
+  const receiptRequests = new EventEmitter();
+  const caseId = '72'.repeat(32);
+  const wrongCase = 'da'.repeat(32);
+  const retainedEvidence = '71'.repeat(16);
+  const receiptRun = '10'.repeat(16);
+  let receiptReads = 0;
+  let downloads = 0;
+  const casePage = (text = prose) => {
+    const reply = page('full_text', text);
+    reply.result.record.full_text.body.scope = 'case:' + caseId;
+    return reply;
+  };
   const recordIndexes = indexes.slice(0, 2).map((index, position) => ({
     ...index, name: process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY ? ['Survey guides', 'Harbor handbook'][position]
       : 'editor-fixture-' + String(position + 1).repeat(32),
@@ -710,6 +723,15 @@ test('records open from clean storage, keep newer details, and Activity keeps th
             snapshot: 'a3'.repeat(32), title: 'Fixture review note' }],
         } } });
       }
+      if (call.tool === 'workbench_record_export') {
+        assert.deepEqual(call.arguments, { id: record.id, index_id: indexes[0].id, kind: 'record',
+          snapshot: 'a2'.repeat(32), class: 'decision', scope_identity: scopeIdentity });
+        downloads++;
+        return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
+          scope_identity: scopeIdentity, id: record.id, class: 'decision',
+          snapshot: (downloads === 1 ? 'ff' : 'a2').repeat(32), bundle: '{"selected":"Decision"}',
+        } } });
+      }
       if (call.tool === 'workbench_trail_sessions') return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
         schema: 'airk.workbench.trail-sessions/1', index_id: indexes[0].id, sessions: [session], next_after: null, scan_limited: false,
       } } });
@@ -719,12 +741,27 @@ test('records open from clean storage, keep newer details, and Activity keeps th
         structuredContent: packet, isError: false } });
     }
     if (operation === 'workbench.result.export') return ok({ document: '{"titles":["Second index brief"]}' });
+    if (operation === 'workbench.record.disposition') {
+      assert.equal(request.id, record.id);
+      assert.equal(request.index_id, indexes[0].id);
+      if (request.request.action === 'reopen_case') {
+        return ok({ status: 'case_found', id: record.id, evidence_id: retainedEvidence, recorded_by: 'Maya',
+          saved_at_ms: 1796820000000, retention: {mode: 'until_removed'}, availability: {status: 'qualified'} });
+      }
+      assert.deepEqual(request.request, {action: 'read_case_detail', record_id: retainedEvidence});
+      const read = ++receiptReads;
+      if (read === 1) { receiptRequests.emit('first detail'); await firstReceipt.promise; }
+      if (read === 2) return ok({ status: 'expired' });
+      return ok({ status: 'case_run_detail', run_id: read === 3 ? retainedEvidence : receiptRun,
+        availability: {status: 'qualified'}, receipt: {project_id: project, case_id: read === 3 ? wrongCase : caseId,
+          fixture: {index_id: indexes[0].id}} });
+    }
     if (operation === 'workbench.record.details') {
       if (calls.filter(call => call.operation === operation).length === 1) {
         await releaseFirstDetail.promise;
-        return ok(page('full_text', staleText));
+        return ok(casePage(staleText));
       }
-      return ok(page('full_text'));
+      return ok(casePage());
     }
     if (operation === 'workbench.capabilities') {
       return res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({ schema: 'airk-admin/1', ok: false,
@@ -741,7 +778,7 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
-  t.after(() => { releaseFirstDetail.resolve(); return closeFixtureServer(server); });
+  t.after(() => { releaseFirstDetail.resolve(); firstReceipt.resolve(); return closeFixtureServer(server); });
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }
@@ -779,12 +816,51 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   assert.deepEqual(await browser.evaluate(`[...${table}.querySelectorAll('th')].map(node => node.innerText)`), ['Title', 'Type', 'Folder', 'Saved']);
   assert.equal(await browser.evaluate('document.body.innerText.includes("1 record was withheld")'), true);
   await captureReview(t, browser, origin, 'records-selected');
+  const receipt = 'document.querySelector(\'[aria-label="Original case receipt"]\')';
+  const started = once(receiptRequests, 'first detail', { signal: AbortSignal.timeout(PATIENCE_MS) });
+  await user.press(button('Open receipt'));
+  await user.see(receipt + '?.innerText.includes("Opening the original receipt")');
+  await started;
+  await user.press(button('Hide receipt'));
+  await user.press(button('Open receipt'));
+  await user.see(receipt + '?.querySelector("[role=alert]")');
+  await user.press(button('Hide receipt'));
+  await user.press(button('Open receipt'));
+  await user.see(receipt + '?.querySelector("[role=alert]") || ' + receipt + '?.innerText.includes("Receipt available")');
+  assert.match(await browser.evaluate(receipt + '.innerText'), /does not match this decision/);
+  assert.equal(await browser.evaluate(receipt + '?.textContent.includes(' + JSON.stringify(retainedEvidence) + ')'), false);
+  await user.press(button('Hide receipt'));
+  await user.press(button('Open receipt'));
+  await user.see(receipt + '?.innerText.includes("Receipt available")');
+  firstReceipt.resolve();
+  await user.see('window.nativeReceiptReplies === 8');
+  assert.match(await browser.evaluate(receipt + '.innerText'), new RegExp(receiptRun));
+  await captureReview(t, browser, origin, 'records-original-receipt');
+  await user.press(button('Hide receipt'));
   await user.press(button('Export record…'));
   await user.press(button('Review record export'));
   await user.see(button('Download record'));
   assert.match(await browser.evaluate(`document.querySelector('[aria-label="Export record"]').innerText`), /Decision/);
   assert.doesNotMatch(await browser.evaluate(`document.querySelector('[aria-label="Export record"]').innerText`), /Fixture review note/);
   await captureReview(t, browser, origin, 'records-export');
+  await browser.evaluate(`{
+    window.downloads = [];
+    const clickAnchor = HTMLAnchorElement.prototype.click;
+    window.restoreDownload = () => { HTMLAnchorElement.prototype.click = clickAnchor; };
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) window.downloads.push(this.download);
+      else clickAnchor.call(this);
+    };
+  }`);
+  await user.press(button('Download record'));
+  await user.see(button('Review record again'));
+  assert.deepEqual(await browser.evaluate('window.downloads'), []);
+  await user.press(button('Review record again'));
+  await user.press(button('Download record'));
+  await user.see('window.downloads.length === 1');
+  assert.deepEqual(await browser.evaluate('window.downloads'), ['airk-record-decision.json']);
+  await browser.evaluate('window.restoreDownload()');
+  await captureReview(t, browser, origin, 'records-downloaded');
   await user.press(button('Close record'));
   await user.press(button('Load more records'));
   await user.see(link('Second index brief'));

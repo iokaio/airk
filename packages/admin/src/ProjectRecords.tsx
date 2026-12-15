@@ -15,6 +15,7 @@ import { ProjectDispositions, projectDisposition } from './ProjectDispositions';
 import { projectSelection } from './projectSpace';
 import type { ProjectDispositionOutcome } from '../../contracts-gen/i3';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
+import { caseReason } from '../../ui/src/workbench/caseReview';
 import { browseRecords, findBookmarkedRecord, RECORD_CLASSES, readRecordBody, savedDecisions,
   type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordBrowser';
 
@@ -58,7 +59,7 @@ function SelectedRecord({ project, record, detail, close, retry }: {
   }, []);
   const isDecision = record.ref.class === 'decision' || record.ref.class === 'review_note';
   const prose = detail?.saved && savedText(detail.saved, record.ref.class);
-  const isCase = record.ref.class === 'decision' && /^case:[a-f0-9]{64}$/.test(string(detail?.saved?.scope));
+  const caseId = record.ref.class === 'decision' ? /^case:([a-f0-9]{64})$/.exec(string(detail?.saved?.scope))?.[1] : undefined;
   async function openReceipt() {
     const ticket = ++receiptTicket.current, session = currentSession();
     const current = () => receiptTicket.current === ticket && currentSession() === session;
@@ -69,10 +70,15 @@ function SelectedRecord({ project, record, detail, close, retry }: {
         index_id: record.indexId, id: record.ref.id };
       const decision = await projectDisposition(project.id, { ...address, request: { action: 'reopen_case' } });
       if (!current()) return;
-      if (decision.status !== 'case_found') throw Error('The original case receipt is unavailable.');
+      if (decision.status === 'case_unavailable') throw Error(caseReason[decision.reason]);
+      if (decision.status !== 'case_found') throw Error(decision.status === 'expired'
+        ? 'This saved case has expired.' : 'The original case receipt is unavailable.');
       const observed = await projectDisposition(project.id, { ...address, request: { action: 'read_case_detail', record_id: decision.evidence_id } });
       if (!current()) return;
-      if (observed.status !== 'case_run_detail') throw Error('The original case receipt is unavailable.');
+      if (observed.status === 'case_unavailable') throw Error(caseReason[observed.reason]);
+      if (observed.status !== 'case_run_detail') throw Error(observed.status === 'expired'
+        ? 'The original case receipt has expired.' : 'The original case receipt is unavailable.');
+      if (observed.receipt.case_id !== caseId) throw Error('The returned receipt does not match this decision.');
       setReceipt(observed);
     } catch (error) {
       if (current()) setReceiptProblem(workbenchReadProblem(error, 'opening the original receipt'));
@@ -92,7 +98,7 @@ function SelectedRecord({ project, record, detail, close, retry }: {
     <div class="wb-actions">
       {detail?.saved && isDecision && <button type="button" data-help-action="record-details" onClick={() => setNote(!note)}>
         {note ? 'Hide saved decision' : 'Open saved decision'}</button>}
-      {isCase && <button type="button" aria-expanded={receiptOpen} onClick={() => void openReceipt()}>
+      {caseId && <button type="button" aria-expanded={receiptOpen} onClick={() => void openReceipt()}>
         {receiptOpen ? 'Hide receipt' : 'Open receipt'}</button>}
       {detail?.saved && <button type="button" aria-expanded={exporting} onClick={() => setExporting(!exporting)}>
         {exporting ? 'Close export' : 'Export record…'}</button>}
@@ -102,7 +108,7 @@ function SelectedRecord({ project, record, detail, close, retry }: {
     {receiptOpen && <section aria-label="Original case receipt">
       {receiptProblem ? <p role="alert">{receiptProblem}</p> : receipt ? <>
         <p>Recorded run {receipt.run_id}</p>
-        <p>{receipt.availability.status === 'qualified' ? 'Receipt available' : 'Receipt unavailable'}</p>
+        <p>{receipt.availability.status === 'qualified' ? 'Receipt available' : caseReason[receipt.availability.reason]}</p>
         {ui.TechnicalDetails({ value: receipt, filename: 'airk-case-receipt.json' })}
       </> : <p role="status">Opening the original receipt…</p>}
     </section>}
