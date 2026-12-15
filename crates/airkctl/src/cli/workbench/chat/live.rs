@@ -1651,14 +1651,22 @@ impl Chat {
                 "Settle the current turn before changing clients.",
             ));
         }
-        let client = Self::client_route(adapter)?;
+        self.use_client(cx, Self::client_route(adapter)?)
+    }
+
+    fn use_client(
+        &mut self,
+        cx: &mut Context,
+        client: airk_core::workbench_owner::WorkbenchClientCapability,
+    ) -> Result<(), ErrorLine> {
+        let (first, past) = (self.adapter.is_empty(), self.edit_mode());
         self.permission = if client.edit_modes.is_empty() {
             None
         } else {
             Some(permissions::query(
                 &mut self.owner,
                 &self.scope,
-                adapter,
+                &client.adapter_id,
                 None,
             )?)
         };
@@ -1675,7 +1683,12 @@ impl Chat {
         self.adapter = client.adapter_id;
         self.draft.destination = client.destination;
         self.allow_subagents = false;
-        self.edit(cx)
+        let previewed = self.edit(cx);
+        // Said last, so that a long preview does not push it out of view.
+        if first || self.edit_mode() != past {
+            console_write(writeln!(cx.io.stderr, "{}", self.permission_after(past)))?;
+        }
+        previewed
     }
 
     fn child_policy(&mut self, cx: &mut Context, enable: bool) -> Result<(), ErrorLine> {

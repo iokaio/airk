@@ -144,7 +144,7 @@ impl Chat {
         mode_label(self.edit_mode())
     }
 
-    /// Say what a reopened conversation may do before its next preview.
+    /// Say what a reopened conversation, or another agent, may do before the next preview.
     pub(super) fn permission_after(&self, past: Option<EditMode>) -> String {
         let now = self.edit_mode();
         if self.adapter.is_empty() {

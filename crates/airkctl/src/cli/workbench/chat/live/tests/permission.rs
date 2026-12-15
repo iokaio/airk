@@ -150,9 +150,28 @@ fn changing_the_saved_preference_keeps_read_only_on() {
     );
 }
 
+fn capability(
+    adapter: &str,
+    edit_modes: Vec<EditMode>,
+) -> airk_core::workbench_owner::WorkbenchClientCapability {
+    airk_core::workbench_owner::WorkbenchClientCapability {
+        permission: None,
+        vendor_version: None,
+        adapter_id: adapter.into(),
+        adapter_version: "fixture".into(),
+        destination: "fixture agent".into(),
+        executable: Some("agent.exe".into()),
+        available: true,
+        edit_modes,
+        status_label: None,
+        write_root_enforced: false,
+        children_available: false,
+        billing: WorkbenchBilling::Unknown,
+    }
+}
+
 #[test]
 fn read_only_stays_on_for_an_agent_that_cannot_enforce_it() {
-    use airk_core::workbench_owner::WorkbenchClientCapability;
     let root = tempfile::tempdir().unwrap();
     let settings = Arc::new(Mutex::new(policy(None, true)));
     let mut chat = conversation(root.path(), &settings);
@@ -161,20 +180,7 @@ fn read_only_stays_on_for_an_agent_that_cannot_enforce_it() {
         (vec![EditMode::FullAccess, EditMode::ReadOnly], true),
         (vec![EditMode::FullAccess], false),
     ] {
-        chat.clients = vec![WorkbenchClientCapability {
-            permission: None,
-            vendor_version: None,
-            adapter_id: "codex".into(),
-            adapter_version: "fixture".into(),
-            destination: "fixture agent".into(),
-            executable: Some("codex.exe".into()),
-            available: true,
-            edit_modes,
-            status_label: None,
-            write_root_enforced: false,
-            children_available: false,
-            billing: WorkbenchBilling::Unknown,
-        }];
+        chat.clients = vec![capability("codex", edit_modes)];
         let text = run(&mut chat, "/mode").1;
         assert!(text.starts_with("Read only (this conversation)."), "{text}");
         assert_eq!(
@@ -183,6 +189,149 @@ fn read_only_stays_on_for_an_agent_that_cannot_enforce_it() {
         );
         assert_eq!(chat.edit_mode(), offered.then_some(EditMode::ReadOnly));
     }
+}
+
+/// Pick an agent as `/client` does. Its preview fails here, because no service answers.
+fn pick(chat: &mut Chat, offered: Vec<EditMode>) -> String {
+    let mut stdin = Cursor::new([]);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+    chat.use_client(&mut cx, capability("claude", offered))
+        .unwrap_err();
+    String::from_utf8(stderr).unwrap()
+}
+
+#[test]
+fn another_agent_gets_its_own_permission_and_a_change_is_said() {
+    const UNAVAILABLE: &str =
+        "Permission unavailable. Choose one with /mode before the next preview.";
+    let root = tempfile::tempdir().unwrap();
+    let every = vec![
+        EditMode::FullAccess,
+        EditMode::Automatic,
+        EditMode::AskBeforeEditing,
+        EditMode::ReadOnly,
+    ];
+    for (choice, saved, offered, now, said) in [
+        (
+            "/mode ask",
+            Level::FullAccess,
+            every.clone(),
+            Some(EditMode::FullAccess),
+            "Permission changed from Ask before editing to Full access.",
+        ),
+        (
+            "/mode full",
+            Level::Automatic,
+            every.clone(),
+            Some(EditMode::Automatic),
+            "Permission changed from Full access to Edit automatically.",
+        ),
+        (
+            "/mode ask",
+            Level::AskBeforeEditing,
+            every.clone(),
+            Some(EditMode::AskBeforeEditing),
+            "",
+        ),
+        (
+            "/mode read-only",
+            Level::FullAccess,
+            every.clone(),
+            Some(EditMode::ReadOnly),
+            "",
+        ),
+        // This agent cannot enforce Read only, which stays on.
+        (
+            "/mode read-only",
+            Level::FullAccess,
+            vec![EditMode::FullAccess],
+            None,
+            UNAVAILABLE,
+        ),
+        // Nothing is known about what this agent can do.
+        ("/mode ask", Level::FullAccess, vec![], None, UNAVAILABLE),
+    ] {
+        let settings = Arc::new(Mutex::new(policy(Some(Level::FullAccess), true)));
+        let mut chat = conversation(root.path(), &settings);
+        run(&mut chat, choice).0.unwrap();
+        chat.clients = vec![
+            capability("codex", every.clone()),
+            capability("claude", offered.clone()),
+        ];
+        let mut other = policy(Some(saved), true);
+        other.agent = AgentCli::Claude;
+        chat.owner.fixture_exchange = Some(Box::new(move |request| match request {
+            Request::ReviewPermission(query) => {
+                assert_eq!((query.agent, query.draft), (AgentCli::Claude, None));
+                Outcome::PermissionReviewed {
+                    review: other.review(None, &ALL_LEVELS),
+                }
+            }
+            Request::CloseOwner {} => Outcome::OwnerClosed {},
+            _ => panic!("unexpected owner request"),
+        }));
+        let text = pick(&mut chat, offered);
+        assert_eq!(chat.adapter, "claude");
+        assert_eq!(chat.edit_mode(), now, "{choice}");
+        assert_eq!(text.trim_end(), said, "{choice}");
+    }
+}
+
+#[test]
+fn the_first_agent_of_a_conversation_says_its_permission() {
+    let root = tempfile::tempdir().unwrap();
+    for (offered, said) in [
+        (vec![EditMode::Automatic], "Permission: Edit automatically."),
+        (
+            vec![],
+            "Permission unavailable. Choose one with /mode before the next preview.",
+        ),
+    ] {
+        let settings = Arc::new(Mutex::new(policy(None, true)));
+        let mut chat = conversation(root.path(), &settings);
+        chat.adapter.clear();
+        chat.mode = None;
+        chat.permission = None;
+        let mut other = policy(Some(Level::Automatic), true);
+        other.agent = AgentCli::Claude;
+        chat.owner.fixture_exchange = Some(Box::new(move |request| match request {
+            Request::CloseOwner {} => Outcome::OwnerClosed {},
+            _ => Outcome::PermissionReviewed {
+                review: other.review(None, &ALL_LEVELS),
+            },
+        }));
+        assert_eq!(pick(&mut chat, offered).trim_end(), said);
+    }
+}
+
+#[test]
+fn an_agent_whose_permission_cannot_be_read_is_not_chosen() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = Arc::new(Mutex::new(policy(Some(Level::FullAccess), true)));
+    let mut chat = conversation(root.path(), &settings);
+    run(&mut chat, "/mode ask").0.unwrap();
+    chat.owner.fixture_exchange = Some(Box::new(|request| match request {
+        Request::CloseOwner {} => Outcome::OwnerClosed {},
+        _ => Outcome::Refused {
+            code: "workbench_permission_policy_unavailable".into(),
+            retryable: true,
+        },
+    }));
+    assert_eq!(pick(&mut chat, vec![EditMode::FullAccess]), "");
+    assert_eq!(chat.adapter, "codex");
+    assert_eq!(chat.edit_mode(), Some(EditMode::AskBeforeEditing));
 }
 
 /// Reopen the way `Chat::open` does: the kept options and a review of the fresh policy.

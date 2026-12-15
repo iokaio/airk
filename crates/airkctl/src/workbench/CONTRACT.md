@@ -375,6 +375,11 @@ level. `/mode` shows it as the current choice, apart from the saved preference.
 revoking a saved setting and choosing another agent leave Read only on. An agent
 that cannot enforce it gets no preview until the person chooses again.
 
+Another agent that the person chooses with `/client` gets its own saved
+permission, as in the browser and VS Code. If the permission is then different
+or unavailable, the terminal says so after the preview. If it cannot be read,
+the earlier agent and its permission stay.
+
 A window that replaces the terminal's conversation, after a reconnect or a
 return from index setup, keeps the person's permission choice and reviews it
 against the fresh policy. If that policy or agent offers only a stricter level,
