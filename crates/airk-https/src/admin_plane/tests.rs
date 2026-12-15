@@ -461,7 +461,6 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
     for (method, target) in [
         ("GET", "/admin/launch"),
         ("POST", "/admin/api/v1/session"),
-        ("POST", "/admin/api/v1/session/logout"),
         ("POST", "/admin/api/v1/workbench/bootstrap"),
         ("POST", "/admin/api/v1/workbench/renew"),
     ] {

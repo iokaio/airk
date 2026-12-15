@@ -25,7 +25,7 @@ import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
 import { guidedEvidenceAction } from './EvidenceToolsScreen';
 import { isGuidedEvidenceRoute } from './guidedEvidence';
 import { PreparedActions } from './preparedActions';
-import { browserServiceUnreachable, observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
+import { browserServiceUnreachable, observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, sendBrowserPost, serviceInstanceOf, type CallResult } from './api';
 import { endsSession } from './envelope';
 import { presentationComponents } from '../../ui/src/presentation';
 import { PageVisible } from './pageVisibility';
@@ -455,6 +455,27 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
     return () => { checking?.abort(); unsubscribe(); };
   }, [browser]);
 
+  const pendingSignOut = useRef<BrowserSession>();
+  const [signOut, setSignOut] = useState<{ owner: BrowserSession; state: 'pending' | 'unconfirmed' }>();
+  const signOutState = signOut?.owner === session ? signOut?.state : undefined;
+  const signOutBrowser = async (): Promise<void> => {
+    if (session?.kind !== 'browser' || currentSession() !== session || pendingSignOut.current) return;
+    pendingSignOut.current = session;
+    setSignOut({ owner: session, state: 'pending' });
+    try {
+      const reply = await sendBrowserPost('/admin/api/v1/session/logout', undefined, AbortSignal.timeout(5_000));
+      if (currentSession() !== session) return;
+      if (reply.status === 204) {
+        setSignOut(undefined);
+        dropSession('logged_out');
+      } else setSignOut({ owner: session, state: 'unconfirmed' });
+    } catch {
+      if (currentSession() === session) setSignOut({ owner: session, state: 'unconfirmed' });
+    } finally {
+      pendingSignOut.current = undefined;
+    }
+  };
+
   const endWith = (next: Gate): void => {
     setGate(next);
     void logout();
@@ -469,10 +490,19 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   };
 
   const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management', undefined,
-    browser && session !== null ? <button type="button" class="sign-out" onClick={() => endWith({ kind: 'logged_out' })}>Sign out</button> : null);
+    browser && session !== null ? <button type="button" class="sign-out" aria-describedby="browser-sign-out-note"
+      disabled={signOutState === 'pending'} onClick={() => void signOutBrowser()}>
+      {signOutState === 'pending' ? 'Signing out…' : 'Sign out'}
+    </button> : null);
 
   return (
-    <>{titleBar}<div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
+    <>{titleBar}
+    {browser && session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
+      Signing out closes access in every AIRK tab in this browser. Run <code>airk open</code> to open AIRK again.
+      {' '}Any agent already working keeps running. Reopen AIRK to answer its permission questions.
+      {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
+    </div>}
+    <div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
       <header class={browser ? 'admin-mobile-menu' : undefined}>
         {!browser && <span class="muted instance">Local service</span>}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>

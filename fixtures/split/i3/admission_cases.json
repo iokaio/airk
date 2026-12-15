@@ -84,12 +84,6 @@
    }
   },
   {
-   "target": "/admin/api/v1/session/logout",
-   "expect": {
-    "match": "not_found"
-   }
-  },
-  {
    "target": "/admin/api/v1/call/storage.purge",
    "expect": {
     "match": "route",

@@ -1048,7 +1048,6 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     assert!(shell.header("set-cookie").is_none());
     for target in [
         "/admin/api/v1/session",
-        "/admin/api/v1/session/logout",
         "/admin/api/v1/workbench/bootstrap",
         "/admin/api/v1/workbench/renew",
     ] {
@@ -1059,6 +1058,20 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
         );
         assert!(retired.header("set-cookie").is_none());
     }
+    let logout = api("/admin/api/v1/session/logout", &authenticated, "")?;
+    assert_eq!(logout.status, 204);
+    assert_eq!(
+        logout.header("set-cookie"),
+        Some("airk_local=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0")
+    );
+    assert!(logout.body.is_empty());
+    let browser = exchange(
+        port,
+        http_request("GET", "/admin", &[("Host", host.as_str())], ""),
+    )?;
+    assert_eq!(browser.status, 401);
+    assert!(String::from_utf8_lossy(&browser.body).contains("airk open"));
+    // An independent profile still holds the credential from its launch.
     let health = api(
         "/admin/api/v1/call/service.health",
         &authenticated,

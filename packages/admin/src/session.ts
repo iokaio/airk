@@ -11,7 +11,7 @@ export type BrowserSession = Readonly<{
   previousExit?: PreviousServiceExit;
 }>;
 export type Session = BrowserSession | NativeUiSession;
-export type SessionEnd = 'expired' | 'service-unreachable';
+export type SessionEnd = 'expired' | 'service-unreachable' | 'logged_out';
 
 let current: Session | null = null;
 let stopNativeObservation: (() => void) | null = null;

@@ -12,7 +12,7 @@ export const projectBase = '/admin/spaces/' + project;
 export const projectsPage = '/admin/spaces/service/manage/projects';
 export const indexLibrary = '/admin/spaces/service/manage/index-library';
 
-export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult, exchange } = {}) {
+export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult, exchange, logout } = {}) {
   const index = indexes[0];
   const description = describe([{ ...index, root: projectRoot, name: 'Payout export' }], { state, name: projectName });
   const response = {
@@ -39,6 +39,11 @@ export async function projectShellFixture(files, { state = 'catalogued', beforeD
     }
     if (request.method === 'GET' && path.startsWith('/admin/spaces/')) {
       return reply.writeHead(200, Object.fromEntries(csp.kinds.shell)).end(assets.get('index.html').bytes);
+    }
+    if (request.method === 'POST' && path === '/admin/api/v1/session/logout' && logout) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      return logout({ method: request.method, path: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() }, reply);
     }
     if (request.method === 'POST' && path.startsWith('/admin/api/v1/')) {
       const operation = path.split('/').at(-1);

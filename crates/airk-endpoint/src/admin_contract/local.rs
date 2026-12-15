@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod workbench;
 
+pub const SESSION_LOGOUT: &str = "/admin/api/v1/session/logout";
 pub const PROJECT_PICKER: &str = "/admin/spaces/service/manage/index-library";
 pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
 pub const RESULT_EXPORT_OPERATION: &str = "workbench.result.export";
@@ -70,6 +71,7 @@ pub enum Screen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalRoute<'a> {
     Picker,
+    Logout,
     Shell { space: Space, screen: Screen },
     Asset(&'a str),
     Call { space: Space, operation: &'a str },
@@ -78,7 +80,7 @@ pub enum LocalRoute<'a> {
 
 impl LocalRoute<'_> {
     pub fn is_api(&self) -> bool {
-        matches!(self, Self::Call { .. } | Self::Events { .. })
+        matches!(self, Self::Logout | Self::Call { .. } | Self::Events { .. })
     }
 
     /// The event handler checks the decoded audience before consulting a provider.
@@ -180,6 +182,7 @@ pub fn route(target: &str) -> Option<LocalRoute<'_>> {
     }
     match target {
         "/admin" | "/admin/" => return Some(LocalRoute::Picker),
+        SESSION_LOGOUT => return Some(LocalRoute::Logout),
         "/admin/api/v1/events" => {
             return Some(LocalRoute::Events {
                 space: Space::Service,
@@ -319,6 +322,7 @@ pub fn admit_transport(request: &LocalRequest<'_>, api: Option<bool>) -> Result<
             return Err(AdminCode::AdminMalformedRequest);
         }
         let limit = match route(request.target) {
+            Some(LocalRoute::Logout) => 0,
             Some(LocalRoute::Call { operation, .. }) => project_call_body_limit(operation),
             _ => MAX_REQUEST_BODY_BYTES,
         };

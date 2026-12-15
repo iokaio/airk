@@ -473,6 +473,13 @@ impl AdminPlane {
                 refusal(code)
             };
         }
+        if matches!(scoped, Some(contract::local::LocalRoute::Logout)) {
+            return if credential == Ok(access::Credential::Cookie) {
+                access::logout(request.into_body()).await
+            } else {
+                refusal(AdminCode::AdminSessionInvalid)
+            };
+        }
         if facts.target.starts_with("/admin/spaces/")
             || facts.target.starts_with("/admin/api/v1/spaces/")
             || matches!(

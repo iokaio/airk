@@ -160,7 +160,10 @@ remains unavailable until its record provider is admitted.
   responses use `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
   Failed browser navigation shows a 401 static page with `airk open` or the
   exact bookmark command. API failures use the I3 refusal envelope.
-  The retired `/admin/launch`, logout, bootstrap, and renewal routes return 404.
+  Under decision 142, `POST /admin/api/v1/session/logout` accepts only
+  the browser cookie with the ordinary Admin POST admission checks. It
+  takes no parameters or body and returns 204 with the cookie expired.
+  The retired `/admin/launch`, `/admin/api/v1/session`, bootstrap, and renewal routes return 404.
   Keep typed project,
   selection, event and mutation-recovery identities. They have exact
   native scope and resource custody. No ID authenticates a browser.

@@ -561,6 +561,10 @@
     ],
     [
       "/admin/api/v1/session/logout",
+      "logout"
+    ],
+    [
+      "/admin/api/v1/session/logout?next=help",
       "missing"
     ],
     [

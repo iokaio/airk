@@ -1072,13 +1072,19 @@ critical finding stops for the user.**
 | `/admin/launch` | GET | no | Static entry page for the code exchange (§4.5) |
 | `/admin/assets/<name>` | GET | no | Embedded files looked up by exact name in the sealed inventory; no filesystem path, so no traversal |
 | `/admin/api/v1/session` | POST | no (code) | Exchange code → cookie + anti-forgery token |
-| `/admin/api/v1/session/logout` | POST | yes | End session |
+| `/admin/api/v1/session/logout` | POST | valid browser cookie | Expire that cookie under decision 142. No parameters or body. |
 | `/admin/api/v1/call/<operation>` | POST | yes | Every read and mutation in the operation table |
 | `/admin/api/v1/events` | POST | yes | Bounded streamed NDJSON (fetch stream, so the anti-forgery header can be sent) |
 
 Any other path under `/admin` → 404. Path rules: ASCII only; refuse `..`,
 `%2e`, `%2f`, `%5c`, backslash, `//`, trailing dot segments, query on API
 routes.
+
+Decision 142 restores only the browser logout route. It uses the current local
+Host, Origin, Fetch Metadata, `X-AIRK-Request` and same-account admission rules.
+Success returns 204 and expires the browser cookie using its existing scope and
+attributes. Refusal sets no cookie. Logout does not rotate the token, revoke other
+browser profiles, affect Bearer or MCP clients, or cancel work.
 
 ### 4.3 Operation table schema
 

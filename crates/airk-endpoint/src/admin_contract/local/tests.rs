@@ -43,7 +43,8 @@ fn document() -> Value {
             [event_path, "project_events"],
             ["/admin/launch", "missing"],
             ["/admin/api/v1/session", "missing"],
-            ["/admin/api/v1/session/logout", "missing"],
+            ["/admin/api/v1/session/logout", "logout"],
+            ["/admin/api/v1/session/logout?next=help", "missing"],
             ["/admin/api/v1/workbench/bootstrap", "missing"],
             ["/admin/api/v1/workbench/renew", "missing"]
         ],
@@ -113,6 +114,7 @@ fn local_trust_cases() {
         let outcome = match route(target) {
             None => "missing",
             Some(LocalRoute::Picker) => "picker",
+            Some(LocalRoute::Logout) => "logout",
             Some(LocalRoute::Asset(_)) => "asset",
             Some(LocalRoute::Shell {
                 space: Space::Service,

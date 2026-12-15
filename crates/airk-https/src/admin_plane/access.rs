@@ -139,17 +139,40 @@ impl BrowserAccess {
         let Ok(location) = HeaderValue::from_str(&launch.target) else {
             return refusal(AdminCode::AdminInternal);
         };
-        let Ok(mut cookie) = HeaderValue::from_str(&format!(
-            "{COOKIE_NAME}={}; HttpOnly; SameSite=Strict; Path=/admin; Max-Age={MAX_AGE}",
-            launch.cookie
-        )) else {
+        let Ok(cookie) = browser_cookie(&launch.cookie, MAX_AGE) else {
             return refusal(AdminCode::AdminInternal);
         };
-        cookie.set_sensitive(true);
         headers.insert(header::LOCATION, location);
         headers.insert(header::SET_COOKIE, cookie);
         response
     }
+}
+
+fn browser_cookie(
+    value: &str,
+    max_age: u32,
+) -> Result<HeaderValue, http::header::InvalidHeaderValue> {
+    let mut cookie = HeaderValue::from_str(&format!(
+        "{COOKIE_NAME}={value}; HttpOnly; SameSite=Strict; Path=/admin; Max-Age={max_age}"
+    ))?;
+    cookie.set_sensitive(true);
+    Ok(cookie)
+}
+
+pub(super) async fn logout<B>(body: B) -> HttpResponse
+where
+    B: Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    if let Err(code) = read_body(body, 0).await {
+        return refusal(code);
+    }
+    let Ok(cookie) = browser_cookie("", 0) else {
+        return refusal(AdminCode::AdminInternal);
+    };
+    let mut response = respond(204, ResponseKind::Api, None, Bytes::new());
+    response.headers_mut().insert(header::SET_COOKIE, cookie);
+    response
 }
 
 fn proof_digest(proof: &str) -> [u8; 32] {

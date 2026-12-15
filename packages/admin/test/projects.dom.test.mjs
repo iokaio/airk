@@ -6,6 +6,7 @@ import test from 'node:test';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { catalogControls } from './catalogSetup.mjs';
+import { person } from './person.mjs';
 import { indexLibrary, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
 
 const files = await adminBundle();
@@ -22,6 +23,50 @@ const named = (scope, name) => `[...document.querySelectorAll(${JSON.stringify(s
 const button = name => named('main button', name);
 const control = name => named('main button, main a', name);
 const menu = name => named('nav button', name);
+test('browser sign-out stays open after lost or refused replies and ends only after confirmation', options, async () => {
+  const seen = [];
+  let dropReply = false;
+  let received;
+  const fixture = await projectShellFixture(files, { logout: (request, reply) => {
+    seen.push(request);
+    if (dropReply) reply.destroy();
+    else received(reply);
+  } });
+  let browser;
+  try {
+    browser = await browserHarness();
+    const { see, press } = person(browser);
+    await browser.call('Page.navigate', { url: fixture.origin + indexLibrary });
+    const signOut = 'document.querySelector(".sign-out")';
+    await see('document.querySelector("#browser-sign-out-note")?.innerText.includes("every AIRK tab")');
+    assert.match(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'), /airk open.*permission questions/s);
+    const unconfirmed = () => see('document.querySelector("#browser-sign-out-note [role=alert]")?.innerText.includes("could not confirm sign-out")');
+    dropReply = true;
+    await press(signOut);
+    await unconfirmed();
+    // Chromium can repeat a request when the connection closes before headers.
+    // The handler is idempotent. Count the next two explicitly held requests.
+    const lostAttempts = seen.length;
+    assert.ok(lostAttempts >= 1);
+    dropReply = false;
+    for (const status of [403, 204]) {
+      const arrived = new Promise(resolve => { received = resolve; });
+      await press(signOut);
+      const reply = await arrived;
+      await see(signOut + '?.disabled && ' + signOut + '?.innerText.includes("Signing out")');
+      assert.equal(await browser.evaluate('!!document.querySelector(\'main[aria-label="Admin workspace"]\')'), true);
+      reply.writeHead(status).end();
+      if (status === 403) await unconfirmed();
+    }
+    await see(shows('You signed out'));
+    assert.equal(await browser.evaluate('!!document.querySelector(".sign-out")'), false);
+    assert.deepEqual(seen.map(({ method, path, headers, body }) => [method, path, headers['x-airk-request'], headers.origin, body]),
+      Array.from({ length: lostAttempts + 2 }, () => ['POST', '/admin/api/v1/session/logout', '1', fixture.origin, '']));
+  } finally {
+    try { await browser?.close(); } finally { await fixture.close(); }
+  }
+});
+
 const shows = text => `document.querySelector('main')?.innerText.includes(${JSON.stringify(text)})`;
 
 /** A catalog that holds one index, and the projects that contain it. */

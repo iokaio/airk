@@ -21,6 +21,12 @@ with `HttpOnly; SameSite=Strict; Path=/admin; Max-Age=34560000`, and returns
 303 to the stored path. Rotation invalidates the cookie and pending grants.
 The page at that path can be opened with a valid cookie across service restarts.
 Missing or invalid credentials on shell navigation return a static 401 page.
+Under decision 142, the admitted browser-only `POST /admin/api/v1/session/logout`
+takes no query or body and returns 204 with the same cookie name, scope and
+attributes and `Max-Age=0`. Refusals set no cookie. The handler changes no
+server state and leaves Bearer access, MCP, other profiles and running
+work intact. Repeating the request with a still-valid cookie only repeats the
+expiry header.
 
 The
 registered helper supplies project-scoped turn observations. Browser durable

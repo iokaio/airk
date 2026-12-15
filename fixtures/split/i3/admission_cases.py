@@ -88,7 +88,7 @@ def path_cases():
     yield path("/admin/assets/inter-latin_400.woff2", route({"kind": "asset", "name": "inter-latin_400.woff2"}))
     yield path("/admin/assets/" + "a" * 128, route({"kind": "asset", "name": "a" * 128}))
     yield path("/admin/api/v1/session", gone)
-    yield path("/admin/api/v1/session/logout", gone)
+    # Browser logout is in the scoped Rust-owned local_trust_cases.json.
     yield path("/admin/api/v1/call/storage.purge", route({"kind": "call", "operation": "storage.purge"}))
     yield path("/admin/api/v1/call/workbench.scoring_status",
                route({"kind": "call", "operation": "workbench.scoring_status"}))

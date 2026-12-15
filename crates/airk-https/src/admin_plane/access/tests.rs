@@ -208,6 +208,203 @@ async fn browser_access_semantics() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn browser_logout_expires_only_the_admitted_cookie() -> anyhow::Result<()> {
+    const LOGOUT: &str = "/admin/api/v1/session/logout";
+    let plane = AdminPlane::new(
+        Arc::new(|_| Box::pin(async { panic!("logout must not dispatch") })),
+        airk_core::identity::Incarnation::from_bytes([1; 16]),
+    );
+    let cookie = format!("{COOKIE_NAME}={}", derived_cookie(TEST_SECRET));
+    let bearer = format!("Bearer {TEST_SECRET}");
+    let send = |method: &str,
+                target: &str,
+                origin: &str,
+                credential: Option<(&str, &str)>,
+                request_header: bool,
+                fetch_site: &str,
+                proof: PeerProof,
+                body: &'static str| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(target)
+            .header(header::HOST, HOST);
+        if method == "POST" {
+            request = request
+                .header(header::ORIGIN, origin)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("sec-fetch-site", fetch_site);
+        }
+        if request_header {
+            request = request.header("x-airk-request", "1");
+        }
+        if let Some((name, value)) = credential {
+            request = request.header(name, value);
+        }
+        plane.handle(
+            request
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap(),
+            Some(ConnectionPeer::proven(proof)),
+            PORT,
+            false,
+        )
+    };
+    let valid = Some(("cookie", cookie.as_str()));
+    for (target, origin, credential, request_header, fetch_site, proof, body, status) in [
+        (
+            LOGOUT,
+            "http://foreign.invalid",
+            valid,
+            true,
+            "same-origin",
+            PeerProof::SameUser,
+            "",
+            403,
+        ),
+        (
+            LOGOUT,
+            ORIGIN,
+            valid,
+            false,
+            "same-origin",
+            PeerProof::SameUser,
+            "",
+            400,
+        ),
+        (
+            LOGOUT,
+            ORIGIN,
+            None,
+            true,
+            "same-origin",
+            PeerProof::SameUser,
+            "",
+            401,
+        ),
+        (
+            LOGOUT,
+            ORIGIN,
+            Some(("authorization", bearer.as_str())),
+            true,
+            "same-origin",
+            PeerProof::SameUser,
+            "",
+            401,
+        ),
+        (
+            LOGOUT,
+            ORIGIN,
+            valid,
+            true,
+            "same-site",
+            PeerProof::SameUser,
+            "",
+            403,
+        ),
+        (
+            LOGOUT,
+            ORIGIN,
+            valid,
+            true,
+            "same-origin",
+            PeerProof::OtherUser,
+            "",
+            403,
+        ),
+        (
+            LOGOUT,
+            ORIGIN,
+            valid,
+            true,
+            "same-origin",
+            PeerProof::SameUser,
+            "{}",
+            413,
+        ),
+        (
+            "/admin/api/v1/session/logout?next=help",
+            ORIGIN,
+            valid,
+            true,
+            "same-origin",
+            PeerProof::SameUser,
+            "",
+            404,
+        ),
+    ] {
+        let response = send(
+            "POST",
+            target,
+            origin,
+            credential,
+            request_header,
+            fetch_site,
+            proof,
+            body,
+        )
+        .await;
+        assert_eq!(response.status().as_u16(), status);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+    }
+    // Repeating the same admitted request returns the same expiry. It cannot
+    // revoke the cookie held by another browser or rotate the Bearer token.
+    for _ in 0..2 {
+        let reply = send(
+            "POST",
+            LOGOUT,
+            ORIGIN,
+            valid,
+            true,
+            "same-origin",
+            PeerProof::SameUser,
+            "",
+        )
+        .await;
+        assert_eq!(reply.status(), 204);
+        assert_eq!(
+            reply.headers().get_all(header::SET_COOKIE).iter().count(),
+            1
+        );
+        assert_eq!(
+            reply.headers()[header::SET_COOKIE],
+            format!("{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0")
+        );
+        assert_eq!(reply.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(reply.into_body().collect().await?.to_bytes().is_empty());
+    }
+    let reply = send(
+        "GET",
+        "/admin",
+        "",
+        None,
+        false,
+        "",
+        PeerProof::SameUser,
+        "",
+    )
+    .await;
+    assert_eq!(reply.status(), 401);
+    assert!(
+        std::str::from_utf8(&reply.into_body().collect().await?.to_bytes())?.contains("airk open")
+    );
+    for credential in [valid, Some(("authorization", bearer.as_str()))] {
+        let reply = send(
+            "GET",
+            PROJECT_PICKER,
+            "",
+            credential,
+            false,
+            "",
+            PeerProof::SameUser,
+            "",
+        )
+        .await;
+        assert_eq!(reply.status(), 200);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn local_records_bookmark_accepts_only_a_project_and_expiring_single_use_proof()
 -> anyhow::Result<()> {
     const TARGET: &str = "/admin/spaces/prj_11111111111111111111111111111111/workbench/records";

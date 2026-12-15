@@ -365,6 +365,12 @@
 .wk-title-bar .airk-appearance {
   gap: 10px;
 }
+.admin-sign-out-note {
+  padding: 6px 16px;
+  color: var(--wk-muted);
+  font-size: var(--airk-body-size);
+}
+.admin-sign-out-note p { margin: 4px 0 0; }
 .wk-title-bar .sign-out {
   min-height: var(--airk-control-height);
   padding: 2px 9px;

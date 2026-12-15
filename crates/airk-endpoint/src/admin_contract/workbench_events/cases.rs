@@ -242,7 +242,6 @@ fn document() -> Value {
         "removed_routes":[
             "/admin/launch",
             "/admin/api/v1/session",
-            "/admin/api/v1/session/logout",
             "/admin/api/v1/workbench/bootstrap",
             "/admin/api/v1/workbench/renew"
         ]
