@@ -366,7 +366,7 @@ async function launch() {
         let ui;
         try {
             const debug = await helpers.until(() => fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')
-                .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'private Management renderer', 25_000);
+                .catch(error => { if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error; }), 'private Management renderer', 25_000);
             const port = Number(debug.split(/\r?\n/)[0]);
             assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
             ui = await helpers.editorUi(port, Date.now() + (realFixture?.followUp ? 600_000 : 60_000));

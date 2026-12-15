@@ -49,7 +49,7 @@ async function wait(fn, label) {
 }
 try {
   const endpoint = await wait(() => readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')
-    .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'renderer');
+    .catch(error => { if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error; }), 'renderer');
   const port = Number(endpoint.split(/\r?\n/)[0]);
   assert.ok(Number.isSafeInteger(port) && port > 0 && port < 65536);
   ui = await uiHelpers.editorUi(port, limits);

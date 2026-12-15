@@ -1,5 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Chromium DevTools transport for the isolated DOM harness.
+import { watch } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/** Wait for the endpoint Chromium writes into its profile. `stopped` reports an early browser exit. */
+export async function readBrowserEndpoint(directory, stopped, { read = readFile, limit = 15000, recheck = 50 } = {}) {
+  const portFile = join(directory, 'DevToolsActivePort'), watcher = watch(directory);
+  let deadline, timer, settled = false;
+  try {
+    return await new Promise((ready, reject) => {
+      deadline = setTimeout(() => reject(Error('Browser endpoint deadline')), limit);
+      const observe = async () => {
+        try {
+          const [, port, browserEndpoint] =
+            /^(\d+)\r?\n(\/devtools\/browser\/[0-9a-f-]+)\s*$/i.exec(await read(portFile, 'utf8')) ?? [];
+          if (port) return ready({ port, browserEndpoint });
+        } catch (error) {
+          if (error.code === 'ENOENT') return;
+          // On Windows the file exists but cannot be read while Chromium still writes it.
+          if (error.code !== 'EBUSY') return reject(error);
+        }
+        if (settled) return;
+        // The file exists and is not complete. Its last write need not send another event.
+        clearTimeout(timer);
+        timer = setTimeout(observe, recheck);
+      };
+      watcher.on('change', observe);
+      watcher.once('error', reject);
+      stopped(reject);
+      void observe();
+    });
+  } finally {
+    settled = true;
+    clearTimeout(deadline);
+    clearTimeout(timer);
+    watcher.close();
+  }
+}
+
 function diagnosticUrl(url) {
   if (url === 'about:blank') return url;
   return URL.parse(url ?? '')?.origin ?? undefined;

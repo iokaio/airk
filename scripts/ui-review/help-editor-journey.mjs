@@ -111,7 +111,7 @@ const node = selector => 'document.querySelector(' + quote(selector) + ')';
 const panel = 'document.title === "AIRK Help" && !!document.querySelector("#help")';
 try {
   const endpoint = await uiHelpers.until(() => readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')
-    .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'private editor renderer', 20_000);
+    .catch(error => { if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error; }), 'private editor renderer', 20_000);
   const port = Number(endpoint.split(/\r?\n/)[0]);
   assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
   ui = await uiHelpers.editorUi(port, deadline);

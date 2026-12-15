@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { attachPageCdp, cdpCall, createFixtureTarget, pageEvents } from './browserCdp.mjs';
+import { attachPageCdp, cdpCall, createFixtureTarget, pageEvents, readBrowserEndpoint } from './browserCdp.mjs';
 
 class FakeSocket extends EventTarget {
   readyState = WebSocket.OPEN;
@@ -108,4 +111,24 @@ test('page attachment captures the initial frame and matches the navigation repl
     assert.equal(detail.recent_events.at(-2).reason, 'target_closed');
     return true;
   });
+});
+
+test('the browser endpoint is read again while Chromium still writes it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'airk-endpoint-'));
+  const refused = code => Object.assign(Error(code), { code });
+  const reader = (...steps) => async () => {
+    const step = steps.length > 1 ? steps.shift() : steps[0];
+    if (step instanceof Error) throw step;
+    return step;
+  };
+  try {
+    assert.deepEqual(await readBrowserEndpoint(directory, () => {}, {
+      read: reader(refused('EBUSY'), '', '9222\n', '9222\n/devtools/browser/0a-1b'), recheck: 1,
+    }), { port: '9222', browserEndpoint: '/devtools/browser/0a-1b' });
+    const ends = (read, stopped = () => {}) => readBrowserEndpoint(directory, stopped, { read, limit: 100, recheck: 1 });
+    await assert.rejects(ends(reader(refused('EACCES'))), { code: 'EACCES' });
+    await assert.rejects(ends(reader(refused('EBUSY'))), /Browser endpoint deadline/);
+    await assert.rejects(ends(reader(refused('ENOENT'))), /Browser endpoint deadline/);
+    await assert.rejects(ends(reader(refused('ENOENT')), fail => fail(Error('browser left'))), /browser left/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

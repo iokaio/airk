@@ -156,7 +156,7 @@ async function run(id) {
     await until('('+button+')?.getAttribute("aria-pressed")==="true"');
   }
   try {
-    const debug=await eventually(()=>readFile(path.join(profile,'DevToolsActivePort'),'utf8').catch(e=>{if(e.code!=='ENOENT')throw e;}),'editor renderer');
+    const debug=await eventually(()=>readFile(path.join(profile,'DevToolsActivePort'),'utf8').catch(e=>{if(!['ENOENT','EBUSY'].includes(e.code))throw e;}),'editor renderer');
     const port=Number(debug.split(/\r?\n/)[0]);
     assert.ok(Number.isInteger(port) && port>0 && port<65536);
     ui=await uiHelpers.editorUi(port,deadline);

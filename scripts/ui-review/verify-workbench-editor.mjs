@@ -130,7 +130,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
   try {
     const debugPath = join(profile, 'DevToolsActivePort');
     const endpoint = await until(() => readFile(debugPath, 'utf8').catch(cause => {
-      if (cause.code !== 'ENOENT') throw cause;
+      if (!['ENOENT', 'EBUSY'].includes(cause.code)) throw cause;
     }), 'private Code debugger', 25000);
     const port = Number(endpoint.split(/\r?\n/)[0]);
     assert.ok(Number.isSafeInteger(port) && port > 0 && port <= 65535);
