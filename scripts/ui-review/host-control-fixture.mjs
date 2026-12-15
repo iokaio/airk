@@ -204,7 +204,7 @@ export async function runHostControlFixture({ project, client, control, folder, 
         const host = { windowScope, trusted: () => true };
         registerImpactManagement(host, airing, async (origin, text) => { interaction.attachment = { origin, text }; });
         const recipe = () => manageWorkbenchRecipes(airing, host, () => true);
-        await exercise('Open the authenticated Local records bookmark', { choices: ['Import saved searches and guides'],
+        await exercise('Open the authenticated Records bookmark', { choices: ['Import saved searches and guides'],
             notices: ['Open browser Workbench'] }, async () => {
             const path = '/admin/spaces/' + project + '/workbench/records';
             await manageWorkbenchRecipes({ ...airing, async openAdmin(args) {
@@ -218,7 +218,7 @@ export async function runHostControlFixture({ project, client, control, folder, 
                         + ' && !!document.body && document.title !== "Open AIRK"');
                     interaction.bookmark = { path, boundToPrivateOrigin: true };
                 } catch {
-                    throw new Error('The private browser could not open the authenticated Local records page.');
+                    throw new Error('The private browser could not open the authenticated Records page.');
                 } finally {
                     await browser.close();
                 }
@@ -321,7 +321,7 @@ export async function runHostControlFixture({ project, client, control, folder, 
             'Full location detail', 'Add current result to outgoing context'], inputs: ['wb_probe'] });
         await exercise('Explain disabled related read', related(), async () => run('workbench'), record => {
             const state = record.states.at(-1);
-            assert.equal(record.panels[0].location.page, 'Evidence desk');
+            assert.equal(record.panels[0].location.page, 'Evidence');
             assert.equal(state.phase, 'error');
             assert.equal(state.diagnostic.code, 'tool_disabled');
             const guidance = presentError(state.diagnostic, { dispatch: 'read' });

@@ -98,15 +98,9 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     if(architect){
       await indexedSource('QA exports','QA-17','runs/qa-17.md');
       await indexedSource('QA exports','AMBER LANTERN','out/manuscript-old.docx');
-      if (browser) {
-        await navigation('Context');
-        await openDisclosure('Compare sources');
-        await click('.wk-review-launch');
-      } else {
-        await navigation('Records');
-        await openDisclosure('New review');
-        await interact('[...document.querySelectorAll("main button")].find(x=>x.textContent==="Compare two options and record a decision").click()');
-      }
+      await navigation('Records');
+      await openDisclosure('New review');
+      await interact('[...document.querySelectorAll("main button")].find(x=>x.textContent.includes("Compare two options")).click()');
     } else {
       await indexedSource('QA exports','QA-18','runs/qa-18.md');
       if (browser) {
@@ -152,8 +146,7 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       assert.ok(await read(activity+'.querySelector(":scope > details")?.textContent.includes('+q(expectedContext)+')'),'Missing sent context receipt in Tool activity details');
       assert.equal(await read(activity+'.querySelector("ol.events")?.textContent.includes("Sent with this turn")'),false);
       assert.equal(await read(activity+'.querySelectorAll("ol.events li small").length'),0);
-      const route=architect?'Context':'Records';
-      assert.equal(await read('document.querySelector("nav[aria-label=\\"Workbench pages\\"] [aria-current=page] .wk-nav-label")?.textContent.trim()'),route);
+      assert.equal(await read('document.querySelector("nav[aria-label=\\"Workbench pages\\"] [aria-current=page] .wk-nav-label")?.textContent.trim()'),'Records');
     } else {
       assert.equal(await read(activity+'.querySelector(".wk-packet-summary")?.textContent'),expectedContext);
       assert.equal(await read(activity+'.querySelector("ul")?.textContent.includes("Sent with this turn")'),false);

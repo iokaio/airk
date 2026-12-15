@@ -2,7 +2,6 @@
 // Exercise the browser Workbench in a real authenticated I4 fixture.
 import assert from 'node:assert/strict';
 import { person } from '../../packages/admin/test/person.mjs';
-import { exerciseClaimSelections, nativeClaimPassages } from './workbench-claims-journey.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { watch } from 'node:fs';
@@ -34,7 +33,7 @@ async function choose(browser, wait, selector, text) {
     + q(text) + ').value; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
 }
 
-export async function seedSweepFiles({ client, control, folder, project, notes = false }) {
+export async function seedSweepFiles({ client, control, folder, project, notes = false, lines = false, long = 0 }) {
   const fixture = join(folder, 'workbench-sweep');
   await mkdir(fixture);
   const files = 104;
@@ -44,6 +43,12 @@ export async function seedSweepFiles({ client, control, folder, project, notes =
   // More headings than one page of a Documents search holds.
   if (notes) await writeFile(join(fixture, 'steps.md'), '# Fictional checklist\n\n'
     + Array.from({ length: 40 }, (_, number) => '## Checklist step ' + String(number + 1).padStart(2, '0') + '\n\nFictional work.\n').join('\n'), { flag: 'wx' });
+  // Lines that can each be an item of Context.
+  if (lines) await writeFile(join(fixture, 'lines.md'), '# Fictional log\n'
+    + Array.from({ length: 170 }, (_, number) => 'Fictional entry ' + String(number + 1).padStart(3, '0') + '.\n').join(''), { flag: 'wx' });
+  // Passages that are each some KB long.
+  await Promise.all(Array.from({ length: long }, (_, number) => writeFile(join(fixture, 'long-' + String(number).padStart(3, '0') + '.md'),
+    '# wb_long ' + number + '\n\n' + Array.from({ length: 30 }, (_, line) => 'Fictional wb_long paragraph ' + number + ', sentence ' + line + ', with words that take up room.\n').join(''), { flag: 'wx' })));
   const options = { cwd: folder, windowsHide: true, timeout: 30000, maxBuffer: 1048576 };
   const registry = await run(client, ['projects', '--runtime-dir', control, '--output', 'json'], options);
   const projects = JSON.parse(registry.stdout).projects;
@@ -102,41 +107,6 @@ export async function verifyBrowserControls(modes, ctx) {
     await wait('location.pathname === ' + q(chosen.path) + ' && ' + active('Search'));
     await wait(projectTitle + ' === ' + q(chosen.name));
     return chosen;
-  }
-  if (modes.has('conflicts')) {
-    await check('Browser compares only selected native citations', async () => {
-      await reset();
-      const admitted = await browser.evaluate(projectTitle);
-      await click(rail('Context'));
-      await wait(active('Context'));
-      await click(named('.wk-work button', 'Search the project'));
-      await wait(active('Search'));
-      // A Code result has the name of the definition as its title. A passage has the name of its file.
-      await choose(browser, wait, element('select[data-help-action=search-type]'), 'Code');
-      for (const { query, path } of nativeClaimPassages) {
-        const after = requests.length;
-        await search(query);
-        const row = '[...document.querySelectorAll(".wk-result")].find(node=>'
-          + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(path)
-          + ') && node.querySelector(".wk-result-title")?.textContent === ' + q(query) + ')';
-        await compareRead('Native result for ' + query, '"query":"' + query + '"', path, after);
-        await click(row + '?.querySelector(".wk-result-add")');
-        await wait(row + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"');
-        await compareRead('Indexed lines collected from ' + path, '"airk_read_file"', path, after);
-      }
-      await click(rail('Context'));
-      await wait(active('Context'));
-      const compare = named('main summary', 'Compare sources');
-      await click(compare);
-      await wait('(' + compare + ')?.parentElement.open');
-      const titles = await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate },
-        nativeClaimPassages.map(({ path }) => path));
-      assert.deepEqual(titles, nativeClaimPassages.map(({ query }) => query));
-      await click(element('.wk-claims .airk-empty-state button'));
-      await wait(active('Search'));
-      assert.equal(await browser.evaluate(projectTitle), admitted);
-      publicCase('Browser zero, partial, complete and cleared claim selections', { titles, project: admitted });
-    });
   }
   if (modes.has('navigation')) {
     await check('Browser navigation roster', async () => {
@@ -331,34 +301,6 @@ export async function verifyBrowserControls(modes, ctx) {
       await shown(element('.wk-work'), recorded.record.title);
       await compareRead('Browser reopens the named record permalink in the same project',
         native => native.operation === 'search.call' && native.payload.includes('"view":"detail"'), recorded.record.title, bookmarkRead);
-    });
-  }
-  if (modes.has('evidence')) {
-    await check('Browser native partial evidence and continuation', async () => {
-      await reset();
-      await click(rail('Evidence'));
-      await wait(active('Evidence'));
-      const area = element('[aria-label="Project evidence"]');
-      await choose(browser, wait, area + '?.querySelector("select")', 'combined2');
-      const form = area + '?.querySelector("form:has(input)")';
-      await choose(browser, wait, form + '?.querySelector("select")', 'Find a symbol');
-      await fill(form + '?.querySelector("input")', 'wb_page');
-      const start = requests.length;
-      await click(form + '?.querySelector("button[type=submit]")');
-      const first = await compareRead('Browser Evidence observes the first partial native symbol page',
-        '"airk_symbols"', 'workbench-sweep/', start);
-      assert.ok(first.ranking.length);
-      const records = element('[aria-label="Evidence results"]');
-      await shown(records, 'Partial evidence');
-      await shown(records, 'Indexed version');
-      const count = await browser.evaluate(records + '.querySelectorAll(":scope > li").length');
-      const after = requests.length;
-      await click(named('.wk-work button', 'Load more evidence'));
-      const second = await compareRead('Browser Evidence loads the next qualified native symbol page',
-        '"airk_symbols"', 'workbench-sweep/', after);
-      assert.ok(second.ranking.length);
-      await wait(records + '?.querySelectorAll(":scope > li").length > ' + count);
-      publicCase('Browser Evidence retains the initial rows after Load more', { first: first.ranking.length, subsequent: second.ranking.length });
     });
   }
   if (modes.has('tree')) {

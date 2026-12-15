@@ -836,7 +836,7 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
         const reply = reading.envelope.result.result;
         assert.equal(reply.isError, true);
         assert.equal(reply.structuredContent.error.code, 'tool_disabled');
-        await browser.observed(panel + '?.innerText.includes("This evidence tool is off. Turn it on in Agent settings, then try again.")');
+        await browser.observed(panel + '?.innerText.includes("In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.")');
         assert.equal(await browser.evaluate(panel + '.innerText.includes("tool_disabled")'), false);
         statuses[key] = { passed: true, operation: tool, disposition: 'disabled explained', controls: await observeBrowserControls(browser) };
         continue;
@@ -1455,7 +1455,7 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
     }
     inventory.expiredSession = await expiredSession(browser, entry.origin, inventory.reachable?.checks);
     assert.deepEqual(errors, []);
-    assert.ok(Object.values(inventory.evidence ?? {}).every(test => test.passed), 'One or more native Evidence desk checks failed');
+    assert.ok(Object.values(inventory.evidence ?? {}).every(test => test.passed), 'One or more native Evidence checks failed');
     assert.deepEqual(inventory.reachable?.failures ?? [], [], 'One or more reachable-control journeys failed');
     complete = true;
   } catch (error) {

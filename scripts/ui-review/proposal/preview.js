@@ -75,7 +75,7 @@ if (area === 'Help') {
   group('Manage', ['indexes','jobs','service','agents'].map(id => [id,title(id)]));
   group('Settings', ['workspace','records','scoring'].map(id => [id,title(id)]));
 } else {
-  group('Workbench',[['workbench','Search'],['evidence','Evidence desk'],['records','Local records']]);
+  group('Workbench',[['workbench','Search'],['evidence','Evidence'],['records','Records']]);
   group('Manage',[['indexes','Indexes and sources'],['jobs','Jobs and logs'],['agents','Agents']]);
 }
 group('Open', [...(area === 'Workbench' ? [] : [['workbench','Workbench']]), ...(area === 'Management' ? [] : [['indexes','Management']]), ...(area === 'Help' ? [] : [['help-home','Help','help']])]);

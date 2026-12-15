@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise Workbench controls against the scoped native service in private Code.
 import assert from 'node:assert/strict';
-import { exerciseClaimSelections, nativeClaimPassages } from './workbench-claims-journey.mjs';
 
 const q = JSON.stringify;
 const element = selector => 'document.querySelector(' + q(selector) + ')';
@@ -96,43 +95,6 @@ export async function verifyEditorControls(modes, ctx) {
     await until(readPanel(management, 'document.querySelector("#title")?.innerText === "Projects"'),
       'editor Projects picker', 10000);
   };
-  if (modes.has('conflicts')) {
-    await check('Editor compares only selected native citations', async () => {
-      await showWorkbench();
-      const admitted = await waitForEditorProject(observe, until);
-      await activate('Context');
-      await click(named('.wk-work button', 'Search the project'));
-      await visible(active('Search'), 'Search from the empty Context page');
-      await chooseOption(element('select[data-help-action=search-type]'), 'code');
-      const collectedTitles = [];
-      for (const { query, path } of nativeClaimPassages) {
-        await runSearch(query);
-        const row = '[...document.querySelectorAll(\'ul[aria-label="Search results"] .wk-result\')].find(node => '
-          + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(path) + ') && node.querySelector(".wk-result-title")?.textContent === ' + q(query) + ')';
-        await visible(row, query);
-        const native = await readSearchReceipt();
-        assert.ok(native?.includes(path), 'The native search receipt should identify ' + path);
-        await click(row + '?.querySelector(".wk-result-add")');
-        await visible(row + '?.querySelector(".wk-result-add")?.getAttribute("aria-pressed") === "true"', 'Collected ' + query);
-        const title = await observe(row + '?.querySelector(".wk-result-title")?.textContent');
-        assert.ok(title?.trim(), 'The scoped native result needs a title');
-        collectedTitles.push(title);
-        mark('Native editor result collected for the comparison', { query, path, title });
-      }
-      await activate('Context');
-      const compare = named('main summary', 'Compare sources');
-      await click(compare);
-      await visible('(' + compare + ')?.parentElement.open', 'opened Compare sources');
-      const titles = await exerciseClaimSelections({ observe, wait: expression => visible(expression, 'claim comparison state'), click,
-        dispatch: expression => ui.dispatch(workbench, '!!document.querySelector(\'[aria-label="Claim cited source"]\')', expression) },
-      nativeClaimPassages.map(({ path }) => path));
-      assert.deepEqual(titles, collectedTitles);
-      await click(element('.wk-claims .airk-empty-state button'));
-      await visible(active('Search'), 'Search from the cleared comparison');
-      assert.equal(await observe(projectTitle), admitted);
-      mark('Editor zero, partial, complete and cleared claim selections', { titles, project: admitted });
-    });
-  }
   if (modes.has('navigation')) {
     const startingProject = await waitForEditorProject(observe, until);
     await check('Editor navigation roster', async () => {
@@ -238,24 +200,22 @@ export async function verifyEditorControls(modes, ctx) {
     });
   }
   if (modes.has('evidence')) {
-    await check('Editor partial native Evidence and continuation', async () => {
+    await check('Editor native Evidence and continuation', async () => {
       await showWorkbench();
       await activate('Evidence');
-      const area = element('[aria-label="Project evidence"]');
-      const form = area + '?.querySelector("form:has(input)")';
+      const form = element('section[aria-label="Find evidence"] form');
       const task = form + '?.querySelector("select")';
       await ui.dispatch(workbench, '!!(' + task + ')', '(() => { const picker = ' + task + '; picker.value = "airk_symbols";'
         + 'picker.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
       await fill(form + '?.querySelector("input")', 'wb_page');
       await click(form + '?.querySelector("button[type=submit]")');
-      const results = element('[aria-label="Evidence results"]');
-      await visible(results + '?.innerText.includes("Partial evidence") && ' + results + '?.innerText.includes("Indexed version")',
-        'partial Evidence with confirmed publication');
-      mark('Editor displays partial Evidence and its index version');
-      const count = await observe(results + '.querySelectorAll(":scope > li").length');
-      await click(named('.wk-work button', 'Load more evidence'));
-      await visible(results + '?.querySelectorAll(":scope > li").length > ' + count, 'retained and additional Evidence rows');
-      mark('Editor Evidence displays the partial page and native continuation', { initial: count });
+      const rows = '[...document.querySelectorAll("main article.wk-evidence-row")]', more = named('.wk-work button', 'Continue results');
+      await visible(rows + '.length > 0 && ' + rows + '[0].innerText.includes("Indexed version") && !!(' + more + ')', 'the first page of Evidence with its indexed version');
+      mark('Editor displays the first page of Evidence and its index version');
+      const count = await observe(rows + '.length');
+      await click(more);
+      await visible(rows + '.length > ' + count, 'retained and additional Evidence rows');
+      mark('Editor Evidence keeps the first page and adds the next', { initial: count });
     });
   }
   if (modes.has('search')) {

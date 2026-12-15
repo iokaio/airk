@@ -343,7 +343,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await start('Recipes');
             await choose('List saved searches and guides');
             await until(() => evaluate('!(' + widget(visible) + ') && (' + widget('.editor-group-container.active')
-                + ').includes("Saved searches and workflow guides")'), 'the compiled Local records view');
+                + ').includes("Saved searches and workflow guides")'), 'the compiled Records view');
             await start('Recipes');
             await shot('n14-recipe-actions', visible, 'Saved searches and workflow guides');
             await choose('Open a saved search or guide');
@@ -382,7 +382,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await start('Recipes');
             await choose('List saved searches and guides');
             await until(() => evaluate('!(' + widget(visible) + ') && document.body.innerText.includes("Saved searches and workflow guides")'),
-                'the compiled Local records editor tab');
+                'the compiled Records editor tab');
         }
         if (selection === '--follow-up' || selection === '--save-only') {
             await start('Recipes');

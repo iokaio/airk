@@ -346,19 +346,7 @@ const scenarios = [
   await indexedSource('Manuscript','Cut scene','src/docx_writer.rs');
   await indexedSource('QA exports','BLUE HARBOR','runs/qa-17.md');
   await navigation('Context');
-  const compare = '[...document.querySelectorAll("main details")].find(d=>d.querySelector(":scope > summary")?.textContent.trim()==="Compare sources")';
-  await until(compare);
-  if (!await read(compare+'.open')) await read(compare+'.querySelector(":scope > summary").click()');
-  for (const [role,fragment,statement] of [['policy','export-contract','Omit Cut scenes'],['implementation','docx_writer','Include every scene'],['reproduction','qa-17','Both sentinels appear']]) {
-    await click('.wk-claim-'+role);
-    const list = 'select[aria-label="Claim cited source"]';
-    const key = await read('[...'+selector(list)+'.options].find(x=>x.title.toLowerCase().includes('+q(fragment)+'))?.value');
-    assert.ok(key,'Missing retained '+role+' source');
-    await input(list,key,'change');
-    await input('.wk-inspector input',statement);
-    await click('.wk-inspector button');
-  }
-  await click('.wk-claim-policy');await click('.wk-inspector button');
+  await until('document.querySelectorAll("main section.wk-context-entry").length===3');
   await capture('01-architect-open-conflict-web');
   }],
   ['05',()=>searchBoard(payout,'claude',3,'Developer',[
@@ -370,21 +358,18 @@ const scenarios = [
     await addSource('settlement date','Payments.xlsx');
     await addSource('write_payout_row','src/csv.rs','code');
     await addSource('reads_v1_payout','tests/payout.rs','code');
-    await openAgentTab('Context');
-    await click('.wk-edit-context>summary');
-    const row=filename=>'[...document.querySelectorAll(".wk-edit-context .wb-citation")].find(node=>node.querySelector(".wb-locator code")?.textContent==='+q(filename)+')';
-    await read(row('src/csv.rs')+'.querySelector("summary").click()');
-    const trim = '[...'+row('src/csv.rs')+'.querySelectorAll("button")].find(button=>button.textContent==="Trim excerpt")';
-    await read(trim+'.click()');
-    const selected = await read('(()=>{const field=document.querySelector(".wb-compose-edit textarea"),start=field.value.indexOf("    row.push(payout.id"),end=field.value.indexOf("\\n",field.value.indexOf("row.push(payout.submitted_at",start));if(start<0||end<=start)return false;field.setSelectionRange(start,end);return true})()');
+    await navigation('Context');
+    const item=filename=>'[...document.querySelectorAll("main section.wk-context-entry")].find(node=>node.querySelector(".wb-locator")?.textContent.includes('+q(filename)+'))';
+    await until(item('src/csv.rs'));
+    await read(item('src/csv.rs')+'.querySelector("[data-help-action=trim-item]").click()');
+    const field='document.querySelector("main section.wk-context-entry textarea")';
+    await until(field);
+    const selected = await read('(()=>{const field='+field+',start=field.value.indexOf("    row.push(payout.id"),end=field.value.indexOf("\\n",field.value.indexOf("row.push(payout.submitted_at",start));if(start<0||end<=start)return false;field.setSelectionRange(start,end);return true})()');
     assert.ok(selected,'Missing the two indexed writer lines');
-    await click('[data-help-action=trim-item]');
-    await until(row('src/csv.rs')+'.querySelector("summary").textContent.includes("Trimmed")');
-    await read(row('src/csv.rs')+'.querySelector("summary").click()');
-    await read(row('tests/payout.rs')+'.querySelector("summary").click()');
-    await read(row('tests/payout.rs')+'.querySelector("[data-help-action=remove-or-restore-item]").click()');
-    await until(row('tests/payout.rs')+'.querySelector("summary").textContent.includes("Removed")');
-    await click('.wk-edit-context>summary');
+    await read('[...document.querySelectorAll("main button")].find(x=>x.textContent.trim()==="Keep selection").click()');
+    await until(item('src/csv.rs')+'?.querySelector("h2").textContent.includes("Trimmed")');
+    await read(item('tests/payout.rs')+'.querySelector("[data-help-action=remove-or-restore-item]").click()');
+    await until('!('+item('tests/payout.rs')+')');
     await input('[data-help-action=message]','Add a v2 writer using the bank posting date. Keep v1 at three columns.');
     await click('[data-help-action=prepare-turn]');
     await until('document.querySelector("section[aria-label=\\"Outgoing message\\"]")?.innerText.includes("Payments.xlsx")');

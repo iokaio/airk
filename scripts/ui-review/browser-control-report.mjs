@@ -50,7 +50,7 @@ const tests = {
   settings: fixture + 'browserProjectShell.dom.test.mjs · every installation-wide Admin page uses the Management shell',
   expiry: fixture + 'overview.dom.test.mjs · an authenticated Overview drops a refused session and offline Help returns to Overview',
   gate: fixture + 'sessionGate.dom.test.mjs · the Management shell keeps the four session-end notices and their recovery links',
-  impact: fixture + 'browserProjectShell.dom.test.mjs · project Evidence desk retains scoped results and the Workbench navigation',
+  impact: fixture + 'browserProjectShell.dom.test.mjs · project Evidence retains scoped results and the Workbench navigation',
   activity: 'packages/ui/test/runActivity.test.mjs · saved activity presents individual observed outcomes and labels asserted results',
   projects: fixture + 'projects.dom.test.mjs · the project selector changes what the page shows and which Workbench opens',
   help: 'packages/ui/test/generatedHelp.dom.test.mjs · actual generated Admin module offers installed guides after a failed native question search',
@@ -75,7 +75,7 @@ const composerNeedles = {
   Permission: [ui + 'workbench/conversation.ts', "field('Permission', 'permission-level'"],
   'Instructions and saved permission': [admin + 'BrowserComposer.tsx', '<summary>Instructions and saved permission'],
   'Curate messages': [admin + 'BrowserComposer.tsx', 'class="wk-curate"'],
-  Edit: [admin + 'BrowserComposer.tsx', 'onClick={editContext}'],
+  'View selected evidence': [ui + 'workbench/conversation.ts', "'view-selected-evidence'"],
   Message: [ui + 'workbench/conversation.ts', "'data-help-action': 'message'"],
   'Attach selected evidence': [ui + 'workbench/conversation.ts', 'Attach selected evidence'],
   'Preview outgoing turn': [ui + 'workbench/conversation.ts', "help: 'prepare-turn'"],
@@ -94,10 +94,12 @@ const evidenceCases = {
   'Related code': 'related', 'Session map': 'map', 'Covering tests': 'covering',
 };
 const claimNeedles = {
-  'Choose cited source': [admin + 'BrowserContextPage.tsx', 'setInspect(!inspect)'],
-  'Inspect source →': [admin + 'BrowserContextPage.tsx', 'setInspect(!inspect)'],
-  'Pin to brief': [admin + 'BrowserContextPage.tsx', 'Unpin from brief'],
-  'Remove from context': [admin + 'BrowserContextPage.tsx', 'data-help-action="remove-from-context"'],
+  'Open file': [ui + 'workbench/contextPage.ts', "help: 'open-context-file'"],
+  Pin: [ui + 'workbench/contextPage.ts', "help: 'pin-item'"],
+  Unpin: [ui + 'workbench/contextPage.ts', "help: 'pin-item'"],
+  'Remove item': [ui + 'workbench/contextPage.ts', "help: 'remove-or-restore-item'"],
+  'Trim excerpt': [ui + 'workbench/contextPage.ts', "help: 'trim-item'"],
+  'Edit excerpt': [ui + 'workbench/contextPage.ts', "help: 'edit-item'"],
   '+ Add to context': [ui + 'workbench/searchPage.ts', "'+ Add to context'"],
 };
 
@@ -475,7 +477,7 @@ const report = [
   '| Screen numbers | Defect | Correction | Evidence |',
   '| --- | --- | --- | --- |',
   '| 7–11, 108–109 | Usage summarized observed clients and additional measurement buckets by count alone. | The report names the clients and lists each supplied daily measurement group and its observed values. | ' + (usagePath || 'Native qualification pending') + ' |', '',
-  'The sweep also checked Overview indexing and worker observations, Search folders and hits, Review and citation rows, Evidence desk results, and Run activity. Their itemized results are visible. File and token counters summarize native measurements, and the report retains the service’s coverage and omission notices.', '',
+  'The sweep also checked Overview indexing and worker observations, Search folders and hits, Review and citation rows, Evidence results, and Run activity. Their itemized results are visible. File and token counters summarize native measurements, and the report retains the service’s coverage and omission notices.', '',
   '## Validation', '',
   ...suite.map(run => '- Admin and shared UI run ' + run.run + ' elapsed ' + run.elapsed_s + ' s with ' +
     (run.stats.find(value => value.includes(' pass ')) ?? 'unknown passing count').replace('ℹ ', '') +

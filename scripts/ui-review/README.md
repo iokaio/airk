@@ -48,6 +48,8 @@ const screenshots = await captureFixturePage(browser, {
 
 The helper returns four PNG paths. It selects Dark and Light through the shared Dark switch and captures each at 1280 × 800 and 1520 × 1000. Capture the full page with its title bar, selected navigation and return controls visible. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
 
+The Evidence and Context tests of both hosts call `captureScene(browser, scene)` at each state of their drawing. It takes the whole page, and only when `AIRK_WORKBENCH_CAPTURE_DIRECTORY` names an existing, empty directory that you have checked. Run `workbenchEvidence`, `workbenchContext` and, for VS Code, `workbenchImpact` and test 26e of `workbenchDelayed` with that variable set. Scene names begin with `browser-` or `editor-`. A second run into the same directory fails instead of replacing an image.
+
 ### Control inventory
 
 Set `AIRK_UI_REVIEW_CONTROL_INVENTORY=1` when running the existing private headless capture tests to retain a `<scene>-controls.json` sidecar beside the PNGs. It lists the rendered controls, selector choices, table and summary fields, and status messages, with their page and local section. Compare those observations against the source handler and the separately exercised private service. An inventory shows which controls the fixture rendered. It makes no service verification claim.
@@ -283,13 +285,13 @@ preserves the bytes of every frame. Exercise it with
 `node --test scripts/ui-review/verify-workbench-fixture-frames.test.mjs`.
 
 Set `AIRK_WORKBENCH_SWEEP` to a comma-separated list of `navigation`,
-`search`, `tree`, `recipes`, and `evidence` to run control journeys together
-in the same isolated service. The browser and private Code verifiers record
-individual outcomes. Run `AIRK_WORKBENCH_SWEEP=conflicts` to collect three
-indexed passages from the same private project and verify the empty, partial,
-complete and cleared claim comparisons. The receipt records the native
-passage locators and the titles displayed for the selected roles. No agent
-turn is needed. For the Code recipe journey, set
+`search`, `tree`, `recipes`, `recipe-details`, `evidence` and `context` to run
+control journeys together in the same isolated service. The browser and private
+Code verifiers record individual outcomes. `evidence` uses the reads of the
+Evidence page and Impact. `context` fills the Context page to its limit of 128
+items and 32 removed ones, changes excerpts, previews, and takes a folder out of
+the project. Each result is read back from the request or the reply of the
+service, and no agent turn starts. For the Code recipe journey, set
 `AIRK_WORKBENCH_EDITOR_RECIPE_SEED_RECEIPT` to a fresh checked sibling of the
 editor receipt and set `AIRK_VERIFY_ASSET_COMMIT` for the headless recipe seed.
 Run `AIRK_WORKBENCH_SWEEP=conversation` to use the Search and conversation
@@ -298,13 +300,24 @@ the outgoing review, the Project menu, Find unindexed folders, and a search, a
 passage and an added row that fail and recover. It needs the deterministic owner
 below, starts it after the page has shown that the helper is missing, and reads
 each result back from the request or reply of the service.
-The tree, evidence and conversation sweeps index 104 disposable
+The tree, evidence, context and conversation sweeps index 104 disposable
 files through the verified
 private `airk` executable and pause the fixture index after publication.
 The Code profile redirects each agent configuration home under its owned
 scratch folder before opening the window. The browser and headless owner
 drivers use the same child-only profile variables and verify every
 resolved home before spawning the deterministic peer.
+
+`workbench-editor-private.mjs` runs the VS Code Workbench against the private
+service without a Code window: the compiled extension host over its own session,
+and its real page in Chromium. Compile the extension first, and set
+`AIRK_VERIFY_RUNNER`, `AIRK_VERIFY_OWNER_PEER` and their digests as above.
+`AIRK_WORKBENCH_EDITOR_PRIVATE` selects from `evidence`, `impact`, `limit` and
+`folders`; without it all four run. `limit` prepares 128 long excerpts, which
+VS Code refuses before the request leaves, and then a turn that fits.
+`AIRK_WORKBENCH_EDITOR_PRIVATE_RECEIPT` names the checked JSON output. The page
+starts one deterministic owner in each run, so a check that needs a second one
+ends where the window connects again.
 
 For the headless workspace diagnosis, select
 `verify-workbench-scope.mjs` with the same native launcher and use

@@ -235,19 +235,6 @@ async function run(id) {
         await search(term);await retain(file);
       }
       await click(navLink('Context'));
-      const compare='[...document.querySelectorAll("main details")].find(d=>d.querySelector(":scope > summary")?.textContent.trim()==="Compare sources")';
-      await until(compare);
-      if(!await read(compare+'.open')) await click(compare+'.querySelector(":scope > summary")');
-      for(const [role,file,statement] of [['policy','export-contract','Omit Cut scenes'],['implementation','docx_writer','Include every scene'],['reproduction','qa-17','Both sentinels appear']]){
-        await click(one('.wk-claim-'+role));
-        const select=one('select[aria-label="Claim cited source"]');
-        const key=await read('[...'+select+'.options].find(o=>o.title.includes('+q(file)+'))?.value');
-        assert.ok(key,'Missing indexed '+role+' source');await input(select,key,'change');
-        await input(one('.wk-inspector input'),statement,'input');
-        await until(one('.wk-claim-'+role)+'?.innerText.includes('+q(statement)+')');
-      }
-      await click(one('.wk-claim-policy'));
-      await click(byText('.wk-inspector button','Close inspection'));
     }else{
       let lastTerm, lastKind='passages';
       async function runSearch(term,kind='passages') {

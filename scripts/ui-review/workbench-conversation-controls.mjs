@@ -162,18 +162,17 @@ export async function verifyConversationControls(ctx) {
     assert.equal((await preview('Preview carries the restored passage again')).items.length, 2);
 
     await user.press(REVIEW_BUTTON('Edit selection'));
-    await user.see(`${MAIN_HEADING} === 'Search' && ${PANE_BUTTON('Context (2)')}?.getAttribute('aria-pressed') === 'true'`);
-    // The added line comes second. Its edited text goes to the agent, and the indexed text stays beside it.
-    const shorter = 'A shorter excerpt.';
-    await user.press(`[...document.querySelectorAll('.wk-agent li.wb-citation summary')].filter(node => node.checkVisibility())[1]`);
-    await user.press(PANE_BUTTON('Edit excerpt'));
-    await user.type(`document.querySelector('.wk-agent .wb-compose-edit textarea')`, shorter);
-    await user.press(PANE_BUTTON('Save excerpt'));
-    await user.press(PANE_BUTTON('Conversation'));
+    await user.see(`${MAIN_HEADING} === 'Context'`);
+    // The restored passage now comes after the added line. The edited text of the line goes to the agent, and the indexed text stays beside it.
+    const shorter = 'A shorter excerpt.', added = `[...document.querySelectorAll('main section.wk-context-entry')].find(el => el.innerText.includes('· line 1 ·') || el.querySelector('textarea'))`;
+    await user.press(`${added}?.querySelector('[data-help-action=edit-item]')`);
+    await user.type(`${added}?.querySelector('textarea')`, shorter);
+    await user.press(MAIN_BUTTON('Save excerpt'));
+    await user.see(`${added}?.innerText.includes(${q(shorter)}) && !${added}.querySelector('textarea')`);
     await user.open(`document.querySelector('.wk-agent details.wk-conversation-options')`);
     await user.check(PANE_CHECKBOX('Include base instruction'), false);
     const edited = await preview('Preview carries the edited excerpt and no base instruction');
-    assert.deepEqual(edited.draft.evidence.map(row => row.edit), ['original', { replace: shorter }]);
+    assert.deepEqual(edited.draft.evidence.map(row => row.edit), [{ replace: shorter }, 'original']);
     assert.ok(edited.text.includes(shorter) && edited.text.includes(needle));
     assert.ok(!edited.draft.skill?.text);
     await user.press(REVIEW_BUTTON('Back to search'));

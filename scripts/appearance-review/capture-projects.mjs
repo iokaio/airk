@@ -475,7 +475,7 @@ const SCREENS = [
   ['08-index-in-no-project', 'Management: an index that is in no project', ['“Make readable” becomes Make this folder searchable and appears only in this case.', 'The text says why the folder cannot be searched. The same review still runs first, and it still lists the folders.']],
   ['09-folder-defaults', 'Management: Folder defaults (today Workspace switching)', ['The page gets a name that matches what it does.', 'Projects in the list are marked Project, so a project and an index with the same name can be told apart.']],
   ['10-search', 'Browser Workbench: Search', ['A Project selector at the top of the side menu shows the project and changes it. It replaces “Active project”, the Switch workspace button and the second project name (S-068).', 'The file tree moves behind Browse files.', '“Read scope: Entire index set” becomes “Folders to search: All folders in this project”.', '“Workspaces” in the side menu becomes “Folder defaults”.'], ['01']],
-  ['11-records', 'Browser Workbench: Local records', ['Only the Project selector, Browse files and the side menu names change.'], ['03']],
+  ['11-records', 'Browser Workbench: Records', ['Only the Project selector, Browse files and the side menu names change.'], ['03']],
   ['12-conversation', 'Browser Workbench: Conversation', ['Only the Project selector, Browse files and the side menu names change.'], ['05']],
   ['13-context', 'Browser Workbench: Context', ['Only the Project selector, Browse files and the side menu names change.'], ['09']],
   ['14-no-searchable-folder', 'Browser Workbench: a project with no searchable folder', ['The page says what to do next, with Add a folder and Refresh project.', 'The search box stays off and gives the reason.']],

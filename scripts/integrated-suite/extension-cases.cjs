@@ -186,7 +186,7 @@ async function workbenchSearch(c, query, { selection = false, timeout = 30_000 }
 
 async function openRecords(c) {
     await c.command('airk.workbench2.open');
-    await click(c, WORKBENCH, 'nav[aria-label="Workbench pages"] a', 'Records');
+    await click(c, WORKBENCH, 'nav[aria-label="Workbench pages"] .wk-nav-label', 'Records');
     await readView(c, WORKBENCH, 'document.querySelector(' + JSON.stringify('[aria-label="Records"]') +
         ')?.checkVisibility()', 'project Records');
 }

@@ -16,6 +16,7 @@ import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { captureFixturePage } from './capture-fixture.mjs';
 import { privateWorkbenchClientEnvironment } from './private-workbench-client.mjs';
 import { seedSweepFiles, verifyBrowserControls } from './workbench-browser-control-sweep.mjs';
+import { verifyEvidenceAndContext } from './workbench-context-controls.mjs';
 import { verifyConversationControls } from './workbench-conversation-controls.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 
@@ -318,14 +319,16 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     publicCase('Appearance switch changes both palettes on the authenticated page');
 
     if (sweep.size) {
-      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'recipe-details', 'evidence', 'conflicts', 'conversation'].includes(mode));
-      if (sweep.has('tree') || sweep.has('evidence') || sweep.has('conversation')) {
+      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'recipe-details', 'evidence', 'context', 'conversation'].includes(mode));
+      if (sweep.has('tree') || sweep.has('evidence') || sweep.has('context') || sweep.has('conversation')) {
         await check('Seed and queue the scoped fixture source pages', async () => {
-          publicCase('Immutable test source pages and native indexing request', await seedSweepFiles({ client, control, folder, project, notes: sweep.has('conversation') }));
+          publicCase('Immutable test source pages and native indexing request', await seedSweepFiles({ client, control, folder, project, notes: sweep.has('conversation'), lines: sweep.has('context') }));
         });
       }
       await verifyBrowserControls(sweep, { browser, entry, project, client, control, folder, click, fill, wait, shown, check,
         compareRead, requests, publicCase, search, source, needle });
+      if (sweep.has('evidence') || sweep.has('context')) await verifyEvidenceAndContext(sweep, { browser, entry, project, client, control, folder, check,
+        compareRead, requests, publicCase, startOwner });
       if (sweep.has('conversation')) await verifyConversationControls({ browser, entry, project, folder, check, compareRead, requests, publicCase,
         source, needle, startOwner });
       if (failures.length) throw Error('The Workbench control sweep recorded failed operations.');
@@ -350,23 +353,23 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       assert.equal(await browser.evaluate(searchField + '.value'), missing, 'An empty read preserves the query');
 
     });
-    await check('Evidence desk', async () => {
+    await check('Evidence and its export', async () => {
       await nav('Evidence');
-      const evidence = element('[aria-label="Project evidence"]');
-      await shown(evidence, 'Evidence task');
-      const readForm = element('[aria-label="Project evidence"] form:has(input)');
-      await fill(readForm + '?.querySelector("input")', needle);
-      await browser.evaluate(readForm + '.requestSubmit()');
+      const evidence = element('.wk-evidence-page');
+      await fill(element('section[aria-label="Find evidence"] form input'), needle);
+      const from = requests.length;
+      await click(textButton('Find passages', 'section[aria-label="Find evidence"] button'));
       await shown(evidence, source);
-      await compareRead('Evidence search shows the matching indexed source', '"airk_search"', source);
-      const technical = element('[aria-label="Project evidence"] details.airk-technical-details');
+      await compareRead('Evidence search shows the matching indexed source', '"airk_search"', source, from);
+      await click('[...document.querySelectorAll(\'section[aria-label="Passages"] > details > summary\')].at(-1)');
+      const technical = element('section[aria-label="Passages"] > details details.airk-technical-details');
       await wait(technical + ' && !' + technical + '.open');
       await click(technical + '.querySelector("summary")');
       await wait(technical + '.open');
       await click(technical + '.querySelector("summary")');
-      const exports = element('[aria-label="Project evidence"] details.wb-export');
+      const exports = element('section[aria-label="Passages"] details.wb-export');
       await click(exports + '?.querySelector("summary")');
-      await click(textButton('Select rows', '[aria-label="Project evidence"] details.wb-export button'));
+      await click(textButton('Select rows', 'section[aria-label="Passages"] details.wb-export button'));
       const checked = exports + '?.querySelector("fieldset input[type=checkbox]:checked")';
       await wait(checked);
       await fill(exports + '?.querySelector("input[type=search]")', source);
@@ -376,7 +379,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         format.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       const document = await downloaded('airk-workbench-evidence.md',
-        () => click(textButton('Save selected export', '[aria-label="Project evidence"] details.wb-export button')));
+        () => click(textButton('Save selected export', 'section[aria-label="Passages"] details.wb-export button')));
       const native = requests.findLast(row => row.ready && row.operation === 'workbench.result.export');
       assert.ok(native, 'A selected export requires a native export result');
       const request = JSON.parse(native.payload);
@@ -389,12 +392,12 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       assert.match(document.bytes.toString('utf8'), /1 of 1 loaded rows exported/);
       assert.ok(document.bytes.includes(source));
       publicCase('Download a filtered native Markdown evidence export', { sha256: digestBytes(document.bytes) });
-      await click(textButton('Use complete result', '[aria-label="Project evidence"] details.wb-export button'));
+      await click(textButton('Use complete result', 'section[aria-label="Passages"] details.wb-export button'));
       await wait('!(' + checked + ')');
       if (finalControls && process.env.AIRK_VERIFY_DESKTOP_CLIPBOARD === '1') {
         const after = requests.length;
         await browser.call('Browser.setPermission', { origin: entry.origin, permission: { name: 'clipboard-read' }, setting: 'granted' });
-        await click(textButton('Copy complete export', '[aria-label="Project evidence"] details.wb-export button'));
+        await click(textButton('Copy complete export', 'section[aria-label="Passages"] details.wb-export button'));
         await shown(exports, 'Copied the export.');
         const exact = await compareRead('Browser copied the complete native document', '"mode":"complete"', source, after);
         assert.equal(await browser.evaluate('navigator.clipboard.readText()'), exact.document);
@@ -402,80 +405,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       }
       await nav('Search');
     });
-    await check('Native Evidence task picker and citation verification', async () => {
-      await nav('Search');
-      await search(needle);
-      await shown(element('ul[aria-label="Search results"]'), source);
-      await nav('Evidence');
-      const evidence = element('[aria-label="Project evidence"]');
-      const choose = async (select, value) => {
-        await wait(select + ' && !' + select + '.disabled && [...' + select + '.options].some(option => option.text === ' + expression(value) + ')');
-        await browser.evaluate(`(() => {
-          const node = ${select};
-          node.value = [...node.options].find(option => option.text === ${expression(value)}).value;
-          node.dispatchEvent(new Event('change', { bubbles: true }));
-        })()`);
-      };
-      await choose(evidence + '?.querySelector("select[aria-label=\\\"Evidence folder\\\"]")', 'combined2');
-      const read = evidence + '?.querySelector("form:has(input)")';
-      const task = read + '?.querySelector("select")';
-      for (const [label, operation, term, returned] of [
-        ['Find a symbol', 'airk_symbols', needle, source],
-        ['Find references', 'airk_references', needle, source],
-        ['Show file outline', 'airk_outline', source, needle],
-        ['Read indexed lines', 'airk_read_file', source, needle],
-        ['Check original file', 'airk_file_info', source, source],
-      ]) {
-        await choose(task, label);
-        await fill(read + '?.querySelector("input")', term);
-        if (operation === 'airk_read_file') {
-          const range = read + '?.querySelectorAll("input[inputmode=numeric]")';
-          await fill(range + '?.[0]', '2');
-          await fill(range + '?.[1]', '2');
-        }
-        const from = requests.length;
-        await click(read + '?.querySelector("button[type=submit]")');
-        await compareRead('Evidence desk runs ' + label, '"' + operation + '"', returned, from);
-        await shown(element('[aria-label="Evidence results"]'), returned);
-      }
-      const report = evidence + '?.querySelector("textarea")';
-      await fill(report, 'Check ' + source + ':2 and C:/outside/private.rs:8.');
-      const startReport = requests.length;
-      await click(textButton('Check citations'));
-      const citations = element('[aria-label="Citation checks"]');
-      async function compareCitationCheck(label, start, line) {
-        const native = await compareRead(label, '"airk_file_info"', source, start);
-        await shown(citations, source + ':' + line);
-        const observation = await browser.evaluate(citations + '.innerText');
-        const member = native.members?.[0]?.result;
-        const info = member?.structuredContent ?? member ?? {};
-        const verification = info.source_verification;
-        publicCase(label + ' outcome', { displayed: observation,
-          source_status: verification?.sources?.map(row => row.state), verification_status: verification?.status,
-          member_fields: Object.keys(info), wrapper_fields: Object.keys(member ?? {}), combined_fields: Object.keys(native),
-          publication: info.publication ?? info.read?.publication,
-          source_bound: verification?.sources?.some(row => row.original_root === info.source?.root
-            && row.source_relative_path === info.source?.relative_path && row.expected_hash === info.content_hash),
-          source_publication_bound: verification?.origins?.some(row => row.publication === info.publication?.token),
-          counts: verification?.counts });
-        const verified = verification?.status === 'verified' && verification.requirements_satisfied
-          && verification.sources?.some(row => row.state === 'matched' && row.source_relative_path === source);
-        if (verified) assert.match(observation, /Verified against the original/);
-        else assert.match(observation, /Could not verify (?:the original|this citation)/);
-      }
-      await compareCitationCheck('Evidence checks the cited report path in the admitted folder', startReport, 2);
-      await shown(citations, 'Outside the selected folders');
-      const passage = evidence + '?.querySelector("form:has(textarea) select")';
-      await wait(passage + '?.options.length > 1');
-      const first = await browser.evaluate(passage + '.options[1].text');
-      await choose(passage, first);
-      const startPassage = requests.length;
-      await click(textButton('Check citations'));
-      // Search starts with Passages, and this passage starts at the first line of the file.
-      await compareCitationCheck('Evidence checks a selected indexed passage with its retained revision', startPassage, 1);
-      await nav('Search');
-    });
-    await check('Local records and saved searches', async () => {
+    await check('Records and saved searches', async () => {
       await nav('Records');
       const records = element('#project-records');
       await shown(records, 'No saved records on this page.');
@@ -545,7 +475,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const { nodeId } = await browser.call('DOM.querySelector', {
           nodeId: root.nodeId, selector: '[aria-label="Saved searches and workflow guides"] input[type=file]',
         });
-        assert.ok(nodeId, 'Local records should display its import picker');
+        assert.ok(nodeId, 'Records should display its import picker');
         await browser.call('DOM.setFileInputFiles', { nodeId, files: [file.path] });
         const review = element('[aria-label="Review import"]');
         await shown(review, 'airk-recipe-classes.json');

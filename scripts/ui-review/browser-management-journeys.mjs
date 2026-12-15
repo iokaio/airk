@@ -331,27 +331,18 @@ export async function workbenchContextJourney({ browser, checks, failures }) {
     for (const label of ['Copy command', 'Check again']) await browser.observed(byText(scope, 'button', label));
     mark('Agent conversation', 'Check again', 'The conversation named the command that starts its helper');
   });
-  await step('Scoped claim source and brief actions', async () => {
+  await step('Scoped Context item and its pin', async () => {
     await click(workbenchNav('Context'));
     await browser.observed(workbenchNav('Context') + '?.getAttribute("aria-current")==="page"');
-    const compare = byText(element('main'), 'summary', 'Compare sources');
-    await click(compare);
-    await browser.observed(compare + '?.parentElement.open');
-    const container = compare + '.parentElement';
-    await click(byText(container, 'button', 'Choose cited source'));
-    await browser.observed(element('.wk-inspector'));
-    const selector = element('select[aria-label="Claim cited source"]');
-    await browser.observed(selector + '?.options.length > 1');
-    await user.choose(selector, await browser.evaluate(selector + '.options[1].value'));
-    await browser.observed('document.querySelector(".wk-inspector")?.innerText.includes("api/probe.rs")');
-    // The same button names the inspector once the claim has its source.
-    await click(byText(container, 'button', 'Inspect source →'));
-    await browser.observed('!' + element('.wk-inspector'));
-    await click(byText(container, 'button', 'Inspect source →'));
-    await browser.observed(element('.wk-inspector'));
-    mark('Workbench task', 'Inspect source →', 'Opened the actual current project’s claim source inspector');
-    await click(byText(container, 'button', 'Pin to brief'));
-    await browser.observed(byText(container, 'button', 'Unpin from brief'));
-    mark('Workbench task', 'Pin to brief', 'Pinned the selected source and observed the resulting unpin action');
+    const item = '[...document.querySelectorAll("main section.wk-context-entry")].find(node => node.innerText.includes("api/probe.rs"))';
+    await browser.observed(item);
+    await click(byText(item, 'button', 'Pin'));
+    await browser.observed(byText(item, 'button', 'Unpin'));
+    mark('Workbench task', 'Pin', 'Pinned the item in Context and observed the resulting Unpin action');
+    await click(byText(item, 'button', 'Open file'));
+    await browser.observed(byText(element('main'), 'button', 'Back to Context'));
+    mark('Workbench task', 'Open file', 'Opened the indexed file of the current project’s Context item');
+    await click(byText(element('main'), 'button', 'Back to Context'));
+    await browser.observed(item);
   });
 }
