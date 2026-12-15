@@ -73,7 +73,10 @@ export function EditorRecords({ project, destination, items, send, search, showI
         if (!current.current) return Promise.reject(Error('Open Records or Activity and try again.'));
         return new Promise((resolve, reject) => {
           const ticket = browserId();
-          const timer = window.setTimeout(() => pending.get(ticket)?.({ error: 'AIRK did not reply. Try again.' }), 35000);
+          // A person answers these in VS Code's own dialogs. The extension limits the rest of the work and always replies.
+          const waitsForPerson = message.type === 'records.save' || message.type === 'records.recipes';
+          const timer = waitsForPerson ? undefined
+            : window.setTimeout(() => pending.get(ticket)?.({ error: 'AIRK did not reply. Try again.' }), 35000);
           pending.set(ticket, reply => {
             pending.delete(ticket);
             window.clearTimeout(timer);
@@ -162,7 +165,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
       if (receipt.status !== 'case_run_detail' || receipt.receipt.case_id !== caseId) throw Error('The original case receipt does not match this decision.');
       return receipt;
     },
-    transfer: record => <RecordExport record={record} call={request.call}/>,
+    transfer: record => <RecordExport record={record} call={request.call} notice={transferNotice}/>,
   };
   return <div class="wk-record-work" hidden={!active}>
     <fieldset class="wk-record-controls" disabled={offline}>
@@ -345,12 +348,14 @@ function RecordImport({ project, recovery, call, close }: { project: KnownSpace;
 }
 
 type ExportReview = { title: string; omitted: number[] };
-function RecordExport({ record, call }: { record: RecordDisplay; call<T>(payload: Record<string, unknown>): Promise<T> }) {
+function RecordExport({ record, call, notice }: { record: RecordDisplay; call<T>(payload: Record<string, unknown>): Promise<T>; notice?: string }) {
   const [review, setReview] = useState<ExportReview>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => () => { void call({ type: 'records.cancel-transfer' }).catch(() => {}); }, [record.indexId, record.ref.id]);
+  // Records already shows this result above the list, with its own Dismiss.
+  useLayoutEffect(() => { if (notice && notice === message) setMessage(''); }, [notice, message]);
   async function perform(save: boolean) {
     setBusy(true);
     setError(false);

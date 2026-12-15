@@ -55,7 +55,7 @@ export function editorReviewHost(project: ReviewProject | (() => ReviewProject),
     send: (message: Parameters<Send>[0] | { type: 'management.open'; screen: 'records' }) => void,
     reviewWork?: ReviewHost<JSX.Element, ReviewProject>['reviewWork']) {
     const selected = () => typeof project === 'function' ? project() : project;
-    const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void;timer:number;scope:string}>();
+    const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void;timer?:number;scope:string}>();
     const lists = new Map<string, { resolve(value: ReviewListResult): void; reject(reason: Error): void }>();
     const listeners=new Set<()=>void>();
     const call = (index: string, id: string, intent: ReviewIntent) => {
@@ -65,8 +65,10 @@ export function editorReviewHost(project: ReviewProject | (() => ReviewProject),
                 pending.delete(ticket);
                 reject(Error('AIRK did not return the review result.'));
             };
-            const timer = window.setTimeout(timedOut, 35000);
             const { binding: scope, id: project } = selected();
+            // A person confirms a save in VS Code's own dialog. The extension limits the rest of the work and always replies.
+            const waitsForPerson = intent.action === 'save' || intent.action === 'accept_case';
+            const timer = waitsForPerson ? undefined : window.setTimeout(timedOut, 35000);
             pending.set(ticket, {resolve, reject, timer, scope});
             send({type:'review.call', ticket, scope, project, index, id, intent});
         });

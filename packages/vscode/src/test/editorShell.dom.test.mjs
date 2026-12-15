@@ -1382,15 +1382,33 @@ test('SCR-05 names and focuses the witnessed run, each expected case input and b
 });
 
 
+test('SCR-05 stays quiet while a person is still choosing a saved search or workflow guide', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser, t);
+    const user = person(browser);
+    await emitter(browser)(reviewFixture().state);
+    await user.press(navLink('Records'));
+    // Run only the page's long reply limit of this request, at once.
+    await browser.evaluate(`const timer = window.setTimeout; window.limits = []; window.setTimeout =
+      (callback, delay, ...args) => delay >= 20000 ? limits.push(callback) : timer(callback, delay, ...args); true`);
+    await user.press(WORK_BUTTON('Saved searches and workflow guides…'));
+    const request = await user.see('posts.find(message => message.type === "records.recipes")');
+    await browser.evaluate('limits.splice(0).forEach(limit => limit()); true');
+    assert.equal(await browser.evaluate(WORK_SAYS('AIRK did not reply. Try again.')), false);
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'records.result', ticket: request.ticket, error: 'The recipe window scope has changed.',
+    }) + '})); true');
+    await user.see(WORK_SAYS('The recipe window scope has changed.'));
+  } finally { await browser.close(); }
+});
+
 test('SCR-05 keeps a lost decision reply recoverable across closing, another review and Search', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     await loadShell(browser, t);
     const fixture = reviewFixture(), user = person(browser);
     await emitter(browser)(fixture.state);
-    // Compress only long webview timers in this test. No native write reply arrives.
-    await browser.evaluate(`const timer = window.setTimeout; window.setTimeout =
-      (callback, delay, ...args) => timer(callback, delay >= 20000 ? 900 : delay, ...args); true`);
     await user.press(navLink('Records'));
     await user.press(WORK_BUTTON('New decision'));
     const field = name => `document.querySelector('[data-decision-field="${name}"]')`;
@@ -1402,6 +1420,10 @@ test('SCR-05 keeps a lost decision reply recoverable across closing, another rev
     const original = await user.see(writes + '[0]');
     await user.press(WORK_BUTTON('Close decision form'));
     await user.press(navLink('Search'));
+    // The service did not answer within the extension's own limit, which starts after the person confirmed the save.
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'review.result', scope: original.scope, ticket: original.ticket, error: 'session_deadline_exceeded',
+    }) + '})); true');
     await user.press(navLink('Records'));
     await user.press(`[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`);
     await user.press(WORK_BUTTON('Review a change against its evidence'));

@@ -60,6 +60,7 @@ export class RecordTransfers {
 
     async run(airkctl: Pick<Airkctl, 'oneShotJson'>, address: TransferAddress, save: boolean,
         project: ReviewProject, selection: WindowSelection, visible: () => boolean): Promise<unknown> {
+        if (this.exports.get(project.id)?.status === 'pending') throw Error('Wait for the current export to finish.');
         const ticket = ++this.generation;
         const current = () => visible() && ticket === this.generation;
         if (!current() || selection.project_ids.length !== 1 || selection.project_ids[0] !== project.id
@@ -83,7 +84,6 @@ export class RecordTransfers {
             if (!target) return null;
             if (target.scheme !== 'file') throw Error('Choose a local file for this record.');
             if (!current()) throw Error('The project changed. Review the record again.');
-            if (this.exports.get(project.id)?.status === 'pending') throw Error('Wait for the current export to finish.');
             this.exports.set(project.id, { status: 'pending' });
             try {
                 const receipt = await owner({ operation: 'export', classes: [address.class], output: target.fsPath,

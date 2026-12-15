@@ -444,7 +444,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 this.send();
                 void this.prepareWindow();
             }
-        }), panel.webview.onDidReceiveMessage(raw => { if (appearance.receive(raw)) return; const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.refused(message, error)); }),
+        }), panel.webview.onDidReceiveMessage(raw => { if (appearance.receive(raw)) return; const message = parseWebviewMessage(raw); if (!message) { this.unreadable(panel, raw); return; } void this.receive(message).catch(error => this.refused(message, error)); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.impactTools.cancel(); this.closeNative();
@@ -1259,6 +1259,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
     }
 
+    /** A review form waits for a reply to its request, so it gets one even when the request cannot be read. */
+    private unreadable(panel: vscode.WebviewPanel, raw: unknown): void {
+        const error = 'The Workbench request is invalid or exceeds its byte limit.', { type, ticket, scope } = record(raw);
+        if (type === 'review.call') void panel.webview.postMessage({ type: 'review.result', ticket, scope, error, noSave: true });
+        this.error(error);
+    }
+
     private async receive(message: WebviewMessage): Promise<void> {
         this.followScope();
         if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
@@ -1313,9 +1320,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                         await this.deps.recipes(current, project.members);
                         break;
                 }
-                if (current()) deliver({ result });
+                if (current() || message.type === 'records.save') deliver({ result });
             } catch (error) {
-                deliver({ error: current() ? messageOf(error) : 'The project changed. Try again in its Records or Activity page.' });
+                deliver({ error: current() || message.type === 'records.save' ? messageOf(error) : 'The project changed. Try again in its Records or Activity page.' });
             } finally {
                 if (message.type === 'records.save' || message.type === 'records.import.apply' ||
                     message.type === 'records.import.check' || message.type === 'records.import.preview') this.send();
@@ -1332,7 +1339,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type==='review.list') { await this.listSavedDecisions(message); return; }
         if (message.type==='review.call') {
             const panel=this.panel, scope=this.deps.host.windowScope.identity(), epoch = this.recordPageEpoch;
-            if (!panel || !scope) return;
+            if (!panel) return;
+            if (!scope) {
+                void panel.webview.postMessage({ type: 'review.result', ticket: message.ticket, scope: message.scope, error: 'The review scope changed.', noSave: true });
+                return;
+            }
             const writing = message.intent.action === 'save' || message.intent.action === 'accept_case';
             const samePanel = () => this.panel === panel && vscode.workspace.isTrusted && this.deps.host.trusted();
             const current = () => samePanel() && scope === this.deps.host.windowScope.identity()

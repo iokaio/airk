@@ -96,6 +96,153 @@ for (const result of ['saved', 'unconfirmed']) {
   });
 }
 
+// Holds the page's long reply limits, so a test can pass them while a person is still deciding.
+const holdLimits = `(() => { const start = window.setTimeout, stop = window.clearTimeout, held = new Map(); let next = -1;
+  window.setTimeout = (callback, delay, ...args) => delay < 20000 || delay === undefined ? start(callback, delay, ...args) : (held.set(next, callback), next--);
+  window.clearTimeout = id => { if (!held.delete(id)) stop(id); };
+  window.passLimits = () => { const due = [...held.values()]; held.clear(); for (const callback of due) callback(); return true; }; })(); true`;
+const page = name => `[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === ${JSON.stringify(name)})`;
+const count = text => `(${area}?.innerText.split(${JSON.stringify(text)}).length ?? 1) - 1`;
+const offersExport = `[...(${area}?.querySelectorAll('button') ?? [])].some(node => node.checkVisibility() && !node.disabled
+  && ['Review record export', 'Review record again', 'Save record'].includes(node.innerText.trim()))`;
+
+/** One saved note, with a Save dialog and a write that finish only when the test says so. */
+async function withSlowExport(exercise) {
+  const row = decision(5, 'A slow export', exporter), { answer } = airk([[row]]);
+  const asked = Promise.withResolvers(), chosen = Promise.withResolvers(), started = Promise.withResolvers(), written = Promise.withResolvers();
+  const output = 'C:/fixture/slow-export.json', exports = [];
+  try {
+    await withRecords(async window => {
+      const { browser, user, vscode, airkctl } = window;
+      vscode.window.showSaveDialog = () => { asked.resolve(); return chosen.promise; };
+      airkctl.oneShotJson = async (_args, { input }) => {
+        const { request } = JSON.parse(input);
+        if (request.operation === 'preview_export') return { status: 'previewed', items: [
+          { id: row.id, index_id: exporter.id, class: 'review_note', kind: 'record', title: row.title, snapshot: '39'.repeat(32) }] };
+        exports.push(request);
+        started.resolve();
+        await written.promise;
+        return { status: 'exported' };
+      };
+      const openExport = async () => {
+        await user.press(`document.querySelector('table[aria-label="Saved records"] tbody a')`);
+        await user.press(button('Export record…'));
+        await user.press(button('Review record export'));
+      };
+      await browser.evaluate(holdLimits);
+      await openExport();
+      await user.press(button('Save record'));
+      await asked.promise;
+      await exercise({ ...window, output, exports, openExport, chosen, started, written, file: { scheme: 'file', fsPath: output } });
+    }, (tool, args) => tool === 'read_work' && args.view === 'detail'
+      ? toolResult({ schema: 'airk.workbench.read-work/1', result: { status: 'found', ref: args.ref, view: 'detail',
+        disclosure: 'full_text', references: [], next_cursor: null,
+        record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'review_note', text: 'Review note' } } },
+      } }) : answer(tool, args));
+  } finally { chosen.resolve(undefined); written.resolve(); }
+}
+
+for (const result of ['saved', 'cancelled', 'unconfirmed']) {
+  test('SCR-05 waits for a slow Save dialog and a slow write, then shows that the export was ' + result, options, async () => {
+    await withSlowExport(async ({ browser, user, output, exports, chosen, started, written, file }) => {
+      const waiting = async () => {
+        await browser.evaluate('passLimits()');
+        assert.equal(await browser.evaluate(has('Try again')), false);
+        assert.equal(await browser.evaluate(has('Checking the record export…')), true);
+        assert.equal(await browser.evaluate(offersExport), false, 'no second export while the first one can finish');
+      };
+      await waiting();
+      chosen.resolve(result === 'cancelled' ? undefined : file);
+      if (result === 'cancelled') {
+        await user.see(`${button('Review record export')}?.disabled === false`);
+        assert.equal(await browser.evaluate(`!!${alert}`), false);
+        assert.deepEqual(exports, []);
+        return;
+      }
+      await started.promise;
+      await waiting();
+      if (result === 'saved') written.resolve();
+      else written.reject(Error('write reply lost'));
+      await user.see(has(result === 'saved' ? 'Export saved to ' + output + '.'
+        : 'Export to ' + output + ' was not confirmed. Check that file before exporting again.'));
+      assert.equal(exports.length, 1);
+    });
+  });
+}
+
+test('SCR-05 shows a late export result once on the page that asked while another editor covers it', options, async () => {
+  await withSlowExport(async ({ browser, user, panel, output, chosen, started, written, file }) => {
+    chosen.resolve(file);
+    await started.promise;
+    const show = visible => { panel.visible = visible; panel.shown.fire({ webviewPanel: panel }); };
+    show(false);
+    written.resolve();
+    const saved = 'Export saved to ' + output + '.';
+    await user.see(has(saved));
+    show(true);
+    await user.see(`${button('Review record export')}?.disabled === false`);
+    assert.equal(await browser.evaluate(count(saved)), 1);
+    await user.press(button('Dismiss'));
+    await user.see('!' + has(saved));
+  });
+});
+
+test('SCR-05 refuses a second export after the record was closed while the first one is still being written', options, async () => {
+  await withSlowExport(async ({ user, output, exports, openExport, chosen, started, written, file }) => {
+    chosen.resolve(file);
+    await started.promise;
+    await user.press(button('Close record'));
+    await openExport();
+    await user.see(has('Wait for the current export to finish.'));
+    written.resolve();
+    await user.see(has('Export saved to ' + output + '.'));
+    assert.equal(exports.length, 1);
+  });
+});
+
+for (const result of ['saved', 'cancelled']) {
+  test('SCR-05 waits while a person reads the save confirmation of a decision, which is then ' + result, options, async () => {
+    const asked = Promise.withResolvers(), answered = Promise.withResolvers(), saves = [];
+    const { answer } = airk([[]]);
+    try {
+      await withEditor(async ({ browser, user, session }) => {
+        session.projectDisposition = async (_project, request) => {
+          saves.push(request);
+          return { status: 'saved', id: request.id, saved_at_ms: 1796925600000, retention: { mode: 'until_removed', expires_at_ms: null },
+            capture: null, evidence: [], evidence_omitted: false };
+        };
+        await user.press(button('New decision'));
+        await user.choose('document.querySelector("[data-decision-field=index]")', exporter.id);
+        await user.type('document.querySelector("[data-decision-field=author]")', 'Harbor QA');
+        await user.type('document.querySelector("[data-decision-field=note]")', 'Keep the payout date');
+        await browser.evaluate(holdLimits);
+        await user.press(button('Save recommendation'));
+        await asked.promise;
+        await browser.evaluate('passLimits()');
+        assert.equal(await browser.evaluate(has('could not confirm the save')), false);
+        answered.resolve(result === 'saved' ? 'Confirm save' : undefined);
+        await user.see(has(result === 'saved' ? 'Decision saved.' : 'Save cancelled.'));
+        assert.equal(saves.length, result === 'saved' ? 1 : 0);
+      }, { answer, project: 'Records', choose: () => { asked.resolve(); return answered.promise; } });
+    } finally { answered.resolve(undefined); }
+  });
+}
+
+test('SCR-05 says at once that a decision is too long to save', options, async () => {
+  const { answer } = airk([[]]);
+  await withEditor(async ({ browser, user, asked }) => {
+    await user.press(button('New decision'));
+    await user.choose('document.querySelector("[data-decision-field=index]")', exporter.id);
+    await user.type('document.querySelector("[data-decision-field=author]")', 'Harbor QA');
+    await user.press('document.querySelector("[data-decision-field=note]")');
+    await browser.call('Input.insertText', { text: 'a'.repeat(192 * 1024) });
+    await user.press(button('Save recommendation'));
+    await user.see(has('The Workbench request is invalid or exceeds its byte limit.'));
+    await user.see(`${button('Save recommendation')}?.disabled === false`);
+    assert.deepEqual(asked, []);
+  }, { answer, project: 'Records' });
+});
+
 test('a decision with sources in three folders is found under its own folder only', options, async () => {
   const held = Promise.withResolvers();
   const { asked, answer } = airk([[decision(1, 'Keep the payout date', exporter, [exporter, importer, payments]),
