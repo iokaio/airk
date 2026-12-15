@@ -106,7 +106,7 @@ test('source discovery binds the nested native WindowScope and caches only its c
     assert.equal(complete.indexes[0].sources.length, 1);
     await read(); assert.equal(calls,1);
     revision++;
-    await assert.rejects(read(),/no longer matches/);
+    await assert.rejects(read(),/window's folders changed. Search again/);
     reportedRevision=revision;
     truncated = true;
     assert.deepEqual(await read(), { problem: { title: 'Some source folders could not be listed',
@@ -534,7 +534,7 @@ test('tree search sends exact native node filters and refuses foreign hits befor
             assert.deepEqual(args.index_ids,[index]); assert.deepEqual(args.project_ids,[project]);
             assert.equal(args.source_root_id,root); assert.equal(args.exact_path,file?'a.ts':undefined);
             assert.equal(args.origin_publication,file?'revision':undefined);
-            assert.match(panel.snapshot().error,/outside the selected node/);
+            assert.match(panel.snapshot().error,/answered for other folders than the ones you searched/);
             assert.deepEqual(panel.snapshot().results,[]);
             assert.deepEqual(searchedMarks(f.posted),[],'a refused answer is not a finished search');
         }
@@ -1105,7 +1105,7 @@ test('opening a saved review citation shows the native snapshot bytes and never 
         assert.equal(f.posted[0].opened, doc);
         assert.equal(f.posted[0].options.selection.start, 1);
         captured = {};
-        await assert.rejects(panel.openReviewSource(locator, originProject, () => true), /could not be verified/);
+        await assert.rejects(panel.openReviewSource(locator, originProject, () => true), /could not read the cited version/);
         assert.equal(f.posted.length, 1);
     } finally { panel.dispose(); }
 });
@@ -1170,7 +1170,7 @@ test('the editor drafts, inspects, trims and removes scoped screen context witho
     try {
         const scope = f.host.windowScope.retryScope().scope_identity;
         await assert.rejects(panel.addScreenEvidence({ operation: 'session_map', read_scope_id: 'ff'.repeat(32) },
-            'stale scope', 'Session map'), /scope changed/);
+            'stale scope', 'Session map'), /window's folders changed/);
         const origin = { operation: 'session_map', read_scope_id: scope };
         await panel.addScreenEvidence(origin, 'é\r\nmap', 'Session map');
         const [item] = panel.snapshot().composer.items;
@@ -1368,7 +1368,7 @@ test('opening a changed saved source retains the native receipt without navigati
     const f = vscodeFixture('mismatch'), { panelApi } = loadWithVscode(f.stub);
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
     await panel.open('settlement date');
-    await assert.rejects(panel.openResult(panel.snapshot().results[0].id), /saved source changed after indexing/);
+    await assert.rejects(panel.openResult(panel.snapshot().results[0].id), /saved file changed after it was indexed/);
     assert.ok(panel.snapshot().sourceOpen?.observation.response);
     assert.equal(f.posted.find(value => value?.opened), undefined);
     panel.dispose();
@@ -1382,10 +1382,10 @@ test('result opening refuses traversal and rejects source or workspace escapes',
     const first = panel.snapshot().results[0];
     for (const relative of ['../secret.rs', '/absolute.rs', 'src\\\\secret.rs', 'src//secret.rs', 'src/./secret.rs', 'C:\\\\secret.rs', 'src/\u0007secret.rs']) {
         internal.state = { ...panel.snapshot(), results: [{ ...first, relative }] };
-        await assert.rejects(panel.openResult(first.id), /canonical indexed-relative path|escapes its/);
+        await assert.rejects(panel.openResult(first.id), /could not confirm the source|outside its indexed folder|not open in this VS Code window/);
     }
     internal.state = { ...panel.snapshot(), results: [{ ...first, root: '/outside', relative: 'src/csv.rs' }] };
-    await assert.rejects(panel.openResult(first.id), /not open in this workspace|escapes its workspace/);
+    await assert.rejects(panel.openResult(first.id), /not open in this VS Code window/);
     panel.dispose();
 });
 
@@ -1959,7 +1959,7 @@ test('removed evidence contributes zero bytes and an oversized explicit pin bloc
     await until(() => !!panel.snapshot().composer.preview?.blocked, 'oversized pin preview did not complete');
     assert.equal(panel.snapshot().composer.preview?.blocked?.reason, 'oversized_pins');
     f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().composer.problem, 'blocked Send did not report refusal');
-    assert.match(panel.snapshot().composer.problem ?? '', /Send is blocked: oversized_pins/);
+    assert.match(panel.snapshot().composer.problem ?? '', /This preview is blocked/);
     assert.equal(starts, 0);
     panel.dispose();
 });
@@ -1988,7 +1988,7 @@ test('completed, refused, crossed and failed Sends consume the preview before na
         assert.equal(sends, 1); assert.equal(panel.snapshot().composer.preview, undefined, `${mode} preview is consumed`);
         assert.equal(panel.snapshot().composer.consumedPacketId, panelId(90)); assert.ok(panel.snapshot().composer.submission);
         // A running turn refuses a second Send before it looks at the preview.
-        await assert.rejects(panel.sendTurn(), mode === 'completed' ? /still running/ : /Preview and freeze|already consumed/);
+        await assert.rejects(panel.sendTurn(), mode === 'completed' ? /still running/ : /Preview this turn before you send it|already sent/);
         assert.equal(sends, 1, `${mode} Send cannot replay without a fresh preview`);
         panel.dispose();
     }
@@ -2009,8 +2009,8 @@ test('Preview and Send refuse a window without a local workspace folder', async 
     } });
     await panel.open(); f.stub.workspace.workspaceFolders = [];
     f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.previewError, 'missing-workspace Preview did not settle');
-    assert.match(panel.snapshot().composer.previewError ?? '', /workspace folder/);
-    await assert.rejects(panel.sendTurn(), /workspace folder/);
+    assert.match(panel.snapshot().composer.previewError ?? '', /Open a folder in VS Code before/);
+    await assert.rejects(panel.sendTurn(), /Open a folder in VS Code before/);
     panel.dispose();
 });
 
@@ -2033,7 +2033,7 @@ test('same-length packet mismatch and Ask without relay are refused before Send'
     f.send({ type: 'composer.prompt', text: 'Preview this evidence.' }); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     mismatch = true; f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'mismatched preview did not settle');
     f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
-    assert.match(panel.snapshot().composer.problem ?? '', /digest|bytes/); assert.equal(starts, 0);
+    assert.match(panel.snapshot().composer.problem ?? '', /differs from what you reviewed/); assert.equal(starts, 0);
     mismatch = false; f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     f.send({ type: 'composer.ask', enabled: true }); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
@@ -2056,7 +2056,7 @@ test('Ask before editing requires an actual ask-mode admission receipt', async (
     await panel.open('settlement date'); f.send({ type: 'composer.ask', enabled: true }); f.send({ type: 'composer.prompt', text: 'Ask permission.' });
     f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'Ask preview did not settle');
     f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().composer.previewError, 'Ask admission mismatch was not refused');
-    assert.match(panel.snapshot().composer.previewError ?? '', /effective edit mode|admission receipt differs/);
+    assert.match(panel.snapshot().composer.previewError ?? '', /effective edit mode|confirmed another message/);
     assert.equal(starts, 1, 'the fake adapter was invoked, but its unrelated automatic receipt is refused');
     assert.equal(panel.snapshot().composer.submission?.preview.request?.packet_id, panelId(90), 'crossed attempt remains available for reconciliation/Stop');
     panel.dispose();
@@ -2144,7 +2144,7 @@ test('loss of workspace trust refuses a cited read before native I/O', async () 
     const result = panel.snapshot().results[0], calls = f.invocations.length;
     f.stub.workspace.isTrusted = false;
     await panel.contextResult(result.id, false);
-    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /selection is no longer current/);
+    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /no longer in the list/);
     assert.equal(f.invocations.length, calls);
     assert.deepEqual(panel.snapshot().context, []);
     panel.dispose();
@@ -2385,7 +2385,7 @@ test('editor Send refuses a prepared Full preview without human acknowledgement 
     f.send({type:'composer.clients'}); await until(()=>panel.snapshot().composer.selectedClient==='codex','client review missing');
     f.send({type:'composer.preview'}); await until(()=>!!panel.snapshot().composer.preview,'Full preview missing');
     f.send({type:'composer.send'});
-    await until(()=>JSON.stringify(panel.snapshot()).includes('Acknowledge the Full access warning before Send.'),'ack refusal missing');
+    await until(()=>JSON.stringify(panel.snapshot()).includes('Acknowledge the Full access warning before you send.'),'ack refusal missing');
     assert.equal(launches,0); panel.dispose();
 });
 

@@ -49,7 +49,7 @@ function airk(pages, { unlisted = [], before = async () => {}, refuse = () => fa
 const withRecords = (exercise, answer) => withEditor(async window => {
   await window.user.see(`${folder}?.querySelector('option[value="${exporter.id}"]')`);
   await exercise(window);
-}, { answer, project: 'Local records' });
+}, { answer, project: 'Records' });
 
 
 for (const result of ['saved', 'unconfirmed']) {

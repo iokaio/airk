@@ -4,7 +4,7 @@ The editor panel ships the shared Workbench shell inside the VSIX and reads evid
 
 Search uses one combined `airk_find_code` request. A chosen window scope can include more indexes. For default reads, the native resolver chooses the most specific stored workspace default through Open admission, or the covering index and memberships when no default applies. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 
-The Evidence desk uses the same typed task form in the browser and editor.
+The Evidence page uses the same typed task form in the browser and editor.
 Choose a folder for a file lookup, select an indexed passage or paste report
 text to check citations. Each request retains its full reply under
 **Details**. **Load more evidence** uses the original inputs and

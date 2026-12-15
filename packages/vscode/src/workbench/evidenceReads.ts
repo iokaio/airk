@@ -104,10 +104,10 @@ export function selectedEvidenceIndexes(input: EvidenceRequest, admitted: readon
     const indexIds = subset === undefined ? [...admitted] : subset;
     if (!Array.isArray(indexIds) || !indexIds.length || !indexIds.every(id => admitted.includes(id))
         || new Set(indexIds).size !== indexIds.length) {
-        throw new Error('Choose indexes within the current evidence scope.');
+        throw new Error('Choose folders that this window searches.');
     }
     if (ORIGIN_READS.includes(input.tool) && indexIds.length !== 1) {
-        throw new Error('This source read needs one originating index.');
+        throw new Error('Choose the folder that holds this file.');
     }
     return indexIds;
 }
@@ -133,18 +133,18 @@ export function continuationOf(payload: EvidenceInput): string | undefined {
 type BatchCitation = ParsedCitation & { selectors?: EvidenceInput };
 
 function reviewedCitations(source: string): { citations: BatchCitation[]; limited: boolean } {
-    if (new TextEncoder().encode(source).length > 65536) throw new Error('The citation report exceeds 64 KiB.');
+    if (new TextEncoder().encode(source).length > 65536) throw new Error('This report is larger than 64 KiB. Check a shorter part of it.');
     if (!source.trimStart().startsWith('[')) return parseCitations(source);
     const entries: unknown = JSON.parse(source);
-    if (!Array.isArray(entries)) throw new Error('Enter an array of reviewed citations.');
+    if (!Array.isArray(entries)) throw new Error('Enter the reviewed citations as a JSON list.');
     const citations = entries.slice(0, 50).map(raw => {
         const row = object(raw);
         if (typeof row?.path !== 'string' || !row.path || typeof row.start_line !== 'number' || typeof row.end_line !== 'number'
             || !Number.isSafeInteger(row.start_line) || row.start_line < 1 || !Number.isSafeInteger(row.end_line) || row.end_line < row.start_line) {
-            throw new Error('Each reviewed citation needs an indexed path and a valid start_line and end_line.');
+            throw new Error('Each reviewed citation needs a path, a start_line and an end_line.');
         }
         const keys = new Set(['path', 'start_line', 'end_line', 'revision', 'known_hash', 'artifact_id', 'follow_moves']);
-        if (Object.keys(row).some(key => !keys.has(key))) throw new Error('Reviewed citation JSON contains an unsupported field.');
+        if (Object.keys(row).some(key => !keys.has(key))) throw new Error('A reviewed citation holds a field that AIRK does not know.');
         const { path, start_line: startLine, end_line: endLine, ...selectors } = row;
         return { path, startLine, endLine, text: path + ':' + startLine + '–' + endLine, selectors,
             absolute: /^[\\/]|[\\:\u0000-\u001f\u007f]/.test(path) || path.split('/').some(part => !part || part === '.' || part === '..') };

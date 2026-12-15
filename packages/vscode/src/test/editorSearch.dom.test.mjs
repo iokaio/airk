@@ -154,3 +154,23 @@ test('the Search form names the key of this computer for its shortcut', options,
     await user.see(`${hint} === '⌘K'`);
   });
 });
+
+test('an answer for other folders or one that cannot be confirmed says so in plain words, and Search works again', options, async () => {
+  let fault = 'folders';
+  await withEditor(async ({ user }) => {
+    await searchFor(user, query);
+    await user.see(`${WORK_ALERTS}.some(node => node.innerText.includes('AIRK answered for other folders than the ones you searched. Search again.'))`);
+    fault = 'version';
+    await searchFor(user, query);
+    await user.see(`${WORK_ALERTS}.some(node => node.innerText.includes('AIRK gave an answer that this window could not confirm. Try again.'))`);
+    fault = '';
+    await searchFor(user, query);
+    await user.see(`document.querySelectorAll('ul[aria-label="Search results"] > li').length > 0`);
+  }, { answer: async (tool, args) => {
+    if (tool !== 'airk_search' || !fault) return undefined;
+    const reply = readReply(tool, args), body = reply.structuredContent;
+    if (fault === 'folders') body.selection.index_ids = ['idx_' + 'f'.repeat(32)];
+    else body.publication_vector.members.forEach(member => { delete member.publication; });
+    return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
+  } });
+});

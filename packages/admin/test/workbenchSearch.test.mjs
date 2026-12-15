@@ -151,6 +151,20 @@ test('an unrelated project reply cannot surface in the bookmark or dispatch a st
   assert.deepEqual(calls, ['catalog.page']);
 });
 
+test('an answer for other folders or one that cannot be confirmed is refused in plain words', async () => {
+  let fault;
+  const port = browserWorkbenchSearch(projectObservation(describe(), project), async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => ok(operation, passages(operation, request, body => {
+      if (fault === 'folders') body.selection.project_ids = ['prj_' + 'fe'.repeat(16)];
+      else body.ranking[0].origin.publication_ref = { member: 1 };
+    })));
+  for (const [kind, message] of [['folders', 'AIRK answered for other folders than the ones you searched. Search again.'],
+    ['version', 'AIRK gave an answer that this page could not confirm. Try again.']]) {
+    fault = kind;
+    await assert.rejects(port.search(query, unchanged, undefined, 'passages'), { message });
+  }
+});
+
 test('an explicit index sends only its project-bound selection and never widens on a missing choice', async () => {
   const requests = [];
   const port = browserWorkbenchSearch(projectObservation(describe(), project),
@@ -329,7 +343,7 @@ test('the browser tree reads watch state only for selected indexes and validates
   fault='index';
   await assert.rejects(port.treeWatch(unchanged),/unrelated or invalid watch/);
   fault='selection';
-  await assert.rejects(port.treeWatch(unchanged),/does not match the bookmarked project/);
+  await assert.rejects(port.treeWatch(unchanged),/folders of this project changed/);
   fault='generation';
   await assert.rejects(port.treeWatch(unchanged),/watch observation changed/);
 });

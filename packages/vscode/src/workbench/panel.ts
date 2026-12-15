@@ -19,7 +19,7 @@ import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
-import { materializeNativeMetadata } from '../nativeMetadata';
+import { confirmedNativeMetadata } from '../nativeMetadata';
 import {
     composerEditMode, draftFor, editItem, forgetItems, includedContextItems, nativePreview, previewBytes,
     receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
@@ -101,14 +101,17 @@ const toolBody = (value: unknown): Record<string, unknown> => {
     const text = content.map(record).find(part => part.type === 'text')?.text;
     if (envelope.isError === true) {
         const error = record(readResultBody(envelope).error), refusal = workerStartRefusal(error);
-        throw new Error(refusal ?? (typeof error.message === 'string' ? error.message : typeof text === 'string' ? text.slice(0, 4096) : 'AIRK refused the Workbench search.'), { cause: error });
+        throw new Error(refusal ?? (typeof error.message === 'string' ? error.message : typeof text === 'string' ? text.slice(0, 4096) : 'AIRK refused the search. Try again.'), { cause: error });
     }
     if (typeof text !== 'string') {
         const error = record(readResultBody(envelope).error ?? envelope.error);
-        throw new Error(typeof error.message === 'string' ? error.message : 'AIRK returned no complete combined result.', { cause: error });
+        throw new Error(typeof error.message === 'string' ? error.message : 'AIRK gave no complete answer. Try again.', { cause: error });
     }
-    try { return record(JSON.parse(text)); } catch { throw new Error('AIRK returned an invalid combined result.'); }
+    try { return record(JSON.parse(text)); } catch { throw new Error('AIRK gave an answer that this window cannot read. Try again.'); }
 };
+
+/** The prepared message is not the one that the person saw. */
+const PREVIEW_DIFFERS = 'The prepared message differs from what you reviewed. Preview this turn again before you send it.';
 
 class SourceListError extends Error {}
 class PassageReadError extends Error {
@@ -120,7 +123,7 @@ const rowProblem = (error: unknown): RowProblem => {
         ...(error instanceof PassageReadError ? { observation: error.observation } : {}) };
 };
 const refusedRead = (error: unknown): Error =>
-    new Error(workerStartRefusal(error) ?? String(record(error).message ?? 'AIRK refused the search.'), { cause: error });
+    new Error(workerStartRefusal(error) ?? String(record(error).message ?? 'AIRK refused the search. Try again.'), { cause: error });
 /** A held item as the place that it was added from. */
 const itemLocation = (item: ContextDraft, generation: number): SearchLocation => {
     const { origin, file, lines } = item;
@@ -346,10 +349,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     async addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void> {
         const current = () => vscode.workspace.isTrusted
             && record(this.deps.host.windowScope.retryScope()).scope_identity === origin.read_scope_id;
-        if (!current()) throw new Error('The window scope changed. Read the screen again before attaching its result.');
-        if (Buffer.byteLength(text, 'utf8') > 65536) throw new Error('Narrow the read to fit the evidence item limit.');
+        if (!current()) throw new Error("The window's folders changed. Read this page again, then add its result.");
+        if (Buffer.byteLength(text, 'utf8') > 65536) throw new Error('This result is larger than one context item may be. Narrow the read, then add it.');
         await this.open();
-        if (!current()) throw new Error('The window scope changed before the result was attached.');
+        if (!current()) throw new Error("The window's folders changed before the result was added. Read this page again, then add it.");
         const id = randomBytes(16).toString('hex');
         const item: ContextDraft = { id, nativeId: id, label, origin: { screen_context: origin }, lines: null,
             originalText: text, text, edit: 'original', removed: false, pinned: false, truncated: false,
@@ -370,7 +373,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         try {
             const form = await this.feedbackNative('form').feedbackForm!();
             if (captured !== this.feedbackGeneration || this.disposed) return;
-            if (form.destination !== 'github.com/iokaio/airk-feedback') throw new Error('The native feedback destination is not the pinned AIRK tracker.');
+            if (form.destination !== 'github.com/iokaio/airk-feedback') throw new Error('This feedback form does not send to the AIRK issue tracker, so it stays closed.');
             this.state = { ...this.state, feedback: { ...this.state.feedback, form } };
             this.send();
         } catch (error) {
@@ -579,7 +582,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!window || asked.project_ids.length === window.projects.length && asked.index_ids?.length === window.indexes.length) return window;
         if (!Array.isArray(answered) || !answered.length || !answered.every((id): id is string => typeof id === 'string' && window.indexes.includes(id))
             || asked.index_ids && (answered.length !== asked.index_ids.length || !asked.index_ids.every(id => answered.includes(id)))) {
-            throw new Error('The search returned different indexes.');
+            throw new Error('AIRK answered for other folders than the ones you searched. Search again.');
         }
         return { ...window, indexes: [...answered], projects: [...asked.project_ids] };
     }
@@ -619,19 +622,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             transport = this.evidenceTransport();
             this.activeTransport = transport;
             const asked: AskedScope = open ? openCombinedScope : this.searchScope(index);
-            if (!open && !windowSearchScope(owner.searchScopeSummary())) throw new Error('The live WindowScope authority is unavailable.');
+            if (!open && !windowSearchScope(owner.searchScopeSummary())) throw new Error('Choose folders for this window, then search again.');
             const captured = open ? await this.captureOpenScope(route) : undefined;
             if (generation !== this.generation || this.disposed) return;
             const request = defaultCodeSearch(query);
             const observed = await readEditorEvidence(transport, request, { ...asked });
             if (generation !== this.generation || this.disposed) return;
-            if (scope !== JSON.stringify(owner.retryScope())) throw new Error('The workspace scope changed during the read.');
+            if (scope !== JSON.stringify(owner.retryScope())) throw new Error(FOLDERS_CHANGED + ' Search again.');
             this.state = { ...this.state, searchRead: observed.observation };
             const payload = toolBody(observed.observation.response);
             const refusal = workerStartRefusal(payload.error);
             if (refusal) throw new Error(refusal, { cause: payload.error });
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
-            const verified = materializeNativeMetadata(payload);
+            const verified = confirmedNativeMetadata(payload);
             const { scoring, scoringWithheld, resultStale } = open
                 ? await this.openScoring(route, captured, metadata, verified)
                 : { scoring: scoredSearch(metadata, verified, this.answeredScope(verified, asked)), scoringWithheld: undefined, resultStale: undefined };
@@ -648,7 +651,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, ...projected, ...order, scoringWithheld, resultStale,
                 ...(scoring ? { scoredCount: projected.results.length } : {}) };
             this.state = { ...this.state, failure: this.unanswered(payload), ...this.keepPages('airk_find_code', request.arguments, asked, payload, async page => {
-                if (!open) scoredSearch(undefined, materializeNativeMetadata(page), this.answeredScope(page, asked));
+                if (!open) scoredSearch(undefined, confirmedNativeMetadata(page), this.answeredScope(page, asked));
                 const next = projectSearch(page, indexes, workspace.missing, this.state);
                 if (next.error) throw new Error(next.error, { cause: page.error });
                 return { ...next, results: next.results.map(row => ({ ...row, id: randomBytes(16).toString('hex') })) };
@@ -773,9 +776,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 if (!Array.isArray(indexes) || !indexes.length || !indexes.every(i => typeof i === 'string' && (open || summary?.indexes.includes(i)))
                     || open && stamp.owner !== 'agent'
                     || asked.index_ids && !open && (indexes.length !== asked.index_ids.length || !asked.index_ids.every(id => indexes.includes(id)))) {
-                    throw new Error('The search returned different indexes.');
+                    throw new Error('AIRK answered for other folders than the ones you searched. Search again.');
                 }
-                const verified = materializeNativeMetadata(payload);
+                const verified = confirmedNativeMetadata(payload);
                 const scored = open
                     ? await this.openScoring(route, captured, metadata, verified)
                     : { scoring: scoredSearch(metadata, verified, summary && { ...summary, indexes: [...indexes], projects: [...asked.project_ids] }), scoringWithheld: undefined, resultStale: undefined };
@@ -784,7 +787,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 for (const { row, origin, body } of combinedRows(verified) ?? []) {
                     if (node && (!origin.project_ids.includes(node.project) || node.root && node.root !== origin.source_root_id ||
                         node.file && node.file !== record(row.citation).path || node.publication && node.publication !== origin.publication.token))
-                        throw new Error('The search returned a passage outside the selected node or publication.');
+                        throw new Error('AIRK answered for other folders than the ones you searched. Search again.');
                     if (open) {
                         const members = record(body.scope_observation).members;
                         const grant = Array.isArray(members) && members.map(record).find(member => member.index_id === origin.index_id);
@@ -792,7 +795,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                         if (!indexes.includes(origin.index_id) || !Array.isArray(projects)
                             || (projects.length === 0) !== (origin.project_ids.length === 0)
                             || !origin.project_ids.every(id => projects.some(project => record(project).project_id === id))) {
-                            throw new Error('The search returned a passage outside the workspace default.');
+                            throw new Error('AIRK answered for other folders than the ones you searched. Search again.');
                         }
                         const roots = openRoots.get(origin.index_id) ?? new Set<string>();
                         roots.add(origin.source_root_id);
@@ -1060,25 +1063,25 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     async openResult(id: string, inspect = false, latest = () => true): Promise<void> {
         const result = this.location(id);
-        if (!result) throw new Error('The selected Workbench result is no longer current. Search again.');
+        if (!result) throw new Error('This result is no longer in the list. Search again, then open it.');
         await this.openLocation(result, inspect, latest, !!this.keptPlace(id));
     }
     /** Checks the source of a citation, and opens it at the cited line. With `keep`, a later search does not end the check. */
     private async openLocation(result: SearchLocation, inspect: boolean, latest: () => boolean, keep = false): Promise<void> {
         const relative = indexedRelativePath(result.relative);
-        if (!relative) throw new Error('The cited Workbench path is not a canonical indexed-relative path.');
+        if (!relative) throw new Error('AIRK could not confirm the source of this passage. Search again, then open it.');
         if (!result.root) result = { ...result, root: await this.sourceRoot(result) };
         const sourceRoot = path.resolve(result.root), target = path.resolve(sourceRoot, ...(indexedRelativePath(result.origin.source_relative_path) ?? relative).split('/'));
-        if (!inside(target, sourceRoot)) throw new Error('The cited Workbench path escapes its indexed source root.');
+        if (!inside(target, sourceRoot)) throw new Error('This file is outside its indexed folder, so AIRK does not open it.');
         const folder = (vscode.workspace.workspaceFolders ?? []).find(item => inside(result.root, item.uri.fsPath) || inside(item.uri.fsPath, result.root));
-        if (!inspect && !folder) throw new Error('The indexed source is not open in this workspace window.');
-        if (!inspect && folder && !inside(target, path.resolve(folder.uri.fsPath))) throw new Error('The cited Workbench path escapes its workspace folder.');
+        if (!inspect && !folder) throw new Error('The folder of this file is not open in this VS Code window.');
+        if (!inspect && folder && !inside(target, path.resolve(folder.uri.fsPath))) throw new Error('The folder of this file is not open in this VS Code window.');
         const observed = await this.readCitedSource(result, undefined, keep);
         if (!latest()) return;
         const payload = toolBody(observed.observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
         if (members.length !== 1 || members[0].index_id !== result.indexId || members[0].outcome !== 'complete') {
-            throw new Error('The cited index did not return a complete source observation.');
+            throw new Error('AIRK could not confirm the source of this passage. Search again, then open it.');
         }
         const wrapper = record(members[0].result);
         const member = wrapper.structuredContent ? record(wrapper.structuredContent) : wrapper;
@@ -1094,7 +1097,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             || origin.source_root_id !== result.origin.source_root_id || sourceRelative !== result.origin.source_relative_path
             || !sourceRelative || !path.isAbsolute(original) || !/^[a-f0-9]{64}$/.test(hash)
             || result.contentHash && result.contentHash !== hash) {
-            throw new Error('The native response did not bind the exact cited source and hash.');
+            throw new Error('AIRK could not confirm the source of this passage. Search again, then open it.');
         }
         const savedState = nativeSavedSourceState({
             content_hash: hash,
@@ -1107,15 +1110,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.send();
         if (inspect) return;
         if (savedState !== 'matches_index') {
-            const reason = savedState === 'changed_since_index' ? 'The saved source changed after indexing.'
-                : savedState === 'missing' ? 'The saved source is missing.'
-                : 'The saved source could not be verified at the cited publication.';
+            const reason = savedState === 'changed_since_index' ? 'The saved file changed after it was indexed. Update the index, then search again.'
+                : savedState === 'missing' ? 'The saved file is missing. Update the index, then search again.'
+                : 'AIRK could not compare the saved file with the indexed version. Search again, then open it.';
             throw new Error(reason);
         }
         const cited = path.resolve(original, ...sourceRelative.split('/'));
         const parent = (vscode.workspace.workspaceFolders ?? []).find(item =>
             item.uri.scheme === folder?.uri.scheme && inside(cited, path.resolve(item.uri.fsPath)));
-        if (!inside(cited, original) || !parent) throw new Error('The verified source is outside this workspace.');
+        if (!inside(cited, original) || !parent) throw new Error('The folder of this file is not open in this VS Code window.');
         const uri = vscode.Uri.joinPath(parent.uri, path.relative(displayPath(parent.uri.fsPath), cited));
         const dirty = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString() && document.isDirty);
         this.state = { ...this.state, sourceOpen: { citation: selected, observation: observed.observation, dirty, verification: savedState } };
@@ -1133,17 +1136,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const root = project?.members.find(member => member.id === locator.index_id)?.roots
             .find(candidate => candidate.id === locator.source_root_id && !candidate.missing);
         const relative = indexedRelativePath(locator.source_relative_path);
-        if (!root || !relative || !locator.content_sha256 || !current()) throw new Error('The saved citation has no verifiable source in this scope.');
+        if (!root || !relative || !locator.content_sha256 || !current()) throw new Error('The file of this citation is not in the folders of this window.');
         const sourceRoot = displayPath(root.path), file = path.join(sourceRoot, ...relative.split('/'));
         if (!path.isAbsolute(sourceRoot) || !(vscode.workspace.workspaceFolders ?? []).some(item =>
             item.uri.scheme === 'file' && inside(file, path.resolve(item.uri.fsPath)))) {
-            throw new Error('The cited source is outside this workspace.');
+            throw new Error('The folder of this file is not open in this VS Code window.');
         }
         const capture = record(await this.deps.session.json([
             '--root', sourceRoot, 'citation', 'snapshot', '--known-hash', locator.content_sha256, `--path=${relative}`,
         ]));
         if (typeof capture.content !== 'string' || !current()) {
-            throw new Error('The saved source or its review scope could not be verified.');
+            throw new Error('AIRK could not read the cited version of this file. Open the review again, then try once more.');
         }
         const scheme = 'airk-citation-snapshot';
         const uri = vscode.Uri.file(file).with({ scheme, query: randomBytes(16).toString('hex') });
@@ -1154,7 +1157,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.reviewSnapshots.set(key, capture.content);
         try {
             const document = await vscode.workspace.openTextDocument(uri);
-            if (!current()) throw new Error('The review scope changed before opening the source.');
+            if (!current()) throw new Error("The window's folders changed before the file opened. Open the review again.");
             const line = locator.lines ? locator.lines.first - 1 : 0;
             await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Active, preview: true,
                 selection: new vscode.Range(line, 0, line, 0) });
@@ -1287,7 +1290,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 const result = await this.reviews.perform(message);
                 if (message.intent.action === 'open_source') {
                     if (result.status !== 'evidence_detail' || result.id !== message.intent.record) {
-                        throw new Error('The saved citation is unavailable.');
+                        throw new Error('This citation is no longer in the review. Open the review again.');
                     }
                     await this.openReviewSource(result.locator, message.project, () => current() && panel.visible);
                 }
@@ -1308,9 +1311,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'tree.search') { await this.searchNode(message.id,message.query); return; }
         if (message.type === 'tree.manage' || message.type === 'index.setup') {
             if (message.type==='index.setup' && !this.state.coverage.some(row=>row.indexId===message.indexId &&
-                row.coverage!=='partial' && row.coverage!=='complete')) throw Error('Choose an unavailable index from the current search.');
+                row.coverage!=='partial' && row.coverage!=='complete')) throw Error('This folder is no longer among those that the search could not read. Search again.');
             const target=this.tree.managementTarget(message.type==='tree.manage'?{id:message.id}:{index:message.indexId});
-            if (!this.deps.focusIndex) throw Error('The index Management view is unavailable.');
+            if (!this.deps.focusIndex) throw Error('Management cannot open from this window. Reload the window, then try again.');
             await this.deps.focusIndex(message.type==='tree.manage'?message.screen:'indexes',target);
             return;
         }
@@ -1330,7 +1333,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 && captured === snapshot() && !this.disposed && vscode.workspace.isTrusted;
             const pages = captured && (captured === this.state.searchRead ? [this.state.searchRead, ...this.laterReads] : 'observation' in captured ? [captured.observation]
                 : 'observations' in captured ? [...captured.observations] : [captured]);
-            if (!pages?.length || !this.deps.exportEvidence || !current()) throw Error('No retained Workbench evidence is available.');
+            if (!pages?.length || !this.deps.exportEvidence || !current()) throw Error('There is nothing to export. Read the evidence again, then export it.');
             await this.deps.exportEvidence(pages, current);
             return;
         }
@@ -1410,7 +1413,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin', message.on); return; }
         if (message.type === 'index') {
             const missing = this.state.missing.find(item => item.root === message.root);
-            if (!missing) throw new Error('Choose Index this folder from the current missing-index list.');
+            if (!missing) throw new Error('This folder is no longer listed as not indexed. Search again.');
             await (this.deps.openIndexing ? this.deps.openIndexing(missing.root) : vscode.commands.executeCommand('airk.management2.indexes'));
             return;
         }
@@ -1463,7 +1466,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await this.permissionPreference(message); return;
         }
         if (message.type === 'composer.permissions') {
-            if (!this.nativePort().pendingPermissions) throw new Error('The current owner cannot read pending permissions.');
+            if (!this.nativePort().pendingPermissions) throw new Error('AIRK cannot read the waiting permission requests. Restart AIRK Workbench, then try again.');
             await this.readTurn(); return;
         }
         if (message.type === 'composer.answer') { await this.answerPermission(message.permissionId, message.choiceId); return; }
@@ -1472,7 +1475,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             else this.composer({ askBeforeEditing: message.enabled }); return;
         }
         if (message.type === 'composer.history') {
-            if (message.index >= this.state.composer.history.length) throw new Error('The selected history item is no longer current.');
+            if (message.index >= this.state.composer.history.length) throw new Error('This earlier turn is no longer in the list. Choose another one.');
             this.composer({ history: this.state.composer.history.map((item, index) => index === message.index ? { ...item, kept: message.kept } : item) }); return;
         }
         if (message.type === 'composer.item') {
@@ -1523,7 +1526,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const feedback = this.state.feedback, review = feedback.review;
             if (!feedback.open || feedback.busy || review?.review_id !== message.reviewId
                 || feedback.duplicateWarningReviewId !== message.reviewId || review.review_sha256 !== message.digest)
-                throw new Error('That duplicate-risk warning is no longer current.');
+                throw new Error('This warning belongs to an earlier preview. Preview the feedback again.');
             this.state = { ...this.state, feedback: { ...feedback, confirmedDuplicateDigest: message.digest, error: undefined } };
             this.send(); return;
         }
@@ -1631,7 +1634,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async readCitedSource(result: SearchLocation, bytes?: number, keep = false) {
         const panel = this.panel, generation = this.generation;
         if (!vscode.workspace.isTrusted || this.disposed || !panel || !keep && (result.generation !== generation
-            || !this.location(result.id))) throw new Error('The originating selection is no longer current.');
+            || !this.location(result.id))) throw new Error('This result is no longer in the list. Search again to add it.');
         const open = this.deps.host.windowScope.readRoute()?.state === 'workspace';
         const projects = result.origin.project_ids;
         // A workspace default is known from its answers: to the last search, and to the last evidence read.
@@ -1652,7 +1655,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel
                 || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
                 || !keep && (generation !== this.generation || this.location(result.id)?.origin.publication.token !== result.origin.publication.token)) {
-                throw new Error('A newer search replaced this result, or its workspace scope changed.');
+                throw new Error("A newer search replaced this result, or the window's folders changed. Search again.");
             }
             return response;
         } finally { transport.close(); }
@@ -1666,16 +1669,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private citedPassage(result: SearchLocation, observation: EvidenceObservation): { text: string; truncated: boolean; last: number } {
         const payload = toolBody(observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
-        if (members.length && (members.length !== 1 || members[0].index_id !== result.indexId)) throw new Error('AIRK returned crossed combined member identities for this exact source read.');
+        if (members.length && (members.length !== 1 || members[0].index_id !== result.indexId)) throw new Error('AIRK answered for another folder than the one of this passage. Search again.');
         const memberResult = members.length ? record(members[0].result) : payload;
         const structured = record(memberResult.structuredContent);
         const nested = Object.keys(structured).length ? structured : memberResult;
         const hit = Array.isArray(nested.hits) ? nested.hits[0] : undefined;
-        if (!hit || typeof hit !== 'object' || typeof (hit as Record<string, unknown>).text !== 'string') throw new Error('AIRK returned no exact source excerpt for this result.');
+        if (!hit || typeof hit !== 'object' || typeof (hit as Record<string, unknown>).text !== 'string') throw new Error('AIRK found no text for this passage. Search again.');
         const row = hit as Record<string, unknown>;
         const citation = record(row.citation);
-        if (citation.path !== undefined && citation.path !== result.relative) throw new Error('AIRK returned a different source for this citation.');
-        if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('AIRK returned a different indexed revision for this citation.');
+        if (citation.path !== undefined && citation.path !== result.relative) throw new Error('AIRK answered for another file than the one of this passage. Search again.');
+        if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('This file was indexed again after the search. Search again.');
         // A long passage comes back with the lines that fit.
         const end = citation.end_line, last = row.truncated === true && Number.isSafeInteger(end) && Number(end) >= result.startLine && Number(end) <= result.endLine
             ? Number(end) : result.endLine;
@@ -1777,7 +1780,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     session:address.session_id,recording_index:address.index_id,capture:'outline',limit:100,...(cursor && {cursor})}},30000);
                 if (!current()) return;
                 const body=evidencePayload(response);
-                if (!body || body.schema!=='airk.workbench.trail-query/1' || record(response).isError) throw Error('The trail read was unavailable.');
+                if (!body || body.schema!=='airk.workbench.trail-query/1' || record(response).isError) throw Error('The activity of this turn could not be read.');
                 const page=record(body.result);
                 pages.push(page);
                 cursor=typeof page.next_cursor==='string' && page.next_cursor ? page.next_cursor : undefined;
@@ -1788,7 +1791,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!latest || latest.receipt.read_scope_id!==turn.receipt.read_scope_id || latest.receipt.owner_id!==turn.receipt.owner_id
                 || latest.receipt.click_id!==click || latest.receipt.conversation_id!==turn.receipt.conversation_id
                 || latest.recording_address?.index_id!==address.index_id || latest.recording_address?.session_id!==address.session_id) {
-                throw Error('The recorded turn changed during the trail read.');
+                throw Error('This turn changed while its activity was read. Try again.');
             }
             // The read of the turn took its news with it, so the page shows that too. It comes last: an ended turn is read once more.
             show({page,more:!!cursor});
@@ -1880,7 +1883,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private async answerPermission(permissionId: string, choiceId: string): Promise<void> {
         const native = this.nativePort(), { submission, answering = [], pendingPermissions = [] } = this.state.composer;
-        if (!native.answerPermission) throw new Error('The current owner cannot relay permission answers.');
+        if (!native.answerPermission) throw new Error('AIRK cannot send this answer to the agent. Restart AIRK Workbench, then try again.');
         if (answering.includes(permissionId)) return;
         if (!pendingPermissions.find(row => row.permission_id === permissionId)?.options.some(option => option.choice_id === choiceId))
             throw new Error('The agent no longer waits for this answer.');
@@ -1964,7 +1967,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (captured !== this.previewGeneration || this.disposed) return;
             if (this.state.composer.itemsCheck) throw new Error(ITEMS_UNCONFIRMED);
             this.workingDirectory();
-            if (!this.state.composer.clients.length) throw new Error('Choose or refresh clients before Preview.');
+            if (!this.state.composer.clients.length) throw new Error('Choose an agent before you preview. If the list is empty, press Refresh agents.');
             const scope = await this.readScope();
             if (captured !== this.previewGeneration || this.disposed) return;
             const composer = this.state.composer, revision = composer.revision;
@@ -1974,7 +1977,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || this.state.composer.askBeforeEditing !== composer.askBeforeEditing) return;
             if (result.request) {
                 const actual = previewBytes(result), disclosed = receiptAttachmentBytes(result);
-                if (disclosed !== actual) throw new Error(`Native preview receipt reports ${disclosed ?? 'unknown'} attachment bytes, not ${actual}.`);
+                if (disclosed !== actual) throw new Error('The size of the prepared message does not match its text. Preview this turn again.');
             }
             const bound = { ...result, draftRevision: revision, clientId: composer.selectedClient,
                 askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, draftDigest: this.digestDraft(composer, scope) };
@@ -1988,30 +1991,30 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (this.state.composer.sending) return;
         if (turnRunning(this.state.composer)) throw new Error('A turn is still running. Stop it, or wait until it ends.');
         this.workingDirectory();
-        if (this.state.composer.previewStale) throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The approved draft changed. Preview again before Send.');
+        if (this.state.composer.previewStale) throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The message changed after the preview. Preview it again before you send it.');
         const preview = this.state.composer.preview, client = this.state.composer.clients.find(item => item.id === this.state.composer.selectedClient);
-        if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? `Send is blocked: ${preview.blocked.reason}.` : 'Preview and freeze the native packet before Send.');
-        if (!client) throw new Error('Choose a verified client before Send.');
-        if (!client.capabilitiesVerified) throw new Error('The selected client capabilities are not verified.');
+        if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? 'This preview is blocked. Change the message or its context, then preview again.' : 'Preview this turn before you send it.');
+        if (!client) throw new Error('Choose an agent before you send.');
+        if (!client.capabilitiesVerified) throw new Error('AIRK could not check what this agent can do. Press Refresh agents, then preview again.');
         const editMode = composerEditMode(preview.request.skill, this.state.composer.askBeforeEditing, this.state.composer.permission);
         if (editMode === 'full_access' && this.state.composer.permission?.policy.full_access_acknowledged !== true)
-            throw new Error('Acknowledge the Full access warning before Send.');
+            throw new Error('Acknowledge the Full access warning before you send.');
         if (!client.editModes.includes(editMode) || editMode === 'ask_before_editing' && !client.permissionRelay) {
-            const required = editMode === 'read_only' ? 'Help chat in read-only mode'
-                : editMode === 'ask_before_editing' ? 'Ask before editing with a verified permission relay' : 'automatic edit mode';
-            throw new Error(`The selected client does not support ${required}.`);
+            const required = editMode === 'read_only' ? 'a read-only Help chat'
+                : editMode === 'ask_before_editing' ? 'Ask before editing' : 'automatic edits';
+            throw new Error(`This agent does not support ${required}. Choose another agent or another permission.`);
         }
         if (previewBytes(preview) !== receiptAttachmentBytes(preview)
-            || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error('The native preview bytes or digest and receipt differ. Send is refused.');
+            || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error(PREVIEW_DIFFERS);
         const scope = preview.previewBinding?.scope;
         const live = record(this.deps.host.windowScope.retryScope());
         if (!scope || live.scope_identity !== scope.selection.scope_identity)
-            throw new WorkbenchOwnerError('workbench_scope_changed', 'The Workbench scope changed after Preview. Preview again before Send.');
+            throw new WorkbenchOwnerError('workbench_scope_changed', "The window's folders changed after the preview. Preview again before you send.");
         if (preview.draftRevision !== this.state.composer.revision || preview.clientId !== client.id || preview.askBeforeEditing !== this.state.composer.askBeforeEditing
             || preview.draftDigest !== this.digestDraft(this.state.composer, scope))
-            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The approved draft changed. Preview again before Send.');
+            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The message changed after the preview. Preview it again before you send it.');
         this.validatePreview(preview, client, editMode, scope);
-        if (this.state.composer.consumedPacketId === preview.request.packet_id) throw new Error('That preview was already consumed. Preview again before Send.');
+        if (this.state.composer.consumedPacketId === preview.request.packet_id) throw new Error('This preview was already sent. Preview again before you send another turn.');
         const generation = this.previewGeneration;
         const submission = { preview, client, askBeforeEditing: this.state.composer.askBeforeEditing };
         clearTimeout(this.permissionTimer);
@@ -2023,14 +2026,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             turn: undefined, transcript: undefined, lost: false, earlierScope: false, unconfirmed: false, stopping: false, pendingPermissions: [], answering: [], problem: undefined, hint: undefined });
         try {
             const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing);
-            if (this.state.composer.submission !== submission) throw new Error('The active Send attempt changed before its receipt.');
+            if (this.state.composer.submission !== submission) throw new Error('This turn was replaced before the agent confirmed it.');
             const receipt = turn.receipt;
             const binding = preview.binding;
             if (receipt.adapter_id !== (binding?.adapter_id ?? client.id) || receipt.adapter_version !== (binding?.adapter_version ?? client.version) || receipt.executable !== (binding?.executable ?? client.executable)
                 || receipt.destination !== (binding?.destination ?? client.destination) || receipt.effective_edit_mode !== editMode
                 || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
-                throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
+                throw new Error('The agent confirmed another message than the one you approved. Stop this turn, then preview it again.');
             this.turn({ sending: false, turn, admissionWarnings: this.state.composer.earlierScope ? undefined : turn.snapshot_warnings });
             this.maybeReadTurnActivity(turn);
             if (this.panel) void this.readTurn();
@@ -2058,7 +2061,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private async stopTurn(): Promise<'lost' | void> {
         const { turn, submission, stopping } = this.state.composer;
-        if (!turn && !submission) throw new Error('There is no active turn to stop or reconcile.');
+        if (!turn && !submission) throw new Error('No turn is running.');
         if (stopping) return;
         const current = () => !this.disposed && this.state.composer.submission === submission;
         this.turn({ stopping: true, problem: undefined });
@@ -2088,11 +2091,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private async prepareFeedback(draft: Extract<WebviewMessage, { type: 'feedback.prepare' }>): Promise<void> {
         const { open, busy, form, submitting } = this.state.feedback;
-        if (!open || !form) throw new Error('Open the native feedback form before Preview.');
+        if (!open || !form) throw new Error('Open the feedback form before you preview it.');
         if (busy || submitting) return;
         const native = this.feedbackNative('prepare');
         const kind = form.kinds.find(item => item.kind === draft.kind);
-        if (!kind || kind.fields.length !== draft.fields.length) throw new Error('The feedback fields differ from the native form.');
+        if (!kind || kind.fields.length !== draft.fields.length) throw new Error('The feedback form changed. Open it again.');
         const captured = ++this.feedbackGeneration;
         this.state = { ...this.state, feedback: { ...this.state.feedback, kind: draft.kind, title: draft.title,
             fields: [...draft.fields], includeDiagnostics: draft.includeDiagnostics, review: undefined,
@@ -2104,7 +2107,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 include_diagnostics: draft.includeDiagnostics });
             if (captured !== this.feedbackGeneration || this.disposed) return;
             if (review.kind !== draft.kind || review.destination !== form.destination
-                || review.notice !== form.notice) throw new Error('The native feedback preview changed its form binding.');
+                || review.notice !== form.notice) throw new Error('The feedback form changed after this preview. Preview the feedback again.');
             this.state = { ...this.state, feedback: { ...this.state.feedback, review, busy: false } };
             this.send();
         } catch (error) {
@@ -2115,14 +2118,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async submitFeedback(reviewId: string): Promise<void> {
         const feedback = this.state.feedback, review = feedback.review;
         if (!feedback.open || !review || review.review_id !== reviewId)
-            throw new Error('Prepare and review the exact feedback text before Submit.');
-        if (review.redactions.length) throw new Error('Remove the detected secret before Submit.');
+            throw new Error('Preview the feedback and read it before you submit.');
+        if (review.redactions.length) throw new Error('Remove the secret that AIRK found before you submit.');
         if (feedback.consumedReviewId === reviewId || feedback.busy || feedback.submitting)
-            throw new Error('That reviewed feedback draft was already submitted or is submitting.');
+            throw new Error('This feedback was already submitted, or is being submitted.');
         const warningShown = feedback.duplicateWarningReviewId === reviewId;
         const duplicateDigest = warningShown && feedback.confirmedDuplicateDigest === review.review_sha256
             ? review.review_sha256 : undefined;
-        if (warningShown && !duplicateDigest) throw new Error('Confirm the duplicate risk for this exact review before Submit.');
+        if (warningShown && !duplicateDigest) throw new Error('Confirm that this may be a duplicate before you submit.');
         const native = this.feedbackNative('submit'), captured = ++this.feedbackGeneration, panel = this.panel;
         this.state = { ...this.state, feedback: { ...feedback, consumedReviewId: reviewId, busy: true, submitting: true,
             duplicateWarningReviewId: undefined, confirmedDuplicateDigest: undefined, error: undefined } };
@@ -2154,7 +2157,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     } {
         const native = this.nativePort();
         if (!native.feedbackForm || !native.feedbackPrepare || !native.feedbackSubmit)
-            throw new Error(`The native feedback ${action} owner is unavailable.`);
+            throw new Error('AIRK cannot open feedback now. Restart AIRK Workbench, then try again.');
         return native as ReturnType<WorkbenchSearchPanel['feedbackNative']>;
     }
     private feedbackError(error: unknown): void {
@@ -2199,17 +2202,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (request.destination !== client.destination || request.prompt !== draft.prompt
             || request.attachment_budget_bytes !== draft.attachmentBudgetBytes || request.context_enabled !== draft.contextEnabled
             || receipt.destination !== request.destination || receipt.packet_id !== request.packet_id || receipt.packet_sha256 !== request.packet_sha256
-            || receipt.attachment_bytes !== previewBytes(preview)) throw new Error('The native preview bindings or receipt differ from the approved draft. Send is refused.');
-        if (receipt.context_enabled !== request.context_enabled || receipt.attachment_budget_bytes !== request.attachment_budget_bytes) throw new Error('The native receipt context capture differs from the approved preview.');
+            || receipt.attachment_bytes !== previewBytes(preview)) throw new Error(PREVIEW_DIFFERS);
+        if (receipt.context_enabled !== request.context_enabled || receipt.attachment_budget_bytes !== request.attachment_budget_bytes) throw new Error(PREVIEW_DIFFERS);
         if (preview.binding && (preview.binding.adapter_id !== client.id || preview.binding.adapter_version !== client.version
             || preview.binding.destination !== client.destination || preview.binding.executable !== client.executable
             || (editMode !== 'read_only' && draft.permission && preview.binding.permission_revision !== draft.permission.policy.settings_revision)
             || preview.binding.effective_edit_mode !== editMode || preview.binding.turn_kind !== (editMode === 'read_only' ? 'read_only' : 'work')
-            || JSON.stringify(preview.binding.history) !== JSON.stringify({ kind: 'fresh' }))) throw new Error('The native preview binding differs from the selected client, scope or mode.');
+            || JSON.stringify(preview.binding.history) !== JSON.stringify({ kind: 'fresh' }))) throw new Error(PREVIEW_DIFFERS);
         const history = draft.history.filter(item => item.kept).map(({ role, text }) => ({ role, text }));
-        if (JSON.stringify(request.history) !== JSON.stringify(history)) throw new Error('The native history differs from the approved preview.');
-        if (draft.skill ? request.skill?.name !== draft.skill.name || request.skill?.text !== draft.skill.text : request.skill !== null) throw new Error('The native skill differs from the approved preview.');
-        if (editMode === 'ask_before_editing' && !client.editModes.includes('ask_before_editing')) throw new Error('Ask before editing requires a verified permission relay.');
+        if (JSON.stringify(request.history) !== JSON.stringify(history)) throw new Error(PREVIEW_DIFFERS);
+        if (draft.skill ? request.skill?.name !== draft.skill.name || request.skill?.text !== draft.skill.text : request.skill !== null) throw new Error(PREVIEW_DIFFERS);
+        if (editMode === 'ask_before_editing' && !client.editModes.includes('ask_before_editing')) throw new Error('This agent does not support Ask before editing. Choose another agent or another permission.');
     }
     private combinedScopeArguments(): { project_ids: string[]; index_ids: string[]; member_availability: 'report' } {
         const retry = record(this.deps.host.windowScope.retryScope()), selection = record(retry.window_scope_selection);
@@ -2228,7 +2231,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private workingDirectory(): string {
         const folder = this.folder();
-        if (!folder) throw new Error('Open a local workspace folder before Preview or Send.');
+        if (!folder) throw new Error('Open a folder in VS Code before you preview or send.');
         return folder;
     }
     private nativePort(): WorkbenchNativePort {

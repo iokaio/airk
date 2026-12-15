@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
 import { combinedRows, scoredSearch } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
-import { materializeNativeMetadata } from '../nativeMetadata';
+import { confirmedNativeMetadata } from '../nativeMetadata';
 import { indexedRelativePath, type TreeState, type SearchLocation, type WindowProject } from './contracts';
 import { ToolCallError, type AirkctlToolSession, type ToolTransport } from '../airkctl/tools';
 import type { EvidenceMessage, SearchState } from './contracts';
@@ -21,6 +21,8 @@ import {
 type EvidenceState = NonNullable<SearchState['evidence']>;
 type EvidenceFolders = readonly { readonly id: string; readonly name: string }[];
 const FOLDERS_CHANGED = 'The folders of this window changed. Read the evidence again.';
+const TREE_CHANGED = 'The folders of this window changed. Refresh the project files.';
+const TREE_UNREADABLE = 'The project files could not be read completely. Refresh them, then try again.';
 type ReadAction = Exclude<EvidenceMessage, { type: 'evidence.export' }>;
 
 /** The reads of the Evidence page. The session and native service own admission, and the page asks for a row by its handle. */
@@ -203,7 +205,7 @@ const watchLabels = {
 
 function indexWatchLabel(state: unknown): string {
     if (typeof state !== 'string' || !Object.hasOwn(watchLabels, state)) {
-        throw Error('The scoped index read returned no recognized watch state.');
+        throw Error('AIRK could not read whether this folder updates itself.');
     }
     return watchLabels[state as keyof typeof watchLabels];
 }
@@ -214,7 +216,7 @@ export function evidenceFollowups(input: EvidenceRequest, raw: EvidenceInput, bi
     let omitted = 0;
     const result = { items, get omitted() { return omitted; } };
     if (!['airk_search', 'airk_relationships'].includes(input.tool) || raw.schema !== 'airk.combined-read/1') return result;
-    const payload = materializeNativeMetadata(raw);
+    const payload = confirmedNativeMetadata(raw);
     const grant = object(object(binding).window_scope_selection);
     const selection = object(payload.selection), stamp = object(selection.selection);
     if (!Array.isArray(grant.index_ids) || !Array.isArray(grant.project_ids) || stamp.owner !== 'window' ||
@@ -290,7 +292,7 @@ async function sourcePage(transport: ToolTransport, binding: Binding, project: s
         typeof plan.scope_identity!=='string' || page.scope_identity!==plan.scope_identity ||
         (body.status!=='complete' && !(body.status==='partial' && (page.truncated===true || incomplete))) ||
         (body.truncated===true && page.truncated!==true && !incomplete)) {
-        throw Error('The native source plan did not return its complete scoped page.');
+        throw Error('The list of files for this folder could not be read completely. Try again.');
     }
     return { payload: page, problem: incomplete ? sourceListIncomplete : undefined };
 }
@@ -455,9 +457,9 @@ export class WindowProjectTree {
     }
 
     private branch(id: string) {
-        if (!this.binding || JSON.stringify(this.deps.scope()) !== this.binding) throw Error('The project tree scope changed. Refresh the tree.');
+        if (!this.binding || JSON.stringify(this.deps.scope()) !== this.binding) throw Error(TREE_CHANGED);
         const branch = this.entries.get(id);
-        if (!branch) throw Error('This project tree item is no longer current.');
+        if (!branch) throw Error('This item is no longer in the project files. Refresh them.');
         return branch;
     }
 
@@ -487,27 +489,27 @@ export class WindowProjectTree {
             if (this.branch(id)!==branch) return;
             const stamp = object(object(payload.selection).selection);
             if (stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity || stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision)
-                throw Error('The service returned a different window scope or catalog revision.');
+                throw Error(TREE_CHANGED);
             const next: Branch[] = [];
             if (node.kind==='root') {
-                if (!branch.index || !branch.path || payload.schema !== 'airk.combined-read/1') throw Error('The service omitted the file listing.');
-                const files=materializeNativeMetadata(payload);
+                if (!branch.index || !branch.path || payload.schema !== 'airk.combined-read/1') throw Error(TREE_UNREADABLE);
+                const files=confirmedNativeMetadata(payload);
                 scoredSearch(undefined,files,{owner:'window',identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision,
                     indexes:[branch.index],projects:[branch.project]});
                 const revisions = records(object(payload.publication_vector).members);
                 const notice = publicationNotice(revisions[0] ?? {});
-                if (notice) throw Error('Index publication · ' + notice);
+                if (notice) throw Error(notice);
                 const publication = revisions.length === 1 && revisions[0].index_id === branch.index
                     ? object(revisions[0].publication).token : undefined;
-                if (typeof publication !== 'string' || more && publication !== branch.publication) throw Error('The publication changed. Refresh the tree.');
+                if (typeof publication !== 'string' || more && publication !== branch.publication) throw Error('This folder was indexed again. Refresh the project files.');
                 branch.publication=publication;
                 const rows=combinedRows(files);
-                if (!rows) throw Error('The service omitted qualified file origins.');
+                if (!rows) throw Error(TREE_UNREADABLE);
                 for (const {row,origin} of rows) {
                     if (origin.source_root_id!==branch.root) continue;
                     const relative=indexedRelativePath(row.path ?? object(row.citation).path);
                     const source=indexedRelativePath(origin.source_relative_path);
-                    if (!source || !relative || origin.publication.token!==publication || !origin.project_ids.includes(branch.project)) throw Error('The service returned a different file origin.');
+                    if (!source || !relative || origin.publication.token!==publication || !origin.project_ids.includes(branch.project)) throw Error(TREE_UNREADABLE);
                     const id=treeId(), canonical=origin as unknown as SearchLocation['origin'];
                     const citation: SearchLocation = {id,generation:0,root:branch.path,indexId:branch.index,indexName:node.label,
                         relative,name:source,role:'file',text:'',startLine:1,endLine:1,coverage:payload.partial?'partial':'complete',
@@ -516,27 +518,27 @@ export class WindowProjectTree {
                         path:branch.path,prefix:relative,citation});
                 }
             } else {
-                if (payload.schema!=='airk.query-scope/1' || payload.view!==(node.kind==='project'?'indexes':'sources') || !Array.isArray(payload.items)) throw Error(String(payload.reason ?? 'The scoped source catalog is unavailable.'));
+                if (payload.schema!=='airk.query-scope/1' || payload.view!==(node.kind==='project'?'indexes':'sources') || !Array.isArray(payload.items)) throw Error(String(payload.reason ?? 'The project files are not available now. Refresh them.'));
                 for (const row of records(payload.items)) {
                     const index=String(row.index_id);
-                    if (!scope.window_scope_selection.index_ids.includes(index)) throw Error('An index is outside the selected scope.');
+                    if (!scope.window_scope_selection.index_ids.includes(index)) throw Error(TREE_CHANGED);
                     if (node.kind==='project') {
                         const membership=object(object(row.membership).membership);
-                        if (membership.project_id!==branch.project || membership.index_id!==index) throw Error('The index is outside the selected project.');
+                        if (membership.project_id!==branch.project || membership.index_id!==index) throw Error(TREE_CHANGED);
                         next.push({node:{id:treeId(),kind:'index',label:workbenchName('index', index, row.name),watchLabel:indexWatchLabel(row.watch_state)},project:branch.project,index});
                     }
                     else {
                         const path=typeof row.original_root==='string' ? displayPath(row.original_root) : '';
                         if (row.project_id!==branch.project || index!==branch.index || typeof row.source_root_id!=='string' || !isAbsolute(path))
-                            throw Error('The service returned a different source root.');
+                            throw Error(TREE_UNREADABLE);
                         const aliases=Array.isArray(row.aliases)?row.aliases:[];
-                        if (aliases.some(alias=>typeof alias!=='string' || !/^[a-z0-9_-]{1,32}$/.test(alias))) throw Error('The service returned an invalid source alias.');
+                        if (aliases.some(alias=>typeof alias!=='string' || !/^[a-z0-9_-]{1,32}$/.test(alias))) throw Error(TREE_UNREADABLE);
                         next.push({node:{id:treeId(),kind:'root',label:basename(path),path},project:branch.project,index,root:row.source_root_id,path,
                             prefix:typeof aliases[0]==='string'?'@'+aliases[0]+'/':''});
                     }
                 }
             }
-            if (next.length>32 || this.entries.size+next.length>512) throw Error('Tree display limit reached. Narrow the workspace scope or refresh the tree.');
+            if (next.length>32 || this.entries.size+next.length>512) throw Error('This list holds as many items as it can show. Choose fewer folders for this window, or refresh the project files.');
             for (const item of next) this.entries.set(item.node.id,item);
             node.children=[...(node.children ?? []),...next.map(item=>item.node)];
             branch.cursor=continuationOf(payload);
@@ -561,7 +563,7 @@ export class WindowProjectTree {
         current: () => boolean): Promise<SourceDiscovery> {
         const bound = this.deps.scope(), choices = this.deps.names(), key = JSON.stringify(bound);
         if (!bound || !current() || choices?.revision !== bound.window_scope_selection.expected_catalog_revision) {
-            throw Error('Refresh the workspace scope before searching.');
+            throw Error('Choose folders for this window, then search again.');
         }
         const result: PassageIndex[] = [];
         let pages = 0;
@@ -569,11 +571,11 @@ export class WindowProjectTree {
             const index = choices?.indexes.find(row=>row.id===id);
             const backing = object(index?.backing);
             if (!bound.window_scope_selection.index_ids.includes(id) || typeof backing.root!=='string' || typeof backing.collection!=='string') {
-                throw Error('The selected index backing is unavailable.');
+                throw Error('This folder is no longer in the project files. Refresh them.');
             }
             const sources: EvidenceInput[] = [];
             for (const project of projectsByIndex.get(id) ?? []) {
-                if (!bound.window_scope_selection.project_ids.includes(project)) throw Error('The source is outside the current project.');
+                if (!bound.window_scope_selection.project_ids.includes(project)) throw Error(TREE_CHANGED);
                 const cacheKey=JSON.stringify([key,id,project]);
                 let rows=this.sourcePages.get(cacheKey);
                 if (!rows) {
@@ -581,17 +583,17 @@ export class WindowProjectTree {
                     const cursors=new Set<string>();
                     let cursor: string | undefined;
                     do {
-                        if (!current() || JSON.stringify(this.deps.scope())!==key) throw Error('The workspace changed during source discovery.');
-                        if (++pages>64) throw Error('Source discovery reached its page limit. Narrow the selected indexes and search again.');
+                        if (!current() || JSON.stringify(this.deps.scope())!==key) throw Error("The window's folders changed. Search again.");
+                        if (++pages>64) throw Error('These folders hold more sources than one search can list. Choose fewer folders, then search again.');
                         const { payload, problem } = await sourcePage(transport,bound,project,id,cursor);
                         const stamp=object(object(payload.selection).selection);
                         if (payload.schema!=='airk.query-scope/1' || payload.view!=='sources' || !current() || JSON.stringify(this.deps.scope())!==key || stamp.owner!=='window' || stamp.scope_identity!==bound.scope_identity ||
                             stamp.catalog_revision!==bound.window_scope_selection.expected_catalog_revision || !Array.isArray(payload.items)) {
-                            throw Error('The source catalog no longer matches the selected window.');
+                            throw Error("The window's folders changed. Search again.");
                         }
                         if (problem) return { problem };
                         for (const item of payload.items.map(object)) {
-                            if (item.project_id!==project || item.index_id!==id) throw Error('The service returned a different source membership.');
+                            if (item.project_id!==project || item.index_id!==id) throw Error('AIRK answered for other folders than the ones you searched. Search again.');
                             rows.push(item);
                         }
                         cursor=continuationOf(payload);
@@ -610,7 +612,7 @@ export class WindowProjectTree {
     managementTarget(selector: {id:string} | {index:string}) {
         const entry = 'id' in selector ? this.branch(selector.id) : [...this.entries.values()].find(branch=>
             branch.node.kind==='index' && branch.index===selector.index);
-        if (!entry?.index || !['index','root'].includes(entry.node.kind)) throw Error('Select an index in the current project tree.');
+        if (!entry?.index || !['index','root'].includes(entry.node.kind)) throw Error('Choose a folder in the project files.');
         this.branch(entry.node.id);
         const scope=this.deps.scope()!;
         return {index:entry.index,project:entry.project,identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision};

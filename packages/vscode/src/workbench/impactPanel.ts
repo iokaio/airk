@@ -6,7 +6,7 @@ import type { ImpactPlace, ImpactTask, ImpactView } from '../../../ui/src/workbe
 import { ToolCallError, type AirkctlToolSession } from '../airkctl/tools';
 import { nativeRefusal } from '../agentFacts';
 import { GitUnavailable, workingTreeChanges } from '../management/impact/workingTree';
-import { materializeNativeMetadata } from '../nativeMetadata';
+import { confirmedNativeMetadata } from '../nativeMetadata';
 import { failureOf } from '../workbenchSearchRows';
 import { evidencePayload, type EvidenceInput, type EvidenceObservation } from './evidenceReads';
 import { diagnosticOf, impactRefusal, impactView } from './searchProjection';
@@ -144,7 +144,7 @@ export class WorkbenchImpactController {
 
     private async readEach(files: Files, task: ImpactTask, call: (tool: string, args: EvidenceInput) => Promise<unknown>, index: string): Promise<Files> {
         const read = async (tool: string, args: EvidenceInput) => {
-            const reply = materializeNativeMetadata(evidencePayload(await call(tool, args)) ?? {}), [member, ...others] = records(reply.members);
+            const reply = confirmedNativeMetadata(evidencePayload(await call(tool, args)) ?? {}), [member, ...others] = records(reply.members);
             const own = reply.schema === 'airk.combined-read/1' && !others.length && member?.index_id === index ? member : undefined;
             const body = own ? evidencePayload(own.result) ?? {} : reply;
             return { request: { tool, arguments: args }, response: { structuredContent: body,

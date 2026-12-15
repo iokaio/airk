@@ -546,7 +546,7 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
               }
             })}>{item.class === 'saved_query' ? 'Run saved search' : 'Review workflow guide'}</button>}
         </li>)}</ul>}</>}
-        {!allowTransfer && <p>To import, open Local records from the Workbench navigation.</p>}
+        {!allowTransfer && <p>To import, open Records from the Workbench navigation.</p>}
         {cursor && <button type="button" onClick={() => void act(() => list(cursor))}>More saved recipes</button>}
         {review && <div role="group" aria-label="Review recipe removal">
           <p>Remove {review.title}?</p>

@@ -5,7 +5,7 @@ import type { WorkbenchExportFormat, WorkbenchExportKind, WorkbenchExportPage, W
 
 export async function nativeExportDocument(airkctl: Pick<Airkctl, 'oneShot'>, request: WorkbenchExportRequest): Promise<string> {
     const outcome = await airkctl.oneShot(['result', 'export', 'retained', '--output', 'json'], { input: JSON.stringify(request) });
-    if (outcome.class !== 'success') throw new Error(outcome.error?.message ?? 'The native Workbench export failed.');
+    if (outcome.class !== 'success') throw new Error(outcome.error?.message ?? 'AIRK could not export this result. Try again.');
     return outcome.stdout;
 }
 

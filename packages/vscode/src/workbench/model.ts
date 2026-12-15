@@ -51,24 +51,25 @@ function turnRequest(value: unknown): TurnRequest | undefined {
         || typeof request.attachment_utf8 !== 'string' || !stringValue(request.packet_sha256)) return undefined;
     return request as unknown as TurnRequest;
 }
+const NOT_PREPARED = 'AIRK could not prepare this message. Preview it again.';
 /** Validate only the UI-facing native envelope; the exact TurnRequest remains the generated I2 owner type. */
 export function nativePreview(value: unknown): PreviewProjection {
     const envelope = object(value);
     const result = envelope.result === undefined ? envelope : object(envelope.result), outcome = object(result.outcome);
     const binding = envelope.binding === undefined ? undefined : object(envelope.binding);
     const screenContextScoring = nativeContextSelection(envelope.screen_context_scoring);
-    if (envelope.binding !== undefined && !Object.keys(binding!).length) throw new Error('Native Workbench preparation returned an invalid admission binding.');
+    if (envelope.binding !== undefined && !Object.keys(binding!).length) throw new Error(NOT_PREPARED);
     if (outcome.status === 'ready') {
         const request = turnRequest(outcome.request), receipt = object(outcome.receipt);
-        if (!request) throw new Error(`Native Workbench preparation returned an invalid frozen request: ${JSON.stringify(outcome.request)}`);
-        if (!Object.keys(receipt).length) throw new Error('Native Workbench preparation omitted its receipt.');
+        if (!request) throw new Error(NOT_PREPARED);
+        if (!Object.keys(receipt).length) throw new Error(NOT_PREPARED);
         const previewBinding = object(envelope.preview_binding);
         const scope = object(previewBinding.scope), publication = object(previewBinding.publication_vector);
         const indexes = scope.index_ids;
         if (object(scope.selection).scope_identity !== request.read_scope_id || !Array.isArray(indexes)
             || !Array.isArray(publication.members) || publication.members.length !== indexes.length
             || !publication.members.every((member, index) => object(member).index_id === indexes[index])) {
-            throw new Error('Native Workbench preparation omitted the complete publication binding.');
+            throw new Error(NOT_PREPARED);
         }
         const evidenceWarnings = Array.isArray(envelope.evidence_warnings) ? envelope.evidence_warnings as WorkbenchEvidenceWarning[] : undefined;
         const address = object(envelope.receiptAddress);
@@ -83,7 +84,7 @@ export function nativePreview(value: unknown): PreviewProjection {
         const required = nonnegative(outcome.required_bytes), budget = nonnegative(outcome.attachment_budget_bytes);
         return { receipt: outcome, screenContextScoring, blocked: { reason, pinIds: stringList(outcome.pin_ids), ...(required !== undefined ? { requiredBytes: required } : {}), ...(budget !== undefined ? { budget } : {}) } };
     }
-    throw new Error('Native Workbench preparation returned an invalid or unknown outcome.');
+    throw new Error(NOT_PREPARED);
 }
 export function previewBytes(preview: PreviewProjection): number { return preview.request ? new TextEncoder().encode(preview.request.attachment_utf8).length : 0; }
 export function receiptAttachmentBytes(preview: PreviewProjection): number | undefined { return nonnegative(object(preview.receipt).attachment_bytes); }

@@ -35,6 +35,16 @@ function fileMatchesBranch(file: TreeFile, project: string, index: string, root:
     && !!relativePath(file.indexedPath);
 }
 
+/** Restores the shared fields of an answer. The reason why it cannot be confirmed goes with the error, not into its words. */
+async function confirmedMetadata(metadata: ReturnType<typeof createBrowserNativeMetadataCodec>, body: Record<string, unknown>, check: CheckCurrent) {
+  try {
+    return await metadata.materializeNativeMetadata(body, check);
+  } catch (error) {
+    check();
+    throw Error('AIRK gave an answer that this page could not confirm. Try again.', { cause: error });
+  }
+}
+
 function resultOf(result: CallResult) {
   switch (result.kind) {
     case 'ok': return fields(result.envelope.result);
@@ -327,7 +337,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     const raw = searchBody(original), observation = fields(fields(raw.selection).selection);
     if (fields(original.result).isError === true && !Array.isArray(raw.members)) {
       retain({ operation: tool, request, response: reply });
-      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The native evidence request was refused.'),
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'AIRK refused this read. Try again.'),
         { cause: raw.error });
     }
     const binding: ReturnedScopeBinding = {
@@ -341,18 +351,18 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           || !/^[0-9a-f]{64}$/.test(string(raw.scope_identity)) || !/^[0-9a-f]{64}$/.test(string(selected.identity))
           || !sameIds(selected.project_ids,selection.project_ids,'prj_') || !sameIds(selected.index_ids,selection.index_ids,'idx_')
           || raw.catalog_revision !== selection.expected_catalog_revision || observation.catalog_revision !== selection.expected_catalog_revision) {
-        throw Error('The native query scope does not match the bookmarked project revision.');
+        throw Error('The folders of this project changed. Refresh the project, then search again.');
       }
       retain({ operation: tool, request, response: reply });
       return raw;
     }
     if (!returnedSearchScopeMatches(original, binding)) {
-      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The result did not match the bookmarked project scope.'));
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'AIRK answered for other folders than the ones you searched. Search again.'));
     }
     metadata ??= createBrowserNativeMetadataCodec();
-    const verified = await metadata.materializeNativeMetadata(searchBody(original), check);
+    const verified = await confirmedMetadata(metadata, searchBody(original), check);
     check();
-    if (!returnedSearchScopeMatches(verified, binding, true)) throw Error('A member result did not match the admitted search scope.');
+    if (!returnedSearchScopeMatches(verified, binding, true)) throw Error('AIRK answered for other folders than the ones you searched. Search again.');
     if (scoring) {
       const envelope = original.status === 'tool_result' ? fields(original.result) : original;
       scoring(scoredSearch(fields(envelope._meta)[SEARCH_SCORING_META], verified, {
@@ -369,7 +379,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
   async function openCitation(citation: SearchCitation, check: CheckCurrent) {
     if (citation.projects.length !== 1 || citation.projects[0] !== project.id || !project.members.some(member =>
       member.id === citation.indexId && member.roots.some(root => root.id === citation.rootId && !root.missing))) {
-      throw Error('The source is outside the current project.');
+      throw Error('This file is outside the folders of this project.');
     }
     const selection = projectSelection(project, [citation.indexId]);
     let native: NativePacket | undefined;
@@ -522,7 +532,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         if(tree && projected.citations.some(hit=>hit.indexId!==tree.index || hit.projects.length!==1 || hit.projects[0]!==project.id
           || tree.root && hit.rootId!==tree.root || tree.file && (hit.path!==tree.file.indexedPath
           || hit.relative!==tree.file.path || hit.revision!==tree.file.origin.publication.token))){
-          throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
+          throw Error('AIRK answered for another file or folder than the one you chose. Refresh the project, then try again.');
         }
         result.citations = projected.citations.map(hit => ({ ...hit, title: passageTitle(hit, []) }));
         result.coverage.push(...projected.coverage);
@@ -589,7 +599,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         hit.indexId !== next.tree!.index || hit.projects.length !== 1 || hit.projects[0] !== project.id
         || next.tree!.root && hit.rootId !== next.tree!.root || next.tree!.file && (hit.path !== next.tree!.file.indexedPath
         || hit.relative !== next.tree!.file.path || hit.revision !== next.tree!.file.origin.publication.token))) {
-        throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
+        throw Error('AIRK answered for another file or folder than the one you chose. Refresh the project, then try again.');
       }
       const shown = previous.citations.length;
       // A passage key ends with its position in the list, so a later page counts on from the rows before it.
