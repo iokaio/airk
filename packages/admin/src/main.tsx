@@ -17,7 +17,9 @@ async function start(): Promise<void> {
   if (root === null) return;
   const { pathname, hash, search } = window.location;
   // The root redirect carries the old fragment to the page it opens.
-  const legacyHelp = hash === '#help' && (pathname === '/admin' || pathname === '/admin/' || pathname === INDEX_LIBRARY || pathname === PROJECTS);
+  const legacyHelp = (hash === '#help' || hash.startsWith('#help?'))
+    && (pathname === '/admin' || pathname === '/admin/' || pathname === INDEX_LIBRARY || pathname === PROJECTS
+      || pathname === browserPath({ space: 'service', area: 'manage', view: 'search' }));
   const path = legacyHelp ? browserPath({ space: 'service', area: 'manage', view: 'help' }) : pathname;
   const route = parseBrowserPath(path);
   if (!route) {
@@ -47,7 +49,8 @@ async function start(): Promise<void> {
     || route.space === 'service' && from !== null && projectId(from)
   );
   const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || onceAnchor || managementAnchor ? hash : '';
-  if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
+  const address = path + anchor;
+  if (pathname + search + hash !== address) window.history.replaceState(null, '', address);
   root.className = '';
   root.replaceChildren();
   document.title = route.space !== 'service' ? 'AIRK Workbench' : route.view === 'help' ? 'Help' : 'AIRK Management';

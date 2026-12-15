@@ -36,6 +36,14 @@ export function managementBookmark(path: string, values: URLSearchParams | Recor
   return params.size ? base + '#' + view + '?' + params : path;
 }
 
+/** Public link to a Help topic on the browser host. */
+export function managementHelpLink(guide: string, { installed = false } = {}): string {
+  const path = browserPath({ space: 'service', area: 'manage', view: 'help' });
+  const params = new URLSearchParams({ guide });
+  if (installed) params.set('library', 'installed');
+  return managementBookmark(path, params);
+}
+
 export function managementBookmarkParams(view: ManageView, hash: string): URLSearchParams {
   const prefix = '#' + view + '?';
   return new URLSearchParams(hash.startsWith(prefix) ? hash.slice(prefix.length) : '');

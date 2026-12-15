@@ -33,14 +33,14 @@ export const EVIDENCE_TOOLS = [
 ] as const;
 export type EvidenceToolsNode={tag:'section'|'h2'|'h3'|'p'|'div'|'button'|'a';children:readonly(EvidenceToolsNode|string)[];route?:string;href?:string};
 /** Browser hub for guided reads admitted by its route catalog. */
-export function evidenceToolsPresentation(browserRoutes: readonly string[]): EvidenceToolsNode {
+export function evidenceToolsPresentation(browserRoutes: readonly string[], helpLink: (guide: string) => string): EvidenceToolsNode {
   const node = (tag: EvidenceToolsNode['tag'], ...children: (EvidenceToolsNode | string)[]): EvidenceToolsNode => ({tag, children});
   return node('section', node('h2', 'Evidence tools'),
     ...EVIDENCE_TOOLS.map(group => node('section', node('h3', group.title), node('p', group.description),
       ...group.entries.filter(([route]) => browserRoutes.includes(route)).map(([route, label]) => ({
         ...node('button', `${group.title}: ${label}`), route,
       })),
-      {...node('a', `Read ${group.title} guide`), href: `#help?guide=${encodeURIComponent(group.guide)}`},
+      {...node('a', `Read ${group.title} guide`), href: helpLink(group.guide)},
     )));
 }
 
