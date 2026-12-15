@@ -252,7 +252,6 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/folderPicker.tsx
 !packages/admin/src/folderPrefill.ts
 !packages/admin/src/generatedActions.ts
-!packages/admin/src/help.tsx
 !packages/admin/src/index.html
 !packages/admin/src/indexLibrary.tsx
 !packages/admin/src/indexPage.tsx
@@ -351,13 +350,12 @@ scripts/vector-engine-fixture/**
 !tools/parser-train/role-queries.json
 !tools/parser-train/safety.json
 !packages/admin/src/EvidenceToolsScreen.tsx
-!packages/admin/src/SearchScreen.tsx
+!packages/admin/src/searchScope.ts
 !packages/admin/src/browserReview.ts
 !packages/admin/src/browserEvidenceRoutes.ts
 !packages/admin/src/evidenceExports.ts
 !packages/admin/src/guidedEvidence.ts
 !packages/admin/src/reviewRead.ts
-!packages/admin/src/workflowLifetime.ts
 !packages/ui/src/evidenceCore.ts
 !packages/ui/src/nativeMetadataCodec.ts
 !packages/ui/src/review.ts

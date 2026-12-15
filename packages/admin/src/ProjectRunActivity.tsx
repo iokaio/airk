@@ -9,7 +9,7 @@ import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { currentSession } from './session';
-import { searchBody } from './SearchScreen';
+import { searchBody } from './searchScope';
 import { renderTrailPage, shownTrailText, trailReadStatus } from '../../ui/src/workbench/runActivity';
 import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPresentation';
 

@@ -14,7 +14,7 @@ import {
 import { browserSha256, capturedSingleIndexResult, boundedWorkflowRead } from './reviewRead';
 import { manualReviewChanges } from './browserReview';
 import { completeEvidenceMarkdown } from './evidenceExports';
-import type { ScopedReadCapture, ScopedReadObservation } from './SearchScreen';
+import type { ScopedReadCapture, ScopedReadObservation } from './searchScope';
 import { Text } from './render';
 
 export const BROWSER_REVIEW_ROUTES = ['review/changes', 'review/impact', 'review/tests'] as const;

@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'preact/hooks';
 import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../ui/src/presentation';
 import {Field,NumberField,Text} from './render';
-import type {ScopedReadCapture,ScopedReadObservation} from './SearchScreen';
+import type {ScopedReadCapture,ScopedReadObservation} from './searchScope';
 import {guidedEvidenceRequest,guidedIndexedFiles,type GuidedEvidenceRoute,type GuidedFields} from './guidedEvidence';
 import {FactHandles,factList,continueFacts} from '../../vscode/src/explorerFacts';
 import {RefRegistry,originArgs} from '../../vscode/src/explorerSearch';

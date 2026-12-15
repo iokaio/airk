@@ -11,7 +11,7 @@ import { browse, parentOf } from './folderPicker';
 import { itemOf } from './catalogRequests';
 import { jobsOf, READ_ONLY_JOBS, withWork } from './indexStatus';
 import { body, isCatalogId, isDigest, OPS } from './operations';
-import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
+import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './searchScope';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
   absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, joinSearchCoverage, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,

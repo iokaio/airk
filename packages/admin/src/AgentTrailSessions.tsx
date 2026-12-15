@@ -9,7 +9,7 @@ import { recordId } from './browserRoutes';
 import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
-import { searchBody } from './SearchScreen';
+import { searchBody } from './searchScope';
 
 type SessionRow = { id: string; label: string; at?: number };
 type Page = { rows: SessionRow[]; next?: string; scanLimited: boolean; receipt: unknown };

@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = await build({ absWorkingDir: root, stdin: { resolveDir: root,
-  contents: "export { returnedSearchScopeMatches, searchBody } from './src/SearchScreen'; export { completeEvidenceMarkdown } from './src/evidenceExports';",
+  contents: "export { returnedSearchScopeMatches, searchBody } from './src/searchScope'; export { completeEvidenceMarkdown } from './src/evidenceExports';",
 }, bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', jsxImportSource: 'preact' });
 const { returnedSearchScopeMatches, searchBody, completeEvidenceMarkdown } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 const index='idx_'+'23'.repeat(16),other='idx_'+'24'.repeat(16),project='prj_'+'34'.repeat(16),second='prj_'+'35'.repeat(16);

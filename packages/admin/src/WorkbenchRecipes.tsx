@@ -8,7 +8,7 @@ import { callProject } from './api';
 import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
 import { readRecordBody, recordAddress, type KnownSpace, type RecordAddress } from './recordBrowser';
-import { searchBody } from './SearchScreen';
+import { searchBody } from './searchScope';
 import { currentSession, onSessionChange } from './session';
 import { captureRecipeWindow, recipeReadMatchesScope, serializeRecipeResponse } from '../../vscode/src/workbenchRecipeScope';
 import { WorkbenchExportControls } from './WorkbenchExportControls';

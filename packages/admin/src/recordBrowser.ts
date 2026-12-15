@@ -6,7 +6,7 @@ import { body } from './operations';
 import { recordId } from './browserRoutes';
 import { browserResult, composerIndexes, projectSelection, type ProjectSpace } from './projectSpace';
 import { array, fields, relativePath, string } from '../../ui/src/workbench/search';
-import { searchBody } from './SearchScreen';
+import { searchBody } from './searchScope';
 
 export const RECORD_CLASSES = [
   ['decision', 'Decision'], ['brief', 'Brief'], ['review_note', 'Review note'],

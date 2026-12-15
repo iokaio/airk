@@ -9,7 +9,7 @@ import { composerApi } from './composerApi';
 import { body } from './operations';
 import { browserResult, composerIndexes, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
-import { searchBody } from './SearchScreen';
+import { searchBody } from './searchScope';
 import { currentSession } from './session';
 
 const PAGE_EVENTS = 100, MAX_PAGES = 10;

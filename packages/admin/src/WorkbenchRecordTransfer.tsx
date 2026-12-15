@@ -7,7 +7,7 @@ import { browserResult, projectSelection } from './projectSpace';
 import { RECORD_CLASSES, type KnownSpace, type RecordDisplay } from './recordBrowser';
 import { currentSession } from './session';
 import { PROJECTS, recordId } from './browserRoutes';
-import { searchBody } from './SearchScreen';
+import { searchBody } from './searchScope';
 import { array, fields, string } from '../../ui/src/workbench/search';
 import { withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
 import { createNameResolver } from '../../ui/src/nameResolver';

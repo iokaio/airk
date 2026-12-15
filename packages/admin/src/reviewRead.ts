@@ -2,7 +2,7 @@
 // Browser adapter only: scope, metadata decoding and all read authority stay
 // with the existing Search capture and canonical I3 operation.
 import {EvidenceFailure,publicationOf,publicationValues,type ToolResult} from '../../ui/src/evidenceCore';
-import type {ScopedReadCapture,ScopedReadObservation} from './SearchScreen';
+import type {ScopedReadCapture,ScopedReadObservation} from './searchScope';
 import {readResultBody} from '../../vscode/src/sourceVerification';
 import {comparePublication} from '../../vscode/src/publications';
 

@@ -10,20 +10,16 @@ import { JobsAndLogs, type JobTab } from './jobsAndLogs';
 import { ServiceCommand, type ServiceTab } from './service';
 import type { CallState } from './render';
 import { Agents } from './agents';
-import { AgentSettings } from './settings';
 import { AdminAgentProfiles } from './BrowserAgentProfiles';
-import { Help } from './help';
-import { BrowserScoringStatus, Overview, Search, ServiceWorkspace } from './pages';
+import { BrowserScoringStatus, Overview, ServiceWorkspace } from './pages';
 import { currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
-import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, type Destination } from '../../ui/src/navigation';
+import { browserDestination, evidenceDestination } from '../../ui/src/navigation';
 import { DESTINATIONS, pageName, type DestinationGroup, type DestinationId } from '../../ui/src/destinations';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
-import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
-import { guidedEvidenceAction } from './EvidenceToolsScreen';
-import { isGuidedEvidenceRoute } from './guidedEvidence';
+import { isBrowserReviewRoute } from './ReviewScreen';
 import { PreparedActions } from './preparedActions';
 import { browserServiceUnreachable, observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, sendBrowserPost, serviceInstanceOf, type CallResult } from './api';
 import { endsSession } from './envelope';
@@ -76,54 +72,10 @@ const settingsPage = (page: PageId): SettingsPage | undefined => SETTINGS.find((
 export type Route = { page: PageId; params: URLSearchParams; seq: number; logLabel?: string };
 /** Agent settings is a second view of the Agents destination. */
 const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
-type NavigationEntry = { id: DestinationId | Destination; label: string; icon: string };
+type NavigationEntry = { id: DestinationId; label: string; icon: string };
 type NavigationGroup = { title: string; entries: readonly NavigationEntry[] };
 const BROWSER_GROUPS: readonly NavigationGroup[] = (['Manage', 'Open'] as const satisfies readonly DestinationGroup[])
   .map(title => ({ title, entries: DESTINATIONS.filter(entry => 'group' in entry && entry.group === title) }));
-/** The Management pages outside the browser keep the evidence tools in the menu. */
-const NATIVE_GROUPS: readonly NavigationGroup[] = ([
-  { title: 'Manage', ids: ['overview', 'indexes', 'activity', 'service', 'agents'] },
-  { title: 'Investigate', ids: ['search', 'code', 'docs', 'evidence', 'review'] },
-  { title: 'Help', ids: ['help'] },
-] as const satisfies readonly { title: string; ids: readonly Destination[] }[]).map(({ title, ids }) => ({ title, entries: ids.map(id => {
-  const entry = MAIN_DESTINATIONS.find(item => item.id === id)!;
-  const label = DESTINATIONS.find(item => item.id === id && 'group' in item && item.group === 'Manage')?.label ?? entry.title;
-  return { id: entry.id, label, icon: DESTINATION_ICONS[entry.id] };
-}) }));
-
-/** Browser hub is inert: unavailable guided editor operations stay explicitly limited. */
-export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:string):void}):JSX.Element {
-  const tools=props.route.params.get('view')==='tools',guided=props.route.params.get('tool'),route=isBrowserEvidenceRoute(guided)?guided:undefined,queryMounted=useRef(false);const lastTool=useRef<string>();if(route)lastTool.current=route;
-  if(!tools||route)queryMounted.current=true;
-  const toolsHelp = { Code: 'Find symbols, textual occurrences and selected-source outlines. Text matches can include unrelated uses of the same name.',
-    Review: 'Suggest files and tests to check for your changes. These suggestions don’t run tests.',
-  };
-  const destination=route?evidenceDestination(route):'search',title=MAIN_DESTINATIONS.find(entry=>entry.id===destination)?.title??'Search';
-  return <section aria-label={`${title} workspace`}><h1>{title}</h1><div class="actions" aria-label="Search views">
-    <button type="button" class={tools?'secondary':''} aria-current={!tools?'page':undefined} onClick={()=>props.onView(false)}>Query</button>
-    <button type="button" class={tools?'':'secondary'} aria-current={tools?'page':undefined} onClick={()=>props.onView(true)}>Evidence tools</button>
-    </div>{queryMounted.current?<section hidden={tools&&!route}><Search guidedRoute={route}/></section>:null}{tools&&!route?<section class="evidence-tools" aria-label="Evidence tools hub">{lastTool.current?<button onClick={()=>props.onView(true,lastTool.current)}>Continue last guided tool</button>:null}<section><h2>Evidence tools</h2>{EVIDENCE_TOOLS.map(group => <section key={group.title}>
-      <h3>{group.title}</h3>
-      <p>{group.title === 'Code' || group.title === 'Review' ? toolsHelp[group.title] : group.description}</p>
-      {group.entries.map(([target]) => (isGuidedEvidenceRoute(target) || isBrowserReviewRoute(target)) &&
-        <button key={target} type="button" onClick={() => props.onView(true, target)}>
-          {isBrowserReviewRoute(target) ? browserReviewAction(target) : guidedEvidenceAction(target)}
-        </button>)}
-      <a href={`#help?guide=${encodeURIComponent(group.guide)}`}>Read {group.title} guide</a>
-    </section>)}</section></section>:null}</section>;
-}
-
-
-function parseRoute(text: string, seq: number): Route | null {
-  const fragment = text.startsWith('#') ? text.slice(1) : text;
-  const mark = fragment.indexOf('?');
-  const id = mark < 0 ? fragment : fragment.slice(0, mark);
-  if (isBrowserEvidenceRoute(id)) return { page: 'search', params: new URLSearchParams({ view: 'tools', tool: id }), seq };
-  const entry = PAGES.find(([page]) => page === id);
-  if (entry === undefined) return null;
-  return { page: entry[0], params: new URLSearchParams(mark < 0 ? '' : fragment.slice(mark + 1)), seq };
-}
-
 function browserPageRoute(page: PageId, seq: number): Route {
   const params = page === 'workspace-switching' ? new URLSearchParams()
     : managementBookmarkParams(page, window.location.hash);
@@ -133,8 +85,11 @@ function browserPageRoute(page: PageId, seq: number): Route {
   if (page === 'help' && !params.size && window.history.state?.help) {
     return { page, seq, params: new URLSearchParams(window.history.state.help) };
   }
-  const fragment = parseRoute(window.location.hash, seq);
-  return fragment?.page === page ? fragment : { page, seq, params };
+  const tool = window.location.hash.slice(1).split('?', 1)[0];
+  if (page === 'search' && isBrowserEvidenceRoute(tool)) {
+    return { page, seq, params: new URLSearchParams({ view: 'tools', tool }) };
+  }
+  return { page, seq, params };
 }
 
 /** Why the shell has no session. */
@@ -149,30 +104,22 @@ export type Gate =
   | { kind: 'stopped' }
   | { kind: 'restarted' };
 
-function SessionNotice({ gate, browser, service, onHelp, onRetry }: {
+function SessionNotice({ gate, service, onHelp, onRetry }: {
   gate: Gate;
-  browser: boolean;
   service?: BrowserLifecycle['service'];
   onHelp(): void;
   onRetry(): void;
 }): JSX.Element {
-  const messages: Record<Gate['kind'], { title: string; instruction: JSX.Element }> = {
-    opening: { title: 'Opening AIRK Management', instruction: <p role="status">Checking the local service and session.</p> },
-    'invalid-page': { title: 'Page unavailable', instruction: <p>Open Overview to return to Management.</p> },
-    'startup-error': { title: 'Could not open this page', instruction: <p>AIRK couldn’t restore the requested page.</p> },
-    'service-unreachable': {
-      title: 'Cannot reach AIRK Service',
-      instruction: <p>Check that the local service is running, then check this connection again.</p>,
-    },
-    none: { title: 'Open AIRK Management', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
-    expired: {
-      title: 'Your session expired',
-      instruction: browser ? <p>Run <code>airk open</code> in a terminal to open a new session.</p>
-        : <p>Open AIRK Management again from VS Code.</p>,
-    },
-    logged_out: { title: 'You signed out', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
-    stopped: { title: 'The service is stopping', instruction: <p>Start the service again with <code>airk service start</code> or Start in VS Code, then reload this bookmark.</p> },
-    restarted: { title: 'The service accepted stop for restart', instruction: <p>After it exits, run <code>airk service start</code> in a terminal, then reopen AIRK Management.</p> },
+  const titles: Record<Gate['kind'], string> = {
+    opening: 'Opening AIRK Management',
+    'invalid-page': 'Page unavailable',
+    'startup-error': 'Could not open this page',
+    'service-unreachable': 'Cannot reach AIRK Service',
+    none: 'Open AIRK Management',
+    expired: 'Your session expired',
+    logged_out: 'You signed out',
+    stopped: 'The service is stopping',
+    restarted: 'The service accepted stop for restart',
   };
   const stopped = gate.kind === 'stopped' || gate.kind === 'service-unreachable' || service === 'unavailable'
     || gate.kind === 'restarted' && service !== 'restarted' && service !== 'sign_in';
@@ -181,16 +128,15 @@ function SessionNotice({ gate, browser, service, onHelp, onRetry }: {
     : 'Open AIRK Management from your applications menu.';
   const observed = service === 'restarted' ? 'The service restarted'
     : service === 'sign_in' ? 'Your connection needs a new session' : undefined;
-  const message = observed ? messages.none : messages[gate.kind];
   return <>
-    <h1>{observed ?? message.title}</h1>
+    <h1>{observed ?? titles[gate.kind]}</h1>
     <div class="admin-session-actions">
-      {browser && gate.kind !== 'opening' ? <>
+      {gate.kind === 'opening' ? <p role="status">Checking the local service and session.</p> : <>
         {stopped && <><p>Start AIRK Service in a terminal or use Start AIRK Service in VS Code.</p>
           <ServiceCommand command="airk service start" /></>}
         <p>{shortcut} In VS Code, use AIRK: Open Management in Browser. Or run this command in a terminal.</p>
         <ServiceCommand command="airk open" />
-      </> : message.instruction}
+      </>}
       {(gate.kind === 'startup-error' || gate.kind === 'service-unreachable' || gate.kind === 'stopped') &&
         <button type="button" onClick={onRetry}>Check again</button>}
       {gate.kind !== 'opening' && <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>}
@@ -231,7 +177,7 @@ function BrowserLifecycleStatus({ observation, showService = true }: { observati
   </section>;
 }
 
-export function App(props: { initialGate: Gate; browserView?: ManageView; serviceObservedAt?: number;
+export function App(props: { initialGate: Gate; browserView: ManageView; serviceObservedAt?: number;
   openingHealth?: { owner: Session; observation: Extract<CallState, { phase: 'done' }> } }): JSX.Element {
   const [session, setSession] = useState<Session | null>(currentSession());
   const sessionOwner = useRef({ session, generation: 0 });
@@ -278,14 +224,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const [workbenchReason, setWorkbenchReason] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
   const content = useRef<HTMLElement>(null);
-  const browser = props.browserView !== undefined;
-  const [route, setRoute] = useState<Route>(() => {
-    if (props.browserView) return browserPageRoute(props.browserView, 1);
-    const initial = window.location.hash;
-    return parseRoute(initial, 1) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
-  });
+  const [route, setRoute] = useState<Route>(() => browserPageRoute(props.browserView, 1));
   const page = route.page;
-  const rawOrigin = browser ? route.params.get('from') : null;
+  const rawOrigin = route.params.get('from');
   const origin = rawOrigin && projectId(rawOrigin) ? rawOrigin : undefined;
   const [originName, setOriginName] = useState<{ id: string; name: string }>();
   useEffect(() => {
@@ -305,9 +246,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const setting = settingsPage(page);
   const currentDestination = setting ? 'settings' : page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination ?? page;
   // These pages print their own name, with their actions beside it.
-  const ownHead = page === 'index-library' ? standalone() : browser && (page === 'projects' || setting !== undefined);
+  const ownHead = page === 'index-library' ? standalone() : page === 'projects' || setting !== undefined;
   const pageTitle = page === 'help' ? null : setting ? pageName('settings')
-    : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
+    : page === 'search' ? (isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence')
     : PAGES.find(([id]) => id === workspacePage)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
   if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
@@ -325,29 +266,19 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const serviceTab: ServiceTab = servicePage === 'storage' ? 'storage' : servicePage === 'recovery' ? 'verification' : 'runtime';
   const view = (id: PageId, children: ComponentChildren): ComponentChildren => retained.current.routes.has(id)
     ? <section hidden={workspacePage !== id}><PageVisible.Provider value={workspacePage === id}>{children}</PageVisible.Provider></section> : null;
-  const destination = (id: PageId, fallback: string): string => {
-    if (!browser) return fallback;
+  const destination = (id: PageId): string => {
     return id === 'workspace-switching'
       ? browserPath({ space: 'service', area: 'manage', view: 'agents' }) + WORKSPACE_SWITCHING_ANCHOR
       : browserPath({ space: 'service', area: 'manage', view: id });
   };
   const setPage = (id: PageId): void => {
     if (id === 'overview' && (gate.kind === 'invalid-page' || gate.kind === 'startup-error')) {
-      window.location.assign(destination('overview', '#overview'));
+      window.location.assign(destination('overview'));
       return;
     }
     setRoute((current) => ({ page: id, params: new URLSearchParams(), seq: current.seq + 1 }));
-    const path = destination(id, `#${id}`);
-    if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
-      window.history.pushState(null, '', path);
-    }
-  };
-  const navigateSearch = (tools:boolean,tool?:string):void => {
-    const params=new URLSearchParams(tools?{view:'tools',...(isBrowserEvidenceRoute(tool)?{tool}:{})}:{});
-    setRoute(current=>({page:'search',params,seq:current.seq+1}));
-    const fragment = isBrowserEvidenceRoute(tool) && tools ? `#${tool}` : `#search${params.size ? '?' + params : ''}`;
-    const path = browser ? browserPath({ space: 'service', area: 'manage', view: 'search' }) + (tools ? fragment : '') : fragment;
-    if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
+    const path = destination(id);
+    if ((window.location.pathname + window.location.hash) !== path) {
       window.history.pushState(null, '', path);
     }
   };
@@ -359,20 +290,20 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
     if (target?.project) params.set('project', target.project);
     setRoute(current => ({ page: id, params, seq: current.seq + 1, logLabel: target?.label }));
     const anchor = '#' + id + (params.size ? '?' + params : '');
-    const path = browser ? destination(id, anchor) + (params.size ? anchor : '') : anchor;
-    if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
+    const path = destination(id) + (params.size ? anchor : '');
+    if ((window.location.pathname + window.location.hash) !== path) {
       window.history.pushState(null, '', path);
     }
   };
   const navigateCatalogItem = (selection?: { index?: string }): void => {
     const params = new URLSearchParams(selection?.index ? { index: selection.index } : {});
     setRoute(current => ({ page: 'index-library', params, seq: current.seq + 1 }));
-    const path = destination('index-library', `#index-library${params.size ? '?' + params : ''}`);
-    if ((browser ? window.location.pathname : window.location.hash) !== path) window.history.pushState(null, '', path);
+    const path = destination('index-library');
+    if (window.location.pathname !== path) window.history.pushState(null, '', path);
   };
   const navigateProjects = (project?: string): void => {
     setRoute(current => ({ page: 'projects', params: new URLSearchParams(project ? { project } : {}), seq: current.seq + 1 }));
-    const path = destination('projects', '#projects');
+    const path = destination('projects');
     if (window.location.pathname !== path) window.history.pushState(null, '', path);
   };
   /** The project opened last, else the only one, else the page that lists them. */
@@ -404,8 +335,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
   const [projectChanges, setProjectChanges] = useState(0);
   const navigateHelp = (params: URLSearchParams, replace: boolean): void => {
     setRoute(current => ({ page: 'help', params, seq: current.seq + 1 }));
-    const path = browser ? managementBookmark(destination('help', '#help'), params)
-      : destination('help', `#help${params.size ? `?${params}` : ''}`);
+    const path = managementBookmark(destination('help'), params);
     const state = null;
     if (replace) window.history.replaceState(state, '', path);
     else window.history.pushState(state, '', path);
@@ -413,26 +343,23 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
 
   useEffect(() => {
     const onLocation = (): void => {
-      if (browser) {
-        const { pathname, hash } = window.location;
-        const parsed = parseBrowserPath(pathname);
-        if (parsed?.space === 'service' && parsed.area === 'manage') {
-          // An address that names an item can arrive in a tab that shows its page already.
-          const items = parsed.view === 'index-library' || parsed.view === 'projects';
-          const leave = (): void => window.history.replaceState(window.history.state, '', pathname);
-          const once = items && opensOnce(pathname, hash);
-          const from = managementBookmarkParams(parsed.view, hash).get('from');
-          if (items && hash && !once && (!from || !projectId(from))) leave();
-          const next = browserPageRoute(parsed.view, 0);
-          if (once) leave();
-          setRoute(current => ({ ...next, seq: current.seq + 1 }));
-        }
-      } else setRoute(current => parseRoute(window.location.hash, current.seq + 1) ?? current);
+      const { pathname, hash } = window.location;
+      const parsed = parseBrowserPath(pathname);
+      if (parsed?.space === 'service' && parsed.area === 'manage') {
+        // An address that names an item can arrive in a tab that shows its page already.
+        const items = parsed.view === 'index-library' || parsed.view === 'projects';
+        const leave = (): void => window.history.replaceState(window.history.state, '', pathname);
+        const once = items && opensOnce(pathname, hash);
+        const from = managementBookmarkParams(parsed.view, hash).get('from');
+        if (items && hash && !once && (!from || !projectId(from))) leave();
+        const next = browserPageRoute(parsed.view, 0);
+        if (once) leave();
+        setRoute(current => ({ ...next, seq: current.seq + 1 }));
+      }
     };
-    const event = browser ? 'popstate' : 'hashchange';
-    window.addEventListener(event, onLocation);
-    return () => window.removeEventListener(event, onLocation);
-  }, [browser]);
+    window.addEventListener('popstate', onLocation);
+    return () => window.removeEventListener('popstate', onLocation);
+  }, []);
 
   // Observe session revocation before mounted controls can issue a request.
   // A passive listener can miss an immediate native auth-ended notification.
@@ -442,8 +369,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
       setSession(next);
       checking?.abort();
       if (next !== null) return;
-      if (end || !browser) {
-        setGate(previous => previous ?? { kind: end ?? 'expired' });
+      if (end) {
+        setGate(previous => previous ?? { kind: end });
         return;
       }
       // A dropped browser session without a reason must not imply an expired credential.
@@ -458,7 +385,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
       });
     });
     return () => { checking?.abort(); unsubscribe(); };
-  }, [browser]);
+  }, []);
 
   const pendingSignOut = useRef<BrowserSession>();
   const [signOut, setSignOut] = useState<{ owner: BrowserSession; state: 'pending' | 'unconfirmed' }>();
@@ -489,31 +416,26 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
 
   const openDestination = (id: NavigationEntry['id']): void => {
     if (id === 'workbench') { void openWorkbench(); return; }
-    const name = MAIN_DESTINATIONS.find(entry => entry.id === id)?.title;
-    const tool = EVIDENCE_TOOLS.find(group => group.title === name)?.entries[0][0];
-    if (tool) navigateSearch(true, tool);
-    else setPage(DESTINATIONS.find(entry => entry.id === id)!.browser);
+    setPage(DESTINATIONS.find(entry => entry.id === id)!.browser);
   };
 
   const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management', undefined,
-    browser && session !== null ? <button type="button" class="sign-out" aria-describedby="browser-sign-out-note"
+    session !== null ? <button type="button" class="sign-out" aria-describedby="browser-sign-out-note"
       disabled={signOutState === 'pending'} onClick={() => void signOutBrowser()}>
       {signOutState === 'pending' ? 'Signing out…' : 'Sign out'}
     </button> : null);
 
   return (
-    <>{titleBar}<div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
-      <header class={browser ? 'admin-mobile-menu' : undefined}>
-        {!browser && <span class="muted instance">Local service</span>}
+    <>{titleBar}<div class="layout admin-console wk-theme browser-management">
+      <header class="admin-mobile-menu">
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
-        {!browser && session && <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>Close connection</button>}
       </header>
       <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
         {session === null && <p class="muted small">Open a session to use these pages.</p>}
-        {(browser ? BROWSER_GROUPS : NATIVE_GROUPS).map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
+        {BROWSER_GROUPS.map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
           <h2>{group.title}</h2>
           {group.entries.map(({ id, label, icon }) => <button key={id} type="button" title={label} aria-label={label}
-            class={`nav${id === currentDestination ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
+            class={`nav${id === currentDestination ? ' current' : ''}${id === 'help' ? ' nav-help' : ''}`}
             aria-current={id === currentDestination ? 'page' : undefined}
             aria-describedby={id === 'workbench' && workbenchReason ? 'overview-workbench-reason' : undefined}
             disabled={(session === null && id !== 'overview' && id !== 'help') || (id === 'workbench' && Boolean(workbenchReason))}
@@ -525,7 +447,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         </section>)}
       </nav>
       <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
-        {browser && session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
+        {session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
           Signing out closes access in every AIRK tab in this browser. Run <code>airk open</code> to open AIRK again.
           {' '}Any agent already working keeps running. Reopen AIRK to answer its permission questions.
           {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
@@ -537,7 +459,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
             } }} />
           : <>
             <section class="panel gate admin-session-gate" aria-label="AIRK session">
-              <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => gate.kind === 'service-unreachable' ? window.location.reload() : setPage('overview')} />
+              <SessionNotice gate={gate} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => gate.kind === 'service-unreachable' ? window.location.reload() : setPage('overview')} />
             </section>
             {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
           </>
@@ -559,32 +481,30 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {view('overview', <Overview onIndexes={() => setPage('index-library')} onActivity={() => setPage('activity')}
           onService={() => setPage('service')} onAgents={() => setPage('agents')} onOpenIndex={index => navigateCatalogItem({ index })}
-          onWorkbench={browser ? () => void openWorkbench() : undefined}
-          onWorkbenchReason={browser ? setWorkbenchReason : undefined}
+          onWorkbench={() => void openWorkbench()}
+          onWorkbenchReason={setWorkbenchReason}
           onAddFolder={() => {
             setRoute(current => ({ page: 'index-library', params: new URLSearchParams({ view: 'add' }), seq: current.seq + 1 }));
-            window.history.pushState(null, '', destination('index-library', '#index-library'));
+            window.history.pushState(null, '', destination('index-library'));
           }} />)}
-        {browser && view('projects', <ProjectsPage wanted={pageRoute('projects').params.get('project')} seq={pageRoute('projects').seq}
+        {view('projects', <ProjectsPage wanted={pageRoute('projects').params.get('project')} seq={pageRoute('projects').seq}
           preferred={rememberedProject()} workbench={workbench} onOpenIndex={index => navigateCatalogItem({ index })}
           onChanged={() => setProjectChanges(value => value + 1)} onAddFolder={() => {
             setRoute(current => ({ page: 'index-library', params: new URLSearchParams({ view: 'add' }), seq: current.seq + 1 }));
-            window.history.pushState(null, '', destination('index-library', '#index-library'));
+            window.history.pushState(null, '', destination('index-library'));
           }} />)}
         {view('index-library', <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
-          workbench={browser ? workbench : undefined} onProjects={browser ? navigateProjects : undefined} changes={projectChanges} preferred={browser ? rememberedProject() : null}
+          workbench={workbench} onProjects={navigateProjects} changes={projectChanges} preferred={rememberedProject()}
           onActivity={job => job ? navigateJobs('jobs', { job }) : setPage('activity')} onOpenItem={navigateCatalogItem} />)}
         {view('activity', <JobsAndLogs tab={jobsTab} initialJob={jobsTab === 'jobs' ? logId('job') : undefined} target={{ job: logId('job'), project: logId('project'), label: jobRoute.logLabel }}
           onTab={navigateJobs} usage={<Usage />} />)}
-        {view('agents', <Agents showInventory={browser} />)}
-        {browser && setting && <>
+        {view('agents', <Agents showInventory />)}
+        {setting && <>
           <PageHead title={pageName('settings')}><button type="button" class="secondary" onClick={() => readSettings(value => value + 1)}>Refresh</button></PageHead>
           <PageTabs label="Settings views" tabs={SETTINGS} current={setting} choose={id => setPage(id)} />
         </>}
-        {browser && view('workspace-switching', <WorkspaceDefaults reload={settingsRead} />)}
-        {view('agent-settings', browser
-          ? <AdminAgentProfiles onAgents={() => setPage('agents')} />
-          : <><AdminAgentProfiles onAgents={() => setPage('agents')} /><AgentSettings /></>)}
+        {view('workspace-switching', <WorkspaceDefaults reload={settingsRead} />)}
+        {view('agent-settings', <AdminAgentProfiles onAgents={() => setPage('agents')} />)}
         {view('service', <ServiceWorkspace tab={serviceTab} onTab={tab => setPage(serviceTabRoutes[tab])}
           openingHealth={props.openingHealth?.owner === session ? props.openingHealth.observation : undefined}
           serviceObservation={lifecycleSession === session && observeUntilStopped && lifecycle
@@ -596,25 +516,18 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
               lastSeenRunningAt: previous?.session === session ? previous.lastSeenRunningAt ?? props.serviceObservedAt : props.serviceObservedAt,
             })) : undefined}
         />)}
-        {browser && page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
-        {browser && page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /></div>}
-        {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'}
-          tool={pageRoute('search').params.get('tool')} />
-          : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
-        {view('help', <>
-          {browser ? <BrowserServiceHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
-            destinations={{ ...browserHelpDestinations(), report: { open: () => {
-              setFeedbackProjects(true);
-              requestAnimationFrame(() => document.getElementById('help-report-draft')?.focus());
-            } } }}
-            reportPanel={page === 'help' && feedbackProjects ? <section id="help-report-draft" class="panel" tabIndex={-1}>
-              <h2>Report a problem</h2><BrowserProjects purpose="feedback" />
-            </section> : undefined} /> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
-            destinations={{ indexes: { open: () => setPage('index-library') }, workbench: { open: () => setPage('search') },
-              management: { open: () => setPage('overview') },
-              report: { label: 'Report a problem', instruction: 'Run AIRK: Feedback and Issue Reporting in the VS Code Command Palette to prepare a draft.' },
-            }} />}
-        </>)}
+        {page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
+        {page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /></div>}
+        {view('search', <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'}
+          tool={pageRoute('search').params.get('tool')} />)}
+        {view('help', <BrowserServiceHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
+          destinations={{ ...browserHelpDestinations(), report: { open: () => {
+            setFeedbackProjects(true);
+            requestAnimationFrame(() => document.getElementById('help-report-draft')?.focus());
+          } } }}
+          reportPanel={page === 'help' && feedbackProjects ? <section id="help-report-draft" class="panel" tabIndex={-1}>
+            <h2>Report a problem</h2><BrowserProjects purpose="feedback" />
+          </section> : undefined} />)}
           </div>}
       </main>
     </div></>

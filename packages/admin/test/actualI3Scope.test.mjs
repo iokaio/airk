@@ -34,7 +34,7 @@ async function packets(){
 }
 
 const proof = `
-  import { returnedSearchScopeMatches, searchBody } from './src/SearchScreen';
+  import { returnedSearchScopeMatches, searchBody } from './src/searchScope';
   import { createBrowserNativeMetadataCodec } from '../ui/src/nativeMetadataCodec';
   export async function verifyCapture(result, binding, subtle, check = () => {}) {
     if (!returnedSearchScopeMatches(result, binding)) throw Error('The native scope did not match the captured grant.');

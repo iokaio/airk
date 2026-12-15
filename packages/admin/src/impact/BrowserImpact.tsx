@@ -17,7 +17,7 @@ import type { KnownSpace } from '../recordBrowser';
 import { currentSession } from '../session';
 import { WorkbenchExportControls } from '../WorkbenchExportControls';
 import { array, fields, string } from '../../../ui/src/workbench/search';
-import { returnedSearchScopeMatches } from '../SearchScreen';
+import { returnedSearchScopeMatches } from '../searchScope';
 import { createBrowserNativeMetadataCodec } from '../../../ui/src/nativeMetadataCodec';
 import { renderTrailPage, trailReadStatus } from '../../../ui/src/workbench/runActivity';
 
@@ -366,7 +366,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
     </section>;
 }
 
-function matchesImpactScope(value: unknown, binding: import('../SearchScreen').ReturnedScopeBinding): boolean {
+function matchesImpactScope(value: unknown, binding: import('../searchScope').ReturnedScopeBinding): boolean {
     const observed = fields(fields(value).scope_observation), selection = fields(observed.selection);
     if (selection.owner !== 'admin' || selection.scope_identity !== binding.scopeIdentity
         || selection.catalog_revision !== binding.catalogRevision || !Array.isArray(observed.members)

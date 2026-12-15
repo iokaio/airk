@@ -69,7 +69,7 @@ COPY fixtures/inference-reference/minilm-inputs.json ./fixtures/inference-refere
 # Exact transitive Admin and generated metadata inputs.
 COPY packages/admin/src/ReviewScreen.tsx ./packages/admin/src/ReviewScreen.tsx
 COPY packages/admin/src/EvidenceToolsScreen.tsx ./packages/admin/src/EvidenceToolsScreen.tsx
-COPY packages/admin/src/SearchScreen.tsx ./packages/admin/src/SearchScreen.tsx
+COPY packages/admin/src/searchScope.ts ./packages/admin/src/searchScope.ts
 COPY packages/admin/src/BrowserAgentProfiles.tsx ./packages/admin/src/BrowserAgentProfiles.tsx
 COPY packages/admin/src/addFolder.tsx ./packages/admin/src/addFolder.tsx
 COPY packages/admin/src/browserReview.ts ./packages/admin/src/browserReview.ts
@@ -83,7 +83,6 @@ COPY packages/admin/src/indexPage.tsx ./packages/admin/src/indexPage.tsx
 COPY packages/admin/src/pageParts.tsx ./packages/admin/src/pageParts.tsx
 COPY packages/admin/src/projectsPage.tsx ./packages/admin/src/projectsPage.tsx
 COPY packages/admin/src/reviewRead.ts ./packages/admin/src/reviewRead.ts
-COPY packages/admin/src/workflowLifetime.ts ./packages/admin/src/workflowLifetime.ts
 COPY packages/ui/src/destinations.ts ./packages/ui/src/destinations.ts
 COPY packages/ui/src/evidenceCore.ts ./packages/ui/src/evidenceCore.ts
 COPY packages/ui/src/nativeMetadataCodec.ts ./packages/ui/src/nativeMetadataCodec.ts
@@ -289,7 +288,6 @@ COPY packages/admin/src/catalogRequests.ts ./packages/admin/src/catalogRequests.
 COPY packages/admin/src/concurrencyNote.tsx ./packages/admin/src/concurrencyNote.tsx
 COPY packages/admin/src/envelope.ts ./packages/admin/src/envelope.ts
 COPY packages/admin/src/folderPicker.tsx ./packages/admin/src/folderPicker.tsx
-COPY packages/admin/src/help.tsx ./packages/admin/src/help.tsx
 COPY packages/admin/src/index.html ./packages/admin/src/index.html
 COPY packages/admin/src/indexLibrary.tsx ./packages/admin/src/indexLibrary.tsx
 COPY packages/admin/src/indexStatus.ts ./packages/admin/src/indexStatus.ts
