@@ -5,7 +5,7 @@ import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { opensOnce } from './folderPrefill';
-import { browserPath, managementBookmarkParams, parseBrowserPath, projectId, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
+import { browserPath, isWorkspaceSwitchingBookmark, managementBookmarkParams, parseBrowserPath, projectId, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, currentSession, dropSession } from './session';
 import { endsSession } from './envelope';
@@ -35,7 +35,7 @@ async function start(): Promise<void> {
     && isBrowserEvidenceRoute(hash.slice(1));
   const params = route.area === 'manage' ? managementBookmarkParams(route.view, hash) : new URLSearchParams();
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'
-    && (hash === WORKSPACE_SWITCHING_ANCHOR || params.get('view') === 'workspaces');
+    && isWorkspaceSwitchingBookmark(hash);
   const jobsAnchor = route.area === 'manage' && route.space === 'service'
     && (route.view === 'activity' || route.view === 'logs' || route.view === 'usage')
     && hash.startsWith('#' + route.view + '?');

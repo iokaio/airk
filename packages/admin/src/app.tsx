@@ -32,7 +32,7 @@ import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
 import { BrowserRecordSettings } from './recordSettings';
 import { WorkspaceDefaults } from './workspaceDefaults';
-import { browserPath, managementBookmark, managementBookmarkParams, parseBrowserPath, projectId, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
+import { browserPath, isWorkspaceSwitchingBookmark, managementBookmark, managementBookmarkParams, parseBrowserPath, projectId, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
 import { opensOnce } from './folderPrefill';
 import { PageHead, PageTabs, standalone } from './pageParts';
 import { listProjects, rememberedProject } from './projectSpace';
@@ -127,7 +127,7 @@ function parseRoute(text: string, seq: number): Route | null {
 function browserPageRoute(page: PageId, seq: number): Route {
   const params = page === 'workspace-switching' ? new URLSearchParams()
     : managementBookmarkParams(page, window.location.hash);
-  if (page === 'agents' && params.get('view') === 'workspaces') {
+  if (page === 'agents' && isWorkspaceSwitchingBookmark(window.location.hash)) {
     return { page: 'workspace-switching', seq, params };
   }
   if (page === 'help' && !params.size && window.history.state?.help) {

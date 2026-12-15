@@ -16,6 +16,10 @@ export type BrowserRoute =
 export const LOCAL_SCORING_ANCHOR = '#local-scoring';
 export const WORKBENCH_REVIEW_ANCHOR = '#review/changes';
 export const WORKSPACE_SWITCHING_ANCHOR = '#agents?view=workspaces';
+
+export function isWorkspaceSwitchingBookmark(hash: string): boolean {
+  return hash === WORKSPACE_SWITCHING_ANCHOR || hash.startsWith(WORKSPACE_SWITCHING_ANCHOR + '&');
+}
 /** Where the user chooses a project. */
 export const PROJECTS = '/admin/spaces/service/manage/projects';
 export const INDEX_LIBRARY = '/admin/spaces/service/manage/index-library';
