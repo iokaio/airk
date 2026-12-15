@@ -10,9 +10,9 @@ The coordinator prepares the following. You only need to sign in to Claude Code,
 
 - A separate Windows test installation, the AIRK 1.9.1 installer and a VS Code window with the AIRK extension. The installer is open on the first page. Use the browser and VS Code windows the coordinator points out.
 - The indexed `D:\code\github\munarium` project for read-only searches. The coordinator keeps its private ignored files out of search.
-- Two separate test projects named **Harbor** and **Weather Desk**. Their folders are `C:\Users\tdotn\AIRK-check\Harbor` and `C:\Users\tdotn\AIRK-check\Weather Desk`. **Harbor** has a passage containing `harbor sample` and enough saved activity to page back.
-- Test agent settings in the separate VS Code window, with one connection to repair and no connections to remove. An agent AIRK can detect and one it cannot find. The coordinator keeps copies of the settings before you change them. They put the earlier connection and recording files in `C:\Users\tdotn\AIRK-check\Before` for you to compare.
-- Terminal windows prepared for one-project and two-project checks, and a saved message review at `C:\Users\tdotn\AIRK-check\preview.json`. The coordinator puts an unrelated shortcut and a separate agent setting in the test installation so you can see that removal leaves them alone.
+- Two separate test projects named **Harbor** and **Weather Desk**. Their folders are `D:\AIRK-check\Harbor` and `D:\AIRK-check\Weather Desk`. **Harbor** has a passage containing `harbor sample` and enough saved activity to page back.
+- Test agent settings in the separate VS Code window, with one connection to repair and no connections to remove. An agent AIRK can detect and one it cannot find. The coordinator keeps copies of the settings before you change them. They put the earlier connection and recording files in `D:\AIRK-check\Before` for you to compare.
+- Terminal windows prepared for one-project and two-project checks, and a saved message review at `D:\AIRK-check\preview.json`. The coordinator puts an unrelated shortcut and a separate agent setting in the test installation so you can see that removal leaves them alone.
 - If you are doing Linux or macOS, two prepared Linux sessions for the command path check, the AIRK disk image on the Mac, and a folder called `Harbor` in your home folder on each computer. The coordinator tells you which agent is set up to be found only after signing in.
 
 ### 1. Finish setup and open AIRK
@@ -88,7 +88,7 @@ The browser opens Workbench on **munarium**. The VS Code result identifies the f
 3. Select **Repair connections**.
 4. Copy the **Recovery path** from the file's row in **Recovery copies** on the **Agent connection repair** page.
 5. Paste the path into File Explorer's address bar.
-6. Compare the copy with the corresponding file in `C:\Users\tdotn\AIRK-check\Before`.
+6. Compare the copy with the corresponding file in `D:\AIRK-check\Before`.
 7. In VS Code AIRK Management, select **Agents**.
 8. Select **Agent settings** for the prepared client.
 9. Open **Activity recording**.
@@ -96,7 +96,7 @@ The browser opens Workbench on **munarium**. The VS Code result identifies the f
 11. Select **Repair activity recording** in the review.
 12. Select **Copy recovery path** for the changed recording settings.
 13. Paste the second path into File Explorer's address bar.
-14. Compare the copy with the earlier recording file in `C:\Users\tdotn\AIRK-check\Before`.
+14. Compare the copy with the earlier recording file in `D:\AIRK-check\Before`.
 
 **You should see**
 
@@ -154,7 +154,7 @@ The list explains that your first number has no project and lets you correct it.
 6. In the separate test installation, run `airk service stop`.
 7. Run `airk workbench --web` there again.
 8. Run `airk service start`.
-9. Run `airk workbench send --preview-file "C:\Users\tdotn\AIRK-check\preview.json"`.
+9. Run `airk workbench send --preview-file "D:\AIRK-check\preview.json"`.
 10. Go to the terminal Workbench with the prepared message.
 11. In the open terminal Workbench, enter `/preview` on the prepared message.
 12. Enter `/send` to see the review.
@@ -166,58 +166,6 @@ With one project, the browser opens **Harbor**. With two, the terminal lists the
 
 - **Result** ☐ Pass ☐ Fail ☐ Not tried
 - **Note** ________________________________________________________________
-
-## Appendix for the coordinator
-
-The table maps all open rows in the [findings tracker](findings-tracker.md) to checks. The coordinator records versions, SHA-256 values, starting state, installed suite evidence and user test results in [user-test-run.md](user-test-run.md#results). The two AGY-IN-05 rows track separate work packages.
-
-| Finding | Where to record the result |
-| --- | --- | --- |
-| COP-B01 | Windows 1 and scenario M-01/M-02 |
-| AGY-IN-01 | Windows 1 and Unix 1 |
-| grok-002 | Windows 1 |
-| ASTRA-045 | Windows 1 and Unix 1, with the first search in Harbor |
-| SOL-044 | Windows 1 |
-| fable-INS-01 | Windows 1 |
-| OPUS-046 | Windows 1 |
-| grok-023 | Windows 1 and final removal, including the recorded file-in-use limitation |
-| AGY-IN-02 | Windows 1 |
-| AGY-IN-03 | Unix 1 |
-| AGY-IN-04 | Unix 1 |
-| ASTRA-015 | Installed 9.1–9.4 and 15.4; scenarios I-02 and I-07 |
-| grok-035 | Unix 1, Mac consent check |
-| SOL-045 | Unix 1 |
-| AGY-IN-05, WP-03 | Final removal, compare every installed hook client and unrelated entries |
-| AGY-IN-07 | Windows 1 and Unix 1, packaged README |
-| OPUS-045 | Windows 7, browser handoff and retained terminal |
-| AGY-CLI-05 | The terminal cells of the user test and A-05 |
-| SOL-040 | The terminal A-05 receipt |
-| AGY-IN-05, WP-07 | Final removal, compare each removed client's hook list |
-| SOL-041 | T-01, prepared terminal Add and trim |
-| SOL-042 | T-01, prepared terminal Add and trim |
-| AGY-CLI-01 | T-02 in both Windows console hosts |
-| AGY-CLI-02 | T-03, including the disconnected draft |
-| AGY-CLI-03 | Windows 7 |
-| ASTRA-041 | Windows 7 |
-| SOL-043 | Windows 7 |
-| grok-024 | Windows 7 |
-| AGY-CLI-06 | Windows 6 |
-| AGY-CLI-07 | T-02 in both Windows console hosts |
-| OPUS-044 | T-02 and Windows 6 |
-| grok-033 | Windows 6 |
-| fable-TRM-03 | Windows 7 |
-| ASTRA-014 | Windows 6 |
-| SOL-039 | Windows 6 and 11 |
-| ASTRA-043 | T-02 in both Windows console hosts |
-| ASTRA-044 | Windows 6 |
-| fable-TRM-02 | Windows 6 and the browser, editor and terminal scenario receipts |
-| AGY-CLI-09 | Windows 7 |
-| grok-015 | Windows 7 |
-| fable-BWB-08 | The approved 1.9.1 display is **Unknown**. No installed proof of a billing value is expected. |
-
-Installed 6.14 and G-09 cover the sign-out note, two tabs and reopening AIRK. R-02 covers the context item and attachment byte limits. I-07 through I-10 cover the plain and interrupted upgrade, startup retention and ignored-option checks on Unix. 13.12 and R-05 cover the browser import handoff and the Windows Save dialog. Installed 6.13 and S-11/S-12 cover removed and unconfirmed folders. G-07 covers folder defaults after reload. Installed 13.19 and 13.20 cover the two-project review and the private Codex Connect/Cancel flow. A-08 and A-10 cover terminal sub-agents and revoking Full access acknowledgement.
-
-Astra runs the four prepared checks taken out of the owner's sitting without starting an agent. The attachment-size check is R-02, the evidence retry is R-03, the witnessed test case is R-10 and terminal Add and trim are T-01.
 
 ## Linux and macOS
 
@@ -294,3 +242,55 @@ Windows keeps the indexes and settings as chosen. The Linux or Mac command remov
 - **Linux result** ☐ Pass ☐ Fail ☐ Not tried
 - **Mac result** ☐ Pass ☐ Fail ☐ Not tried
 - **Note** ________________________________________________________________
+
+## Appendix for the coordinator
+
+The table maps all open rows in the [findings tracker](findings-tracker.md) to checks. The coordinator records versions, SHA-256 values, starting state, installed suite evidence and user test results in [user-test-run.md](user-test-run.md#results). The two AGY-IN-05 rows track separate work packages.
+
+| Finding | Where to record the result |
+| --- | --- |
+| COP-B01 | Windows 1 and scenario M-01/M-02 |
+| AGY-IN-01 | Windows 1 and Unix 1 |
+| grok-002 | Windows 1 |
+| ASTRA-045 | Windows 1 and Unix 1, with the first search in Harbor |
+| SOL-044 | Windows 1 |
+| fable-INS-01 | Windows 1 |
+| OPUS-046 | Windows 1 |
+| grok-023 | Windows 1 and final removal, including the recorded file-in-use limitation |
+| AGY-IN-02 | Windows 1 |
+| AGY-IN-03 | Unix 1 |
+| AGY-IN-04 | Unix 1 |
+| ASTRA-015 | Installed 9.1–9.4 and 15.4; scenarios I-02 and I-07 |
+| grok-035 | Unix 1, Mac consent check |
+| SOL-045 | Unix 1 |
+| AGY-IN-05, WP-03 | Final removal, compare every installed hook client and unrelated entries |
+| AGY-IN-07 | Windows 1 and Unix 1, packaged README |
+| OPUS-045 | Windows 7, browser handoff and retained terminal |
+| AGY-CLI-05 | The terminal cells of the user test and A-05 |
+| SOL-040 | The terminal A-05 receipt |
+| AGY-IN-05, WP-07 | Final removal, compare each removed client's hook list |
+| SOL-041 | T-01, prepared terminal Add and trim |
+| SOL-042 | T-01, prepared terminal Add and trim |
+| AGY-CLI-01 | T-02 in both Windows console hosts |
+| AGY-CLI-02 | T-03, including the disconnected draft |
+| AGY-CLI-03 | Windows 7 |
+| ASTRA-041 | Windows 7 |
+| SOL-043 | Windows 7 |
+| grok-024 | Windows 7 |
+| AGY-CLI-06 | Windows 6 |
+| AGY-CLI-07 | T-02 in both Windows console hosts |
+| OPUS-044 | T-02 and Windows 6 |
+| grok-033 | Windows 6 |
+| fable-TRM-03 | Windows 7 |
+| ASTRA-014 | Windows 6 |
+| SOL-039 | Windows 6 and 7 |
+| ASTRA-043 | T-02 in both Windows console hosts |
+| ASTRA-044 | Windows 6 |
+| fable-TRM-02 | Windows 6 and the browser, editor and terminal scenario receipts |
+| AGY-CLI-09 | Windows 7 |
+| grok-015 | Windows 7 |
+| fable-BWB-08 | The approved 1.9.1 display is **Unknown**. No installed proof of a billing value is expected. |
+
+Installed 6.14 and G-09 cover the sign-out note, two tabs and reopening AIRK. R-02 covers the context item and attachment byte limits. I-07 through I-10 cover the plain and interrupted upgrade, startup retention and ignored-option checks on Unix. 13.12 and R-05 cover the browser import handoff and the Windows Save dialog. Installed 6.13 and S-11/S-12 cover removed and unconfirmed folders. G-07 covers folder defaults after reload. Installed 13.19 and 13.20 cover the two-project review and the private Codex Connect/Cancel flow. A-08 and A-10 cover terminal sub-agents and revoking Full access acknowledgement.
+
+Astra runs the four prepared checks taken out of the owner's sitting without starting an agent. The attachment-size check is R-02, the evidence retry is R-03, the witnessed test case is R-10 and terminal Add and trim are T-01.
