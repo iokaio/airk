@@ -196,10 +196,8 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
     else {
         anyhow::bail!("fixture has no local HTTP endpoint");
     };
-    let default = format!(
-        "http://127.0.0.1:{}/admin/spaces/service/manage/index-library",
-        endpoint.url.port()
-    );
+    let origin = format!("http://127.0.0.1:{}", endpoint.url.port());
+    let default = format!("{origin}/admin/spaces/service/manage/overview");
     let folder = folder.to_str().context("fixture folder path is UTF-8")?;
     for (flags, configured) in [
         (&[][..], false),
@@ -232,7 +230,9 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
             let (code, same_bookmark, stderr) = management_cli(&service.control, &url_args);
             assert_eq!(code, 0, "{stderr}");
             assert_eq!(bookmark, same_bookmark.trim_end());
-            assert!(bookmark.starts_with(&format!("{default}#index-library?root=")));
+            assert!(bookmark.starts_with(&format!(
+                "{origin}/admin/spaces/service/manage/index-library#index-library?root="
+            )));
             assert!(bookmark.ends_with(if cfg!(windows) {
                 "%5COrchard%20Notes"
             } else {
@@ -411,7 +411,7 @@ fn bookmark_port(url: &str) -> u16 {
     url.trim()
         .strip_prefix("http://127.0.0.1:")
         .unwrap()
-        .strip_suffix("/admin/spaces/service/manage/index-library")
+        .strip_suffix("/admin/spaces/service/manage/overview")
         .unwrap()
         .parse()
         .unwrap()
@@ -1058,7 +1058,26 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
         );
         assert!(retired.header("set-cookie").is_none());
     }
-    let logout = api("/admin/api/v1/session/logout", &authenticated, "")?;
+    let refused = api("/admin/api/v1/session/logout", &authenticated, "")?;
+    assert_eq!(refused.status, 401);
+    assert!(refused.header("set-cookie").is_none());
+    let entry = airkctl::admin::browser_entry_for_fixture(
+        &control,
+        env!("CARGO_PKG_VERSION"),
+        "/admin/spaces/service/manage/overview",
+    )
+    .map_err(|error| anyhow::anyhow!("CLI browser entry refused: {}", error.code))?;
+    let entry = entry
+        .strip_prefix(&origin)
+        .context("CLI launch changed the listener")?;
+    let issued = exchange(port, http_request("GET", entry, &[("Host", &host)], ""))?;
+    assert_eq!(issued.status, 303);
+    let (cookie, _) = issued
+        .header("set-cookie")
+        .context("missing cookie")?
+        .split_once(';')
+        .context("missing cookie attributes")?;
+    let logout = api("/admin/api/v1/session/logout", &[("Cookie", cookie)], "")?;
     assert_eq!(logout.status, 204);
     assert_eq!(
         logout.header("set-cookie"),
@@ -1071,7 +1090,7 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     )?;
     assert_eq!(browser.status, 401);
     assert!(String::from_utf8_lossy(&browser.body).contains("airk open"));
-    // An independent profile still holds the credential from its launch.
+    // Cookie expiry does not revoke the native Bearer credential.
     let health = api(
         "/admin/api/v1/call/service.health",
         &authenticated,

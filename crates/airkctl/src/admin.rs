@@ -41,7 +41,11 @@ fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> Result<Strin
     let space = project.map_or_else(|| "service".to_owned(), |id| id.to_string());
     let screen = page
         .filter(|page| PAGES.contains(page))
-        .unwrap_or("index-library");
+        .unwrap_or(if project.is_none() {
+            "overview"
+        } else {
+            "index-library"
+        });
     Ok(format!("/admin/spaces/{space}/manage/{screen}"))
 }
 
@@ -411,6 +415,10 @@ mod tests {
     fn admin_bookmarks_name_the_service_or_explicit_project() {
         assert_eq!(
             bookmark(None, None).unwrap(),
+            "/admin/spaces/service/manage/overview"
+        );
+        assert_eq!(
+            bookmark(None, Some("index-library")).unwrap(),
             "/admin/spaces/service/manage/index-library"
         );
         let project: QueryProjectId = "prj_11111111111111111111111111111111".parse().unwrap();
