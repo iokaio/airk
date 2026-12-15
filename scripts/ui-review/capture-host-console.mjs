@@ -334,9 +334,6 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
                 return ui.dispatch(editorShell, '!!(' + target + ')',
                     '(() => { const button = ' + target + '; if (!button) return false; button.click(); return true; })()', 'page');
             }
-            await start('Launcher Recovery');
-            await shot('audit-487-launcher-recovery', notices, 'AIRK Service is stopped.');
-            await activateNotice('Open Service and recovery');
             await start('Terminal Recovery');
             await shot('audit-492-terminal-recovery', notices, 'Integrated terminals may still use it.');
             await start('Setup Recovery');

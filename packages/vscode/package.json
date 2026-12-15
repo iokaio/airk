@@ -202,12 +202,6 @@
       }
     ],
     "menus": {
-      "commandPalette": [
-        {
-          "command": "airk.workbench2.runRecordRequest",
-          "when": "false"
-        }
-      ],
       "editor/context": [
         {
           "command": "airk.workbench2.searchSelection",
@@ -286,12 +280,6 @@
         "command": "airk.manageVscodeMcp",
         "category": "AIRK",
         "title": "VS Code / Copilot MCP Controls"
-      },
-      {
-        "category": "AIRK",
-        "command": "airk.workbench2.runRecordRequest",
-        "title": "Run Workbench Record Request",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       },
       {
         "command": "airk.workbench2.exportRecords",
@@ -412,12 +400,6 @@
             "markdownDescription": "Offer AIRK collections through VS Code's MCP registration provider on this extension host. Turning this off removes automatic definitions and prevents new provider resolutions; use **MCP: List Servers** to manage running connections. It does not pause indexing, remove manual MCP entries or disable external coding agents."
           }
         }
-      }
-    ],
-    "viewsWelcome": [
-      {
-        "view": "airk.workbenchLauncher",
-        "contents": "[Open Workbench](command:airk.workbench2.open)"
       }
     ]
   },

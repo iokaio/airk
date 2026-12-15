@@ -727,7 +727,7 @@ test('Workbench 2 searches once after refreshing a stale stopped service', { tim
     };
     const owned = api.registerWorkbenchVscode(f.context, f.host, airkctl as any, { appendLine: (line: string) => output.push(line) });
     assert.deepEqual([...f.commands.keys()], [
-        'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest', 'airk.workbench2.open',
+        'airk.workbench2.exportRecords', 'airk.workbench2.open',
         'airk.workbench2.searchSelection', 'airk.feedback',
     ]);
     await f.commands.get('airk.workbench2.open')!(); assert.equal(f.panels.length, 1); assert.equal(f.invocations.length, 0);

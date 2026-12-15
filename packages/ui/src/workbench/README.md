@@ -1,6 +1,6 @@
 # Workbench
 
-This folder holds what the browser, the VS Code editor and the terminal share for the Workbench. The browser pages are built from `searchPage.ts`, `conversation.ts` and `projectTree.ts` with `searchPage.css`. The VS Code editor still uses `shell.ts`, `roleSurface.ts` and `shell.css` until its own Search page is rebuilt.
+This folder holds what the browser, the VS Code editor and the terminal share for the Workbench. The browser and VS Code Workbench pages are both built from `searchPage.ts`, `conversation.ts` and `projectTree.ts`, with `shell.css` and `searchPage.css`.
 
 ## The browser Workbench
 
@@ -23,7 +23,7 @@ removal** to inspect the exact recipe before deleting it.
 
 This directory projects scoped I3 code and document evidence into citations, coverage, and role prompts. Browser and editor search show `worker_start_exhausted` with the native startup-log and project restart guidance in the affected index's coverage or the whole-request error. The [Admin adapter](../../../admin/src/workbenchSearch.ts) sends the project's current catalog selection with each read and retains the complete indexed-evidence responses for inspection. The tests use the [Workbench role fixtures](../../../../fixtures/workbench-v2/README.md).
 
-The graphical shell, recursive project tree, cards and agent panel share the renderer in shell.ts and the styles in shell.css. roleReview.ts renders cited claims, selected context and the frozen packet view. Host adapters supply the current scope, native observations and action handlers.
+The recursive project tree, the cards and the source panel are rendered by shell.ts; the page, menu and agent panel take their styles from shell.css and searchPage.css. roleReview.ts renders cited claims, selected context and the frozen packet view. Host adapters supply the current scope, native observations and action handlers.
 
 **Review decisions** saves a recommendation, patch offer, hold decision or wording approval with its selected source locations. Choose the owning folder, enter the reviewer and note, then select **Open saved decision** to check citation availability. Select the individual note or citation to read its details. The console and editor use the same scoped record operation. A note may cite several indexes in its project. Portable v2 transfer handles one index per bundle. [Known issue](../../../../docs/campaigns/workbench-v2/known-issues.md)
 
@@ -31,7 +31,7 @@ The graphical shell, recursive project tree, cards and agent panel share the ren
 
 From **Conflicts**, select **Compare remedies** to prepare a recommendation. From a Writer search, select **Review guide wording** to draft and compare a replacement sentence. In **Edit review**, enter the two alternatives, who owns the decision or what the evidence covers, the reviewer, and the governing passage from the current context. Choose the owning index before saving. These screens use the same project disposition operation as Records. A recommendation leaves approval with the decision owner. Accepting wording records an editorial note. The review and its source selection are local to the current project scope.
 
-The `roleSurface.ts` renderers accept host-supplied search controls, indexed result titles, selected roots and native turn controls. They supply the compact search field, result rows, agent boundaries, screen summary and composer markup. `conversationRoots` uses the canonical source paths to name the intended folder and classify each read root.
+`roleSurface.ts` gives the name of an agent as every Workbench screen shows it.
 
 The project tree projects host-supplied nodes into the shared shell. Hosts bind opaque node actions and lazy pages to the current scope and publication. Root badges use the same write-access projection as the conversation panel.
 

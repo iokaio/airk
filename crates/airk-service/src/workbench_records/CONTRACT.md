@@ -108,10 +108,10 @@ available. Command, console and vendor text are omitted.
 ## Workbench records and transfer on the owner pipe
 
 The verified I1 owner submits `WorkbenchRecordsOwner` with one closed
-`request` action. The browser and MCP cannot call this method. CLI and
-VS Code use the same private method. `airk records owner
---json` reads the request JSON on stdin. In VS Code open the same JSON in
-the editor and choose **AIRK: Run Workbench Record Request**. File operands
+`request` action. The browser and MCP cannot call this method. The CLI
+submits it: `airk records owner --json` reads the request JSON on stdin.
+VS Code has no command for it; its **Manage Record Settings** and **Read
+and Export Workbench Records** commands use their own routes. File operands
 are explicit absolute local paths. Export publishes a new private file
 and refuses an existing destination.
 

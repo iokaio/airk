@@ -207,7 +207,6 @@ exports.activate = context => {
         });
     }
     if (process.env.AIRK_HOST_REVIEW_AUDIT === 'true') {
-        const { registerWorkbenchLauncher } = require(join(runtime, 'workbench/index'));
         const { HostResultPanel } = require(join(runtime, 'management/impact/resultPanel'));
         const recoveryPage = () => {
             const title = 'Service and recovery';
@@ -217,12 +216,6 @@ exports.activate = context => {
         };
         context.subscriptions.push(vscode.commands.registerCommand('airk.management2.service', recoveryPage));
         context.subscriptions.push(vscode.commands.registerCommand('airk.reviewSetupAttempt', () => service.reviewSetupAttempt()));
-        context.subscriptions.push(registerWorkbenchLauncher(async () => { throw Error('Private fixture service is stopped'); },
-            service.output, () => ({ kind: 'stopped' })));
-        register('LauncherRecovery', async () => {
-            recoveryPage();
-            await vscode.commands.executeCommand('airk.workbenchLauncher.focus');
-        });
         register('TerminalRecovery', async () => {
             const storage = context.globalStorageUri.fsPath;
             assert.ok(storage.toLowerCase().includes('host-visible'), 'The fixture must use private storage.');

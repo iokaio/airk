@@ -17,7 +17,7 @@ I3_SCHEMA = "packages/contracts-gen/i3.schema.json"
 BROWSER_CONTROLS = (
     "packages/admin/src/BrowserProjectPage.tsx", "packages/admin/src/BrowserWorkbench.tsx",
     "packages/admin/src/BrowserSearch.tsx", "packages/admin/src/BrowserContextPage.tsx",
-    "packages/admin/src/BrowserComposer.tsx", "packages/admin/src/ComposerContext.tsx",
+    "packages/admin/src/ComposerContext.tsx",
     "packages/admin/src/ProjectRecords.tsx",
     "packages/ui/src/workbench/searchPage.ts", "packages/ui/src/workbench/conversation.ts",
 )
