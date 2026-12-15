@@ -114,6 +114,7 @@ type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; w
   focusedIndex?: string; error?: string; serviceAdmin?: { kind: string };
   setup?: ManagementSetupView<SetupFacts>; overview?: ManagementOverviewChecks;
   indexSetup?: { folder: string; sequence: number };
+  folderDefault?: { folder: string; sequence: number };
   lifecycle?: LifecycleState;
   recordActivityScope?: unknown;
   recordActivityPending?: boolean;
@@ -520,7 +521,8 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
             </button>}
         </div>
       </div>
-      <WorkspaceDefaults live={workspaceWindow(state, send)} />
+      <WorkspaceDefaults key={state.folderDefault?.sequence ?? 0} initialFolder={state.folderDefault?.folder}
+        live={workspaceWindow(state, send)} />
     </>);
     return;
   }

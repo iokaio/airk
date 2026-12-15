@@ -5,7 +5,6 @@
 //! the verified official installer; management lives in the admin
 //! pages (`airk open`).
 import * as vscode from 'vscode';
-import { isDeepStrictEqual } from 'node:util';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +27,7 @@ import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
 import {
     agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
     agentEntries, agentActionErrors, sameAgentEntry, removeAgentEntries, requireEntryRemoval,
-    retiredStdioWithoutIndex, sweepWithoutService, saveReviewedFolderDefault, defaultFor, workspaceDefaults, workspaceDefaultEntries,
+    retiredStdioWithoutIndex, sweepWithoutService, defaultFor, workspaceDefaults, workspaceDefaultEntries,
     type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { refusalOf } from './airkctl/features/windowAgents';
@@ -1259,7 +1258,7 @@ export class SplitExtension implements vscode.Disposable {
 
     /** "Connect Coding Agent…" (U110): write the agent's entry for this folder with the endpoint URL and the
      * response-mode header only; agents choose their scope per call or use the workspace default. */
-    async connectAgent(): Promise<void> {
+    async connectAgent(openFolderDefault: (folder: string) => Promise<void>): Promise<void> {
         await this.requireReady('connect');
         const folders = vscode.workspace.workspaceFolders?.filter(folder => folder.uri.scheme === 'file') ?? [];
         if (!folders.length) {
@@ -1309,13 +1308,7 @@ export class SplitExtension implements vscode.Disposable {
         }
         this.refreshSetup(true);
 
-        const selection = this.host.windowScope.managementSelection();
         const connected = `${client.label} is configured for ${folder}. Restart the agent to connect.`;
-        if (!selection || !(selection.index_ids.length || selection.project_ids.length)) {
-            this.notify('info', connected + ' Open Projects to choose what AIRK searches by default for this folder.', scopeActions);
-            return;
-        }
-        const reviewed = structuredClone(selection);
         const installation = this.airkctl.installation?.pointer.install_id;
         try {
             const entries = workspaceDefaultEntries(await workspaceDefaults(this.airkctl));
@@ -1328,31 +1321,16 @@ export class SplitExtension implements vscode.Disposable {
             this.notify('info', connected + ' Check the folder default in Projects.', scopeActions);
             return;
         }
-        if (!vscode.workspace.isTrusted || this.disposed || !this.folders().includes(folder)
-            || this.airkctl.state.kind !== 'ready' || this.airkctl.installation?.pointer.install_id !== installation
-            || !isDeepStrictEqual(reviewed, this.host.windowScope.managementSelection())) {
-            this.notify('warning', 'The folder, installation or window scope changed. Review the default scope in Projects.', scopeActions);
-            return;
-        }
-        const accept = 'Save this folder as the default scope';
-        const pickedDefault = await vscode.window.showInformationMessage(
-            connected + ' Save this window’s search selection for this folder?', accept, 'Not now');
-        if (pickedDefault !== accept) return;
-        if (!vscode.workspace.isTrusted || this.disposed || !this.folders().includes(folder)
-            || this.airkctl.state.kind !== 'ready' || this.airkctl.installation?.pointer.install_id !== installation
-            || !isDeepStrictEqual(reviewed, this.host.windowScope.managementSelection())) {
-            this.notify('warning', 'The folder, installation or window scope changed. Review the default scope in Projects.', scopeActions);
-            return;
-        }
-        try {
-            if (await saveReviewedFolderDefault(this.airkctl, folder, reviewed)) {
-                this.notify('info', 'AIRK saved the default selection for this folder.', scopeActions);
-                return;
-            }
-        } catch (error) {
-            this.output.appendLine('AIRK folder default: ' + errorOf(error).code);
-        }
-        this.notify('warning', 'AIRK could not confirm what to search by default. Check the folder default in Projects.', scopeActions);
+        const canOpen = () => !this.disposed && vscode.workspace.isTrusted && nativeExecutionAllowed()
+            && this.folders().includes(folder) && this.airkctl.state.kind === 'ready'
+            && this.airkctl.installation?.pointer.install_id === installation;
+        const changed = () => this.notify('warning',
+            'The folder or AIRK readiness changed. Review the folder default in Projects.', scopeActions);
+        if (!canOpen()) { changed(); return; }
+        const accept = 'Set folder default';
+        if (await vscode.window.showInformationMessage(connected, accept, 'Not now') !== accept) return;
+        if (!canOpen()) { changed(); return; }
+        await openFolderDefault(folder);
     }
 
     private copilotBlocker(requireOptIn = true): CopilotRegistration | undefined {
@@ -1561,7 +1539,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         manageWorkspaceTrust: () => vscode.commands.executeCommand('workbench.trust.manage'),
         showExtensionOutput: () => extension.output.show(false),
         // Agent connections through `airk agents …`.
-        setupAgent: () => extension.connectAgent(),
+        setupAgent: () => extension.connectAgent(management.openFolderDefault),
         reconnectAgents: () => extension.reconnectAgents(),
         manageVscodeMcp: () => extension.manageVscodeMcp(),
     };

@@ -68,9 +68,11 @@ async function inExtension(state: AirkctlState, verify: (host: {
     discoveryReads(): number;
     browserOpens: readonly (readonly string[])[];
     editorFolderOpens: readonly string[];
+    defaultFolderOpens: readonly string[];
+    clearOpenFolders(): void;
     indexFromWorkbench(folder: string): Promise<void>;
     managementPanels: readonly { visible: boolean }[];
-    managementMessages: readonly { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number } } }[];
+    managementMessages: readonly { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number }; folderDefault?: { folder: string; sequence: number } } }[];
     managementMessage(message: unknown): void;
     waitForManagementReply(requestId: string): Promise<void>;
     setTrusted(trusted: boolean): void;
@@ -113,6 +115,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
     agentInventory?: unknown;
     chooseAgent?(items: { label?: string; client?: string }[]): unknown;
     scopeDefaults?: unknown;
+    scopeRequests?: string[][];
+    chooseNotification?(items: string[]): Promise<string | undefined> | string | undefined;
     connectRequests?: string[][];
     agentRead?(): Promise<unknown>;
     clock?: ProgressClock;
@@ -129,9 +133,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
     const notifications: string[][] = [];
     const browserOpens: (readonly string[])[] = [];
     const editorFolderOpens: string[] = [];
+    const defaultFolderOpens: string[] = [];
     let indexFromWorkbench: ((folder: string) => Promise<void>) | undefined;
     const managementPanels: { visible: boolean }[] = [];
-    const managementMessages: { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number } } }[] = [];
+    const managementMessages: { type: string; requestId?: string; state?: { indexSetup?: { folder: string; sequence: number }; folderDefault?: { folder: string; sequence: number } } }[] = [];
     const pendingManagementReplies = new Map<string, () => void>();
     let managementMessage: ((message: unknown) => void) | undefined;
     const adminIdentity = { serviceInstance: '76'.repeat(16) };
@@ -231,7 +236,10 @@ async function inExtension(state: AirkctlState, verify: (host: {
                     } };
             },
             onDidChangeWindowState: (listener: (state: { focused: boolean }) => void) => { windowFocus = listener; return disposable(); },
-            showInformationMessage: report,
+            showInformationMessage: async (...args: string[]) => {
+                await report(...args);
+                return options.chooseNotification?.(args.slice(1));
+            },
             showOpenDialog: async () => {
                 const folder = options.chooseFolder ? await options.chooseFolder() : options.pickFolder;
                 return folder ? [{ scheme: 'file', fsPath: folder }] : undefined;
@@ -296,7 +304,11 @@ async function inExtension(state: AirkctlState, verify: (host: {
                         return { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result }) };
                     },
                     json: async (argv: readonly string[]) => {
-                        if (argv[0] === 'scope') return options.scopeDefaults;
+                        if (argv[0] === 'scope') {
+                            options.scopeRequests?.push([...argv]);
+                            if (options.scopeDefaults instanceof Error) throw options.scopeDefaults;
+                            return options.scopeDefaults;
+                        }
                         if (argv[1] === 'connect') options.connectRequests?.push([...argv]);
                         if (argv[0] !== 'index') {
                             assert.equal(argv[0], 'agents');
@@ -413,11 +425,16 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 const { ManagementController }: typeof import('../management/panel') = require('../management/panel');
                 const [context, host, airkctl, openFeedback] = args as unknown as ConstructorParameters<typeof ManagementController>;
                 const controller = new ManagementController(context, host, airkctl, openFeedback, undefined, managementSetup);
-                return { dispose: () => controller.dispose(), openIndexSetup: (folder: string) => controller.openIndexSetup(folder) };
+                return { dispose: () => controller.dispose(), openIndexSetup: controller.openIndexSetup.bind(controller),
+                    openFolderDefault: async (folder: string) => {
+                        defaultFolderOpens.push(folder);
+                        await controller.openFolderDefault(folder);
+                    } };
             }
             return {
                 ...disposable(), focusIndex: (...target: unknown[]) => { focusedJobs.push(target); },
                 openIndexSetup: async (folder: string) => { editorFolderOpens.push(folder); },
+                openFolderDefault: async (folder: string) => { defaultFolderOpens.push(folder); },
             };
         } };
         if (name === './workbench/index') return {
@@ -455,6 +472,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 waitForManagementReply: requestId => managementMessages.some(message => message.type === 'management.admin-result' && message.requestId === requestId)
                     ? Promise.resolve() : new Promise<void>(resolve => pendingManagementReplies.set(requestId, resolve)),
                 setTrusted: trusted => { editor.workspace.isTrusted = trusted; },
+                defaultFolderOpens, clearOpenFolders: () => { editor.workspace.workspaceFolders = []; },
                 setDiscoveredState: next => { discoveredState = next; },
                 setEditorOverviewVisible: visible => managementSetup.visible(visible),
                 managementSetup: () => managementSetup.read(),
@@ -1257,18 +1275,58 @@ test('palette commands explain workspace trust or disabled native execution with
     }
 });
 
-test('Connect Coding Agent uses the catalog and offers a folder default only when none covers the folder', async () => {
-    for (const stored of [false, true]) {
-        const connectRequests: string[][] = [];
+test('Connect Coding Agent opens the folder default form without writing a selection', async t => {
+    for (const scenario of ['accept', 'decline', 'covered', 'refused', 'trust changed', 'folder closed'] as const) await t.test(scenario, async () => {
+        const connectRequests: string[][] = [], scopeRequests: string[][] = [];
+        const prompt = deferred(), answer = deferred();
+        const offer = ['Set folder default', 'Not now'];
+        const shouldOffer = scenario !== 'covered' && scenario !== 'refused';
+        const connected = 'Codex is configured for ' + atlasSetup.folder + '. Restart the agent to connect.';
         await inExtension(ready, async host => {
-            await host.registered.get('airk.setupAgent')!();
+            const connecting = Promise.resolve(host.registered.get('airk.setupAgent')!());
+            if (shouldOffer) {
+                await Promise.race([prompt.promise, connecting.then(() => assert.fail('The command closed without offering the form'))]);
+                try {
+                    assert.deepEqual(host.notifications.at(-1), [connected, ...offer]);
+                    assert.deepEqual(host.defaultFolderOpens, []);
+                    if (scenario === 'trust changed') host.setTrusted(false);
+                    if (scenario === 'folder closed') host.clearOpenFolders();
+                } finally {
+                    answer.resolve();
+                    await connecting;
+                }
+                if (scenario === 'trust changed' || scenario === 'folder closed') {
+                    assert.match(host.notifications.at(-1)?.[0] ?? '', /folder.*changed/i);
+                }
+            } else {
+                await connecting;
+                assert.equal(host.notifications.some(row => row.includes(offer[0])), false);
+                assert.ok(host.notifications.some(row => row[0].includes(connected)));
+                if (scenario === 'refused') assert.ok(host.notifications.some(row => row[0].includes('Check the folder default in Projects.')));
+            }
             assert.deepEqual(connectRequests, [['agents', 'connect', '--client', 'codex', '--project-folder', atlasSetup.folder]]);
-            assert.equal(host.notifications.some(row => row.includes('Save this folder as the default scope')), !stored);
+            assert.deepEqual(scopeRequests, scenario === 'accept' ? [['scope', 'defaults'], ['scope', 'defaults']] : [['scope', 'defaults']]);
+            assert.deepEqual(host.defaultFolderOpens, scenario === 'accept' ? [atlasSetup.folder] : []);
+            if (scenario === 'accept') {
+                assert.equal(host.managementPanels.length, 1);
+                assert.deepEqual(host.managementMessages.filter(row => row.type === 'state').at(-1)?.state?.folderDefault,
+                    { folder: atlasSetup.folder, sequence: 1 });
+                host.managementMessage({ type: 'screen', screen: 'workspace' });
+                assert.equal(host.managementMessages.filter(row => row.type === 'state').at(-1)?.state?.folderDefault, undefined);
+                assert.ok(scopeRequests.every(argv => argv.join(' ') === 'scope defaults'));
+            }
         }, {
-            setup: { ...atlasSetup, inScope: true, async status() { return settledReply('ready'); } }, connectRequests, agentInventory: noAgentEntries,
-            scopeDefaults: { schema: 1, entries: stored ? [
+            setup: { ...atlasSetup, inScope: false, async status() { return settledReply('ready'); } },
+            connectRequests, scopeRequests, agentInventory: noAgentEntries,
+            indexSetupReply: scenario === 'accept' ? () => assert.fail('Opening the editor does not dispatch an Admin call') : undefined,
+            scopeDefaults: scenario === 'refused' ? Error('fixture scope defaults refusal') : { schema: 1, entries: scenario === 'covered' ? [
                 { folder: atlasSetup.folder, index_ids: [atlasSetup.index], index_set_ids: [], applied_unix_ms: 1 },
             ] : [] },
+            chooseNotification: items => {
+                if (!items.includes(offer[0])) return undefined;
+                prompt.resolve();
+                return answer.promise.then(() => scenario === 'decline' ? 'Not now' : 'Set folder default');
+            },
             chooseAgent: items => {
                 assert.deepEqual(items.map(({ label, client }) => [label, client]), [
                     ['Claude Code', 'claude'], ['GitHub Copilot', 'vscode'], ['Codex', 'codex'], ['Open Agents', undefined],
@@ -1276,7 +1334,7 @@ test('Connect Coding Agent uses the catalog and offers a folder default only whe
                 return items.find(item => item.client === 'codex');
             },
         });
-    }
+    });
 });
 
 test('Connect Coding Agent rechecks a stale stopped service before deciding it is unavailable', { timeout: 5000 }, async () => {

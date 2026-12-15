@@ -196,6 +196,7 @@ let activePage = '';
 let previousFocus = false;
 let settingsExpanded;
 let folderDefaultsRequested = false;
+let lastFolderDefaultSequence;
 function navButton(label, icon, action, selected) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -293,8 +294,11 @@ window.addEventListener('message', ({data}) => {
     else if (state.screen === 'scoring') EditorManagement.renderScoring(root, state, send);
     else if (state.screen === 'records') EditorManagement.renderRecords(root, state, send);
     else EditorManagement.renderManagement(root, state, send);
-    if (folderDefaultsRequested && state.screen === 'workspace') {
+    const folderDefaultSequence = state.folderDefault?.sequence;
+    if (state.screen === 'workspace' && (folderDefaultsRequested
+        || folderDefaultSequence !== undefined && folderDefaultSequence !== lastFolderDefaultSequence)) {
         folderDefaultsRequested = false;
+        lastFolderDefaultSequence = folderDefaultSequence;
         const heading = document.getElementById('workspace-defaults-heading');
         if (heading) {
             heading.tabIndex = -1;

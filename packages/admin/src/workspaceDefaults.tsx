@@ -132,14 +132,17 @@ function WindowSelection({ live }: { live: LiveWorkspace }): JSX.Element {
   </section>;
 }
 
-export function WorkspaceDefaults({ live, reload = 0 }: {
+export function WorkspaceDefaults({ live, reload = 0, initialFolder }: {
   /** The VS Code window whose folders this page can also choose. */
   live?: LiveWorkspace;
   /** Counts the Refresh button of a host that has one. */
   reload?: number;
+  /** The folder passed by a host when the form opens. */
+  initialFolder?: string;
 } = {}): JSX.Element {
+  const startingDraft = initialFolder ? { ...empty, folder: readableFolderPath(initialFolder) } : empty;
   const [stored, setStored] = useState<WorkspaceScopeDefaultsResult>();
-  const [draft, setDraft] = useState(empty);
+  const [draft, setDraft] = useState(startingDraft);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(() => currentSession() !== null);
   const [needsReload, setNeedsReload] = useState(false);
@@ -185,7 +188,7 @@ export function WorkspaceDefaults({ live, reload = 0 }: {
   useEffect(() => {
     setStored(undefined);
     setCatalog(undefined);
-    setDraft(empty);
+    setDraft(startingDraft);
     setPicking(false);
     setReview(undefined);
     if (session) void refresh();

@@ -98,6 +98,7 @@ export interface ManagementState extends ScoringPanelState {
     readonly serviceAdmin?: { readonly kind: 'connected' } | { readonly kind: 'reconnect'; readonly detail: string };
     readonly focusedIndex?: string;
     readonly indexSetup?: { readonly folder: string; readonly sequence: number };
+    readonly folderDefault?: { readonly folder: string; readonly sequence: number };
     readonly screen: ManagementScreen;
     readonly error?: string;
     readonly observations: readonly NativeObservation[];

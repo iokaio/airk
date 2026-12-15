@@ -36,5 +36,6 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
     return Object.assign(registration, {
         focusIndex: controller.openFocused.bind(controller),
         openIndexSetup: controller.openIndexSetup.bind(controller),
+        openFolderDefault: controller.openFolderDefault.bind(controller),
     });
 }

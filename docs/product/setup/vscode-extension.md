@@ -157,10 +157,11 @@ actual native CLI, MCP or client transport parity.
 
 ## Unified agent connection
 
-**Connect Coding Agent** prepares the current native scope for the selected
-client; **VS Code / Copilot MCP Controls** opens Code's own controls. One client's
-configuration does not configure another application or silently change a
-running agent's scope. New client files are explicit actions. Guarded migration
+**Connect Coding Agent** configures the selected client for the folder you
+choose. If the folder has no default, **Set folder default** opens Management
+with that folder filled in. Choose what AIRK should search, then use **Review
+folder default** before applying it. **VS Code / Copilot MCP Controls** opens
+Code's own controls. New client files are explicit actions. Guarded migration
 of recognized existing owned files preserves comments, other servers, disabled
 settings, tool approval policies, unsaved edits and compare-before-save checks.
 

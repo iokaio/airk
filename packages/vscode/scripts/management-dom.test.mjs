@@ -681,7 +681,9 @@ window.adminReply = function(message) {
         operation: message.operation, error: { code: 'service_request_outcome_unknown', class: 'unavailable', retryable: false } }) } };
     } else result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation: message.operation, result: output }) } };
   }
-  window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
+  const deliver = () => window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
+  if (message.operation === 'scope.defaults' && f.holdDefaults) f.heldDefaults.push(deliver);
+  else deliver();
 };
 `).replace('window.fixtureMessages.push(message);', 'window.fixtureMessages.push(message); window.adminReply(message);');
 
@@ -1494,6 +1496,86 @@ window.adminReply = function(message) {
   await press(workspaceSelect + '.closest(".agent-workspace-folder").querySelector("summary")');
   await contains(atlasB);
   await capture('editor-agents-long-folder-path');
+
+  const defaultsPanel = 'document.querySelector("[aria-labelledby=workspace-defaults-heading]")';
+  const defaultFolder = defaultsPanel + '?.querySelector("input[type=text]")';
+  const defaultProject = defaultsPanel + '?.querySelector(' + JSON.stringify('input[value="' + set + '"]') + ')';
+  const defaultButton = label => '[...(' + defaultsPanel + '?.querySelectorAll("button") ?? [])].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
+  const folderIs = value => see(defaultFolder + '?.value === ' + JSON.stringify(value));
+  const heldDefaults = count => see('window.managementFixture.heldDefaults.length === ' + count);
+  const settleDefaults = () => browser.evaluate('window.managementFixture.heldDefaults.shift()()');
+  const withoutWrites = async () => assert.deepEqual(await browser.evaluate('window.fixtureMessages.filter(row => row.operation === "scope.default")'), []);
+  const firstDefault = { folderDefault: { folder, sequence: 1 } };
+  await browser.evaluate('window.managementFixture.holdDefaults = true; window.managementFixture.heldDefaults = []');
+  await show('workspace', firstDefault);
+  await heldDefaults(1);
+  await folderIs(folder);
+  await see('document.activeElement?.id === "workspace-defaults-heading"');
+  await contains('Reading saved folder defaults');
+  await see(defaultButton('Review folder default') + '?.disabled');
+  await settleDefaults();
+  await contains('No folder defaults are saved.');
+  await withoutWrites();
+
+  const folderDefaultCapture = process.env.AIRK_FOLDER_DEFAULT_CAPTURE;
+  let folderDefaultSnapshot;
+  if (folderDefaultCapture) {
+    await see('location.origin === ' + JSON.stringify(origin) + ' && document.body.dataset.airkAppearance === "dark"');
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 950, deviceScaleFactor: 1, mobile: false });
+    await browser.evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(resolve)))');
+    const screenshot = await browser.call('Page.captureScreenshot', { format: 'png' });
+    folderDefaultSnapshot = Buffer.from(screenshot.data, 'base64');
+    await browser.call('Emulation.clearDeviceMetricsOverride');
+  }
+
+  const typedDefault = 'C:\\Notes';
+  await type(defaultFolder, typedDefault);
+  await press(defaultProject);
+  await show('workspace', { ...firstDefault, workspaceFolders: [folder, typedDefault] });
+  await folderIs(typedDefault);
+  await see(defaultProject + '?.checked');
+  await press(defaultButton('Check again'));
+  await heldDefaults(1);
+  await folderIs(typedDefault);
+  await settleDefaults();
+  await see(defaultButton('Review folder default') + '?.disabled === false');
+  await folderIs(typedDefault);
+  await see(defaultProject + '?.checked');
+  await press(defaultButton('Review folder default'));
+  await see(defaultButton('Apply folder default'));
+
+  await press(defaultButton('Check again'));
+  await heldDefaults(1);
+  await show('workspace', { folderDefault: { folder: atlasB, sequence: 2 } });
+  await folderIs(atlasB);
+  await heldDefaults(2);
+  assert.equal(await browser.evaluate('Boolean(' + defaultButton('Apply folder default') + ')'), false);
+  await browser.evaluate('window.managementFixture.heldDefaults.pop()()');
+  await see(defaultProject + '?.disabled === false');
+  await settleDefaults();
+  await folderIs(atlasB);
+  await press(defaultProject);
+  await press(defaultButton('Review folder default'));
+  await see(defaultButton('Apply folder default'));
+  await press(defaultButton('Cancel'));
+  await see('!(' + defaultButton('Apply folder default') + ')');
+  await withoutWrites();
+
+  await show('overview');
+  await see('!(' + defaultsPanel + ')');
+  await press('document.querySelector(\'#navigation [aria-label="Projects"]\')');
+  await see('window.fixtureMessages.at(-1)?.screen === "workspace"');
+  await show('workspace');
+  await heldDefaults(1);
+  await folderIs('');
+  await browser.evaluate('window.managementFixture.holdDefaults = false');
+  await settleDefaults();
+  await contains('No folder defaults are saved.');
+  await withoutWrites();
+  if (folderDefaultSnapshot) {
+    writeFileSync(folderDefaultCapture, folderDefaultSnapshot, { flag: 'wx' });
+    t.diagnostic('Dark Folder defaults capture: ' + folderDefaultCapture);
+  }
 
   await show('workspace', { workspaceChoices: [], workspaceFolders: [],
     workspaceRevision: { namespace, revision: 1 } });

@@ -59,6 +59,7 @@ export class ManagementController implements vscode.Disposable {
     private readonly serviceSubscription: vscode.Disposable;
     private readonly setupSubscription?: vscode.Disposable;
     private indexSetupSequence = 0;
+    private folderDefaultSequence = 0;
     private workspaceApplying = false;
     private agentDefaultReview?: {
         receipt: string; folder: string; install?: string;
@@ -128,14 +129,19 @@ export class ManagementController implements vscode.Disposable {
         await this.open('indexes', undefined, { folder, sequence: ++this.indexSetupSequence });
     }
 
+    async openFolderDefault(folder: string): Promise<void> {
+        await this.open('workspace', undefined, undefined, { folder, sequence: ++this.folderDefaultSequence });
+    }
+
     private updateSetupVisibility(): void {
         this.setup?.visible(this.state.screen === 'overview' && this.editor?.visible === true);
     }
 
-    async open(screen: ManagementScreen = 'overview', target?: IndexFocus, indexSetup?: ManagementState['indexSetup']): Promise<void> {
+    async open(screen: ManagementScreen = 'overview', target?: IndexFocus, indexSetup?: ManagementState['indexSetup'],
+        folderDefault?: ManagementState['folderDefault']): Promise<void> {
         if (this.disposed) throw new Error('AIRK Management is closed.');
         this.focused=target;this.focusExpired=false;
-        this.state={...this.state,screen,indexSetup,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,
+        this.state={...this.state,screen,indexSetup,folderDefault,focusedIndex:target?this.native.focusedRegistration(target)?.name:undefined,
             observations:[],workspaceChoices:[],workspaceFolders:[],workspaceRevision:undefined,busy:false,error:undefined};
         if (!this.editor) {
             const panel = vscode.window.createWebviewPanel(MANAGEMENT_VIEW_ID, 'AIRK Management', vscode.ViewColumn.Active, {
@@ -294,7 +300,7 @@ export class ManagementController implements vscode.Disposable {
             return;
         }
         if (message.type === 'screen') {
-            this.state = { ...this.state, indexSetup: undefined };
+            this.state = { ...this.state, indexSetup: undefined, folderDefault: undefined };
             await this.select(message.screen);
             return;
         }
@@ -754,6 +760,7 @@ export class ManagementController implements vscode.Disposable {
     private async select(screen: ManagementScreen): Promise<void> {
         this.generation++;
         this.state = { ...this.state, screen, indexSetup: screen === 'indexes' ? this.state.indexSetup : undefined,
+            folderDefault: screen === 'workspace' ? this.state.folderDefault : undefined,
             error: undefined, observations: this.focused ? [] : this.actionObservations.get(screen) ?? [],
             busy: false, agentCheckPending: false, copilotRegistrationPending: false };
         this.updateSetupVisibility();

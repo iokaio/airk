@@ -44,7 +44,6 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
     let setupHtml = '';
     const reviewTabs: string[] = [];
     let reveals = 0;
-    let savedDefault: { folder: string; index_ids: string[]; index_set_ids: string[]; applied_unix_ms: number } | undefined;
     const window = {
         showInformationMessage: async (...args: string[]) => {
             information.push(args);
@@ -138,11 +137,8 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                         return { schema: 1, blockers: [], actions: [] };
                     case 'endpoint':
                         return endpointReply();
-                    case 'default':
-                        savedDefault = { folder: argv[3], index_ids: [argv[5]], index_set_ids: [argv[7]], applied_unix_ms: 10 };
-                        return { schema: 1, entries: [savedDefault] };
                     case 'defaults':
-                        return { schema: 1, entries: savedDefault ? [savedDefault] : [] };
+                        return { schema: 1, entries: [] };
                     default:
                         assert.fail('Unexpected native operation ' + argv[1]);
                 }
@@ -511,23 +507,23 @@ test('Not now suppresses the install offer only in the current window', { skip: 
 
 test('Connect shows named workspaces and clients and writes only the selected pair', async () => {
     const f = fixture(['Coastal Atlas', 'Codex']);
-    await f.extension.connectAgent();
+    await f.extension.connectAgent(async () => { assert.fail('The person did not request the Folder defaults form.'); });
     assert.deepEqual(f.quickPickLabels, [['Northwind', 'Coastal Atlas'],
-        ['Claude Code', 'Codex', 'VS Code / GitHub Copilot Chat', 'Open Agents']]);
-    assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder]]);
-    assert.deepEqual(f.notices, [
-        'Codex is configured for C:/fictional/coastal-atlas. Restart the agent to connect.'
-            + ' Open Projects to choose what AIRK searches by default for this folder.',
-    ]);
+        ['Claude Code', 'GitHub Copilot', 'Codex', 'Open Agents']]);
+    assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder], ['scope', 'defaults']]);
+    assert.deepEqual(f.information, [[
+        'Codex is configured for C:/fictional/coastal-atlas. Restart the agent to connect.',
+        'Set folder default', 'Not now',
+    ]]);
     const agents = fixture(['Coastal Atlas', 'Open Agents']);
-    await agents.extension.connectAgent();
+    await agents.extension.connectAgent(async () => { assert.fail('Open Agents does not open Folder defaults.'); });
     assert.deepEqual(agents.openAgentsDescriptions, [
-        'Other agents and manual setup: Grok, Google Antigravity, Cursor, Roo Code and JetBrains Junie need manual MCP setup.',
+        'Other agents and manual setup',
     ]);
     assert.deepEqual(agents.commands, ['airk.management2.agents']);
     assert.deepEqual(agents.nativeCalls, []);
     const canceled = fixture(['Coastal Atlas']);
-    await canceled.extension.connectAgent();
+    await canceled.extension.connectAgent(async () => { assert.fail('Cancellation does not open Folder defaults.'); });
     assert.deepEqual(canceled.nativeCalls, []);
 });
 
@@ -544,7 +540,7 @@ test('Connect offers the typed recovery refusal and can copy the exact native ma
     for (const choice of ['Copy entry', 'Open Agents']) {
         const f = fixture(['Coastal Atlas', 'Codex']);
         f.refuseConnect(error, choice);
-        await f.extension.connectAgent();
+        await f.extension.connectAgent(async () => { assert.fail('The person did not request the Folder defaults form.'); });
         assert.deepEqual(f.warnings, [[
             'Could not save a recovery copy. AIRK cannot keep a copy in this settings folder. '
                 + 'Save a copy of the configuration before editing it manually.', 'Copy entry',
@@ -556,39 +552,15 @@ test('Connect offers the typed recovery refusal and can copy the exact native ma
     }
 });
 
-test('Connect can save only the reviewed folder and unchanged window scope', async () => {
-    const selection = {
-        index_ids: ['idx_' + '11'.repeat(16)],
-        project_ids: ['prj_' + '22'.repeat(16)],
-        expected_catalog_revision: 7,
-        namespace: '33'.repeat(16),
-    };
-    for (const changed of [false, true]) {
-        const f = fixture(['Coastal Atlas', 'Codex']);
-        let current = structuredClone(selection);
-        Object.assign(f.extension, { host: { windowScope: {
-            managementSelection: () => current,
-        } } });
-        f.setInformationChoice(() => {
-            if (changed) current = { ...selection, index_ids: ['idx_' + '44'.repeat(16)] };
-            return 'Save this folder as the default scope';
-        });
-        await f.extension.connectAgent();
-        assert.equal(f.information.at(-1)?.[0].includes(folder), true);
-        assert.deepEqual(f.information.at(-1)?.slice(1), [
-            'Save this folder as the default scope', 'Not now',
-        ]);
-        const defaults = f.nativeCalls.filter(argv => argv[0] === 'scope' && argv[1] === 'default');
-        assert.deepEqual(defaults, changed ? [] : [[
-            'scope', 'default', '--workspace', folder,
-            '--index', selection.index_ids[0], '--set', selection.project_ids[0],
-        ]]);
-        assert.deepEqual(f.nativeCalls.filter(argv => argv[0] === 'scope' && argv[1] === 'defaults'),
-            changed ? [] : [['scope', 'defaults']]);
-        assert.equal(f.notices.at(-1), changed
-            ? 'The folder, installation or window scope changed. Review the default scope in Projects.'
-            : 'AIRK saved the default selection for this folder.');
-    }
+test('Connect cannot open a folder default under a replacement installation', async () => {
+    const f = fixture(['Coastal Atlas', 'Codex']);
+    f.setInformationChoice(() => {
+        f.copilot.setInstallation('replacement-installation');
+        return 'Set folder default';
+    });
+    await f.extension.connectAgent(async () => { assert.fail('The installation changed while the offer was visible.'); });
+    assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder], ['scope', 'defaults']]);
+    assert.match(f.notices.at(-1) ?? '', /AIRK readiness changed/);
 });
 
 test('Copilot changes only the chosen window setting and cancel emits no update', async () => {
