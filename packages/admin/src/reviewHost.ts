@@ -16,6 +16,20 @@ export async function projectDisposition(project: string, request: ProjectDispos
   return confirmedDisposition(project, request, reply);
 }
 
+const unsettled = new Map<object, number>(), watchers = new Set<() => void>();
+/** Tells how many saves of the open review forms still need Check Records, now and whenever that changes. */
+export function watchUnsettledSaves(watch: (saves: number) => void): () => void {
+  const tell = () => watch([...unsettled.values()].reduce((sum, saves) => sum + saves, 0));
+  watchers.add(tell);
+  tell();
+  return () => { watchers.delete(tell); };
+}
+const reviewWork = (form: object, _pending: boolean, saves: number) => {
+  if (saves) unsettled.set(form, saves);
+  else unsettled.delete(form);
+  for (const tell of [...watchers]) tell();
+};
+
 const element = (tag: string, attrs: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, attrs, ...children);
 export const reviewHost: ReviewHost<JSX.Element, KnownSpace> = {
   h: element,
@@ -23,6 +37,6 @@ export const reviewHost: ReviewHost<JSX.Element, KnownSpace> = {
   component: (view, props) => h(view, props),
   hooks: {useLayoutEffect, useRef, useState},
   workbench: reviewPresentation<JSX.Element>(element),
-  admission: recordScope, composerIndexes, projectSelection, projectDisposition, onSessionChange, verifyReviewWrites: true,
+  admission: recordScope, composerIndexes, projectSelection, projectDisposition, onSessionChange, reviewWork, verifyReviewWrites: true,
   recordSettingsHref: RECORD_SETTINGS,
 };

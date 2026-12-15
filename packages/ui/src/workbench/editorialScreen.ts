@@ -52,7 +52,7 @@ export function createEditorialReview<N, Project extends {
             const ticket = ++version.current;
             setBusy(true); setMessage('');
             try {
-                const result = await checkReviewSave(host, project, attempt);
+                const result = (await checkReviewSave(host, project, index, attempt))?.result;
                 if (ticket !== version.current) return;
                 setMessage(result?.status === 'found' ? 'The review is saved in Records.'
                     : 'The review was not found in Records. You can try saving again.');
@@ -148,7 +148,7 @@ export function createEditorialReview<N, Project extends {
             step === 'decision' && h('p', null, 'This saves the decision and its sources.'),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
         const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
-        useReviewWork(host, !!attempt.current?.recovery || busy || (!confirmed && Object.values(draft).some(Boolean)));
+        useReviewWork(host, attempt, busy || (!confirmed && Object.values(draft).some(Boolean)));
         const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),

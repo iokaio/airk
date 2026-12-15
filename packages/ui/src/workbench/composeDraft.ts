@@ -127,9 +127,13 @@ export function evidenceBytesLine(selected: number | undefined, attached: boolea
   if (!attached) return '0 bytes will be sent' + (selected ? ' · ' + bytes(selected) + ' kept in the draft' : '');
   return prepared === undefined ? bytes(selected) + ' of selected text' : bytes(prepared) + ' will be sent';
 }
+/** The saves of reviews whose answer is not known. Only their own project can check them. */
+export const unsettledSaveLine = (saves: number, project: string): string =>
+  `AIRK could not confirm ${saves} review ${saves === 1 ? 'save' : 'saves'} in ${project}. Use Check Records there.`;
 /** Names what is waiting in a project, and the choice, before the person switches to another one. */
-export function waitingDraftLine(waiting: { message: boolean; items: number; project: string; next: string }): string | undefined {
-  const { message, items, project, next } = waiting;
+export function waitingDraftLine(waiting: { message: boolean; items: number; saves?: number; project: string; next: string }): string | undefined {
+  const { message, items, saves = 0, project, next } = waiting;
+  if (saves > 0) return `${unsettledSaveLine(saves, project)} ${waitingDraftLine({ ...waiting, saves: 0 }) ?? `Open ${next} in a new tab, or switch without checking ${saves === 1 ? 'it' : 'them'}.`}`;
   if (!message && items <= 0) return undefined;
   const choice = (it: string) => ` Open ${next} in a new tab, or switch and discard ${it}.`;
   if (items <= 0) return `Your message belongs to ${project}.` + choice('it');

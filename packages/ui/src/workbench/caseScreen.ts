@@ -7,7 +7,7 @@ import type { ContextItem } from './composeDraft';
 import { contextAction, removedSource } from './contextList';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, unsettledSaves, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -72,7 +72,7 @@ export function createCaseReview<N, Project extends {
         const generation = useRef(0), attempt = useRef<SaveAttempt['current']>();
         const saveAction = reviewSaveAction(host, project, index, attempt);
         const hasDraft = !!(author.trim() || note.trim() || fixtureKey || Object.values(inputs).some(Boolean));
-        useReviewWork(host, !!attempt.current?.recovery || busy || (!savedNote && hasDraft));
+        useReviewWork(host, attempt, busy || (!savedNote && hasDraft));
         const sources = props.items.filter(item => {
             const origin = item.evidence.origin;
             return !item.evidence.removed && 'index_id' in origin && origin.index_id === index && origin.project_ids.includes(project.id);
@@ -110,7 +110,7 @@ export function createCaseReview<N, Project extends {
             if (props.active === false) {
                 listGeneration.current++;
                 setListing(false);
-                if (!attempt.current?.recovery) {
+                if (!unsettledSaves(attempt)) {
                     generation.current++;
                     setBusy(false);
                 }
@@ -240,17 +240,16 @@ export function createCaseReview<N, Project extends {
         }
         function accept() {
             if (saveAction.disabled) return;
-            const recovery = attempt.current?.recovery;
-            if (saveAction.check && recovery) {
+            if (saveAction.check) {
                 void perform(async live => {
-                    const observed = await checkReviewSave(host, project, attempt);
+                    const observed = await checkReviewSave(host, project, index, attempt);
                     if (!live()) return;
-                    if (observed?.status === 'case_found') {
-                        setRecord(observed.id);
-                        setSummary(observed);
+                    if (observed?.result.status === 'case_found') {
+                        setRecord(observed.result.id);
+                        setSummary(observed.result);
                         setMessage('The decision is saved in Records.');
                     } else setMessage('The decision was not found in Records. You can try saving again.');
-                }, recovery.index);
+                }, saveAction.marker?.index);
                 return;
             }
             if (acceptMissing.length || !qualified || !receipt || !fixtureOrigin)

@@ -131,12 +131,14 @@ test('the Agent menu says what each agent needs, from the status that the servic
 });
 
 test('the line before a project change names what waits, and nothing waits in an empty draft', () => {
-  for (const [message, items, expected] of [
+  for (const [message, items, expected, saves] of [
     [false, 0, undefined],
     [true, 0, 'Your message belongs to Payments. Open Billing in a new tab, or switch and discard it.'],
     [false, 1, '1 item belongs to Payments. Open Billing in a new tab, or switch and discard it.'],
     [false, 2, '2 items belong to Payments. Open Billing in a new tab, or switch and discard them.'],
     [true, 1, 'Your message and 1 item belong to Payments. Open Billing in a new tab, or switch and discard them.'],
     [true, 12, 'Your message and 12 items belong to Payments. Open Billing in a new tab, or switch and discard them.'],
-  ]) assert.equal(actual.waitingDraftLine({ message, items, project: 'Payments', next: 'Billing' }), expected);
+    [false, 0, 'AIRK could not confirm 1 review save in Payments. Use Check Records there. Open Billing in a new tab, or switch without checking it.', 1],
+    [true, 0, 'AIRK could not confirm 2 review saves in Payments. Use Check Records there. Your message belongs to Payments. Open Billing in a new tab, or switch and discard it.', 2],
+  ]) assert.equal(actual.waitingDraftLine({ message, items, saves, project: 'Payments', next: 'Billing' }), expected);
 });

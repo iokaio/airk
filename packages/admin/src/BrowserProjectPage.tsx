@@ -6,7 +6,7 @@ import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRAR
 import { useBrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
-import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { unsettledSaveLine, waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProjectScope, lastObservedIndexing, listProjects, projectHolds, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
 import { contextItems, contextScopeNotice, type ContextChange } from '../../ui/src/workbench/contextList';
 import type { KnownSpace } from './recordBrowser';
@@ -22,6 +22,7 @@ import { currentSession, onSessionChange } from './session';
 import { fields } from '../../ui/src/workbench/search';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { workbench } from './graphicalWorkbench';
+import { watchUnsettledSaves } from './reviewHost';
 import { workbenchReadProblem } from './WorkbenchPresentation';
 
 const manage = (view: 'overview' | 'activity' | 'service' | 'agents') => browserPath({ space: 'service', area: 'manage', view });
@@ -71,6 +72,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [listReload, setListReload] = useState(0);
   const [switchTarget, setSwitchTarget] = useState<KnownProject>();
   const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
+  const [saves, setSaves] = useState(0);
+  useEffect(() => watchUnsettledSaves(setSaves), []);
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
   const [logBookmark, setLogBookmark] = useState<{ index?: string; job?: string; seq: number }>({ seq: 0 });
@@ -264,8 +267,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
   const waitingText = switchTarget && project ? (
     waiting.runningAgent
-      ? `${waiting.runningAgent} is still working in ${project.name}. Its answer will not show in ${switchTarget.name}.`
-      : waitingDraftLine({ message: waiting.message, items: waiting.items, project: project.name, next: switchTarget.name })
+      ? [saves && unsettledSaveLine(saves, project.name), `${waiting.runningAgent} is still working in ${project.name}. Its answer will not show in ${switchTarget.name}.`].filter(Boolean).join(' ')
+      : waitingDraftLine({ message: waiting.message, items: waiting.items, saves, project: project.name, next: switchTarget.name })
   ) : undefined;
   const scopeNotice = project && (problem || project.state === 'partial' || changed || project.truncated || removedNotice || (switchTarget && waitingText)) ? <>
           {switchTarget && waitingText && workbench.Notice(
@@ -396,7 +399,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           if (!targetId || targetId === space) return;
           const target = options.find(entry => entry.id === targetId);
           if (!target) return;
-          if (project && (waiting.runningAgent || waiting.message || waiting.items > 0)) {
+          if (project && (waiting.runningAgent || waiting.message || waiting.items > 0 || saves)) {
             event.currentTarget.value = space;
             setSwitchTarget(target);
             return;

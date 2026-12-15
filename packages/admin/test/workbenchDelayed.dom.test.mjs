@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
+import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { describe, indexes, namespace, passages, project, query, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { CARD, CARD_BUTTON, CARD_SAYS, indexedFile, retryPath } from './workbenchFileFixture.mjs';
 import {
@@ -632,6 +633,69 @@ test('SCR-05 browser decision checks the same save after an unrelated folder lea
     if (operation !== 'workbench.record.disposition') return;
     requests.push(body);
     if (body.request.action === 'reopen') return { envelope: { result: { status: 'missing' } } };
+    return { status: 503, envelope: { ok: false, error: { code: 'workbench_records_request_failed', class: 'unavailable', retryable: false } } };
+  });
+});
+
+for (const confirmed of [true, false]) test(`a ${confirmed ? 'confirmed' : 'lost'} save into another folder leaves the first unconfirmed save to its own Check Records`, options, async () => {
+  const requests = [], [original, replacement] = indexes;
+  let folders = [original, replacement], revision = 7;
+  const field = name => `document.querySelector('[data-decision-field="${name}"]')`;
+  const SAVE = `document.querySelector('[aria-label="Review decisions"] form > button.wk-primary')`;
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    const refresh = async members => {
+      folders = members;
+      revision++;
+      await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+      await user.see(`JSON.stringify([...${field('index')}.options].map(option => option.value).filter(Boolean)) === ${JSON.stringify(JSON.stringify(members.map(row => row.id)))}`);
+    };
+    await user.press(MENU_ENTRY('Records'));
+    await user.press(MAIN_BUTTON('New decision'));
+    await user.choose(field('index'), original.id);
+    await user.type(field('author'), 'Harbor QA');
+    await user.type(field('note'), 'Keep tide data');
+    await user.press(MAIN_BUTTON('Save recommendation'));
+    await user.see(MAIN_BUTTON('Check Records'));
+    await refresh([replacement]);
+    await user.see(MAIN_SAYS('The folder where the save went is not in this project now.'));
+    await user.choose(field('index'), replacement.id);
+    await user.press(MAIN_BUTTON('Save recommendation'));
+    if (confirmed) await user.see(MAIN_SAYS('Decision saved.'));
+    else await user.see(`${MAIN_BUTTON('Check Records')} && !${SAVE}.disabled`);
+
+    // A change of project names every save that still needs its check.
+    await user.see(`${PROJECT}?.options.length === 2`);
+    await user.press(PROJECT);
+    await user.key('ArrowDown');
+    await user.key('Enter');
+    await user.see(MAIN_SAYS(`AIRK could not confirm ${confirmed ? '1 review save' : '2 review saves'} in Developer fixtures. Use Check Records there.`));
+    await captureScene(browser, confirmed ? 'browser-switch-unconfirmed-save' : 'browser-switch-unconfirmed-saves');
+    await user.press(MAIN_BUTTON('Stay here'));
+
+    await refresh([original, replacement]);
+    const [first, second] = requests;
+    assert.deepEqual([first.index_id, second.index_id], [original.id, replacement.id]);
+    assert.notEqual(first.id, second.id);
+    for (const save of confirmed ? [first] : [second, first]) {
+      await user.choose(field('index'), save.index_id);
+      await user.see(`!${SAVE}.disabled && ${SAVE}.textContent === 'Check Records'`);
+      await user.press(SAVE);
+      await user.see(MAIN_SAYS('The decision was not found in Records.'));
+      const check = requests.at(-1);
+      assert.deepEqual([check.request.action, check.index_id, check.id], ['reopen', save.index_id, save.id]);
+    }
+    assert.equal(requests.filter(row => row.request.action === 'save').length, 2, 'nothing was saved again before its check');
+    await user.see(`${SAVE}.textContent === 'Save recommendation' && !${SAVE}.disabled`);
+  }, operation => operation === 'project.describe' && revision > 7 ? describe(folders, { catalog_revision: revision }) : undefined, ({ operation, body }) => {
+    const request = body?.catalog_page?.request;
+    if (request?.kind === 'projects') {
+      const item = (id, name) => ({ kind: 'project', value: { id, name } });
+      return { envelope: { result: { status: 'catalog_page', page: { namespace, revision: 7, items: [item(project, 'Developer fixtures'), item(other, 'Payments desk')], continuation: null } } } };
+    }
+    if (operation !== 'workbench.record.disposition') return;
+    requests.push(body);
+    if (body.request.action === 'reopen') return { envelope: { result: { status: 'missing' } } };
+    if (confirmed && requests.length === 2) return { envelope: { result: { status: 'saved', id: body.id, evidence: [], evidence_omitted: false } } };
     return { status: 503, envelope: { ok: false, error: { code: 'workbench_records_request_failed', class: 'unavailable', retryable: false } } };
   });
 });

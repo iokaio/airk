@@ -54,7 +54,7 @@ export function createRunEvidenceReview<N, Project extends {
             const ticket = ++sequence.current;
             setBusy(true); setMessage('');
             try {
-                const result = await checkReviewSave(host, project, attempt);
+                const result = (await checkReviewSave(host, project, index, attempt))?.result;
                 if (ticket !== sequence.current) return;
                 setMessage(result?.status === 'found' ? 'The review is saved in Records.'
                     : 'The review was not found in Records. You can try saving again.');
@@ -134,7 +134,7 @@ export function createRunEvidenceReview<N, Project extends {
                 h("p", null, "This saves the decision and its sources.")),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing"));
         const confirmed = saved?.content === content ? saved.receipt : undefined;
-        useReviewWork(host, !!attempt.current?.recovery || busy || (!confirmed && Object.values(draft).some(Boolean)));
+        useReviewWork(host, attempt, busy || (!confirmed && Object.values(draft).some(Boolean)));
         return fragment(workbench.RunReview({ flow, draft, report, log, output, candidate: candidate && indexedSourceLabel(candidate), ready, saved: !!confirmed,
                 action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: busy || saveAction.disabled || (!ready && !saveAction.check),
                     onClick: () => flow === 'worksheet' ? setInspecting(inspecting === 'log' ? undefined : 'log')

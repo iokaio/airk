@@ -2,7 +2,7 @@
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, unsettledSaves, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
@@ -118,10 +118,10 @@ export function createProjectDispositions<N, Project extends {
         const activeItems = items.filter(item => !item.evidence.removed);
         const attempt = useRef<SaveAttempt['current']>();
         const saveAction = reviewSaveAction(host, project, index, attempt);
-        const hasRecovery = !!attempt.current?.recovery;
+        const hasRecovery = unsettledSaves(attempt) > 0;
         // A replacement folder for a pending save has to be chosen explicitly.
         useLayoutEffect(() => { if (!index && !hasRecovery) setIndex(first); }, [index, first, hasRecovery]);
-        useReviewWork(host, !!attempt.current?.recovery || busy || (!savedEvidence && !!(author.trim() || note.trim())));
+        useReviewWork(host, attempt, busy || (!savedEvidence && !!(author.trim() || note.trim())));
         const focusInput = useReviewInputFocus(host.hooks, 'data-decision-field', true, () => {}, '.wk-decision-records');
         const missing = [...(!index ? [{ field: 'index', message: 'Choose a folder to save this decision.' }] : []),
             ...(!author.trim() ? [{ field: 'author', message: 'Enter the reviewer name.' }] : []),
@@ -167,17 +167,16 @@ export function createProjectDispositions<N, Project extends {
             setBusy(true);
             try {
                 let result: ProjectDispositionOutcome;
-                const recovery = attempt.current?.recovery;
-                if (action === 'save' && saveAction.check && recovery) {
-                    const originalIndex = recovery.index;
-                    const observed = await checkReviewSave(host, project, attempt);
+                if (action === 'save' && saveAction.check) {
+                    const observed = await checkReviewSave(host, project, index, attempt);
                     if (ticket !== generation.current) return;
-                    if (observed?.status === 'found') {
-                        if (choice === picked.current && originalIndex === index) {
-                            setRecord(observed.id);
-                            setSummary(observed);
+                    if (observed?.result.status === 'found') {
+                        const { id } = observed.result;
+                        if (choice === picked.current && observed.index === index) {
+                            setRecord(id);
+                            setSummary(observed.result);
                         }
-                        setSaved({ id: observed.id, index: originalIndex, title: 'Saved decision' });
+                        setSaved({ id, index: observed.index, title: 'Saved decision' });
                         setMessage('The decision is saved in Records.');
                     } else setMessage('The decision was not found in Records. You can try saving again.');
                     return;

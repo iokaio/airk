@@ -1411,7 +1411,7 @@ test('SCR-05 keeps a lost decision reply recoverable across closing, another rev
 });
 
 
-for (const change of ['unrelated folder', 'stopped service', 'late reply', 'absent folder and return', 'another destination']) {
+for (const change of ['unrelated folder', 'stopped service', 'late reply', 'absent folder and return', 'a save into another folder', 'an unconfirmed save into another folder']) {
   test('SCR-05 editor decision recovery keeps its address through ' + change, { skip: browserSkip }, async t => {
     const browser = await browserHarness();
     t.after(() => browser.close());
@@ -1444,21 +1444,52 @@ for (const change of ['unrelated folder', 'stopped service', 'late reply', 'abse
       await user.see(WORK_BUTTON('Start service'));
       await user.see(check + '?.matches(":disabled")');
     }
-    if (change === 'absent folder and return' || change === 'another destination') {
+    const another = change.endsWith('save into another folder');
+    if (change === 'absent folder and return' || another) {
       await send([other], 3);
       await user.see(WORK_SAYS('The folder where the save went is not in this project now.'));
       assert.equal(await browser.evaluate(check + '?.disabled'), true);
       assert.equal(await browser.evaluate(writes + '.length'), 1);
-      if (change === 'another destination') {
+      if (another) {
         await user.choose(index, other.id);
         await user.press(primary);
         const second = await user.see(writes + '[1]');
         assert.equal(second.index, other.id);
         assert.notEqual(second.id, first.id);
-        await reply(second, { error: 'The second reply was lost.' });
-        await user.press(check);
-        const next = await user.see('posts.find(message => message.intent?.action === "reopen")');
-        assert.deepEqual([next.index, next.id], [second.index, second.id]);
+        const confirmed = change === 'a save into another folder', dirty = () => browser.evaluate('posts.findLast(message => message.type === "review.work-state").dirty');
+        if (confirmed) {
+          await reply(second, { result: { status: 'saved', id: second.id, evidence: [], evidence_omitted: false } });
+          await user.see(WORK_SAYS('Decision saved.'));
+        } else {
+          await reply(second, { error: 'The second reply was lost.' });
+          await user.see(check + '?.disabled === false');
+        }
+        assert.equal(await dirty(), true, 'a change of project still warns about the first save');
+        // Both folders are there again. Each choice checks its own save, under the ID that it was sent with.
+        await send([other, original], 4);
+        const read = async save => {
+          const reads = 'posts.filter(message => message.intent?.action === "reopen")', count = await browser.evaluate(reads + '.length');
+          await user.choose(index, save.index);
+          await user.see(`${check}?.disabled === false && ${primary} === ${check}`);
+          await user.press(check);
+          const read = await user.see(`${reads}[${count}]`);
+          assert.deepEqual([read.project, read.index, read.id], [save.project, save.index, save.id]);
+          assert.equal(await browser.evaluate(writes + '.length'), 2, 'nothing is saved again before its check');
+          return read;
+        };
+        await reply(await read(first), { result: { status: 'missing' } });
+        await user.see(WORK_SAYS('The decision was not found in Records.'));
+        if (!confirmed) {
+          assert.equal(await dirty(), true);
+          await reply(await read(second), { result: { status: 'found', id: second.id, author: 'Harbor QA', disposition: 'request_owner_approval',
+            saved_at_ms: 1796820000000, retention: { mode: 'until_removed' }, citations: [] } });
+          await user.see(WORK_SAYS('The decision is saved in Records.'));
+          await user.choose(index, original.id);
+        }
+        await user.see(primary + '?.textContent === "Save recommendation" && !' + primary + '.disabled');
+        await user.press(primary);
+        const again = await user.see(writes + '[2]');
+        assert.equal(again.index, first.index, 'once Records has answered, the folder can be saved to again');
         return;
       }
     }
