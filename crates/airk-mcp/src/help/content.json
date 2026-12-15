@@ -3234,7 +3234,7 @@
       "workbench-instructions": "Act only on the instruction the person sends.",
       "workbench-jobs-logs-usage": "Open Jobs and logs and inspect the job's timestamps and recorded outcome.",
       "workbench-local-scoring": "Search reranking scores passages already found in your selected indexes.",
-      "workbench-manage-agents": "In browser Management, open Agents and choose Find installed agents.",
+      "workbench-manage-agents": "In browser Management, choose Find installed agents under Agents.",
       "workbench-manage-indexes": "Open Indexes and sources in AIRK Management and choose Add a folder.",
       "workbench-manage-service": "Open Service and recovery.",
       "workbench-mcp": "Project reads need an admitted scope.",
@@ -3639,6 +3639,7 @@
         ],
         "index-sets": [
           "project",
+          "set of indexes",
           "group indexes",
           "memberships",
           "combine indexes",
@@ -8346,7 +8347,7 @@
     },
     {
       "id": "workbench-manage-agents",
-      "text": "### Check the client list\n\nIn browser Management, open **Agents** and choose **Find installed agents**. In VS Code Management, **Agents** shows availability and connections. Check the agent's effective permission in the conversation preview.\n\nOn Linux and macOS, AIRK may ask your login shell for its PATH. The shell runs its login startup files. A startup file can test `AIRK_RESOLVING_PATH=1` to skip work during that lookup.\n\nWindows versions checked.\n\n- Claude Code 2.1.330 offers Full access, Edit automatically, Ask before editing and Read-only. Ask before editing uses the Workbench approval prompt.\n- Codex 0.171.0 offers Full access, Edit automatically, Ask before editing and Read-only. Edit automatically uses workspace-write with networking off. Workbench children are unavailable.\n- GitHub Copilot CLI 1.0.121 uses MAI Code 2 and offers Full access, Ask before editing and Read-only. Edit automatically resolves to Ask before editing. Read-only uses the read tool subset.\n- Grok 1.0.100 and Antigravity 1.5.21 offer Full access only on Windows after you acknowledge the risk. Grok cannot verify a restricted mode. Antigravity can edit without approval. Read-only, Edit automatically, Ask before editing and Workbench child controls are unavailable for both.\n\nIf Send is unavailable, copy the reviewed prompt and use the vendor's terminal.\n\nOpen “How do I discover the active Workbench MCP catalog?” to learn about the private connection and its trail.\n\n### Manage AIRK skills for an agent\n\nIn VS Code Management, open **Agents**, select the agent's settings and choose **Check skills and permissions**. Review the skill's change before installing, updating, removing or restoring it. A locally modified or unmanaged skill needs your attention. Each AIRK stub opens the guide shipped with your installed version. In the browser, use the command offered for a change.\n\n### Activity instruction\n\nReport the observed adapter version and capability before recommending a mode.",
+      "text": "### Check the client list\n\nIn browser Management, choose **Find installed agents** under **Agents**. In VS Code Management, **Agents** shows availability and connections. Preview a turn to check effective permission.\n\nOn Linux and macOS, AIRK may read PATH from your login shell. Its login startup files run and can test `AIRK_RESOLVING_PATH=1` to skip work.\n\nWindows versions checked.\n\n- Claude Code 2.1.330 offers Full access, Edit automatically, Ask before editing and Read-only. Ask before editing uses the Workbench approval prompt.\n- Codex 0.171.0 offers Full access, Edit automatically, Ask before editing and Read-only. Edit automatically uses workspace-write with networking off. Workbench children are unavailable.\n- GitHub Copilot CLI 1.0.121 uses MAI Code 2. It offers Full access, Ask before editing and Read-only (read tools only). Edit automatically resolves to Ask before editing.\n- Grok 1.0.100 and Antigravity 1.5.21 offer only Full access on Windows after you acknowledge the risk. Neither supports Workbench children. Grok cannot verify a restricted mode. Antigravity can edit without approval.\n\nIf Send is unavailable, copy the reviewed prompt and use the vendor's terminal.\n\nOpen “How do I discover the active Workbench MCP catalog?” to learn about the private connection and its trail.\n\n### Manage AIRK skills for an agent\n\nIn VS Code Management, open **Agents**, then choose **Check skills and permissions** in the agent's settings. Review changes before installing, updating, removing or restoring a skill. Check locally modified or unmanaged skills. AIRK stubs open the guide for your installed version. In the browser, use the offered command.\n\n### Activity instruction\n\nReport the observed adapter version and capability before recommending a mode.",
       "title": "How do I check which agent clients are available?"
     },
     {

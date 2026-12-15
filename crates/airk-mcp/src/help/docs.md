@@ -288,7 +288,7 @@ A path filter in Search applies to the current query. Another index covering the
 
 ## index-sets
 title: What is a project?
-words: project, group indexes, memberships, combine indexes, list indexes, library list, library show
+words: project, set of indexes, group indexes, memberships, combine indexes, list indexes, library list, library show
 
 A project groups searchable folders under one name. Review the member indexes and check which folders the project can read. AIRK divides the read time among members that have a result and byte allowance. The original deadline still bounds the request.
 
@@ -1371,16 +1371,16 @@ words: manage agents, check which agent clients are available, Claude Code, Code
 
 ### Check the client list
 
-In browser Management, open **Agents** and choose **Find installed agents**. In VS Code Management, **Agents** shows availability and connections. Check the agent's effective permission in the conversation preview.
+In browser Management, choose **Find installed agents** under **Agents**. In VS Code Management, **Agents** shows availability and connections. Preview a turn to check effective permission.
 
-On Linux and macOS, AIRK may ask your login shell for its PATH. The shell runs its login startup files. A startup file can test `AIRK_RESOLVING_PATH=1` to skip work during that lookup.
+On Linux and macOS, AIRK may read PATH from your login shell. Its login startup files run and can test `AIRK_RESOLVING_PATH=1` to skip work.
 
 Windows versions checked.
 
 - Claude Code 2.1.330 offers Full access, Edit automatically, Ask before editing and Read-only. Ask before editing uses the Workbench approval prompt.
 - Codex 0.171.0 offers Full access, Edit automatically, Ask before editing and Read-only. Edit automatically uses workspace-write with networking off. Workbench children are unavailable.
-- GitHub Copilot CLI 1.0.121 uses MAI Code 2 and offers Full access, Ask before editing and Read-only. Edit automatically resolves to Ask before editing. Read-only uses the read tool subset.
-- Grok 1.0.100 and Antigravity 1.5.21 offer Full access only on Windows after you acknowledge the risk. Grok cannot verify a restricted mode. Antigravity can edit without approval. Read-only, Edit automatically, Ask before editing and Workbench child controls are unavailable for both.
+- GitHub Copilot CLI 1.0.121 uses MAI Code 2. It offers Full access, Ask before editing and Read-only (read tools only). Edit automatically resolves to Ask before editing.
+- Grok 1.0.100 and Antigravity 1.5.21 offer only Full access on Windows after you acknowledge the risk. Neither supports Workbench children. Grok cannot verify a restricted mode. Antigravity can edit without approval.
 
 If Send is unavailable, copy the reviewed prompt and use the vendor's terminal.
 
@@ -1388,7 +1388,7 @@ Open “How do I discover the active Workbench MCP catalog?” to learn about th
 
 ### Manage AIRK skills for an agent
 
-In VS Code Management, open **Agents**, select the agent's settings and choose **Check skills and permissions**. Review the skill's change before installing, updating, removing or restoring it. A locally modified or unmanaged skill needs your attention. Each AIRK stub opens the guide shipped with your installed version. In the browser, use the command offered for a change.
+In VS Code Management, open **Agents**, then choose **Check skills and permissions** in the agent's settings. Review changes before installing, updating, removing or restoring a skill. Check locally modified or unmanaged skills. AIRK stubs open the guide for your installed version. In the browser, use the offered command.
 
 ### Activity instruction
 
