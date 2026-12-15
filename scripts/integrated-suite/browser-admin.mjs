@@ -280,6 +280,15 @@ export function restartedServiceStatus(page, action = 'stop') {
       '(?:Service restarted\\. Sign in again\\.|Service reachable\\. Sign-in required\\.)$')});
 }
 
+export function verifyStopOutcome(message, reply) {
+  const unknown = message.includes('outcome unknown.');
+  const lost = !reply || reply.body?.error?.code === 'service_request_outcome_unknown' ||
+    reply.body?.error?.code === 'registry_response_unknown_retry_with_key';
+  assert.equal(unknown, lost, 'Stop message disagrees with the observed Stop reply');
+  if (!lost) assert.equal(reply.body?.ok, true, 'Stop was reported accepted without a successful reply');
+  return unknown ? 'outcome unknown' : 'accepted';
+}
+
 async function checkBrowserLifecycle(c) {
   const action = 'stop';
   const label = 'Stop AIRK Service';
@@ -290,7 +299,7 @@ async function checkBrowserLifecycle(c) {
   assert.ok(old, '5.8 original service instance is absent');
   const endOutage = c.expectOutage(['/admin/api/v1/call/service.' + action, '/admin/api/v1/call/service.health']);
   const endOldSession = c.expectRefusal('service.health', 401, 'admin_session_invalid');
-  let requested = false;
+  let requested = false, stopRequest;
   try {
     try {
       await step('review action', () => button(c.page, 'Stop the service…').click());
@@ -300,7 +309,8 @@ async function checkBrowserLifecycle(c) {
       await step('confirm action', () => c.page.getByLabel(new RegExp('type.*' + phrase, 'i')).fill(phrase));
       assert.equal(await submit.isEnabled(), true, 'Lifecycle command did not accept the required confirmation');
       requested = true;
-      await step('submit reviewed action', () => submit.click());
+      const sent = c.page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/service.stop'));
+      [, stopRequest] = await Promise.all([step('submit reviewed action', () => submit.click()), sent]);
       await step('observe outage and external Start instruction', () => show(c.page, /service unavailable at this address\. Start it with airk service start/i));
       await step('capture outage', () => c.capture(action + '-stopped', {layouts:false}), 20_000);
     } finally {
@@ -309,6 +319,11 @@ async function checkBrowserLifecycle(c) {
     const next = (await cli('replacement-health', ['service','health'])).observation;
     assert.ok(next.instance && next.instance !== old, 'Start did not produce a new service instance');
     await step('wait for automatic status refresh', () => restartedServiceStatus(c.page,action).waitFor({state:'visible'}));
+    const message = await restartedServiceStatus(c.page, action).innerText();
+    const response = await stopRequest.response();
+    const reply = response && {status: response.status(), body: await response.json()};
+    const outcome = verifyStopOutcome(message, reply);
+    await c.record('stop-outcome', {message, outcome, reply, loss: stopRequest.failure()});
     await step('capture refreshed status', () => c.capture(action + '-sign-in-required'), 50_000);
     const ticket = await step('mint fresh sign-in', () => c.mint('admin'), 20_000);
     await step('redeem fresh sign-in', () => navigateEntry(c.page,ticket.entry,c.origin));
@@ -321,6 +336,19 @@ async function checkBrowserLifecycle(c) {
   } finally {
     endOldSession();
     endOutage();
+  }
+}
+
+export async function checkAgentLocation(cell, executable) {
+  await cell.waitFor();
+  assert.equal((await cell.innerText()).trim(), executable, 'Location differs from the independent CLI inventory');
+}
+
+export async function checkRenderedFacts(region, expected) {
+  for (const [label, value] of Object.entries(expected)) {
+    const fact = region.locator('dt').filter({hasText: new RegExp('^' + label + '$')}).locator('xpath=following-sibling::*[1][self::dd]');
+    await fact.waitFor();
+    assert.equal((await fact.innerText()).trim(), value, label + ' differs from the independent CLI read');
   }
 }
 
@@ -511,30 +539,54 @@ export const adminCases = {
     }
   },
   '5.7': async c => {
+    const settings = await c.cli(['settings', 'show'], {name:'cli-records'});
+    const entries = settings.entries ?? settings.document?.entries;
+    const value = key => entries?.find(row => row.key === 'workbench.records.conversation.' + key)?.value;
+    const capture = {outline:'Outline only', full_text:'Full text'}[value('capture')];
+    const retention = {days_90:'90 days', until_removed:'Until removed'}[value('retention')];
+    assert.ok(capture && retention, 'CLI did not report the conversation policy');
+    await open(c, 'records');
+    const records = exact(c.page, 'region', 'Record settings');
+    await checkRenderedFacts(records, {Capture:capture, Retention:retention});
+    await c.capture('records');
+
+    const index = indexes(await catalog(c)).find(row => row.name === 'munarium');
+    assert.ok(index?.backing?.binding, 'The installed catalog did not report the usage fixture');
+    await open(c, 'usage');
+    const usage = panel(c.page, 'Usage report');
+    const choice = usage.getByRole('combobox',{name:/^Index and source folder\b/});
+    await choice.selectOption(index.backing.binding);
+    await usage.getByRole('combobox',{name:/^Date range\b/}).selectOption('7');
+    const native = await c.cli(['usage','report','--service-project',index.backing.binding,'--days','7','--format','json'],
+      {name:'cli-usage'});
+    const calls = native.report?.calls ?? native.document?.report?.calls;
+    assert.match(String(calls), /^\d+$/, 'CLI omitted the count of recorded calls');
+    await button(usage, 'Show usage').click();
+    await checkRenderedFacts(panel(c.page, 'Usage for ' +
+      await choice.locator('option:checked').innerText()),
+      {'Recorded calls': await c.page.evaluate(number => BigInt(number).toLocaleString(), String(calls))});
+    await c.capture('usage');
+
     const clients = (await c.cli(['workbench', 'clients'], {name:'cli-clients'})).clients;
-    for (const name of ['records', 'usage', 'agents']) {
-      await open(c, name);
-      await show(c.page, {records:/records|no saved/i, usage:/usage|no usage/i, agents:/agents|clients/i}[name]);
-      if (name === 'agents') {
-        const installed = panel(c.page, 'Installed agents');
-        const [read] = await Promise.all([
-          c.page.waitForResponse(reply => reply.url().endsWith('/workbench.client_inventory')),
-          button(installed, 'Find installed agents').click(),
-        ]);
-        const observed = successful({status: read.status(), body: await read.json()}).clients;
-        const details = await technicalDetails(installed);
-        assert.deepEqual(details.envelope.result.clients, observed);
-        const table = installed.getByRole('table', {name:'Detected agents', exact:true});
-        const names = {claude:'Claude Code', codex:'Codex', copilot:'GitHub Copilot', vscode:'GitHub Copilot',
-          grok:'Grok', agy:'Google Antigravity', gemini:'Gemini CLI'};
-        for (const client of clients.filter(row => row.executable || row.installed || row.available)) {
-          const id = client.adapter_id ?? client.id;
-          assert.ok(observed.some(row => row.adapter_id === id), 'Installed client absent from complete inventory: ' + id);
-          await table.getByRole('cell', {name: names[id] ?? 'Installed agent', exact:true}).waitFor();
-        }
-      }
-      await c.capture(name);
+    await open(c, 'agents');
+    const installed = panel(c.page, 'Installed agents');
+    await button(installed, 'Find installed agents').click();
+    const table = installed.getByRole('table', {name:'Detected agents', exact:true});
+    await table.getByRole('columnheader',{name:'Location',exact:true}).waitFor();
+    const names = {claude:'Claude Code', codex:'Codex', copilot:'GitHub Copilot', vscode:'GitHub Copilot',
+      grok:'Grok', agy:'Google Antigravity', gemini:'Gemini CLI'};
+    const found = clients.filter(row => row.executable);
+    assert.ok(found.length, 'CLI found no executable to compare');
+    for (const client of found) {
+      const id = client.adapter_id ?? client.id;
+      assert.ok(names[id], 'The drawing does not name agent ' + id);
+      const control = id === 'gemini' ? exact(c.page, 'cell', names[id]) : button(c.page, 'Details for ' + names[id]);
+      const row = table.getByRole('row').filter({has:control});
+      const column = (await table.getByRole('columnheader').allTextContents()).indexOf('Location');
+      assert.ok(column >= 0, 'Agent table omitted Location');
+      await checkAgentLocation(row.getByRole('cell').nth(column), client.executable);
     }
+    await c.capture('agents');
   },
   '5.8': async c => {
     await checkBrowserLifecycle(c);

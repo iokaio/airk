@@ -79,9 +79,10 @@ async function runCase(id, fixture) {
       throw new HarnessFailure('Cleanup could not be verified. ' + withoutEntry(cause.message));
     }
   };
-  c.newPage = async (expectedDenials = []) => {
-    const context = await privateContext(edge.browser,c.origin,{denyTurn:true});
-    contexts.push(context);
+  c.newPage = async (expectedDenials = [], existingPage) => {
+    const context = existingPage?.context() ?? await privateContext(edge.browser,c.origin,{denyTurn:true});
+    if (!existingPage) contexts.push(context);
+    else assert.ok(contexts.includes(context), 'The requested page is outside the guarded browser contexts');
     const page = await context.newPage();
     pages.push(page);
     const watched = watchPage(page,c.origin,expectedDenials);
@@ -107,6 +108,7 @@ async function runCase(id, fixture) {
     try {
       const ticket = await mintBrowserEntry({signInAirk:input.signInAirk,origin:c.origin,cwd:input.munarium,project,runtimeDir},kind);
       entries.push(ticket);
+      if (kind === 'workbench') c.helperPid = ticket.pid;
       return ticket;
     } catch (cause) { throw new HarnessFailure(cause.message); }
   };
@@ -127,7 +129,7 @@ async function runCase(id, fixture) {
       c.page = await c.newPage();
       if (id !== '5.9') {
         if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
-        const projectRead = id.startsWith('6.') && id !== '6.4' && id !== '6.6' && !Object.hasOwn(browserRecordCases,id);
+        const projectRead = id.startsWith('6.') && id !== '6.4' && id !== '6.6' && id !== '6.13' && !Object.hasOwn(browserRecordCases,id);
         const needsHelper = id === '6.5' || id === '6.8';
         let project;
         if (projectRead) {
@@ -154,7 +156,7 @@ async function runCase(id, fixture) {
         }
       }
     }
-    if (id === '4.9' || id === '6.6' || Object.hasOwn(browserRecordCases,id)) {
+    if (id === '4.9' || id === '6.6' || id === '6.13' || Object.hasOwn(browserRecordCases,id)) {
       const dirs = input.recordFixtures[id].filter(f => f.slot !== 'load-writer').map(({slot,fixtureName}) => ({
         slot, fixtureName, directory: join(input.tmp,id,slot),
       }));

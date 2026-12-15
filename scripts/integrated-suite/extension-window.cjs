@@ -81,8 +81,18 @@ if (require.main === module) {
     });
 }
 
-function editorEnvironment(directory, extra = {}) {
-    const env = privateClientEnvironment(privateEditorEnvironment(), path.join(directory, 'home'));
+function editorEnvironment(directory, extra = {}, outer = process.env) {
+    const home = path.join(directory, 'home');
+    const privateKeys = new Set([
+        'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR',
+        'COPILOT_HOME', 'VSCODE_PORTABLE', 'XDG_CONFIG_HOME', 'APPDATA', 'LOCALAPPDATA',
+    ]);
+    const parent = privateEditorEnvironment(outer);
+    for (const key of Object.keys(parent)) {
+        if (privateKeys.has(key.toUpperCase())) delete parent[key];
+    }
+    const env = privateClientEnvironment(parent, home);
+    env.COPILOT_HOME = path.join(home, '.copilot');
     for (const key of Object.keys(env)) {
         if (/^(AIRK_TEST_|AIRK_SERVICE_|AIRK_RUNTIME_|AIRK_EDITOR_|AIRK_INSTALL_|AIRK_INTEGRATED_)/i.test(key)) delete env[key];
     }
@@ -130,13 +140,16 @@ class EditorCase {
     }
 
     async cli(args, options = {}) {
+        if (this.id === '13.20' && args.includes('agents')) {
+            options = { ...options, env: editorEnvironment(this.directory) };
+        }
         const result = await this.process(this.input.airk, [...args, '--output', 'json'], options);
         return JSON.parse(result.stdout || result.stderr);
     }
 
-    async code(args) {
+    async code(args, extra = {}) {
         return await this.process(this.input.editor, [this.input.editorCli, ...this.profileArgs, ...trustArguments(this.id === restrictedCase), ...args],
-            { env: editorEnvironment(this.directory, { ELECTRON_RUN_AS_NODE: '1' }) });
+            { env: editorEnvironment(this.directory, { ELECTRON_RUN_AS_NODE: '1', ...extra }) });
     }
 
     async install(archive = this.input.vsix, candidate = this.input.candidate) {
@@ -150,7 +163,7 @@ class EditorCase {
         return path.join(this.extensions, entry.name);
     }
 
-    async open(workspace, installed, { fixtureHome, extraPath, persistent = false, installedOnly = false } = {}) {
+    async open(workspace, installed, { fixtureHome, extraPath, persistent = false, installedOnly = false, peerWorkspace } = {}) {
         this.installedOnly = installedOnly;
         const port = await availablePort();
         const args = [...(workspace ? [workspace] : []), ...this.profileArgs, '--new-window',
@@ -168,6 +181,10 @@ class EditorCase {
             const env = editorEnvironment(this.directory, {
                 ...(fixtureHome ? { AIRK_TEST_INSTALL_HOME: fixtureHome } : {}),
                 ...(persistent ? { AIRK_INTEGRATED_PERSISTENT_WINDOW: '1' } : {}),
+                ...(peerWorkspace && this.id === '13.16' ? {
+                    AIRK_INTEGRATED_PEER_WORKSPACE: peerWorkspace,
+                    AIRK_INTEGRATED_PEER_MAILBOX: path.join(this.directory,'peer'),
+                } : {}),
                 ...(this.id === '12.4' ? { AIRK_INTEGRATED_EMPTY_BOOTSTRAP: '1' } : {}),
                 ...(extraPath ? { PATH: extraPath + path.delimiter + process.env.PATH } : {}),
             });
@@ -276,4 +293,4 @@ class EditorCase {
     }
 }
 
-module.exports = { EditorCase, CaseError, expect, requireInput, samePath };
+module.exports = { EditorCase, CaseError, expect, requireInput, samePath, editorEnvironment };

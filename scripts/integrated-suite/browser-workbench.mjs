@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { body, catalogRows, exact, HarnessFailure, MissingInput, technicalDetails, visit, withScoring } from './browser-common.mjs';
 import { navigateEntry } from './browser-signin.mjs';
 import { startProcessMonitor } from './browser-process-monitor.mjs';
+import suite from './suite-assertions.cjs';
+const {assertPassage, indexedFile, assertRemovedScope, assertScrubbed} = suite;
 
 export const fixtureNotePrefix = 'AIRK integrated suite test note';
 
@@ -32,8 +34,11 @@ const searchMenu = (page, name) => exact(page.getByRole('search'),'combobox',nam
 async function search(c, query, { suffix = query.id, member, compare = true } = {}) {
   const {page} = c, input = queryInput(page);
   await input.waitFor();
-  await searchMenu(page,'Type').selectOption('passages');
-  await searchMenu(page,'Scope').selectOption(member ?? {label:'munarium'});
+  const type = searchMenu(page,'Type');
+  const scope = searchMenu(page,'Scope');
+  if (await type.inputValue() !== 'passages') await type.selectOption('passages');
+  const choice = member ?? await scope.locator('option').filter({hasText:/^munarium$/}).getAttribute('value');
+  if (await scope.inputValue() !== choice) await scope.selectOption(choice);
   await input.fill(query.query);
   const request = page.waitForResponse(response => {
     if (!response.url().endsWith('/search.call')) return false;
@@ -64,14 +69,62 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
   return {packet: original, selection: sent.selection};
 }
 
+export async function controlledSearch(c, query) {
+  const project = catalogRows(await c.cli(['library','list','--kind','projects','--all']),'project')
+    .find(row => row.name === 'munarium');
+  const index = catalogRows(await c.cli(['library','list','--kind','indexes','--all']),'index')
+    .find(row => row.name === 'munarium');
+  assert.ok(project && index, 'The independent Munarium project and index are required');
+  const cli = await c.cli(['tools','call','airk_search','--set',project.id,'--args', JSON.stringify({
+    query:query.query, limit:32, max_bytes:65536, index_ids:[index.id], project_ids:[project.id],
+  })], {name:query.id + '-independent-search'});
+  const result = body(cli);
+  const ranked = result.ranking.map(row => {
+    const hit = row.result_pointer.slice(1).split('/').reduce((node,key) => node?.[key],result);
+    return {path:row.origin.source_relative_path, start:hit.citation.start_line, end:hit.citation.end_line};
+  });
+  return {index, project, ranked, scoring:cli._meta?.['airk.workbench.search-scoring/1']};
+}
+
+async function controlledPassage(c, query) {
+  const {index, ranked} = await controlledSearch(c, query);
+  const expected = ranked.find(row => row.path === query.path);
+  assert.ok(expected, 'Independent search omitted the seeded passage');
+  return {...query, indexId:index.id, sourceRoot:c.input.munarium, lines:[expected.start, expected.end]};
+}
+
+export function orderExpectations(ranked, scored) {
+  assert.equal(scored?.state, 'scored', 'The independent fixture was not scored');
+  const key = row => row.path + ':' + row.start + '-' + row.end;
+  const ordinary = ranked.map(key);
+  const positions = scored.scored.map(row => row.ordinary_rank - 1);
+  const promoted = new Set(positions);
+  assert.ok(promoted.size === positions.length && positions.every(position => Number.isInteger(position) &&
+    position >= 0 && position < ordinary.length), 'Scoring changed the result set');
+  const reordered = [...positions.map(position => ordinary[position]), ...ordinary.filter((_, i) => !promoted.has(i))];
+  assert.notDeepEqual(reordered, ordinary, 'The fixture must distinguish ordinary and scored order');
+  return {ordinary, scored:reordered};
+}
+
+export function visibleOrder(texts) {
+  return texts.map(text => {
+    const [, path, span] = text.split(' · ');
+    const lines = /^lines? (\d+)(?:[–-](\d+))?$/i.exec(span);
+    assert.ok(path && lines, 'The displayed result omitted its exact locator');
+    return path + ':' + lines[1] + '-' + (lines[2] ?? lines[1]);
+  });
+}
+
 async function cite(c, query, suffix, prior) {
   const {packet} = prior ?? await search(c, query, {suffix, compare:false});
   const {page} = c;
   const locator = page.locator('.wb-locator').filter({hasText:' · ' + query.path + ' · '});
   const result = page.locator('.wb-citation:visible').filter({has:locator});
-  await result.locator('[data-help-action=open-citation]').first().click();
+  const chosen = query.lines ? result.filter({hasText:new RegExp(' · lines? ' + query.lines[0] +
+    (query.lines[0] === query.lines[1] ? '(?![0-9–-])' : '[–-]' + query.lines[1] + '(?![0-9])'), 'i')}) : result;
+  await chosen.locator('[data-help-action=open-citation]').first().click();
   // The passage opens under its result.
-  const viewer = result.filter({has:page.getByRole('heading',{name:'Indexed passage',exact:true})}).first();
+  const viewer = chosen.filter({has:page.getByRole('heading',{name:'Indexed passage',exact:true})}).first();
   await viewer.waitFor();
   const contents = await viewer.innerText();
   assert.ok(contents.includes(query.path), 'The opened result did not name the expected cited path');
@@ -88,6 +141,18 @@ async function cite(c, query, suffix, prior) {
   await publication.waitFor({state:'visible'});
   const {revision} = JSON.parse(await publication.innerText());
   assert.ok(revisions.has(revision), 'The opened passage did not come from the cited indexed publication');
+  if (query.sourceRoot && query.indexId) {
+    const shown = await viewer.locator('.wb-locator').innerText();
+    const range = / · lines? (\d+)(?:[–-](\d+))?/i.exec(shown);
+    assert.ok(range, 'The result did not display a source line or range');
+    const start = Number(range[1]), end = Number(range[2] ?? range[1]);
+    const text = await passage.locator(':scope > pre').innerText();
+    const source = await readFile(join(query.sourceRoot, query.path), 'utf8');
+    const expected = query.revision ?? await indexedFile(c.cli.bind(c), query.indexId, query.path);
+    assertPassage({path:shown.split(' · ')[1], start, end, revision, text},
+      {path:query.path, revision:expected, text:source, start:query.lines?.[0]});
+    if (query.lines) assert.equal(end, query.lines[1], 'The result ended outside the independently read span');
+  }
   await c.capture('citation-' + suffix);
   return viewer;
 }
@@ -151,11 +216,31 @@ export async function observePreviewProcesses(c, preview, {isAgent = isAgentProc
   const {instance, process_id:pid} = (await c.cli(['service','health'])).observation;
   if (!instance || !Number.isInteger(pid) || pid < 1) throw new HarnessFailure('Native health omitted the service identity');
   c.action({action:'observe the AIRK process tree continuously', service_pid:pid});
+  if (!Number.isInteger(c.helperPid) || c.helperPid < 1 || c.helperPid === pid) {
+    throw new HarnessFailure('Preview needs a distinct private Workbench helper process');
+  }
   const monitor = await startProcessMonitor({python:c.input.python, cwd:c.input.munarium, pid, onSample});
+  let helper;
+  try {
+    helper = await startProcessMonitor({python:c.input.python, cwd:c.input.munarium, pid:c.helperPid, onSample});
+  } catch (error) {
+    await monitor.stop();
+    throw error;
+  }
   try {
     return await preview();
   } finally {
-    const {before,after,observed,samples,error} = await monitor.stop();
+    const [{before,after,observed,samples,error}, helperTree] = await Promise.all([monitor.stop(), helper.stop()]);
+    const helperRoot = helperTree.before[0], helperFinal = helperTree.after[0];
+    assert.deepEqual([helperFinal.pid, helperFinal.created], [helperRoot.pid, helperRoot.created],
+      'The Workbench helper identity changed during preview');
+    const helperAgents = helperTree.observed.filter(isAgent);
+    const newHelperAgents = helperAgents.filter(row => !helperTree.before.slice(1).some(old =>
+      old.pid === row.pid && old.created === row.created));
+    await c.record('helper-agent-processes', {root:helperRoot, samples:helperTree.samples,
+      descendants:helperTree.observed, newAgents:newHelperAgents});
+    if (helperTree.error) throw helperTree.error;
+    assert.deepEqual(newHelperAgents, [], 'A new agent process descended from the Workbench helper');
     const snapshot = ([service,...descendants]) => ({instance,service,descendants,agents:descendants.filter(isAgent)});
     const initial = snapshot(before), final = snapshot(after);
     const agents = observed.filter(isAgent);
@@ -353,6 +438,31 @@ async function persistFixtureNote(c) {
 
 const workbenchMenu = page => page.getByRole('navigation',{name:'Workbench pages',exact:true});
 
+export async function openIndexedFixture(page, index, file) {
+  const browse = button(page, 'Browse files');
+  if (await browse.isVisible()) await browse.click();
+  const tree = page.getByRole('region', {name:'Project files', exact:true});
+  const title = tree.locator('summary').filter({has:page.getByText(index,{exact:true})});
+  await title.waitFor();
+  if (!await title.evaluate(node => node.parentElement.open)) await title.click();
+  const folder = title.locator('xpath=..');
+  await button(folder,file).click();
+  const opened = page.getByRole('region',{name:'Indexed file',exact:true});
+  await opened.getByRole('region',{name:'File lines',exact:true}).waitFor();
+  return opened;
+}
+
+export async function readFixtureAnswer(page, index, file) {
+  const find = page.getByRole('region',{name:'Find evidence',exact:true});
+  await find.locator('select[data-help-action="evidence-task"]').selectOption('airk_read_file');
+  await find.locator('select[data-help-action="evidence-folder"]').selectOption(index);
+  await find.getByLabel('Indexed file path',{exact:true}).fill(file);
+  await button(find,'Read indexed lines').click();
+  const answer = page.getByRole('region',{name:'Indexed lines',exact:true});
+  await answer.getByText(file,{exact:true}).first().waitFor();
+  return answer;
+}
+
 async function addToContext(result) {
   await result.locator('[data-help-action=add-to-context]').click();
   await result.locator('[data-help-action=add-to-context][aria-pressed=true]').waitFor();
@@ -404,14 +514,43 @@ async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
 export {search as searchWorkbench, cite as citeWorkbench};
 
 /** The exact attachment, from the whole preview that the review keeps under Details. */
-export async function readPreviewAttachment(page) {
+export async function readPreviewAttachment(page, whole = false) {
   const review = exact(page,'region','Outgoing message');
   await review.waitFor({state:'visible'});
   const details = review.locator(':scope > details');
   if (await details.getAttribute('open') === null) await details.locator(':scope > summary').click();
   const preview = await technicalDetails(details);
   assert.equal(preview.outcome.status, 'ready');
-  return JSON.parse(preview.outcome.attachment_utf8);
+  return whole ? preview.outcome : JSON.parse(preview.outcome.attachment_utf8);
+}
+
+async function prepareWithoutSending(c) {
+  const {page} = c;
+  const client = page.locator('[data-help-action=client]:visible').first();
+  const refresh = page.locator('[data-help-action=check-helper]:visible').first();
+  if (!await client.inputValue()) await refresh.click();
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
+  const folder = page.locator('[data-help-action=working-folder]:visible').first();
+  if (!await folder.inputValue()) {
+    const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
+    assert.ok(choices.length, 'No allowed working folder');
+    await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
+  }
+  await page.locator('[data-help-action=prepare-turn]:visible').click();
+  await page.getByRole('region',{name:'Outgoing message',exact:true}).waitFor();
+}
+
+export function checkPreparedAttachment(outcome, expected) {
+  const attachment = JSON.parse(outcome.attachment_utf8);
+  assert.equal(attachment.items.length, 1, 'The preview included an unselected passage or omitted the attachment');
+  const [item] = attachment.items;
+  assert.equal(item.origin.index_id, expected.index);
+  assert.equal(item.origin.source_relative_path, expected.path);
+  assert.equal(item.origin.publication.token, expected.revision);
+  assert.deepEqual([item.lines.first,item.lines.last], expected.lines);
+  assert.equal(item.text.replace(/\r\n/g,'\n').trimEnd(), expected.text.trimEnd());
+  assert.deepEqual(outcome.receipt.omissions, []);
+  assert.equal(outcome.receipt.attachment_bytes, Buffer.byteLength(outcome.attachment_utf8));
 }
 
 export const workbenchCases = {
@@ -447,42 +586,65 @@ export const workbenchCases = {
   },
   '6.2': c => withScoring(c, async () => {
     await openView(c,'search');
+    let discriminating = 0;
     for (const query of c.queries) {
-      const result = await search(c, query);
-      assert.ok(result.packet);
-      await button(c.page,'Show ordinary order').waitFor();
+      const control = await controlledSearch(c, query);
+      if (control.scoring?.state !== 'scored' || control.scoring.scored.every((row,i)=>row.ordinary_rank===i+1)) continue;
+      discriminating++;
+      const order = orderExpectations(control.ranked, control.scoring);
+      let requests = 0;
+      const count = request => {
+        if (request.url().endsWith('/search.call') && request.postDataJSON()?.method?.tools_call?.name === 'airk_search') requests++;
+        else if (request.url().endsWith('/search.call') && request.postDataJSON()?.method?.tools_call?.tool === 'airk_search') requests++;
+      };
+      c.page.on('request', count);
+      try {
+        const result = await search(c, query, {member:control.index.id,compare:false});
+        assert.deepEqual(result.selection.project_ids,[control.project.id]);
+        assert.deepEqual(result.selection.index_ids,[control.index.id]);
+        const selectors = c.page.getByRole('list',{name:'Search results',exact:true}).locator('.wb-locator');
+        const shown = async () => visibleOrder(await selectors.allTextContents());
+        await button(c.page,'Show ordinary order').waitFor();
+        assert.deepEqual(await shown(), order.scored);
+        await button(c.page,'Show ordinary order').click();
+        assert.deepEqual(await shown(), order.ordinary);
+        await button(c.page,'Show scored order').click();
+        assert.deepEqual(await shown(), order.scored);
+        assert.equal(requests, 1, 'Changing result order resubmitted search');
+        await c.record(query.id + '-orders', {order, requests});
+      } finally { c.page.off('request', count); }
     }
+    assert.ok(discriminating, 'The independently scored fixture did not distinguish ordinary and scored order');
   }),
   '6.3': async c => {
+    const query = await controlledPassage(c, c.queries[0]);
     await openView(c,'search');
-    await cite(c,c.queries[0],'indexed-lines');
+    await cite(c,query,'indexed-lines');
   },
   '6.4': persistFixtureNote,
   '6.5': c => observePreviewProcesses(c, async () => {
     const base = boundProject(c);
+    const included = await controlledPassage(c, c.queries[0]);
+    const excluded = await controlledPassage(c, c.queries.find(query => query.id === 'markdown'));
+    const shouldSend = (await readFile(join(included.sourceRoot,included.path),'utf8')).replace(/\r\n/g,'\n')
+      .split('\n').slice(included.lines[0]-1,included.lines[1]).join('\n');
+    const originalRevision = await indexedFile(c.cli.bind(c), included.indexId, included.path);
     for (const [role,prompt] of Object.entries(rolePrompts)) {
       await openView(c,'search',base);
-      await addToContext(await cite(c,c.queries[0],role.toLowerCase()));
+      const checked = await cite(c,excluded,role.toLowerCase() + '-excluded');
+      await button(checked,'Close').click();
+      await addToContext(await cite(c,included,role.toLowerCase()));
       const compose = c.page.locator('[data-help-action=message]:visible').first();
       await compose.fill(prompt);
       const send = c.page.locator('[data-help-action=send-turn]:visible');
       assert.equal(await send.isEnabled(), false, 'Send was available before preview');
-      const client = c.page.locator('[data-help-action=client]:visible').first();
-      const refresh = c.page.locator('[data-help-action=check-helper]');
-      if (!await client.inputValue()) await refresh.click();
-      await c.page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
-      const folder = c.page.locator('[data-help-action=working-folder]').first();
-      if (!await folder.inputValue()) {
-        const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
-        assert.ok(choices.length, 'No allowed working folder');
-        await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
-      }
-      await c.page.locator('[data-help-action=prepare-turn]:visible').click();
-      const attachment = await readPreviewAttachment(c.page);
-      assert.ok(attachment.items.length, 'Preview omitted the attached evidence');
-      const primary = catalogRows(await c.cli(['library','list','--all']),'index').find(row=>row.name==='munarium');
-      for (const item of attachment.items) assert.equal(item.origin.index_id,primary.id);
+      await prepareWithoutSending(c);
+      const outcome = await readPreviewAttachment(c.page, true);
+      checkPreparedAttachment(outcome, {index:included.indexId, path:included.path, revision:originalRevision,
+        lines:included.lines, text:shouldSend});
       await c.capture('preview-' + role.toLowerCase());
+      await button(c.page.getByRole('region',{name:'Outgoing message',exact:true}),'Back to search').click();
+      await c.page.getByRole('region',{name:'Outgoing message',exact:true}).waitFor({state:'hidden'});
     }
   }),
   '6.6': async (c, fixture) => {
@@ -527,6 +689,21 @@ export const workbenchCases = {
     const input = queryInput(page);
     await input.fill(query.query);
     const requested = page.waitForRequest(request=>request.url().endsWith('/search.call') && (request.postData() ?? '').includes(JSON.stringify(query.query)));
+    const draft = page.locator('[data-help-action=message]:visible');
+    const draftText = 'Suite draft kept across the service interruption';
+    await draft.fill(draftText);
+    await prepareWithoutSending(c);
+    const reviewed = page.getByRole('region',{name:'Outgoing message',exact:true});
+    await reviewed.getByText(draftText,{exact:true}).waitFor();
+    await button(reviewed,'Back to search').click();
+    const originalDocument = await page.evaluate(() => performance.timeOrigin);
+    const originalChoice = await searchMenu(page,'Scope').inputValue();
+    let searches = 0, submissions = 0;
+    const count = request => {
+      if (request.url().endsWith('/search.call') && (request.postData() ?? '').includes(JSON.stringify(query.query))) searches++;
+      if (/\/workbench\.(admission\.claim|send_turn)$/.test(request.url())) submissions++;
+    };
+    page.on('request', count);
     let stopping, outageEnded = () => {};
     try {
       await input.press('Enter');
@@ -556,11 +733,33 @@ export const workbenchCases = {
         outageEnded();
       }
     }
-    const ticket = await c.mint('admin');
-    await navigateEntry(page,ticket.entry,c.origin);
-    await openView(c,'search',base);
-    await search(c,query,{suffix:'recovered'});
-    assert.equal(await page.getByRole('alert').filter({hasText:/Search failed|retry|interrupted|The service did not answer/i}).count(),0);
+    try {
+      const signIn = await c.newPage([], page);
+      const ticket = await c.mint('admin');
+      await navigateEntry(signIn,ticket.entry,c.origin);
+      const oldSend = page.locator('[data-help-action=send-turn]:visible');
+      const recovered = {
+        document:await page.evaluate(() => performance.timeOrigin),
+        draft:await draft.inputValue(),
+        scope:await searchMenu(page,'Scope').inputValue(),
+        previews:await reviewed.filter({visible:true}).count(),
+        canSend:await oldSend.count() > 0 && await oldSend.first().isEnabled(),
+        searches, submissions,
+      };
+      suite.assertRecovery(recovered, {document:originalDocument,draft:draftText,scope:originalChoice});
+      const retry = button(page.getByRole('alert'), 'Try again');
+      const retried = page.waitForResponse(response => response.url().endsWith('/search.call') &&
+        (response.request().postData() ?? '').includes(JSON.stringify(query.query)));
+      await retry.click();
+      assert.equal((await (await retried).json()).ok, true, 'The explicit retry did not recover');
+      await page.getByRole('alert').filter({hasText:/^Search failed/}).waitFor({state:'hidden'});
+      assert.equal(searches, 2, 'Expected just the original search and explicit retry');
+      assert.equal(submissions, 0);
+      await c.capture('recovered-same-tab');
+      const fresh = {...c,page:signIn,capture:(name,options)=>c.captureOn(signIn,name,options)};
+      await openView(fresh,'search',base);
+      await search(fresh,query,{suffix:'fresh-session',compare:false});
+    } finally { page.off('request', count); }
   },
   '6.9': async c => {
     const base = boundProject(c);
@@ -574,5 +773,78 @@ export const workbenchCases = {
     await openView(c,'compose',base);
     await c.page.locator('[data-help-action=message]:visible').first().waitFor();
     await c.capture('role-compose');
+  },
+  '6.13': async (c, fixture) => {
+    assert.equal(fixture.indexes.length, 2);
+    const [removed, surviving] = fixture.indexes;
+    const base = '/admin/spaces/' + fixture.project + '/workbench/';
+    const file = 'observatory.md';
+    const query = {id:'before-removal', query:'brass telescope', path:file};
+    await openView(c,'search',base);
+    const original = await search(c,query,{member:removed.id,compare:false});
+    assert.deepEqual(original.selection.index_ids,[removed.id]);
+    const row = c.page.getByRole('list',{name:'Search results',exact:true}).locator('li')
+      .filter({hasText:removed.name + ' · ' + file});
+    await row.first().waitFor();
+    await addToContext(row.first());
+    const draft = 'Keep this message when the indexed folder leaves';
+    await c.page.locator('[data-help-action=message]:visible').fill(draft);
+    await openIndexedFixture(c.page,removed.name,file);
+    await exact(workbenchMenu(c.page),'link','Evidence').click();
+    const answer = await readFixtureAnswer(c.page,removed.id,file);
+    await answer.getByText('brass telescope',{exact:false}).first().waitFor();
+
+    const projects = catalogRows(await c.cli(['library','list','--kind','projects','--all']),'project');
+    const project = projects.find(row => row.id === fixture.project && row.name === fixture.name);
+    assert.ok(project && fixture.name.startsWith('records-suite-'), 'Only the disposable project may lose a folder');
+    const members = () => c.cli(['library','list','--kind','memberships','--set',fixture.project,'--all'])
+      .then(reply => catalogRows(reply,'membership'));
+    const existing = await members();
+    assert.deepEqual(existing.map(row=>row.index_id).sort(), [removed.id,surviving.id].sort());
+    const member = existing.find(row=>row.index_id === removed.id);
+    assert.ok(member.revision, 'The native membership did not report its reviewed revision');
+    const operation = {operation:'remove_membership',project_id:fixture.project,index_id:removed.id,
+      expected_scope_revision:project.scope_revision,expected_membership_revision:member.revision};
+    await c.cli(['library','change','--operation',JSON.stringify(operation),'--yes','--confirm',fixture.name]);
+    assert.deepEqual((await members()).map(row=>row.index_id), [surviving.id]);
+
+    await exact(workbenchMenu(c.page),'link','Management').click();
+    await button(c.page,'Refresh project').click();
+    await c.page.getByText('The folders of this project changed. Your message was kept; 1 context item from the old folders was removed.',{exact:true}).waitFor();
+    await exact(workbenchMenu(c.page),'link','Evidence').click();
+    await answer.waitFor({state:'detached'});
+    await exact(workbenchMenu(c.page),'link','Context').click();
+    assert.equal(await c.page.getByText(removed.name + ' · ' + file,{exact:false}).filter({visible:true}).count(),0);
+    await exact(workbenchMenu(c.page),'link','Search').click();
+    await c.page.getByRole('region',{name:'Indexed file',exact:true}).waitFor({state:'detached'});
+    await row.waitFor({state:'detached'});
+    assert.equal(await c.page.locator('[data-help-action=message]:visible').inputValue(),draft);
+    const fresh = await search(c,{...query,id:'after-removal'},{member:'',compare:false});
+    assertRemovedScope(fresh.selection.index_ids, body(fresh.packet).members.map(member=>member.index_id), surviving.id);
+    assert.equal(await row.count(),0);
+    await c.capture('removed-folder-cleared');
+  },
+  '6.14': async c => {
+    const original = c.page;
+    const base = boundProject(c);
+    const query = c.queries[0];
+    await search(c,query,{compare:false});
+    const result = original.getByRole('list',{name:'Search results',exact:true});
+    await result.getByText(query.path,{exact:false}).first().waitFor();
+    const file = await openIndexedFixture(original,'munarium',query.path);
+    const excerpt = (await file.getByRole('region',{name:'File lines',exact:true}).innerText()).trim();
+    assert.ok(excerpt.length > 20,'No project text was open before signing out');
+    const second = await c.newPage([],original);
+    assert.equal(second.context(),original.context(),'Sign-out needs two tabs in one session');
+    await visit(second,c.origin,'/admin/spaces/service/manage/overview');
+    await button(second,'Sign out').click();
+    await second.getByText('An agent that is already working keeps running. Answer its permission questions or stop it before you sign out.',{exact:true}).waitFor();
+    // No reload, navigation or interaction with the first tab.
+    await result.waitFor({state:'detached'});
+    await file.waitFor({state:'detached'});
+    assert.equal(await original.getByText(query.path,{exact:false}).count(),0);
+    assertScrubbed(await original.locator('body').innerText(),[query.path,excerpt]);
+    await c.record('cross-tab-sign-out',{project:base, signedOut:true});
+    await c.captureOn(original,'first-tab-cleared');
   },
 };

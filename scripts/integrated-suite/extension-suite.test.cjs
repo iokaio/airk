@@ -39,11 +39,59 @@ test('all editor cases use unattended trust settings and only 13.18 observes Res
         { code: 'editor_modal_blocked' });
 });
 
+test('the Connect case overrides hostile outer agent and editor homes for every agents command', async () => {
+    const { EditorCase, editorEnvironment } = require('./extension-window.cjs');
+    const directory = path.resolve('private-connect-case');
+    const home = path.join(directory,'home');
+    const vars = {HOME:home,USERPROFILE:home,CODEX_HOME:path.join(home,'.codex'),
+        CLAUDE_CONFIG_DIR:path.join(home,'.claude'),COPILOT_HOME:path.join(home,'.copilot'),
+        XDG_CONFIG_HOME:path.join(home,'.config'),APPDATA:path.join(home,'AppData','Roaming'),
+        LOCALAPPDATA:path.join(home,'AppData','Local')};
+    const hostile = Object.fromEntries([...Object.keys(vars),'VSCODE_PORTABLE','HOMEDRIVE','HOMEPATH'].map(name=>[name,'hostile-' + name]));
+    const actual = editorEnvironment(directory,{},hostile);
+    for (const [key,value] of Object.entries(vars)) assert.equal(actual[key],value);
+    assert.equal(Object.values(actual).some(value=>String(value).includes('hostile-')),false);
+    const calls = [];
+    const fixture = {id:'13.20',directory,input:{airk:'fixture-airk'},process:async (exe,args,options)=>{
+        calls.push(options.env);
+        return {stdout:'{}'};
+    }};
+    const old = Object.fromEntries(Object.keys(hostile).map(key=>[key,process.env[key]]));
+    try {
+        Object.assign(process.env,hostile);
+        for (const action of ['manual','list','hooks']) await EditorCase.prototype.cli.call(fixture,['agents',action],{env:hostile});
+    } finally {
+        for (const [key,value] of Object.entries(old)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+    for (const env of calls) for (const [key,value] of Object.entries(vars)) assert.equal(env[key],value);
+    assert.ok(calls.every(env=>env.VSCODE_PORTABLE === undefined));
+});
+
+test('fixture citation and private target checks reject a mismatched reply', async t => {
+    const { assertPassage, privateAgentTargets, assertProjectNames } = require('./suite-assertions.cjs');
+    assertProjectNames('Second private project, First private project',['First private project','Second private project']);
+    assert.throws(()=>assertProjectNames('First private project',['First private project','Second private project']),/both independently/);
+    const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(),'airk-connect-targets-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const target = path.join(root,'home','settings.json');
+    assert.deepEqual(await privateAgentTargets(root,[target]),[target]);
+    await assert.rejects(privateAgentTargets(root,[undefined]),/omitted a private target/);
+    await assert.rejects(privateAgentTargets(root,[path.join(root,'..','outside.json')]),/out-of-case/);
+    const expected = {path:'seed.md',revision:'seed-revision',text:'first\nsecond\n'};
+    const reply = {path:expected.path,revision:expected.revision,start:2,end:2,text:'second'};
+    assertPassage(reply,expected);
+    assert.throws(()=>assertPassage({...reply,text:'wrong'},expected),/seeded file/);
+    assert.throws(()=>assertPassage({...reply,revision:'stale'},expected),/wrong indexed revision/);
+});
+
 const currentSchema = 'airk-install-record/2';
 
 test('section 13 keeps the automated editor cases and leaves N15 to the manual checklist', () => {
     assert.deepEqual(Object.keys(cases).filter(id => id.startsWith('13.')).sort(),
-        Array.from({ length: 18 }, (_, i) => '13.' + (i + 1)).filter(id => id !== '13.12').sort());
+        Array.from({ length: 20 }, (_, i) => '13.' + (i + 1)).filter(id => id !== '13.12').sort());
 });
 
 test('a live version mismatch requires an explicit diagnostic override', () => {
@@ -352,11 +400,14 @@ test('13.6 compares folder-free Help search and guide with CLI and keeps native 
 
 test('saveNote stages a hit from the completed Workbench search and confirms the retained note', async () => {
     const {saveNote} = require('./extension-cases.cjs');
-    const hit = {id:'hit',origin:{source_relative_path:'payout.md'}};
+    const hit = {id:'hit',startLine:2,endLine:3,lines:{first:2,last:3},origin:{source_relative_path:'payout.md',publication:{token:'a'.repeat(64)}}};
     const view = {results:[hit],searchRead:{response:{isError:false}}};
     const saved = {result:{id:'note',status:'saved',evidence:[hit]}};
     const recorded = [];
-    const c = {id:'13.5',input:{run:'test-run'},command:async () => {},
+    const c = {id:'13.5',input:{run:'test-run',index:{id:'fixture'},queries:{search:[{query:'payout',path:'payout.md'}]}},command:async () => {},
+        cli:async ([operation]) => operation === 'search'
+            ? {publication:{token:'a'.repeat(64)},hits:[{citation:{path:'payout.md',start_line:2,end_line:3}}]}
+            : {content:{read:{publication:{token:'a'.repeat(64)}}}},
         record:async (key,value) => recorded.push([key,value]),ui:{
             until:probe => probe(),dispatch:async () => {},workbench:async () => ({value:true}),
             confirm:async (button,lines) => { assert.equal(button,'Confirm save'); assert.ok(lines.includes('payout.md')); },
@@ -371,6 +422,9 @@ test('saveNote stages a hit from the completed Workbench search and confirms the
         }};
     assert.equal((await saveNote(c,'payout')).id,'note');
     assert.deepEqual(recorded.map(([key]) => key),['workbench-search','saved-review']);
+    hit.startLine = 1;
+    await assert.rejects(saveNote(c,'payout'),/Independent search did not report the same file, lines and revision/);
+    hit.startLine = 2;
     view.searchRead.response.isError = true;
     await assert.rejects(saveNote(c,'payout'),/successful, citable search response/);
 });

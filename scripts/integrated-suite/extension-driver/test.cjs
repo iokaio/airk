@@ -4,9 +4,16 @@ const vscode = require('vscode');
 const { publishMailbox, readMailbox } = require('../../editor-mailbox.cjs');
 const { watch } = require('node:fs');
 
+function peerWindow() {
+    const workspace = process.env.AIRK_INTEGRATED_PEER_WORKSPACE;
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    return Boolean(workspace && folders.length === 1 &&
+        path.resolve(folders[0].uri.fsPath).toLowerCase() === path.resolve(workspace).toLowerCase());
+}
+
 const extensionId = 'iokaio.airk';
 const commands = new Set([
-    'workbench.view.extension.airk', 'airk.checkAgain', 'airk.management2.workspace',
+    'workbench.view.extension.airk', 'airk.checkAgain', 'airk.setupAgent', 'airk.management2.workspace',
     'airk.workbench2.open', 'airk.workbench2.searchSelection',
     'airk.workbench2.exportRecords',
     'airk.management2.help', 'airk.management2.indexes', 'airk.management2.scoring',
@@ -108,11 +115,11 @@ exports.activate = function activate() {
     // An ordinary private window starts this driver on activation. On reload
     // the replacement extension host announces its own PID.
     void exports.run().catch(error => console.error(error)).finally(() =>
-        vscode.commands.executeCommand('workbench.action.quit'));
+        vscode.commands.executeCommand(peerWindow() ? 'workbench.action.closeWindow' : 'workbench.action.quit'));
 };
 
 exports.run = async function run() {
-    const directory = process.env.AIRK_INTEGRATED_MAILBOX;
+    const directory = peerWindow() ? process.env.AIRK_INTEGRATED_PEER_MAILBOX : process.env.AIRK_INTEGRATED_MAILBOX;
     if (!directory || !path.isAbsolute(directory)) throw Error('Private suite mailbox required');
     const extension = vscode.extensions.getExtension(extensionId);
     if (!extension) throw Error('The isolated AIRK VSIX is not installed');
@@ -165,6 +172,10 @@ exports.run = async function run() {
             });
             previous = request.seq;
             if (request.action === 'quit') return;
+            if (request.action === 'closePeer' && peerWindow()) {
+                await publishMailbox(path.join(directory, 'reply-' + request.seq + '.json'), {pid:process.pid,ok:true});
+                return;
+            }
             if (request.action === 'reload') {
                 await publishMailbox(path.join(directory, 'reply-' + request.seq + '.json'), { pid: process.pid, ok: true });
                 await vscode.commands.executeCommand('workbench.action.reloadWindow');

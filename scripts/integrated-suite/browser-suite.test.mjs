@@ -3,19 +3,29 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
-import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus } from './browser-admin.mjs';
+import { adminCases, checkAgentLocation, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus, verifyStopOutcome } from './browser-admin.mjs';
 import { BrowserDeadline, body, browserStep, poll, caseIO, recordBrowserCleanupFailure } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
-import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
+import { checkPreparedAttachment, citeWorkbench, controlledSearch, fixtureRecipePanel, observePreviewProcesses, orderExpectations, readPreviewAttachment, serviceProcessTree, visibleOrder, workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases, readOneRowRecordPages } from './browser-records.mjs';
 import records from './records-cases.cjs';
+import suite from './suite-assertions.cjs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { BrowserProfileProcessTimeout } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
 import { countLoadFailures, newExportRows, verifyReadWindows } from './combined-load.mjs';
+
+async function launchSuiteChromium() {
+  const executablePath = process.env.AIRK_BROWSER;
+  assert.ok(executablePath && basename(executablePath).toLowerCase() === 'chrome.exe',
+    'Set AIRK_BROWSER to Playwright Chromium for the simulated suite cases');
+  const {chromium} = await import('playwright-core');
+  const browser = await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
+  return {browser,close:()=>browser.close()};
+}
 
 test('load receipts count each failure class and reject a lost interval or an absent reader', () => {
   const codes = ['registry_busy','scoped_read_unavailable','scoped_connection_unavailable','worker_start_exhausted','frame_deadline'];
@@ -52,8 +62,80 @@ test('a failed Edge teardown invalidates a browser case that passed its assertio
 
 test('selector IDs exactly cover the two release-gate sections', () => {
   assert.deepEqual(Object.keys(adminCases), Array.from({length:13},(_,index)=>'5.'+(index+1)));
-  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}), Array.from({length:12},(_,index)=>'6.'+(index+1)));
+  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}).sort((a,b)=>+a.split('.')[1]-b.split('.')[1]), Array.from({length:14},(_,index)=>'6.'+(index+1)));
 });
+test('the installed checks reject a wrong Location, fabricated Stop result, and wrong result order', async () => {
+  const cell = {waitFor:async()=>{}, innerText:async()=> 'C:\\Private\\agent.exe'};
+  await checkAgentLocation(cell,'C:\\Private\\agent.exe');
+  await assert.rejects(checkAgentLocation(cell,'C:\\Wrong\\agent.exe'),/independent CLI inventory/);
+  assert.equal(verifyStopOutcome('Stop accepted.',{body:{ok:true}}),'accepted');
+  assert.throws(()=>verifyStopOutcome('Stop outcome unknown.',{body:{ok:true}}),/disagrees/);
+  assert.equal(verifyStopOutcome('Stop outcome unknown.',null),'outcome unknown');
+  const rows = [{path:'a.txt',start:1,end:1},{path:'b.txt',start:2,end:4}];
+  const order = orderExpectations(rows,{state:'scored',scored:[{ordinary_rank:2},{ordinary_rank:1}]});
+  assert.deepEqual(visibleOrder(['B · b.txt · lines 2–4','A · a.txt · line 1']),order.scored);
+  assert.deepEqual(orderExpectations(rows,{state:'scored',scored:[{ordinary_rank:2}]}),order);
+  assert.notDeepEqual(visibleOrder(['A · a.txt · line 1','B · b.txt · lines 2–4']),order.scored);
+  assert.throws(()=>orderExpectations(rows,{state:'scored',scored:[{ordinary_rank:1},{ordinary_rank:1}]}),/changed the result set/);
+});
+
+test('the order control builds its CLI request from independently selected catalog records', async () => {
+  const calls = [];
+  const query = {id:'fixture-query',query:'independent phrase'};
+  const project = {id:'private-project',name:'munarium'};
+  const index = {id:'private-index',name:'munarium'};
+  const scoring = {state:'scored',scored:[{ordinary_rank:2},{ordinary_rank:1}]};
+  const c = {cli:async args=>{
+    calls.push(args);
+    if (args[1] === 'list') {
+      const [kind,value] = args[3] === 'projects' ? ['project',project] : ['index',index];
+      return {pages:[{page:{items:[{kind,value}]}}]};
+    }
+    return {_meta:{'airk.workbench.search-scoring/1':scoring},structuredContent:{
+      ranking:[{origin:{source_relative_path:'seed.md'},result_pointer:'/members/0/result/structuredContent/hits/0'}],
+      members:[{result:{structuredContent:{hits:[{citation:{start_line:4,end_line:6}}]}}}],
+    }};
+  }};
+  assert.deepEqual(await controlledSearch(c,query),{project,index,ranked:[{path:'seed.md',start:4,end:6}],scoring});
+  assert.deepEqual(calls.slice(0,2),[
+    ['library','list','--kind','projects','--all'],['library','list','--kind','indexes','--all'],
+  ]);
+  assert.deepEqual(calls[2].slice(0,-1),['tools','call','airk_search','--set',project.id,'--args']);
+  assert.deepEqual(JSON.parse(calls[2].at(-1)),{
+    query:query.query,limit:32,max_bytes:65536,index_ids:[index.id],project_ids:[project.id],
+  });
+});
+
+test('a scope change rejects lingering search membership and sign-out rejects lingering project text', async () => {
+  const {assertRemovedScope,assertScrubbed} = await import('./suite-assertions.cjs').then(module=>module.default);
+  assertRemovedScope(['stays'],['stays'],'stays');
+  assert.throws(()=>assertRemovedScope(['stays','removed'],['stays'],'stays'),/still admitted/);
+  assert.throws(()=>assertRemovedScope(['stays'],['stays','removed'],'stays'),/returned the removed folder/);
+  assertScrubbed('Signed out',['private result.md','private lines']);
+  assert.throws(()=>assertScrubbed('Signed out · private lines',['private lines']),/still exposes project text/);
+});
+
+test('service recovery rejects a lost draft, stale preview and an automatic replay', () => {
+  const expected = {document:100,draft:'Private draft',scope:'private-index'};
+  const valid = {...expected,previews:0,canSend:false,searches:1,submissions:0};
+  suite.assertRecovery(valid,expected);
+  assert.throws(()=>suite.assertRecovery({...valid,draft:''},expected),/lost the unsent draft/);
+  assert.throws(()=>suite.assertRecovery({...valid,canSend:true},expected),/stale preview/);
+  assert.throws(()=>suite.assertRecovery({...valid,searches:2},expected),/before Retry/);
+});
+
+test('the preview rejects a wrong passage from the same index or an incorrect byte count', () => {
+  const expected = {index:'index',path:'seed.md',revision:'revision',lines:[2,3],text:'first\nsecond'};
+  const item = {origin:{index_id:expected.index,source_relative_path:expected.path,publication:{token:expected.revision}},
+    lines:{first:2,last:3},text:expected.text};
+  const preview = items => { const attachment_utf8=JSON.stringify({items});return {attachment_utf8,receipt:{omissions:[],attachment_bytes:Buffer.byteLength(attachment_utf8)}}; };
+  checkPreparedAttachment(preview([item]),expected);
+  assert.throws(()=>checkPreparedAttachment(preview([{...item,text:'other text'}]),expected));
+  assert.throws(()=>checkPreparedAttachment(preview([item,item]),expected),/unselected passage/);
+  const wrong = preview([item]); wrong.receipt.attachment_bytes--;
+  assert.throws(()=>checkPreparedAttachment(wrong,expected));
+});
+
 test('Records browsing refuses a leaked omission, a leaked body and an overfull page', () => {
   const project = 'prj_' + 'a'.repeat(32);
   const withheld = {status:'omitted',reason:'outside_scope'};
@@ -123,11 +205,25 @@ test('the AIRK process probe excludes Orca seats, unrelated service instances an
   assert.throws(() => serviceProcessTree(processes,99), /absent from the snapshot/);
 });
 
-test('the preview process check refuses a child that starts and exits inside the observed interval',
+for (const parent of ['service','helper']) test('the preview process check refuses a short-lived child from the ' + parent,
   {skip:process.platform !== 'win32' && 'Requires the Windows process observer'},
   async () => {
     const receipts = new Map();
+    const standIn = `
+      const {spawn} = require('node:child_process');
+      let child;
+      process.stdin.on('data', data => {
+        if (data.toString() === 'start') {
+          child = spawn(process.execPath,['-e','process.stdin.resume()'],{stdio:['pipe','ignore','ignore'],windowsHide:true});
+          process.stdout.write(String(child.pid));
+          child.once('close', () => process.stdout.write('closed'));
+        } else child.stdin.end();
+      });
+    `;
+    const helper = spawn(process.execPath,['-e',standIn],{stdio:['pipe','pipe','ignore'],windowsHide:true});
+    const helperClosed = once(helper,'close');
     const context = {
+      helperPid: helper.pid,
       input:{python:process.env.AIRK_TEST_BROWSER_PYTHON ?? 'python',munarium:process.cwd()},
       cli:async () => ({observation:{instance:'test-service',process_id:process.pid}}),
       action:() => {},
@@ -136,38 +232,61 @@ test('the preview process check refuses a child that starts and exits inside the
     const events = new EventEmitter();
     let childPid;
     const result = observePreviewProcesses(context, async () => {
-      const child = spawn(process.execPath,['-e','process.stdin.resume()'],
-        {stdio:['pipe','ignore','ignore'],windowsHide:true});
-      const closed = once(child,'close');
-      childPid = child.pid;
-      try {
-        await Promise.race([
-          once(events,'observed',{signal:AbortSignal.timeout(5000)}),
-          closed.then(() => assert.fail('The fixture child exited before an in-preview sample')),
-        ]);
-      } finally {
-        child.stdin.end();
-        await closed;
+      const observed = once(events,'observed',{signal:AbortSignal.timeout(5000)});
+      if (parent === 'helper') {
+        const started = once(helper.stdout,'data',{signal:AbortSignal.timeout(5000)});
+        helper.stdin.write('start');
+        childPid = Number(String((await started)[0]));
+        assert.ok(childPid > 0, 'The helper did not report its stand-in process');
+        try {
+          await observed;
+        } finally {
+          const closed = once(helper.stdout,'data',{signal:AbortSignal.timeout(5000)});
+          helper.stdin.write('stop');
+          assert.equal(String((await closed)[0]),'closed');
+        }
+      } else {
+        const child = spawn(process.execPath,['-e','process.stdin.resume()'],
+          {stdio:['pipe','ignore','ignore'],windowsHide:true});
+        const closed = once(child,'close');
+        childPid = child.pid;
+        try {
+          await observed;
+        } finally {
+          child.stdin.end();
+          await closed;
+        }
       }
     }, {
       isAgent:row => row.pid === childPid && row.image === basename(process.execPath),
       onSample:tree => { if (tree.some(row => row.pid === childPid)) events.emit('observed'); },
     });
-    await assert.rejects(result,/A new agent process descended from the AIRK service during preview/);
-    assert.deepEqual(receipts.get('agent-processes-before').agents,[]);
-    assert.deepEqual(receipts.get('agent-processes-after').agents,[]);
-    assert.ok(receipts.get('agent-processes-during').samples >= 3);
-    assert.deepEqual(receipts.get('new-service-agent-processes').map(row => row.pid),[childPid]);
+    try {
+      await assert.rejects(result, parent === 'helper' ? /descended from the Workbench helper/ : /descended from the AIRK service/);
+    } finally {
+      helper.stdin.end();
+      await helperClosed;
+    }
+    const helperReceipt = receipts.get('helper-agent-processes');
+    assert.equal(helperReceipt.root.pid,helper.pid);
+    if (parent === 'helper') {
+      assert.deepEqual(helperReceipt.newAgents.map(row => row.pid),[childPid]);
+    } else {
+      assert.deepEqual(receipts.get('agent-processes-before').agents,[]);
+      assert.deepEqual(receipts.get('agent-processes-after').agents,[]);
+      assert.ok(receipts.get('agent-processes-during').samples >= 3);
+      assert.deepEqual(receipts.get('new-service-agent-processes').map(row => row.pid),[childPid]);
+    }
   });
 
 test('the browser runner opens the cited publication and recipe fixture and follows the preview and restart UI',
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
   async () => {
-    const {openPrivateEdge, privateContext} = await import('./browser-edge.mjs');
+    const {privateContext} = await import('./browser-edge.mjs');
     const profile = await mkdtemp(join(tmpdir(),'airk-browser-selector-'));
     let edge;
     try {
-      edge = await openPrivateEdge({profile, edge:process.env.AIRK_BROWSER});
+      edge = await launchSuiteChromium();
       const context = await privateContext(edge.browser,origin);
       try {
         const page = await context.newPage();
@@ -235,16 +354,16 @@ test('the browser runner opens the cited publication and recipe fixture and foll
     }
   });
 
-test('5.8 signs in again and checks the replacement instance after either lifecycle outcome',
+test('5.8 signs in again and checks the replacement instance after either session outcome',
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
   async t => {
     const step = (name, action, timeout) => browserStep('5.8 fixture ' + name, action, timeout);
-    const [{openPrivateEdge, privateContext}, {createWindowsProfile}] = await step('load browser helpers', () =>
+    const [{privateContext}, {createWindowsProfile}] = await step('load browser helpers', () =>
       Promise.all([import('./browser-edge.mjs'), import('../../packages/ui/test/browserProfiles.mjs')]));
     const profile = await step('create the private profile', createWindowsProfile);
     let edge;
     try {
-      edge = await step('launch Edge and attach to DevTools', () => openPrivateEdge({profile:profile.directory, edge:process.env.AIRK_BROWSER}), 40_000);
+      edge = await step('launch private Chromium', launchSuiteChromium, 40_000);
       for (const rejectOldSession of [false,true]) {
         const name = rejectOldSession ? 'replacement rejects the original cookie' : 'health reports a new instance';
         await step(name, () => t.test(name, async () => {
@@ -262,6 +381,9 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
                 authenticated = true;
                 return route.fulfill({contentType:'text/html',body:'<h1>Signed in</h1>'});
               }
+              if (url.pathname === '/admin/api/v1/call/service.stop') {
+                return route.fulfill({status:200, json:{ok:true,result:{status:'lifecycle_accepted'}}});
+              }
               if (url.pathname === '/admin/api/v1/call/service.health') {
                 healthSessions.push(authenticated);
                 const refused = rejectOldSession && !authenticated;
@@ -270,14 +392,14 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
                   : {schema:'airk-admin/1',ok:true,result:{observation:{instance:'instance-' + generation}}}});
               }
               assert.equal(url.pathname,'/admin/spaces/service/manage/service');
-              const controls = [['stop','Stop','Stop AIRK Service'],['restart','Stop for restart','Stop for restart']].map(([intent,label,submit]) =>
-                `<button onclick="this.nextElementSibling.hidden=false">Review ${intent}</button><div hidden><label>Type ${intent} service <input oninput="this.parentElement.nextElementSibling.disabled=this.value!=='${intent} service'"></label>
-                <button disabled onclick="document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address. Start it with airk service start.'">${submit}</button></div>`).join('');
-              return route.fulfill({contentType:'text/html',body:`<h1>Service</h1>
+              const controls = [['stop','Stop','Stop AIRK Service']].map(([intent,label,submit]) =>
+                `<button onclick="this.nextElementSibling.hidden=false">Stop the service…</button><div hidden><label>Type ${intent} service <input oninput="this.parentElement.nextElementSibling.disabled=this.value!=='${intent} service'"></label>
+                <button disabled onclick="fetch('/admin/api/v1/call/service.stop',{method:'POST'});document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address. Start it with airk service start.'">${submit}</button></div>`).join('');
+              return route.fulfill({contentType:'text/html; charset=utf-8',body:`<h1>Service</h1>
                 ${controls}
                 <section aria-label="Service lifecycle"><p role="status"></p></section>`});
             }));
-            await step('run both Admin lifecycle actions', () => adminCases['5.8']({
+            await step('run the reviewed Stop action', () => adminCases['5.8']({
               page, origin, action:() => {}, capture:async () => {}, restore:async action => action(),
               expectOutage:watched.expectOutage, expectRefusal:watched.expectRefusal,
               mint:async kind => { assert.equal(kind,'admin'); return {entry}; },
@@ -301,11 +423,11 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
             }), 65_000);
             const deadline = await step('settle HTTP response evidence', watched.settle, 12_000);
             if (deadline) throw deadline;
-            assert.deepEqual(actions,['stop','restart']);
-            assert.deepEqual(healthSessions,[false,true,false,true]);
+            assert.deepEqual(actions,['stop']);
+            assert.deepEqual(healthSessions,[false,true]);
             assert.deepEqual(records.get('stop-recovered-health'),{instance:'instance-1'});
-            assert.deepEqual(records.get('restart-recovered-health'),{instance:'instance-2'});
-            assert.deepEqual(watched.failed.map(event => event.expected),rejectOldSession ? [true,true] : []);
+            assert.equal(records.get('stop-outcome').outcome,'accepted');
+            assert.deepEqual(watched.failed.map(event => event.expected),rejectOldSession ? [true] : []);
             assert.equal(watched.console.some(event => event.type === 'error' && !event.expected),false);
           } finally {
             await step('close the private context', () => context.close(), 12_000);
@@ -313,7 +435,7 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
         }), 90_000);
       }
     } finally {
-      await step('drain the Edge job', () => edge?.close(), 25_000);
+      await step('drain the Chromium session', () => edge?.close(), 25_000);
       await step('remove the private profile', profile.remove);
     }
   });

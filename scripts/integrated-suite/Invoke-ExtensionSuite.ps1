@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 if ('13.12' -in $Case) {
     throw 'Case 13.12 is the manual N15 browser handoff. See vscode-extension.md in scripts/integrated-suite.'
 }
-$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..18 | Where-Object { $_ -ne 12 } | ForEach-Object {"13.$_"}))
+$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..20 | Where-Object { $_ -ne 12 } | ForEach-Object {"13.$_"}))
 if ($PSBoundParameters.ContainsKey('Case')) {
     if (!$Case.Count) { throw 'empty_case_selection: select at least one editor case.' }
     foreach ($id in $Case) {
@@ -92,16 +92,17 @@ foreach ($id in $cases) {
             'home/AppData/Local', 'home/AppData/Roaming')) {
         Add-OwnedDirectory (Join-Path $folder $relative)
     }
-    if ($id -in @('13.1', '13.5', '13.7', '13.10')) {
+    if ($id -in @('13.1', '13.5', '13.7', '13.10', '13.20')) {
         $fixtureNames[$id] = 'editor-fixture-' + [Guid]::NewGuid().ToString('N')
         foreach ($relative in @('fixture', "fixture/$($fixtureNames[$id])", 'fixture/data')) {
             Add-OwnedDirectory (Join-Path $folder $relative)
         }
     }
-    if ($id -in '13.11','13.16') {
+    if ($id -in '13.11','13.16','13.19') {
         $slots = @('records-a','records-b')
         if ($id -eq '13.16') {
             $slots = @('records-a')
+            Add-OwnedDirectory (Join-Path $folder 'peer')
             foreach ($relative in 'reader','reader/profile','reader/profile/User','reader/extensions','reader/shared','reader/home','reader/home/AppData','reader/home/AppData/Local','reader/home/AppData/Roaming') {
                 Add-OwnedDirectory (Join-Path $folder $relative)
             }
@@ -116,6 +117,7 @@ foreach ($id in $cases) {
             }
         }
     }
+    if ($id -eq '13.20') { Add-OwnedDirectory (Join-Path $folder 'home/.codex') }
     if ($id -eq '13.18') { Add-OwnedDirectory (Join-Path $folder 'untrusted-folder') }
     if ($id -eq '12.5') {
         foreach ($relative in @('home/AppData/Local/AIRK', 'home/AppData/Local/AIRK/install-pointer')) {
@@ -179,7 +181,7 @@ if ('13.1' -in $cases) {
     }
 }
 $recordFixtureCleanup = @{}
-foreach ($id in $cases | Where-Object { $_ -in '13.11','13.16' }) {
+foreach ($id in $cases | Where-Object { $_ -in '13.11','13.16','13.19' }) {
     $cleanupReceipt = Join-Path $run "$id/records-fixture-cleanup.json"
     $paths = @($recordFixtures[$id] | ForEach-Object { Get-AirkCheckedPath (Join-Path $run "$id/$($_.slot)") $run })
     $removable = if (Test-Path -LiteralPath $cleanupReceipt -PathType Leaf) {

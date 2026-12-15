@@ -10,7 +10,12 @@ const { catalogRows, createFixtureIndex } = require('./extension-fixture.cjs');
 const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, reviewClass } =
     require('./records-cases.cjs');
 
-const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
+const WORKBENCH = 'document.title.includes("Workbench") && document.visibilityState === "visible"';
+const { assertPassage, indexedFile, privateAgentTargets, assertProjectNames } = require('./suite-assertions.cjs');
+const SEARCH = 'form[role="search"]';
+const PAGE_TAB = 'nav[aria-label="Workbench pages"] a';
+const SEARCH_INPUT = SEARCH + ' input[type="search"][aria-label="Search this project"]';
+const RESULT = 'ul[aria-label="Search results"] > li';
 const MANAGEMENT = 'document.title === "AIRK Management" && document.visibilityState === "visible"';
 const HELP = 'document.title === "AIRK Help" && !!document.querySelector("#help")';
 const RECORDS = 'section[aria-label="Review decisions"]';
@@ -97,8 +102,8 @@ async function renderer(c, expression, label) {
         throw new CaseError('product failure', label + ' was not observed in the activated window');
     }
 }
-async function boot(c, { workspace, fixtureHome, extraPath, persistent, installed = c.installed } = {}) {
-    const observed = await c.open(workspace, installed, { fixtureHome, extraPath, persistent });
+async function boot(c, { workspace, fixtureHome, extraPath, persistent, peerWorkspace, installed = c.installed } = {}) {
+    const observed = await c.open(workspace, installed, { fixtureHome, extraPath, persistent, peerWorkspace });
     await c.record('activation-' + c.windows, observed);
     return observed;
 }
@@ -128,6 +133,12 @@ function settledSearchAfterBusy(events, query) {
     return busy >= 0 && busy < sessions.length - 1 ? sessions.at(-1) : undefined;
 }
 
+function assertNativeCitation(native, path, start, end, revision) {
+    expect(rows(body(native)).some(row => row.citation?.path === path && row.citation.start_line === start &&
+        row.citation.end_line === end && (row.publication?.token ?? row.publication) === revision),
+        'Independent search did not report the same file, lines and revision');
+}
+
 async function searchParity(c, query, label, workspace = c.input.munarium) {
     const view = await workbenchSearch(c, query);
     await c.record(label + '-view', view);
@@ -142,51 +153,74 @@ async function searchParity(c, query, label, workspace = c.input.munarium) {
     expect(comparison.code === 0, comparison.stderr.trim() || 'Whole native search responses differ');
     for (const hit of rows(body(observation.response))) expect(hit.citation?.path && hit.citation.start_line > 0 &&
         (hit.publication?.token || typeof hit.publication === 'string'), 'Missing native path, line or revision');
+    const known = c.input.queries.search.find(item => item.query === query);
+    if (known && workspace === c.input.munarium) {
+        const hit = view.results.find(row => row.origin?.source_relative_path === known.path);
+        expect(hit, 'Search omitted the known fixture file ' + known.path);
+        expect(hit.origin.publication.token === await indexedFile(c.cli.bind(c), c.input.index.id, known.path),
+            'Search used a stale indexed revision for ' + known.path);
+        assertNativeCitation(cli, known.path, hit.startLine, hit.endLine, hit.origin.publication.token);
+        const locator = ' · ' + known.path + ' · ' + (hit.startLine === hit.endLine ? 'line ' + hit.startLine : 'lines ' + hit.startLine + '–' + hit.endLine);
+        await readView(c, WORKBENCH, '[...document.querySelectorAll(' + JSON.stringify(RESULT + ' .wb-locator') +
+            ')].some(node=>node.textContent.includes(' + JSON.stringify(locator) + '))','rendered path and line range of the fixture result');
+    }
     const scoring = cli._meta?.[SCORING];
     if (scoring?.state === 'scored') {
         expect(isDeepStrictEqual(view.codeScoring?.scored, scoring.scored), 'Scored rows differ from the CLI');
     }
-    const order = await readView(c, WORKBENCH, '[...document.querySelectorAll(".wb-results .wb-locator")].map(el => el.textContent)', 'displayed citation order');
+    const order = await readView(c, WORKBENCH, '[...document.querySelectorAll(' + JSON.stringify(RESULT + ' .wb-locator') + ')].map(el => el.textContent)', 'displayed citation order');
     return { view, cli, order };
 }
 
 async function citation(c, view) {
-    const selector = '.wb-results .wk-result-title:not(:disabled)';
-    const first = 'document.querySelector(' + JSON.stringify(selector) + ')';
-    const id = await readView(c, WORKBENCH, first + '?.closest("[data-result-id]")?.dataset.resultId', 'rendered citation identity');
-    const hit = view.results.find(row => row.id === id);
-    expect(hit?.origin?.source_relative_path && hit.startLine > 0, 'Rendered citation has no retained origin');
-    const button = first + '?.closest("[data-result-id]")?.dataset.resultId === ' + JSON.stringify(id);
-    await c.ui.dispatch(WORKBENCH, button, '(()=>{if(!(' + button + '))return false;' + first + '.click();return true;})()');
+    const expected = c.input.queries.search[0];
+    const hit = view.results.find(row => row.origin?.source_relative_path === expected.path);
+    expect(hit?.startLine > 0 && hit.endLine >= hit.startLine, 'Search omitted the seeded file or line range');
+    const file = path.join(c.input.munarium, expected.path);
+    const revision = await indexedFile(c.cli.bind(c), c.input.index.id, expected.path);
+    const cli = await c.cli(['search','--args',JSON.stringify({query:expected.query,limit:32,max_bytes:65536})],{cwd:c.input.munarium});
+    assertNativeCitation(cli, expected.path, hit.startLine, hit.endLine, revision);
+    const source = await fs.readFile(file, 'utf8');
+    const locator = ' · ' + expected.path + ' · ' + (hit.startLine === hit.endLine
+        ? 'line ' + hit.startLine : 'lines ' + hit.startLine + '–' + hit.endLine);
+    const row = '[...document.querySelectorAll(' + JSON.stringify(RESULT) + ')].find(row=>row.querySelector(".wb-locator")?.textContent.endsWith('
+        + JSON.stringify(locator) + '))';
+    const control = row + '?.querySelector("[data-help-action=open-citation]:not(:disabled)")';
+    await readView(c, WORKBENCH, '!!(' + control + ')', 'search result with the expected locator');
+    await c.ui.dispatch(WORKBENCH, '!!(' + control + ')', control + '.click()');
+    const expectedPassage = {path: expected.path, revision, text: source};
+    const shown = await readView(c, WORKBENCH, row + '?.querySelector(".passage > pre")?.textContent', 'inline indexed passage');
+    assertPassage({path: expected.path, revision: hit.origin.publication.token, text: shown,
+        start: hit.startLine, end: hit.endLine}, expectedPassage);
+    const fileButton = row + ' && [...(' + row + ').querySelectorAll(".passage button:not(:disabled)")].find(b=>b.textContent.trim()==="Open file")';
+    await c.ui.dispatch(WORKBENCH, '!!(' + fileButton + ')', '(' + fileButton + ').click()');
     const location = await c.ui.until(async () => {
         const value = await c.request('editor');
-        return samePath(value?.path, path.resolve(hit.root, hit.origin.source_relative_path)) && value.line === hit.startLine && value;
-    }, 'selected citation opened its exact source and line', 7000);
-    await c.record('citation', { result: hit, location });
+        return samePath(value?.path, file) && value.line === hit.startLine && value;
+    }, 'Open file selected the seeded source and line', 7000);
+    await c.record('citation', { result: hit, location, revision });
 }
 
-async function workbenchSearch(c, query, { selection = false, timeout = 30_000 } = {}) {
+async function workbenchSearch(c, query, { selection = false, timeout = 30_000, view = WORKBENCH } = {}) {
     await c.command('airk.workbench2.open');
-    await listen(c, WORKBENCH, 'state', '__airkSuiteWorkbench');
+    await listen(c, view, 'state', '__airkSuiteWorkbench');
     if (selection) {
         const symbol = c.input.queries.symbols.find(item => item.id === 'function');
         await c.request('select', { file: path.join(c.input.munarium, c.input.queries.files.source.path), line: symbol.line, identifier: symbol.name });
         await c.command('airk.workbench2.searchSelection');
     } else {
-        const visible = 'input[aria-label="Search project indexes"]';
-        const visibleForm = (await c.ui.document(WORKBENCH, '!!document.querySelector(' + JSON.stringify(visible) + ')'))?.value;
-        const field = visibleForm ? visible : '#query';
-        await setInput(c, WORKBENCH, field, query);
-        await click(c, WORKBENCH, visibleForm ? '.wb-search button[type="submit"]' : '#search button[type="submit"]');
+        await click(c, view, PAGE_TAB, 'Search');
+        await setInput(c, view, SEARCH_INPUT, query);
+        await click(c, view, SEARCH + ' button[type="submit"]', 'Search');
     }
-    return await readView(c, WORKBENCH,
+    return await readView(c, view,
         '(' + settledSearchAfterBusy.toString() + ')(' + observations('__airkSuiteWorkbench') + ', ' + JSON.stringify(query) + ')',
         'fresh Workbench search completion', timeout);
 }
 
 async function openRecords(c) {
     await c.command('airk.workbench2.open');
-    await click(c, WORKBENCH, 'nav[aria-label="Workbench pages"] .wk-nav-label', 'Records');
+    await click(c, WORKBENCH, PAGE_TAB, 'Records');
     await readView(c, WORKBENCH, 'document.querySelector(' + JSON.stringify('[aria-label="Records"]') +
         ')?.checkVisibility()', 'project Records');
 }
@@ -216,14 +250,27 @@ async function saveNote(c, query) {
     await c.record('workbench-search', { query, results: view.results, searchRead: view.searchRead, error: view.error });
     expect(view.searchRead?.response && !view.searchRead.response.isError && view.results?.length > 0 && !view.error,
         view.error || 'Workbench did not return a successful, citable search response');
-    const selector = '.wb-results .wk-result-add:not(:disabled)[aria-pressed="false"]';
-    const first = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    const known = c.fixture ? 'observatory.md' : c.input.queries.search.find(item => item.query === query)?.path;
+    expect(known, 'The review needs an independently named fixture file');
+    const selector = '[data-help-action="add-to-context"]:not(:disabled):not([aria-pressed="true"])';
+    const first = '[...document.querySelectorAll(' + JSON.stringify(RESULT) + ')].find(row=>' +
+        'row.querySelector(".wb-locator")?.textContent.includes(' + JSON.stringify(' · ' + known + ' · ') +
+        ') && row.querySelector(' + JSON.stringify(selector) + '))?.querySelector(' + JSON.stringify(selector) + ')';
     await readView(c, WORKBENCH, '!!' + first, 'add cited result to context');
     await c.ui.dispatch(WORKBENCH, '!!' + first, '(()=>{' + first + '.click();return true;})()');
     const attached = await readView(c, WORKBENCH, observations('__airkSuiteWorkbench') +
         '?.at(-1)?.state.composer.items.find(item=>!item.removed)', 'attached citation from the native read');
     const hit = view.results.find(result => result.id === attached.id);
     expect(hit, 'The cited composer item did not come from the settled search');
+    const revision = await indexedFile(c.cli.bind(c), c.fixture?.index ?? c.input.index.id, known);
+    const cli = await c.cli(['search','--args',JSON.stringify({query,limit:32,max_bytes:65536})],
+        {cwd:c.fixture?.source ?? c.input.munarium});
+    assertNativeCitation(cli, known, hit.startLine, hit.endLine, revision);
+    expect(hit.origin.source_relative_path === known && hit.origin.publication.token === revision,
+        'Saved citation differs from the independently named fixture file and revision');
+    expect(attached.origin?.source_relative_path === known && attached.origin?.publication?.token === revision &&
+        attached.lines?.first === hit.startLine && attached.lines?.last === hit.endLine,
+        'Saved attachment changed the independently verified file, revision or selected lines');
     await openRecords(c);
     const formOpen = (await c.ui.document(WORKBENCH, 'document.querySelector(' + JSON.stringify(RECORDS) + ')?.checkVisibility()'))?.value;
     if (!formOpen) await click(c, WORKBENCH, '[aria-label="Records"] button', 'New decision');
@@ -273,6 +320,163 @@ async function reopenNote(c, saved) {
         JSON.stringify(saved.note) + ')', 'saved note text');
     await c.record('reopened-review', reopen);
     return citation;
+}
+
+async function openFromSidebar(c) {
+    const before = await c.request('workbenchTabs');
+    await click(c, 'renderer', '.activitybar [aria-label^="AIRK"][role="tab"], .activitybar [aria-label^="AIRK"][role="button"]');
+    const sidebar = '.part.sidebar .monaco-list-row';
+    await renderer(c, '[...document.querySelectorAll(' + JSON.stringify(sidebar) +
+        ')].some(row=>row.getClientRects().length && row.textContent.trim()==="Open Workbench")', 'AIRK setup side bar');
+    expect(isDeepStrictEqual(await c.request('workbenchTabs'), before), 'Activity Bar opened an editor before Open Workbench');
+    await click(c, 'renderer', sidebar, 'Open Workbench');
+    await readView(c, WORKBENCH, 'true', 'Workbench opened from setup');
+    await c.command('airk.workbench2.open');
+    const tabs = await c.request('workbenchTabs');
+    expect(tabs.length === 1 && tabs[0].active, 'Open Workbench did not focus the existing editor');
+    return tabs;
+}
+
+async function sharedProfileWindows(c, fixture, workspace) {
+    const secondWorkspace = c.input.munarium;
+    const peer = new EditorCase({...c.input,run:c.directory},'peer');
+    const privateView = projects => WORKBENCH + ' && ' + JSON.stringify(projects) +
+        '.includes(document.querySelector("select[aria-label=Project]")?.value)';
+    const searchBoth = async phase => {
+        for (const [client, root, index, projectName, query, relative] of [
+            [c,workspace,fixture.indexes[0].id,fixture.name,'brass telescope','observatory.md'],
+            [peer,secondWorkspace,c.input.index.id,'munarium',c.input.queries.search[0].query,c.input.queries.search[0].path],
+        ]) {
+            const native = await c.cli(['--root',root,'scope','resolve'],{cwd:root});
+            const projects = native.selection?.project_ids ?? native.default?.index_set_ids ?? [];
+            const indexes = new Set(native.selection?.index_ids ?? native.default?.index_ids ?? []);
+            for (const project of native.default?.index_set_ids ?? []) {
+                const memberships = await c.cli(['library','list','--kind','memberships','--set',project,'--all']);
+                for (const member of catalogRows(memberships,c.input.health.observation.catalog_clock.namespace,'membership')) {
+                    indexes.add(member.index_id);
+                }
+            }
+            expect(projects.length && indexes.has(index) && indexes.size === 1,'Independent window scope differed from ' + index);
+            const result = await workbenchSearch(client,query,{view:privateView(projects)});
+            const members = body(result.searchRead?.response)?.members?.map(row=>row.index_id);
+            expect(!result.error && isDeepStrictEqual(members,[index]) &&
+                result.results.some(row=>row.origin.index_id===index && row.origin.source_relative_path===relative) &&
+                result.results.every(row=>indexes.has(row.origin.index_id)),
+                'Shared-profile search used the other window scope');
+            await c.record(phase+'-'+projectName,{scope:native,indexes:[...indexes],results:result.results});
+        }
+    };
+    let peerReady = false, changed = false;
+    const leaf = path.basename(secondWorkspace);
+    const peerRenderer = '!!document.querySelector(".monaco-workbench") && document.title.includes(' + JSON.stringify(leaf) + ')';
+    try {
+        await boot(c,{workspace,persistent:true,peerWorkspace:secondWorkspace});
+        await c.code(['--new-window',secondWorkspace,'--extensionDevelopmentPath',
+            path.join(__dirname,'extension-driver')], {
+            AIRK_INTEGRATED_PERSISTENT_WINDOW:'1', AIRK_INTEGRATED_PEER_WORKSPACE:secondWorkspace,
+            AIRK_INTEGRATED_PEER_MAILBOX:peer.directory,
+        });
+        peer.ui = c.ui;
+        peer.exited = c.exited;
+        const ready = await peer.waitReady();
+        peer.driverPid = ready.pid;
+        peerReady = true;
+        const opened = await peer.request('extension');
+        expect(opened.folders.length === 1 && samePath(opened.folders[0],secondWorkspace),
+            'The joined window did not open the requested workspace');
+        const second = await c.ui.until(()=>c.ui.document(peerRenderer,'document.title','page'),'second window in the existing instance');
+        expect(second.target?.id,'The first debugger did not discover the joined window');
+        await searchBoth('shared-before');
+        const target = ['scope','default','--workspace',workspace];
+        await c.cli([...target,'--set',fixture.project]);
+        changed = true;
+        await searchBoth('shared-default');
+        await peer.reload();
+        await searchBoth('shared-reloaded');
+        await withStoppedService(c,async start=>{
+            await start();
+            await searchBoth('shared-restarted');
+        });
+    } finally {
+        try {
+            if (changed) await c.cli(['scope','default','--workspace',workspace]);
+            if (peerReady) {
+                await peer.request('closePeer');
+                await c.ui.until(async()=>!await c.ui.document(peerRenderer,'true','page'),'shared-profile peer closed');
+            }
+            await c.close();
+        } catch (error) {
+            c.fixtureWindowUnverified = true;
+            throw error;
+        }
+    }
+}
+
+async function connectPrivateAgent(c) {
+    const workspace = path.join(c.directory,'fixture',c.fixtureName);
+    expect(/^editor-fixture-[a-f0-9]{32}$/.test(c.fixtureName ?? '') && !samePath(workspace,c.input.munarium),
+        'Agent connection requires the private fixture workspace');
+    const inventory = await c.cli(['service','inventory']);
+    const locations = inventory.inventory?.locations?.filter(row=>row.kind==='state');
+    requireInput(locations?.length === 1 && path.isAbsolute(locations[0].path),'The CLI omitted the bound service runtime');
+    const runtime = ['--runtime-dir',locations[0].path];
+    const inspect = async () => {
+        const manual = await c.cli(['agents','manual','--client','codex','--project-folder',workspace,...runtime],{cwd:workspace});
+        const hooks = await c.cli(['agents','hooks','status','--client','codex','--development',...runtime],{cwd:workspace});
+        return privateAgentTargets(c.directory,[manual.file,hooks.file]);
+    };
+    const files = await inspect();
+    expect(samePath(files[0],path.join(workspace,'.codex','config.toml')) &&
+        samePath(files[1],path.join(c.directory,'home','.codex','hooks.json')),'Native command reported unexpected Codex targets');
+    await fs.mkdir(path.dirname(files[0]));
+    await fs.writeFile(files[0],'# Private fixture connection settings\n',{flag:'wx'});
+    await fs.writeFile(files[1],'{"hooks":{}}\n',{flag:'wx'});
+    const read = async () => {
+        const observed = await inspect();
+        expect(observed.every((file,i)=>samePath(file,files[i])),'Agent connection targets changed after review');
+        return Promise.all(observed.map(file=>fs.readFile(file)));
+    };
+    const before = await read();
+    const opened = await boot(c,{workspace,persistent:true});
+    expect(opened.folders.length === 1 && samePath(opened.folders[0],workspace),'The editor opened a different project');
+    const action = async choice => {
+        const invoked = c.command('airk.setupAgent');
+        void invoked.catch(()=>{});
+        await c.ui.quickPick('Codex','Connect an agent to ' + path.basename(workspace));
+        const dialog = '.monaco-dialog-box:has(.monaco-button)';
+        await renderer(c,'[...document.querySelectorAll(' + JSON.stringify(dialog) + ')].some(box=>box.getClientRects().length && ' +
+            '[...box.querySelectorAll(".monaco-button")].some(button=>button.textContent.trim()==="Connect") && ' +
+            '[...box.querySelectorAll(".monaco-button")].some(button=>button.textContent.trim()==="Cancel"))','Connect and Cancel review');
+        expect(isDeepStrictEqual(await read(),before),'Settings changed before connection confirmation');
+        await click(c,'renderer',dialog+' .monaco-button',choice);
+        if (choice === 'Connect') {
+            let finished = false;
+            void invoked.then(()=>{ finished = true; },()=>{ finished = true; });
+            const notices = '.notification-toast,.notification-list-item';
+            const target = '[...document.querySelectorAll(' + JSON.stringify(notices) + ')]' +
+                '.some(note=>note.getClientRects().length && note.innerText.includes(' +
+                JSON.stringify('is configured for ' + workspace) + ') && ' +
+                '[...note.querySelectorAll(".monaco-button")].some(button=>button.textContent.trim()==="Not now"))';
+            const step = await c.ui.until(async () => {
+                if (finished) return 'finished';
+                return (await c.ui.workbench(target))?.value && 'folder default';
+            }, 'connection finished or offered the folder default', 12000);
+            if (step === 'folder default') {
+                await click(c,'renderer','.notification-toast .monaco-button,.notification-list-item .monaco-button','Not now');
+            }
+        }
+        await invoked;
+    };
+    await action('Cancel');
+    expect(isDeepStrictEqual(await read(),before),'Cancel changed the private settings file bytes');
+    await action('Connect');
+    const after = await read();
+    expect(!after[0].equals(before[0]),'Connect did not change the project settings file');
+    const listed = await c.cli(['agents','list','--project-folder',workspace,'--no-user',...runtime],{cwd:workspace});
+    expect(listed.entries?.some(row=>samePath(row.file,files[0]) && row.serverKey==='airk'),
+        'Independent connection check did not report the private project entry');
+    const hashes = pair => pair.map(bytes=>createHash('sha256').update(bytes).digest('hex'));
+    await c.record('private-agent-files',{files,before:hashes(before),after:hashes(after),cancelUnchanged:true});
 }
 
 async function projectViews(c, expected) {
@@ -595,11 +799,7 @@ const cases = {
     async '13.1'(c) {
         await boot(c, { workspace: c.input.munarium });
         await status(c, 'AIRK');
-        await c.command('workbench.view.extension.airk');
-        await readView(c, WORKBENCH, 'true', 'Activity Bar opens the Workbench editor');
-        await c.command('airk.workbench2.open');
-        const tabs = await c.request('workbenchTabs');
-        expect(tabs.length === 1 && tabs[0].active, 'Activity Bar and command must share one active editor panel');
+        const tabs = await openFromSidebar(c);
         await c.record('workbench-tabs', tabs);
         await c.record('single-folder', await projectViews(c, [c.input.index.name]));
         await c.takeScreenshot('single-folder');
@@ -644,6 +844,12 @@ const cases = {
         const view = await workbenchSearch(c, query, { selection: true });
         await c.record('selection-view', { query, results: view.results, searchRead: view.searchRead, error: view.error });
         expect(view.searchRead?.response && !view.error, view.error || 'Selection search did not return its complete native result');
+        const source = c.input.queries.files.source.path;
+        const revision = await indexedFile(c.cli.bind(c), c.input.index.id, source);
+        const definition = c.input.queries.symbols.find(item => item.id === 'function');
+        expect(view.results.some(row => row.origin?.source_relative_path === source &&
+            row.origin.publication.token === revision && row.startLine <= definition.line && row.endLine >= definition.line),
+            'Selection search omitted the independently named definition and revision');
         const editor = await c.record('selection-editor', view.searchRead.response);
         const cli = await c.cli(['find', '--args', JSON.stringify({
             query, limit: 32, max_bytes: 65536, detail: true,
@@ -655,7 +861,7 @@ const cases = {
     },
     async '13.5'(c) {
         const { workspace, query } = await coveringWorkspace(c);
-        await boot(c, { workspace });
+        await boot(c, { workspace, persistent:true });
         const saved = await saveNote(c, query);
         await reopenNote(c, saved);
         await c.takeScreenshot('reopened-note');
@@ -796,12 +1002,14 @@ const cases = {
         await withStoppedService(c, async start => {
             const next = c.input.queries.search[2].query;
             try {
-                const interrupted = await workbenchSearch(c, next, { timeout: 9000 });
-                await c.record('interrupted', interrupted);
-                await c.record('native-failure', interrupted.searchRead ?? { error: interrupted.error });
+                await c.command('airk.workbench2.open');
+                await click(c, WORKBENCH, PAGE_TAB, 'Search');
+                const stopped = await readView(c, WORKBENCH, '(()=>{const field=document.querySelector(' +
+                    JSON.stringify(SEARCH_INPUT) + ');const heading=[...document.querySelectorAll("h2,h3")].find(node=>' +
+                    'node.textContent==="Start AIRK Service" && node.checkVisibility());return heading && field?.disabled && ' +
+                    '{heading:heading.textContent,reason:heading.parentElement.innerText};})()','Search blocked by the stopped service');
+                await c.record('native-failure', stopped);
                 await c.takeScreenshot('interrupted');
-                expect(interrupted.query === next && interrupted.error && !interrupted.busy, 'Workbench did not report the interrupted query');
-                expect(!interrupted.results.length, 'Failed search displayed an unrelated citation');
             } finally {
                 await start();
             }
@@ -828,8 +1036,7 @@ const cases = {
         expect(!commands.some(row => row.command.startsWith('airk.explorer.') || row.command === 'airk.workbench.focus'),
             'retired_view_command');
         await boot(c,{workspace:c.input.munarium});
-        await click(c,'renderer','.activitybar [aria-label^="AIRK"][role="tab"], .activitybar [aria-label^="AIRK"][role="button"]');
-        await readView(c,WORKBENCH,'document.visibilityState === "visible"','main Workbench from the activity bar');
+        await openFromSidebar(c);
         await c.takeScreenshot('activity-bar-workbench');
     },
     async '13.14'(c) {
@@ -886,10 +1093,10 @@ const cases = {
                     return health?.instance && health.instance !== before.instance; },'replacement service ready',90_000);
                 stopped = false;
                 const reconnect = await readView(c,MANAGEMENT,'(() => {const buttons=[...document.querySelectorAll("button:not(:disabled)")];' +
-                    'return buttons.some(b=>b.textContent==="Reconnect") ? "needed" : buttons.some(b=>b.textContent==="Review Stop") && "ready";})()',
+                    'return buttons.some(b=>b.textContent==="Reconnect") ? "needed" : buttons.some(b=>b.textContent==="Review stop") && "ready";})()',
                     'Management connection state');
                 if (reconnect === 'needed') await click(c,MANAGEMENT,'button','Reconnect');
-                await readView(c,MANAGEMENT,'window.__airkSuitePanel === performance.timeOrigin && [...document.querySelectorAll("button:not(:disabled)")].some(b=>b.textContent==="Review Stop")',
+                await readView(c,MANAGEMENT,'window.__airkSuitePanel === performance.timeOrigin && [...document.querySelectorAll("button:not(:disabled)")].some(b=>b.textContent==="Review stop")',
                     'same Management panel reconnected');
                 await c.takeScreenshot(action + '-reconnected');
             } finally {
@@ -921,7 +1128,7 @@ const cases = {
                         const result = body(view.searchRead.response);
                         const members = result.members?.map(m=>m.index_id) ?? result.publications?.members?.map(m=>m.index_id);
                         expect(isDeepStrictEqual(members,[fixture.indexes[0].id]),'search_scope_mismatch');
-                        const label = await readView(c,WORKBENCH,'document.querySelector(".wk-project-tree strong")?.textContent','displayed search scope');
+                        const label = await readView(c,WORKBENCH,'document.querySelector("select[aria-label=Project] option:checked")?.textContent','displayed search scope');
                         expect(label.trim() === fixture.name && !/prj_[a-f0-9]{32}/.test(label),'project_display_name_mismatch');
                         await c.record('concurrent-search',{label,members,read:view.searchRead});
                     })(),
@@ -933,7 +1140,47 @@ const cases = {
                 c.fixtureWindowUnverified = closed.some(r => r.status === 'rejected');
                 expect(!c.fixtureWindowUnverified,'private_reader_window_cleanup_failed');
             }
+            await sharedProfileWindows(c, fixture, workspace);
         });
+    },
+    async '13.19'(c) {
+        const dirs = c.input.recordFixtures[c.id].map(slot => ({...slot, directory:path.join(c.directory,slot.slot)}));
+        const cleanup = [];
+        const lane = prefix => ({...c, cli:c.cli.bind(c), record:(label,value)=>{
+            if (label === 'records-fixture-cleanup') cleanup.push(value);
+            return c.record(prefix + '-' + label,value);
+        }, get fixtureWindowUnverified(){return c.fixtureWindowUnverified;}});
+        try {
+            await withRecordProject(lane('first-project'),[dirs[0]], first =>
+            withRecordProject(lane('second-project'),[dirs[1]], async second => {
+                const folders = dirs.map(slot=>path.join(slot.directory,'fixture',slot.fixtureName));
+                const workspace = path.join(c.directory,'can-read.code-workspace');
+                await fs.writeFile(workspace,JSON.stringify({folders:folders.map(path=>({path}))}),{flag:'wx'});
+                try {
+                    const opened = await boot(c,{workspace});
+                    expect(opened.folders.length === 2 && folders.every(folder=>opened.folders.some(root=>samePath(root,folder))),
+                        'The editor missed a private workspace folder');
+                    expect(first.project !== second.project,'Two independently created projects are required');
+                    await c.record('can-read-control',[first,second].map(item=>({project:item.project, folders:item.indexes.map(index=>index.name)})));
+                    await c.command('airk.workbench2.open');
+                    await setInput(c,WORKBENCH,'textarea[data-help-action="message"]','Suite preview only, do not send');
+                    await click(c,WORKBENCH,'button[data-help-action="prepare-turn"]','Preview outgoing turn');
+                    const value = await readView(c,WORKBENCH,
+                        '[...document.querySelectorAll("dl.reviewed dt")].find(node=>node.textContent==="Can read")?.nextElementSibling?.textContent',
+                        'the reviewed Can read field');
+                    const names = value.split(',').map(name=>name.trim()).sort();
+                    assertProjectNames(value,[first.name,second.name]);
+                    await c.record('can-read',{names});
+                } finally {
+                    await c.close().catch(error=>{ c.fixtureWindowUnverified = true; throw error; });
+                }
+            }));
+        } finally {
+            await c.record('records-fixture-cleanup',{removable:cleanup.length===2 && cleanup.every(result=>result.removable),projects:cleanup});
+        }
+    },
+    async '13.20'(c) {
+        await connectPrivateAgent(c);
     },
     async '13.18'(c) {
         const folder = path.join(c.directory, 'untrusted-folder');
@@ -994,12 +1241,14 @@ const cases = {
         const names = projectIds.map(id => projects.find(project => project.id === id)?.name);
         expect(names.length && names.every(Boolean) && isDeepStrictEqual(active.selection.index_ids,selection.index_ids),
             'display_scope_catalog_mismatch');
-        const displayed = (await readView(c,WORKBENCH,'document.querySelector(".wk-project-tree strong")?.textContent',
-            'resolved scope label')).trim();
-        expect(displayed === names.join(', ') && !/(?:idx|prj)_[a-f0-9]{32}/i.test(displayed),'scope_display_name_mismatch');
+        const displayed = await readView(c,WORKBENCH,
+            '(()=>{const option=document.querySelector("select[aria-label=Project] option:checked");' +
+            'return option && {id:option.value,name:option.textContent.trim()};})()', 'resolved scope label');
+        expect(displayed.name === names[projectIds.indexOf(displayed.id)] && !/(?:idx|prj)_[a-f0-9]{32}/i.test(displayed.name),
+            'scope_display_name_mismatch');
         await c.record('displayed-scope',{displayed,projectIds,indexIds:selection.index_ids});
         await c.takeScreenshot('covering-index');
     },
 };
 
-module.exports = { cases, saveNote, coveringWorkspace, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH };
+module.exports = { cases, saveNote, coveringWorkspace, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH, SEARCH_INPUT, PAGE_TAB };

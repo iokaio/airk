@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Edge) -or [IO.Path]::GetFileName($Edge) -ne 'msedge.exe') {
     throw 'Name the browser explicitly with -Edge <path to msedge.exe>.'
 }
-$cases = @('4.9'; (1..13 | ForEach-Object { "5.$_" }); (1..12 | ForEach-Object { "6.$_" }))
+$cases = @('4.9'; (1..13 | ForEach-Object { "5.$_" }); (1..14 | ForEach-Object { "6.$_" }))
 if ($PSBoundParameters.ContainsKey('Case')) {
     if (!$Case.Count) { throw 'empty_case_selection: select at least one browser case.' }
     foreach ($id in $Case) {
@@ -91,7 +91,7 @@ $startFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpac
 foreach ($directory in @((Join-Path $root 'temp'), $base, $run, $profile, $tmp)) { Add-Directory $directory }
 foreach ($id in $cases) { Add-Directory (Join-Path $run $id) }
 $recordFixtures = @{}
-foreach ($id in $cases | Where-Object { $_ -in '4.9','6.6','6.10','6.11','6.12' }) {
+foreach ($id in $cases | Where-Object { $_ -in '4.9','6.6','6.10','6.11','6.12','6.13' }) {
     $slots = @('records-a','records-b')
     if ($id -eq '4.9') { $slots += 'load-writer' }
     $recordFixtures[$id] = @(foreach ($slot in $slots) {

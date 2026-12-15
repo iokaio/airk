@@ -62,7 +62,7 @@ export async function mintBrowserEntry({ signInAirk, origin, cwd, project, runti
     if (!isEntry(entry, origin)) throw Error('The debug client did not issue a valid browser entry');
     proof = new URL(entry).searchParams.get('l');
     pendingSecrets.add(proof);
-    return { entry, close, issued: performance.now() };
+    return { entry, close, pid: child.pid, issued: performance.now() };
   } catch {
     await close();
     throw Error('The debug client did not issue a browser entry over its private pipe');

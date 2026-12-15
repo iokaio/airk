@@ -7,7 +7,7 @@ Use the separately authenticated native service installer and the reviewed unive
 .\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 -Case '13.1','13.2','13.3','13.6'
 ```
 
-Case 13.1 opens the Activity Bar entry and checks the singleton Workbench editor. The search and citation cases compare native results and open the selected source path and line. Case 13.6 opens Help without a folder and looks up a native tool definition. The other cases in [the driver](extension-cases.cjs) cover multi-root scope, selection search, saved records, restart and isolated uninstall. Select the service-removal case separately on its designated disposable installation.
+Case 13.1 opens the AIRK setup side bar, then uses **Open Workbench** and checks that opening it again focuses the same editor. The search and citation cases compare native results and open the selected source path and line. Case 13.6 opens Help without a folder and looks up a native tool definition. The other cases in [the driver](extension-cases.cjs) cover multi-root scope, selection search, saved records, restart and isolated uninstall. Select the service-removal case separately on its designated disposable installation.
 
 ## 13.12 browser import handoff
 
