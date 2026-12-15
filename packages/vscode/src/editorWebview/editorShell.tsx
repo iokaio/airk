@@ -5,6 +5,7 @@ import { contextScoringLines } from '../scoringPresentation';
 import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { EditorRecords } from './editorRecords';
+import { agentReport } from './editorReviews';
 import { indexedVersion } from '../../../ui/src/workbench/search';
 import { presentError } from '../../../ui/src/errorCatalog';
 import { presentationComponents } from '../../../ui/src/presentation';
@@ -110,6 +111,11 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     state.step?.id === 'start' && retained.generation === state.recordScopeGeneration ? retained.project
       : { ...retained.project, members: [] }
   ));
+  // The window keeps a turn when another of its projects is chosen. Its reply belongs to the project that it was sent from.
+  const sent = useRef<{ packet?: string; project?: string }>({}), sentPacket = c.submission?.preview.request?.packet_id;
+  if (sent.current.packet !== sentPacket) sent.current = { packet: sentPacket, project: state.project };
+  else if (state.project && state.project !== sent.current.project) sent.current.project = undefined;
+  const report = reviewProject && sent.current.project === reviewProject.id ? agentReport(c, reviewProject) : undefined;
   const context = useEditorContext({ state, items, send, shown: destination === 'context' && !reviewOpen, open: () => go('context') });
   const evidence = useEditorEvidence({ state, send, shown: destination === 'evidence' && !reviewOpen });
   // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
@@ -236,7 +242,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} showSearch={false} /> : !reviewProject
       ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}
     {reviewProject && <EditorRecords key={reviewProject.id} project={reviewProject} offline={!!searchOff}
-      transferNotice={state.recordTransferNotice} importRecovery={state.recordImportRecovery}
+      transferNotice={state.recordTransferNotice} importRecovery={state.recordImportRecovery} report={report}
       destination={recordsPage ? destination : ''} items={items} send={send} navigation={state.navigation} showItem={key => { context.show(key); go('context'); }}
       search={() => { go('search'); requestAnimationFrame(() => query.current?.focus()); }} records={() => go('records')} />}
   </>;

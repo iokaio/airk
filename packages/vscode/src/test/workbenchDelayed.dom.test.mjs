@@ -103,6 +103,27 @@ function checkoutCatalog(method) {
   }
 }
 
+test('SCR-05 a change review shows what the agent replied until the folders of the window change', options, async () => {
+  const owner = ownerChannel();
+  const report = `[...document.querySelectorAll('.wk-review-choice')].find(node => node.checkVisibility() && node.querySelector('h3')?.textContent === 'Agent report')?.innerText`;
+  await withEditorTurns(owner, async ({ user, session, scope }) => {
+    await sendMessage(user);
+    await user.see(PANE_SAYS('Responding'));
+    await user.press(MENU_ENTRY('Records'));
+    await user.press(`[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`);
+    await user.press(WORK_BUTTON('Review a change against its evidence'));
+    const none = `(${report})?.includes('No completed agent reply in this scope.')`;
+    owner.pushEvent(textDelta('Changed the retry delay.\nThe exporter test passed.'));
+    await user.see(PANE_SAYS('Changed the retry delay.'));
+    await user.see(none);
+    owner.pushEvent({ kind: 'turn', turn: { ...owner.turn(), phase: 'terminal', terminal_kind: 'completed', stop_status: 'not_requested' } });
+    await user.see(`(${report})?.includes('Changed the retry delay.')`);
+    session.scopeSelect = async asked => ({ status: 'scope', scope_identity: '86'.repeat(32), catalog_revision: asked.expected_catalog_revision, expires_at_ms: Date.now() + 3_600_000 });
+    await scope.applyManagementSelection({ project_ids: [project], index_ids: [importer.id] }, { namespace, revision });
+    await user.see(none);
+  });
+});
+
 test('SCR-05 Stay here and Open in a new tab leave an active editor turn alone', options, async () => {
   const owner = ownerChannel();
   let answer = 'Stay here';

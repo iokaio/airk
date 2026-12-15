@@ -5,6 +5,7 @@ import { RecordedActivity } from '../../../admin/src/RecordedActivity';
 import { admittedReviewItems, findListedRecord, readRecordsPage, readSelectedRecord, recordScope, type KnownSpace, type RecordDisplay, type RecordRead } from '../../../admin/src/recordReads';
 import { browserId, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import { caseReason } from '../../../ui/src/workbench/caseReview';
+import type { TurnReport } from '../../../ui/src/workbench/runReview';
 import type { SearchState } from '../workbench/contracts';
 import type { ReviewProject } from '../workbench/reviewIntents';
 import { EditorReview, editorReviewHost, reviewKey, reviewTitle, type ReviewView } from './editorReviews';
@@ -20,12 +21,12 @@ const reviewChoices = [
 ] as const satisfies readonly (readonly [string, ReviewView])[];
 
 export function EditorRecords({ project, destination, items, send, search, showItem, records, navigation, offline,
-  transferNotice, importRecovery }: {
+  transferNotice, importRecovery, report }: {
   project: ReviewProject; destination: string; items: ContextItem[]; send: Send; search(): void; records(): void;
   /** Opens Context at this item. */
   showItem(key: string): void;
   navigation?: SearchState['navigation'];
-  offline: boolean; transferNotice?: string; importRecovery?: string;
+  offline: boolean; transferNotice?: string; importRecovery?: string; report?: TurnReport;
 }) {
   const [selected, select] = useState<string>();
   const [review, setReview] = useState<ReviewView>();
@@ -107,7 +108,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
   function renderReview(view: ReviewView, visible = true) {
     return <EditorReview key={reviewKey(view)} reviewWork={reviewWork}
       view={view} project={project} items={draftItems} send={message => send({ ...message })} search={search}
-      visible={visible} offline={offline} witness={{ project: space, read }} owner={setOwner}
+      visible={visible} offline={offline} report={report} witness={{ project: space, read }} owner={setOwner}
       openRecord={id => { showReview(false); select(id); records(); }} activity={() => {}}
       findDecisions={() => {
         setRecordType(previous => ({ type: 'decision', sequence: (previous?.sequence ?? 0) + 1 }));

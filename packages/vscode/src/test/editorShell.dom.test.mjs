@@ -1382,6 +1382,59 @@ test('SCR-05 names and focuses the witnessed run, each expected case input and b
 });
 
 
+const agentReport = `[...document.querySelectorAll('.wk-review-work .wk-review-choice')].find(node => node.checkVisibility()
+  && node.querySelector('h3')?.textContent === 'Agent report')?.innerText.replace(/\\s+/g, ' ')`;
+const noReport = `(${agentReport})?.includes('No completed agent reply in this scope.')`;
+const endedTurn = (over = {}) => {
+  const { terminal_kind = 'completed', skill = null, packet = '9a'.repeat(16), ...rest } = over;
+  return { submission: { askBeforeEditing: false, client: { id: 'codex', workingDirectory: indexes[0].root },
+      preview: { receipt: {}, request: { packet_id: packet, prompt: 'Check the retry test', skill, history: [], attachment_utf8: '' } } },
+    turn: { phase: 'terminal', terminal_kind, stop_status: 'not_requested', receipt: { click_id: '5c'.repeat(16), packet_id: packet } },
+    transcript: { text: 'The retry test passed on the candidate build.\nCommand: test retry', gap: false }, ...rest };
+};
+
+for (const route of ['Review a change against its evidence', 'Check a recorded run’s result']) {
+  test('SCR-05 shows the last complete agent reply as its statement in: ' + route, { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    try {
+      const { state, user } = await openReviewForm(browser, t, route);
+      const other = 'prj_' + '0a'.repeat(16);
+      const show = (over, extra = {}) => emitter(browser)({ ...state, ...extra, composer: { ...state.composer, ...over } });
+      await user.see(noReport);
+      await show(endedTurn());
+      await user.see(`(${agentReport})?.includes('The retry test passed on the candidate build.')`);
+      const said = await browser.evaluate(agentReport);
+      assert.equal(said, 'Agent report Agent statement The retry test passed on the candidate build.');
+      // The agent's words say nothing about a log that they do not name.
+      await user.choose(reviewField('run', 'log'), 'log');
+      await user.see(`[...document.querySelectorAll('.wk-review-work .wk-wording .wk-badge')].some(node => node.checkVisibility() && node.textContent === 'Indexed source')`);
+      for (const over of [{ transcript: { text: 'The retry test passed.', gap: true } }, { terminal_kind: 'cancelled' }, { terminal_kind: 'failed' },
+        { earlierScope: true }, { skill: { name: 'Help chat', text: 'Use Help.' } },
+        { turn: undefined, transcript: undefined, sending: true }]) {
+        await show(endedTurn(over));
+        await user.see(noReport);
+        await show(endedTurn());
+        await user.see('!' + noReport);
+      }
+      // Another project of the same window. Its own page and, on the way back, the first one show nothing of that turn.
+      const projects = { projects: [...state.projects, { id: other, name: 'Checkout project', indexes: [] }],
+        reviewProjects: [...state.reviewProjects, { ...state.reviewProjects[0], id: other, name: 'Checkout project' }] };
+      await show(endedTurn(), { ...projects, project: other });
+      await user.see('document.querySelector(\'select[aria-label="Project"]\')?.value === ' + JSON.stringify(other));
+      await show(endedTurn(), projects);
+      await user.see('document.querySelector(\'select[aria-label="Project"]\')?.value === ' + JSON.stringify(project));
+      if (!await browser.evaluate('document.querySelector(".wk-review-work")?.checkVisibility() ?? false')) {
+        const chooser = `[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`;
+        await user.press(chooser);
+        await user.press(WORK_BUTTON(route));
+      }
+      await user.see(noReport);
+      await show(endedTurn({ packet: '9b'.repeat(16) }), projects);
+      await user.see('!' + noReport);
+    } finally { await browser.close(); }
+  });
+}
+
 test('SCR-05 stays quiet while a person is still choosing a saved search or workflow guide', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
