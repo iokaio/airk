@@ -52,7 +52,7 @@ async function fixture(run, app = false) {
       import {App} from './app';
       window.requests = [];
       window.fetch = (...args) => { window.requests.push(args); return Promise.reject(Error('Fixture offline')); };
-      window.mount = () => render(h(App,{initialGate:{kind:'none'}}),document.getElementById('app'));
+      window.mount = () => render(h(App,{initialGate:{kind:'none'},browserView:'help'}),document.getElementById('app'));
       window.unmount = () => render(null,document.getElementById('app'));
       window.mount();
     ` : `
@@ -90,7 +90,7 @@ async function fixture(run, app = false) {
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   try {
-    await browser.call('Page.navigate', { url: origin + (app ? '/admin/#help' : '/') });
+    await browser.call('Page.navigate', { url: origin + (app ? '/admin/spaces/service/manage/help' : '/') });
     await browser.observed('document.querySelector(".help-search input")');
     await run(origin);
   } finally {

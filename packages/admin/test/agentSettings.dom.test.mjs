@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The real shell and page in Chromium over a scripted native session. The in-page fake service is test code
-// written from the documented behavior of agent_assist/settings.rs; it is not the Rust owner.
+// The shared settings component over a scripted native session. Its writable form
+// still has validation tests even though browser Management presents read-only policy.
 import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {build} from 'esbuild';
@@ -15,7 +15,7 @@ const css=await readFile(new URL('../src/app.css',import.meta.url),'utf8');
 let browser,server;
 before(async()=>{if(browserAvailable){server=createServer((_,response)=>{response.setHeader('Content-Type','text/html');response.end('<!doctype html><div id="root"></div>');});server.listen(0,'127.0.0.1');await once(server,'listening');browser=await browserHarness();await browser.call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});await browser.observed(`!!document.getElementById('root')`);}});
 after(async t=>{try{await browser?.close();}finally{try{if(server)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}}});
-const bundle=await build({absWorkingDir:root,stdin:{contents:`import {h,render} from 'preact';import {App} from './src/app';import {adoptNativeSession} from './src/session';import {createNativeSessionLifetime} from '../ui/src/nativeSessionLifetime';window.mountShell=()=>render(h(App,{initialGate:{kind:'none'}}),document.getElementById('root'));window.unmount=()=>render(null,document.getElementById('root'));window.startSession=()=>adoptNativeSession(createNativeSessionLifetime({kind:'native',serviceInstance:'12'.repeat(16),isCurrent:()=>true,call:async(operation,body)=>{window.calls.push({operation,body:JSON.parse(JSON.stringify(body))});return window.fakeCall(operation,body);},close:async()=>{}}));`,resolveDir:root,sourcefile:'agent-settings-dom.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact'});
+const bundle=await build({absWorkingDir:root,stdin:{contents:`import {h,render} from 'preact';import {AgentSettings} from './src/settings';import {adoptNativeSession} from './src/session';import {createNativeSessionLifetime} from '../ui/src/nativeSessionLifetime';window.mountSettings=()=>render(h(AgentSettings,{}),document.getElementById('root'));window.unmount=()=>render(null,document.getElementById('root'));window.startSession=()=>adoptNativeSession(createNativeSessionLifetime({kind:'native',serviceInstance:'12'.repeat(16),isCurrent:()=>true,call:async(operation,body)=>{window.calls.push({operation,body:JSON.parse(JSON.stringify(body))});return window.fakeCall(operation,body);},close:async()=>{}}));`,resolveDir:root,sourcefile:'agent-settings-dom.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact'});
 const live={skip:browserSkip};
 const fake=`(()=>{
  const specs=[
@@ -56,27 +56,22 @@ const settingsCalls = operation => browser.evaluate(`window.calls.filter(call =>
 
 async function open({ hold = false } = {}) {
   await reset();
-  if (hold) await browser.evaluate(`void (window.settingsRead = Promise.withResolvers())`);
-  await browser.evaluate(`window.startSession();window.mountShell()`);
-  await person(browser).press(`document.querySelector('nav button[aria-label="Agents"]')`);
-  await clickButton('Agent profiles');
+  if (hold) await browser.evaluate('void (window.settingsRead = Promise.withResolvers())');
+  await browser.evaluate('window.startSession(); window.mountSettings()');
   if (hold) {
     try {
       await person(browser).see(hasButton('Reading settings…'));
-      await person(browser).see(button('Agents') + '?.disabled === false');
       assert.equal(await browser.evaluate(field('model.blendWeight')), null);
     } finally {
-      await browser.evaluate(`window.settingsRead.resolve()`);
+      await browser.evaluate('window.settingsRead.resolve()');
     }
   }
   await person(browser).see(field('model.blendWeight'));
 }
 const edit = (key, value) => person(browser).type(field(key), value);
 
-test('Agent profiles retains navigation during a native settings read and renders each input when it settles',live,async()=>{
+test('Agent settings renders each native input when its held read settles',live,async()=>{
  await open({hold:true});
- assert.equal(await browser.evaluate(`document.querySelectorAll('nav[aria-label="AIRK main navigation"] button').length`),11);
- assert.equal(await browser.evaluate(`document.querySelector('nav button[aria-label="Agents"]').getAttribute('aria-current')`),'page');
  assert.deepEqual(await settingsCalls('agents.settings'),[{agent_settings:{section:''}}]);
  assert.deepEqual(await settingsCalls('agents.settings_apply'),[]);
  const kinds=await browser.evaluate(`Object.fromEntries([...document.querySelectorAll('[data-key]')].map(row=>{const control=row.querySelector('input,select');return [row.dataset.key,control.tagName==='SELECT'?'select':control.type];}))`);
