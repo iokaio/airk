@@ -15,11 +15,14 @@ airk_finish() (
     if [ "$#" -ge 6 ]; then finish_kind=$6; fi
     if [ "$finish_kind" = repair ] || [ "$finish_kind" = upgrade ]; then
         printf '%s\n' 'Your indexes and settings were kept.'
-        if [ -n "$finish_found" ] && [ "$finish_found" -ef "$finish_cli" ]; then
-            printf '%s\n' 'Next: run airk open to open AIRK Management.'
-        else
-            printf 'Next: run %s open to open AIRK Management.\n' "$(airk_shell_quote "$finish_cli")"
+        finish_command=airk
+        if [ -z "$finish_found" ] || ! [ "$finish_found" -ef "$finish_cli" ]; then
+            finish_command=$(airk_shell_quote "$finish_cli")
         fi
+        if [ "$finish_start" = false ]; then
+            printf 'First run %s service start to start AIRK Service.\n' "$finish_command"
+        fi
+        printf 'Next: run %s open to open AIRK Management.\n' "$finish_command"
         exit 0
     fi
     if [ -n "$finish_link" ]; then

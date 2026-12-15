@@ -620,7 +620,12 @@ pub(super) fn show_completion(setup: &Setup) {
     });
     print!(
         "{}",
-        completion_text(&setup.inventory.version, &client, from_path.as_deref())
+        completion_text(
+            &setup.inventory.version,
+            &client,
+            from_path.as_deref(),
+            setup.operation.options.start
+        )
     );
 }
 
@@ -637,15 +642,20 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-fn completion_text(version: &str, client: &Path, from_path: Option<&Path>) -> String {
+fn completion_text(version: &str, client: &Path, from_path: Option<&Path>, start: bool) -> String {
     let command =
         if from_path.is_some_and(|found| canonical_or_same(found) == canonical_or_same(client)) {
             "airk".to_owned()
         } else {
             Setup::posix_quote(&client.display().to_string())
         };
+    let first = if start {
+        String::new()
+    } else {
+        format!("First run {command} service start to start AIRK Service.\n")
+    };
     format!(
-        "AIRK Service {version} is installed.\nYour indexes and settings were kept.\nNext: run {command} open to open AIRK Management.\n"
+        "AIRK Service {version} is installed.\nYour indexes and settings were kept.\n{first}Next: run {command} open to open AIRK Management.\n"
     )
 }
 
@@ -653,14 +663,21 @@ fn completion_text(version: &str, client: &Path, from_path: Option<&Path>) -> St
 #[test]
 fn direct_completion_matches_the_unix_installer_copy() {
     let client = Path::new("/tmp/My AIRK/bin/airk");
-    assert_eq!(
-        completion_text("1.9.1", client, None),
-        "AIRK Service 1.9.1 is installed.\nYour indexes and settings were kept.\nNext: run '/tmp/My AIRK/bin/airk' open to open AIRK Management.\n"
-    );
-    assert_eq!(
-        completion_text("1.9.1", client, Some(client)),
-        "AIRK Service 1.9.1 is installed.\nYour indexes and settings were kept.\nNext: run airk open to open AIRK Management.\n"
-    );
+    for (from_path, command) in [(None, "'/tmp/My AIRK/bin/airk'"), (Some(client), "airk")] {
+        for start in [true, false] {
+            let first = if start {
+                String::new()
+            } else {
+                format!("First run {command} service start to start AIRK Service.\n")
+            };
+            assert_eq!(
+                completion_text("1.9.1", client, from_path, start),
+                format!(
+                    "AIRK Service 1.9.1 is installed.\nYour indexes and settings were kept.\n{first}Next: run {command} open to open AIRK Management.\n"
+                )
+            );
+        }
+    }
 }
 
 pub(super) fn preadmission_stage(

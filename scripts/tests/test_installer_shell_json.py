@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise actual shell serializer functions without native setup."""
+import itertools
 import json
 import os
 from pathlib import Path
@@ -314,13 +315,15 @@ class ShellFinish(unittest.TestCase):
                 capture_output=True, text=True, check=True, timeout=10,
             ).stdout.rstrip("\n")
             absolute_cli = fixture_root + "/Pat's AIRK/airk"
-            for kind, path, target in [
-                ("repair", fixture_root + "/Pat's AIRK", "airk"),
-                ("upgrade", "/bin", "'" + fixture_root + "/Pat'\\''s AIRK/airk'"),
-            ]:
-                with self.subTest(kind=kind):
+            quoted = "'" + fixture_root + "/Pat'\\''s AIRK/airk'"
+            for kind, (path, target), start in itertools.product(
+                ("repair", "upgrade"),
+                ((fixture_root + "/Pat's AIRK", "airk"), ("/bin", quoted)),
+                ("true", "false"),
+            ):
+                with self.subTest(kind=kind, target=target, start=start):
                     observed = subprocess.run(
-                        [shell, "-s", "--", "1.9.1", absolute_cli, "", path, "true", kind],
+                        [shell, "-s", "--", "1.9.1", absolute_cli, "", path, start, kind],
                         input=finish + '\nairk_finish "$@"\n', capture_output=True, text=True,
                         check=True, timeout=10,
                     )
@@ -328,7 +331,8 @@ class ShellFinish(unittest.TestCase):
                         observed.stdout,
                         "AIRK Service 1.9.1 is installed.\n"
                         "Your indexes and settings were kept.\n"
-                        f"Next: run {target} open to open AIRK Management.\n",
+                        + (f"First run {target} service start to start AIRK Service.\n" if start == "false" else "")
+                        + f"Next: run {target} open to open AIRK Management.\n",
                     )
                     self.assertEqual(observed.stderr, "")
 
@@ -345,7 +349,7 @@ class ShellFinish(unittest.TestCase):
                 'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
                 'program="$CASE_ROOT/program"; data=$program; state=$program; cache=$program; logs=$program\n'
                 'folder="$CASE_ROOT"; home="$CASE_ROOT/home"; work="$CASE_ROOT"\n'
-                'version=1.9.1; image=fixture; start=true; login=true; acknowledged=true\n'
+                'version=1.9.1; image=fixture; start=$CASE_START; login=true; acknowledged=true\n'
                 'invoking_path=/bin; interactive=false; placement_required=true; completion_required=true\n'
                 'airkctl_relative=AIRK.app/Contents/MacOS/airk\n'
                 'choose_cli_alias() { exit 84; }\n'
@@ -365,8 +369,8 @@ class ShellFinish(unittest.TestCase):
                 + source[start:].replace("@@UNIX_FINISH@@", finish).replace("@UNIX_FINISH@", finish)
             )
             shell = installer_shell(self, wrapper)
-            for kind in ("repair", "upgrade", "unknown"):
-                with self.subTest(wrapper=wrapper, kind=kind), tempfile.TemporaryDirectory() as directory:
+            for kind, start_choice in itertools.product(("repair", "upgrade", "unknown"), ("true", "false")):
+                with self.subTest(wrapper=wrapper, kind=kind, start=start_choice), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     (root / "home/.local/bin").mkdir(parents=True)
                     case_root = subprocess.run(
@@ -375,7 +379,7 @@ class ShellFinish(unittest.TestCase):
                     ).stdout.rstrip("\n")
                     observed = subprocess.run(
                         [shell, "-s"], input=script, cwd=root,
-                        env={**os.environ, "CASE_ROOT": case_root, "PLAN_KIND": kind},
+                        env={**os.environ, "CASE_ROOT": case_root, "CASE_START": start_choice, "PLAN_KIND": kind},
                         capture_output=True, text=True, timeout=20,
                     )
                     calls = (root / "calls").read_text(encoding="utf-8").splitlines()
@@ -385,16 +389,82 @@ class ShellFinish(unittest.TestCase):
                     else:
                         self.assertEqual(observed.returncode, 0, observed.stderr)
                         self.assertEqual(calls, [
-                            "install false false false", "fixture --plan", f"{kind} false false true",
+                            "install false false false", "fixture --plan", f"{kind} false false {start_choice}",
                             "lease 1", "fixture --prepare", "fixture",
                         ])
+                        client = f"'{case_root}/program{cli_suffix}'"
+                        first = f"First run {client} service start to start AIRK Service.\n"
                         self.assertTrue(observed.stdout.endswith(
                             "AIRK Service 1.9.1 is installed.\n"
                             "Your indexes and settings were kept.\n"
-                            f"Next: run '{case_root}/program{cli_suffix}' open to open AIRK Management.\n"
+                            + (first if start_choice == "false" else "")
+                            + f"Next: run {client} open to open AIRK Management.\n"
                         ), observed.stdout)
                     self.assertFalse((root / "program").exists())
                     self.assertEqual(list((root / "home/.local/bin").iterdir()), [])
+
+    def test_resumed_replacement_keeps_the_original_start_choice(self):
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        for wrapper, requested_by, client in [
+            ("installers/linux/install.sh.in", "install-sh", "bin/airk"),
+            ("installers/macos/Install AIRK.command.in", "dmg", "AIRK.app/Contents/MacOS/airk"),
+        ]:
+            source = (ROOT / wrapper).read_text(encoding="utf-8")
+            begin = source.index("recovery_field() {")
+            projection = source[begin:source.index("\nsupport=" if requested_by == "dmg" else "\nd_program=", begin)]
+            begin = source.index('if [ -n "$resume" ]; then\n    operation=$resume')
+            rest = source[begin:].replace("@@UNIX_FINISH@@", finish).replace("@UNIX_FINISH@", finish)
+            shell = installer_shell(self, wrapper)
+            # A finished request is resumed as well: completion is then not required again.
+            for kind, start, completion, on_path in itertools.product(
+                ("repair", "upgrade"), ("true", "false"), ("true", "false"), (True, False)
+            ):
+                with self.subTest(wrapper=wrapper, kind=kind, start=start, completion=completion, on_path=on_path), \
+                        tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    case_root = subprocess.run(
+                        [shell, "-c", 'cd -- "$1" && pwd -P', "fixture", root.as_posix()],
+                        capture_output=True, text=True, check=True, timeout=10,
+                    ).stdout.rstrip("\n")
+                    program = f"{case_root}/Pat's AIRK"
+                    image = root / "Pat's AIRK" / client
+                    image.parent.mkdir(parents=True)
+                    image.write_text("#!/bin/sh\nexit 81\n", encoding="utf-8", newline="\n")
+                    image.chmod(0o700)
+                    fields = {"kind": kind, "requested-by": requested_by, "inventory-sha256": "5" * 64,
+                              "wrapper-lease-held": "true", "start": start, "completion-required": completion,
+                              "placement-required": "false", "operation-id": "0e" * 16, "program": program}
+                    fields.update({role: f"{case_root}/{role}" for role in ("data", "state", "cache", "logs")})
+                    for name, value in fields.items():
+                        (root / name).write_text(value, encoding="utf-8", newline="")
+                    (root / "operation-request.json").write_bytes(b"opaque original request\n")
+                    script = (
+                        "set -eu\n"
+                        'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
+                        'work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"; image=native\n'
+                        "native() { cat \"$CASE_ROOT/$6\"; }\n"
+                        'version=1.9.1; start=true; unattended=true; interactive=false; invoking_path=$CASE_PATH\n'
+                        f"inventory_sha256={'5' * 64}; airkctl_relative=AIRK.app/Contents/MacOS/airk\n"
+                        + projection
+                        + '\nrun_setup() { : > "$work/setup.out"; }\nsetup_failure() { :; }\n'
+                        + rest
+                    )
+                    observed = subprocess.run(
+                        [shell, "-s"], input=script, cwd=root, capture_output=True, text=True, timeout=20,
+                        env={**os.environ, "CASE_ROOT": case_root,
+                             "CASE_PATH": f"{program}/{client.rsplit('/', 1)[0]}" if on_path else "/bin"},
+                    )
+                    self.assertEqual(observed.returncode, 0, observed.stderr)
+                    quoted = program.replace("'", "'\\''")
+                    command = "airk" if on_path else f"'{quoted}/{client}'"
+                    first = f"First run {command} service start to start AIRK Service.\n"
+                    self.assertEqual(
+                        observed.stdout,
+                        "AIRK Service 1.9.1 is installed.\n"
+                        "Your indexes and settings were kept.\n"
+                        + (first if start == "false" else "")
+                        + f"Next: run {command} open to open AIRK Management.\n",
+                    )
 
     def test_macos_login_consent_keeps_the_same_request(self):
         wrapper = "installers/macos/Install AIRK.command.in"
