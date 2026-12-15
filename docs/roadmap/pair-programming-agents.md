@@ -317,7 +317,8 @@ On 14 December 2026 the owner answered the proposal's questions: "I agree with y
 
 - The owner's explicit start, after 1.9.1.
 - A recorded contract decision for the stored session record, with its contract and security review, in stage 1.
-- Decision 2 written into `AGENTS.md` when stage 1 starts, so that agents working on AIRK read the same rule.
+- `AGENTS.md` reconciled with this proposal. Its rules on agent orchestration, on starting agents and on the 1 December exception were written before a pair coordinator was considered. Decision 2 must be written there before stage 1, and any later stage must be checked against the rules again. [Where the coordinator conflicts](#where-the-coordinator-conflicts) lists them.
+- Decisions between competing proposals. [pairing.md](pairing.md) prefers an outside coordinator and then a partner started as a sub-agent; this file advises against the sub-agent. [orca.md](orca.md) keeps Orca as the orchestrator, and [tasks.md](tasks.md) proposes the task index that a session would bind to. The owner decides which of these go ahead, in what order, and which text is changed or withdrawn.
 
 ## What I did not verify
 
