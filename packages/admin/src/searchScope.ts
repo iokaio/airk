@@ -5,14 +5,8 @@ type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Rec : {};
 const label = (value: unknown): string => typeof value === 'string' ? value : '';
 
-export function searchBody(value: unknown): Rec {
-  const outer = rec(value), result = outer.status === 'tool_result' ? rec(outer.result) : outer;
-  if (Object.keys(rec(result.structuredContent)).length) return rec(result.structuredContent);
-  const content = Array.isArray(result.content) ? result.content.map(rec) : [];
-  const text = content.find(part => part.type === 'text' && typeof part.text === 'string');
-  if (text) { try { return rec(JSON.parse(String(text.text))); } catch { /* Full original result is retained below. */ } }
-  return result;
-}
+import { searchBody } from '../../ui/src/workbench/search';
+export { searchBody };
 
 /** Exact owning canonical scope locations, never a scan of arbitrary evidence. */
 export interface ReturnedScopeBinding {scopeIdentity:string;catalogRevision:number;indexIds:readonly string[];projectIds:readonly string[]}

@@ -897,3 +897,12 @@ export function searchFailure(input: { code?: string; message?: string; transpor
   const message = own || (presented!.message + ' ' + presented!.nextStep);
   return { title: 'Search failed.', message, ...(input.code ? { code: input.code } : {}) };
 }
+
+export function searchBody(value: unknown): Record<string, unknown> {
+  const outer = fields(value), result = outer.status === 'tool_result' ? fields(outer.result) : outer;
+  if (Object.keys(fields(result.structuredContent)).length) return fields(result.structuredContent);
+  const content = Array.isArray(result.content) ? result.content.map(fields) : [];
+  const text = content.find(part => part.type === 'text' && typeof part.text === 'string');
+  if (text) { try { return fields(JSON.parse(String(text.text))); } catch { /* Full original result is retained below. */ } }
+  return result;
+}
