@@ -84,6 +84,7 @@ COPY packages/admin/src/pageParts.tsx ./packages/admin/src/pageParts.tsx
 COPY packages/admin/src/projectsPage.tsx ./packages/admin/src/projectsPage.tsx
 COPY packages/admin/src/reviewRead.ts ./packages/admin/src/reviewRead.ts
 COPY packages/ui/src/destinations.ts ./packages/ui/src/destinations.ts
+COPY packages/ui/src/workbench-page-titles.json ./packages/ui/src/workbench-page-titles.json
 COPY packages/ui/src/evidenceCore.ts ./packages/ui/src/evidenceCore.ts
 COPY packages/ui/src/nativeMetadataCodec.ts ./packages/ui/src/nativeMetadataCodec.ts
 COPY packages/ui/src/review.ts ./packages/ui/src/review.ts
