@@ -10,6 +10,7 @@ import { nativeContextSelection } from '../../vscode/src/scoringPresentation';
 import { browserResult } from './projectSpace';
 import type { CallResult } from './api';
 import { ownerEvent, snapshotOf } from './composeEvents';
+import { textBytes } from '../../ui/src/workbench/composeDraft';
 
 export type ComposerOperation = 'workbench.capabilities' | 'workbench.scope' | 'workbench.prepare_turn'
   | 'workbench.admission.claim' | 'workbench.turn.read' | 'workbench.turn.stop' | 'workbench.permission.decide'
@@ -108,6 +109,13 @@ function turnObservation(value: unknown, address: BrowserTurnAddress): TurnObser
   return { turn, events: events.filter(event => event !== undefined), gap: row.gap === true };
 }
 
+/** What one request of the browser can hold, as the service admits it. */
+export const MAX_REQUEST_BYTES = 64 * 1024;
+/** A turn whose preview cannot be asked for in one request. The size is missing when only the service measured it. */
+export class RequestTooLarge extends Error {
+  constructor(readonly required?: number) { super('This turn is too large to prepare in one request.'); }
+}
+
 // The helper has room for three requests of a project and refuses a fourth. Several parts of the page read
 // the same turn at once, so their reads wait for one another and leave room for what the person does.
 // A read that is no longer wanted when its turn comes does not go out. Its `check` says so by throwing.
@@ -170,7 +178,12 @@ export function composerApi(project: string, invoke: ComposerCall) {
         ...(input.permissionRevision ? {permission_revision: input.permissionRevision} : {}),
         working_directory: folder, history: { kind: 'fresh' }, turn_kind: edit === 'read_only' ? 'read_only' : 'work', edit_mode: edit,
       };
-      const value = await operation('workbench.prepare_turn', request);
+      // The service refuses a larger body, so it is measured as it would be sent and stays here.
+      const required = textBytes(JSON.stringify(request));
+      if (required > MAX_REQUEST_BYTES) throw new RequestTooLarge(required);
+      const reply = await invoke(project, 'workbench.prepare_turn', request);
+      if (reply.kind === 'failed' && reply.envelope.error.code === 'admin_request_too_large') throw new RequestTooLarge();
+      const value = browserResult(reply);
       check();
       const observed = await preview(value, request, client, owner);
       check();

@@ -27,7 +27,11 @@ export type ContextView = {
 export const initialContextView: ContextView = { filter: 'All', forgetting: false };
 
 /** Pinned evidence that the service could not fit into the turn. `changed` says that the list is not the one it measured. */
-export type ContextOverLimit = { required: number; allowed: number; changed?: boolean };
+export type ContextOverLimit = { required: number; allowed: number; changed?: boolean; request?: undefined }
+  /** The whole request of the preview is too large to send. Without `required`, only the service measured it. */
+  | RequestOverLimit & { request: true; changed?: boolean };
+/** `sender` is what sends the request to AIRK. */
+export type RequestOverLimit = { sender: 'The browser' | 'VS Code'; required?: number; allowed: number };
 
 /** The size of the attachment in KB, as the person types it. `leave` runs once they are done with the field. */
 export type ContextLimitField = { value: string; problem: string; type(value: string): void; leave(): void };
@@ -96,8 +100,21 @@ export const excerptNotice = (edit: EvidenceDraft['edit']): string => edit === '
 export const originalLocation = (folder: string, path: string): string => folder.includes('\\')
   ? folder.replace(/\\$/, '') + '\\' + path.replaceAll('/', '\\') : folder.replace(/\/$/, '') + '/' + path;
 
-export function overLimitMessage({ required, allowed, changed }: ContextOverLimit, adjustable: boolean): string {
-  if (changed) return 'The evidence changed. Preview the turn again to check its size.';
+/** Rounded up, so that a size over its limit never reads as the limit. */
+const inKB = (bytes: number) => (Math.ceil(bytes / 102.4) / 10).toLocaleString('en-US') + ' KB';
+
+/** Why the preview did not go to AIRK. The items are named only when some would go with it. */
+export function requestLimitMessage({ sender, required, allowed }: RequestOverLimit, items: boolean): string {
+  return (required === undefined ? 'This turn is too large to prepare.' : `This turn needs ${inKB(required)} to prepare.`)
+    + ` ${sender} can send ${inKB(allowed)} at once. ` + (items
+      ? `The evidence, your message and the instructions all count. This limit cannot be changed. It is not ${sender === 'VS Code' ? 'the evidence size limit, which sets how much of the evidence' : 'the 4 KB of evidence that'} the agent receives. Remove an item, then preview again.`
+      : 'Your message and the instructions count. Shorten the message, then preview again.');
+}
+
+export function overLimitMessage(over: ContextOverLimit, adjustable: boolean): string {
+  if (over.changed) return 'The evidence changed. Preview the turn again to check its size.';
+  if (over.request) return requestLimitMessage(over, true);
+  const { required, allowed } = over;
   return `Pinned evidence needs ${number(required)} bytes. This turn allows ${number(allowed)} bytes. Trim an excerpt, or unpin or remove a pinned item, then preview again.`
     + (adjustable && required <= MAX_ATTACHMENT_KB * 1024 ? ' You can also raise the limit above.' : '');
 }
@@ -171,7 +188,9 @@ export function contextPageComponents<N>(h: View<N>) {
       h('h2', { tabIndex: -1, ref: (node: HTMLElement | null) => options.itemRef?.(item.key, node) },
         title, edit === 'original' ? null : 'trim' in edit ? ' · Trimmed' : ' · Edited', evidence.pinned ? h('span', { class: 'wk-badge' }, 'Pinned') : null),
       h('p', { class: 'wb-locator' }, where.filter(Boolean).join(' · ')),
-      options.over ? h('p', { class: 'muted' }, number(attachedItemBytes(evidence)) + ' bytes in the attachment') : null,
+      // The original text goes with an edited or trimmed item, so it counts in the request.
+      options.over ? h('p', { class: 'muted' }, options.over.request ? inKB(textBytes(JSON.stringify(evidence))) + ' in the request'
+        : number(attachedItemBytes(evidence)) + ' bytes in the attachment') : null,
       h('pre', { class: 'wb-compose-text' }, screen ? readableScreenContext(origin.screen_context.operation, text) : text),
       problem ? h('p', { class: 'refused', role: 'alert' }, problem) : null,
       row(...(edit === 'original' ? [] : [button('Restore original excerpt', () => options.change(item, 'original'), { help: 'restore-item-text' })]),
@@ -218,8 +237,8 @@ export function contextPageComponents<N>(h: View<N>) {
       over ? h('section', { class: 'wk-card', 'aria-label': 'Outgoing evidence' }, h('h2', null, 'Outgoing evidence'),
         h('div', { class: 'coverage', role: 'status' }, h('span', null, overLimitMessage(over, adjustable))),
         row(button('Back to Context', options.closeOver)),
-        h('details', null, h('summary', null, 'Details'), h('dl', { class: 'reviewed' }, h('dt', null, 'Attachment limit'), h('dd', null, number(over.allowed) + ' bytes'),
-          h('dt', null, 'Prepared preview'), h('dd', null, 'Unavailable until the pinned evidence fits')))) : null,
+        h('details', null, h('summary', null, 'Details'), h('dl', { class: 'reviewed' }, h('dt', null, over.request ? 'Request limit' : 'Attachment limit'), h('dd', null, over.request ? inKB(over.allowed) : number(over.allowed) + ' bytes'),
+          h('dt', null, 'Prepared preview'), h('dd', null, over.request ? 'Unavailable until the request fits' : 'Unavailable until the pinned evidence fits')))) : null,
       view.notice ? h('div', { class: view.notice.refused ? 'coverage' : 'wk-said', role: 'status' }, h('span', null, view.notice.text)) : null,
       ...body);
   }

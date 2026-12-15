@@ -158,14 +158,17 @@ const ready = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [],
 /**
  * Opens the Workbench in a window that searches the project, and runs `exercise` with a person on its page.
  * `answer(tool, arguments)` and `control(method)` see each AIRK read first, and `owner(request)` each request to the
- * agent helper. They can wait before they answer.
+ * agent helper. They can wait before they answer. `live` connects the window to a private service instead: its
+ * `connect(load)` gives the session, made with the extension's own modules, and `scope` what the window searches.
  */
 export async function withEditor(exercise, { answer = () => undefined, control = () => undefined, owner, choose, folders = [workspace], trusted = true,
-  git, searched = true, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
+  git, searched = true, live, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
   const appearance = { mode: 'dark' }, stub = vscodeStub({ folders: folders.map(local), trusted, appearance, choose, git });
-  const { registerWorkbenchVscode, WindowScope } = loadExtension(stub.vscode);
+  const { registerWorkbenchVscode, WindowScope, libraryCommands } = loadExtension(stub.vscode);
+  // The session measures each request before it goes out, so a test meets the same limit as a window does.
+  const { encodeBody } = require(out + 'airkctl/session.js');
   const reads = [], requests = [], output = [], events = new stub.vscode.EventEmitter();
-  const session = {
+  const session = live ? live.connect(name => require(out + name)) : {
     closed: false, onEvent: events.event,
     async control(method) {
       const own = await control(method);
@@ -192,12 +195,17 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     async connectWorkbench() {
       if (!owner) throw Error('This window has no agent helper.');
       return { hello: { status: 'hello', owner_id: owner.id, lease_ms: 0 }, current: () => !session.closed,
-        async request(request) { requests.push(request); return owner.answer(request); } };
+        async request(request) { encodeBody('00'.repeat(16), request); requests.push(request); return owner.answer(request); } };
     },
   };
-  const scope = new WindowScope(session, () => ['session/2', 'tools/1', 'window-scope/1'], { get: () => undefined, update: async () => {} },
-    () => ({ command: 'airk', installDir: 'install', root: local(workspace) }));
-  if (searched) {
+  const scope = live ? new WindowScope(session, () => session.hello?.capabilities, { get: () => undefined, update: async () => {} },
+    () => live.installation, () => {}, libraryCommands(session))
+    : new WindowScope(session, () => ['session/2', 'tools/1', 'window-scope/1'], { get: () => undefined, update: async () => {} },
+      () => ({ command: 'airk', installDir: 'install', root: local(workspace) }));
+  if (live) {
+    await scope.readSearchScope();
+    await scope.applySearchScope(live.scope);
+  } else if (searched) {
     await scope.readSearchScope();
     await scope.applyManagementSelection({ project_ids: [project] }, { namespace, revision });
   }

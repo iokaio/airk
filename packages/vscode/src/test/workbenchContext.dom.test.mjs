@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { exporterText, indexes, namespace, project, query, revision } from '../../../ui/test/fixtures/workbenchSearch.mjs';
-import { ownerChannel, readReply, refused, withEditor, withEditorTurns } from './editorFixture.mjs';
+import { ownerChannel, readReply, refused, toolResult, withEditor, withEditorTurns } from './editorFixture.mjs';
 import {
   addPassages, CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_SAYS, REVIEW,
   ROW_TEXT, ROWS, SEARCH_BOX, searchFor, waitUntil, WORK_BUTTON, WORK_SAYS,
@@ -216,6 +216,52 @@ test('pinned evidence over the limit opens Context with the size of each item, a
     assert.equal(owner.of('prepare_turn')[1].draft.attachment_budget_bytes, 8192);
     await openContext(user);
     assert.equal(await browser.evaluate(WORK_SAYS('Outgoing evidence')), false);
+  });
+});
+
+test('a turn that is too large for one request to AIRK stays here, says which limit it is and goes out after Remove item', options, async () => {
+  const owner = ownerChannel();
+  const answer = (tool, args) => {
+    if (tool !== 'airk_read_file') return undefined;
+    const { structuredContent: body } = readReply(tool, args);
+    body.members[0].result.structuredContent.hits[0].text = 'x'.repeat(100_000);
+    return toolResult(body);
+  };
+  await withEditorTurns(owner, async ({ browser, user }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await user.type(MESSAGE_BOX, 'Check both.');
+    await user.press(PREVIEW);
+    await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('VS Code can send 192 KB at once.')} && ${PANE_SAYS('VS Code can send 192 KB at once.')}`);
+    const said = await browser.evaluate('document.querySelector("main section[aria-label=\'Outgoing evidence\'] [role=status]").innerText');
+    const size = Number(/^This turn needs ([\d.]+) KB to prepare\./.exec(said)?.[1]);
+    assert.ok(size > 195 && size < 199, said);
+    for (const part of ['The evidence, your message and the instructions all count.', 'This limit cannot be changed.', 'It is not the evidence size limit, which sets how much of the evidence the agent receives.',
+      'Remove an item, then preview again.']) assert.ok(said.includes(part), part + ' / ' + said);
+    assert.doesNotMatch(await browser.evaluate('document.body.innerText'), /session_request_oversize|owner channel/i);
+    assert.equal(owner.of('prepare_turn').length, 0, 'nothing left the window');
+    assert.equal(await browser.evaluate(`(${ENTRIES}).length === 2 && (${ENTRIES}).every(row => /9\\d(\\.\\d)? KB in the request/.test(row.innerText))`), true);
+    assert.equal(await browser.evaluate(`(${MESSAGE_BOX}).value`), 'Check both.');
+    await user.press(IN_ENTRY(1, 'Remove item'));
+    await user.see(WORK_SAYS('The evidence changed. Preview the turn again to check its size.'));
+    await user.press(PREVIEW);
+    await user.see(`!!${REVIEW}`);
+    assert.equal(owner.of('prepare_turn')[0].draft.evidence.length, 1);
+  }, { answer });
+});
+
+test('with Attach evidence off, no excerpt goes to AIRK with the message', options, async () => {
+  const owner = ownerChannel();
+  await withEditorTurns(owner, async ({ browser, user }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter']);
+    await openContext(user);
+    await user.check(`document.querySelector('main .wk-context-summary input[type=checkbox]')`, false);
+    await user.type(MESSAGE_BOX, 'Check it.');
+    await user.press(PREVIEW);
+    await user.see(`!!${REVIEW}`);
+    assert.deepEqual(owner.of('prepare_turn')[0].draft.evidence, []);
+    assert.equal(owner.of('prepare_turn')[0].draft.context_enabled, false);
   });
 });
 

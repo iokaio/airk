@@ -48,6 +48,10 @@ export class SessionError extends Error {
         super(code); this.name = 'SessionError';
     }
 }
+/** The request is over `MAX_REQUEST_FRAME_BYTES` and was not sent. */
+export class RequestOversizeError extends SessionError {
+    constructor(readonly bytes: number) { super('session_request_oversize', false); this.name = 'RequestOversizeError'; }
+}
 /** Session refusals that cannot have started the command. */
 const NO_EFFECT = new Set(['session_invalid_request', 'session_protocol_mismatch', 'session_command_refused', 'session_busy', 'event_cursor_scope_mismatch']);
 
@@ -156,9 +160,9 @@ export function encodeRequest(id: string, request: SessionMethod): Buffer {
     return encodeBody(id, request);
 }
 
-function encodeBody(id: string, request: SessionMethod | WorkbenchOwnerRequest): Buffer {
+export function encodeBody(id: string, request: SessionMethod | WorkbenchOwnerRequest): Buffer {
     const body = Buffer.from(JSON.stringify({ id, request }), 'utf8');
-    if (body.length > MAX_REQUEST_FRAME_BYTES) { throw new SessionError('session_request_oversize', false); }
+    if (body.length > MAX_REQUEST_FRAME_BYTES) { throw new RequestOversizeError(body.length); }
     const frame = Buffer.alloc(4 + body.length); frame.writeUInt32BE(body.length); body.copy(frame, 4);
     return frame;
 }

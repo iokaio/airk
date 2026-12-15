@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
 import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { contextSources } from '../../ui/src/workbench/contextList';
-import type { ContextOverLimit } from '../../ui/src/workbench/contextPage';
+import { requestLimitMessage, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
 import { agentState, blockedPreviewMessage, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
@@ -18,7 +18,7 @@ import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
-import { composerApi, type ComposerClient, type TurnObservation } from './composerApi';
+import { composerApi, MAX_REQUEST_BYTES, RequestTooLarge, type ComposerClient, type TurnObservation } from './composerApi';
 import { readableFolderPath } from './folderPicker';
 import { copyCommand as copyText, workbenchPresentation } from './WorkbenchPresentation';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, withTurn, WorkbenchStreamGap, type Transcript } from './composeEvents';
@@ -66,7 +66,7 @@ function workbenchRefusal(code: string): string {
 /** A refusal that names only its code becomes a sentence. */
 function problemText(error: unknown, fallback: string): string {
   const detail = message(error, fallback);
-  const code = /^(workbench_[a-z0-9_]+)$|\((workbench_[a-z0-9_]+)\)$/.exec(detail);
+  const code = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+)$|\(([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\)$/.exec(detail);
   return code ? workbenchRefusal(code[1] || code[2]) : detail;
 }
 
@@ -465,7 +465,7 @@ export function BrowserComposer(props: {
       try {
         const selection = projectSelection(project, indexes.map(index => index.id).sort());
         const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
-          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check);
+          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat || !context ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check);
         if (next.outcome.status === 'blocked') {
           props.onReview?.(undefined);
           setProblem(blockedPreviewMessage(next.outcome));
@@ -488,7 +488,11 @@ export function BrowserComposer(props: {
         });
       } catch (error) {
         props.onReview?.(undefined);
-        throw error;
+        if (!(error instanceof RequestTooLarge)) throw error;
+        check();
+        const over = { sender: 'The browser' as const, required: error.required, allowed: MAX_REQUEST_BYTES }, evidence = !helpChat && context && draftItems.some(item => !item.evidence.removed);
+        setProblem(requestLimitMessage(over, evidence));
+        if (evidence && visit.current === from) props.onOverLimit({ ...over, request: true });
       }
     }).finally(() => { if (mounted.current) setPreparing(false); });
   }

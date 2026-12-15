@@ -5,7 +5,7 @@ import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ContextChange } from '../../../ui/src/workbench/contextList';
 import {
-  attachmentLimit, contextNotice, contextPageComponents, excerptNotice, forgottenNotice, initialContextView, originalLocation, pinNotice,
+  attachmentLimit, contextNotice, contextPageComponents, excerptNotice, forgottenNotice, initialContextView, originalLocation, pinNotice, requestLimitMessage,
   type ContextOverLimit, type ContextView,
 } from '../../../ui/src/workbench/contextPage';
 import type { ContextItem } from '../../../ui/src/workbench/composeDraft';
@@ -28,6 +28,13 @@ function told(result: ContextResult, view: ContextView): ContextView {
     default: return contextNotice({ items: [], outcome: change, ...(result.forgotten ? { forgotten: {} } : {}) } as unknown as ContextChange<ContextItem>, title, view);
   }
 }
+
+/** The turn needs more than one request to AIRK can carry, and some of it is evidence. */
+const requestOverLimit = (c: SearchState['composer']): ContextOverLimit | undefined => c.tooLarge && includesEvidence(c)
+  ? { request: true, sender: 'VS Code', ...c.tooLarge } : undefined;
+const includesEvidence = (c: SearchState['composer']) => c.contextEnabled && !c.helpChat && c.items.some(item => !item.removed);
+/** Why the turn could not go to AIRK to be prepared. */
+export const requestProblem = (c: SearchState['composer']) => c.tooLarge && requestLimitMessage({ sender: 'VS Code', ...c.tooLarge }, includesEvidence(c));
 
 export function useEditorContext({ state, items, send, shown, open }: { state: SearchState; items: readonly ContextItem[]; send: Send; shown: boolean; open(): void }) {
   const c = state.composer;
@@ -54,19 +61,20 @@ export function useEditorContext({ state, items, send, shown, open }: { state: S
   }, [focus, shown]);
   // A preview that AIRK could not prepare opens this page with the sizes. Each new preview takes the last answer away first.
   const blocked = c.preview?.blocked, pins = blocked?.reason === 'oversized_pins' && blocked.requiredBytes !== undefined && blocked.budget !== undefined;
+  const tooLarge = requestOverLimit(c), refused = pins || !!tooLarge;
   useLayoutEffect(() => {
-    if (!pins) return;
-    setOver({ required: blocked!.requiredBytes!, allowed: blocked!.budget! });
+    if (!refused) return;
+    setOver(tooLarge ?? { required: blocked!.requiredBytes!, allowed: blocked!.budget! });
     show(initialContextView);
     setFocus({});
     open();
-  }, [pins]);
+  }, [refused]);
   const draft = JSON.stringify([c.attachmentBudgetBytes, c.items.map(item => [item.id, item.removed, item.pinned, item.text])]);
   const measured = useRef(draft);
   useLayoutEffect(() => {
-    if (pins) measured.current = draft;
+    if (refused) measured.current = draft;
     else if (measured.current !== draft) setOver(now => now && { ...now, changed: true });
-  }, [draft, pins]);
+  }, [draft, refused]);
   useLayoutEffect(() => { if (c.preview?.request) setOver(undefined); }, [c.preview?.request?.packet_id]);
   useLayoutEffect(() => {
     if (view.editor && !items.some(item => item.key === view.editor!.key && !item.evidence.removed)) show({ ...view, editor: undefined });

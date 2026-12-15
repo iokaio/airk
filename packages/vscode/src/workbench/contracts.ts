@@ -166,6 +166,8 @@ export interface ComposerState {
     readonly preview?: PreviewProjection;
     readonly consumedPacketId?: string;
     readonly previewError?: string;
+    /** The preview did not leave this window, because the turn needs more bytes than one request can carry. */
+    readonly tooLarge?: { readonly required: number; readonly allowed: number };
     readonly sending: boolean;
     readonly submission?: { readonly preview: PreviewProjection; readonly client: ComposerClient; readonly askBeforeEditing: boolean };
     readonly turn?: WorkbenchTurnSnapshot;

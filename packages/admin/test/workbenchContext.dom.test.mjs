@@ -319,6 +319,56 @@ test('pinned evidence over the limit opens Context with the size of each item an
   });
 });
 
+test('a turn that is too large for one request stays on the page, which names that limit, the size of each item and what helps', options, async () => {
+  const service = turnService();
+  const large = (op, body) => {
+    if (op !== 'search.call' || body.method.tools_call.tool !== 'airk_read_file') return service.answer(op, body);
+    const reply = structuredClone(respond(op, body));
+    reply.result.structuredContent.members[0].result.structuredContent.hits[0].text = 'x'.repeat(40_000);
+    return reply;
+  };
+  await withTurns({ ...service, answer: large }, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer']);
+    await user.type(MESSAGE, 'Check both.');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('The browser can send 64 KB at once.'));
+    const said = await browser.evaluate('document.querySelector("main section[aria-label=\'Outgoing evidence\'] [role=status]").innerText');
+    const size = Number(/^This turn needs ([\d.]+) KB to prepare\./.exec(said)?.[1]);
+    assert.ok(size > 78 && size < 82, said);
+    for (const part of ['The evidence, your message and the instructions all count.', 'This limit cannot be changed.', 'It is not the 4 KB of evidence that the agent receives.',
+      'Remove an item, then preview again.']) assert.ok(said.includes(part), part + ' / ' + said);
+    assert.doesNotMatch(said, /trim|unpin|413|too_large/i, 'only what makes the request smaller is offered');
+    assert.equal(service.of('workbench.prepare_turn').length, 0, 'nothing left the page');
+    assert.equal(await browser.evaluate(`(${ENTRIES}).length === 2 && (${ENTRIES}).every(row => /3\\d(\\.\\d)? KB in the request|4\\d(\\.\\d)? KB in the request/.test(row.innerText))`), true);
+    assert.equal(await browser.evaluate(`(${MESSAGE}).value`), 'Check both.');
+    await user.press(IN_ENTRY(1, 'Remove item'));
+    await user.see(MAIN_HAS('The evidence changed. Preview the turn again to check its size.'));
+    // One large item fits in the request. What the agent gets of it is the matter of the other limit.
+    await user.press(CHAT('Preview outgoing turn'));
+    for (const until = Date.now() + 15_000; !service.of('workbench.prepare_turn').length && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(service.of('workbench.prepare_turn')[0].draft.evidence.length, 1);
+  });
+});
+
+test('a request that the service finds too large gives the same guidance, and without evidence says to shorten the message', options, async () => {
+  const refuse = { 'workbench.prepare_turn': 'admin_request_too_large' };
+  const service = turnService({ refuse });
+  const inChat = text => `document.querySelector('#project-chat').innerText.includes(${JSON.stringify(text)})`;
+  await withTurns(service, async ({ browser, user }) => {
+    await user.type(MESSAGE, 'Check it.');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(inChat('This turn is too large to prepare. The browser can send 64 KB at once. Your message and the instructions count. Shorten the message, then preview again.'));
+    await addPassages(user);
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('This turn is too large to prepare. The browser can send 64 KB at once. The evidence, your message and the instructions all count.'));
+    assert.equal(await browser.evaluate(`document.body.innerText.includes('admin_request_too_large')`), false);
+    assert.equal(await browser.evaluate(`(${ENTRIES}).length === 1 && (${MESSAGE}).value === 'Check it.'`), true);
+    delete refuse['workbench.prepare_turn'];
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Included evidence'));
+  });
+});
+
 test('the attach switch of the page and of the conversation is one switch', options, async () => {
   const service = turnService();
   await withTurns(service, async ({ browser, user }) => {
@@ -336,6 +386,7 @@ test('the attach switch of the page and of the conversation is one switch', opti
     await user.press(CHAT('Preview outgoing turn'));
     await user.see(MAIN_HAS('No evidence goes with this message.'));
     assert.equal(service.of('workbench.prepare_turn')[0].draft.context_enabled, false);
+    assert.deepEqual(service.of('workbench.prepare_turn')[0].draft.evidence, [], 'no excerpt leaves the page');
     await user.press(MAIN_BUTTON('Edit selection'));
     await user.see(MAIN_HAS('1 in context'));
   });

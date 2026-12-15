@@ -13,6 +13,7 @@ import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
 import { AGENT_CATALOG } from '../../../contracts-gen/i3.agent-catalog';
 import { AgentRecovery } from '../../../admin/src/AgentRecovery';
 import type { ComposerClient, ComposerState, SearchState, WindowStep } from '../workbench/contracts';
+import { requestProblem } from './editorContext';
 import { stepCard } from './editorSearch';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
@@ -170,7 +171,7 @@ export function EditorConversation(props: {
   const levels = c.helpChat ? ['read_only'] as const : c.permission ? LEVELS : modes;
   const recipientOff = off || !!step || !client || !usable(client) || !folders.length;
   const problem = c.problem ?? (blocked ? blockedPreviewMessage({ reason: blocked.reason, required_bytes: blocked.requiredBytes, attachment_budget_bytes: blocked.budget })
-    : c.previewError ?? '');
+    : requestProblem(c) ?? c.previewError ?? '');
   const options = talk.Instructions({
     disabled: off, helpChat: c.helpChat, activities: catalog.activities, activity: c.activity ?? '',
     base: { on: c.includeBase !== false, text: catalog.base, set: on => send({ type: 'composer.instructions', base: on, activity: c.activity ?? '' }) },

@@ -11,7 +11,7 @@ import type {
 import { composerEditMode, type WorkbenchNativePort, type ComposerDraft } from '../workbench/model';
 import { nativeContextSelection } from '../scoringPresentation';
 import type { ComposerClient, PendingPermission, PreviewProjection } from '../workbench/contracts';
-import { AirkctlSession, SessionError, type WorkbenchOwnerChannel } from './session';
+import { AirkctlSession, MAX_REQUEST_FRAME_BYTES, RequestOversizeError, SessionError, type WorkbenchOwnerChannel } from './session';
 
 // The native auth check and issue creation are bounded at 10 s and 30 s.
 const FEEDBACK_TIMEOUT_MS = 50_000;
@@ -26,6 +26,13 @@ type PermissionPage = { turn: WorkbenchTurnSnapshot; permissions: PendingPermiss
 interface ActiveAttempt { transcript: OwnerTranscript; order: number; reading?: Promise<PermissionPage>; cursor?: WorkbenchTurnCursor; readonly answering: Set<string>; readonly generation: number; turn?: WorkbenchTurnSnapshot; readonly conversationId: string; readonly clickId: string; stopping?: Promise<WorkbenchTurnSnapshot> }
 export class WorkbenchOwnerError extends Error {
     constructor(readonly code: string, message: string, readonly retryable = false) { super(message); this.name = 'WorkbenchOwnerError'; }
+}
+
+/** The turn needs more than one request can carry, so nothing was sent. */
+export class WorkbenchRequestTooLargeError extends WorkbenchOwnerError {
+    constructor(readonly required: number, readonly allowed: number) {
+        super('session_request_oversize', 'This turn is too large to send to AIRK.');
+    }
 }
 
 export class WorkbenchSnapshotWarningError extends Error {
@@ -432,6 +439,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         catch (error) { throw this.mapError(error); }
     }
     private mapError(error: unknown): unknown {
+        if (error instanceof RequestOversizeError) return new WorkbenchRequestTooLargeError(error.bytes, MAX_REQUEST_FRAME_BYTES);
         return error instanceof SessionError
             ? new WorkbenchOwnerError(error.code, `Workbench owner channel failed: ${error.code}`, error.retryable)
             : error;

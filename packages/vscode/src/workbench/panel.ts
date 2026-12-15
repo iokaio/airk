@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { ProjectDispositionRefused, type AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
-import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
+import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchRequestTooLargeError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
 import { canonical } from '../evidenceRows';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceObservation, type EvidenceRequest } from './evidenceReads';
@@ -457,7 +457,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             project: project && selection?.project_ids.includes(project) ? project : undefined,
             ...(searching ? { problem: FOLDERS_CHANGED + ' Search again.' } : {}),
             composer: { ...draft, items, itemsCheck: undefined, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: false,
-                answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, problem: undefined, hint: undefined,
+                answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, tooLarge: undefined, problem: undefined, hint: undefined,
                 ...(running ? { turn, submission, sending, unconfirmed, stopping, earlierScope: true } : { turn: undefined, submission: undefined, sending: false }) } };
         this.send();
         this.checkItems();
@@ -1539,7 +1539,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const { preview, preparing, previewStale, revision } = this.state.composer;
         this.cancelPreview();
         this.turn({ previewStale: previewStale || !!preview || !!preparing, problem: undefined, preview: preview?.blocked ? undefined : preview,
-            ...change, revision: revision + 1, previewError: undefined });
+            ...change, revision: revision + 1, previewError: undefined, tooLarge: undefined });
     }
     /** What the page shows of the agent and its turn. The message that goes out stays the same. */
     private turn(change: Partial<ComposerState>): void {
@@ -1960,7 +1960,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const captured = ++this.previewGeneration, { preview: prior, previewStale } = this.state.composer;
         // A review that is out of date stays on view until the next one replaces it.
         const shown = previewStale && prior ? { preview: prior, previewStale: true } : { preview: undefined, previewStale: false };
-        this.turn({ preparing: true, ...shown, previewError: undefined, problem: undefined });
+        this.turn({ preparing: true, ...shown, previewError: undefined, tooLarge: undefined, problem: undefined });
         try {
             if (this.state.composer.itemsCheck === 'failed') this.checkItems();
             await this.itemsRead;
@@ -1984,7 +1984,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.turn({ preparing: false, preview: bound, previewStale: false, consumedPacketId: undefined, previewError: undefined });
         } catch (error) {
             if (captured !== this.previewGeneration || this.disposed) return;
-            this.turn({ preparing: false, ...shown, previewError: messageOf(error) });
+            this.turn({ preparing: false, ...shown, ...(error instanceof WorkbenchRequestTooLargeError
+                ? { tooLarge: { required: error.required, allowed: error.allowed } } : { previewError: messageOf(error) }) });
         }
     }
     private async sendTurn(): Promise<void> {

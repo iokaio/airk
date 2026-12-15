@@ -96,10 +96,10 @@ export function composerEditMode(skill: { name: string } | null, askBeforeEditin
 
 export function draftFor(state: ComposerState, scope: SelectedScopeObservation, clients = state.clients): ComposerDraft {
     const skill = state.helpChat ? helpChatSkill : state.skillName || state.skillText ? { name: state.skillName, text: state.skillText } : null;
-    const help = skill?.name === helpChatSkill.name;
+    const help = skill?.name === helpChatSkill.name, context = !help && state.contextEnabled;
     return { prompt: state.prompt, skill, permission: state.permission,
-        history: help ? [] : state.history, contextEnabled: !help && state.contextEnabled, attachmentBudgetBytes: state.attachmentBudgetBytes,
-        items: help ? [] : state.items.filter(item => !item.removed), client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
+        history: help ? [] : state.history, contextEnabled: context, attachmentBudgetBytes: state.attachmentBudgetBytes,
+        items: context ? state.items.filter(item => !item.removed) : [], client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
 }
 export function initialComposer(): ComposerState {
     return { revision: 0, prompt: '', skillName: '', skillText: '', helpChat: false, history: [], contextEnabled: true, attachmentBudgetBytes: 4096,
@@ -126,7 +126,7 @@ export function editItem(state: ComposerState, id: string, action: 'remove' | 'r
     const items = [...state.items], item = items.find(row => row.id === id);
     const done = (next: readonly ContextDraft[], change: ContextResult['change'], more: Partial<ContextResult> = {}): ComposerState => ({ ...state, items: next,
         changed: { serial: (state.changed?.serial ?? 0) + 1, change, id, title: item?.label, ...more },
-        ...(next === state.items ? {} : { preview: undefined, previewError: undefined }) });
+        ...(next === state.items ? {} : { preview: undefined, previewError: undefined, tooLarge: undefined }) });
     const changed = (next: Partial<ContextDraft>, change: ContextResult['change']) => done(items.map(row => row === item ? { ...row, ...next } : row), change);
     if (action === 'remove' || action === 'restore') {
         const result = action === 'remove' ? draftItems.remove(items, id) : draftItems.restore(items, id);
