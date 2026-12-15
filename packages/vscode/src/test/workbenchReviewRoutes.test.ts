@@ -84,6 +84,27 @@ test('a second project cannot open a save dialog while the first confirmation is
     assert.equal(f.writes.length,0);
 });
 
+test('a dispatched editor save settles after its review admission changes', async () => {
+    const f = fixture();
+    let sent!: () => void, deliver!: (result: ProjectDispositionOutcome) => void;
+    const dispatched = new Promise<void>(resolve => { sent = resolve; });
+    const client = new Promise<ProjectDispositionOutcome>(resolve => { deliver = resolve; });
+    f.controls.call = async () => { sent(); return client; };
+    const saving = f.port.perform(msg(save));
+    await dispatched;
+    f.port.clear();
+    f.replace(undefined);
+    deliver({ status: 'saved', id: record, saved_at_ms: 123, retention: { expires_at_ms: null, mode: 'until_removed' },
+        evidence: [{ id: source, class: 'selected_evidence', locator }], evidence_omitted: false });
+    const receipt = await saving;
+    assert.equal(receipt.status, 'saved');
+    if (receipt.status === 'saved') {
+        assert.equal(receipt.id, record);
+        assert.deepEqual(receipt.evidence, []);
+    }
+    assert.equal(f.writes.length, 1);
+});
+
 test('a saved note reveals details only after reopen, and a stale native reply cannot reopen it',async()=>{
     const f=fixture(), detail=msg({action:'read_detail',record});
     await assert.rejects(f.port.perform(detail),/Reopen/);

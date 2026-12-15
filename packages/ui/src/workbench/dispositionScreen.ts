@@ -2,7 +2,7 @@
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
@@ -103,8 +103,6 @@ export function createProjectDispositions<N, Project extends {
     }): N {
         const members = composerIndexes(project), first = members[0]?.id ?? '';
         const [index, setIndex] = useState(first);
-        // The folders of a VS Code window can arrive after this screen opened.
-        useLayoutEffect(() => { if (!index) setIndex(first); }, [first]);
         const [kind, setKind] = useState<Disposition>('request_owner_approval');
         const [author, setAuthor] = useState('');
         const [note, setNote] = useState('');
@@ -119,6 +117,10 @@ export function createProjectDispositions<N, Project extends {
         const [savedEvidence, setSavedEvidence] = useState<SavedDecision>();
         const activeItems = items.filter(item => !item.evidence.removed);
         const attempt = useRef<SaveAttempt['current']>();
+        const saveAction = reviewSaveAction(host, project, index, attempt);
+        const hasRecovery = !!attempt.current?.recovery;
+        // A replacement folder for a pending save has to be chosen explicitly.
+        useLayoutEffect(() => { if (!index && !hasRecovery) setIndex(first); }, [index, first, hasRecovery]);
         useReviewWork(host, !!attempt.current?.recovery || busy || (!savedEvidence && !!(author.trim() || note.trim())));
         const focusInput = useReviewInputFocus(host.hooks, 'data-decision-field', true, () => {}, '.wk-decision-records');
         const missing = [...(!index ? [{ field: 'index', message: 'Choose a folder to save this decision.' }] : []),
@@ -133,12 +135,11 @@ export function createProjectDispositions<N, Project extends {
             setSummary(undefined);
             setSavedEvidence(undefined);
         }
-        useReviewAdmission(host, project, attempt, unconfirmed => {
+        useReviewAdmission(host, project, attempt, () => {
             clear();
             picked.current++;
             setRecord(''); setChoiceList([]); setSaved(undefined); setCursor(undefined); setListPages([]);
             if (!members.some(member => member.id === index)) setIndex('');
-            setMessage(unconfirmed ? reviewFoldersChanged : '');
         });
         /** Another choice ends the read of the one before it. A save goes on and still says what came of it. */
         function leave() {
@@ -158,7 +159,7 @@ export function createProjectDispositions<N, Project extends {
             return projectDisposition(project.id, { selection, id, index_id: index, request });
         }
         async function invoke(action: 'save' | 'reopen') {
-            if (busy || !index)
+            if (busy || (action === 'save' ? saveAction.disabled || (!saveAction.check && !index) : !index))
                 return;
             clear();
             const ticket = generation.current, choice = picked.current;
@@ -166,8 +167,9 @@ export function createProjectDispositions<N, Project extends {
             setBusy(true);
             try {
                 let result: ProjectDispositionOutcome;
-                if (action === 'save' && attempt.current?.recovery) {
-                    const originalIndex = attempt.current.recovery.index;
+                const recovery = attempt.current?.recovery;
+                if (action === 'save' && saveAction.check && recovery) {
+                    const originalIndex = recovery.index;
                     const observed = await checkReviewSave(host, project, attempt);
                     if (ticket !== generation.current) return;
                     if (observed?.status === 'found') {
@@ -247,17 +249,19 @@ export function createProjectDispositions<N, Project extends {
             h("h2", null, newDecision ? "New decision" : "Review decisions"),
             h("label", null,
                 newDecision ? "Save under " : "Folder ",
-                h("select", { "data-decision-field": "index", value: index, onChange: event => { leave(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
+                h("select", { "data-decision-field": "index", value: index, onChange: event => { leave(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } },
+                    !index && h("option", { value: "", disabled: true }, "Choose a folder"),
+                    members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
             h("form", { onSubmit: event => { event.preventDefault(); void invoke('save'); } },
                 h("label", null,
                     "Disposition ",
                     h("select", { value: kind, onChange: event => setKind(event.currentTarget.value as Disposition) }, Object.entries(dispositionLabels).map(([id, label]) => h("option", { key: id, value: id }, label)))),
                 h("label", null,
                     "Reviewer ",
-                    h("input", { "data-decision-field": "author", required: !attempt.current?.recovery, value: author, onInput: event => setAuthor(event.currentTarget.value) })),
+                    h("input", { "data-decision-field": "author", required: !saveAction.check, value: author, onInput: event => setAuthor(event.currentTarget.value) })),
                 h("label", null,
                     "Review note ",
-                    h("textarea", { "data-decision-field": "note", required: !attempt.current?.recovery, value: note, onInput: event => setNote(event.currentTarget.value) })),
+                    h("textarea", { "data-decision-field": "note", required: !saveAction.check, value: note, onInput: event => setNote(event.currentTarget.value) })),
                 activeItems.length ? h("section", { "aria-label": "Citations selected for this decision" },
                     h("p", null, activeItems.length === 1 ? "1 selected citation" : activeItems.length + " selected citations"),
                     h("ul", null, activeItems.map(({ key, title, evidence }) => {
@@ -271,8 +275,8 @@ export function createProjectDispositions<N, Project extends {
                 newDecision && h("p", null, "This saves the decision and its sources."),
                 newDecision && reviewMissingInputs(h, missing, focusInput, busy),
                 h("button", { class: newDecision ? "wk-primary" : undefined,
-                    disabled: busy || (missing.length > 0 && !attempt.current?.recovery) },
-                    attempt.current?.recovery ? "Check Records" : dispositionLabels[kind])),
+                    disabled: busy || saveAction.disabled || (!saveAction.check && missing.length > 0) },
+                    saveAction.check ? "Check Records" : dispositionLabels[kind])),
             savedEvidence && savedDecisionOutcome(h, savedEvidence),
             list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
             cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
@@ -306,7 +310,7 @@ export function createProjectDispositions<N, Project extends {
                             });
                         } }, "Open source"))
                     : fragment("Citation unavailable in the current folder."))))),
-            renderReviewFeedback(host, message));
+            renderReviewFeedback(host, message || saveAction.notice));
     }
     return ProjectDispositions;
 }

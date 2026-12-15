@@ -26,7 +26,7 @@ import {
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type EditorSearchKind, type IndexedRoot, type MissingRoot, type ResultRowState, type RowProblem, type SearchAsk, type SearchLocation, type SearchState, type WebviewMessage, type WindowStep } from './contracts';
 
 import { evidencePayload } from './evidenceReads';
-import { ScopedReviewOperations } from './reviewOperations';
+import { retiredReviewWrite, ScopedReviewOperations } from './reviewOperations';
 import { readProjectRecords, RecordImports, RecordTransfers } from '../workbenchRecordOperations';
 import { nativeExportDocument } from './export';
 import type { Airkctl } from '../airkctl';
@@ -1155,10 +1155,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type==='review.call') {
             const panel=this.panel, scope=this.deps.host.windowScope.identity(), epoch = this.recordPageEpoch;
             if (!panel || !scope) return;
-            const current = () => this.panel === panel && vscode.workspace.isTrusted && scope === this.deps.host.windowScope.identity()
+            const writing = message.intent.action === 'save' || message.intent.action === 'accept_case';
+            const samePanel = () => this.panel === panel && vscode.workspace.isTrusted && this.deps.host.trusted();
+            const current = () => samePanel() && scope === this.deps.host.windowScope.identity()
                 && (message.intent.action !== 'open_source' || epoch === this.recordPageEpoch);
             const deliver=(value:object)=>{
-                if (current()) {
+                if (current() || (writing && samePanel())) {
                     void panel.webview.postMessage({type:'review.result',ticket:message.ticket,scope:message.scope,...value});
                 }
             };
@@ -1170,12 +1172,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     }
                     await this.openReviewSource(result.locator, message.project, () => current() && panel.visible);
                 }
-                deliver({result});
+                deliver({ result: writing && !current() ? retiredReviewWrite(result) : result });
             }
             catch (error) {
                 const reason = error instanceof Error ? error.message : 'The record request failed.';
                 const noSave = reason === 'Save cancelled.' || error instanceof ProjectDispositionRefused;
-                deliver({ error: reason, ...(noSave && { noSave }) });
+                // The old address only needs the disposition of the write after admission changes.
+                deliver({ error: writing && !current() ? 'The review scope changed.' : reason, ...(noSave && { noSave }) });
             }
             return;
         }

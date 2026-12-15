@@ -1471,6 +1471,78 @@ test('SCR-05 keeps a lost decision reply recoverable across closing, another rev
   } finally { await browser.close(); }
 });
 
+
+for (const change of ['unrelated folder', 'stopped service', 'late reply', 'absent folder and return', 'another destination']) {
+  test('SCR-05 editor decision recovery keeps its address through ' + change, { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    t.after(() => browser.close());
+    await loadShell(browser, t);
+    const user = person(browser), fixture = reviewFixture(), [other, original] = fixture.state.reviewProjects[0].members;
+    const send = (members, revision, extra = {}) => emitter(browser)({ ...fixture.state, recordScopeGeneration: revision,
+      reviewProjects: [{ ...fixture.state.reviewProjects[0], members, revision, binding: String(revision).repeat(64) }], ...extra });
+    const reply = (request, result) => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'review.result', scope: request.scope, ticket: request.ticket, ...result,
+    }) + '})); true');
+    const index = 'document.querySelector("[data-decision-field=index]")';
+    const writes = 'posts.filter(message => message.intent?.action === "save")';
+    const primary = 'document.querySelector(\'[aria-label="Review decisions"] form > button.wk-primary\')';
+    const check = WORK_BUTTON('Check Records');
+    await send([other, original], 1);
+    await user.press(navLink('Records'));
+    await user.press(WORK_BUTTON('New decision'));
+    await user.choose(index, original.id);
+    await user.type('document.querySelector("[data-decision-field=author]")', 'Harbor QA');
+    await user.type('document.querySelector("[data-decision-field=note]")', 'One scope change');
+    await user.press(primary);
+    const first = await user.see(writes + '[0]');
+    assert.equal(first.index, original.id);
+    if (change !== 'late reply') {
+      await reply(first, { error: 'The owner reply was lost.' });
+      await user.see(check);
+    }
+    if (change === 'stopped service') {
+      await send([], 2, { reviewProjects: [], step: { id: 'start' } });
+      await user.see(WORK_BUTTON('Start service'));
+      await user.see(check + '?.matches(":disabled")');
+    }
+    if (change === 'absent folder and return' || change === 'another destination') {
+      await send([other], 3);
+      await user.see(WORK_SAYS('The folder where the save went is not in this project now.'));
+      assert.equal(await browser.evaluate(check + '?.disabled'), true);
+      assert.equal(await browser.evaluate(writes + '.length'), 1);
+      if (change === 'another destination') {
+        await user.choose(index, other.id);
+        await user.press(primary);
+        const second = await user.see(writes + '[1]');
+        assert.equal(second.index, other.id);
+        assert.notEqual(second.id, first.id);
+        await reply(second, { error: 'The second reply was lost.' });
+        await user.press(check);
+        const next = await user.see('posts.find(message => message.intent?.action === "reopen")');
+        assert.deepEqual([next.index, next.id], [second.index, second.id]);
+        return;
+      }
+    }
+    await send([original], 4);
+    if (change === 'late reply') {
+      await user.see(check + '?.disabled');
+      await reply(first, { result: { status: 'saved', id: first.id, evidence: [{ id: '24'.repeat(16),
+        locator: { source_relative_path: 'retired-receipt.txt' } }], evidence_omitted: false } });
+      await user.see(primary + '?.textContent === "Save recommendation" && !' + primary + '.disabled');
+      assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Saved decision outcome"]\')'), null);
+      assert.equal(await browser.evaluate(writes + '.length'), 1);
+      return;
+    }
+    await user.press(check);
+    const read = await user.see('posts.find(message => message.intent?.action === "reopen")');
+    assert.deepEqual([read.project, read.index, read.id], [first.project, first.index, first.id]);
+    assert.equal(await browser.evaluate(writes + '.length'), 1);
+    await reply(read, { result: { status: 'missing' } });
+    await user.see(WORK_SAYS('The decision was not found in Records.'));
+    await user.see(primary + '?.textContent === "Save recommendation"');
+  });
+}
+
 test('SCR-05 keeps the confirmed project label until the host settles a picker switch', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {

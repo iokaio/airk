@@ -8,6 +8,15 @@ export interface ReviewContext {project: ReviewProject; selection: WindowSelecti
 type NativeAction = ProjectDispositionRequest['request'];
 type Witness = {run:string; index:string; receipt:CaseWitness; qualified?:string};
 
+/** A retired scope can acknowledge its write without reopening any cited evidence. */
+export function retiredReviewWrite(reply: ProjectDispositionOutcome): ProjectDispositionOutcome {
+    if (reply.status === 'saved') {
+        return { ...reply, capture: null, evidence: [], evidence_omitted: reply.evidence_omitted || reply.evidence.length > 0 };
+    }
+    if (reply.status === 'case_accepted') return { ...reply, evidence: { ...reply.evidence, locator: null } };
+    return reply;
+}
+
 export class ScopedReviewOperations {
     private witness?: Witness;
     private summary?: {id:string; index:string; details:Set<string>; case:boolean};
@@ -111,10 +120,15 @@ export class ScopedReviewOperations {
                 if (!await this.port.confirm(title, detail)) throw Error('Save cancelled.');
             }
             if (JSON.stringify(this.action(message,current()))!==JSON.stringify(action)) throw Error('The evidence changed. Review it again.');
+            const witnessedCase = this.witness?.receipt.case_id;
             const result=await this.port.call(message.project,request);
-            current();
             const reply=confirmedDisposition(message.project,request,result);
-            if (reply.status==='case_accepted' && reply.case_id!==this.witness?.receipt.case_id) throw Error('The service returned a different case receipt.');
+            if (reply.status==='case_accepted' && reply.case_id!==witnessedCase) throw Error('The service returned a different case receipt.');
+            try { current(); }
+            catch (error) {
+                if (saving) return retiredReviewWrite(reply);
+                throw error;
+            }
             if (action.action==='read_case_run') {
                 this.witness=reply.status==='case_run_detail' ? {run:reply.run_id,index:message.index,receipt:reply.receipt} : undefined;
             } else if (action.action==='qualify_case' && this.witness?.run===action.run_id && this.witness.index===message.index) {

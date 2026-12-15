@@ -604,8 +604,41 @@ test('a decision save with a missing reply checks its exact record and never res
 });
 
 
-test('browser review forms retain the original pending save through another review and another page', options, async () => {
+
+test('SCR-05 browser decision checks the same save after an unrelated folder leaves', options, async () => {
+  const requests = [], destination = indexes[1];
+  let narrowed = false;
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.press(MENU_ENTRY('Records'));
+    await user.press(MAIN_BUTTON('New decision'));
+    const field = name => `document.querySelector('[data-decision-field="${name}"]')`;
+    await user.choose(field('index'), destination.id);
+    await user.type(field('author'), 'Harbor QA');
+    await user.type(field('note'), 'Keep this save in the same folder');
+    await user.press(MAIN_BUTTON('Save recommendation'));
+    await user.see(MAIN_BUTTON('Check Records'));
+    narrowed = true;
+    await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+    await user.see(`JSON.stringify([...${field('index')}.options].map(option => option.value).filter(Boolean)) === ${JSON.stringify(JSON.stringify([destination.id]))}`);
+    await user.press(MAIN_BUTTON('Check Records'));
+    await user.see(MAIN_SAYS('The decision was not found in Records.'));
+    assert.deepEqual(requests.map(row => row.request.action), ['save', 'reopen']);
+    const [write, read] = requests;
+    assert.equal(write.index_id, destination.id);
+    assert.deepEqual([read.id, read.index_id, read.selection.project_ids], [write.id, write.index_id, write.selection.project_ids]);
+  }, operation => {
+    if (operation === 'project.describe' && narrowed) return describe([destination], { catalog_revision: 8 });
+  }, ({ operation, body }) => {
+    if (operation !== 'workbench.record.disposition') return;
+    requests.push(body);
+    if (body.request.action === 'reopen') return { envelope: { result: { status: 'missing' } } };
+    return { status: 503, envelope: { ok: false, error: { code: 'workbench_records_request_failed', class: 'unavailable', retryable: false } } };
+  });
+});
+
+test('browser run and editorial recoveries keep the same record after a scope refresh', options, async () => {
   const requests = [];
+  let scopeRevision = 0;
   await withWorkbench(searchPage, async ({ browser, user }) => {
     await addPassages(user, ['Exporter', 'Importer', 'Payments']);
     const chooser = `[...document.querySelectorAll('main details')].find(node => node.checkVisibility() && node.querySelector('summary')?.textContent === 'New review')`;
@@ -653,6 +686,9 @@ test('browser review forms retain the original pending save through another revi
       await user.see(MAIN_SAYS('AIRK could not confirm the save.'));
       assert.equal(requests.length, count + 1);
       const save = requests.at(-1);
+      const renamed = 'Review scope ' + ++scopeRevision;
+      await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+      await user.see(CHOSEN + ' === ' + JSON.stringify(renamed));
       await user.press(MENU_ENTRY('Search'));
       await user.press(MENU_ENTRY('Records'));
       await open('Check expected output');
@@ -667,6 +703,8 @@ test('browser review forms retain the original pending save through another revi
     }
   }, (operation, body) => {
     if (operation === 'search.call' && body.method?.tools_call?.tool === 'airk_search') return passages(operation, body, true);
+    if (operation === 'project.describe' && scopeRevision)
+      return describe(indexes, { catalog_revision: 7 + scopeRevision, name: 'Review scope ' + scopeRevision });
     if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation) ||
       (operation === 'search.call' && /^airk_(read_file|query_scope)$/.test(body.method?.tools_call?.tool) &&
         Array.isArray(body.method.tools_call.arguments.index_ids))) {
@@ -690,7 +728,7 @@ test('a browser case review reads witnesses in its chosen recording folder and k
     publication: folder.publication.token, content_sha256: fixtureHash, lines: null };
   let reads = 0;
   const request = [], dispositions = [];
-  let revoked = false;
+  let revoked = false, narrowed = false;
   const runButton = `[...document.querySelectorAll('[data-case-field="run"]')].find(node => node.checkVisibility()&&node.textContent.includes("src/csv.rs"))`;
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
@@ -732,6 +770,9 @@ test('a browser case review reads witnesses in its chosen recording folder and k
       await user.press(MAIN_BUTTON('Check this case'));
       await user.press(MAIN_BUTTON('Accept this case'));
       await user.see(MAIN_SAYS('AIRK could not confirm the save.'));
+      narrowed = true;
+      await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+      await user.see(CHOSEN + ' === "Narrowed witness project"');
       await user.press(MAIN_BUTTON('Find saved decisions'));
       await user.see('document.querySelector("section[aria-label=Records] select")?.value === "decision"');
       await user.open(`[...document.querySelectorAll('main details')].find(node => node.querySelector('summary')?.textContent === 'New review')`);
@@ -747,12 +788,14 @@ test('a browser case review reads witnesses in its chosen recording folder and k
       assert.equal(dispositions.at(-2).index_id, dispositions.at(-1).index_id);
       revoked = true;
       await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+      await user.see(CHOSEN + ' === "Replacement witness project"');
       await user.see(MAIN_SAYS('Choose a current recorded session.'));
       assert.equal(await browser.evaluate(MAIN_SAYS('src/csv.rs')), false);
       assert.equal(await browser.evaluate(field('note') + '?.value'), 'One fixture');
       assert.equal(await browser.evaluate(MAIN_BUTTON('Find witnessed runs') + '?.disabled'), true);
     }, async (operation, body) => {
-      if (operation === 'project.describe' && revoked) return describe(indexes.slice(1, 2), { catalog_revision: 8 });
+      if (operation === 'project.describe' && revoked) return describe(indexes.slice(1, 2), { catalog_revision: 9, name: 'Replacement witness project' });
+      if (operation === 'project.describe' && narrowed) return describe([folder], { catalog_revision: 8, name: 'Narrowed witness project' });
       if (operation !== 'search.call') return;
       const { tool, arguments: args } = body.method.tools_call;
       if (tool === 'workbench_trail_sessions') return packet({ schema: 'airk.workbench.trail-sessions/1',

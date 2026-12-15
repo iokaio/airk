@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -39,14 +39,15 @@ export function createEditorialReview<N, Project extends {
         const version = useRef(0), attempt = useRef<SaveAttempt['current']>();
         useLayoutEffect(() => () => { version.current++; }, []);
         const [recovered, setRecovered] = useState<string>();
-        useReviewAdmission(host, project, attempt, unconfirmed => {
+        const saveAction = reviewSaveAction(host, project, index, attempt);
+        useReviewAdmission(host, project, attempt, () => {
             version.current++;
             setBusy(false); inspect(undefined); setSaved(undefined); setRecovered(undefined);
             if (!members.some(member => member.id === index)) setIndex('');
-            setMessage(unconfirmed ? reviewFoldersChanged : '');
+            setMessage('');
         });
         async function recover() {
-            if (busy || !attempt.current?.recovery) return;
+            if (busy || saveAction.disabled || !saveAction.check) return;
             const ticket = ++version.current;
             setBusy(true); setMessage('');
             try {
@@ -84,7 +85,7 @@ export function createEditorialReview<N, Project extends {
             setMessage('');
         }
         async function save() {
-            if (!ready || busy)
+            if (!ready || busy || saveAction.disabled || saveAction.check)
                 return;
             const ticket = ++version.current;
             setBusy(true);
@@ -139,7 +140,9 @@ export function createEditorialReview<N, Project extends {
                 field('openIssue', 'Open follow-up')),
             h("label", null,
                 "Save in index",
-                h("select", { "data-review-field": "index", value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } }, members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
+                h("select", { "data-review-field": "index", value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } },
+                    !index && h("option", { value: "", disabled: true }, "Choose a folder"),
+                    members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
             step === 'decision' && h('p', null, 'This saves the decision and its sources.'),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
         const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
@@ -147,11 +150,11 @@ export function createEditorialReview<N, Project extends {
         const status = reviewStatus(flow, step, ready, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),
-                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (!ready && !(step === 'decision' && attempt.current?.recovery)),
-                        onClick: () => step === 'draft' ? props.next() : attempt.current?.recovery ? void recover() : void save() },
-                    step === 'decision' && attempt.current?.recovery ? 'Check Records' : labels.action)),
+                    h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (step === 'decision' && saveAction.disabled) || (!ready && !(step === 'decision' && saveAction.check)),
+                        onClick: () => step === 'draft' ? props.next() : saveAction.check ? void recover() : void save() },
+                    step === 'decision' && saveAction.check ? 'Check Records' : labels.action)),
                 feedback: fragment(editor,
-                    renderReviewFeedback(host, message),
+                    renderReviewFeedback(host, message || saveAction.notice),
                     confirmed && savedDecisionOutcome(h, confirmed),
                     props.openRecord && (confirmed?.id || recovered) && h("button", { type: "button",
                         onClick: () => props.openRecord!(confirmed?.id ?? recovered!) }, "Open saved review"),

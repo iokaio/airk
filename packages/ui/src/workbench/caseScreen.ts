@@ -6,7 +6,7 @@ import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCa
 import type { ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -69,6 +69,7 @@ export function createCaseReview<N, Project extends {
         const [busy, setBusy] = useState(false), [message, setMessage] = useState<ReviewFeedback>('');
         const [editing, setEditing] = useState(true), [inspect, setInspect] = useState(false);
         const generation = useRef(0), attempt = useRef<SaveAttempt['current']>();
+        const saveAction = reviewSaveAction(host, project, index, attempt);
         const hasDraft = !!(author.trim() || note.trim() || fixtureKey || Object.values(inputs).some(Boolean));
         useReviewWork(host, !!attempt.current?.recovery || busy || (!savedNote && hasDraft));
         const sources = props.items.filter(item => {
@@ -171,17 +172,16 @@ export function createCaseReview<N, Project extends {
             return () => { generation.current++; stop(); window.removeEventListener('pagehide', clear); };
         }, []);
         useLayoutEffect(() => { invalidate(); }, [fixture?.key, fixtureOrigin?.publication.token]);
-        useReviewAdmission(host, project, attempt, unconfirmed => {
+        useReviewAdmission(host, project, attempt, () => {
             closeList(); closeDisclosure();
             setRun(''); setRecord(''); setEditing(true);
             if (!members.some(member => member.id === index)) setIndex('');
-            setMessage(unconfirmed ? reviewFoldersChanged : '');
         });
         function call(id: string, request: DispositionAction) {
             return projectDisposition(project.id, { selection: projectSelection(project, [index]), index_id: index, id, request });
         }
-        async function perform(work: (live: () => boolean) => Promise<void>) {
-            if (busy || !index)
+        async function perform(work: (live: () => boolean) => Promise<void>, target = index) {
+            if (busy || !target)
                 return;
             const ticket = ++generation.current, live = () => ticket === generation.current;
             setMessage('');
@@ -237,7 +237,9 @@ export function createCaseReview<N, Project extends {
             });
         }
         function accept() {
-            if (attempt.current?.recovery) {
+            if (saveAction.disabled) return;
+            const recovery = attempt.current?.recovery;
+            if (saveAction.check && recovery) {
                 void perform(async live => {
                     const observed = await checkReviewSave(host, project, attempt);
                     if (!live()) return;
@@ -246,7 +248,7 @@ export function createCaseReview<N, Project extends {
                         setSummary(observed);
                         setMessage('The decision is saved in Records.');
                     } else setMessage('The decision was not found in Records. You can try saving again.');
-                });
+                }, recovery.index);
                 return;
             }
             if (acceptMissing.length || !qualified || !receipt || !fixtureOrigin)
@@ -363,8 +365,8 @@ export function createCaseReview<N, Project extends {
                     receipt?.availability.status === 'unavailable' && h("p", { role: "status" }, caseReason[receipt.availability.reason]),
                     snapshotNotice(receipt?.fixture_status) && h("p", { role: "status" }, snapshotNotice(receipt?.fixture_status))),
                 !summary && h("div", { class: "wk-review-controls" },
-                    h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || (!attempt.current?.recovery && acceptMissing.length > 0), onClick: accept },
-                        attempt.current?.recovery ? "Check Records" : "Accept this case"),
+                    h("button", { type: "button", class: "wk-primary", "data-case-action": "accept", disabled: busy || saveAction.disabled || (!saveAction.check && acceptMissing.length > 0), onClick: accept },
+                        saveAction.check ? "Check Records" : "Accept this case"),
                     qualified && h("span", { class: "wk-badge wk-review-status" }, "Both observations recorded")),
                 recordId(record) && props.openRecord && (summary || (typeof message === 'string' && message.startsWith('Case accepted')))
                     && h("button", { type: "button", onClick: () => props.openRecord!(record) }, "Open saved decision"),
@@ -383,7 +385,8 @@ export function createCaseReview<N, Project extends {
                                 setInputs(emptyInputs);
                                 setAuthor('');
                                 setNote('');
-                            } }, members.map(item => h("option", { key: item.id, value: item.id }, item.name)))),
+                            } }, !index && h("option", { value: "", disabled: true }, "Choose a folder"),
+                            members.map(item => h("option", { key: item.id, value: item.id }, item.name)))),
                     props.witnessedRuns ? fragment(
                         h('button', { type: 'button', 'data-case-field': list?.runs.length ? undefined : 'run',
                             disabled: listing || !listScope, onClick: () => void listRuns() }, 'Find witnessed runs'),
@@ -440,7 +443,7 @@ export function createCaseReview<N, Project extends {
                         h("label", null, "Saved Decision ID",
                             h("input", { "data-case-field": "record", value: record, onInput: e => { closeDisclosure(); setRecord(e.currentTarget.value); } })),
                         h("button", { "data-case-action": "reopen", disabled: !recordId(record), onClick: reopen }, "Reopen saved Decision"))),
-                renderReviewFeedback(host, message, { 'data-case-status': true })),
+                renderReviewFeedback(host, message || saveAction.notice, { 'data-case-status': true })),
             workbench.Source(fixture ? member?.name + ' · ' + indexedSourceLabel(fixture) : 'Indexed case fixture', fixture ? h("p", null, fixture.title) : h("p", null, "Choose the fixture from indexed search results."), fragment(h("div", { class: "wk-source-actions" },
                     h("button", { disabled: !receipt, onClick: () => setInspect(!inspect) }, inspect ? 'Close receipt' : 'Open receipt'),
                     h("button", { onClick: () => fixture ? props.add(fixture) : props.search() }, "+ Add to context"),

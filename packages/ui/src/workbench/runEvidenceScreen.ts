@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, missingRunInputs, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createRunEvidenceReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -45,9 +45,10 @@ export function createRunEvidenceReview<N, Project extends {
         const ready = missing.length === 0;
         const content = JSON.stringify([draft, index, retained.map(value => value.key)]);
         const sequence = useRef(0), attempt = useRef<SaveAttempt['current']>();
+        const saveAction = reviewSaveAction(host, project, index, attempt);
         useLayoutEffect(() => () => { sequence.current++; }, []);
         async function recover() {
-            if (busy || !attempt.current?.recovery) return;
+            if (busy || saveAction.disabled || !saveAction.check) return;
             const ticket = ++sequence.current;
             setBusy(true); setMessage('');
             try {
@@ -63,15 +64,15 @@ export function createRunEvidenceReview<N, Project extends {
             }
         }
         const [recovered, setRecovered] = useState<string>();
-        useReviewAdmission(host, project, attempt, unconfirmed => {
+        useReviewAdmission(host, project, attempt, () => {
             sequence.current++;
             setBusy(false); setInspecting(undefined); setSaved(undefined); setRecovered(undefined);
             if (!members.some(member => member.id === index)) setIndex('');
-            setMessage(unconfirmed ? reviewFoldersChanged : '');
+            setMessage('');
         });
         function set(field: keyof RunDraft, value: string) { setDraft(old => ({ ...old, [field]: value })); setMessage(''); }
         async function save() {
-            if (!ready || busy || flow === 'worksheet')
+            if (!ready || busy || saveAction.disabled || saveAction.check || flow === 'worksheet')
                 return;
             const ticket = ++sequence.current;
             setBusy(true);
@@ -125,18 +126,20 @@ export function createRunEvidenceReview<N, Project extends {
                 field('followupLabel', 'Open check name')) : fragment(field('author', 'Recorded by'),
                 h("label", null,
                     "Save in index",
-                    h("select", { "data-run-field": "index", "data-run-index": true, value: index, onChange: e => setIndex(e.currentTarget.value) }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
+                    h("select", { "data-run-field": "index", "data-run-index": true, value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } },
+                        !index && h("option", { value: "", disabled: true }, "Choose a folder"),
+                        members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
                 h("p", null, "This saves the decision and its sources.")),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing"));
         const confirmed = saved?.content === content ? saved.receipt : undefined;
         useReviewWork(host, !!attempt.current?.recovery || busy || (!confirmed && Object.values(draft).some(Boolean)));
         return fragment(workbench.RunReview({ flow, draft, report, log, output, candidate: candidate && indexedSourceLabel(candidate), ready, saved: !!confirmed,
-                action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: busy || (!ready && !attempt.current?.recovery),
+                action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: busy || saveAction.disabled || (!ready && !saveAction.check),
                     onClick: () => flow === 'worksheet' ? setInspecting(inspecting === 'log' ? undefined : 'log')
-                        : attempt.current?.recovery ? void recover() : void save() }, attempt.current?.recovery ? 'Check Records' : labels.action),
+                        : saveAction.check ? void recover() : void save() }, saveAction.check ? 'Check Records' : labels.action),
                 settings: h("button", { type: "button", class: "wk-link", disabled: busy, onClick: () => setEditing(!editing), "aria-expanded": editing }, "Edit review"),
                 feedback: fragment(reviewMissingInputs(h, missing, focusInput, busy), editor,
-                    renderReviewFeedback(host, message),
+                    renderReviewFeedback(host, message || saveAction.notice),
                     confirmed && savedDecisionOutcome(h, confirmed),
                     props.openRecord && (confirmed?.id || recovered) && h("button", { type: "button",
                         onClick: () => props.openRecord!(confirmed?.id ?? recovered!) }, "Open saved review")) }),

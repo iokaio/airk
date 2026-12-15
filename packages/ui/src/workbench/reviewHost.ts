@@ -25,10 +25,13 @@ interface Hooks {
 
 export type ReviewOperation = (project: string, request: ProjectDispositionRequest) => Promise<ProjectDispositionOutcome>;
 type SaveRequest = Extract<ProjectDispositionRequest['request'], { action: 'save' | 'accept_case' }>;
-export type SaveAttempt = { current?: {
-  content: string; id: string; reading?: boolean; sending?: boolean;
-  recovery?: { project: string; index: string; caseReview: boolean };
-} };
+export type SaveAttempt = {
+  current?: {
+    content: string; id: string; reading?: boolean; sending?: boolean;
+    recovery?: { project: string; index: string; caseReview: boolean };
+  };
+  changed?(): void;
+};
 export const unconfirmedReview = 'AIRK could not confirm the save. Check Records before saving again.';
 
 export interface ReviewHost<N, Project extends {id: string}> {
@@ -121,22 +124,43 @@ export function useReviewWork<N, Project extends { id: string }>(host: ReviewHos
   }, [pending]);
 }
 
-/** Drop owner results and in-flight replies, while leaving fields typed by the reader alone. */
+/** Retire the displayed results when admission changes. An unsettled write keeps its original address. */
 export function useReviewAdmission<N, Project extends { id: string }>(
-  host: ReviewHost<N, Project>, project: Project, attempt: SaveAttempt, clear: (unconfirmed: boolean) => void,
+  host: ReviewHost<N, Project>, project: Project, attempt: SaveAttempt, clear: () => void,
 ) {
   const scope = host.admission?.(project) ?? project.id;
   const previous = host.hooks.useRef(scope);
+  const [, refresh] = host.hooks.useState(0);
+  host.hooks.useLayoutEffect(() => {
+    attempt.changed = () => refresh(version => version + 1);
+    return () => { attempt.changed = undefined; };
+  }, [attempt]);
   host.hooks.useLayoutEffect(() => {
     if (previous.current === scope) return;
     previous.current = scope;
-    const unconfirmed = !!attempt.current?.recovery;
-    attempt.current = undefined;
-    clear(unconfirmed);
+    if (!attempt.current?.recovery) attempt.current = undefined;
+    clear();
   }, [scope]);
 }
 
-export const reviewFoldersChanged = 'The folders changed. Check Records in the original folders before saving again.';
+export function reviewSaveAction<N, Project extends { id: string }>(
+  host: ReviewHost<N, Project>, project: Project, index: string, attempt: SaveAttempt,
+) {
+  const marker = attempt.current;
+  const recovery = marker?.recovery;
+  if (!recovery) return { check: false, disabled: false, notice: '' };
+  const members = host.composerIndexes(project);
+  const sameProject = recovery.project === project.id;
+  const available = sameProject && members.some(member => member.id === recovery.index);
+  const replacement = sameProject && !available && index !== recovery.index && members.some(member => member.id === index);
+  const pending = !!(marker.sending || marker.reading);
+  return {
+    check: !replacement,
+    disabled: pending || (!replacement && !available),
+    notice: !available ? 'The folder where the save went is not in this project now. Check Records works when it returns.'
+      : marker.sending ? 'Waiting for the save reply.' : unconfirmedReview,
+  };
+}
 
 /** Retain the request identity only while the owning selection and exact save contents match. */
 export function saveProjectReview<N, Project extends {id: string}>(
@@ -145,7 +169,10 @@ export function saveProjectReview<N, Project extends {id: string}>(
   const indexes = request.action === 'accept_case' ? [index] : host.composerIndexes(project).map(member => member.id);
   const selection = host.projectSelection(project, indexes);
   const content = JSON.stringify([index, selection, request]);
-  if (host.verifyReviewWrites && attempt.current?.recovery) throw Error(unconfirmedReview);
+  if (host.verifyReviewWrites && attempt.current?.recovery) {
+    const action = reviewSaveAction(host, project, index, attempt);
+    if (action.check || action.disabled) throw Error(action.notice);
+  }
   if (attempt.current?.content !== content) attempt.current = { content, id: browserId() };
   const marker = attempt.current;
   const send = () => host.projectDisposition(project.id, { selection, id: marker.id, index_id: index, request });
@@ -164,7 +191,10 @@ export function saveProjectReview<N, Project extends {id: string}>(
       throw error;
     }
     throw Error(unconfirmedReview);
-  }).finally(() => { marker.sending = false; });
+  }).finally(() => {
+    marker.sending = false;
+    if (attempt.current === marker) attempt.changed?.();
+  });
 }
 
 /** Check only the original address. A recovery press never dispatches a second write. */
@@ -187,5 +217,6 @@ export async function checkReviewSave<N, Project extends { id: string }>(
     return result;
   } finally {
     marker.reading = false;
+    if (attempt.current === marker) attempt.changed?.();
   }
 }
