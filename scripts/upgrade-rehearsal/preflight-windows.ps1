@@ -15,10 +15,6 @@ if ($Action -ne 'preflight') {
     exit
 }
 
-$hostSystem = Get-CimInstance Win32_ComputerSystem
-if ($hostSystem.Model -notmatch 'Virtual Machine|VMware|VirtualBox|KVM|QEMU|HVM domU') {
-    throw 'Run the standalone Windows rehearsal in a disposable Windows VM.'
-}
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 $pointer = Join-Path $local 'AIRK/install-pointer/current.json'
 $paths = @(

@@ -2,6 +2,8 @@
 """Prepare and drive a real standalone-package upgrade on a disposable target."""
 
 import argparse
+import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -13,6 +15,8 @@ import stat
 import subprocess
 import sys
 import tarfile
+from threading import Event
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / "artifacts"
@@ -36,7 +40,14 @@ def load_existing(name, file):
 
 mac = load_existing("mac_install", "check-current-macos-install.py")
 require = mac.require
-digest = mac.digest
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def checked_file(path):
@@ -66,12 +77,65 @@ def read_command(argv, allowed=(0,)):
     return done
 
 
-def unix_preflight(system):
+def wsl_identity(distribution, sid, uid):
+    require(distribution and re.fullmatch(r"S-\d+(?:-\d+)+", sid or ""),
+            "Supply the exact WSL distribution and its Windows human SID.")
+    requested = base64.b64encode(distribution.encode()).decode("ascii")
+    # Query the launched Windows token and its own per-user registration.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$owners = @(Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe' AND SessionId = $session" |
+    ForEach-Object {
+        $result = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid
+        if ($result.ReturnValue -ne 0) { throw 'No Explorer owner' }
+        $result.Sid
+    } | Sort-Object -Unique)
+if ($session -le 0 -or $identity.User.Value -ne 'SID_VALUE' -or $identity.Owner.Value -ne 'SID_VALUE' -or
+    $owners.Count -ne 1 -or $owners[0] -ne 'SID_VALUE') { throw 'Windows login identity mismatch' }
+$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('DISTRO_VALUE'))
+$matches = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
+    Where-Object { $_.GetValue('DistributionName') -ceq $name })
+if ($matches.Count -ne 1) { throw 'Distribution registration absent or ambiguous' }
+$registration = $matches[0]
+[pscustomobject]@{name=$name; version=$registration.GetValue('Version')
+    default_uid=$registration.GetValue('DefaultUid'); sid=$identity.User.Value} | ConvertTo-Json -Compress
+"""
+    script = script.replace("SID_VALUE", sid).replace("DISTRO_VALUE", requested)
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    executable = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    output = read_command([executable, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]).stdout
+    observed = json.loads(output)
+    require(observed == {"name": distribution, "version": 2, "default_uid": uid, "sid": sid},
+            "WSL 2 registration, default human UID or Windows SID did not match.")
+    return f"{sid}/{uid}"
+
+
+def linux_identity(virt, distribution, sid, uid):
+    observed = os.environ.get("WSL_DISTRO_NAME")
+    if observed is not None or virt == "wsl" or "microsoft" in platform.release().lower():
+        require(uid != 0 and distribution and observed == distribution and virt == "wsl"
+                and "wsl2" in platform.release().lower(),
+                "Use WSL 2 and name the exact running distribution with --wsl-distro.")
+        return wsl_identity(distribution, sid, uid)
+    require(distribution is None, "--wsl-distro is only valid in the named WSL 2 distribution.")
+    require(virt in {"kvm", "qemu", "vmware", "oracle", "microsoft", "docker", "podman", "lxc", "systemd-nspawn"},
+            "Linux rehearsal requires WSL 2 or a reviewed VM/container with systemd user services.")
+    require(read_command(["logname"]).stdout.strip() == read_command(["id", "-un"]).stdout.strip(),
+            "Linux login and effective account differ.")
+    return str(uid)
+
+
+def unix_preflight(system, wsl_distro=None, human_sid=None):
     uid = os.getuid()
     require(uid != 0 and uid == os.geteuid() and os.getgid() == os.getegid(),
             "Use the same non-root human without elevation.")
     home = mac.native_home()
+    identity = str(uid)
     if system == "Darwin":
+        require(wsl_distro is None, "--wsl-distro is not valid on macOS.")
         mac.verify_human(system, uid, Path("/dev/console").stat().st_uid)
         pointer = mac.pointer_path(home)
         paths = [pointer.parent.parent, home / "Library/Caches/AIRK", home / "Library/Logs/AIRK",
@@ -91,11 +155,7 @@ def unix_preflight(system):
                 paths.extend(entry for entry in folder.iterdir() if "airk" in entry.name.lower())
     else:
         virt = read_command(["systemd-detect-virt"], (0, 1)).stdout.strip()
-        require(virt in {"kvm", "qemu", "vmware", "oracle", "microsoft", "docker", "podman", "lxc", "systemd-nspawn"}
-                and "microsoft" not in platform.release().lower(),
-                "Linux rehearsal requires a disposable VM/container with systemd user services. WSL is refused.")
-        require(read_command(["logname"]).stdout.strip() == read_command(["id", "-un"]).stdout.strip(),
-                "Linux login and effective account differ.")
+        identity = linux_identity(virt, wsl_distro, human_sid, uid)
         pointer = home / ".config/airk/install-pointer/current.json"
         paths = [pointer.parent.parent, home / ".local/lib/airk-service",
                  home / ".local/share/airk", home / ".local/state/airk", home / ".cache/airk"]
@@ -108,7 +168,7 @@ def unix_preflight(system):
         jobs += read_command(["systemctl", "--user", "list-units", "--all", "--no-legend", "--no-pager"]).stdout
     require(all(shutil.which(tool) for tool in tools), "A required Unix installer or preflight tool is unavailable.")
     census = mac.process_census(read_command(["ps", "-axo", "pid=,uid=,comm="]).stdout, uid)
-    return {"pointer": str(pointer), "identity": str(uid),
+    return {"pointer": str(pointer), "identity": identity, "wsl_distro": wsl_distro,
             "paths": [str(path) for path in (*paths, home / ".local/bin/airk") if os.path.lexists(path)],
             "jobs": [row for row in jobs.splitlines() if "airk" in row.lower()],
             "processes": census["same_user_airk"]}
@@ -139,21 +199,67 @@ def read_install(pointer):
     return value
 
 
-def choose_install(probe, existing, system=None):
+def choose_install(probe, existing, system=None, remove=None):
     pointer = Path(probe["pointer"])
+    require(not (existing and remove), "Choose either reuse or removal of the recorded installation.")
+    named = existing or remove
+    require(system != "Darwin" or named is None, "The Mac Neo must have no existing AIRK installation.")
+    require(remove is None or system == "Windows" or probe.get("wsl_distro"),
+            "Removal of a supplied installation is scoped to Windows and the named WSL distribution.")
     occupied = any(probe[key] for key in ("paths", "jobs", "processes", "commands")) or os.path.lexists(pointer)
+    if named is None and not os.path.lexists(pointer) and not any(probe[key] for key in ("jobs", "processes", "commands")):
+        occupied = bool(probe["paths"]) and not settled_purge(pointer, probe["paths"])
     if not occupied:
-        require(existing is None, "The named predecessor does not exist.")
+        require(named is None, "The named installation does not exist.")
         return None
-    require(existing is not None and pointer.is_file(),
-            "Existing AIRK or retained integration found. Name an exact recorded installation or leave it alone.")
+    require(named is not None and pointer.is_file(),
+            "Existing AIRK or retained integration found. An explicit matching recorded installation is required.")
     previous = read_install(pointer)
-    require(Path(previous["locations"]["program"]) == existing and previous["version"] == "1.9.0",
-            "The named installation must be the exact recorded standalone 1.9.0 predecessor.")
-    if system is not None:
-        kind = {"Windows": "inno", "Linux": "install_sh", "Darwin": "dmg"}[system]
-        require(previous["installed_by"]["installer"] == kind, "The predecessor is a different package kind.")
+    require(Path(previous["locations"]["program"]) == named,
+            "The named installation must be the exact recorded program folder.")
+    if existing:
+        require(previous["version"] == "1.9.0", "Reuse requires the recorded standalone 1.9.0 predecessor.")
+        if system is not None:
+            kind = {"Windows": "inno", "Linux": "install_sh"}[system]
+            require(previous["installed_by"]["installer"] == kind, "The predecessor is a different package kind.")
     return previous
+
+
+def settled_purge(pointer, observed_paths):
+    # Recognize native history after a purge without treating an unknown
+    # program, integration, or an unfinished removal as permission to proceed.
+    history = pointer.with_name("active-setup.json")
+    try:
+        checked_file(history)
+        owner = json.loads(history.read_bytes())
+        operation = owner["operation"]
+        if (owner["schema"] != "airk-active-setup/1" or owner["stage"] != "settled"
+                or operation["kind"] not in ("uninstall", "purge")
+                or operation["options"]["delete_indexes"] != "purge"
+                or not re.fullmatch(r"[0-9a-f]{32}", operation["operation_id"])):
+            return False
+        roots = [Path(path) for path in operation["locations"].values()]
+        state = Path(operation["locations"]["state"])
+        receipt = state / "setup" / (operation["operation_id"] + ".json")
+        checked_file(receipt)
+        result = json.loads(receipt.read_bytes())
+        if (result["operation_sha256"] != owner["operation_sha256"] or not result["closed"]
+                or result["failure"] is not None):
+            return False
+        metadata = {pointer.parent, state / "setup"}
+        # Examine only recorded ancestors and empty recorded roots. The
+        # installer still authenticates removal history and admits new roots.
+        def known_directory(path):
+            if not path.is_absolute() or not path.is_dir() or path.resolve() != path:
+                return False
+            if path in metadata:
+                return True
+            if not any(root == path or root.is_relative_to(path) for root in (*roots, *metadata)):
+                return False
+            return all(known_directory(child) for child in path.iterdir())
+        return all(known_directory(Path(path)) for path in observed_paths)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def preflight(args):
@@ -162,18 +268,23 @@ def preflight(args):
     require(key in TARGETS, "Unsupported host/architecture.")
     require(args.disposable == platform.node(), "Name this disposable target explicitly with --disposable.")
     require(re.fullmatch(r"[A-Za-z0-9_-]+", args.name), "Use a simple fresh receipt name.")
-    require(sys.version_info >= (3, 13), "Python 3.13 or newer is required.")
+    require(sys.version_info >= (3, 9), "Python 3.9 or newer is required.")
+    require(system != "Linux" or hasattr(tarfile, "data_filter"),
+            "Linux requires Python with the standard-library tar extraction safety filter.")
     require(not (getattr(args, "foreign", False) and getattr(args, "checkpoint", None)),
             "Use a separate run for the foreign-file case.")
-    require(system != "Windows" or getattr(args, "checkpoint", None) != "before-record",
-            "A supported pre-record Windows interruption is not established.")
+    require(system != "Windows" or not getattr(args, "checkpoint", None),
+            "The fault controller supports Linux and macOS; Windows checkpoints remain open.")
+    require(not (getattr(args, "checkpoint", None) and args.existing_program),
+            "Fault checkpoints require a fresh installation owned by this run.")
+    require(system != "Windows" or not getattr(args, "wsl_distro", None), "--wsl-distro is only valid in Linux.")
     require(shutil.which("git"), "Git is required for the generated source fixture.")
     require(system != "Windows" or args.human_sid, "Supply the verified Windows human SID.")
     suffix, published = TARGETS[key]
     hashes = validate_packages(args, suffix, published)
-    probe = windows_probe(args.human_sid) if system == "Windows" else unix_preflight(system)
+    probe = windows_probe(args.human_sid) if system == "Windows" else unix_preflight(system, getattr(args, "wsl_distro", None), args.human_sid)
     probe["commands"] = [str(found) for name in ("airk", "airksvc") if (found := shutil.which(name))]
-    previous = choose_install(probe, args.existing_program, system)
+    previous = choose_install(probe, args.existing_program, system, getattr(args, "remove_existing_program", None))
     out = ARTIFACTS / ("upgrade-" + args.name)
     require(not os.path.lexists(out), "That receipt name is already in use.")
     require(ARTIFACTS.is_dir() and ARTIFACTS.resolve() == ARTIFACTS,
@@ -194,6 +305,15 @@ def preflight(args):
         anchor = next(parent for parent in (path, *path.parents) if parent.is_dir())
         space[str(anchor)] = shutil.disk_usage(anchor).free
         require(space[str(anchor)] >= budget, f"Insufficient reserved space at {anchor}.")
+    if getattr(args, "remove_existing_program", None):
+        plan = uninstall_command(system, previous, out / "remove-predecessor.log")
+        probe["planned_purge"] = {"version": previous["version"], "id": previous["install_id"],
+                                  "roots": previous["locations"], "argv": list(map(str, plan))}
+        if args.action == "run":
+            require(re.fullmatch(r"[A-Za-z0-9_-]+", args.settings_run or ""),
+                    "Record settings and supply the exact --settings-run before removing existing AIRK.")
+            settings = ARTIFACTS / "agent-settings" / args.settings_run / "baseline.json"
+            checked_file(settings)
     return system, hashes, probe, previous, out, space
 
 
@@ -246,7 +366,9 @@ def install_command(system, package, roots, log):
 class Journey:
     def __init__(self, args, observation):
         self.args = args
-        self.system, self.hashes, probe, self.previous, self.out, space = observation
+        self.system, self.hashes, probe, previous, self.out, space = observation
+        self.removing = previous if args.remove_existing_program else None
+        self.previous = None if self.removing else previous
         self.pointer = Path(probe["pointer"])
         self.report = {"preflight": probe, "free_bytes": space, "packages": [
             {"path": str(path), "sha256": sha} for path, sha in zip((args.old, args.new), self.hashes)],
@@ -334,20 +456,30 @@ class Journey:
     def checkpoint(self, command, cli, original, index, saved, baseline):
         case = self.args.checkpoint
         active = self.pointer.with_name("active-setup.json")
-        earlier_owner = active.read_bytes() if active.is_file() else None
-        if case == "before-record":
+        if case in ("before-record", "start-failure"):
             self.native(cli, "service", "stop")
+        earlier_owner = active.read_bytes() if active.is_file() else None
         instruction = self.out / "checkpoint-command.json"
-        instruction.write_text(json.dumps(list(map(str, command))), encoding="utf-8")
-        print(f"Run the command in {instruction} using the reviewed fault controller.")
-        print(f"Wait for the installer and children to settle. Save actual output and exit in {self.out}.")
-        require(input(f"Enter the checkpoint name ({case}) after observing it: ").strip() == case,
-                "Checkpoint was not confirmed.")
+        document = {"schema": "airk-rehearsal-checkpoint/1", "case": case,
+                    "host": self.args.disposable, "wsl_distro": self.args.wsl_distro,
+                    "human_sid": self.args.human_sid, "argv": list(map(str, command)),
+                    "wrapper_sha256": digest(Path(command[1])),
+                    "pointer_sha256": digest(self.pointer),
+                    "active_sha256": hashlib.sha256(earlier_owner).hexdigest() if earlier_owner else None}
+        instruction.write_text(json.dumps(document), encoding="utf-8")
+        self.report["checkpoint_command_sha256"] = digest(instruction)
+        self.commands.retain()
         log = self.out / "checkpoint.log"
+        controller = Path(__file__).with_name("fault_controller.py")
+        # The controller owns its deadline and process-group drain.
+        controller_exit = subprocess.run([sys.executable, "-B", controller, instruction,
+                                          "--disposable", self.args.disposable], check=False).returncode
         checked_file(log)
-        checkpoint_log = log.read_text(encoding="utf-8", errors="replace")
-        require(checkpoint_log.strip(), "Missing checkpoint diagnostics.")
+        observed = json.loads(log.read_bytes())
         self.report["checkpoint_log_sha256"] = digest(log)
+        self.commands.retain()
+        require(controller_exit == 0 and observed["status"] == "observed" and observed["case"] == case,
+                "The controlled fault was inconclusive. Preserve the original recovery evidence.")
         current_owner = active.read_bytes() if active.is_file() else None
         if case == "before-record":
             require(current_owner == earlier_owner and read_install(self.pointer) == original,
@@ -359,22 +491,20 @@ class Journey:
             require(current_owner and current_owner != earlier_owner, "No new recorded setup owner was observed.")
             state = json.loads(current_owner)
             operation = state["operation"]
-            require(operation["kind"] == "upgrade" and operation["locations"] == original["locations"],
+            require(operation["kind"] == "upgrade" and operation["locations"] == original["locations"]
+                    and operation["operation_id"] == observed["observation"]["operation_id"],
                     "The active operation differs from this rehearsal.")
-            if case == "start-failure":
-                require("service_not_healthy" in checkpoint_log,
-                        "No explicit native service startup failure was observed.")
             self.report["checkpoint_operation"] = {"id": operation["operation_id"],
                                                    "sha256": state["operation_sha256"]}
             self.commands.retain()
-            print("Remove the fault, run the exact same package again and capture its recovery guidance.")
-            print("Follow the native command verbatim. Preserve the original operation request and logs.")
+            print("Run the exact same package again, record its guidance, and follow the native recovery command.")
             require(input("Type resumed after that operation completes: ").strip() == "resumed",
                     "Recovery was not confirmed.")
             expected = read_install(self.pointer)
             require(expected["installed_by"]["operation_id"] == operation["operation_id"],
                     "The resulting installation belongs to a different operation.")
         self.report["cases"][case] = "observed; review checkpoint logs against the expected boundary"
+
 
     def detach(self):
         for mount in reversed(self.report["mounts"]):
@@ -384,6 +514,24 @@ class Journey:
                 self.commands.retain()
 
     def run(self):
+        if self.removing:
+            require(read_install(self.pointer) == self.removing, "Recorded installation changed before removal.")
+            self.report["removed_predecessor"] = {"version": self.removing["version"],
+                                                  "id": self.removing["install_id"], "result": "pending"}
+            self.commands.retain()
+            removal = self.report["removed_predecessor"]
+            try:
+                result = native_purge(self.system, self.removing, self.pointer, self.commands,
+                                      self.out / "remove-predecessor.log")
+                removal["result"] = dict(result, status="settled")
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                removal["result"] = {"status": "refused or unsettled", "detail": str(error)}
+                raise
+            finally:
+                self.commands.retain()
+            print(f"Compare the settings guard run {self.args.settings_run} after native removal.")
+            require(input("Type checked after reviewing the settings comparison: ").strip() == "checked",
+                    "Settings comparison after native removal has not been confirmed.")
         program = Path(self.previous["locations"]["program"]) if self.previous else self.out / "program"
         roots = locations(program, self.out, self.system)
         old = self.package(0, self.args.old)
@@ -457,16 +605,80 @@ def program_state(program, pointer):
     return rows
 
 
+def uninstall_command(system, installed, log):
+    program = Path(installed["locations"]["program"])
+    kind = installed["installed_by"]["installer"]
+    require(kind in {"Windows": {"inno", "portable"}, "Linux": {"install_sh", "portable"},
+                     "Darwin": {"dmg"}}[system], "Unsupported recorded uninstaller kind.")
+    if kind != "inno":
+        relative = installed["executables"]["airkctl"]["path"]
+        require(not Path(relative).is_absolute() and ".." not in Path(relative).parts,
+                "Recorded AIRK CLI path escapes its program folder.")
+        cli = verified_placed_file(program, installed["executables"]["airkctl"], relative)
+        return [cli, "service", "uninstall", "--yes", "--purge-indexes", "--output", "json"]
+
+    handoff_path = program / "wrapper-handoff.json"
+    checked_file(handoff_path)
+    handoff = json.loads(handoff_path.read_bytes())
+    name = handoff["uninstaller"]["path"]
+    require(re.fullmatch(r"unins[0-9]{3}\.exe", name)
+            and handoff["schema"] == "airk-inno-handoff/1"
+            and handoff["capability"] == "original-operation/1"
+            and handoff["install_id"] == installed["install_id"]
+            and handoff["version"] == installed["version"]
+            and handoff["operation_id"] == installed["installed_by"]["operation_id"],
+            "The sealed Windows uninstaller does not belong to this installation.")
+    uninstaller = verified_placed_file(program, handoff["uninstaller"], name)
+    verified_placed_file(program, handoff["data"], Path(name).with_suffix(".dat"))
+    return [uninstaller, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+            "/PURGE=1", "/ACKNOWLEDGE-RESET=1", f"/LOG={log}"]
+
+
+def await_removal(pending, installed, pointer, timeout=300):
+    operation = pending["operation_id"]
+    require(pending["started"] is True and pending["kind"] == "uninstall" and pending["delete_indexes"] == "purge"
+            and re.fullmatch(r"[0-9a-f]{32}", operation), "Native uninstaller did not admit this purge.")
+    receipt = Path(installed["locations"]["state"]) / "setup" / (operation + ".json")
+    require(Path(pending["receipt"]) == receipt, "Native removal receipt is outside its recorded state root.")
+    deadline = time.monotonic() + timeout
+    wait = Event().wait
+    while time.monotonic() < deadline:
+        if os.path.lexists(receipt):
+            checked_file(receipt)
+            document = json.loads(receipt.read_bytes())
+            require(document["operation_id"] == operation and document["kind"] == "uninstall",
+                    "Removal receipt belongs to a different operation.")
+            if document["closed"]:
+                require(document["failure"] is None, "Native purge closed with failure; preserve its receipt.")
+                if not os.path.lexists(pointer):
+                    return {"operation_id": operation, "receipt": str(receipt), "sha256": digest(receipt)}
+        wait(min(0.05, max(0, deadline - time.monotonic())))
+    raise ValueError("Native removal did not settle before the deadline.")
+
+
+def native_purge(system, installed, pointer, commands, log):
+    command = uninstall_command(system, installed, log)
+    if installed["installed_by"]["installer"] == "inno":
+        done = commands.run(command, timeout=300)
+        result = {"exit_code": done.returncode}
+    else:
+        pending = commands.run(command, timeout=300, json_result=True)
+        result = await_removal(pending, installed, pointer)
+    require(not os.path.lexists(pointer), "The native installation pointer still exists.")
+    return result
+
+
 def cleanup(args):
     require(args.disposable == platform.node() and re.fullmatch(r"[A-Za-z0-9_-]+", args.name),
             "Cleanup requires the original named disposable host and receipt.")
     system = platform.system()
-    probe = windows_probe(args.human_sid) if system == "Windows" else unix_preflight(system)
+    probe = windows_probe(args.human_sid) if system == "Windows" else unix_preflight(system, getattr(args, "wsl_distro", None), args.human_sid)
     folder = ARTIFACTS / ("upgrade-" + args.name)
     path = folder / "receipt.json"
     checked_file(path)
     report = json.loads(path.read_bytes())
-    require(not report["admitted_existing"] and report["preflight"]["identity"] == probe["identity"],
+    require(not report["admitted_existing"] and report["preflight"]["identity"] == probe["identity"]
+            and report["preflight"].get("wsl_distro") == probe.get("wsl_distro"),
             "Cleanup cannot uninstall an operator-supplied installation or use a different identity.")
     pointer = Path(probe["pointer"])
     require(str(pointer) == report["preflight"]["pointer"], "The fixed install pointer has moved.")
@@ -487,27 +699,7 @@ def cleanup(args):
                 and digest(sentinel) == report["foreign"]["sha256"], "Foreign canary changed; preserving it.")
         sentinel.unlink()
     commands = mac.Commands(folder, report)
-    if system == "Windows":
-        handoff_path = program / "wrapper-handoff.json"
-        checked_file(handoff_path)
-        handoff = json.loads(handoff_path.read_bytes())
-        name = handoff["uninstaller"]["path"]
-        require(re.fullmatch(r"unins[0-9]{3}\.exe", name)
-                and handoff["schema"] == "airk-inno-handoff/1"
-                and handoff["install_id"] == installed["install_id"]
-                and handoff["version"] == installed["version"]
-                and handoff["operation_id"] == installed["installed_by"]["operation_id"],
-                "The sealed Windows uninstaller does not belong to this installation.")
-        uninstaller = verified_placed_file(program, handoff["uninstaller"], name)
-        verified_placed_file(program, handoff["data"], Path(name).with_suffix(".dat"))
-        command = [uninstaller, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
-                   "/PURGE=1", "/ACKNOWLEDGE-RESET=1", f"/LOG={folder / 'uninstall.log'}"]
-    else:
-        cli = verified_placed_file(program, installed["executables"]["airkctl"],
-                                   "bin/airk" if system == "Linux" else mac.CLI)
-        command = [cli, "service", "uninstall", "--yes", "--purge-indexes"]
-    commands.run(command, timeout=300)
-    require(not os.path.lexists(pointer), "The native installation pointer still exists.")
+    native_purge(system, installed, pointer, commands, folder / "uninstall.log")
     for mount in reversed(report["mounts"]):
         if not mount["detached"]:
             require(Path(mount["path"]).parent == folder, "Unrecognized mount location.")
@@ -525,13 +717,16 @@ def main(argv=None):
     parser.add_argument("--disposable", required=True, help="exact hostname of the reviewed disposable target")
     parser.add_argument("--min-free-bytes", type=int, help="reviewed free-space floor after reservation")
     parser.add_argument("--human-sid")
+    parser.add_argument("--wsl-distro", help="exact running WSL 2 distribution name")
+    parser.add_argument("--remove-existing-program", type=Path, help="purge this exact recorded Windows/WSL AIRK first")
+    parser.add_argument("--settings-run", help="private settings guard baseline required before purging existing AIRK")
     parser.add_argument("--existing-program", type=Path, help="explicit exception for a disposable 1.9.0 installation")
     for tag in ("old", "new"):
         parser.add_argument(f"--{tag}", type=Path)
         parser.add_argument(f"--{tag}-sha256")
     parser.add_argument("--foreign", action="store_true", help="use a dedicated run for the unrelated-file case")
     parser.add_argument("--checkpoint", choices=("before-record", "after-record", "start-failure"),
-                        help="operator-controlled fault; requires an observed native checkpoint")
+                        help="controlled Unix fault requiring an observed native checkpoint")
     args = parser.parse_args(argv)
     try:
         if args.action == "cleanup":

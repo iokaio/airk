@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -134,6 +135,66 @@ class RehearsalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "operator-supplied"):
                 rehearse.cleanup(args)
         commands.assert_not_called()
+
+    def test_wsl2_requires_exact_distribution_and_nonroot_uid(self):
+        sid = "S-1-5-21-1-2-3-1000"
+        with patch.object(rehearse.platform, "release", return_value="6.6.87.2-microsoft-standard-WSL2"), \
+             patch.dict(rehearse.os.environ, {"WSL_DISTRO_NAME": "Ubuntu"}), \
+             patch.object(rehearse, "wsl_identity", return_value=sid + "/1000") as verify:
+            self.assertEqual(rehearse.linux_identity("wsl", "Ubuntu", sid, 1000), sid + "/1000")
+            verify.assert_called_once_with("Ubuntu", sid, 1000)
+            for virt, distro, uid in (("wsl", None, 1000), ("wsl", "Ubuntu-24.04", 1000),
+                                       ("wsl", "Ubuntu", 0), ("kvm", "Ubuntu", 1000)):
+                with self.subTest(virt=virt, distro=distro, uid=uid), self.assertRaisesRegex(ValueError, "WSL 2"):
+                    rehearse.linux_identity(virt, distro, sid, uid)
+
+    def test_wsl_registration_must_match_host_sid_version_and_uid(self):
+        sid = "S-1-5-21-1-2-3-1000"
+        registration = {"name": "Ubuntu", "version": 2, "default_uid": 1000, "sid": sid}
+        for key, wrong in (("name", "Other"), ("version", 1), ("default_uid", 0), ("sid", "other")):
+            with self.subTest(key=key), patch.object(rehearse, "read_command", return_value=SimpleNamespace(
+                    stdout=json.dumps(dict(registration, **{key: wrong})))):
+                with self.assertRaisesRegex(ValueError, "did not match"):
+                    rehearse.wsl_identity("Ubuntu", sid, 1000)
+        with patch.object(rehearse, "read_command", return_value=SimpleNamespace(stdout=json.dumps(registration))):
+            self.assertEqual(rehearse.wsl_identity("Ubuntu", sid, 1000), sid + "/1000")
+
+    def test_purge_admits_only_named_record_and_supported_target(self):
+        Path(self.probe["pointer"]).touch()
+        installed = {"locations": {"program": str(self.root)}, "version": "1.9.7"}
+        with patch.object(rehearse, "read_install", return_value=installed):
+            self.assertEqual(rehearse.choose_install(self.probe, None, "Windows", self.root), installed)
+            wsl = dict(self.probe, wsl_distro="Ubuntu")
+            self.assertEqual(rehearse.choose_install(wsl, None, "Linux", self.root), installed)
+            with self.assertRaisesRegex(ValueError, "exact recorded"):
+                rehearse.choose_install(wsl, None, "Linux", self.root / "other")
+            with self.assertRaisesRegex(ValueError, "named WSL"):
+                rehearse.choose_install(self.probe, None, "Linux", self.root)
+            with self.assertRaisesRegex(ValueError, "Mac Neo"):
+                rehearse.choose_install(self.probe, None, "Darwin", self.root)
+            with self.assertRaisesRegex(ValueError, "either"):
+                rehearse.choose_install(wsl, self.root, "Linux", self.root)
+        Path(self.probe["pointer"]).unlink()
+        with self.assertRaisesRegex(ValueError, "recorded installation"):
+            rehearse.choose_install(dict(self.probe, paths=["unrecorded"]), None, "Windows", self.root)
+
+    def test_native_async_purge_requires_closed_matching_receipt_and_absent_pointer(self):
+        operation = "b" * 32
+        folder = self.root / "setup"
+        folder.mkdir()
+        receipt = folder / (operation + ".json")
+        pending = {"started": True, "operation_id": operation, "receipt": str(receipt),
+                   "kind": "uninstall", "delete_indexes": "purge"}
+        installed = {"locations": {"state": str(self.root)}}
+        document = {"operation_id": operation, "kind": "uninstall", "closed": True, "failure": None}
+        receipt.write_text(json.dumps(document), encoding="utf-8")
+        pointer = Path(self.probe["pointer"])
+        self.assertEqual(rehearse.await_removal(pending, installed, pointer)["operation_id"], operation)
+        receipt.write_text(json.dumps(dict(document, failure={"code": "refused"})), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "closed with failure"):
+            rehearse.await_removal(pending, installed, pointer)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            rehearse.await_removal(dict(pending, receipt=str(self.root / "another.json")), installed, pointer)
 
     def test_wrong_host_refuses_before_package_and_os_probes(self):
         self.args.disposable = "another-target"

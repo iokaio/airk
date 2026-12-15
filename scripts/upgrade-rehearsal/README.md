@@ -17,30 +17,52 @@ Download the appropriate asset into an owner-controlled ignored folder. For exam
 
 ## Run
 
-Use Python 3.13 or later and Git. Create the checkout's ignored `artifacts/` directory under checked ownership. Run `preflight` first. It reads free space, the execution account, host type, tools, the fixed native pointer, standard install locations, AIRK processes and login registrations. The free-space reservation adds eight times the compressed package bytes to the operator's floor. Account for all volumes, concurrent jobs and a VM's physical backing separately. The operator supplies the exact disposable hostname. Windows requires an interactive disposable VM. On Linux use a fresh Ubuntu 24.04 x86-64 VM with a working systemd user session. This exercises the real login unit and isolates home and installation roots from the host. A suitable dedicated container needs a real user session and systemd. WSL is refused. On the Mac Neo, verify the SSH UID against `/dev/console` for each batch and use the same logged-in person without `sudo`. Review that person's AIRK locations before scheduling any Mac run.
+Use Python 3.9 or later and Git. On Linux, Python must provide the standard-library tar extraction safety filter. Use Python 3.13 or later for the Windows settings guard. Create the checkout's ignored `artifacts/` directory under checked ownership. Run `preflight` first. It reads free space, execution identity, required tools, the fixed native pointer, standard installation locations, AIRK processes and login registrations. The reservation adds eight times the compressed package bytes to the operator's floor. Account for all volumes and concurrent jobs separately.
 
-The default refuses every discovered existing installation or retained integration. Pass `--existing-program` only when the operator explicitly selects the canonical program folder of a disposable standalone 1.9.0 installation on the target. The pointer must authenticate that exact folder and package kind. Cleanup refuses to uninstall a predecessor supplied this way. Leave the owner's live AIRK untouched.
+Name the Windows PC and each Unix host explicitly. On Windows use the verified interactive human account. On Linux use the owner's named WSL 2 distribution with a working systemd user session and a private checkout on its Linux filesystem. The probe matches `WSL_DISTRO_NAME` exactly and verifies the effective UID against the registered non-root default UID in the logged-in Windows human's own distribution registration. A reviewed Linux VM or container with a real user session and systemd remains an alternative. On the Mac Neo verify the SSH UID against `/dev/console` before each batch and use the same logged-in person without `sudo`. The Mac Neo refuses an existing installation.
+
+Existing AIRK or unknown retained integration is refused by default. On this PC or the named WSL distribution, `--remove-existing-program ABSOLUTE_RECORDED_PROGRAM` selects one authenticated recorded installation. Read-only preflight displays the version, install ID, five roots and exact native purge command. With `run`, the same option requires `--settings-run NAME`. After the original uninstaller settles, the runner records its result and pauses for the settings comparison before installing 1.9.0. An unrecorded installation is a blocker. Keep the distribution, source folders, other applications and unrelated files. Teardown always uses the native scope of the recorded AIRK installation.
+
+Before purging a recorded installation, follow [Protect agent settings](../user-scenarios/README.md#protect-agent-settings-for-a-11-to-a-13) for every Claude Code, Codex and Copilot settings file that AIRK's hook remover may touch. In WSL run the Unix form of the guard from that same named distribution against its Unix user and project settings. When the rehearsal pauses, compare the settings with the private pre-removal record. Review and restore unexpected changes and confirm the final comparison before continuing. Use the same guard before cleanup if AIRK hooks or settings are present.
+
+Append the purge and settings options to both platform commands as applicable.
+
+```powershell
+python -B scripts/upgrade-rehearsal/rehearse.py preflight @journey --remove-existing-program "$recordedProgram"
+python -B scripts/upgrade-rehearsal/rehearse.py run @journey --remove-existing-program "$recordedProgram" --settings-run remove-old-airk
+```
+
+```sh
+python3 -B scripts/upgrade-rehearsal/rehearse.py preflight "$@" --remove-existing-program "$recorded_program"
+python3 -B scripts/upgrade-rehearsal/rehearse.py run "$@" --remove-existing-program "$recorded_program" --settings-run remove-old-airk
+```
+
+For a separately prepared recorded standalone 1.9.0 on the Windows or Linux target, `--existing-program` keeps that predecessor and skips the initial install. A fault checkpoint requires a fresh run-owned installation. Cleanup will not purge an operator-supplied predecessor.
 
 Replace the uppercase placeholders with the reviewed inputs. Use the same arguments for `preflight` and `run`. Use a new `--name` for each case. Run the setup and Workbench steps as the verified human. Close clients attached to the disposable fixture before upgrading.
 
-**Windows, PowerShell 7 in the disposable VM**
+**Windows, PowerShell 7 on this PC**
 
 ```powershell
-$journey = @('--name','win-normal','--disposable','WINDOWS_VM_HOSTNAME','--human-sid','HOST_HUMAN_SID','--min-free-bytes','161061273600','--old','ABSOLUTE_190_EXE','--old-sha256','16270116f971d2a1dee1ce9de18e9dc197cd35d0e5bc446e78f7196a463160f9','--new','ABSOLUTE_191_EXE','--new-sha256','CANDIDATE_SHA256')
+$journey = @('--name','win-normal','--disposable','WINDOWS_PC_HOSTNAME','--human-sid','HOST_HUMAN_SID','--min-free-bytes','161061273600','--old','ABSOLUTE_190_EXE','--old-sha256','16270116f971d2a1dee1ce9de18e9dc197cd35d0e5bc446e78f7196a463160f9','--new','ABSOLUTE_191_EXE','--new-sha256','CANDIDATE_SHA256')
 python -B scripts/upgrade-rehearsal/rehearse.py preflight @journey
 python -B scripts/upgrade-rehearsal/rehearse.py run @journey
-python -B scripts/upgrade-rehearsal/rehearse.py cleanup --name win-normal --disposable WINDOWS_VM_HOSTNAME --human-sid HOST_HUMAN_SID
+python -B scripts/upgrade-rehearsal/rehearse.py cleanup --name win-normal --disposable WINDOWS_PC_HOSTNAME --human-sid HOST_HUMAN_SID
 ```
 
-**Linux, shell in the disposable VM**
+**Linux, in the named WSL 2 distribution**
+
+Before starting WSL, the selected distribution is `Ubuntu`. Its observed VHD is `%LOCALAPPDATA%\Packages\CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc\LocalState\ext4.vhdx` on C:. The configured swap reservation is 16 GB and the observed default swap path is `%TEMP%\swap.vhdx`, also on C:. Recheck both locations and their actual Windows volumes before launch, including the VHD's physical growth, the configured swap, Windows temporary copies and concurrent reservations. For a different approved distribution, resolve its unique registration under `HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss` and confirm `BasePath` plus its VHD filename. Inspect the `[wsl2]` section of `%USERPROFILE%\.wslconfig` for changes to `swapFile` or `swap`. Check physical free bytes on each volume with `Get-PSDrive` and keep at least 150 GiB free on C: after the peak. A guest `df` check cannot substitute for the Windows measurements. [WSL disk paths](https://learn.microsoft.com/en-us/windows/wsl/vhd-size) · [WSL swap settings](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
+
+Open the matching registered distribution explicitly with `wsl.exe --distribution Ubuntu` after the Windows disk check, and use the default non-root human. Do not launch a Windows checkout from `/mnt/c` for the Unix run. For Linux VM or container use, omit `--wsl-distro Ubuntu --human-sid HOST_HUMAN_SID` and the WSL disk steps.
 
 ```sh
-set -- --name linux-normal --disposable LINUX_VM_HOSTNAME --min-free-bytes REVIEWED_FLOOR_BYTES \
+set -- --name linux-normal --disposable WSL_HOSTNAME --wsl-distro Ubuntu --human-sid HOST_HUMAN_SID --min-free-bytes REVIEWED_FLOOR_BYTES \
   --old /ABSOLUTE/190-installer.tar.gz --old-sha256 3d39141562967e9ed17d3f30897f9a4c9129425cfca8b1d1425579dbca853ba1 \
   --new /ABSOLUTE/191-installer.tar.gz --new-sha256 CANDIDATE_SHA256
 python3 -B scripts/upgrade-rehearsal/rehearse.py preflight "$@"
 python3 -B scripts/upgrade-rehearsal/rehearse.py run "$@"
-python3 -B scripts/upgrade-rehearsal/rehearse.py cleanup --name linux-normal --disposable LINUX_VM_HOSTNAME
+python3 -B scripts/upgrade-rehearsal/rehearse.py cleanup --name linux-normal --disposable WSL_HOSTNAME --wsl-distro Ubuntu --human-sid HOST_HUMAN_SID
 ```
 
 **macOS, shell on the Mac Neo under the verified human**
@@ -59,20 +81,21 @@ The runner installs the predecessor, applies a reviewed native library draft ove
 
 Use `--foreign` on a separate run. Keep the generated foreign file in place for the native decision. If the installer refuses, review the actual reason in the logs before assigning a verdict. After a successful upgrade the runner also tries the older standalone asset and checks nonzero exit, unchanged pointer, program roster and content, and the same index, preference and note. Review the actual downgrade refusal reason. AIRK can still write diagnostic logs and volatile service state.
 
-### Operator-controlled checkpoints
+### Controlled checkpoints
 
-Pass `--checkpoint before-record`, `--checkpoint after-record`, or `--checkpoint start-failure` on a separate run after arranging the exact fault controller. No production failpoint was identified. The runner emits `checkpoint-command.json` with the exact argv and waits. Have the controller prove the owned installer and its children settled at the required boundary under a deadline, record the original exit and logs in `checkpoint.log`, and enter the case name when prompted. A timeout or an interruption at an unconfirmed boundary is inconclusive. Do not edit the operation request, use `--no-start` to stand in for a failed start, or infer a failure from an exited wrapper alone.
+Pass `--checkpoint before-record`, `--checkpoint after-record`, or `--checkpoint start-failure` on a separate Linux or Mac run. The runner writes a receipt-bound `checkpoint-command.json` and calls `fault_controller.py`. The controller validates the named host, distribution where applicable, installation identity, staged wrapper and argv. It creates a new process group, observes the native boundary, and records the exit, output, boundary and group settlement in `checkpoint.log`. A missed boundary, timeout, unexplained refusal or uncertain settlement is inconclusive.
 
-- Before record on Unix, show that the candidate reached staging without changing the original active setup record or installed identity. The runner stops 1.9.0 before the attempt, starts it again after settlement, and compares the fixture. It then runs the same candidate normally. Capture evidence of the partial stage. Windows has no established supported pre-record checkpoint for the signed installer.
-- After record, show the exact new active upgrade operation and original request. Re-run the same candidate and follow the recovery it prints. For Windows the original installer accepts `/AIRKOPERATION=<absolute original operation-request.json>` with no location overrides. On Linux and Mac use the canonical command the same package emits, which can identify the retained verified setup executable. Record the rediscovery and resumed exit. The runner checks that the final record binds the same operation ID.
-- For failed startup, retain the wrapper's nonzero exit and native receipt containing `service_not_healthy`. Remove the reviewed fault and recover the original operation. On Windows record whether the wrapper returns finalization exit 11. On macOS also check that the displaced app remains held until the current service becomes healthy. The runner checks the upgrade owner and final state. The coordinator must still review the retained exit, receipt and recovery evidence.
+- Before record, the controller stops the group only after it sees this candidate's private `.airk-replacement-<operation-id>` stage or its temporary `.partial` sibling, with the original active record still unchanged or absent. The same condition must remain true after settlement. The runner starts 1.9.0, compares the fixture, then runs the same candidate normally.
+- After record, the controller interrupts the group on a new active upgrade for the exact five roots while the predecessor's pointer is unchanged. After settlement it rechecks the operation. When prompted, re-run the same candidate and follow its exact recovery guidance. Save the rerun output and recovery exit. The runner checks the final install record binds the operation ID.
+- For failed startup, the stopped predecessor's private `<state>/control/http-1/endpoint.json` is moved to the same directory as `endpoint.json.airk-rehearsal-original`. A run-owned empty directory at the original filename prevents the new service from opening its saved endpoint. The installer runs to exit. The controller requires a nonzero exit, a published 1.9.1 record for the same operation and the closed native receipt with `service_not_healthy`. After the group settles and the installed service is confirmed absent, the controller removes only its empty obstruction and restores the original descriptor. If the backup remains after an interrupted run, first review `checkpoint.log`, confirm the run's installer and detached service have exited, verify the backup hash, remove only the exact empty directory the controller created and rename the backup to `endpoint.json`. Preserve unknown files, the signed package and the native request. Then follow the original recovery command as above. [Native startup contract](../../crates/airk-service/src/setup_role/CONTRACT.md#standalone-linux-and-macos-replacement-decision-131)
+- Windows interruption and startup-failure controls remain open. This controller does not run or signal Windows installers. The original installer recovery contract still accepts `/AIRKOPERATION=<absolute original operation-request.json>` with the same payload and no location overrides. [Wrapper recovery](../../installers/CONTRACT.md#original-operation-wrapper-recovery)
 
 ## Expected results
 
 | Case | Windows | Linux | macOS | Authority |
 | --- | --- | --- | --- | --- |
 | Upgrade in place | Existing identity, indexes, settings and records survive. I-01 also checks the GUI plan page. | Same kind and roots, original identity and data. | Same, with complete signed app exchange on the original volume. | [Native replacement contract](../../crates/airk-service/src/setup_role/CONTRACT.md#current-format-in-place-replacement), [decisions 131–133](../../docs/campaigns/workbench-v2/decisions.md), [user scenarios I-01–I-06](../../docs/development/testing/user-scenarios.md) |
-| Interrupt after record | Original operation and identical payload; signed package checkpoint still needs a controller. | Re-running the same candidate prints recovery for the exact operation. | Same. | [Wrapper recovery](../../installers/CONTRACT.md#original-operation-wrapper-recovery), [standalone replacement](../../crates/airk-service/src/setup_role/CONTRACT.md#standalone-linux-and-macos-replacement-decision-131) |
+| Interrupt after record | Original operation and identical payload; signed package checkpoint remains open. | Re-running the same candidate prints recovery for the exact operation. | Same. | [Wrapper recovery](../../installers/CONTRACT.md#original-operation-wrapper-recovery), [standalone replacement](../../crates/airk-service/src/setup_role/CONTRACT.md#standalone-linux-and-macos-replacement-decision-131) |
 | Interrupt before record | No signed checkpoint specified. | 1.9.0 starts when the lock is released. | Same. | [Decision 133](../../docs/campaigns/workbench-v2/decisions.md), [native replacement](../../crates/airk-service/src/setup_role/CONTRACT.md#standalone-linux-and-macos-replacement-decision-131) |
 | New service fails | Report nonzero, finalization exit 11 and original-operation evidence. | Record failure and preserve exact operation for retry. | Same, including published pair and retained displaced app. | [Wrapper failure boundary](../../installers/CONTRACT.md#headless-and-failure-boundary), [native setup](../../crates/airk-service/src/setup_role/CONTRACT.md) |
 | Refuse older package | Refuse before draining or changing installed state. | Same contract. The published older wrapper's exact diagnostic needs observation. | Same. | [Native setup](../../crates/airk-service/src/setup_role/CONTRACT.md), [Windows 1.9.0 compatibility](../../docs/releases/release-1.9.0.md#upgrade-and-compatibility) |
@@ -82,6 +105,6 @@ I-02, I-03 and I-06 exercise different Windows install or removal paths. I-04 an
 
 ## Receipts and cleanup
 
-Keep `artifacts/upgrade-<name>/receipt.json`, the original checkpoint logs, the small generated source and any unique diagnostic evidence. On failure, preserve the original setup request, staged payload and mounted image until the operator confirms recovery or disposes of the isolated target. Audit outputs and child writes using the active same-human procedure. Never kill by image name or recursively remove a live installation directory. The cleanup verb checks the recorded installation ID and all five roots, confirms that the installation was created by the run, and invokes its native uninstaller with explicit purge. If cleanup refuses, keep the failure evidence. After native cleanup and verified process exit, reclaim only verified run-owned package extraction copies or tear down the dedicated VM after exporting the receipts. Retain the original packages and the release checksum asset. On the Mac Neo, audit named run outputs and remove only verified disposable copies. Leave unexpected and foreign files in place.
+Keep `artifacts/upgrade-<name>/receipt.json`, the original checkpoint logs, the small generated source and any unique diagnostic evidence. On failure, preserve the original setup request, staged payload and mounted image until the operator confirms recovery or completes authorized native teardown. Audit outputs and child writes using the active same-human procedure. Never kill by image name or recursively remove a live installation directory. The cleanup verb checks the recorded installation ID and all five roots, confirms that the installation was created by the run, and invokes its native uninstaller with explicit purge. If cleanup refuses, keep the failure evidence. After native cleanup and verified process exit, reclaim only verified run-owned package extraction copies. A separately authorized disposable VM can be torn down after exporting receipts. Keep this PC and its WSL distribution intact. Retain the original packages and the release checksum asset. On the Mac Neo, audit named run outputs and remove only verified disposable copies. Leave unexpected and foreign files in place.
 
-Run the generated package controls with `python -B -m unittest discover -s scripts/tests -p test_upgrade_rehearsal.py -v`.
+Run the generated package controls with `python -B -m unittest discover -s scripts/tests -p test_upgrade_rehearsal.py -v`. Run the process-group controls with `python3 -B -m unittest discover -s scripts/tests -p test_upgrade_fault_controller.py -v` on Unix.
