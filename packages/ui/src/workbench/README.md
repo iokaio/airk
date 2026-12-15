@@ -12,7 +12,7 @@ A project has five Workbench pages: Search, Evidence, Context, Activity and Reco
 
 The **Agent conversation** stands beside every Workbench page and can be collapsed. It names the agent, the working folder and the permission level. When something is missing, the line under the buttons says what it is and how to go on. `composerReadiness` in `composeDraft.ts` decides that line. **Preview outgoing turn** shows the exact message, its evidence and what was left out in the place of the results. Only a reviewed message can be sent. **Tool activity** lists the events of a turn once.
 
-**Records** lists saved records across the project's admitted indexes. Filter by class, retention or a title on the current page. A notice gives the reason for each withheld record. Select a record to bookmark it, or expand it to request its saved text. Record transfer reviews one portable download at a time, with the source folder and omitted citations shown before download.
+**Records** lists saved records across the project's admitted indexes in the browser and VS Code. Filter by class, retention or a title on the current page. A notice gives the reason for each withheld record. Select a record to open its retained text or receipt. Review the source folder and omitted citations before downloading or saving a portable copy. In VS Code, **Import records** previews saved searches and workflow guides from a selected JSON file and reports each outcome after you apply the reviewed items. **Activity** opens recorded sessions and their events.
 
 **Saved searches and workflow guides**, on Records, uses one selected index. Save a search with its
 filters or save the portable inputs from a reviewed guide. Export one saved

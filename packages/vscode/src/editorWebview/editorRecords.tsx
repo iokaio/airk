@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { RecordsPage, type RecordsHost } from '../../../admin/src/RecordsPage';
+import { RecipeImportPreview, RecordsPage, recipeImportClasses, recipeImportItems, recipeImportLabels, recipeImportPlan, type RecipeImportClass, type RecordsHost } from '../../../admin/src/RecordsPage';
 import { RecordedActivity } from '../../../admin/src/RecordedActivity';
 import { findListedRecord, readRecordsPage, readSelectedRecord, type KnownSpace, type RecordDisplay, type RecordRead } from '../../../admin/src/recordReads';
 import { browserId, type ContextItem } from '../../../ui/src/workbench/composeDraft';
@@ -103,9 +103,10 @@ export function EditorRecords({ project, destination, items, send, search, recor
   }
 
   const [recipeNotice, setRecipeNotice] = useState('');
-  async function recipe(type: 'records.import' | 'records.recipes') {
+  const [importOpen, showImport] = useState(false);
+  async function recipe() {
     setRecipeNotice('');
-    try { await request.call({ type }); }
+    try { await request.call({ type: 'records.recipes' }); }
     catch (error) {
       if (current.current) setRecipeNotice(error instanceof Error ? error.message : 'AIRK could not open the recipe action.');
     }
@@ -145,12 +146,14 @@ export function EditorRecords({ project, destination, items, send, search, recor
       <RecordsPage project={space} visible={destination === 'records' && !reviewOpen} bookmark={selected} open={select} host={host}
         decision={opened => opened ? renderReview({ page: 'records' }) : <></>}
         actions={<>
-          <button type="button" onClick={() => void recipe('records.import')}>Import records…</button>
-          <button type="button" onClick={() => void recipe('records.recipes')}>Saved searches and workflow guides…</button>
+          <button type="button" onClick={() => showImport(true)}>Import records…</button>
+          <button type="button" onClick={() => void recipe()}>Saved searches and workflow guides…</button>
         </>}
         typeRequest={changeReviews} reviewLauncher={<details><summary>New review</summary><div class="wb-actions">
           {reviewChoices.map(([label, view]) => <button key={label} type="button" onClick={() => openReview(view)}>{label}</button>)}
-        </div></details>}/>
+        </div></details>}>
+        {importOpen && <RecordImport project={space} call={request.call} close={() => showImport(false)}/>}
+      </RecordsPage>
     </div>
     <div hidden={destination !== 'activity' || reviewOpen}>
       <div class="wb-actions">
@@ -170,6 +173,118 @@ export function EditorRecords({ project, destination, items, send, search, recor
       {renderReview(review, active && reviewOpen)}
     </section>}
   </div>;
+}
+
+type RecordCall = <T>(payload: Record<string, unknown>) => Promise<T>;
+
+function RecordImport({ project, call, close }: { project: KnownSpace; call: RecordCall; close(): void }) {
+  const folders = project.members.filter(member => member.roots.length);
+  const [index, select] = useState('');
+  const [classes, setClasses] = useState<readonly RecipeImportClass[]>(recipeImportClasses);
+  const [preview, setPreview] = useState<ReturnType<typeof recipeImportPlan>>();
+  const [file, setFile] = useState<{ name: string; bundle: string }>();
+  const [outcomes, setOutcomes] = useState<ReturnType<typeof recipeImportItems>>([]);
+  const [phase, setPhase] = useState<'preview' | 'apply' | 'check' | 'unconfirmed'>();
+  const [problem, setProblem] = useState('');
+  const generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, []);
+  const folder = folders.find(folder => folder.id === index);
+  const locked = phase !== undefined;
+  async function review(file: File) {
+    const ticket = ++generation.current;
+    setPhase('preview');
+    setFile(undefined);
+    setPreview(undefined);
+    setOutcomes([]);
+    setProblem('');
+    try {
+      if (file.size > 60 * 1024) throw Error('Choose a recipe bundle of at most 60 KiB.');
+      const bytes = await file.arrayBuffer();
+      if (ticket !== generation.current) return;
+      const bundle = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      const reply = await call<{ plan: unknown }>({ type: 'records.import.preview', index, bundle, classes });
+      if (ticket !== generation.current) return;
+      setFile({ name: file.name, bundle });
+      setPreview(recipeImportPlan(bundle, reply.plan));
+    } catch (error) {
+      if (ticket === generation.current) setProblem(error instanceof Error ? error.message : 'AIRK could not review this file.');
+    } finally {
+      if (ticket === generation.current) setPhase(undefined);
+    }
+  }
+  async function apply() {
+    if (!file || locked) return;
+    setPhase('apply');
+    setPreview(undefined);
+    setProblem('');
+    try {
+      const reply = await call<{ result: unknown }>({ type: 'records.import.apply', index });
+      setOutcomes(recipeImportItems(file.bundle, reply.result));
+      setPhase(undefined);
+    } catch {
+      setProblem('AIRK could not confirm the import. Check saved records before importing again.');
+      setPhase('unconfirmed');
+    }
+  }
+  async function check() {
+    if (!file || phase !== 'unconfirmed') return;
+    setPhase('check');
+    setProblem('');
+    try {
+      const reply = await call<{ plan: unknown }>({ type: 'records.import.check', index });
+      setPreview(recipeImportPlan(file.bundle, reply.plan));
+      setPhase(undefined);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'AIRK could not check which records were imported.');
+      setPhase('unconfirmed');
+    }
+  }
+  function reset() {
+    setProblem('');
+    setPreview(undefined);
+    setFile(undefined);
+    setOutcomes([]);
+    if (index) void call({ type: 'records.import.cancel', index }).catch(() => {});
+  }
+  function cancel() {
+    generation.current++;
+    reset();
+    close();
+  }
+  return <section aria-label="Import records">
+    <h3>Import records</h3>
+    <label>Destination folder
+      <select value={index} disabled={locked} onChange={event => { reset(); select(event.currentTarget.value); }}>
+        <option value="">Choose a folder</option>
+        {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+      </select>
+    </label>
+    <fieldset disabled={locked}>
+      <legend>Record type</legend>
+      {recipeImportClasses.map(kind => <label key={kind}><input type="checkbox" checked={classes.includes(kind)}
+        onChange={event => {
+          reset();
+          setClasses(event.currentTarget.checked ? [...classes, kind] : classes.filter(value => value !== kind));
+        }}/>{kind === 'saved_query' ? 'Saved searches' : 'Workflow guides'}</label>)}
+    </fieldset>
+    <label>Choose file…<input type="file" accept=".json,application/json" disabled={!folder || !classes.length || locked}
+      onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void review(file);
+      }}/></label>
+    {phase === 'preview' && <p role="status">Reviewing the selected file…</p>}
+    {phase === 'apply' && <p role="status">Importing reviewed items…</p>}
+    {phase === 'check' && <p role="status">Checking saved records…</p>}
+    {problem && <p role="alert">{problem}</p>}
+    {phase === 'unconfirmed' && <button type="button" onClick={() => void check()}>Check saved records</button>}
+    {preview && file && folder && <RecipeImportPreview plan={preview} filename={file.name} folder={folder.name}
+      disabled={locked} apply={() => void apply()} cancel={cancel}/>}
+    {outcomes.length > 0 && <ul aria-label="Import outcomes">{outcomes.map((item, position) => <li key={position}>
+      {item.title} · {recipeImportLabels[item.outcome] ?? 'Import status unavailable'}
+    </li>)}</ul>}
+    {!preview && (phase === undefined || phase === 'preview') && <button type="button" onClick={cancel}>Cancel</button>}
+  </section>;
 }
 
 type ExportReview = { title: string; omitted: number[] };

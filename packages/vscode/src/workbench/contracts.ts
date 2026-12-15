@@ -278,7 +278,7 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.follow'; readonly id: string }
     | { readonly type: 'evidence.next' }
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source'; /** The result whose passage is exported. */ readonly id?: string };
-import { parseRecordAction, parseRecordRead, type RecordActionMessage, type RecordReadMessage, type RoleReview } from './recordIntents';
+import { parseRecordAction, parseRecordRead, type RecordActionMessage, type RecordReadMessage, type RoleReview } from '../workbenchRecordIntents';
 
 export type WebviewMessage =
     | ReviewMessage | ReviewListMessage | RecordReadMessage | RecordActionMessage
@@ -357,7 +357,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
         case 'records.read': return parseRecordRead(row);
-        case 'records.copy': case 'records.preview': case 'records.save': case 'records.import': case 'records.recipes': case 'records.cancel-transfer':
+        case 'records.copy': case 'records.preview': case 'records.save': case 'records.recipes': case 'records.cancel-transfer':
+        case 'records.import.preview': case 'records.import.apply': case 'records.import.check': case 'records.import.cancel':
             return parseRecordAction(row);
         case 'review.call': return parseReviewMessage(row);
         case 'review.list': return parseReviewListMessage(row);

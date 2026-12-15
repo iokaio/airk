@@ -4,7 +4,7 @@ import type { WorkReadClass, WorkbenchExportPage } from '../generated/i3';
 import { errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
-import { roleReviews, type RoleReview } from './recordIntents';
+import { roleReviews, type RoleReview } from '../workbenchRecordIntents';
 import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
@@ -47,7 +47,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     openIndexing?: WorkbenchSearchDependencies['openIndexing'],
     rememberProject?: (id: string, name: string) => Promise<void>): WorkbenchVscodeRegistration {
     const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex, setup, openIndexing,
-        recordOwner: airkctl, recipes: (current, importOnly, members) => manageWorkbenchRecipes(airkctl, host, current, importOnly, members),
+        recordOwner: airkctl, recipes: (current, members, transfer) => manageWorkbenchRecipes(airkctl, host, current, members, transfer),
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
     let opening = 0;
     const open = (value?: unknown) => {

@@ -771,6 +771,89 @@ test('editor evidence renders task drafts, loading, success, error and closed te
   } finally { await browser.close(); }
 });
 
+test('editor reviews a recipe file inline and checks an unconfirmed import before another apply', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  try {
+    const capture = await loadShell(browser, t);
+    const [index] = indexes, binding = '4a'.repeat(32);
+    await emitter(browser)({ ...initialState(), project, projects: [{ id: project, name: 'Coastal Atlas', indexes: [] }],
+      reviewProjects: [{ id: project, name: 'Coastal Atlas', binding, namespace: '5a'.repeat(16), revision: 7,
+        members: [{ id: index.id, name: index.name, roots: [{ id: index.rootId, path: index.root, missing: false }] }] }] });
+    const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '})); true');
+    const listen = async (type, count = 1) => {
+      const expression = 'posts.filter(post => post.type === ' + JSON.stringify(type) + ')';
+      await browser.observed(expression + '.length === ' + count);
+      return browser.evaluate(expression + '.at(-1)');
+    };
+    const key = { id: 'ac'.repeat(16), origin_scope: 'source-index', kind: 'saved_query' };
+    const bundle = JSON.stringify({ manifest: { classes: ['saved_query'] }, items: [
+      { ...key, payload: { body: { class: 'saved_query', recipe: { title: 'Harbor inventory', inputs: { query: 'inventory' } } } } },
+    ] });
+    async function chooseFile() {
+      await browser.evaluate(`(() => {
+        const input = document.querySelector('[aria-label="Import records"] input[type=file]');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([${JSON.stringify(bundle)}], 'harbor.json', { type: 'application/json' }));
+        input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true;
+      })()`);
+    }
+    await browser.evaluate(navLink('Records') + '.click()');
+    await browser.observed(buttonNamed('Import records…'));
+    await browser.evaluate(buttonNamed('Import records…') + '.click()');
+    const region = 'document.querySelector(\'[aria-label="Import records"]\')';
+    await browser.observed(region + '?.innerText.includes("Destination folder")');
+    const destination = region + '.querySelector("select")';
+    await browser.evaluate(destination + '.value=' + JSON.stringify(index.id) + '; ' + destination + '.dispatchEvent(new Event("change",{bubbles:true})); true');
+    await chooseFile();
+    let preview = await listen('records.import.preview');
+    assert.equal(preview.index, index.id);
+    assert.equal(preview.bundle, bundle);
+    assert.deepEqual(preview.classes, ['saved_query', 'reusable_read_plan']);
+    await browser.observed(region + '.innerText.includes("Reviewing the selected file")');
+    assert.equal(await browser.evaluate('posts.some(post => post.type === "records.import.apply")'), false);
+    await emit({ type: 'records.result', ticket: preview.ticket, error: 'The destination folder is read only.' });
+    await browser.observed(region + '.innerText.includes("The destination folder is read only.")');
+    await chooseFile();
+    preview = await listen('records.import.preview', 2);
+    const item = { key, class: 'saved_query', outcome: 'imported' };
+    const plan = { items: [item], citation_omissions: [{ ...key, class: 'saved_query', citations: [{ ordinal: 1, reason: 'outside_scope' }] }] };
+    await emit({ type: 'records.result', ticket: preview.ticket, result: { plan } });
+    await browser.observed(region + '.innerText.includes("Harbor inventory · Ready to import")');
+    await browser.observed(region + '.innerText.includes("Citation 2 · Outside the selected folders")');
+    await capture('records-import-reviewed');
+    await browser.evaluate(buttonNamed('Import reviewed items') + '.click()');
+    const apply = await listen('records.import.apply');
+    assert.equal(apply.bundle, undefined, 'the host owns the reviewed bundle');
+    await emit({ type: 'records.result', ticket: apply.ticket, error: 'The import reply was lost.' });
+    await browser.observed(buttonNamed('Check saved records'));
+    assert.equal(await browser.evaluate(buttonNamed('Import reviewed items')), null);
+    await browser.evaluate(buttonNamed('Check saved records') + '.click()');
+    const check = await listen('records.import.check');
+    await emit({ type: 'records.result', ticket: check.ticket,
+      result: { plan: { ...plan, items: [{ ...item, outcome: 'already_imported' }] } } });
+    await browser.observed(region + '.innerText.includes("Harbor inventory · Already imported")');
+    assert.equal(await browser.evaluate('posts.filter(post => post.type === "records.import.apply").length'), 1);
+    await chooseFile();
+    preview = await listen('records.import.preview', 3);
+    await emit({ type: 'records.result', ticket: preview.ticket, result: { plan } });
+    await browser.observed(region + '.innerText.includes("Harbor inventory · Ready to import")');
+    await browser.evaluate(buttonNamed('Import reviewed items') + '.click()');
+    const confirmed = await listen('records.import.apply', 2);
+    await emit({ type: 'records.result', ticket: confirmed.ticket, result: { result: { items: [item] } } });
+    await browser.observed(region + '.innerText.includes("Harbor inventory · Imported")');
+    assert.equal(await browser.evaluate('posts.some(post => post.type === "search.run")'), false);
+
+    await chooseFile();
+    preview = await listen('records.import.preview', 4);
+    await browser.evaluate(buttonNamed('Cancel') + '.click()');
+    await browser.observed('!' + region);
+    await emit({ type: 'records.result', ticket: preview.ticket, result: { plan } });
+    await browser.evaluate(buttonNamed('Import records…') + '.click()');
+    await browser.observed(region + '?.innerText.includes("Destination folder")');
+    assert.doesNotMatch(await browser.evaluate(region + '.innerText'), /Harbor inventory/);
+  } finally { await browser.close(); }
+});
+
 test('editor Records reopens the saved decision and original receipt with two project folders', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {

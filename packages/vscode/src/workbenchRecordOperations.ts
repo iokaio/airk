@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
-import type { Airkctl } from '../airkctl';
-import { withheldCitationOrdinals } from './searchProjection';
-import type { WorkbenchExportPage } from '../generated/i3';
-import { AirkctlToolSession } from '../airkctl/tools';
-import type { AirkctlSession } from '../airkctl/session';
-import type { WindowSelection } from '../generated/i2';
-import type { ReviewProject } from './reviewIntents';
-
-import type { RecordReadMessage, TransferAddress } from './recordIntents';
+import type { Airkctl } from './airkctl';
+import { AirkctlToolSession } from './airkctl/tools';
+import type { AirkctlSession } from './airkctl/session';
+import type { WindowSelection } from './generated/i2';
+import type { WorkbenchExportPage } from './generated/i3';
+import type { ImportIntent, RecordReadMessage, TransferAddress } from './workbenchRecordIntents';
+import { withheldCitationOrdinals } from './workbench/searchProjection';
+import type { ReviewProject } from './workbench/reviewIntents';
+import type { RecipeImportRequest } from './workbenchRecipes';
 
 const fields = (value: unknown): Record<string, unknown> =>
     value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -87,4 +87,67 @@ export class RecordTransfers {
     }
 
     clear(): void { this.generation++; this.reviewed = undefined; }
+}
+
+type ImportPreview = Extract<RecipeImportRequest, { operation: 'preview_bundle' }>;
+export class RecordImports {
+    private reviewed?: { key: string; request: ImportPreview; token: string; hasNew: boolean; unconfirmed: boolean };
+    private busy = false;
+    private canceled = false;
+
+    async run(message: ImportIntent, project: ReviewProject, selection: WindowSelection, current: () => boolean,
+        mutate: (request: RecipeImportRequest) => Promise<unknown>): Promise<unknown> {
+        if (!current() || !selection.index_ids.includes(message.index)
+            || selection.project_ids.length !== 1 || selection.project_ids[0] !== project.id
+            || !project.members.some(member => member.id === message.index && member.roots.length)) {
+            throw Error('Choose a readable destination folder in the current project.');
+        }
+        const key = JSON.stringify([project.binding, message.index]);
+        const previous = this.reviewed?.key === key ? this.reviewed : undefined;
+        if (message.type === 'records.import.cancel') {
+            if (previous?.unconfirmed) throw Error('Check saved records before closing the review.');
+            if (previous) this.reviewed = undefined;
+            this.canceled = true;
+            return;
+        }
+        if (this.reviewed?.unconfirmed && (!previous || message.type !== 'records.import.check')) {
+            throw Error('The last import was not confirmed. Check saved records before importing again.');
+        }
+        if (this.busy) throw Error('Wait for the current import request to finish.');
+        this.busy = true;
+        this.canceled = false;
+        try {
+            if (message.type === 'records.import.apply') {
+                if (!previous) throw Error('Review the selected file before importing it.');
+                if (!previous.hasNew) throw Error('No new items can be imported from this review.');
+                previous.unconfirmed = true;
+                const applied = fields(await mutate({ operation: 'apply_bundle', bundle: previous.request.bundle, review: previous.token }));
+                if (!current() || applied.status !== 'applied' || !Array.isArray(fields(applied.result).items)) {
+                    throw Error('AIRK could not confirm the import. Check saved records.');
+                }
+                this.reviewed = undefined;
+                return { result: applied.result };
+            }
+            let request = previous?.request;
+            if (message.type === 'records.import.preview') {
+                this.reviewed = undefined;
+                const offered = fields(fields(JSON.parse(message.bundle)).manifest).classes;
+                const classes = message.classes.filter(kind => Array.isArray(offered) && offered.includes(kind));
+                if (!classes.length) throw Error('The bundle contains none of the selected recipe classes.');
+                request = { operation: 'preview_bundle', bundle: message.bundle, classes };
+            }
+            if (!request) throw Error('Choose a file to review before checking saved records.');
+            const preview = fields(await mutate(request));
+            const items = fields(preview.plan).items;
+            if (!current() || this.canceled || preview.status !== 'previewed' || typeof preview.review !== 'string'
+                || !/^[a-f0-9]{32}$/.test(preview.review) || !Array.isArray(items)) {
+                throw Error('AIRK could not review this recipe bundle.');
+            }
+            this.reviewed = { key, request, token: preview.review, unconfirmed: false,
+                hasNew: items.some(item => fields(item).outcome === 'imported') };
+            return { plan: preview.plan };
+        } finally {
+            this.busy = false;
+        }
+    }
 }

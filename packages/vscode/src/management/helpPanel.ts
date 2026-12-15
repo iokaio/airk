@@ -4,7 +4,7 @@ import { bindAppearance, currentAppearance } from '../appearance';
 import { appearanceAttribute, appearanceHeader, appearanceStyles, type AppearanceMode } from '../appearanceView';
 import { randomBytes } from 'node:crypto';
 import type { Airkctl } from '../airkctl';
-import { roleReviews } from '../workbench/recordIntents';
+import { roleReviews } from '../workbenchRecordIntents';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 
 const TOOL = 'airk_help';

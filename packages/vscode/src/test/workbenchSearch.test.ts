@@ -169,7 +169,8 @@ function loadWithVscode(stub: any, result?: { show(state: unknown): void }, pane
         delete require.cache[require.resolve('../workbench/export')];
         delete require.cache[require.resolve('../workbenchRecipes')];
         return { api: require('../workbench/index'), panelApi: require(panelPath), exportApi: require('../workbench/export'),
-            recipesApi: require('../workbenchRecipes') as typeof import('../workbenchRecipes') };
+            recipesApi: require('../workbenchRecipes') as typeof import('../workbenchRecipes'),
+            recordsApi: require('../workbenchRecordOperations') as typeof import('../workbenchRecordOperations') };
     } finally { loader._load = original; }
 }
 function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
@@ -840,6 +841,42 @@ test('editor recipe paging reads the exact native request and keeps full-text re
     assert.deepEqual(args, [expected, { ...expected, cursor: 'next-page' }, expected]);
     assert.deepEqual(titles, ['Saved searches and workflow guides', 'Saved recipes · page 1', 'Saved recipes · page 2', 'Saved recipes · page 1']);
     assert.equal(resultStates.length, 3);
+});
+
+test('record import retains the owner-reviewed bytes and requires a check after an uncertain apply', async () => {
+    const { recordsApi } = loadWithVscode(vscodeFixture().stub);
+    const imports = new recordsApi.RecordImports();
+    const [index, another] = indexIds as [string, string];
+    const project = { id: originProject, binding: 'ab'.repeat(32), revision: 7,
+        namespace: 'ac'.repeat(16), name: 'Harbor', members: [
+            { id: index, name: 'One', roots: [{ id: 'first', path: '/harbor', missing: false }] },
+            { id: another, name: 'Two', roots: [{ id: 'second', path: '/wharf', missing: false }] },
+        ] };
+    const selection = { project_ids: [project.id], index_ids: [index, another],
+        namespace: project.namespace, expected_catalog_revision: project.revision };
+    const bundle = '{"manifest":{"classes":["saved_query"]}}';
+    const token = 'ad'.repeat(16);
+    const calls: import('../workbenchRecipes').RecipeImportRequest[] = [];
+    let result = 'imported';
+    const mutate = async (request: import('../workbenchRecipes').RecipeImportRequest) => {
+        calls.push(request);
+        if (request.operation === 'apply_bundle') throw Error('The owner reply was lost.');
+        return { status: 'previewed', review: token, plan: { items: [{ outcome: result }] } };
+    };
+    const run = (intent: import('../workbenchRecordIntents').ImportIntent) =>
+        imports.run(intent, project, selection, () => true, mutate);
+    await run({ type: 'records.import.preview', index, bundle, classes: ['saved_query', 'reusable_read_plan'] });
+    await assert.rejects(run({ type: 'records.import.apply', index: another }), /Review the selected file/);
+    await assert.rejects(run({ type: 'records.import.apply', index }), /owner reply was lost/);
+    await assert.rejects(run({ type: 'records.import.apply', index }), /Check saved records/);
+    result = 'already_imported';
+    await run({ type: 'records.import.check', index });
+    await assert.rejects(run({ type: 'records.import.apply', index }), /No new items/);
+    assert.deepEqual(calls, [
+        { operation: 'preview_bundle', bundle, classes: ['saved_query'] },
+        { operation: 'apply_bundle', bundle, review: token },
+        { operation: 'preview_bundle', bundle, classes: ['saved_query'] },
+    ]);
 });
 
 test('returning to Workbench republishes the current scoped state', async () => {

@@ -8,7 +8,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { h, type ComponentChildren } from 'preact';
 import { presentError } from '../../ui/src/errorCatalog';
 import { array, fields, string } from '../../ui/src/workbench/search';
-import { readPlanFacts } from '../../ui/src/workbench/recipes';
+import { readPlanFacts, withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
 import { caseReason } from '../../ui/src/workbench/caseReview';
 import { dispositionLabels } from '../../ui/src/workbench/disposition';
 import { RECORD_CLASSES, type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordReads';
@@ -44,6 +44,68 @@ function savedText(saved: Record<string, unknown>, kind: WorkReadClass): string 
     case 'activity': return array(saved.witnesses).length + ' recorded references';
     default: return string(saved.excerpt ?? saved.text);
   }
+}
+
+export const recipeImportClasses = ['saved_query', 'reusable_read_plan'] as const;
+export type RecipeImportClass = typeof recipeImportClasses[number];
+export const recipeImportLabels: Record<string, string> = {
+  class_not_selected: 'Class excluded', removed: 'Previously removed', expired: 'Retention expired',
+  recording_off: 'Recording is off for this class', capture_refused: 'Capture policy excludes this item',
+  already_imported: 'Already imported', identity_conflict: 'Conflicts with an existing item', imported: 'Imported',
+};
+type RecipeImportPlan = { items: string[]; omissions: { title: string; citations: number[] }[]; hasNew: boolean };
+
+function importedRecipe(items: readonly Record<string, unknown>[], key: Record<string, unknown>, className: unknown) {
+  const item = items.find(item => key.id === item.id && key.origin_scope === item.origin_scope && key.kind === item.kind
+    && className === fields(fields(item.payload).body).class);
+  return fields(fields(fields(item?.payload).body).recipe);
+}
+
+function recipeImportName(recipe: Record<string, unknown>, className: unknown): string {
+  return string(recipe.title) || (className === 'saved_query' ? 'Saved search'
+    : className === 'reusable_read_plan' ? 'Workflow guide' : 'Saved record');
+}
+
+export function recipeImportPlan(bundle: string, plan: unknown): RecipeImportPlan {
+  const bundleItems = array(fields(JSON.parse(bundle)).items).map(fields);
+  const entries = array(fields(plan).items).map(fields);
+  const items = entries.map(item => {
+    const title = recipeImportName(importedRecipe(bundleItems, fields(item.key), item.class), item.class);
+    const outcome = item.outcome === 'imported' ? 'Ready to import' : recipeImportLabels[string(item.outcome)] ?? 'Import status unavailable';
+    return title + ' · ' + outcome;
+  });
+  const omissions = array(fields(plan).citation_omissions).map(value => {
+    const item = fields(value);
+    return { title: recipeImportName(importedRecipe(bundleItems, item, item.class), item.class), citations: withheldCitationOrdinals(item) };
+  });
+  return { items, omissions, hasNew: entries.some(item => item.outcome === 'imported') };
+}
+
+export function recipeImportItems(bundle: string, result: unknown) {
+  const items = array(fields(JSON.parse(bundle)).items).map(fields);
+  return array(fields(result).items).map(fields).map(row => {
+    const recipe = importedRecipe(items, fields(row.key), row.class);
+    return { title: recipeImportName(recipe, row.class), class: row.class, inputs: fields(recipe.inputs), outcome: string(row.outcome) };
+  });
+}
+
+export function RecipeImportPreview({ plan, filename, folder, disabled, apply, cancel }: {
+  plan: RecipeImportPlan; filename: string; folder: string; disabled?: boolean; apply(): void; cancel(): void;
+}) {
+  return <section aria-label="Review import">
+    <h3>Review import</h3>
+    <dl class="wb-transfer-facts"><dt>Source file</dt><dd>{filename}</dd><dt>Destination</dt><dd>{folder}</dd>
+      <dt>Items reviewed</dt><dd>{plan.items.length}</dd><dt>Records with omitted citations</dt><dd>{plan.omissions.length}</dd></dl>
+    <ul>{plan.items.map((item, position) => <li key={position}>{item}</li>)}</ul>
+    {plan.omissions.length > 0 && <ul aria-label="Records with omitted citations">
+      {plan.omissions.map(({ title, citations }, position) => <li key={position}>{title}
+        {citations.length ? <ul>{citations.map(ordinal =>
+          <li key={ordinal}>Citation {ordinal} · Outside the selected folders</li>)}</ul> : ' · Citations omitted'}
+      </li>)}
+    </ul>}
+    {plan.hasNew && <button type="button" disabled={disabled} onClick={apply}>Import reviewed items</button>}
+    <button type="button" onClick={cancel}>Cancel</button>
+  </section>;
 }
 
 export interface RecordsHost {

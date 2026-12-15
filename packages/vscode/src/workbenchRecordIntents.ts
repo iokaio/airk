@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { WorkReadClass, WorkbenchExportRequest } from '../generated/i3';
+import type { WorkReadClass, WorkbenchExportRequest } from './generated/i3';
 
 const classes: readonly WorkReadClass[] = ['decision', 'brief', 'review_note', 'selected_evidence', 'change_report',
     'activity', 'saved_query', 'reusable_read_plan'];
@@ -14,12 +14,16 @@ export const roleReviews = ['review-architecture', 'review-change', 'review-case
 export type RoleReview = typeof roleReviews[number];
 
 export type TransferAddress = { index: string; id: string; class: WorkReadClass };
+export type ImportIntent =
+    | { type: 'records.import.preview'; index: string; bundle: string; classes: ('saved_query' | 'reusable_read_plan')[] }
+    | { type: 'records.import.apply' | 'records.import.check' | 'records.import.cancel'; index: string };
 export type RecordActionMessage = {
     ticket: string; project: string; scope: string;
 } & (
     | { type: 'records.copy'; exportRequest: WorkbenchExportRequest }
     | { type: 'records.preview' | 'records.save'; record: TransferAddress }
-    | { type: 'records.import' | 'records.recipes' | 'records.cancel-transfer' }
+    | { type: 'records.recipes' | 'records.cancel-transfer' }
+    | ImportIntent
 );
 
 export function parseRecordAction(row: Record<string, unknown>): RecordActionMessage | undefined {
@@ -27,7 +31,19 @@ export function parseRecordAction(row: Record<string, unknown>): RecordActionMes
         || typeof row.project !== 'string' || !/^prj_[a-f0-9]{32}$/.test(row.project)) return;
     const base = { ticket: row.ticket, project: row.project, scope: row.scope };
     switch (row.type) {
-        case 'records.import': case 'records.recipes': case 'records.cancel-transfer':
+        case 'records.import.preview': {
+            if (Object.keys(row).length !== 7 || typeof row.index !== 'string' || !/^idx_[a-f0-9]{32}$/.test(row.index)
+                || typeof row.bundle !== 'string' || new TextEncoder().encode(row.bundle).length > 60 * 1024
+                || !Array.isArray(row.classes) || row.classes.length < 1 || row.classes.length > 2
+                || new Set(row.classes).size !== row.classes.length
+                || !row.classes.every(kind => kind === 'saved_query' || kind === 'reusable_read_plan')) return;
+            return { ...base, type: row.type, index: row.index, bundle: row.bundle, classes: row.classes };
+        }
+        case 'records.import.apply': case 'records.import.check': case 'records.import.cancel':
+            if (Object.keys(row).length === 5 && typeof row.index === 'string' && /^idx_[a-f0-9]{32}$/.test(row.index))
+                return { ...base, type: row.type, index: row.index };
+            break;
+        case 'records.recipes': case 'records.cancel-transfer':
             if (Object.keys(row).length === 4) return { ...base, type: row.type };
             break;
         case 'records.preview': case 'records.save': {

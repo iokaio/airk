@@ -27,11 +27,11 @@ import { indexedRelativePath, parseWebviewMessage, type ComposerState, type Cont
 
 import { evidencePayload } from './evidenceReads';
 import { ScopedReviewOperations } from './reviewOperations';
-import { readProjectRecords, RecordTransfers } from './recordOperations';
+import { readProjectRecords, RecordImports, RecordTransfers } from '../workbenchRecordOperations';
 import { nativeExportDocument } from './export';
 import type { Airkctl } from '../airkctl';
 import { savedDecisions } from '../workbenchSavedDecisions';
-import type { ReviewListMessage, ReviewListResult } from './reviewIntents';
+import type { ReviewListMessage, ReviewListResult, ReviewProject } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
 import { searchScoringSummary } from '../scoringPresentation';
 import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, withPage } from '../workbenchSearchRows';
@@ -130,7 +130,8 @@ const notAdded = (row: SearchLocation, reason: string): string => 'Not added to 
 export interface WorkbenchSearchDependencies {
     readonly session: AirkctlSession;
     readonly recordOwner?: Pick<Airkctl, 'oneShot' | 'oneShotJson'>;
-    readonly recipes?: (current: () => boolean, importOnly: boolean, members: readonly { id: string; name: string }[]) => Promise<void>;
+    readonly recipes?: (current: () => boolean, members: ReviewProject['members'],
+        transfer?: { index: string; request: import('../workbenchRecipes').RecipeImportRequest }) => Promise<unknown>;
     readonly host: AirkctlExplorerHost;
     readonly output: Pick<vscode.OutputChannel, 'appendLine'>;
     readonly focusIndex?: (screen:'indexes'|'jobs',target:import('../management/contracts').IndexFocus)=>Promise<void>;
@@ -171,6 +172,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         changed: () => this.send(),
     });
     private readonly transfers = new RecordTransfers();
+    private readonly imports = new RecordImports();
     private recordPageEpoch = 0;
     private readonly reviews = new ScopedReviewOperations({
         current: projectId => {
@@ -1060,7 +1062,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
-            || message.type === 'records.save' || message.type === 'records.import' || message.type === 'records.recipes'
+            || message.type === 'records.save' || message.type === 'records.recipes'
+            || message.type === 'records.import.preview' || message.type === 'records.import.apply'
+            || message.type === 'records.import.check' || message.type === 'records.import.cancel'
             || message.type === 'records.cancel-transfer') {
             const panel = this.panel, owner = this.deps.host.windowScope;
             const selection = owner.managementSelection(), identity = owner.identity(), epoch = this.recordPageEpoch;
@@ -1090,10 +1094,18 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     case 'records.cancel-transfer':
                         this.transfers.clear();
                         break;
-                    case 'records.import': case 'records.recipes':
+                    case 'records.import.preview': case 'records.import.apply':
+                    case 'records.import.check': case 'records.import.cancel': {
+                        const recipes = this.deps.recipes;
+                        if (!recipes) throw Error('Recipe imports are unavailable.');
+                        result = await this.imports.run(message, project, selection, current,
+                            request => recipes(current, project.members, { index: message.index, request }));
+                        break;
+                    }
+                    case 'records.recipes':
                         if (!this.deps.recipes || selection.project_ids.length !== 1 || selection.project_ids[0] !== project.id)
                             throw Error('Choose this project in the window before opening recipe actions.');
-                        await this.deps.recipes(current, message.type === 'records.import', project.members);
+                        await this.deps.recipes(current, project.members);
                         break;
                 }
                 if (current()) deliver({ result });
