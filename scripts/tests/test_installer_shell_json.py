@@ -87,6 +87,58 @@ class ShellOriginalRecovery(unittest.TestCase):
                 self.assertEqual((root / 'setup.out').read_bytes(), b'candidate report\n')
                 self.assertFalse((root / 'setup.err').exists())
 
+    def test_a_failed_prepare_says_nothing_was_placed_only_when_airk_is_unchanged(self):
+        operation_id = "0e" * 16
+        for wrapper in ["installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"]:
+            source = (ROOT / wrapper).read_text(encoding="utf-8")
+            resumed = source.index('if [ -n "$resume" ]; then\n    operation=$resume')
+            resumed = source[source.index("        run_setup", resumed):source.index("\n    fi\n", resumed)]
+            fresh = source.index('run_setup "$image" --prepare || ', source.index("# Retirement and the drain run"))
+            fresh = source[fresh:source.index("\n", fresh)]
+            shell = installer_shell(self, wrapper)
+            for (name, step), kind, owner in itertools.product(
+                (("fresh", fresh), ("resumed", resumed)), ("install", "repair", "upgrade"), ("none", "other", "this")
+            ):
+                with self.subTest(wrapper=wrapper, step=name, kind=kind, owner=owner), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    (root / "install-pointer").mkdir()
+                    active = root / "install-pointer/active-setup.json"
+                    # The earlier installation's own setup is named in the same record.
+                    if owner != "none":
+                        new = operation_id if owner == "this" else "1f" * 16
+                        active.write_text(
+                            '{"operation":{"operation_id":"%s"},"prior":{"operation_id":"%s"}}' % (new, "2a" * 16),
+                            encoding="utf-8", newline="",
+                        )
+                    helpers = "".join(
+                        function(source, helper) + "\n" for helper in ("setup_owns", "prepare_failed") if helper + "() {" in source
+                    )
+                    script = (
+                        "set -eu\n"
+                        'fail() { printf "AIRK installer: %s\\n" "$*" >&2; exit 83; }\n'
+                        f"id={operation_id}; setup_kind={kind}; image=native\n"
+                        'pointer="$CASE_ROOT/install-pointer/current.json"\n'
+                        'setup_failure() { printf "Error: service_drain_failed\\n" >&2; }\n'
+                        "run_setup() { return 1; }\n" + helpers + step + "\n"
+                    )
+                    result = subprocess.run(
+                        [shell, "-s"], input=script, capture_output=True, text=True, timeout=20,
+                        env={**os.environ, "CASE_ROOT": root.as_posix()},
+                    )
+                    self.assertEqual(result.returncode, 83, result.stderr)
+                    last = result.stderr.splitlines()[-1]
+                    if owner != "this":
+                        expected = (
+                            "setup did not prepare the installation; nothing was placed." if name == "fresh"
+                            else "original setup could not resume preparation; nothing was placed."
+                        )
+                    elif kind == "install":
+                        expected = "setup is not finished. Fix the problem shown above, then run the same installer again."
+                    else:
+                        expected = ("setup is not finished, and AIRK cannot start again until it is. "
+                                    "Fix the problem shown above, then run the command shown above.")
+                    self.assertEqual(last, f"AIRK installer: {expected}")
+
     def test_native_location_scalar_preserves_trailing_lf_empty_and_failure(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             for value in ['', '/original/root\n', '/original/root.\n\n', '/original/root.', '/original/\u00e9-\u65e5\U0001f642']:

@@ -312,6 +312,17 @@ setup_failure() {
     [ "${setup_diagnostic_streamed:-false}" = false ] || return 0
     if [ -s "$folder/error.txt" ]; then cat -- "$folder/error.txt" >&2; else cat -- "$work/setup.err" >&2; fi
 }
+# Whether this operation owns the installation. Display only: native setup decides.
+setup_owns() {
+    grep -Fqs "\"operation_id\":\"$id\"" "${pointer%/*}/active-setup.json"
+}
+prepare_failed() { # sentence for an installation that is unchanged
+    setup_failure
+    setup_owns || fail "$1"
+    [ "$setup_kind" != install ] \
+        || fail 'setup is not finished. Fix the problem shown above, then run the same installer again.'
+    fail 'setup is not finished, and AIRK cannot start again until it is. Fix the problem shown above, then run the command shown above.'
+}
 run_setup() { # image [mode]
     setup_diagnostic_streamed=false
     case $setup_kind:${2:-} in
@@ -355,7 +366,7 @@ if [ -n "$resume" ]; then
     recovery_request="$folder/operation-request.json"
     lease_wrapper "$operation"
     if [ "$placement_required" = true ]; then
-        run_setup "$image" --prepare || { setup_failure; fail 'original setup could not resume preparation; nothing was placed.'; }
+        run_setup "$image" --prepare || prepare_failed 'original setup could not resume preparation; nothing was placed.'
     fi
 else
 write_operation install false false false
@@ -396,7 +407,7 @@ if [ "$setup_kind" = install ]; then
 else
     lease_wrapper "$operation"
 fi
-run_setup "$image" --prepare || { setup_failure; fail 'setup did not prepare the installation; nothing was placed.'; }
+run_setup "$image" --prepare || prepare_failed 'setup did not prepare the installation; nothing was placed.'
 
 fi
 

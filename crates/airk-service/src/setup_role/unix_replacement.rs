@@ -596,6 +596,30 @@ pub(super) fn recovery_command(stage: &Pending) -> String {
     format!("{image} __airk_role setup --operation {operation}")
 }
 
+/// After a failure, how to finish a replacement that already owns the installation.
+/// `None` means that this request changed nothing or is settled.
+pub(super) fn unfinished_notice(request: &Path, host: plan::Host) -> Option<String> {
+    let operation: SetupOperation =
+        serde_json::from_slice(&files::read_operation(request).ok()?).ok()?;
+    let owner = transaction::Owner::observe(&files::pointer_path().ok()?).ok()??;
+    let Target::Place { publication } = &owner.active.target else {
+        return None;
+    };
+    if owner.active.operation != operation
+        || owner.active.stage == Stage::Settled
+        || !in_place::is_unix_replacement(&operation, &publication.prior.as_ref()?.record)
+    {
+        return None;
+    }
+    let command = recovery_command(&load_stage(&owner, host).ok()?);
+    let state = if owner.active.start_refusal().is_some() {
+        "AIRK cannot start again until setup is finished."
+    } else {
+        "Setup is not finished."
+    };
+    Some(format!("{state} To finish it, run:\n{command}"))
+}
+
 pub(super) fn is_direct_request(path: &Path) -> bool {
     if !cfg!(any(target_os = "linux", target_os = "macos"))
         || !matches!(wrapper_lease::inherited(), Ok(false))

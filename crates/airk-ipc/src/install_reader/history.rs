@@ -187,6 +187,33 @@ pub fn matching_keep(
     Ok(Some(result))
 }
 
+/// Why an unfinished setup of this user refuses an ordinary start. The detached
+/// service has no terminal, so its client reads the reason here. `control` limits the
+/// answer to the installation that the client starts. This explains and admits nothing.
+pub fn start_refusal(pointer: &Path, control: Option<&Path>) -> Option<String> {
+    let authority = OpenedDirectory::open(pointer.parent()?).ok()?;
+    let raw =
+        crate::private_record::read_private_at(&authority, "active-setup.json", MAX_RECOVERY_BYTES)
+            .ok()??;
+    let preview: ActiveSetup = serde_json::from_slice(&raw).ok()?;
+    let active = ActiveSetup::decode(&raw, &preview.operation).ok()?;
+    if let Some(control) = control {
+        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let control = canonical(control);
+        let owns = |state: &str| canonical(Path::new(state)) == control;
+        let prior = match &active.target {
+            Target::Place { publication } => publication.prior.as_ref(),
+            _ => None,
+        };
+        if !owns(&active.operation.locations.state)
+            && !prior.is_some_and(|image| owns(&image.record.locations.state))
+        {
+            return None;
+        }
+    }
+    active.start_refusal()
+}
+
 pub fn completed_inventory(
     pointer: &Path,
     image: &InstallationImage,

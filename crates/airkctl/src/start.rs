@@ -37,6 +37,31 @@ fn failed(message: impl Into<String>) -> ErrorLine {
     )
 }
 
+/// Add why an unfinished setup refuses a start, and what to do. The service has no
+/// terminal, so its client reads the reason from this user's install pointer folder.
+/// `control` limits it to the installation that the client starts.
+pub(crate) fn with_unfinished_setup(
+    message: &str,
+    pointer: Option<&Path>,
+    control: Option<&Path>,
+) -> Option<String> {
+    let refusal = airk_ipc::install_reader::start_refusal(pointer?, control)?;
+    Some(format!("{}. {refusal}", message.trim_end_matches('.')))
+}
+
+/// The service ended before it was ready.
+fn exited(status: &str, mode: StartMode, pointer: Option<&Path>, control: &Path) -> ErrorLine {
+    let ended = format!("the AIRK service exited ({status}) before it was ready");
+    failed(
+        with_unfinished_setup(&ended, pointer, Some(control)).unwrap_or_else(|| match mode {
+            StartMode::Automatic => {
+                format!("{ended}; if it was stopped explicitly, run `airk service start`")
+            }
+            StartMode::Explicit => ended,
+        }),
+    )
+}
+
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -199,13 +224,8 @@ pub fn start_with(
             Err(line) => break Err(line),
         }
         if let Some(status) = launched.exited() {
-            break Err(failed(if mode == StartMode::Automatic {
-                format!(
-                    "the AIRK service exited ({status}) before it was ready; if it was stopped explicitly, run `airk service start`"
-                )
-            } else {
-                format!("the AIRK service exited ({status}) before it was ready")
-            }));
+            let pointer = crate::install::pointer_path().ok();
+            break Err(exited(&status, mode, pointer.as_deref(), control));
         }
         if Instant::now() >= deadline {
             launched.stop();
@@ -222,3 +242,6 @@ pub fn start_with(
         started: true,
     })
 }
+
+#[cfg(test)]
+mod tests;

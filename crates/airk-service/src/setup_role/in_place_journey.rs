@@ -2321,7 +2321,40 @@ async fn unix_failed_start_keeps_the_new_installation_and_retries_the_exact_stag
         selected.version.set("1.9.1");
         selected.refuse_start.set(true);
     });
-    run_unix_request(request, SetupMode::Prepare).await?;
+    let unfinished =
+        |request: &Path| super::unix_replacement::unfinished_notice(request, Host::Linux);
+    assert_eq!(
+        unfinished(&request),
+        None,
+        "nothing is admitted before Prepare"
+    );
+    run_unix_request(request.clone(), SetupMode::Prepare).await?;
+    let state = Path::new(&original.record.locations.state);
+    let refusal = start_gate(state)
+        .err()
+        .context("an unfinished upgrade owns the installation")?
+        .to_string();
+    assert_eq!(
+        refusal,
+        format!(
+            "installation_in_progress: setup {} owns placement. An AIRK upgrade is not finished. Run the same installer again and follow the command it prints.",
+            operation.operation_id
+        )
+    );
+    let notice = unfinished(&request).context("a failed request names its recovery command")?;
+    assert!(
+        notice.starts_with("AIRK cannot start again until setup is finished. To finish it, run:\n")
+            && notice.contains("__airk_role setup --operation"),
+        "{notice}"
+    );
+    // The detached service has no terminal, so the client reads the same words.
+    let explained = airk_ipc::install_reader::start_refusal(&fixture.pointer, Some(state));
+    assert_eq!(explained.as_deref(), Some(refusal.as_str()));
+    let elsewhere = fixture.pointer.with_file_name("another-state");
+    assert_eq!(
+        airk_ipc::install_reader::start_refusal(&fixture.pointer, Some(&elsewhere)),
+        None
+    );
     let program = Path::new(&original.record.locations.program);
     let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
     let stage_image = stage.join("payload").join(executable);
@@ -2343,6 +2376,10 @@ async fn unix_failed_start_keeps_the_new_installation_and_retries_the_exact_stag
 
     PLATFORM.with_borrow(|selected| selected.as_ref().unwrap().refuse_start.set(false));
     run_unix_request(stage_request, SetupMode::Complete).await?;
+    assert_eq!(
+        airk_ipc::install_reader::start_refusal(&fixture.pointer, Some(state)),
+        None
+    );
     let receipt = files::read_receipt(
         Path::new(&operation.locations.state),
         &operation.operation_id,

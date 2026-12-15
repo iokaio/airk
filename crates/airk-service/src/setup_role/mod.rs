@@ -166,6 +166,7 @@ pub async fn run(request: SetupRequest) -> Result<()> {
     let folder = request.operation.parent().map(Path::to_path_buf);
     let operation_path = request.operation.clone();
     let complete = request.mode == SetupMode::Complete;
+    let places = complete || request.mode == SetupMode::Prepare;
     let result = run_with(request, system_clock).await;
     if let (Err(error), Some(folder)) = (&result, folder) {
         let message = format!("{error:#}\n");
@@ -174,6 +175,11 @@ pub async fn run(request: SetupRequest) -> Result<()> {
             eprintln!(
                 "Fix the issue shown by setup, then run the same installer again and follow its recovery command."
             );
+        } else if places
+            && let Some(notice) =
+                unix_replacement::unfinished_notice(&operation_path, Host::current())
+        {
+            eprintln!("{notice}");
         }
     }
     result

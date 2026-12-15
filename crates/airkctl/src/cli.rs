@@ -3125,6 +3125,10 @@ fn installed(cx: &mut Context) -> Result<Box<crate::install::Verified>, u8> {
             ));
         }
         crate::install::Discovery::Unverified { code, message } => {
+            // An interrupted replacement leaves files of two versions.
+            let pointer = crate::install::pointer_path().ok();
+            let message = crate::start::with_unfinished_setup(&message, pointer.as_deref(), None)
+                .unwrap_or(message);
             return Err(fail(
                 cx,
                 &ErrorLine::new(ExitClass::InstallationUnverified, &code, false, &message),

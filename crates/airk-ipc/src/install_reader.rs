@@ -13,6 +13,7 @@ use std::{
 mod history;
 pub use history::{
     KeepRecord, completed_inventory, keep_locations, matching_keep, same_retained_locations,
+    start_refusal,
 };
 
 /// A verified installation.

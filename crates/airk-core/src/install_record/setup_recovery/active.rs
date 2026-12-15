@@ -415,6 +415,50 @@ impl ActiveSetup {
         })
     }
 
+    /// What is unfinished, and the next step that is true for the installer or
+    /// command that started it. Shared by the service and its client.
+    pub fn unfinished_guidance(&self) -> String {
+        let (what, next) = match (self.operation.kind, self.operation.requested_by.as_str()) {
+            (OperationKind::Uninstall | OperationKind::Purge, _) => (
+                "uninstall",
+                "Resume the uninstall with its original request.",
+            ),
+            (kind, requester) => (
+                match kind {
+                    OperationKind::Repair => "repair",
+                    OperationKind::Upgrade => "upgrade",
+                    _ => "installation",
+                },
+                match (kind, requester) {
+                    // Only these packages print a recovery command on a second run.
+                    (OperationKind::Repair | OperationKind::Upgrade, "install-sh" | "dmg") => {
+                        "Run the same installer again and follow the command it prints."
+                    }
+                    (_, "airkctl-portable") => "Run the same setup command again.",
+                    _ => "Run the same installer again.",
+                },
+            ),
+        };
+        format!("An AIRK {what} is not finished. {next}")
+    }
+
+    /// Why an ordinary start is refused. A published candidate that setup may start
+    /// is decided by [`Self::candidate_start_allowed`].
+    pub fn start_refusal(&self) -> Option<String> {
+        let refused = match self.stage {
+            Stage::Settled => false,
+            Stage::PairPublished => !self.operation.options.start,
+            Stage::Admitted | Stage::Prepared | Stage::RemovalApplied => true,
+        };
+        refused.then(|| {
+            format!(
+                "installation_in_progress: setup {} owns placement. {}",
+                self.operation.operation_id,
+                self.unfinished_guidance()
+            )
+        })
+    }
+
     /// Expiry never releases the logical placement fence. Only the bound
     /// candidate may be considered for startup, after full pair publication;
     /// adapters must still prove actual images, root continuity and admission.

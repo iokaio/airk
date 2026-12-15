@@ -295,6 +295,16 @@ preserved before rebuilding it. A direct Complete holds the same private
 image location. An inherited original wrapper lease remains valid. Setup
 adds no fields, phases or digest inputs to the operation, receipt or record.
 
+While an unsettled owner refuses a start, the refusal keeps
+`installation_in_progress` and the operation ID and adds what is unfinished and
+the next step. Core's `ActiveSetup::start_refusal` owns the words and selects
+them by operation kind and requester. The detached service has no terminal, so
+the client reads the same words through `install_reader::start_refusal` when a
+start ends early or the installed files do not verify. If Prepare or a wrapped
+Complete fails after admission, setup prints the exact recovery command again.
+Both Unix wrappers say that nothing was placed only if this operation does not
+own the installation.
+
 ### Replacement verification and program cleanup
 
 The Windows repair and interrupted-upgrade regressions use a private I4

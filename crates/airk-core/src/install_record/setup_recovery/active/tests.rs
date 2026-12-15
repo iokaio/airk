@@ -161,6 +161,65 @@ fn active_setup_startup_and_os_manager_eligibility_require_the_published_exact_c
 }
 
 #[test]
+fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for_it() {
+    for (name, kind, requester, expected) in [
+        (
+            "prepared",
+            OperationKind::Upgrade,
+            "install-sh",
+            "An AIRK upgrade is not finished. Run the same installer again and follow the command it prints.",
+        ),
+        (
+            "admitted",
+            OperationKind::Repair,
+            "dmg",
+            "An AIRK repair is not finished. Run the same installer again and follow the command it prints.",
+        ),
+        (
+            "prepared",
+            OperationKind::Upgrade,
+            "inno",
+            "An AIRK upgrade is not finished. Run the same installer again.",
+        ),
+        (
+            "prepared",
+            OperationKind::Install,
+            "install-sh",
+            "An AIRK installation is not finished. Run the same installer again.",
+        ),
+        (
+            "prepared",
+            OperationKind::Install,
+            "airkctl-portable",
+            "An AIRK installation is not finished. Run the same setup command again.",
+        ),
+        (
+            "remove_prepared",
+            OperationKind::Uninstall,
+            "airkctl",
+            "An AIRK uninstall is not finished. Resume the uninstall with its original request.",
+        ),
+    ] {
+        let mut owner = active(name);
+        owner.operation.kind = kind;
+        owner.operation.requested_by = requester.into();
+        assert_eq!(
+            owner.start_refusal().unwrap(),
+            format!(
+                "installation_in_progress: setup {} owns placement. {expected}",
+                owner.operation.operation_id
+            )
+        );
+    }
+    assert_eq!(active("settled").start_refusal(), None);
+    let mut published = active("pair_published");
+    published.operation.options.start = true;
+    assert_eq!(published.start_refusal(), None);
+    published.operation.options.start = false;
+    assert!(published.start_refusal().is_some());
+}
+
+#[test]
 fn active_setup_settlement_requires_ordered_successful_matching_terminal_receipts() {
     let fixture = fixture();
     for case in rows(&fixture, "settlements") {

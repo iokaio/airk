@@ -244,11 +244,9 @@ pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
         owner.existing(pointer)?;
         return Ok(false);
     }
-    ensure!(
-        owner.active.stage == Stage::PairPublished,
-        "installation_in_progress: setup {} owns placement",
-        owner.active.operation.operation_id
-    );
+    if let Some(refusal) = owner.active.start_refusal() {
+        bail!(refusal);
+    }
     let candidate = owner.candidate()?;
     let (own_path, own_digest) = super::own_image()?;
     ensure!(
@@ -262,7 +260,8 @@ pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
                     &Path::new(&candidate.record.locations.program)
                         .join(&candidate.record.executables.airk.path)
                 ),
-        "installation_in_progress: only the exact published candidate may start"
+        "installation_in_progress: only the exact published candidate may start. {}",
+        owner.active.unfinished_guidance()
     );
     let actual = owner
         .existing(pointer)?
