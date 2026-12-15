@@ -175,6 +175,12 @@ export function evidencePageComponents<N>(h: View<N>) {
     function Citation(options: EvidencePageOptions<N>): N {
         const { draft, change, passages, busy, blocked } = options, disabled = !!busy || !!blocked;
         const passage = passages.find(row => row.key === draft.passage);
+        // The folder tells two copies of one file apart.
+        const several = new Set(passages.map(row => row.folder)).size > 1;
+        const choice = ({ title, path, folder, start, end }: EvidencePassage) => {
+            const file = path.split('/').at(-1)!;
+            return [title, title.endsWith(file) ? '' : file, several ? folder : '', lineRange(start, end)].filter(Boolean).join(' · ');
+        };
         const needs = passage || draft.report.trim() ? '' : passages.length ? 'Choose a passage or enter a report with citations.' : 'Enter a report with citations such as src/example.rs:10–12.';
         return h('section', { class: 'wk-card', 'aria-label': 'Check citation' }, h('h2', { tabIndex: -1, ref: options.headingRef }, 'Check citation'),
             h('form', { class: 'wk-evidence-form', onSubmit: (event: Event) => {
@@ -185,7 +191,7 @@ export function evidencePageComponents<N>(h: View<N>) {
             } },
             h('label', null, 'Passage to check', h('select', { value: passage?.key ?? '', 'data-help-action': 'evidence-passage',
                 onChange: (event: Event) => change({ ...draft, passage: (event.currentTarget as HTMLSelectElement).value }) },
-                ...passages.map(row => h('option', { key: row.key, value: row.key }, [row.title, row.path.split('/').at(-1), lineRange(row.start, row.end)].join(' · '))),
+                ...passages.map(row => h('option', { key: row.key, value: row.key }, choice(row))),
                 h('option', { value: '' }, 'Use report text'))),
             passage ? null : Folder(options),
             passage ? null : h('label', { class: 'wide' }, 'Report text', h('textarea', { rows: 3, maxLength: 65536, value: draft.report,

@@ -111,6 +111,12 @@ test('a passage pinned while it is being added is read once and kept once, pinne
       await user.press(MENU_ENTRY('Evidence'));
       await user.press(CARD(0, '✓ In context · Remove'));
       await user.see(CARD(0, '+ Add to context'));
+      // The opened passage has the same pin, which also adds it.
+      await user.press(CARD(0, 'Inspect passage'));
+      await user.press(CARD(0, 'Pin to brief'));
+      await user.see(`${COUNT(1)} && ${CARD_HAS(0, 'Pinned')} && !!${CARD(0, 'Unpin from brief')}`);
+      await user.press(CARD(0, 'Unpin from brief'));
+      await user.see(`${COUNT(1)} && !(${CARD_HAS(0, 'Pinned')}) && !!${CARD(0, 'Pin to brief')}`);
     } finally { hold.resolve(); }
   }, api.answer);
 });
@@ -193,7 +199,7 @@ const fileFacts = (body, path, state) => changed(body, packet => packet.members.
 }));
 
 test('Check citation says whether the passage still holds, and what can be done when it does not', options, async () => {
-  const api = service({ airk_file_info: (body, call, n) => n === 2 ? refused(body, { code: 'revision_unavailable', message: 'gone' })
+  const api = service({ airk_file_info: (body, call, n) => n === 2 || n === 3 ? refused(body, { code: 'revision_unavailable', message: 'gone' })
     : fileFacts(body, call.args.path, n === 1 ? 'mismatch' : 'matched') });
   const checked = `document.querySelector('main section[aria-label="Checked citation"]')`;
   await withWorkbench(page, async ({ browser, user }) => {
@@ -210,11 +216,26 @@ test('Check citation says whether the passage still holds, and what can be done 
     await captureScene(browser, 'browser-citation-failed');
     await user.press(MAIN_BUTTON('Back to Evidence'));
     await user.see(`${HAS('2 matches')} && document.activeElement?.textContent === 'Find evidence'`);
+    // Another passage can be chosen for the check, and its folder can be searched again.
+    await user.press(CARD(0, 'Check citation'));
+    const picker = FIELD('Passage to check');
+    await user.choose(picker, await user.see(`[...(${picker}).options].find(row => row.textContent.includes('Importer'))?.value`));
+    await user.press(`document.querySelector('main section[aria-label="Check citation"] button[type=submit]')`);
+    await user.press(MAIN_BUTTON('Search the folder'));
+    await user.see(`${HAS('1 match · 1 of 1 selected folder')} && (${FIELD('Folder')}).value === ${JSON.stringify(importer.id)}`);
+    assert.deepEqual(api.of('airk_search').map(call => [call.args.query, call.indexes.length]), [['payout date', 2], ['payout date', 1]]);
+    assert.deepEqual(api.of('airk_file_info')[2].indexes, [importer.id]);
+    await user.choose(FIELD('Folder'), '');
+    await find(user);
+    await user.see(HAS('2 matches'));
+    await user.press(CARD(0, 'Check citation'));
+    await user.press(MAIN_BUTTON('Back to Find evidence'));
+    await user.see(`!!${MAIN_BUTTON('Find passages')} && !(${FIELD('Passage to check')})`);
     await user.press(CARD(0, 'Check citation'));
     await user.press(`document.querySelector('main section[aria-label="Check citation"] button[type=submit]')`);
     await user.see(HAS('Citation verified against indexed version 1.'));
     await captureScene(browser, 'browser-citation-ok');
-    assert.deepEqual(api.of('airk_file_info').map(call => [call.args.path, call.args.revision, call.indexes]), Array(3).fill(['src/csv.rs', exporter.publication.token, [exporter.id]]));
+    assert.deepEqual(api.of('airk_file_info').toSpliced(2, 1).map(call => [call.args.path, call.args.revision, call.indexes]), Array(3).fill(['src/csv.rs', exporter.publication.token, [exporter.id]]));
     await user.press(MAIN_BUTTON('Open file'));
     await user.see(`document.querySelector('main section[aria-label="Indexed file"]')?.innerText.includes('src/csv.rs')`);
     await captureScene(browser, 'browser-file');

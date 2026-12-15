@@ -231,6 +231,8 @@ export function BrowserComposer(props: {
     else props.onReview?.(previous => previous ? { ...previous, stale: true } : undefined);
   }
   const priorScope = useRef(selectedScope);
+  /** Why the project is read again. It stays on view when the new folders arrive, so that the person knows what to do next. */
+  const rereadFor = useRef('');
   useLayoutEffect(() => {
     if (priorScope.current === selectedScope) return;
     priorScope.current = selectedScope;
@@ -250,7 +252,8 @@ export function BrowserComposer(props: {
     setFolder(folders[0] ?? '');
     setCheckingClients(false);
     setCheckFailed(false);
-    setProblem('');
+    setProblem(shown => shown && shown === rereadFor.current ? shown : '');
+    rereadFor.current = '';
     setHint('');
     setStale(false);
     props.onReview?.(undefined);
@@ -326,14 +329,14 @@ export function BrowserComposer(props: {
   }
 
   /** Looks for the agents again. The chosen agent and the draft stay, and so does a preview that still holds. */
-  async function checkClients() {
+  async function checkClients(keepProblem = false) {
     const ticket = ++checkTicket.current, changes = permissionChanges.current.length;
     const current = () => mounted.current && ticket === checkTicket.current && selectedScope === liveScope.current;
     keepFocus();
     setCheckingClients(true);
     setCheckFailed(false);
     setCopied('');
-    setProblem('');
+    if (!keepProblem) setProblem('');
     try {
       const reply = await api.capabilities();
       if (!current()) return;
@@ -369,7 +372,7 @@ export function BrowserComposer(props: {
   useEffect(() => {
     if (!props.shown || checkedScope.current === selectedScope) return;
     checkedScope.current = selectedScope;
-    void checkClients();
+    void checkClients(true);
   }, [selectedScope, props.shown]);
 
   const copyCommand = (text: string): ConversationCommand => ({ text, copied, copy: event => { void copyText(text, event).then(setCopied); } });
@@ -447,8 +450,10 @@ export function BrowserComposer(props: {
     setProblem('');
     try { await work(); }
     catch (error) {
-      if (mounted.current) setProblem(problemText(error, 'The helper request failed.'));
-      if (mounted.current && projectChanged(refusalOf(error))) props.onProjectChanged();
+      if (!mounted.current) return;
+      const why = problemText(error, 'The helper request failed.');
+      setProblem(why);
+      if (projectChanged(refusalOf(error))) { rereadFor.current = why; props.onProjectChanged(); }
     }
     finally {
       locked.current = false;
@@ -524,8 +529,9 @@ export function BrowserComposer(props: {
       if (sendingRevision === revision.current) invalidate(true);
       setStale(false);
       if (sent.status === 'refused') {
-        setProblem(workbenchRefusal(sent.code));
-        if (projectChanged(sent.code)) props.onProjectChanged();
+        const why = workbenchRefusal(sent.code);
+        setProblem(why);
+        if (projectChanged(sent.code)) { rereadFor.current = why; props.onProjectChanged(); }
         return;
       }
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;

@@ -151,6 +151,12 @@ test('a passage on view in Search and in Evidence is read once and kept once, pi
       await user.press(CARD(0, '✓ In context · Remove'));
       await user.see(`!!${CARD(0, '+ Add to context')} && ${CONTEXT_COUNT(0)}`);
       assert.equal(await browser.evaluate(`!!${CARD(0, '✓ In context · Remove')}`), false);
+      // The opened passage has the same pin, which also adds it.
+      await user.press(CARD(0, 'Inspect passage'));
+      await user.press(CARD(0, 'Pin to brief'));
+      await user.see(`${CONTEXT_COUNT(1)} && ${CARD_HAS(0, 'Pinned')} && !!${CARD(0, 'Unpin from brief')}`);
+      await user.press(CARD(0, 'Unpin from brief'));
+      await user.see(`${CONTEXT_COUNT(1)} && !${CARD_HAS(0, 'Pinned')} && !!${CARD(0, 'Pin to brief')}`);
     }, { answer: api.answer });
   } finally { hold.resolve(); }
 });
@@ -222,7 +228,7 @@ test('Continue results reads the next page by its cursor and keeps an open passa
 });
 
 test('Check citation says whether the passage still holds, and what can be done when it does not', options, async () => {
-  const api = service({ airk_file_info: (args, n) => n === 2 ? unread('airk_search', { query, index_ids: args.index_ids }, { code: 'revision_unavailable', message: 'gone' })
+  const api = service({ airk_file_info: (args, n) => n === 2 || n === 3 ? unread('airk_search', { query, index_ids: args.index_ids }, { code: 'revision_unavailable', message: 'gone' })
     : fileFacts(args, n === 1 ? 'mismatch' : 'matched') });
   const checked = `document.querySelector('main section[aria-label="Checked citation"]')`;
   await withEditor(async ({ browser, user, opened }) => {
@@ -240,11 +246,26 @@ test('Check citation says whether the passage still holds, and what can be done 
     await captureScene(browser, 'editor-citation-failed');
     await user.press(WORK_BUTTON('Back to Evidence'));
     await user.see(`${HAS('3 matches')} && document.activeElement?.textContent === 'Find evidence'`);
+    // Another passage can be chosen for the check, and its folder can be searched again.
+    await user.press(CARD(0, 'Check citation'));
+    const picker = FIELD('Passage to check');
+    await user.choose(picker, await user.see(`[...(${picker}).options].find(row => row.textContent.includes('Importer'))?.value`));
+    await user.press(CHECK);
+    await user.press(WORK_BUTTON('Search the folder'));
+    await user.see(`${HAS('1 match · 1 of 1 selected folder')} && (${FIELD('Folder')}).value === ${JSON.stringify(importer.id)}`);
+    assert.deepEqual(api.of('airk_search').map(args => [args.query, args.index_ids.length]), [[query, 3], [query, 1]]);
+    assert.deepEqual(api.of('airk_file_info')[2].index_ids, [importer.id]);
+    await user.choose(FIELD('Folder'), '');
+    await find(user);
+    await user.see(HAS('3 matches'));
+    await user.press(CARD(0, 'Check citation'));
+    await user.press(WORK_BUTTON('Back to Find evidence'));
+    await user.see(`!!${WORK_BUTTON('Find passages')} && !(${FIELD('Passage to check')})`);
     await user.press(CARD(0, 'Check citation'));
     await user.press(CHECK);
     await user.see(HAS('Citation verified against indexed version 1.'));
     await captureScene(browser, 'editor-citation-ok');
-    assert.deepEqual(api.of('airk_file_info').map(args => [args.path, args.revision, args.index_ids]), Array(3).fill(['src/csv.rs', exporter.publication.token, [exporter.id]]));
+    assert.deepEqual(api.of('airk_file_info').toSpliced(2, 1).map(args => [args.path, args.revision, args.index_ids]), Array(3).fill(['src/csv.rs', exporter.publication.token, [exporter.id]]));
     await user.press(WORK_BUTTON('Open file'));
     await waitUntil(() => opened.length === 1, 'the checked file opens');
     assert.equal(opened[0].line, 88);

@@ -39,8 +39,8 @@ test('each excerpt control changes only the draft, and the preview carries exact
   await withEditorTurns(owner, async ({ browser, user, reads }) => {
     await readyChat(user);
     await addPassages(user, query, ['Exporter']);
-    await openContext(user);
-    await user.see(`${WORK_SAYS('1 in context · 0 removed · 0 pinned')} && ${WORK_SAYS('1 from search')}`);
+    await user.press(PANE_BUTTON('View selected evidence'));
+    await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('1 in context · 0 removed · 0 pinned')} && ${WORK_SAYS('1 from search')}`);
     await captureScene(browser, 'editor-context');
     assert.equal(await browser.evaluate(WORK_SAYS('Compare sources')), false);
     const area = `(${ENTRIES})[0].querySelector('textarea')`, passages = () => reads.filter(row => row.tool === 'airk_read_file').length, before = passages();
@@ -230,12 +230,16 @@ test('pinned evidence over the limit opens Context with the size of each item, a
     const size = Buffer.byteLength(JSON.stringify({ origin: evidence.origin, lines: evidence.lines, state: 'original', text: evidence.original_text }));
     await user.see(WORK_SAYS(size.toLocaleString('en-US') + ' bytes in the attachment'));
     assert.equal(await browser.evaluate(`!!${PANE_BUTTON('Send')} && !${PANE_BUTTON('Send')}.disabled`), false);
+    await user.press(WORK_BUTTON('Back to Context'));
+    await user.see(`!${WORK_SAYS('Outgoing evidence')} && ${WORK_SAYS('1 in context')}`);
+    await user.press(PREVIEW);
+    await user.see(WORK_SAYS('Pinned evidence needs 4,318 bytes.'));
     over = false;
     await user.type(LIMIT, '8');
     await user.see(WORK_SAYS('The evidence changed. Preview the turn again to check its size.'));
     await user.press(PREVIEW);
     await user.see(`!!${REVIEW}`);
-    assert.equal(owner.of('prepare_turn')[1].draft.attachment_budget_bytes, 8192);
+    assert.equal(owner.of('prepare_turn').at(-1).draft.attachment_budget_bytes, 8192);
     await openContext(user);
     assert.equal(await browser.evaluate(WORK_SAYS('Outgoing evidence')), false);
   });
@@ -292,6 +296,10 @@ test('with Attach evidence off, no excerpt goes to AIRK with the message', optio
   const owner = ownerChannel();
   await withEditorTurns(owner, async ({ browser, user }) => {
     await readyChat(user);
+    await openContext(user);
+    await user.press(WORK_BUTTON('Find evidence'));
+    await user.see(`${MAIN_HEADING} === 'Evidence' && !!${WORK_BUTTON('Find passages')}`);
+    await user.press(MENU_ENTRY('Search'));
     await addPassages(user, query, ['Exporter']);
     await openContext(user);
     await user.check(`document.querySelector('main .wk-context-summary input[type=checkbox]')`, false);

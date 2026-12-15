@@ -59,11 +59,11 @@ function holdReads() {
   };
 }
 /** The project as it is after its Exporter folder shrank to `path`. Importer stays whole. */
-function narrowed(path, op, body) {
-  if (op === 'project.describe') return describe(undefined, { name: 'Narrowed project', catalog_revision: 8 });
+function narrowed(path, op, body, revision = 8) {
+  if (op === 'project.describe') return describe(undefined, { name: 'Narrowed project', catalog_revision: revision });
   if (op !== 'catalog.page') return undefined;
   const current = respond(op, body);
-  current.page.revision = 8;
+  current.page.revision = revision;
   if (body.catalog_page.request.kind === 'memberships') {
     current.page.items.find(row => row.value.index_id === exporter.id).value.scope = [{ source_root_id: exporter.rootId, kind: 'subtree', path }];
   }
@@ -138,9 +138,9 @@ test('an item whose part of the folder left the project leaves Context, the mess
 test('a preview or a Send that the service refuses for changed folders reads the project again, and the next preview goes out', options, async () => {
   const refuse = {};
   const service = turnService({ refuse });
-  let part;
-  const answer = service.answer;
-  service.answer = (op, body) => (part ? narrowed(part, op, body) : undefined) ?? answer(op, body);
+  let part, revision = 8;
+  const answer = service.answer, asked = [];
+  service.answer = (op, body) => { asked.push(op); return (part ? narrowed(part, op, body, revision) : undefined) ?? answer(op, body); };
   await withTurns(service, async ({ browser, user }) => {
     await addPassages(user, ['Exporter', 'Importer']);
     await user.type(MESSAGE, 'Which row writes the date?');
@@ -157,14 +157,18 @@ test('a preview or a Send that the service refuses for changed folders reads the
     assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
 
     // The same for a preview, when the folders changed before it.
-    refuse['workbench.prepare_turn'] = () => { delete refuse['workbench.prepare_turn']; return 'catalog_revision_changed'; };
+    asked.length = 0;
+    refuse['workbench.prepare_turn'] = () => { delete refuse['workbench.prepare_turn']; revision = 9; return 'catalog_revision_changed'; };
     await user.press(CHAT('Preview outgoing turn'));
-    await user.see(`document.querySelector('#project-chat').innerText.includes('The folders of this project changed. Preview again before you send.')`);
+    for (const until = Date.now() + 15_000; !asked.includes('workbench.capabilities') && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(asked.indexOf('workbench.capabilities') > asked.indexOf('project.describe'), 'the project and its agents were read again');
+    await user.see(`${CHAT('Preview outgoing turn')}?.disabled === false`);
+    await user.see(`document.querySelector('#project-chat').innerText.includes('The folders of this project changed. Preview again before you send.')`, { patience: 3000 });
     await user.press(CHAT('Preview outgoing turn'));
     await user.see(MAIN_HAS('Included evidence'));
     const sent = service.of('workbench.prepare_turn').at(-1);
     assert.equal(sent.draft.evidence.length, 1);
-    assert.equal(sent.selection.expected_catalog_revision, 8, 'the preview names the folders that the project has now');
+    assert.equal(sent.selection.expected_catalog_revision, 9, 'the preview names the folders that the project has now');
   });
 });
 
@@ -440,6 +444,8 @@ test('a request that the service finds too large gives the same guidance, and wi
     await user.press(CHAT('Preview outgoing turn'));
     await user.see(MAIN_HAS('This turn is too large to prepare. The browser can send 64 KB at once. The evidence, your message and the instructions all count.'));
     assert.equal(await browser.evaluate(`document.body.innerText.includes('admin_request_too_large')`), false);
+    await user.press(MAIN_BUTTON('Back to Context'));
+    await user.see(`${MAIN_LACKS('Outgoing evidence')} && ${MAIN_HAS('1 in context')}`);
     assert.equal(await browser.evaluate(`(${ENTRIES}).length === 1 && (${MESSAGE}).value === 'Check it.'`), true);
     delete refuse['workbench.prepare_turn'];
     await user.press(CHAT('Preview outgoing turn'));
@@ -456,6 +462,7 @@ test('the attach switch of the page and of the conversation is one switch', opti
     await captureScene(browser, 'browser-context-empty');
     assert.equal(await browser.evaluate(`${onPage}.disabled && !${onPage}.checked`), true);
     await user.press(MAIN_BUTTON('Find evidence'));
+    await user.see(`${MENU_ENTRY('Evidence')}?.getAttribute('aria-current') === 'page' && !!${MAIN_BUTTON('Find passages')}`);
     await user.press(MENU_ENTRY('Search'));
     await addPassages(user);
     await user.press(MENU_ENTRY('Context'));

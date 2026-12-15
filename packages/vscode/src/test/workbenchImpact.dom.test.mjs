@@ -134,6 +134,48 @@ test('a tool that is off names the folder and where to turn it on, and Agents op
   }, { answer: api.answer, git: repository(['src/csv.rs']) });
 });
 
+test('a review that is off as a whole says the same and opens Agents too', options, async () => {
+  const api = impactService({ review_changes: () => refused('tool_disabled', 'Disabled by policy.') });
+  await withEditor(async ({ browser, user, executed }) => {
+    await openImpact(user);
+    await user.choose(FIELD('Folder'), exporter.id);
+    await user.press(WORK_BUTTON('Review working tree'));
+    await user.see(WORK_SAYS(OFF));
+    assert.equal(await browser.evaluate(WORK_SAYS('tool_disabled')), false);
+    await user.press(WORK_BUTTON('Open Agents in Management'));
+    await waitUntil(() => executed.some(row => row.command === 'airk.management2.agents'), 'Agents opened');
+  }, { answer: api.answer, git: repository(['src/csv.rs']) });
+});
+
+test('the chosen task is what AIRK is asked, the next changed files are read on request, and the export has every read', options, async () => {
+  const parts = [['src/csv.rs', 1], ['src/scheduler.rs', null]];
+  const api = impactService({ review_changes: ({ view, offset }) => {
+    const [path, next_offset] = parts[offset ?? 0], change = { path, change: 'modified' };
+    return toolResult({ schema: 'airk.workbench.review/1', view, total: 2, next_offset, read_errors: false, candidate_basis: 'static_candidates', files: [{ path, change, test_candidate: false, reads: [] }] });
+  } });
+  await withEditor(async ({ browser, user, vscode, airkctl }) => {
+    const exported = [], written = [];
+    vscode.window.showQuickPick = async choices => choices.find(choice => choice === 'Save JSON') ?? choices[0];
+    vscode.window.showSaveDialog = async () => ({ scheme: 'file', fsPath: 'C:/fixture/impact.json' });
+    vscode.workspace.fs.writeFile = async (target, bytes) => { written.push([target.fsPath, new TextDecoder().decode(bytes)]); };
+    airkctl.oneShot = async (args, { input }) => { exported.push(JSON.parse(input)); return { class: 'success', stdout: '{"exported":true}' }; };
+    await openImpact(user);
+    await user.choose(FIELD('Task'), await user.see(`[...(${FIELD('Task')}).options][1].value`));
+    await user.choose(FIELD('Folder'), exporter.id);
+    await user.press(WORK_BUTTON('Review working tree'));
+    await user.see(WORK_SAYS('Exporter · src/csv.rs · working tree'));
+    await user.press(WORK_BUTTON('Load more changed files'));
+    await user.see(`${WORK_SAYS('Exporter · 2 changed files · working tree')} && !${WORK_BUTTON('Load more changed files')}`);
+    const asked = await browser.evaluate(`(${FIELD('Task')}).value`);
+    assert.notEqual(asked, 'impact');
+    assert.deepEqual(api.of('review_changes').map(args => [args.view, args.offset]), [[asked, undefined], [asked, 1]]);
+    await user.press(WORK_BUTTON('Export this result'));
+    await waitUntil(() => written.length === 1, 'the export was saved');
+    assert.deepEqual(written, [['C:/fixture/impact.json', '{"exported":true}']]);
+    assert.deepEqual(exported[0].pages.filter(page => page.request.name === 'review_changes').map(page => page.request.arguments.offset), [undefined, 1]);
+  }, { answer: api.answer, git: repository(['src/csv.rs', 'src/scheduler.rs']) });
+});
+
 test('a refused or failed read keeps the earlier result and its inputs, and can be made again', options, async () => {
   let state = 'ok', hold;
   const api = impactService({ review_changes: async () => {
