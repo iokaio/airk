@@ -422,6 +422,37 @@ export function joinSearchCoverage(row: SearchCoverage, next: SearchCoverage): S
   return { ...joined, facts, summary: memberLine(facts) };
 }
 
+/** The cursor of one native reply. Two different ones are no cursor. */
+function pageCursor(raw: Fields): string | undefined {
+  const root = raw.cursor, page = fields(raw.page).cursor, cursor = root ?? page;
+  return !(root != null && page != null) && typeof cursor === 'string' && cursor.length > 0
+    && new TextEncoder().encode(cursor).length <= 32768 ? cursor : undefined;
+}
+
+/** Whether a list goes on: with a cursor the next page can be read, and without one it was cut short. */
+export function pageLimits(raw: Fields): { cursor?: string; rest?: 'more' | 'cut' } {
+  const cursor = pageCursor(raw);
+  if (cursor) return { cursor, rest: 'more' };
+  const rows = [raw, ...array(raw.members).flatMap(value => {
+    const member = fields(value);
+    return [member, fields(fields(member.result).structuredContent ?? member.result)];
+  })];
+  const cut = rows.some(row => row.truncated === true || row.cutoff || row.cursor != null
+    || fields(row.page).cursor != null || row.continuation_unavailable);
+  return cut ? { rest: 'cut' } : {};
+}
+
+/** Adds the coverage of the next page of the same search. */
+export function mergeCoverage(previous: readonly SearchCoverage[], page: readonly SearchCoverage[]): SearchCoverage[] {
+  const byIndex = new Map(page.map(row => [row.indexId, row]));
+  const merged = previous.map(row => {
+    const next = byIndex.get(row.indexId);
+    byIndex.delete(row.indexId);
+    return next ? joinSearchCoverage(row, next) : row;
+  });
+  return [...merged, ...byIndex.values()];
+}
+
 /** Disclose what the native member read established about the publication. */
 export function publicationNotice(member: Fields, indexId?: string): string | undefined {
   if (indexId !== undefined && member.index_id !== indexId) return 'could not verify';

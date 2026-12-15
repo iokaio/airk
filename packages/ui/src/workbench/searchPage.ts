@@ -4,7 +4,10 @@
 import { appearanceTitleBar } from '../appearance';
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../destinations';
 import { breakablePath } from './shell';
-import { SEARCH_KINDS, type SearchKind } from './search';
+import type { ContextItem } from './composeDraft';
+import { snapshotNotice } from './disposition';
+import { frozenAttachmentRows } from './roleReview';
+import { searchDetailsLabel, searchNoteGroups, SEARCH_KINDS, type SearchCoverage, type SearchFailureView, type SearchKind } from './search';
 
 type Child<N> = N | string | null;
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: Child<N>[]) => N;
@@ -80,6 +83,21 @@ export type ResultsOptions<N> = {
   more?: N | null;
 };
 
+export type ProblemAction = { label: string; run(event: Event): void; link?: boolean; primary?: boolean };
+
+export type SearchDetailsOptions<N> = {
+  coverage: readonly SearchCoverage[];
+  /** The index of each result on view. */
+  found: readonly string[];
+  indexes: number;
+  searched: number;
+  indexing: number;
+  notes: readonly string[];
+  /** What the local model did with the order, when it scored the results. */
+  scoring?: string;
+  extra?: readonly (N | null)[];
+};
+
 export type ReviewExcerpt = {
   key: string;
   source: string;
@@ -119,6 +137,47 @@ export type ReviewOptions<N> = {
   editSelection(): void;
   back(): void;
 };
+
+/** The lines of a passage as a person reads them. */
+export const passageLines = (lines: ContextItem['evidence']['lines'] | undefined): string | undefined =>
+  lines ? (lines.first === lines.last ? 'line ' + lines.first : 'lines ' + lines.first + '–' + lines.last) : undefined;
+
+/** The receipt of a prepared message as the rows of its review: what goes out, in its exact text, and what stays. */
+export function reviewRows(prepared: {
+  attachment: string;
+  included: readonly string[];
+  omissions: readonly { item_id: string; reason: string; secret_rule?: string | null }[];
+  warnings?: readonly { item_id: string; status: Parameters<typeof snapshotNotice>[0] }[] | null;
+  /** The items as they were when the message was prepared, and as they are now. */
+  items: readonly ContextItem[];
+  live: readonly ContextItem[];
+  source(item: ContextItem): string;
+  restore(item: ContextItem): void;
+}): { excerpts: ReviewExcerpt[]; omissions: ReviewOmission[]; attached?: ReturnType<typeof frozenAttachmentRows> } {
+  const byId = new Map(prepared.items.map(item => [item.evidence.id, item]));
+  const rows = frozenAttachmentRows(prepared.attachment), attached = rows?.length === prepared.included.length ? rows : undefined;
+  const place = (item: ContextItem | undefined): { source?: string; path?: string; lines?: string } => {
+    if (!item) return {};
+    const { origin } = item.evidence;
+    return 'screen_context' in origin ? { source: item.title, path: 'From this screen' }
+      : { source: prepared.source(item), path: origin.source_relative_path, lines: passageLines(item.evidence.lines) };
+  };
+  return { attached,
+    excerpts: prepared.included.map((id, position) => {
+      const { source = 'Context item', ...where } = place(byId.get(id));
+      return { key: id, source, ...where, text: attached?.[position].text,
+        warning: snapshotNotice(prepared.warnings?.find(row => row.item_id === id)?.status) };
+    }),
+    omissions: prepared.omissions.map((omission, at) => {
+      const item = byId.get(omission.item_id), now = prepared.live.find(row => row.evidence.id === omission.item_id) ?? item;
+      const removed = omission.reason === 'user_removed';
+      return { key: omission.item_id + '-' + at, ...place(item),
+        ...(item || omission.reason === 'secret_redaction' ? {} : { source: 'Context item' }),
+        reason: removed ? 'You removed it' : omission.reason === 'budget' ? 'Outside the attachment budget'
+          : 'Sensitive content · ' + (omission.secret_rule ?? 'redacted').replaceAll('_', ' '),
+        restore: removed && now?.evidence.removed ? () => prepared.restore(now) : undefined };
+    }) };
+}
 
 const plainClick = (event: MouseEvent): boolean =>
   event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
@@ -209,6 +268,61 @@ export function searchPageComponents<N>(h: View<N>) {
       options.more ? h('div', { class: 'more' }, options.more) : null);
   }
 
+  const buttons = (actions: readonly ProblemAction[], extra: N | null = null): N => h('div', { class: 'row-actions' },
+    ...actions.map(item => h('button', { key: item.label, type: 'button', class: item.link ? 'wk-link' : item.primary ? 'wk-primary' : undefined, onClick: item.run }, item.label)), extra);
+
+  /** Something that was asked for and did not happen, with the ways on. */
+  const Problem = (title: string, message: string, actions: readonly ProblemAction[]): N => h('div', { class: 'alert', role: 'alert' },
+    h('p', null, h('strong', null, title), ' ', message), actions.length ? buttons(actions) : null);
+
+  /** An indexed passage, open under its own result. */
+  function Passage(options: { text: string; notes?: readonly string[]; actions: readonly (N | null)[]; details?: N | null;
+      close(): void; headingRef?(node: HTMLElement | null): void }): N[] {
+    return [h('div', { class: 'passage-head' }, h('h3', { tabIndex: -1, ref: options.headingRef }, 'Indexed passage'),
+      h('button', { type: 'button', class: 'wk-link', onClick: options.close }, 'Close')),
+    ...(options.notes ?? []).map((note, at) => h('p', { key: 'n-' + at, class: 'muted' }, note)),
+    h('pre', null, options.text),
+    h('div', { class: 'row-actions' }, ...options.actions, h('span', { class: 'muted' }, 'Read from the indexed version.')),
+    ...(options.details ? [options.details] : [])];
+  }
+
+  /** A search that failed is never shown as a search without results. */
+  function Failure(options: { failure: SearchFailureView; retry(): void; command?: { advice: string; copy(event: Event): void; copied: string }; raw?: N | null }): N {
+    const { failure, command } = options;
+    return Results({ status: '', rows: [], empty: h('div', null,
+      h('div', { class: 'alert', role: 'alert' }, h('p', null, h('strong', null, failure.title), ' ', failure.message),
+        command && failure.command ? h('p', null, command.advice) : null,
+        command && failure.command ? h('code', { class: 'command' }, failure.command) : null,
+        buttons([{ label: 'Try again', primary: true, run: options.retry },
+          ...(command && failure.command ? [{ label: 'Copy command', run: command.copy }] : [])],
+        command?.copied ? h('span', { class: 'muted', role: 'status' }, command.copied) : null)),
+      failure.code || options.raw ? h('details', null, h('summary', null, 'Details'),
+        failure.code ? h('p', null, 'Code: ', h('code', null, failure.code)) : null, options.raw ?? null) : null) });
+  }
+
+  const NoMatches = (project: string, query: string, kind: SearchKind): N => h('div', { class: 'empty' },
+    h('p', null, `Nothing in ${project} matches “${query}”.`),
+    h('p', { class: 'muted' }, kind === 'passages' ? 'Try fewer words, or change Type to Code to look for an exact name.'
+      : 'Try fewer words, or change Type to Passages to search by words or meaning.'));
+
+  const BeforeSearch = (): N => h('section', { class: 'wk-card empty' },
+    h('p', { class: 'muted' }, 'Search for a name, a setting or a question. Results show the file and lines they come from.'));
+
+  /** What was searched in each index, the notes about source outlines and the raw replies. Closed until it is asked for. */
+  function SearchDetails(options: SearchDetailsOptions<N>): N {
+    const counts = new Map<string, number>(), notes = searchNoteGroups(options.notes);
+    for (const index of options.found) counts.set(index, (counts.get(index) ?? 0) + 1);
+    return h('details', null, h('summary', null, searchDetailsLabel(options)),
+      h('ul', { class: 'detail-list' }, ...options.coverage.map(row => {
+        const count = counts.get(row.indexId) ?? 0;
+        return h('li', { key: row.kind + row.indexId },
+          (row.summary ?? (row.name + ' · ' + (row.state === 'complete' ? 'searched' : row.state))) + ' · ' + count + (count === 1 ? ' match' : ' matches'));
+      }), ...notes.groups.map(group => h('li', { key: group.title }, group.title + ': ',
+        ...group.files.flatMap((file, at) => [at ? ', ' : '', h('code', { key: file }, file)]))),
+      ...notes.other.map(note => h('li', { key: note }, note)),
+      options.scoring ? h('li', { key: 'scoring' }, options.scoring) : null), ...(options.extra ?? []));
+  }
+
   const PathText = (path: string): N => h('span', null, ...breakablePath(h, path));
 
   const Notice = (text: Child<N>, action?: N | null): N => h('div', { class: 'coverage' }, h('span', null, text), action ?? null);
@@ -258,5 +372,5 @@ export function searchPageComponents<N>(h: View<N>) {
         h('button', { type: 'button', 'data-help-action': 'back-to-search', onClick: options.back }, 'Back to search')));
   }
 
-  return { Page, SearchForm, Results, PathText, Notice, Review };
+  return { Page, SearchForm, Results, Problem, Passage, Failure, NoMatches, BeforeSearch, SearchDetails, PathText, Notice, Review };
 }

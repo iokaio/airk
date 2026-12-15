@@ -8,9 +8,7 @@ import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/sr
 import { projectTree } from '../../ui/src/workbench/projectTree';
 import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { frozenAttachmentRows } from '../../ui/src/workbench/roleReview';
-import { snapshotNotice } from '../../ui/src/workbench/disposition';
-import type { ReviewExcerpt, ReviewOmission } from '../../ui/src/workbench/searchPage';
+import { reviewRows } from '../../ui/src/workbench/searchPage';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
@@ -511,41 +509,15 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     : shown?.kind === 'case' ? 'Review a witnessed test case'
     : reviewing ? reviewing.page + (ownerName ? ' for ' + ownerName : '') : pageTitle(current));
   const plain = inWorkbench && !showingOutgoing && !shown;
-  const formatLines = (lines: ContextItem['evidence']['lines']) =>
-    lines ? (lines.first === lines.last ? 'line ' + lines.first : 'lines ' + lines.first + '–' + lines.last) : undefined;
   const outgoingView = showingOutgoing && outgoing && outgoing.preview.outcome.status === 'ready' ? (() => {
     const { preview } = outgoing;
     if (preview.outcome.status !== 'ready') return null;
     const { receipt, attachment_utf8 } = preview.outcome;
     const byId = new Map(outgoing.items.map(item => [item.evidence.id, item]));
-    const rows = frozenAttachmentRows(attachment_utf8);
-    const attached = rows?.length === receipt.included_item_ids.length ? rows : undefined;
-    const excerpts: ReviewExcerpt[] = receipt.included_item_ids.map((id, position) => {
-      const item = byId.get(id);
-      const origin = item?.evidence.origin;
-      const warning = snapshotNotice(preview.evidence_warnings?.find(row => row.item_id === id)?.status);
-      const text = attached?.[position].text;
-      if (!origin) return { key: id, source: item?.title ?? 'Context item', warning, text };
-      if ('screen_context' in origin) return { key: id, source: item?.title ?? 'Context item', path: 'From this screen', warning, text };
-      return { key: id, source: sourceName(item!), path: origin.source_relative_path, lines: formatLines(item!.evidence.lines), warning, text };
-    });
-    const omissions: ReviewOmission[] = receipt.omissions.map((omission, at) => {
-      const item = byId.get(omission.item_id);
-      const liveItem = props.items.find(row => row.evidence.id === omission.item_id) ?? item;
-      const origin = item?.evidence.origin;
-      const source = item ? ('screen_context' in item.evidence.origin ? item.title : sourceName(item)) : (omission.reason === 'secret_redaction' ? undefined : 'Context item');
-      const path = origin ? ('screen_context' in origin ? 'From this screen' : origin.source_relative_path) : undefined;
-      const lines = item ? formatLines(item.evidence.lines) : undefined;
-      const reason = omission.reason === 'user_removed' ? 'You removed it'
-        : omission.reason === 'budget' ? 'Outside the attachment budget'
-        : 'Sensitive content · ' + (omission.secret_rule ?? 'redacted').replaceAll('_', ' ');
-      return {
-        key: omission.item_id + '-' + at,
-        source, path, lines, reason,
-        restore: omission.reason === 'user_removed' && liveItem?.evidence.removed
-          ? () => props.updateItem({ ...liveItem, evidence: { ...liveItem.evidence, removed: false } })
-          : undefined,
-      };
+    const { excerpts, omissions, attached } = reviewRows({
+      attachment: attachment_utf8, included: receipt.included_item_ids, omissions: receipt.omissions, warnings: preview.evidence_warnings,
+      items: outgoing.items, live: props.items, source: sourceName,
+      restore: item => props.updateItem({ ...item, evidence: { ...item.evidence, removed: false } }),
     });
     return workbench.Review({
       stale: outgoing.stale,

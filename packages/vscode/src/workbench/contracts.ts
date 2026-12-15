@@ -11,6 +11,8 @@ import { evidenceRequest, type EvidenceObservation, type EvidenceRequest, type c
 
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
 export const MAX_QUERY_BYTES = 4096;
+/** A message may be typed past what one turn can carry. The page then says by how much it must be shorter. */
+export const MAX_DRAFT_BYTES = 256 * 1024;
 export interface IndexedRoot { readonly id: string; readonly name: string; readonly root: string }
 export interface MissingRoot { readonly root: string; readonly name: string }
 export interface SearchLocation {
@@ -35,6 +37,42 @@ export interface SearchLocation {
     readonly origin: QualifiedOrigin;
     readonly truncated: boolean;
 }
+/** What a search looks for. `Code` finds names, and the other two find text. */
+export type EditorSearchKind = 'passages' | 'code' | 'documents';
+/** The search that the results on view answer. */
+export interface SearchAsk {
+    readonly query: string;
+    readonly kind: EditorSearchKind;
+    /** One index of the project. */
+    readonly scope?: string;
+    /** A file or a branch of the project tree. */
+    readonly within?: { readonly id: string; readonly label: string };
+}
+export interface RowProblem {
+    readonly message: string;
+    /** The same press would be refused again. */
+    readonly refused?: boolean;
+    readonly observation?: EvidenceObservation;
+}
+/** Opening, adding and opening the file are separate: each has its own progress and its own message. */
+export interface ResultRowState {
+    readonly opening?: boolean;
+    readonly adding?: boolean;
+    readonly openingFile?: boolean;
+    readonly opened?: { readonly text: string; readonly truncated: boolean; readonly observation: EvidenceObservation };
+    readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: RowProblem };
+    /** The size of the part that was added, when AIRK cut the passage. */
+    readonly kept?: number;
+}
+export interface WindowProject { readonly id: string; readonly name: string; readonly indexes: readonly { readonly id: string; readonly name: string }[] }
+/** The first thing that this window still needs before it can search. */
+export interface WindowStep {
+    readonly id: 'connecting' | 'trust' | 'native' | 'install' | 'start' | 'service' | 'index' | 'indexing' | 'index-failed' | 'folders';
+    readonly folder?: string;
+    readonly done?: number;
+    readonly total?: number;
+    readonly message?: string;
+}
 export interface CoverageRow { readonly indexId: string; readonly name: string; readonly coverage: AgentCoverage; readonly reasons: readonly string[]; readonly summary?: string }
 export interface ContextDraft {
     readonly id: string;
@@ -52,6 +90,8 @@ export interface ContextDraft {
     readonly pinned: boolean;
     readonly truncated: boolean;
     readonly revision: string;
+    /** The passage that the item holds. It stays the same when a later search finds the passage again. */
+    readonly passage?: string;
 }
 export type PendingPermission = Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>;
 export interface ComposerClient {
@@ -111,6 +151,29 @@ export interface ComposerState {
     readonly submission?: { readonly preview: PreviewProjection; readonly client: ComposerClient; readonly askBeforeEditing: boolean };
     readonly turn?: WorkbenchTurnSnapshot;
     readonly transcript?: {text:string;gap:boolean};
+    /** The local folders of this window, and the one that the agent works in. */
+    readonly folders?: readonly string[];
+    readonly folder?: string;
+    readonly includeBase?: boolean;
+    readonly activity?: string;
+    readonly checked?: boolean;
+    readonly checking?: boolean;
+    readonly checkFailed?: boolean;
+    /** The saved permission of the chosen agent could not be read after a change. */
+    readonly permissionUnknown?: boolean;
+    readonly changingPermission?: boolean;
+    readonly preparing?: boolean;
+    readonly previewStale?: boolean;
+    readonly stopping?: boolean;
+    readonly answering?: readonly string[];
+    /** AIRK no longer holds the turn, so nobody can say how it ended. */
+    readonly lost?: boolean;
+    /** AIRK did not say whether the message was sent. */
+    readonly unconfirmed?: boolean;
+    /** The turn started before the folders of this window changed. Nothing that it says is shown. */
+    readonly earlierScope?: boolean;
+    readonly problem?: string;
+    readonly hint?: string;
 }
 export interface FeedbackState {
     readonly open: boolean;
@@ -139,7 +202,7 @@ export type WorkbenchResultDestination = 'Search' | 'Evidence desk' | 'Run activ
 
 export interface SearchState {
     readonly navigation?: { destination: WorkbenchResultDestination; sequence: number };
-    readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string};
+    readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string; /** AIRK has events after the ones that were read. */ more?:boolean; reading?:boolean; failure?:string};
     readonly tree?: TreeState;
     /** The project of this window that the person works in. Without one it is the window's first project. */
     readonly project?: string;
@@ -162,6 +225,26 @@ export interface SearchState {
     readonly scoredCodeIds?: readonly (string | null)[];
     readonly exportReady?: boolean;
     readonly error?: string;
+    readonly asked?: SearchAsk;
+    /** Why the search failed, apart from anything else that went wrong. */
+    readonly failure?: { readonly code?: string; readonly message?: string; readonly transport?: boolean };
+    readonly rest?: 'more' | 'cut';
+    readonly loadingMore?: boolean;
+    readonly moreError?: string;
+    /** How many of the results the local model could order. Later pages come after them. */
+    readonly scoredCount?: number;
+    readonly rows?: Readonly<Record<string, ResultRowState>>;
+    /** Results whose folder is not open in this window. */
+    readonly elsewhere?: readonly string[];
+    /** What could not be added, said after its result was gone. */
+    readonly notices?: readonly string[];
+    /** Something other than a search or a turn that did not happen. */
+    readonly problem?: string;
+    readonly projects?: readonly WindowProject[];
+    readonly step?: WindowStep;
+    readonly collapsed?: boolean;
+    /** The folders that no index covers were asked for. */
+    readonly unindexed?: { readonly loading?: boolean; readonly error?: string };
     readonly results: readonly SearchLocation[];
     readonly coverage: readonly CoverageRow[];
     readonly partial: boolean;
@@ -190,7 +273,7 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.check'; readonly source: string; readonly indexId?: string }
     | { readonly type: 'evidence.follow'; readonly id: string }
     | { readonly type: 'evidence.next' }
-    | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
+    | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source'; /** The result whose passage is exported. */ readonly id?: string };
 export type WebviewMessage =
     | ReviewMessage | ReviewListMessage
     | EvidenceMessage
@@ -206,15 +289,23 @@ export type WebviewMessage =
     | { readonly type: 'ready' }
     | { readonly type: 'help' }
     | { readonly type: 'export' }
-    | { readonly type: 'search'; readonly query: string; readonly kind?: 'passages' }
+    | { readonly type: 'search'; readonly query: string; readonly kind?: EditorSearchKind; readonly scope?: string }
+    | { readonly type: 'search.more' | 'search.clear' | 'folders.find' | 'folders.close' | 'setup.next' | 'setup.folders' }
+    | { readonly type: 'row.open' | 'row.close'; readonly id: string }
+    | { readonly type: 'row.dismiss'; readonly id: string; readonly action: 'open' | 'add' | 'file' }
+    | { readonly type: 'project'; readonly id: string }
+    | { readonly type: 'notice.close'; readonly text: string }
+    | { readonly type: 'collapse'; readonly collapsed: boolean }
     | { readonly type: 'scoring.settings' }
     | { readonly type: 'open'; readonly id: string; readonly target?: 'source' }
-    | { readonly type: 'context'; readonly id: string }
-    | { readonly type: 'pin'; readonly id: string }
+    | { readonly type: 'context' | 'pin'; readonly id: string; /** What the person pressed: add or remove. Without it the item changes over. */ readonly on?: boolean }
     | { readonly type: 'index'; readonly root: string }
     | { readonly type: 'composer.prompt'; readonly text: string }
     | { readonly type: 'composer.skill'; readonly name: string; readonly text: string }
     | { readonly type: 'composer.context'; readonly enabled: boolean }
+    | { readonly type: 'composer.instructions'; readonly base: boolean; readonly activity: string }
+    | { readonly type: 'composer.folder'; readonly path: string }
+    | { readonly type: 'composer.left' }
     | { readonly type: 'composer.helpChat'; readonly enabled: boolean }
     | { readonly type: 'composer.budget'; readonly bytes: number }
     | { readonly type: 'composer.client'; readonly id: string }
@@ -249,7 +340,9 @@ export function indexedRelativePath(value: unknown): string | undefined {
         || /[\u0000-\u001f\u007f]/.test(value) || value.split('/').some(part => !part || part === '.' || part === '..')) return undefined;
     return value;
 }
-const destinations = ['indexes', 'agents', 'service', 'jobs', 'workspace', 'help', 'scoring', 'records', 'impact'] as const;
+const searchKinds: readonly EditorSearchKind[] = ['passages', 'code', 'documents'];
+const resultId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(value);
+const destinations = ['open', 'indexes', 'agents', 'service', 'jobs', 'workspace', 'help', 'scoring', 'records', 'impact'] as const;
 type ManagementDestination = typeof destinations[number];
 export function parseWebviewMessage(value: unknown): WebviewMessage | undefined {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -292,21 +385,46 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'evidence.next':
             return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.export':
+            if (row.target === 'source' && keys.length === 3 && resultId(row.id)) return { type: row.type, target: row.target, id: row.id };
             return keys.length === 2 && (row.target === 'evidence' || row.target === 'source') ? { type: row.type, target: row.target } : undefined;
         case 'search': {
             const query = searchQuery(row.query);
             if (!query) return undefined;
             if (keys.length === 2) return {type:'search', query};
-            return keys.length === 3 && row.kind === 'passages' ? {type:'search', query, kind:'passages'} : undefined;
+            const kind = searchKinds.find(id => id === row.kind);
+            if (!kind || keys.length !== (row.scope === undefined ? 3 : 4)) return undefined;
+            if (row.scope === undefined) return {type:'search', query, kind};
+            return typeof row.scope === 'string' && /^idx_[a-f0-9]{32}$/.test(row.scope) ? {type:'search', query, kind, scope:row.scope} : undefined;
         }
+        case 'search.more': case 'search.clear': case 'folders.find': case 'folders.close': case 'setup.next': case 'setup.folders': case 'composer.left':
+            return keys.length === 1 ? { type: row.type } : undefined;
+        case 'row.open': case 'row.close':
+            return keys.length === 2 && resultId(row.id) ? { type: row.type, id: row.id } : undefined;
+        case 'row.dismiss':
+            return keys.length === 3 && resultId(row.id) && (row.action === 'open' || row.action === 'add' || row.action === 'file')
+                ? { type: row.type, id: row.id, action: row.action } : undefined;
+        case 'project':
+            return keys.length === 2 && typeof row.id === 'string' && /^prj_[a-f0-9]{32}$/.test(row.id) ? { type: row.type, id: row.id } : undefined;
+        case 'notice.close':
+            return keys.length === 2 && typeof row.text === 'string' && row.text.length <= 8192 ? { type: row.type, text: row.text } : undefined;
+        case 'collapse': return keys.length === 2 && typeof row.collapsed === 'boolean' ? { type: row.type, collapsed: row.collapsed } : undefined;
+        case 'composer.folder':
+            return keys.length === 2 && typeof row.path === 'string' && row.path.length > 0 && row.path.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(row.path)
+                ? { type: row.type, path: row.path } : undefined;
+        case 'composer.instructions':
+            return keys.length === 3 && typeof row.base === 'boolean' && typeof row.activity === 'string' && row.activity.length <= 128
+                ? { type: row.type, base: row.base, activity: row.activity } : undefined;
         case 'open':
             if (row.target === 'source' && keys.length === 3 && typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id))
                 return {type:'open', id:row.id, target:'source'};
             return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? {type:'open', id:row.id} : undefined;
-        case 'context': case 'pin': return typeof row.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(row.id) && keys.length === 2 ? { type: row.type, id: row.id } as WebviewMessage : undefined;
+        case 'context': case 'pin':
+            if (!resultId(row.id)) return undefined;
+            if (keys.length === 3 && typeof row.on === 'boolean') return { type: row.type, id: row.id, on: row.on };
+            return keys.length === 2 ? { type: row.type, id: row.id } : undefined;
         case 'index': return typeof row.root === 'string' && row.root.length > 0 && row.root.length <= 4096
             && !/[\u0000-\u001f\u007f]/.test(row.root) && keys.length === 2 ? { type: 'index', root: row.root } : undefined;
-        case 'composer.prompt': return typeof row.text === 'string' && utf8(row.text) <= 8192 && keys.length === 2 ? { type: row.type, text: row.text } : undefined;
+        case 'composer.prompt': return typeof row.text === 'string' && utf8(row.text) <= MAX_DRAFT_BYTES && keys.length === 2 ? { type: row.type, text: row.text } : undefined;
         case 'composer.skill': return typeof row.name === 'string' && typeof row.text === 'string' && utf8(row.name) <= 128 && utf8(row.text) <= 4096 && keys.length === 3 ? { type: row.type, name: row.name, text: row.text } : undefined;
         case 'composer.context': case 'composer.ask': case 'composer.helpChat': return typeof row.enabled === 'boolean' && keys.length === 2 ? { type: row.type, enabled: row.enabled } as WebviewMessage : undefined;
         case 'composer.budget': return Number.isSafeInteger(row.bytes) && Number(row.bytes) >= 4096 && Number(row.bytes) <= 32768 && keys.length === 2 ? { type: row.type, bytes: Number(row.bytes) } : undefined;

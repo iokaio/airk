@@ -1003,7 +1003,7 @@ test('Workbench projects scores onto exact original code rows and leaves its ord
         ordinary.results, scoring).scoredCodeIds, [second.id, null], 'a score that names another index has no row');
     const { workbenchHtml } = require('../workbench/webview');
     const html = workbenchHtml('scoring-nonce');
-    assert.match(html, /id="codeOrder"[^>]*>Show ordinary order/);
+    assert.match(html, /Show ordinary order/);
     assert.match(html, /Show scored order/);
 });
 
@@ -1012,7 +1012,7 @@ test('the Evidence desk relays only the fixed Impact management command', async 
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
     try {
         await f.commands.get('airk.workbench2.open')!();
-        assert.match(f.panels[0].webview.html, /Open Management Impact/);
+        assert.match(f.panels[0].webview.html, /Impact and agent facts/);
         f.send({ type: 'impact.open', command: 'foreign.command' });
         assert.ok(!f.posted.some(message => message.command));
         f.send({ type: 'impact.open' });
@@ -1204,8 +1204,7 @@ test('opening a result keeps the dirty editor and the webview uses strict access
     const html = workbenchHtml('fixture-nonce'); assert.match(html, /script-src 'nonce-fixture-nonce'/); assert.match(html, /connect-src 'none'/); assert.match(html, /forced-colors:active/);
     const script = /<script nonce="fixture-nonce">([\s\S]*?)<\/script>/.exec(html)?.[1]; assert.ok(script); new Script(script);
     assert.match(html, /focus-visible/); assert.match(html, /\.wk-shell/);
-    assert.match(html, /<label for="prompt"/); assert.match(html, /aria-label="Outgoing prompt"/);
-    assert.match(html, /id="sendContext"/);
+    assert.match(html, /Message the agent about this project/); assert.match(html, /Attach selected evidence/);
     panel.dispose();
 });
 
@@ -1314,7 +1313,9 @@ test('a cited origin outside the current WindowScope is refused before invoking 
     f.host.windowScope.retryScope = () => ({ ...previous, window_scope_selection: {
         ...previous.window_scope_selection, project_ids: ['prj_' + '0b'.repeat(16)],
     } });
-    await assert.rejects(panel.contextResult(result.id, true), /outside the current search scope/);
+    // The refusal shows on the row that was pressed.
+    await panel.contextResult(result.id, true);
+    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /outside the current search scope/);
     assert.equal(f.invocations.length, 1);
     assert.deepEqual(panel.snapshot().composer.items, []);
     panel.dispose();
@@ -1487,7 +1488,7 @@ test('feedback uses the native form, blocks redactions and posts one reviewed ow
     f.send(draft); await until(() => !!panel.snapshot().feedback.review, 'secret review did not settle');
     assert.equal(panel.snapshot().feedback.review?.redactions.length, 1);
     f.send({ type: 'feedback.submit', reviewId: panel.snapshot().feedback.review!.review_id });
-    await until(() => !!panel.snapshot().error, 'secret Submit was not blocked');
+    await until(() => !!panel.snapshot().feedback.error, 'secret Submit was not blocked');
     assert.equal(submits, 0, 'a secret finding never calls the native posting path');
     redacted = false;
     f.send(draft); await until(() => !!panel.snapshot().feedback.review && !panel.snapshot().feedback.review!.redactions.length, 'safe review did not settle');
@@ -1624,7 +1625,7 @@ test('Preview and Send stay paused through feedback Close while Stop reaches the
     await startedPosting;
 
     const html = f.panels[0].webview.html;
-    assert.match(html, /id="feedbackPosting" role="status" hidden>Feedback is still posting/);
+    assert.match(html, /Feedback is still posting\. Preview and Send are available when it finishes\./);
     for (const closed of [false, true]) {
         if (closed) f.send({ type: 'feedback.close' });
         for (const action of ['preview', 'send']) f.send({ type: 'composer.' + action });
@@ -1718,8 +1719,8 @@ test('removed evidence contributes zero bytes and an oversized explicit pin bloc
     f.send({ type: 'composer.item', id: first.id, action: 'restore' }); f.send({ type: 'composer.item', id: first.id, action: 'pin' }); f.send({ type: 'composer.preview' });
     await until(() => !!panel.snapshot().composer.preview?.blocked, 'oversized pin preview did not complete');
     assert.equal(panel.snapshot().composer.preview?.blocked?.reason, 'oversized_pins');
-    f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().error, 'blocked Send did not report refusal');
-    assert.match(panel.snapshot().error ?? '', /Send is blocked: oversized_pins/);
+    f.send({ type: 'composer.send' }); await until(() => !!panel.snapshot().composer.problem, 'blocked Send did not report refusal');
+    assert.match(panel.snapshot().composer.problem ?? '', /Send is blocked: oversized_pins/);
     assert.equal(starts, 0);
     panel.dispose();
 });
@@ -1747,7 +1748,8 @@ test('completed, refused, crossed and failed Sends consume the preview before na
         await panel.sendTurn();
         assert.equal(sends, 1); assert.equal(panel.snapshot().composer.preview, undefined, `${mode} preview is consumed`);
         assert.equal(panel.snapshot().composer.consumedPacketId, panelId(90)); assert.ok(panel.snapshot().composer.submission);
-        await assert.rejects(panel.sendTurn(), /Preview and freeze|already consumed/);
+        // A running turn refuses a second Send before it looks at the preview.
+        await assert.rejects(panel.sendTurn(), mode === 'completed' ? /still running/ : /Preview and freeze|already consumed/);
         assert.equal(sends, 1, `${mode} Send cannot replay without a fresh preview`);
         panel.dispose();
     }
@@ -1792,11 +1794,11 @@ test('same-length packet mismatch and Ask without relay are refused before Send'
     f.send({ type: 'composer.prompt', text: 'Preview this evidence.' }); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     mismatch = true; f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'mismatched preview did not settle');
     f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
-    assert.match(panel.snapshot().composer.previewError ?? panel.snapshot().error ?? '', /digest|bytes/); assert.equal(starts, 0);
+    assert.match(panel.snapshot().composer.problem ?? '', /digest|bytes/); assert.equal(starts, 0);
     mismatch = false; f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     f.send({ type: 'composer.ask', enabled: true }); f.send({ type: 'composer.preview' }); await new Promise(resolve => setImmediate(resolve));
     f.send({ type: 'composer.send' }); await new Promise(resolve => setImmediate(resolve));
-    assert.match(panel.snapshot().composer.previewError ?? panel.snapshot().error ?? '', /Ask before editing|automatic edit mode/); assert.equal(starts, 0);
+    assert.match(panel.snapshot().composer.problem ?? '', /Ask before editing|automatic edit mode/); assert.equal(starts, 0);
     panel.dispose();
 });
 
@@ -1839,7 +1841,8 @@ test('two Send callbacks cannot both cross the same-preview handoff', async () =
     await panel.open('settlement date');
     f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview?.request, 'preview did not settle');
     const first = panel.sendTurn(); await until(() => starts === 1, 'first Send did not cross the port');
-    await assert.rejects(panel.sendTurn(), /already claiming/);
+    // A second press while the first is on its way does nothing.
+    await panel.sendTurn();
     assert.equal(starts, 1); release!(); await first;
     assert.equal(panel.snapshot().composer.turn?.receipt.packet_id, panel.snapshot().composer.submission?.preview.request?.packet_id);
     panel.dispose();
@@ -1901,13 +1904,14 @@ test('loss of workspace trust refuses a cited read before native I/O', async () 
     await panel.open('settlement date');
     const result = panel.snapshot().results[0], calls = f.invocations.length;
     f.stub.workspace.isTrusted = false;
-    await assert.rejects(panel.contextResult(result.id, false), /selection is no longer current/);
+    await panel.contextResult(result.id, false);
+    assert.match(panel.snapshot().rows?.[result.id]?.problems?.add?.message ?? '', /selection is no longer current/);
     assert.equal(f.invocations.length, calls);
     assert.deepEqual(panel.snapshot().context, []);
     panel.dispose();
 });
 
-test('a late context read cannot attach an excerpt to a newer search result', async () => {
+test('a context read that ends after a new search adds its own passage and marks no new row', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     let release: (() => void) | undefined;
     f.session.invoke = async (argv: string[], options: { signal?: AbortSignal } = {}) => {
@@ -1923,8 +1927,14 @@ test('a late context read cannot attach an excerpt to a newer search result', as
     const pending = panel.contextResult(first.id, false);
     await until(() => !!release, 'context read was not started');
     await panel.search('settlement date again');
-    release!(); await assert.rejects(pending, /newer search replaced|originating selection/);
-    assert.equal(panel.snapshot().composer.items.length, 0, 'late excerpt cannot populate the new search');
+    // The person asked for that passage; a new search does not take the request back.
+    release!(); await pending;
+    const items = panel.snapshot().composer.items;
+    assert.equal(items.length, 1);
+    assert.equal(items[0].origin.source_relative_path, first.relative);
+    assert.equal(items[0].text, 'old excerpt');
+    assert.deepEqual(Object.keys(panel.snapshot().rows ?? {}).filter(id => panel.snapshot().results.some((row: any) => row.id === id)), [],
+        'no row of the new search shows the late passage as added by its own id');
     panel.dispose();
 });
 
@@ -2053,7 +2063,7 @@ test('Workbench opens its Help panel with an empty editor workspace', async () =
     const owner = api.registerWorkbenchVscode(f.context, f.host, f.session, { appendLine: () => {} });
     try {
         await f.commands.get('airk.workbench2.open')!();
-        assert.match(f.panels[0].webview.html, /id="help"/);
+        assert.match(f.panels[0].webview.html, /<div id="editorShell"><\/div>/);
         f.send({ type: 'help' });
         assert.ok(f.posted.some(message => message.command === 'airk.management2.help' && message.args.length === 0));
         assert.deepEqual(f.invocations, []);

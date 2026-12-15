@@ -418,12 +418,13 @@ class VsixContracts(unittest.TestCase):
                      *package.MODEL_NOTICE_FILES):
             values[name] = b"fixture content"
         update = json.loads(values["airk-update.json"])
-        # The fixture starts with the current payload. These seven runtime files
+        # The fixture starts with the current payload. These ten runtime files
         # were added in 1.9.1 and cannot occur in a published 1.9.0 predecessor.
         for path in (
             "out/airkctl/agents/locations.js", "out/managementStatus.js",
             "out/explorerStatus.js", "out/publications.js", "out/recentSetupProjects.js",
             "out/setupObservation.js", "out/setupReadiness.js",
+            "out/workbenchSavedDecisions.js", "out/workbenchSearchRows.js", "out/workbenchSetupStep.js",
         ):
             del values[path]
             del update["files"][path]

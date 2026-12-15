@@ -14,11 +14,6 @@ const statuses = ['admitted', 'acknowledged', 'streaming', 'waiting_for_approval
 const stopStatuses = ['not_started', 'running', 'stopping', 'stopped', 'stop_unconfirmed'];
 const failureReasons = ['folder_trust', 'permission', 'sign_in', 'usage_limit', 'configuration', 'agent_error', 'exit_without_diagnostic'];
 
-export function turnSettled(turn?: WorkbenchTurnSnapshot): boolean {
-  return !!turn && (turn.phase === 'terminal' || turn.phase === 'uncertain')
-    && (turn.stop_status === 'stopped' || turn.stop_status === 'not_started');
-}
-
 export function snapshotOf(value: unknown, address: BrowserTurnAddress, expectedOwner?: string): WorkbenchTurnSnapshot | undefined {
   const row = fields(value), receipt = fields(row.receipt);
   if (!incarnation(receipt.owner_id) || !identifies(receipt, address, expectedOwner ?? String(receipt.owner_id))
@@ -69,7 +64,7 @@ export function ownerEvent(value: unknown, address: BrowserTurnAddress, owner: s
   return value as WorkbenchOwnerEvent;
 }
 
-export { appendEvent, emptyTranscript, withTurn, type Transcript } from '../../ui/src/workbench/turnTranscript';
+export { appendEvent, emptyTranscript, turnSettled, withTurn, type Transcript } from '../../ui/src/workbench/turnTranscript';
 
 const resyncReasons: readonly WorkbenchStreamResync[] = [
   'overflow', 'cursor_unavailable', 'native_gap', 'scope_ended', 'owner_ended',

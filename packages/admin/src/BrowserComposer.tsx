@@ -2,8 +2,8 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
-import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, PERMISSION_SOURCE_LABELS, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import { agentState, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
+import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { agentState, blockedPreviewMessage, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
@@ -86,19 +86,6 @@ type Look = TurnObservation & { at: number };
 function withObservation(shown: Transcript, look: Look): Transcript {
   const next = look.events.reduce((rows, event) => appendEvent(rows, event), shown);
   return withTurn({ ...next, turn: shown.turn, at: shown.at, gap: next.gap || look.gap }, look.turn, look.at);
-}
-
-function blockedPreviewMessage(outcome: Extract<BrowserPreview['outcome'], { status: 'blocked' }>): string {
-  if (outcome.reason === 'oversized_pins') {
-    if (outcome.required_bytes != null && outcome.attachment_budget_bytes != null) {
-      return `Pinned items need ${outcome.required_bytes.toLocaleString('en-US')} bytes and the limit is ${outcome.attachment_budget_bytes.toLocaleString('en-US')}. Trim or unpin an item, then preview again.`;
-    }
-    return 'Pinned items exceed the attachment limit. Trim or unpin an item, then preview again.';
-  }
-  if (outcome.reason === 'request_too_large') {
-    return 'The outgoing message is too large to send. Shorten the message or trim evidence, then preview again.';
-  }
-  return 'The draft could not be prepared. Check the selected sources and preview again.';
 }
 
 export function BrowserComposer(props: {
@@ -649,18 +636,8 @@ export function BrowserComposer(props: {
       onClick={() => changePermission(undefined, { action: 'acknowledge_full_access' })}>I acknowledge the Full access risk</button> })
     : null;
 
-  const ask = inFlight && transcript.permissions.length ? <section class="ask" aria-label="Permission request" aria-live="polite">
-    <strong>Permission requested</strong>
-    {transcript.permissions.map(request => <div key={request.permission_id}>
-      <p>{request.action}</p>
-      {request.target_path ? <p>Target <code>{request.target_path}</code></p> : null}
-      {request.outside_write_root ? <p>The target is outside the working folder.</p> : null}
-      <div class="row-actions">{request.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
-        .map(option => <button type="button" key={option.choice_id} class={option.choice_id === 'allow' ? 'wk-primary' : undefined}
-          disabled={busy || submittedPermissions.current.has(request.permission_id)}
-          data-help-action="answer-permission" onClick={() => answer(request.permission_id, option.choice_id)}>{option.label}</button>)}</div>
-    </div>)}
-  </section> : null;
+  const ask = inFlight && transcript.permissions.length ? workbench.Ask(transcript.permissions, { answer,
+    disabled: id => busy || submittedPermissions.current.has(id) }) : null;
 
   const waitingMessage = !inFlight && !!prompt.trim(), waitingItems = inFlight ? 0 : included.length, runningAgent = inFlight ? sentAgent.current : undefined;
   const waitingDraft = waitingMessage || waitingItems > 0, waitingPermission = transcript.permissions.length > 0;
@@ -682,15 +659,8 @@ export function BrowserComposer(props: {
     </> : <p role="status">{inFlight ? 'Turn started in a previous scope. Stop is available.' : 'The turn from before the project changed has ended.'}</p>}
     {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
     {hint ? <p role="status">{hint}</p> : null}
-    {failure && sameScope ? <section aria-label="Agent feedback">
-      <h3>{{ folder_trust: 'Folder trust', permission: 'Permission', sign_in: 'Sign-in or account',
-        usage_limit: 'Usage limit', configuration: 'Configuration', agent_error: 'Agent error',
-        exit_without_diagnostic: 'Agent stopped without a diagnostic' }[failure.reason]}</h3>
-      <p>{failure.message}</p>
-      <AgentRecovery failure={failure} />
-      {phase === 'uncertain' ? <p>The previous turn may have run. Check its activity before approving another Send.</p> : null}
-      <button type="button" disabled={busy || !readiness.preview} onClick={prepare}>Retry</button>
-    </section> : null}
+    {failure && sameScope ? workbench.AgentFailure(failure, <AgentRecovery failure={failure} />, phase === 'uncertain',
+      { disabled: busy || !readiness.preview, run: prepare }) : null}
   </section>;
 
   const measured = publishedBytes !== undefined ? publishedBytes.toLocaleString() + ' bytes' : sourceBytes.toLocaleString() + ' source bytes';
@@ -719,31 +689,17 @@ export function BrowserComposer(props: {
     {tab === 'Conversation' && props.reviewSummary && <article class="wk-chat-message"><strong>Workbench · review draft</strong><p>{props.reviewSummary}</p></article>}
   </>;
 
-  const options = <details class="wk-conversation-options"><summary>Instructions and saved permission</summary>
-    <fieldset disabled={off}>
-      <legend>Outgoing instructions</legend>
-      <label class="wb-disclosure"><input type="checkbox" data-help-action="base-instruction"
-        disabled={helpChat} checked={!helpChat && includeBase} onChange={event => { setIncludeBase(event.currentTarget.checked); invalidate(); }} /> Include base instruction</label>
-      {!helpChat && includeBase ? <pre class="wb-compose-text">{baseInstruction}</pre> : null}
-      <label>Activity skill<select data-help-action="activity-skill" value={activity}
-        onChange={event => { setActivity(event.currentTarget.value); invalidate(); }}>
-        <option value="">None</option>
-        {activityInstructions.map(row => <option key={row.name} value={row.name}>{row.name}</option>)}
-      </select></label>
-      {selectedActivity ? <pre class="wb-compose-text">{selectedActivity.text}</pre> : null}
-    </fieldset>
-    {client && !helpChat && permission && <fieldset disabled={off}>
-      <legend>Saved permission for {agent}</legend>
-      {unread ? <p>This setting could not be read. Press Refresh agents.</p> : <><p>{PERMISSION_SOURCE_LABELS[permission.requested.source]}: {EDIT_LEVEL_LABELS[permission.requested.level]}. In effect: {permission.effective ? EDIT_LEVEL_LABELS[permission.effective] : 'Unavailable'}.</p>
-      <div class="row-actions">
-        <button type="button" onClick={() => changePermission(undefined, { action: 'save', level: permission.requested.level })}>Save for this agent</button>
-        {permission.policy.saved_level && <button type="button" onClick={() => changePermission(undefined, { action: 'clear' })}>Clear saved level</button>}
-        {permission.policy.full_access_acknowledged && <button type="button" onClick={() => changePermission(undefined, { action: 'revoke_full_access' })}>Revoke Full access acknowledgement</button>}
-      </div></>}
-    </fieldset>}
-    {client && <p class="muted">{[agent, client.vendorVersion, client.statusLabel].filter(Boolean).join(' · ')}</p>}
-    <button type="button" class="wk-link" onClick={props.openProfiles}>Manage agent profiles</button>
-  </details>;
+  const options = workbench.Instructions({
+    disabled: off, helpChat, activities: activityInstructions, activity,
+    base: { on: includeBase, text: baseInstruction, set: on => { setIncludeBase(on); invalidate(); } },
+    choose: name => { setActivity(name); invalidate(); },
+    permission: client && permission ? { agent, review: permission, unread,
+      save: () => changePermission(undefined, { action: 'save', level: permission.requested.level }),
+      clear: () => changePermission(undefined, { action: 'clear' }),
+      revoke: () => changePermission(undefined, { action: 'revoke_full_access' }) } : undefined,
+    status: client && [agent, client.vendorVersion, client.statusLabel].filter(Boolean).join(' · '),
+    openProfiles: props.openProfiles,
+  });
 
   const modes = client?.modes.length ? MODES.filter(mode => client.modes.includes(mode)) : MODES;
   const levels: readonly EditMode[] = helpChat ? ['read_only'] : permission ? LEVELS : modes;
@@ -790,6 +746,6 @@ export function BrowserComposer(props: {
     ],
     problem,
     send: { readiness, preparing, busy, changedSources: snapshotWarnings.length > 0, prepare, send },
-    running: inFlight ? { stop: () => void stop(), checking: checkingTurn, busy, check: () => { setHint(''); setObserve(value => value + 1); } } : undefined,
+    running: inFlight ? { stop: () => void stop(), check: { checking: checkingTurn, busy, run: () => { setHint(''); setObserve(value => value + 1); } } } : undefined,
   })}</div>;
 }

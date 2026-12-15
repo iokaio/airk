@@ -2,7 +2,7 @@
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
 import { combinedRows, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
-import { citationRead, continuationOf, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
+import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
 import { composerIndexes, projectSelection } from './projectSpace';
@@ -14,7 +14,7 @@ import { body, isCatalogId, isDigest, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './searchScope';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, joinSearchCoverage, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
+  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, mergeCoverage, outlineHeadings, pageLimits, passageTitle, projectCode, projectDocuments, projectPassages,
   relativePath, rootContains, rootKey, string, workerStartRefusal,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
@@ -299,28 +299,6 @@ function firstMemberError(raw: Record<string, unknown>): Record<string, unknown>
     if (Object.keys(error).length) return error;
   }
   return undefined;
-}
-
-function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut' } {
-  const cursor = continuationOf(raw);
-  if (cursor) return { cursor, rest: 'more' };
-  const rows = [raw, ...array(raw.members).flatMap(value => {
-    const member = fields(value);
-    return [member, fields(fields(member.result).structuredContent ?? member.result)];
-  })];
-  const cut = rows.some(row => row.truncated === true || row.cutoff || row.cursor != null
-    || fields(row.page).cursor != null || row.continuation_unavailable);
-  return cut ? { rest: 'cut' } : {};
-}
-
-function mergeCoverage(previous: readonly SearchCoverage[], page: readonly SearchCoverage[]): SearchCoverage[] {
-  const byIndex = new Map(page.map(row => [row.indexId, row]));
-  const merged = previous.map(row => {
-    const next = byIndex.get(row.indexId);
-    byIndex.delete(row.indexId);
-    return next ? joinSearchCoverage(row, next) : row;
-  });
-  return [...merged, ...byIndex.values()];
 }
 
 /** File outlines and later pages arrive in any order. The list with more pages takes the titles and notes of the other. */

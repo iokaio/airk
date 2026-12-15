@@ -396,10 +396,10 @@ test('owner loss fences stale previews and Stop attempts before a respawn', asyn
     const f = factory(); const preview = nativePreview(await f.client.prepare(draft, '9'.repeat(32)));
     f.children[0].emit('exit', 1, null);
     await assert.rejects(f.client.send(preview, client, false), /lost owner/);
-    await assert.rejects(f.client.stop(), /current owner/);
+    await assert.rejects(f.client.stop(), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_turn_lost');
     await f.client.clients(); assert.equal(f.children.length, 2); assert.ok(f.children[0].kills > 0);
     await assert.rejects(f.client.send(preview, client, false), /lost owner/);
-    await assert.rejects(f.client.stop(), /current owner/);
+    await assert.rejects(f.client.stop(), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_turn_lost');
 });
 
 test('native refusals and bounded request failures retain their codes', async () => {
@@ -713,15 +713,15 @@ test('a refused claim or send leaves no active turn and keeps an earlier turn re
     // Refused claim with no earlier turn leaves no active turn.
     const p1 = nativePreview(await f.client.prepare(draft, hex('1')));
     await assert.rejects(f.client.send(p1, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_scope_changed');
-    await assert.rejects(f.client.pendingPermissions(), /No current turn/);
-    await assert.rejects(f.client.stop(), /no active Workbench turn/);
+    await assert.rejects(f.client.pendingPermissions(), /no longer holds this turn/);
+    await assert.rejects(f.client.stop(), /no longer holds this turn/);
 
     // Refused send with no earlier turn leaves no active turn.
     refuseClaim = false; refuseSend = true;
     const p2 = nativePreview(await f.client.prepare(draft, hex('2')));
     await assert.rejects(f.client.send(p2, client, false), error => error instanceof WorkbenchOwnerError && error.code === 'workbench_send_claim_expired');
-    await assert.rejects(f.client.pendingPermissions(), /No current turn/);
-    await assert.rejects(f.client.stop(), /no active Workbench turn/);
+    await assert.rejects(f.client.pendingPermissions(), /no longer holds this turn/);
+    await assert.rejects(f.client.stop(), /no longer holds this turn/);
 
     // Start an earlier turn, then refuse a second claim and a third send: the earlier turn remains readable and stoppable.
     refuseSend = false;
@@ -773,16 +773,16 @@ test('a lost reply to send throws WorkbenchSendUnconfirmedError and keeps a live
     assert.equal(stopped.phase, 'terminal');
 
     // 2) On the real AirkctlSession, a send timeout throws WorkbenchSendUnconfirmedError and loses the session;
-    //    pendingPermissions and stop then fail with code workbench_owner_invalid_response.
+    //    pendingPermissions and stop then fail with code workbench_turn_lost.
     const timedOut = factory(request => 'send' in request ? undefined : hostHandler(request), 40);
     t.after(() => { timedOut.client.close(); timedOut.session.dispose(); });
     const p = nativePreview(await timedOut.client.prepare(draft, hex('9')));
     await assert.rejects(timedOut.client.send(p, client, false), error =>
         error instanceof WorkbenchSendUnconfirmedError && !(error instanceof WorkbenchOwnerError));
     await assert.rejects(timedOut.client.pendingPermissions(), (error: any) =>
-        error?.code === 'workbench_owner_invalid_response' && /No current turn/.test(error.message));
+        error?.code === 'workbench_turn_lost' && /no longer holds this turn/.test(error.message));
     await assert.rejects(timedOut.client.stop(), (error: any) =>
-        error?.code === 'workbench_owner_invalid_response' && /no active Workbench turn/.test(error.message));
+        error?.code === 'workbench_turn_lost' && /no longer holds this turn/.test(error.message));
 });
 
 test('owner Prepare preserves native context fallback and refuses a scored ID outside the submitted draft', async () => {

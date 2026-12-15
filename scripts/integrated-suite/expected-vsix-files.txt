@@ -100,4 +100,7 @@ out/workbench/webview.js
 out/workbenchHelpWebview.js
 out/workbenchRecipeScope.js
 out/workbenchRecipes.js
+out/workbenchSavedDecisions.js
+out/workbenchSearchRows.js
+out/workbenchSetupStep.js
 package.json

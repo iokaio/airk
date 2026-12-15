@@ -16,7 +16,6 @@ test('the shared terms are the words the owner approved', () => {
     project: 'Project',
     projects: 'Projects',
     createProject: 'Create a project',
-    switchProject: 'Switch project',
     unnamedProject: 'Unnamed project',
     allProjectFolders: 'All folders in this project',
     folderDefaults: 'Folder defaults',

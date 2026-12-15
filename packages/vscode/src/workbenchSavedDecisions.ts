@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The saved decisions of one folder in a project.
-import { ToolCallError, type ToolTransport } from '../airkctl/tools';
-import { evidencePayload } from './evidenceReads';
-import { FOLDER_ONLY, LIST_CURSOR_BYTES, type ReviewListResult } from './reviewIntents';
+import { ToolCallError, type ToolTransport } from './airkctl/tools';
+import { evidencePayload } from './workbench/evidenceReads';
+import { FOLDER_ONLY, LIST_CURSOR_BYTES, type ReviewListResult } from './workbench/reviewIntents';
 
 class ListRefused extends Error {}
 

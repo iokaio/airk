@@ -44,3 +44,9 @@ export function appendEvent(transcript: Transcript, event: WorkbenchOwnerEvent):
   }
   return next;
 }
+
+/** Nothing of the turn runs any more. */
+export function turnSettled(turn?: WorkbenchTurnSnapshot): boolean {
+  return !!turn && (turn.phase === 'terminal' || turn.phase === 'uncertain')
+    && (turn.stop_status === 'stopped' || turn.stop_status === 'not_started');
+}

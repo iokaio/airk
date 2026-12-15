@@ -6,14 +6,14 @@ import * as vscode from 'vscode';
 import { bindAppearance, currentAppearance } from '../appearance';
 import type { AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
-import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
+import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
 import { canonical } from '../evidenceRows';
 import { AirkctlToolSession } from '../airkctl/tools';
-import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenceReads';
+import { citationRead, defaultCodeSearch, type EvidenceObservation, type EvidenceRequest } from './evidenceReads';
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { projectEditorPassages, turnActivityPage, workerStartRefusal } from './searchProjection';
+import { joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -23,16 +23,64 @@ import {
     composerEditMode, draftFor, editItem, includedContextItems, nativePreview, previewBytes,
     receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
-import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
+import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type EditorSearchKind, type IndexedRoot, type MissingRoot, type ResultRowState, type RowProblem, type SearchAsk, type SearchLocation, type SearchState, type WebviewMessage, type WindowStep } from './contracts';
 
 import { evidencePayload } from './evidenceReads';
 import { ScopedReviewOperations } from './reviewOperations';
-import { savedDecisions } from './savedDecisions';
+import { savedDecisions } from '../workbenchSavedDecisions';
 import type { ReviewListMessage, ReviewListResult } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
 import { searchScoringSummary } from '../scoringPresentation';
+import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, withPage } from '../workbenchSearchRows';
+import { activityInstructions, visibleInstruction } from './releaseInstructions';
 
-const MAX_SELECTION = 32;
+const MAX_SELECTION = 32, MAX_ITEMS = 128, KEPT_HISTORY = 32, TRAIL_PAGES = 10;
+/** Opening a passage reads more of it than adding it keeps. */
+const OPEN_BYTES = 32768;
+const ITEMS_FULL = 'Agent chat context holds up to 128 items.';
+const FOLDERS_CHANGED = 'The folders of this window changed.';
+const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
+const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
+const SEND_UNCONFIRMED = 'Send is unconfirmed. AIRK is checking the turn.';
+const READ_AGAIN = 'AIRK could not read this turn. It tries again.';
+const STOP_REFUSED = 'The turn was not stopped. Press Stop again.', STOP_UNCONFIRMED = 'Stop could not be confirmed. Press Stop again.';
+const ANSWER_ARRIVED = 'AIRK received your permission answer.', ANSWER_LOST = 'Your answer did not reach the agent. Choose again.';
+const ANSWER_UNCONFIRMED = 'Your answer could not be confirmed. AIRK is checking the turn. You can stop it meanwhile.';
+/** These matter only while the turn goes on. */
+const TURN_PROBLEMS = [STOP_REFUSED, STOP_UNCONFIRMED, ANSWER_LOST, ANSWER_UNCONFIRMED];
+/** Refusals that AIRK gives before it saves anything. After any other failure the change may have been saved. */
+const UNCHANGED = ['workbench_permission_review_expired', 'settings_revision_changed'];
+const codeOf = (error: unknown): string | undefined => {
+    const code = record(error).code;
+    return typeof code === 'string' ? code : undefined;
+};
+/** The turn goes on, or nobody can say that it ended. */
+const turnRunning = ({ turn, unconfirmed, lost }: ComposerState): boolean => !lost && (!!unconfirmed
+    || !!turn && (turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal'));
+const instructionOf = (base: boolean, activity: string): Pick<ComposerState, 'includeBase' | 'activity' | 'helpChat' | 'skillName' | 'skillText'> => {
+    const helpChat = activity === 'Help chat';
+    const skill = helpChat ? null : visibleInstruction(base, activityInstructions.find(row => row.name === activity));
+    return { includeBase: base, activity, helpChat, skillName: skill?.name ?? '', skillText: skill?.text ?? '' };
+};
+const blankState = (): SearchState => {
+    const state = initialState();
+    return { ...state, composer: { ...state.composer, ...instructionOf(true, '') } };
+};
+/** Everything that belongs to one search and to nothing else. */
+const NO_RESULTS = {
+    results: [], coverage: [], partial: false, initialized: false, error: undefined, failure: undefined, rest: undefined, loadingMore: undefined,
+    moreError: undefined, scoredCount: undefined, rows: undefined, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined,
+    searchRead: undefined, titleReads: undefined, outlineEntries: undefined, outlineNotes: undefined, searchLimitNote: undefined,
+    scoringWithheld: undefined, resultStale: undefined,
+} satisfies Partial<SearchState>;
+type AskedScope = { readonly project_ids: readonly string[]; readonly index_ids?: readonly string[]; readonly member_availability: 'report' };
+interface SearchPages {
+    readonly tool: 'airk_find_code' | 'airk_search' | 'airk_document_facts';
+    readonly arguments: Record<string, unknown>;
+    readonly scope: AskedScope;
+    readonly cursor: string;
+    read(payload: Record<string, unknown>, transport: AirkctlToolSession): Promise<Pick<SearchState, 'results' | 'coverage' | 'partial'>>;
+}
 const openCombinedScope = { project_ids: [], member_availability: 'report' } as const;
 const inside = (child: string, parent: string): boolean => {
     const relative = path.relative(displayPath(parent), displayPath(child));
@@ -43,12 +91,28 @@ const toolBody = (value: unknown): Record<string, unknown> => {
     const envelope = record(value), content = Array.isArray(envelope.content) ? envelope.content : [];
     const text = content.map(record).find(part => part.type === 'text')?.text;
     if (envelope.isError === true) {
-        const refusal = workerStartRefusal(readResultBody(envelope).error);
-        throw new Error(refusal ?? (typeof text === 'string' ? text.slice(0, 4096) : 'AIRK refused the Workbench search.'));
+        const error = record(readResultBody(envelope).error), refusal = workerStartRefusal(error);
+        throw new Error(refusal ?? (typeof error.message === 'string' ? error.message : typeof text === 'string' ? text.slice(0, 4096) : 'AIRK refused the Workbench search.'), { cause: error });
     }
-    if (typeof text !== 'string') throw new Error('AIRK returned no complete combined result.');
+    if (typeof text !== 'string') {
+        const error = record(readResultBody(envelope).error ?? envelope.error);
+        throw new Error(typeof error.message === 'string' ? error.message : 'AIRK returned no complete combined result.', { cause: error });
+    }
     try { return record(JSON.parse(text)); } catch { throw new Error('AIRK returned an invalid combined result.'); }
 };
+
+class SourceListError extends Error {}
+class PassageReadError extends Error {
+    constructor(readonly observation: EvidenceObservation, cause: unknown) { super(messageOf(cause), { cause: cause instanceof Error ? cause.cause : undefined }); }
+}
+const rowProblem = (error: unknown): RowProblem => {
+    const { transport, message } = failureOf(error);
+    return { message: transport ? 'AIRK could not reach its local service.' : message ?? 'The passage could not be read.',
+        ...(error instanceof PassageReadError ? { observation: error.observation } : {}) };
+};
+const refusedRead = (error: unknown): Error =>
+    new Error(workerStartRefusal(error) ?? String(record(error).message ?? 'AIRK refused the search.'), { cause: error });
+const notAdded = (row: SearchLocation, reason: string): string => 'Not added to context: ' + row.relative + ', ' + linesOf(row) + '. ' + reason;
 
 export interface WorkbenchSearchDependencies {
     readonly session: AirkctlSession;
@@ -56,13 +120,20 @@ export interface WorkbenchSearchDependencies {
     readonly output: Pick<vscode.OutputChannel, 'appendLine'>;
     readonly focusIndex?: (screen:'indexes'|'jobs',target:import('../management/contracts').IndexFocus)=>Promise<void>;
     readonly openIndexing?: (root: string) => Thenable<unknown> | Promise<unknown>;
+    /** What the window still needs, from the same reads as the Setup view. */
+    readonly setup?: {
+        step(): WindowStep | undefined;
+        readonly changed: vscode.Event<unknown>;
+        visible(visible: boolean): void;
+        next(step: WindowStep['id']): Promise<void>;
+    };
     readonly native?: WorkbenchNativePort;
     readonly exportEvidence?: (pages: WorkbenchExportPage[], current: () => boolean) => Promise<void>;
 }
 
 export class WorkbenchSearchPanel implements vscode.Disposable {
     private panel?: vscode.WebviewPanel;
-    private state: SearchState = initialState();
+    private state: SearchState = blankState();
     private readonly evidenceTools = new WorkbenchEvidenceController({
         readScope: () => this.deps.host.windowScope.retryScope(),
         scopeArguments: () => this.deps.host.windowScope.readRoute()?.state === 'workspace' ? openCombinedScope : this.combinedScopeArguments(),
@@ -105,6 +176,25 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly outlineTransports = new Set<AirkctlToolSession>();
     private scoringObservation = 0;
     private permissionTimer?: ReturnType<typeof setTimeout>;
+    private pages?: SearchPages;
+    private laterReads: NonNullable<SearchState['searchRead']>[] = [];
+    /** The last press on one row for one action. A later press, or Close, makes an earlier reply worthless. */
+    private readonly rowTickets = new Map<string, number>();
+    private ticket = 0;
+    private openingFile = 0;
+    private folderTicket = 0;
+    /** Passages that are read to be added. Another search does not end them. */
+    private readonly adding = new Map<string, { pinned: boolean; readonly row: SearchLocation }>();
+    private chosenFolder?: string;
+    private clientTicket = 0;
+    private permissionTicket = 0;
+    private permissionChanges: string[] = [];
+    private turnTicket = 0;
+    private turnFailures = 0;
+    private endedTurn?: string;
+    private readonly unsureAnswers = new Set<string>();
+    private scopeBusy = false;
+    private scopeTried = false;
 
     private previewGeneration = 0;
     private feedbackGeneration = 0;
@@ -125,6 +215,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         else this.panel.reveal(vscode.ViewColumn.Active, false);
         if (query) this.state = withQuery(this.state, query);
         this.send();
+        void this.prepareWindow();
         if (query) await this.search(query, source);
     }
 
@@ -150,8 +241,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.cancelRead();
         this.evidenceTools.cancel();
         this.composer({});
-        const { query, composer, context, pinned, feedback, navigation } = this.state;
-        this.state = { ...initialState(), generation: ++this.generation, project: id, query, composer, context, pinned, feedback, navigation };
+        const { query, composer, feedback, navigation, collapsed, notices, turnActivity } = this.state;
+        this.state = { ...blankState(), generation: ++this.generation, project: id, query, composer, feedback, navigation, collapsed, notices, turnActivity };
         this.send();
     }
 
@@ -163,7 +254,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         await this.open();
         if (!current()) throw new Error('The window scope changed before the result was attached.');
         const items = this.state.composer.items;
-        if (items.length >= 128) throw new Error('Remove an item before adding more context.');
+        if (items.length >= MAX_ITEMS) throw new Error('Remove an item before adding more context.');
         const id = randomBytes(16).toString('hex');
         const item: ContextDraft = { id, nativeId: id, label, origin: { screen_context: origin }, lines: null,
             originalText: text, text, edit: 'original', removed: false, pinned: false, truncated: false,
@@ -203,43 +294,158 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const current = JSON.stringify(this.deps.host.windowScope.retryScope());
             if (current === scope) return;
             scope = current;
-            this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.closeNative();
-            this.generation++;
-
-            this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
-            const { query, project } = this.state;
-            this.state = { ...initialState(), generation: this.generation, query,
-                project: project && this.deps.host.windowScope.managementSelection()?.project_ids.includes(project) ? project : undefined };
-            this.send();
+            this.scopeChanged();
         });
         if (scopeListener) this.listeners.push(scopeListener);
         const appearance = bindAppearance(panel.webview);
+        const setup = this.deps.setup;
+        if (setup) {
+            setup.visible(true);
+            this.listeners.push(setup.changed(() => { this.send(); void this.prepareWindow(); }));
+        }
         this.listeners.push(appearance, panel.onDidChangeViewState(event => {
+            setup?.visible(event.webviewPanel.visible);
             if (event.webviewPanel.visible) {
                 appearance.refresh();
                 this.send();
+                void this.prepareWindow();
             }
-        }), panel.webview.onDidReceiveMessage(raw => { if (appearance.receive(raw)) return; const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
+        }), panel.webview.onDidReceiveMessage(raw => { if (appearance.receive(raw)) return; const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.refused(message, error)); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
-                    this.state = { ...initialState(), generation: this.generation, query: this.state.query };
+                    this.deps.setup?.visible(false); this.adding.clear(); this.turnTicket++; this.clientTicket++;
+                    this.state = { ...blankState(), generation: this.generation, query: this.state.query };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
             }));
     }
 
-    async search(queryInput: string, source?: vscode.Uri): Promise<void> {
+    /**
+     * The folders of this window changed. The message, the agent and the evidence that can still be read stay. A turn
+     * goes on, and is followed to its end without showing what it says about folders that this window left.
+     */
+    private scopeChanged(): void {
+        const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.deps.host.windowScope.managementSelection?.();
+        const running = turnRunning(composer), searching = busy && !this.scopeBusy;
+        this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
+        if (!running) { this.turnTicket++; this.closeNative(); }
+        this.generation++; this.pages = undefined; this.rowTickets.clear();
+        this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
+        // Nothing is known while the service restarts. The evidence waits for the next folders.
+        const identity = record(this.deps.host.windowScope.retryScope()).scope_identity;
+        const items = !selection ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
+            ? identity === origin.screen_context.read_scope_id : selection.index_ids.includes(origin.index_id));
+        const gone = composer.items.filter(item => !item.removed && !items.includes(item)).length;
+        const said = [...notices ?? [], ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED)),
+            ...(gone ? [(gone === 1 ? '1 item' : gone + ' items') + ' left the context. This window no longer searches the folder.'] : [])];
+        this.adding.clear();
+        const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, ...draft } = composer;
+        this.state = { ...blankState(), generation: this.generation, query, collapsed, notices: said,
+            project: project && selection?.project_ids.includes(project) ? project : undefined,
+            ...(searching ? { problem: FOLDERS_CHANGED + ' Search again.' } : {}),
+            composer: { ...draft, items, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: false,
+                answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, problem: undefined, hint: undefined,
+                ...(running ? { turn, submission, sending, unconfirmed, stopping, earlierScope: true } : { turn: undefined, submission: undefined, sending: false }) } };
+        this.send();
+    }
+
+    /** A window whose folder is indexed gets its own scope, so that opening the Workbench is enough to search. */
+    private async prepareWindow(): Promise<void> {
+        const step = this.deps.setup?.step()?.id;
+        if (this.disposed || !this.panel?.visible || this.scopeBusy) return;
+        if (step !== 'folders') {
+            if (step !== 'connecting') this.scopeTried = false;
+            return;
+        }
+        if (this.scopeTried) return;
+        this.scopeTried = this.scopeBusy = true;
+        this.send();
+        try {
+            await this.deps.host.ensureWorkspaceScope(undefined, true);
+        } catch (error) {
+            // The page then offers the choice of folders, which says more than this read does.
+            this.deps.output.appendLine('AIRK Workbench could not choose folders for this window: ' + (codeOf(error) ?? messageOf(error)));
+        } finally {
+            this.scopeBusy = false;
+            this.send();
+        }
+    }
+    private step(): WindowStep | undefined {
+        const step = this.deps.setup?.step();
+        return step?.id === 'folders' && this.scopeBusy ? { id: 'connecting' } : step;
+    }
+
+    /** The page turns to the new search at once, before the folders are checked. The message and its preview stay as they are. */
+    private async begin(asked: SearchAsk, source?: vscode.Uri, ensure = true): Promise<number | undefined> {
+        const request = ++this.searchRequest, panel = this.panel;
+        const start = () => {
+            this.cancelRead();
+            this.pages = undefined;
+            this.laterReads = [];
+            this.rowTickets.clear();
+            this.openingFile++;
+            this.state = { ...this.state, ...NO_RESULTS, generation: ++this.generation, query: asked.query, asked, busy: true, sourceOpen: undefined, problem: undefined };
+            this.send();
+            return this.generation;
+        };
+        const generation = start();
+        if (!ensure) return generation;
+        const current = () => request === this.searchRequest && !this.disposed && panel === this.panel, waited = this.scopeBusy;
+        this.scopeBusy = true;
+        try {
+            await this.deps.host.ensureWorkspaceScope(source, true);
+        } catch (error) {
+            if (current()) this.searchFailed(error);
+            return undefined;
+        } finally {
+            this.scopeBusy = waited;
+        }
+        if (!current()) return undefined;
+        return this.generation === generation ? generation : start();
+    }
+    private searchFailed(error: unknown, change: Partial<SearchState> = {}): void {
+        this.state = { ...this.state, ...change, busy: false, initialized: true, error: messageOf(error), failure: failureOf(error) };
+        this.send();
+    }
+    private currentProject(): string | undefined {
+        const projects = this.deps.host.windowScope.managementSelection?.()?.project_ids ?? [];
+        return projects.find(id => id === this.state.project) ?? projects[0];
+    }
+    /** What one search reads: the folders of the current project, or one of them. */
+    private searchScope(index?: string): AskedScope {
+        const window = this.combinedScopeArguments(), project = this.currentProject() ?? window.project_ids[0];
+        if (index) {
+            if (!window.index_ids.includes(index)) throw new Error('This window no longer searches that folder. Choose another one.');
+            return { project_ids: [project], index_ids: [index], member_availability: 'report' };
+        }
+        return window.project_ids.length > 1 ? { project_ids: [project], member_availability: 'report' } : window;
+    }
+    /** A search of a part of the window answers for that part, and for nothing outside it. */
+    private answeredScope(payload: Record<string, unknown>, asked: AskedScope): ReturnType<typeof windowSearchScope> {
+        const window = windowSearchScope(this.deps.host.windowScope.searchScopeSummary()), answered = record(payload.selection).index_ids;
+        if (!window || asked.project_ids.length === window.projects.length && asked.index_ids?.length === window.indexes.length) return window;
+        if (!Array.isArray(answered) || !answered.length || !answered.every((id): id is string => typeof id === 'string' && window.indexes.includes(id))
+            || asked.index_ids && (answered.length !== asked.index_ids.length || !asked.index_ids.every(id => answered.includes(id)))) {
+            throw new Error('The search returned different indexes.');
+        }
+        return { ...window, indexes: [...answered], projects: [...asked.project_ids] };
+    }
+    /** No folder answered. The first one says why. */
+    private unanswered(payload: Record<string, unknown>): SearchState['failure'] {
+        const { results, coverage } = this.state;
+        if (results.length || !coverage.length || coverage.some(row => row.coverage === 'complete' || row.coverage === 'partial')) return undefined;
+        const error = (Array.isArray(payload.members) ? payload.members : []).map(member => record(searchMemberPacket(record(member)).error))
+            .find(value => typeof value.code === 'string');
+        return { ...(error ? { code: String(error.code) } : {}), message: typeof error?.message === 'string' ? error.message : coverage[0].reasons[0] };
+    }
+
+    /** Searches for code. The other kinds read passages of text, in `searchNode`. */
+    async search(queryInput: string, source?: vscode.Uri, index?: string): Promise<void> {
         const query = queryInput.trim();
         if (!query) { this.error('Enter a search query.'); return; }
-        this.cancelRead();
-        const request = ++this.searchRequest, panel = this.panel;
-        await this.deps.host.ensureWorkspaceScope(source, true);
-        if (request !== this.searchRequest || this.disposed || panel !== this.panel) return;
-        const generation = ++this.generation;
-
-        this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, results: [], coverage: [], partial: false, initialized: false, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, titleReads: undefined, outlineEntries: undefined, outlineNotes: undefined, searchLimitNote: undefined, scoringWithheld: undefined, resultStale: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        const generation = await this.begin({ query, kind: 'code', ...(index ? { scope: index } : {}) }, source);
+        if (generation === undefined) return;
         let transport: AirkctlToolSession | undefined;
         try {
             const owner = this.deps.host.windowScope;
@@ -250,29 +456,30 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!open && !workspace.indexes.length) {
                 const { missing } = workspace;
                 const route = this.deps.host.windowScope.readRoute();
-                const error = route?.state === 'failed' || route?.state === 'not_readable' ? route.message
+                this.searchFailed(new Error(route?.state === 'failed' || route?.state === 'not_readable' ? route.message
                     : missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.'
-                        : 'Choose a search scope for the active workspace.';
-                this.state = { ...this.state, busy: false, initialized: true, error, results: [], coverage: [], partial: true, missing, roots: [] }; this.send(); return;
+                        : 'Choose a search scope for the active workspace.'), { partial: true, missing, roots: [] });
+                return;
             }
             transport = this.evidenceTransport();
             this.activeTransport = transport;
-            const argumentsForScope = open ? openCombinedScope : this.combinedScopeArguments();
-            const expected = windowSearchScope(this.deps.host.windowScope.searchScopeSummary());
-            if (!open && !expected) throw new Error('The live WindowScope authority is unavailable.');
+            const asked: AskedScope = open ? openCombinedScope : this.searchScope(index);
+            if (!open && !windowSearchScope(owner.searchScopeSummary())) throw new Error('The live WindowScope authority is unavailable.');
             const captured = open ? await this.captureOpenScope(route) : undefined;
             if (generation !== this.generation || this.disposed) return;
-            const observed = await readEditorEvidence(transport, defaultCodeSearch(query), argumentsForScope);
+            const request = defaultCodeSearch(query);
+            const observed = await readEditorEvidence(transport, request, { ...asked });
             if (generation !== this.generation || this.disposed) return;
-            if (scope !== JSON.stringify(this.deps.host.windowScope.retryScope())) throw new Error('The workspace scope changed during the read.');
+            if (scope !== JSON.stringify(owner.retryScope())) throw new Error('The workspace scope changed during the read.');
             this.state = { ...this.state, searchRead: observed.observation };
             const payload = toolBody(observed.observation.response);
             const refusal = workerStartRefusal(payload.error);
-            if (refusal) throw Error(refusal);
+            if (refusal) throw new Error(refusal, { cause: payload.error });
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const verified = materializeNativeMetadata(payload);
             const { scoring, scoringWithheld, resultStale } = open
-                ? await this.openScoring(route, captured, metadata, verified) : { scoring: scoredSearch(metadata, verified, expected), scoringWithheld: undefined, resultStale: undefined };
+                ? await this.openScoring(route, captured, metadata, verified)
+                : { scoring: scoredSearch(metadata, verified, this.answeredScope(verified, asked)), scoringWithheld: undefined, resultStale: undefined };
             const selection = record(payload.selection);
             const indexes = open
                 ? (await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision))
@@ -280,14 +487,61 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 : workspace.indexes;
             if (generation !== this.generation || this.disposed || scope !== JSON.stringify(owner.retryScope())) return;
             const projected = projectSearch(payload, indexes, workspace.missing, this.state);
+            if (projected.error) throw new Error(projected.error, { cause: payload.error });
             const order = scoring ? projectScoredCode(payload, projected.results, scoring) : {};
-            this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
-            this.state = { ...projected, ...order, searchRead: observed.observation, ...(scoringWithheld ? { scoringWithheld } : {}), ...(resultStale ? { resultStale } : {}) }; this.send();
+            owner.observeSelectedScope?.(payload.selection);
+            this.state = { ...this.state, ...projected, ...order, scoringWithheld, resultStale,
+                ...(scoring ? { scoredCount: projected.results.length } : {}) };
+            this.state = { ...this.state, failure: this.unanswered(payload), ...this.keepPages('airk_find_code', request.arguments, asked, payload, async page => {
+                if (!open) scoredSearch(undefined, materializeNativeMetadata(page), this.answeredScope(page, asked));
+                const next = projectSearch(page, indexes, workspace.missing, this.state);
+                if (next.error) throw new Error(next.error, { cause: page.error });
+                return { ...next, results: next.results.map(row => ({ ...row, id: randomBytes(16).toString('hex') })) };
+            }) };
+            this.send();
             this.noteSearched();
             void this.refreshScoring(generation);
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
-            this.error(error instanceof Error ? error.message : String(error));
+            this.searchFailed(error);
+        } finally {
+            transport?.close();
+            if (this.activeTransport === transport) this.activeTransport = undefined;
+        }
+    }
+
+    /** The service keeps the place in a long list. The page only asks for what follows. */
+    private keepPages(tool: SearchPages['tool'], args: Record<string, unknown>, scope: AskedScope, payload: Record<string, unknown>, read: SearchPages['read']): Pick<SearchState, 'rest'> {
+        const { cursor, rest } = pageLimits(payload);
+        this.pages = cursor ? { tool, arguments: args, scope, cursor, read } : undefined;
+        return { rest };
+    }
+    private async loadMore(): Promise<void> {
+        const { pages, generation } = this, owner = this.deps.host.windowScope;
+        if (!pages || this.state.loadingMore || this.state.busy) return;
+        const binding = JSON.stringify(owner.retryScope());
+        const current = () => generation === this.generation && !this.disposed && pages === this.pages;
+        this.state = { ...this.state, loadingMore: true, moreError: undefined };
+        this.send();
+        let transport: AirkctlToolSession | undefined;
+        try {
+            transport = this.evidenceTransport();
+            this.activeTransport = transport;
+            const { observation } = await readEditorEvidence(transport, { tool: pages.tool, arguments: { ...pages.arguments, cursor: pages.cursor } }, { ...pages.scope });
+            if (!current()) return;
+            if (!vscode.workspace.isTrusted || binding !== JSON.stringify(owner.retryScope())) throw new Error(FOLDERS_CHANGED + ' Search again.');
+            const payload = toolBody(observation.response);
+            if (payload.error) throw refusedRead(payload.error);
+            const page = await pages.read(payload, transport);
+            if (!current()) return;
+            this.laterReads.push(observation);
+            this.state = { ...this.state, ...withPage(this.state, page), loadingMore: false, ...this.keepPages(pages.tool, pages.arguments, pages.scope, payload, pages.read) };
+            this.send();
+        } catch (error) {
+            if (!current()) return;
+            const { transport: unreached, message } = failureOf(error);
+            this.state = { ...this.state, loadingMore: false, moreError: unreached ? 'AIRK could not reach its local service.' : message ?? 'The next page could not be read.' };
+            this.send();
         } finally {
             transport?.close();
             if (this.activeTransport === transport) this.activeTransport = undefined;
@@ -296,7 +550,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     /** Setup's "Search" step is done once an index has answered, even when nothing matched. */
     private noteSearched(): void {
-        if (this.state.error || !this.state.coverage.some(row => row.coverage === 'complete' || row.coverage === 'partial')) return;
+        if (this.state.failure || !this.state.coverage.some(row => row.coverage === 'complete' || row.coverage === 'partial')) return;
         void vscode.commands.executeCommand('setContext', 'airk.setup.searched', true);
     }
 
@@ -326,119 +580,112 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         catch { return { scoringWithheld: openScoringWithheld('selection_differs') }; }
     }
 
-    private async searchNode(handle: string | undefined, query: string): Promise<void> {
-        const request = ++this.searchRequest;
-        if (!handle) await this.deps.host.ensureWorkspaceScope(undefined, true);
-        if (this.disposed || request !== this.searchRequest) return;
-        const node = handle ? this.tree.selection(handle) : undefined, owner = this.deps.host.windowScope;
-        const selection = owner.managementSelection(), summary = windowSearchScope(owner.searchScopeSummary());
-        const route = owner.readRoute(), open = !node && route?.state === 'workspace';
-        if (!vscode.workspace.isTrusted || (!open && (!selection || !summary))) throw Error('Select a current workspace scope.');
-        this.cancelRead();
-        const generation = ++this.generation, binding = JSON.stringify(owner.retryScope());
-        this.cancelPreview();
-        this.state = {...this.state, generation, query, busy:true, results:[], coverage:[], error:undefined, sourceOpen:undefined,
-            searchRead:undefined, titleReads:undefined, outlineEntries:undefined, outlineNotes:undefined, searchLimitNote:undefined, scoringWithheld:undefined, resultStale:undefined,
-            codeScoring:undefined, scoredCodeIds:undefined,
-            composer:{...this.state.composer, revision:this.state.composer.revision+1, preview:undefined, previewError:undefined}};
-        this.send();
-        const transport = open ? this.evidenceTransport() : new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:selection},{
-            windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code),
-        });
-        this.activeTransport=transport;
+    private async searchNode(handle: string | undefined, query: string, kind: 'passages' | 'documents' = 'passages', indexId?: string): Promise<void> {
+        const find = () => { try { return handle ? this.tree.selection(handle) : undefined; } catch { return undefined; } };
+        const node = find(), GONE = 'This item is no longer in the project tree. Refresh the tree, then search again.';
+        const generation = await this.begin({ query, kind, ...(indexId ? { scope: indexId } : {}), ...(handle ? { within: { id: handle, label: node?.label ?? '' } } : {}) }, undefined, !handle);
+        if (generation === undefined) return;
+        const owner = this.deps.host.windowScope, binding = JSON.stringify(owner.retryScope());
+        const current = () => vscode.workspace.isTrusted && !this.disposed && generation === this.generation
+            && binding === JSON.stringify(owner.retryScope());
+        let transport: AirkctlToolSession | undefined;
         try {
+            if (handle && !node) throw new Error(GONE);
+            const selection = owner.managementSelection(), summary = windowSearchScope(owner.searchScopeSummary());
+            const route = owner.readRoute(), open = !node && route?.state === 'workspace';
+            if (!vscode.workspace.isTrusted || (!open && (!selection || !summary))) throw new Error('Choose folders for this window, then search again.');
+            transport = open ? this.evidenceTransport() : new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
+                windowReadScope: () => owner.retryScope(), windowReadFailed: code => owner.refused(code),
+            });
+            this.activeTransport = transport;
             await owner.loadChoices();
-            if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope()) || !vscode.workspace.isTrusted) return;
-            if (handle) this.tree.selection(handle);
-            const projects = node ? [node.project] : selection?.project_ids ?? [];
-            const scope = open ? openCombinedScope : {project_ids:projects,...(node?.index ? {index_ids:[node.index]} :
-                !node ? {index_ids:selection?.index_ids} : {}),member_availability:'report'};
-            const args = {
+            if (!current()) return;
+            if (handle && !find()) throw new Error(GONE);
+            const asked: AskedScope = open ? openCombinedScope
+                : node ? { project_ids: [node.project], ...(node.index ? { index_ids: [node.index] } : {}), member_availability: 'report' } : this.searchScope(indexId);
+            const tool = kind === 'passages' ? 'airk_search' as const : 'airk_document_facts' as const;
+            const args = kind === 'documents' ? { name: query, limit: 32, max_bytes: 65536, compact: false } : {
                 query, limit: 32, max_bytes: 65536,
-                ...(node?.root && {source_root_id: node.root}),
-                ...(node?.file && {exact_path: node.file, origin_publication: node.publication}),
+                ...(node?.root && { source_root_id: node.root }),
+                ...(node?.file && { exact_path: node.file, origin_publication: node.publication }),
             };
             const captured = open ? await this.captureOpenScope(route) : undefined;
-            if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope())) return;
-            const observed = await readEditorEvidence(transport,{tool:'airk_search',arguments:args},scope);
-            if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope())) return;
-            if (handle) this.tree.selection(handle);
-            this.state = { ...this.state, searchRead: observed.observation };
-            const payload=toolBody(observed.observation.response), selected=record(payload.selection);
-            const refusal = workerStartRefusal(payload.error);
-            if (refusal) throw Error(refusal);
-            const indexes=selected.index_ids;
-            const stamp = record(selected.selection);
-            if (!Array.isArray(indexes) || !indexes.length || !indexes.every(i=>typeof i==='string' && (open || summary?.indexes.includes(i)))
-                || open && stamp.owner !== 'agent'
-                || node?.index && (indexes.length!==1 || indexes[0]!==node.index)) throw Error('The search returned different indexes.');
-            const verified = materializeNativeMetadata(payload);
-            const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
-            const { scoring, scoringWithheld, resultStale } = open
-                ? await this.openScoring(route, captured, metadata, verified)
-                : { scoring: scoredSearch(metadata, verified, summary && {...summary,indexes:[...indexes],projects}), scoringWithheld: undefined, resultStale: undefined };
-            const byIndex = new Map<string,Set<string>>();
-            const openRoots = new Map<string,Set<string>>();
-            for (const {row,origin,body} of combinedRows(verified) ?? []) {
-                if (node && (!origin.project_ids.includes(node.project) || node.root && node.root!==origin.source_root_id ||
-                    node.file && node.file!==record(row.citation).path || node.publication && node.publication!==origin.publication.token))
-                    throw Error('The search returned a passage outside the selected node or publication.');
-                if (open) {
-                    const members = record(body.scope_observation).members;
-                    const grant = Array.isArray(members) && members.map(record).find(member => member.index_id === origin.index_id);
-                    const projects = grant && grant.memberships;
-                    if (!indexes.includes(origin.index_id) || !Array.isArray(projects)
-                        || (projects.length === 0) !== (origin.project_ids.length === 0)
-                        || !origin.project_ids.every(id => projects.some(project => record(project).project_id === id))) {
-                        throw Error('The search returned a passage outside the workspace default.');
+            if (!current()) return;
+
+            /** Checks which folders answered, and reads the source folders that the passages come from. */
+            const admit = async (payload: Record<string, unknown>, metadata: unknown, channel: AirkctlToolSession) => {
+                const selected = record(payload.selection), indexes = selected.index_ids, stamp = record(selected.selection);
+                if (!Array.isArray(indexes) || !indexes.length || !indexes.every(i => typeof i === 'string' && (open || summary?.indexes.includes(i)))
+                    || open && stamp.owner !== 'agent'
+                    || asked.index_ids && !open && (indexes.length !== asked.index_ids.length || !asked.index_ids.every(id => indexes.includes(id)))) {
+                    throw new Error('The search returned different indexes.');
+                }
+                const verified = materializeNativeMetadata(payload);
+                const scored = open
+                    ? await this.openScoring(route, captured, metadata, verified)
+                    : { scoring: scoredSearch(metadata, verified, summary && { ...summary, indexes: [...indexes], projects: [...asked.project_ids] }), scoringWithheld: undefined, resultStale: undefined };
+                const byIndex = new Map<string, Set<string>>();
+                const openRoots = new Map<string, Set<string>>();
+                for (const { row, origin, body } of combinedRows(verified) ?? []) {
+                    if (node && (!origin.project_ids.includes(node.project) || node.root && node.root !== origin.source_root_id ||
+                        node.file && node.file !== record(row.citation).path || node.publication && node.publication !== origin.publication.token))
+                        throw new Error('The search returned a passage outside the selected node or publication.');
+                    if (open) {
+                        const members = record(body.scope_observation).members;
+                        const grant = Array.isArray(members) && members.map(record).find(member => member.index_id === origin.index_id);
+                        const projects = grant && grant.memberships;
+                        if (!indexes.includes(origin.index_id) || !Array.isArray(projects)
+                            || (projects.length === 0) !== (origin.project_ids.length === 0)
+                            || !origin.project_ids.every(id => projects.some(project => record(project).project_id === id))) {
+                            throw new Error('The search returned a passage outside the workspace default.');
+                        }
+                        const roots = openRoots.get(origin.index_id) ?? new Set<string>();
+                        roots.add(origin.source_root_id);
+                        openRoots.set(origin.index_id, roots);
                     }
-                    const roots = openRoots.get(origin.index_id) ?? new Set<string>();
-                    roots.add(origin.source_root_id);
-                    openRoots.set(origin.index_id, roots);
+                    const held = byIndex.get(origin.index_id) ?? new Set<string>();
+                    for (const project of origin.project_ids) held.add(project);
+                    byIndex.set(origin.index_id, held);
                 }
-                const held = byIndex.get(origin.index_id) ?? new Set<string>();
-                for (const project of origin.project_ids) held.add(project);
-                byIndex.set(origin.index_id,held);
-            }
-            const current = () => vscode.workspace.isTrusted && !this.disposed && generation===this.generation
-                && binding===JSON.stringify(owner.retryScope());
-            const discovery = open ? undefined : await this.tree.passageIndexes(transport, [...indexes], byIndex, current);
-            if (discovery && 'problem' in discovery) {
-                if (current()) {
-                    const message = discovery.problem.message + ' ' + discovery.problem.nextStep;
-                    this.state = { ...this.state, searchLimitNote: message, partial: true };
-                    this.error(message);
-                }
-                return;
-            }
-            const catalog = discovery?.indexes ?? await Promise.all((await owner.openIndexRoots(indexes, stamp.catalog_revision)).map(async index => {
-                const sources = await Promise.all([...openRoots.get(index.id) ?? []].map(root => owner.openSourceRoot(index.id, root, stamp.catalog_revision)));
-                const projects = [...byIndex.get(index.id) ?? []];
-                if (!projects.length) return { ...index, sources, open: true as const };
-                const memberships = await Promise.all(projects.map(project => owner.openMembership(index.id, project, stamp.catalog_revision)));
-                return { ...index, sources: memberships.flatMap(member => sources.flatMap(source => {
-                    const scope = Array.isArray(member.scope) ? member.scope.filter(atom => record(atom).source_root_id === source.id) : [];
-                    return scope.length ? [{ index_id: index.id, project_id: member.project_id, source_root_id: source.id,
-                        original_root: source.canonical_path, aliases: source.aliases, scope }] : [];
-                })) };
-            }));
-            if(!current()) return;
-            const { loadOutlines, ...projected } = projectEditorPassages(payload, catalog, query, generation);
-            const results=projected.results.map(row=>{
-                const retained=this.state.composer.items.find(item=>!('screen_context' in item.origin)
-                    && item.origin.index_id===row.indexId && item.origin.source_root_id===row.origin.source_root_id
-                    && item.origin.source_relative_path===row.origin.source_relative_path && item.revision===row.origin.publication.token
-                    && item.lines?.first===row.startLine && item.lines.last===row.endLine);
-                return retained ? {...row,id:retained.id} : row;
-            });
+                const discovery = open ? undefined : await this.tree.passageIndexes(channel, [...indexes], byIndex, current);
+                if (discovery && 'problem' in discovery) throw new SourceListError(discovery.problem.message + ' ' + discovery.problem.nextStep);
+                const catalog: readonly PassageIndex[] = discovery?.indexes ?? await Promise.all((await owner.openIndexRoots(indexes, stamp.catalog_revision)).map(async index => {
+                    const sources = await Promise.all([...openRoots.get(index.id) ?? []].map(root => owner.openSourceRoot(index.id, root, stamp.catalog_revision)));
+                    const projects = [...byIndex.get(index.id) ?? []];
+                    if (!projects.length) return { ...index, sources, open: true as const };
+                    const memberships = await Promise.all(projects.map(project => owner.openMembership(index.id, project, stamp.catalog_revision)));
+                    return { ...index, sources: memberships.flatMap(member => sources.flatMap(source => {
+                        const scope = Array.isArray(member.scope) ? member.scope.filter(atom => record(atom).source_root_id === source.id) : [];
+                        return scope.length ? [{ index_id: index.id, project_id: member.project_id, source_root_id: source.id,
+                            original_root: source.canonical_path, aliases: source.aliases, scope }] : [];
+                    })) };
+                }));
+                return { selected, catalog, ...scored };
+            };
+
+            const observed = await readEditorEvidence(transport, { tool, arguments: args }, { ...asked });
+            if (!current()) return;
+            if (handle && !find()) throw new Error(GONE);
+            this.state = { ...this.state, searchRead: observed.observation };
+            const payload = toolBody(observed.observation.response);
+            if (payload.error) throw refusedRead(payload.error);
+            const { selected, catalog, scoring, scoringWithheld, resultStale } = await admit(payload, record(record(observed.observation.response)._meta)[SEARCH_SCORING_META], transport);
+            if (!current()) return;
+            const { loadOutlines, ...projected } = kind === 'passages' ? projectEditorPassages(payload, catalog, query, generation)
+                : { ...projectEditorDocuments(payload, catalog, generation), loadOutlines: undefined };
             owner.observeSelectedScope?.(payload.selection);
-            this.state={...this.state,...projected,results,busy:false,initialized:true,codeScoring:scoring,scoringWithheld,resultStale,
-                roots:catalog.map(({id,name,root})=>({id,name,root})),
-                scope:open ? selected as unknown as SearchState['scope'] : owner.selectedScopeObservation(), searchRead:observed.observation};
+            this.state = { ...this.state, ...projected, busy: false, initialized: true, codeScoring: scoring, scoringWithheld, resultStale,
+                ...(scoring ? { scoredCount: projected.results.length } : {}),
+                roots: catalog.map(({ id, name, root }) => ({ id, name, root })), scope: selected as unknown as SearchState['scope'] };
+            this.state = { ...this.state, failure: this.unanswered(payload), ...this.keepPages(tool, args, asked, payload, async (page, channel) => {
+                const { catalog } = await admit(page, undefined, channel);
+                return kind === 'passages' ? projectEditorPassages(page, catalog, query, generation) : projectEditorDocuments(page, catalog, generation);
+            }) };
             this.send();
             this.noteSearched();
+            const outlined = projected.results.map(row => row.id);
             // Optional source names cannot invalidate the retained search or its window grant.
-            void loadOutlines(async (indexId, projectIds, path, revision, retain) => {
+            void loadOutlines?.(async (indexId, projectIds, path, revision, retain) => {
                 const outlineTransport = open
                     ? this.evidenceTransport(projectIds.length ? undefined : indexId, false)
                     : new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
@@ -456,23 +703,29 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     this.outlineTransports.delete(outlineTransport);
                 }
             }, current, ({ titles, ...outlines }) => {
-                this.state = { ...this.state, ...outlines, results: this.state.results.map((row, i) => ({ ...row, name: titles[i] })) };
+                // More results can follow the ones that the titles belong to.
+                const names = new Map(outlined.map((id, at) => [id, titles[at]]));
+                this.state = { ...this.state, ...outlines, results: this.state.results.map(row => ({ ...row, name: names.get(row.id) ?? row.name })) };
                 this.send();
             }).catch(() => { /* Optional presentation cannot report a search failure. */ });
-        } catch(error) {
-            if(generation===this.generation) this.error(error instanceof Error ? error.message : String(error));
-        } finally {transport.close(); if(this.activeTransport===transport)this.activeTransport=undefined;}
+        } catch (error) {
+            if (generation !== this.generation || this.disposed) return;
+            this.searchFailed(error, error instanceof SourceListError ? { searchLimitNote: error.message, partial: true } : {});
+        } finally {
+            transport?.close();
+            if (this.activeTransport === transport) this.activeTransport = undefined;
+        }
     }
 
     private async refreshScoring(generation: number): Promise<void> {
 
         const observation = ++this.scoringObservation;
-        const scope = this.deps.host.windowScope.selectedScopeObservation();
-        if (!scope || !this.panel || !vscode.workspace.isTrusted || generation !== this.generation) return;
+        const owner = this.deps.host.windowScope, scope = owner.searchScopeSummary().scopeIdentity;
+        if (!scope || !this.state.scope || !this.panel || !vscode.workspace.isTrusted || generation !== this.generation) return;
         const status = await vscode.commands.executeCommand<import('../generated/i3').WorkbenchScoringStatus | undefined>('airk.management2.readScoringStatus').then(
             value => value, () => undefined);
         if (!this.panel || this.disposed || observation !== this.scoringObservation || generation !== this.generation || !vscode.workspace.isTrusted
-            || this.deps.host.windowScope.selectedScopeObservation()?.selection.scope_identity !== scope.selection.scope_identity) return;
+            || owner.searchScopeSummary().scopeIdentity !== scope) return;
         this.state = { ...this.state, scoring: status };
         this.send();
     }
@@ -522,7 +775,53 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         return this.state.results.find(row=>row.id===id) ?? this.tree.file(id,this.generation);
     }
 
-    async openResult(id: string, inspect = false): Promise<void> {
+    /** The folder of a result has to be open in this window before VS Code can show its file. */
+    private inWindow(result: SearchLocation): boolean {
+        const target = path.resolve(result.root, ...(indexedRelativePath(result.origin.source_relative_path) ?? '').split('/'));
+        return (vscode.workspace.workspaceFolders ?? []).some(folder => inside(target, path.resolve(folder.uri.fsPath)));
+    }
+    /** Only the last press opens a file. An earlier one that is still checked does not take the editor. */
+    private async openFile(id: string): Promise<void> {
+        const request = ++this.openingFile, prior = Object.entries(this.state.rows ?? {}).find(([, row]) => row.openingFile)?.[0];
+        if (prior) this.row(prior, { openingFile: false });
+        const shown = this.row(id, { openingFile: true }, 'file');
+        try {
+            await this.openResult(id, false, () => request === this.openingFile);
+            if (request === this.openingFile) this.row(id, { openingFile: false });
+        } catch (error) {
+            if (request !== this.openingFile) return;
+            if (!shown) throw error;
+            this.row(id, { openingFile: false }, 'file', { message: messageOf(error) });
+        }
+    }
+    /** The last press on a row decides. What an earlier one finds later is dropped. */
+    private press(id: string): () => boolean {
+        const mine = ++this.ticket;
+        this.rowTickets.set(id, mine);
+        return () => this.rowTickets.get(id) === mine;
+    }
+    /** Changes what one result shows. Without `problem`, the last problem of `action` goes. */
+    private row(id: string, change: Partial<ResultRowState>, action?: 'open' | 'add' | 'file', problem?: RowProblem): boolean {
+        if (!this.state.results.some(row => row.id === id)) return false;
+        const held = this.state.rows?.[id] ?? {};
+        this.state = { ...this.state, rows: { ...this.state.rows, [id]: { ...held, ...change, ...(action ? { problems: { ...held.problems, [action]: problem } } : {}) } } };
+        this.send();
+        return true;
+    }
+    private async openPassage(id: string): Promise<void> {
+        const result = this.state.results.find(row => row.id === id);
+        if (!result) return;
+        const current = this.press(id);
+        this.row(id, { opening: true }, 'open');
+        try {
+            const { text, truncated, observation } = await this.readPassage(result, OPEN_BYTES);
+            if (current()) this.row(id, { opening: false, opened: { text, truncated, observation } });
+        } catch (error) {
+            if (current()) this.row(id, { opening: false }, 'open', rowProblem(error));
+        }
+    }
+
+    async openResult(id: string, inspect = false, latest = () => true): Promise<void> {
         const result = this.location(id);
         if (!result) throw new Error('The selected Workbench result is no longer current. Search again.');
         const relative = indexedRelativePath(result.relative);
@@ -533,6 +832,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!inspect && !folder) throw new Error('The indexed source is not open in this workspace window.');
         if (!inspect && folder && !inside(target, path.resolve(folder.uri.fsPath))) throw new Error('The cited Workbench path escapes its workspace folder.');
         const observed = await this.readCitedSource(result);
+        if (!latest()) return;
         const payload = toolBody(observed.observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
         if (members.length !== 1 || members[0].index_id !== result.indexId || members[0].outcome !== 'complete') {
@@ -698,14 +998,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'ready') { this.send(); return; }
         if (message.type === 'export' || message.type === 'evidence.export') {
             const snapshot = () => message.type === 'export' ? this.state.searchRead
-                : message.target === 'source' ? this.state.sourceOpen
+                : message.target === 'source' ? message.id ? this.state.rows?.[message.id]?.opened : this.state.sourceOpen
                 : this.state.evidence;
             const captured = snapshot(), panel = this.panel, generation = this.generation;
             const scope = JSON.stringify(this.deps.host.windowScope.retryScope());
             const current = () => !!panel && panel === this.panel && generation === this.generation
                 && scope === JSON.stringify(this.deps.host.windowScope.retryScope())
                 && captured === snapshot() && !this.disposed && vscode.workspace.isTrusted;
-            const pages = captured && ('observation' in captured ? [captured.observation]
+            const pages = captured && (captured === this.state.searchRead ? [this.state.searchRead, ...this.laterReads] : 'observation' in captured ? [captured.observation]
                 : 'observations' in captured ? [...captured.observations] : [captured]);
             if (!pages?.length || !this.deps.exportEvidence || !current()) throw Error('No retained Workbench evidence is available.');
             await this.deps.exportEvidence(pages, current);
@@ -720,7 +1020,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'scoring.settings') {
-            if (!this.state.initialized || !vscode.workspace.isTrusted || !this.deps.host.windowScope.selectedScopeObservation()) {
+            if (!this.state.initialized || !vscode.workspace.isTrusted || !this.state.scope) {
                 throw new Error('Select an active Workbench search scope to review local scoring.');
             }
             const generation = this.generation;
@@ -729,26 +1029,71 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'search') {
-            if (message.kind === 'passages') await this.searchNode(undefined, message.query);
-            else await this.search(message.query);
+            if (message.kind === 'passages' || message.kind === 'documents') await this.searchNode(undefined, message.query, message.kind, message.scope);
+            else await this.search(message.query, undefined, message.scope);
             return;
         }
+        if (message.type === 'search.more') { await this.loadMore(); return; }
+        if (message.type === 'search.clear') {
+            this.searchRequest++; this.generation++;
+            this.cancelRead();
+            this.pages = undefined;
+            this.state = { ...this.state, ...NO_RESULTS, generation: this.generation, busy: false, query: '', asked: undefined, sourceOpen: undefined };
+            this.send(); return;
+        }
+        if (message.type === 'row.open') { await this.openPassage(message.id); return; }
+        if (message.type === 'row.close') { this.press(message.id); this.row(message.id, { opening: false, opened: undefined }, 'open'); return; }
+        if (message.type === 'row.dismiss') { this.row(message.id, {}, message.action); return; }
+        if (message.type === 'notice.close') {
+            const { notices = [], problem } = this.state, at = notices.indexOf(message.text);
+            this.state = { ...this.state, notices: notices.filter((_, index) => index !== at), problem: problem === message.text ? undefined : problem };
+            this.send(); return;
+        }
+        if (message.type === 'collapse') { this.state = { ...this.state, collapsed: message.collapsed }; this.send(); return; }
+        if (message.type === 'project') {
+            if (!this.deps.host.windowScope.managementSelection?.()?.project_ids.includes(message.id)) throw new Error('This window no longer searches that project. Choose another one.');
+            this.chooseProject(message.id); return;
+        }
+        if (message.type === 'setup.folders') { await vscode.commands.executeCommand('airk.management2.workspace'); return; }
+        if (message.type === 'setup.next') {
+            const step = this.step();
+            if (step) await this.deps.setup?.next(step.id);
+            return;
+        }
+        if (message.type === 'folders.close') { this.folderTicket++; this.state = { ...this.state, unindexed: undefined }; this.send(); return; }
+        if (message.type === 'folders.find') { await this.findFolders(); return; }
         if (message.type === 'evidence.read' || message.type === 'evidence.check' || message.type === 'evidence.follow' || message.type === 'evidence.next') {
             await this.evidenceTools.run(message);
             return;
         }
 
-        if (message.type === 'open') { await this.openResult(message.id, message.target === 'source'); return; }
-        if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin'); return; }
+        if (message.type === 'open') { await (message.target === 'source' ? this.openResult(message.id, true) : this.openFile(message.id)); return; }
+        if (message.type === 'context' || message.type === 'pin') { await this.contextResult(message.id, message.type === 'pin', message.on); return; }
         if (message.type === 'index') {
             const missing = this.state.missing.find(item => item.root === message.root);
             if (!missing) throw new Error('Choose Index this folder from the current missing-index list.');
             await (this.deps.openIndexing ? this.deps.openIndexing(missing.root) : vscode.commands.executeCommand('airk.management2.indexes'));
-            this.state = withQuery(this.state, this.state.query); this.send();
             return;
         }
         if (message.type === 'composer.prompt') {
-            this.composer({ prompt: message.text }); return;
+            if (message.text !== this.state.composer.prompt) this.composer({ prompt: message.text });
+            else this.send();
+            return;
+        }
+        if (message.type === 'composer.instructions') { this.composer(instructionOf(message.base, message.activity)); return; }
+        if (message.type === 'composer.folder') {
+            if (!this.folders().includes(message.path)) throw new Error('That folder is no longer open in this window. Choose another one.');
+            this.chosenFolder = message.path;
+            this.composer({ clients: this.state.composer.clients.map(client => ({ ...client, workingDirectory: message.path })) });
+            return;
+        }
+        if (message.type === 'composer.left') {
+            const { preparing, preview } = this.state.composer;
+            if (!preparing && !preview) return;
+            // Send stays off until the person has seen what goes out.
+            this.cancelPreview();
+            this.turn({ preview: undefined, problem: LEFT_EARLY });
+            return;
         }
         if (message.type === 'composer.skill') {
             this.composer({ skillName: message.name, skillText: message.text }); return;
@@ -771,19 +1116,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             || message.type === 'composer.acknowledge' || message.type === 'composer.revoke') {
             await this.permissionPreference(message); return;
         }
-        if (message.type === 'composer.permissions' || message.type === 'composer.answer') {
-            const native = this.nativePort();
-            if (!native.pendingPermissions) throw new Error('The current owner cannot read pending permissions.');
-            if (message.type === 'composer.answer') {
-                if (!native.answerPermission) throw new Error('The current owner cannot relay permission answers.');
-                const offered = this.state.composer.pendingPermissions?.find(row => row.permission_id === message.permissionId);
-                if (!offered?.options.some(option => option.choice_id === message.choiceId)) throw new Error('Refresh the pending permission before answering.');
-                this.state = { ...this.state, composer: { ...this.state.composer, pendingPermissions: this.state.composer.pendingPermissions?.filter(row => row !== offered) } };
-                this.send();
-                await native.answerPermission(message.permissionId, message.choiceId);
-            }
-            await this.refreshPermissions(); return;
+        if (message.type === 'composer.permissions') {
+            if (!this.nativePort().pendingPermissions) throw new Error('The current owner cannot read pending permissions.');
+            await this.readTurn(); return;
         }
+        if (message.type === 'composer.answer') { await this.answerPermission(message.permissionId, message.choiceId); return; }
         if (message.type === 'composer.ask') {
             if (this.state.composer.permission) await this.permissionPreference({ type: 'composer.level', level: message.enabled ? 'ask_before_editing' : 'automatic' });
             else this.composer({ askBeforeEditing: message.enabled }); return;
@@ -794,7 +1131,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'composer.item') {
             const items = editItem(this.state.composer, message.id, message.action, { text: message.text, start: message.start, end: message.end }).items;
-            this.state = { ...this.state, context: items.filter(item => !item.removed).map(item => item.id), pinned: items.filter(item => item.pinned).map(item => item.id) };
             this.composer({ items }); return;
         }
         if (message.type === 'composer.manageProfiles') { await vscode.commands.executeCommand('airk.management2.agents'); return; }
@@ -840,36 +1176,93 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'feedback.submit') { await this.submitFeedback(message.reviewId); return; }
     }
 
+    /** Something that the message goes out with changed. A preview that was read no longer holds. */
     private composer(change: Partial<ComposerState>): void {
+        const { preview, preparing, previewStale, revision } = this.state.composer;
         this.cancelPreview();
-        this.state = { ...this.state, composer: { ...this.state.composer, ...change, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } };
+        this.turn({ previewStale: previewStale || !!preview || !!preparing, problem: undefined, ...change, revision: revision + 1, preview: undefined, previewError: undefined });
+    }
+    /** What the page shows of the agent and its turn. The message that goes out stays the same. */
+    private turn(change: Partial<ComposerState>): void {
+        this.state = { ...this.state, composer: { ...this.state.composer, ...change } };
         this.send();
     }
-    private async contextResult(id: string, pin: boolean): Promise<void> {
+    /** A failure belongs to what was asked. It never ends a search or a turn that goes on. */
+    private refused(message: WebviewMessage, error: unknown): void {
+        if (this.disposed || !this.panel) return;
+        if (message.type.startsWith('composer.')) { this.turn({ problem: messageOf(error) }); return; }
+        if (message.type.startsWith('feedback.')) { this.feedbackError(error); return; }
+        if (message.type === 'search' || message.type === 'tree.search') { this.searchFailed(error); return; }
+        this.state = { ...this.state, problem: messageOf(error) };
+        this.send();
+    }
+    private async findFolders(): Promise<void> {
+        const ticket = ++this.folderTicket;
+        this.state = { ...this.state, unindexed: { loading: true } };
+        this.send();
+        let error: string | undefined, missing = this.state.missing;
+        try { ({ missing } = await this.workspaceIndexes()); }
+        catch (reason) { error = messageOf(reason); }
+        if (ticket !== this.folderTicket || this.disposed) return;
+        this.state = { ...this.state, missing, unindexed: { error } };
+        this.send();
+    }
+
+    /** Adds a passage, or takes it back. Without `on`, the passage changes over. The last press decides, also while the passage is read. */
+    private async contextResult(id: string, pin: boolean, on?: boolean): Promise<void> {
         const result = this.location(id);
-        if (!result) throw new Error('The selected result is no longer current.');
-        let item = this.state.composer.items.find(value => value.id === id);
-        if (!item) {
-            const observed = await this.readContextText(result);
-            item = { id, nativeId: randomBytes(16).toString('hex'), label: result.name, origin: result.origin, sourceHash: result.contentHash,
-                lines: { first: result.startLine, last: result.endLine }, originalText: observed.text,
-                text: observed.text, edit: 'original', removed: false, pinned: pin, truncated: observed.truncated || result.truncated, revision: result.origin.publication.token };
-        } else {
-            item = pin ? { ...item, pinned: !item.pinned, removed: false } : { ...item, removed: !item.removed };
+        if (!result) throw new Error('This result is no longer in the list. Search again to add it.');
+        const passage = passageOf(result), items = () => this.state.composer.items;
+        const held = itemOf(items(), passage), active = !!held && !held.removed, waiting = this.adding.get(passage);
+        const change = (next: Partial<ContextDraft>) => this.composer({ items: items().map(item => item === held ? { ...item, ...next } : item) });
+        if (!(on ?? !(pin ? active && held.pinned || waiting?.pinned : active || waiting))) {
+            if (waiting && pin) waiting.pinned = false;
+            else if (waiting) { this.adding.delete(passage); this.row(id, { adding: false }, 'add'); }
+            if (active) change(pin ? { pinned: false } : { removed: true });
+            return;
         }
-        const currentResult = this.location(id);
-        if (!currentResult || currentResult.generation !== result.generation || currentResult.origin.publication.token !== result.origin.publication.token) throw new Error('The originating selection changed. Add the current result again.');
-        const items = [...this.state.composer.items.filter(value => value.id !== id), item];
-        const context = items.filter(value => !value.removed).map(value => value.id);
-        const pinned = items.filter(value => value.pinned).map(value => value.id);
-        this.composer({ items, preview: undefined, previewError: undefined });
-        this.state = { ...this.state, context, pinned };
-        this.send();
+        if (held) {
+            change({ removed: false, pinned: pin || active && held.pinned });
+            this.row(id, {}, 'add');
+            return;
+        }
+        if (waiting) { waiting.pinned ||= pin; return; }
+        const full = () => items().filter(item => !item.removed).length >= MAX_ITEMS;
+        const refuse = (reason: RowProblem) => {
+            if (this.row(id, { adding: false }, 'add', reason)) return;
+            this.state = { ...this.state, notices: [...this.state.notices ?? [], notAdded(result, reason.message)] };
+            this.send();
+        };
+        if (full()) { refuse({ message: ITEMS_FULL }); return; }
+        const ask = { pinned: pin, row: result }, wanted = () => this.adding.get(passage) === ask;
+        this.adding.set(passage, ask);
+        this.row(id, { adding: true, kept: undefined }, 'add');
+        let read: Awaited<ReturnType<WorkbenchSearchPanel['readPassage']>>;
+        try {
+            read = await this.readPassage(result, undefined, true);
+        } catch (error) {
+            if (!wanted()) return;
+            this.adding.delete(passage);
+            refuse(rowProblem(error));
+            return;
+        }
+        if (!wanted()) return;
+        this.adding.delete(passage);
+        // Other passages may have arrived meanwhile.
+        if (full()) { refuse({ message: ITEMS_FULL }); return; }
+        const item: ContextDraft = { id: items().some(row => row.id === id) ? randomBytes(16).toString('hex') : id, nativeId: randomBytes(16).toString('hex'),
+            label: result.name, origin: result.origin, sourceHash: result.contentHash, passage, lines: { first: result.startLine, last: read.last },
+            originalText: read.text, text: read.text, edit: 'original', removed: false, pinned: ask.pinned, truncated: read.truncated, revision: result.origin.publication.token };
+        // AIRK takes 128 items in all, so the oldest removed one makes room.
+        const rest = items(), spare = rest.length >= MAX_ITEMS ? rest.find(row => row.removed) : undefined;
+        this.composer({ items: [...rest.filter(row => row !== spare), item] });
+        this.row(id, { adding: false, kept: read.truncated ? Buffer.byteLength(read.text, 'utf8') : undefined }, 'add');
     }
-    private async readCitedSource(result: SearchState['results'][number]) {
+    /** Reads the exact lines of a result. With `keep`, a later search does not end the read. */
+    private async readCitedSource(result: SearchLocation, bytes?: number, keep = false) {
         const panel = this.panel, generation = this.generation;
-        if (!vscode.workspace.isTrusted || this.disposed || !panel || result.generation !== generation
-            || !this.location(result.id)) throw new Error('The originating selection is no longer current.');
+        if (!vscode.workspace.isTrusted || this.disposed || !panel || !keep && (result.generation !== generation
+            || !this.location(result.id))) throw new Error('The originating selection is no longer current.');
         const open = this.deps.host.windowScope.readRoute()?.state === 'workspace';
         const projects = result.origin.project_ids;
         const admitted = open ? this.state.scope : this.combinedScopeArguments();
@@ -879,25 +1272,29 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
             hash: result.contentHash, start: result.startLine, end: result.endLine });
-        input.arguments = { ...input.arguments, ...originArgs(result.origin) };
+        input.arguments = { ...input.arguments, ...originArgs(result.origin), ...(bytes ? { max_bytes: bytes } : {}) };
         const transport = this.evidenceTransport(open && !projects.length ? result.indexId : undefined);
         const binding = JSON.stringify(this.deps.host.windowScope.retryScope());
         try {
             const response = await readEditorEvidence(transport, input, {
                 index_ids: [result.indexId], project_ids: projects, member_availability: 'report',
             }, 30_000);
-            if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel || generation !== this.generation
+            if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel
                 || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
-                || this.location(result.id)?.origin.publication.token !== result.origin.publication.token) {
+                || !keep && (generation !== this.generation || this.location(result.id)?.origin.publication.token !== result.origin.publication.token)) {
                 throw new Error('A newer search replaced this result, or its workspace scope changed.');
             }
             return response;
         } finally { transport.close(); }
     }
 
-    private async readContextText(result: SearchState['results'][number]): Promise<{ text: string; truncated: boolean }> {
-        const observed = await this.readCitedSource(result);
-        const payload = toolBody(observed.observation.response);
+    private async readPassage(result: SearchLocation, bytes?: number, keep = false) {
+        const { observation } = await this.readCitedSource(result, bytes, keep);
+        try { return { ...this.citedPassage(result, observation), observation }; }
+        catch (error) { throw new PassageReadError(observation, error); }
+    }
+    private citedPassage(result: SearchLocation, observation: EvidenceObservation): { text: string; truncated: boolean; last: number } {
+        const payload = toolBody(observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
         if (members.length && (members.length !== 1 || members[0].index_id !== result.indexId)) throw new Error('AIRK returned crossed combined member identities for this exact source read.');
         const memberResult = members.length ? record(members[0].result) : payload;
@@ -909,7 +1306,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const citation = record(row.citation);
         if (citation.path !== undefined && citation.path !== result.relative) throw new Error('AIRK returned a different source for this citation.');
         if (citation.publication !== undefined && citation.publication !== result.origin.publication.token) throw new Error('AIRK returned a different indexed revision for this citation.');
-        return { text: String(row.text), truncated: row.truncated === true };
+        // A long passage comes back with the lines that fit.
+        const end = citation.end_line, last = row.truncated === true && Number.isSafeInteger(end) && Number(end) >= result.startLine && Number(end) <= result.endLine
+            ? Number(end) : result.endLine;
+        return { text: String(row.text), truncated: row.truncated === true, last };
     }
     private chooseClient(client: import('./contracts').ComposerClient | undefined, clients: ComposerState['clients']): void {
         const previous = this.state.composer;
@@ -924,34 +1324,53 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async permissionPreference(message: Extract<WebviewMessage, { type: 'composer.level' | 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }>): Promise<void> {
         const current = this.state.composer.permission, native = this.nativePort();
-        if (!current || !native.permission || !native.updatePermission) throw new Error('Refresh the native permission settings first.');
-        const generation = this.generation;
-        let next;
-        let clients = this.state.composer.clients;
-        if (message.type === 'composer.level') next = await native.permission(current.policy.agent, message.level);
-        else {
-            const change: import('../generated/i2').PermissionChange = message.type === 'composer.saveLevel' ? { action: 'save', level: current.requested.level }
-                : message.type === 'composer.clearLevel' ? { action: 'clear' }
-                : message.type === 'composer.acknowledge' ? { action: 'acknowledge_full_access' } : { action: 'revoke_full_access' };
-            if (change.action === 'acknowledge_full_access') {
-                const panel = this.panel;
-                const authorized = () => !!panel && panel === this.panel && panel.visible && !this.disposed
-                    && vscode.workspace.isTrusted && generation === this.generation && this.state.composer.permission === current
-                    && this.state.composer.selectedClient === current.policy.agent;
-                if (!authorized()) return;
-                const answer = await vscode.window.showWarningMessage('Full access lets the agent edit files and run commands without asking.',
-                    { modal: true, detail: 'Acknowledge this risk in your AIRK owner settings. You can revoke it in Agent profiles.' }, 'Acknowledge Full access');
-                if (answer !== 'Acknowledge Full access' || !authorized()) return;
-            }
-            const saved = await native.updatePermission(current, change);
-            next = saved;
-            clients = clients.map(client => client.id === saved.policy.agent ? {...client, permission: saved} : client);
-            if ((change.action === 'acknowledge_full_access' || change.action === 'revoke_full_access') && current.requested.source === 'draft') {
-                next = await native.permission(current.policy.agent, current.requested.level);
-            }
+        if (!current || !native.permission || !native.updatePermission) throw new Error('Press Refresh agents to read the permission again.');
+        if (this.state.composer.permissionUnknown || turnRunning(this.state.composer) || this.state.composer.sending) return;
+        const { agent, settings_revision } = current.policy;
+        const change: import('../generated/i2').PermissionChange | undefined = message.type === 'composer.saveLevel' ? { action: 'save', level: current.requested.level }
+            : message.type === 'composer.clearLevel' ? { action: 'clear' }
+            : message.type === 'composer.acknowledge' ? { action: 'acknowledge_full_access' }
+            : message.type === 'composer.revoke' ? { action: 'revoke_full_access' } : undefined;
+        if (change?.action === 'acknowledge_full_access') {
+            const panel = this.panel, generation = this.generation;
+            const authorized = () => !!panel && panel === this.panel && panel.visible && !this.disposed
+                && vscode.workspace.isTrusted && generation === this.generation && this.state.composer.permission === current
+                && this.state.composer.selectedClient === agent;
+            if (!authorized()) return;
+            const answer = await vscode.window.showWarningMessage('Full access lets the agent edit files and run commands without asking.',
+                { modal: true, detail: 'Acknowledge this risk in your AIRK owner settings. You can revoke it in Agent profiles.' }, 'Acknowledge Full access');
+            if (answer !== 'Acknowledge Full access' || !authorized()) return;
         }
-        if (this.disposed || generation !== this.generation || this.state.composer.permission !== current) return;
-        this.composer({ clients, permission: next, askBeforeEditing: next.effective === 'ask_before_editing' });
+        const ticket = ++this.permissionTicket, latest = () => !this.disposed && ticket === this.permissionTicket;
+        const forMessage = current.requested.source === 'draft' ? current.requested.level : undefined;
+        this.permissionChanges.push(agent);
+        this.composer({ changingPermission: true });
+        const done = (next: Partial<ComposerState>) => { if (latest()) this.composer({ ...next, changingPermission: false }); };
+        const shown = (permission: typeof current): Partial<ComposerState> => ({ permission, askBeforeEditing: permission.effective === 'ask_before_editing' });
+        let saved: typeof current | undefined, next: typeof current;
+        try {
+            saved = change && await native.updatePermission(current, change);
+            next = saved ?? await native.permission(agent, message.type === 'composer.level' ? message.level : forMessage);
+        } catch (error) {
+            // The next try needs the setting as it is now, and the page shows that one.
+            const present = change && await native.permission(agent, forMessage).catch(() => undefined);
+            if (change && !present) {
+                // What is on view may be out of date, so it is not used until the agents are read again.
+                done({ permissionUnknown: true, problem: UNCHANGED.includes(codeOf(error) ?? '') ? 'The permission was not changed. Press Refresh agents before you try again.'
+                    : 'The change could not be confirmed. Press Refresh agents to see the setting that is in effect.' });
+                return;
+            }
+            done({ ...(present ? shown(present) : {}), problem: present && present.policy.settings_revision !== settings_revision
+                ? 'The change could not be confirmed. The setting that is in effect now is shown.' : 'The permission was not changed. Try again.' });
+            return;
+        }
+        let unread = false;
+        if (forMessage && (change?.action === 'acknowledge_full_access' || change?.action === 'revoke_full_access')) {
+            next = await native.permission(agent, forMessage).catch(() => { unread = true; return next; });
+        }
+        const permission = saved;
+        done({ ...shown(next), ...(permission ? { clients: this.state.composer.clients.map(client => client.id === agent ? { ...client, permission } : client) } : {}),
+            ...(unread ? { problem: 'The change is saved. The permission for this message could not be read, so choose it again.' } : {}) });
     }
 
     private async readTurnActivity(): Promise<void> {
@@ -970,72 +1389,186 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!address || !live.index_ids.includes(address.index_id)) {
             this.state={...this.state,turnActivity:{click,version,notice:'Recording is off or unavailable in the current scope.'}};this.send();return;
         }
+        const show=(value:Partial<NonNullable<SearchState['turnActivity']>>)=>{
+            const held=this.state.turnActivity?.click===click ? this.state.turnActivity : undefined;
+            this.state={...this.state,turnActivity:{page:held?.page,more:held?.more,...value,click,version}};this.send();
+        };
+        // What was read stays on view during the next read.
+        show({reading:true});
         const session=new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:live},{
             windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code),
         });
         try {
-            const response=await session.request('tools/call',{name:'trail_query',arguments:{
-                session:address.session_id,recording_index:address.index_id,capture:'outline'}},30000);
-            const body=evidencePayload(response);
-            if (!body || body.schema!=='airk.workbench.trail-query/1' || record(response).isError) throw Error('The trail read was unavailable.');
-            const page=turnActivityPage(turn,body.result);
-            if (!current()) return;
-            const latest=(await this.nativePort().pendingPermissions?.())?.turn;
+            const pages:unknown[]=[];
+            let cursor:string|undefined;
+            do {
+                const response=await session.request('tools/call',{name:'trail_query',arguments:{
+                    session:address.session_id,recording_index:address.index_id,capture:'outline',limit:100,...(cursor && {cursor})}},30000);
+                if (!current()) return;
+                const body=evidencePayload(response);
+                if (!body || body.schema!=='airk.workbench.trail-query/1' || record(response).isError) throw Error('The trail read was unavailable.');
+                const page=record(body.result);
+                pages.push(page);
+                cursor=typeof page.next_cursor==='string' && page.next_cursor ? page.next_cursor : undefined;
+            } while (cursor && pages.length<TRAIL_PAGES);
+            const page=turnActivityPage(turn,joinTrailPages(turn,pages));
+            const observed=await this.nativePort().pendingPermissions?.(), latest=observed?.turn;
             if (!current()) return;
             if (!latest || latest.receipt.read_scope_id!==turn.receipt.read_scope_id || latest.receipt.owner_id!==turn.receipt.owner_id
                 || latest.receipt.click_id!==click || latest.receipt.conversation_id!==turn.receipt.conversation_id
                 || latest.recording_address?.index_id!==address.index_id || latest.recording_address?.session_id!==address.session_id) {
                 throw Error('The recorded turn changed during the trail read.');
             }
-            this.state={...this.state,turnActivity:{click,version,page}};this.send();
+            // The read of the turn took its news with it, so the page shows that too.
+            this.observed(observed);
+            show({page,more:!!cursor});
         } catch(error) {
-            if(current()) {this.state={...this.state,turnActivity:{click,version,notice:error instanceof Error?error.message:'Recording unavailable.'}};this.send();}
+            if(current()) show({failure:failureOf(error).transport ? 'AIRK could not reach its local service.' : messageOf(error)});
         } finally {session.close();}
     }
-    private async refreshPermissions(): Promise<void> {
-        clearTimeout(this.permissionTimer);
-        const native = this.nativePort(), captured = this.state.composer.turn;
-        if (!native.pendingPermissions || !captured) return;
-        const result = await native.pendingPermissions();
-        if (this.disposed || this.state.composer.turn?.receipt.click_id !== captured.receipt.click_id) return;
-        this.state = { ...this.state, composer: { ...this.state.composer, turn: result.turn, transcript:result.transcript, pendingPermissions: result.permissions } };
-        this.send();
-        clearTimeout(this.permissionTimer);
-        if (result.turn.phase !== 'terminal' && result.turn.phase !== 'uncertain' && this.panel) {
-            this.permissionTimer = setTimeout(() => {
-                void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
-            }, 1000);
+    /** Shows what a read of the turn found. Only a turn of these folders says what it says. */
+    private observed(result: Awaited<ReturnType<NonNullable<WorkbenchNativePort['pendingPermissions']>>>): void {
+        const { composer } = this.state, hidden = composer.earlierScope, waits = new Set(result.permissions.map(row => row.permission_id));
+        const unsure = [...this.unsureAnswers], lost = unsure.some(id => waits.has(id));
+        this.unsureAnswers.clear();
+        const ended = result.turn.phase === 'terminal';
+        this.turn({ turn: result.turn, transcript: hidden ? undefined : result.transcript, pendingPermissions: hidden || ended ? [] : result.permissions,
+            sending: false, unconfirmed: false, lost: false, answering: (composer.answering ?? []).filter(id => !unsure.includes(id)),
+            ...(composer.hint === SEND_UNCONFIRMED || composer.hint === READ_AGAIN || ended ? { hint: undefined } : {}),
+            ...(unsure.length ? { problem: lost ? ANSWER_LOST : composer.problem === ANSWER_UNCONFIRMED ? undefined : composer.problem } : {}) });
+        if (!turnRunning(this.state.composer)) this.turnEnded(result);
+    }
+    private turnEnded({ turn, transcript }: Awaited<ReturnType<NonNullable<WorkbenchNativePort['pendingPermissions']>>>): void {
+        const click = turn.receipt.click_id;
+        if (this.endedTurn === click) return;
+        this.endedTurn = click;
+        this.unsureAnswers.clear();
+        const { submission, history, prompt, earlierScope, problem } = this.state.composer;
+        const over = { answering: [], stopping: false, ...(TURN_PROBLEMS.includes(problem ?? '') ? { problem: undefined } : {}) };
+        if (earlierScope) {
+            // The next turn starts with the folders that the window has now.
+            this.closeNative();
+            this.turn({ ...over, checked: false });
+            return;
         }
+        const sent = submission?.preview.request?.prompt ?? '';
+        const said = [...(sent ? [{ role: 'user' as const, text: sent, kept: false }] : []), ...(transcript?.text ? [{ role: 'assistant' as const, text: transcript.text, kept: false }] : [])];
+        // An answered message is done. After a stop or a failure it stays, to be sent again.
+        this.composer({ ...over, history: [...history, ...said].slice(-KEPT_HISTORY), previewStale: false,
+            ...(turn.terminal_kind === 'completed' && prompt === sent ? { prompt: '' } : {}) });
+    }
+    /** Reads the turn until it ends. A read that fails is made again, and the page says so meanwhile. Answers whether the turn was read. */
+    private async readTurn(): Promise<boolean> {
+        clearTimeout(this.permissionTimer);
+        const native = this.nativePort(), { submission, turn, unconfirmed } = this.state.composer;
+        if (!native.pendingPermissions || !turn && !unconfirmed) return false;
+        const ticket = ++this.turnTicket;
+        const current = () => !this.disposed && ticket === this.turnTicket && this.state.composer.submission === submission;
+        const again = (wait: number) => {
+            clearTimeout(this.permissionTimer);
+            if (this.panel) this.permissionTimer = setTimeout(() => { void this.readTurn(); }, wait);
+        };
+        let result: Awaited<ReturnType<typeof native.pendingPermissions>>;
+        try {
+            result = await native.pendingPermissions();
+        } catch (error) {
+            if (!current()) return false;
+            if (codeOf(error) === 'workbench_turn_lost') {
+                this.unsureAnswers.clear();
+                this.turn({ sending: false, unconfirmed: false, lost: true, stopping: false, pendingPermissions: [], answering: [], hint: undefined, problem: TURN_LOST });
+                return false;
+            }
+            this.turn({ hint: unconfirmed ? SEND_UNCONFIRMED : READ_AGAIN });
+            again(Math.min(15_000, 1000 * 2 ** Math.min(++this.turnFailures, 4)));
+            return false;
+        }
+        if (!current()) return false;
+        this.turnFailures = 0;
+        this.observed(result);
+        if (turnRunning(this.state.composer)) again(result.turn.phase === 'uncertain' ? 5000 : 1000);
+        return true;
+    }
+    private async answerPermission(permissionId: string, choiceId: string): Promise<void> {
+        const native = this.nativePort(), { submission, answering = [], pendingPermissions = [] } = this.state.composer;
+        if (!native.answerPermission) throw new Error('The current owner cannot relay permission answers.');
+        if (answering.includes(permissionId)) return;
+        if (!pendingPermissions.find(row => row.permission_id === permissionId)?.options.some(option => option.choice_id === choiceId))
+            throw new Error('The agent no longer waits for this answer.');
+        const live = () => !this.disposed && this.state.composer.submission === submission && turnRunning(this.state.composer);
+        const settled = () => (this.state.composer.answering ?? []).filter(id => id !== permissionId);
+        const asks = () => this.state.composer.pendingPermissions?.some(row => row.permission_id === permissionId);
+        this.turn({ answering: [...answering, permissionId], problem: undefined, hint: undefined });
+        let failure: unknown;
+        try { await native.answerPermission(permissionId, choiceId); }
+        catch (error) { failure = error; }
+        if (!live()) return;
+        if (!failure) {
+            this.turn({ answering: settled(), pendingPermissions: this.state.composer.pendingPermissions?.filter(row => row.permission_id !== permissionId), hint: ANSWER_ARRIVED });
+            await this.readTurn();
+            return;
+        }
+        // The turn knows whether the agent still waits. An answer is never sent again without a press.
+        const read = await this.readTurn();
+        if (!live()) return;
+        if (!read) {
+            this.unsureAnswers.add(permissionId);
+            this.turn({ problem: ANSWER_UNCONFIRMED });
+            return;
+        }
+        const code = codeOf(failure), expired = code === 'workbench_permission_stale', again = !expired && asks();
+        this.turn({ answering: settled(), problem: again ? code === 'workbench_permission_choice_refused' ? 'That answer was refused. Choose another one.' : ANSWER_LOST
+            : expired ? 'The permission request changed or expired.' : 'The agent no longer waits for this answer.' });
     }
 
+    /** Looks for the agents again. The chosen agent and the message stay, and so does a preview that still holds. */
     private async refreshClients(): Promise<void> {
-        const captured = ++this.previewGeneration;
-        this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: undefined } };
-        this.send();
+        const ticket = ++this.clientTicket, changes = this.permissionChanges.length;
+        this.turn({ checking: true, checkFailed: false, problem: undefined });
+        let read: ComposerState['clients'];
         try {
-            this.workingDirectory();
-            const clients = await this.nativePort().clients();
-            if (captured !== this.previewGeneration) return;
-            const current = this.state.composer.selectedClient;
-            this.chooseClient(clients.find(client => client.id === current && client.capabilitiesVerified)
-                ?? clients.find(client => client.capabilitiesVerified) ?? clients[0], clients);
+            read = await this.nativePort().clients();
         } catch (error) {
-            if (captured !== this.previewGeneration || this.disposed) return;
-            this.state = { ...this.state, composer: { ...this.state.composer, clients: [], selectedClient: '',
-                previewError: error instanceof Error ? error.message : String(error) } };
-            this.send();
+            if (ticket !== this.clientTicket || this.disposed) return;
+            this.composer({ checking: false, checked: true, checkFailed: true, clients: [], problem: 'Could not check the agents. ' + messageOf(error) });
+            return;
         }
+        if (ticket !== this.clientTicket || this.disposed) return;
+        const { clients: shown, selectedClient: chosen, permission } = this.state.composer, before = shown.find(client => client.id === chosen);
+        // A permission that was changed during the check is newer than the one in the reply.
+        const changed = new Set(this.permissionChanges.slice(changes));
+        const clients = read.map(client => changed.has(client.id) ? { ...client, permission: shown.find(row => row.id === client.id)?.permission ?? client.permission } : client);
+        // Only a person without an agent gets one. Another choice is never replaced, also when its agent is gone.
+        const next = chosen ? clients.find(client => client.id === chosen) : clients.find(client => client.capabilitiesVerified) ?? clients.find(client => client.executable !== 'Unknown');
+        const same = before && next && next.version === before.version && next.capabilitiesVerified === before.capabilitiesVerified && next.workingDirectory === before.workingDirectory
+            && next.editModes.join() === before.editModes.join() && next.permission?.policy.settings_revision === before.permission?.policy.settings_revision;
+        const checked = { checking: false, checked: true, permissionUnknown: this.state.composer.permissionUnknown && changed.has(chosen) };
+        if (next && (same || changed.has(next.id))) this.turn({ ...checked, clients, permission: permission && { ...permission, action_token: next.permission?.action_token ?? permission.action_token } });
+        else if (next) { this.chooseClient(next, clients); this.turn(checked); }
+        else this.composer({ ...checked, clients, selectedClient: chosen, permission: undefined });
+    }
+    /** Preview names the folders that the agent may read. Without a search they are read here. */
+    private async readScope(): Promise<import('../generated/i2').SelectedScopeObservation> {
+        const owner = this.deps.host.windowScope, project = this.currentProject();
+        if (!this.selectedScope() && project) {
+            const transport = this.evidenceTransport();
+            try {
+                const { payload } = await readEditorEvidence(transport, { tool: 'airk_query_scope', arguments: { view: 'indexes', project_id: project, limit: 1, max_bytes: 4096 } }, {}, 30_000);
+                owner.observeSelectedScope?.(payload.selection);
+            } finally { transport.close(); }
+        }
+        const scope = this.selectedScope();
+        if (!scope) throw new Error(project ? 'AIRK could not confirm the folders of this window. Preview again.' : 'Choose folders for this window first.');
+        return scope;
     }
     private async preparePreview(): Promise<void> {
         const captured = ++this.previewGeneration;
-        this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: undefined } };
-        this.send();
+        this.turn({ preparing: true, preview: undefined, previewError: undefined, previewStale: false, problem: undefined });
         try {
             this.workingDirectory();
-            const composer = this.state.composer;
-            if (!composer.clients.length) throw new Error('Choose or refresh clients before Preview.');
-            const revision = composer.revision, scope = this.selectedScope();
-            if (!scope) throw new Error('The native selected-scope observation is unavailable. Search the current scope again before Preview.');
+            if (!this.state.composer.clients.length) throw new Error('Choose or refresh clients before Preview.');
+            const scope = await this.readScope();
+            if (captured !== this.previewGeneration || this.disposed) return;
+            const composer = this.state.composer, revision = composer.revision;
             const draft = draftFor(composer, scope);
             const result = nativePreview(await this.nativePort().prepare(draft, revision));
             if (captured !== this.previewGeneration || revision !== this.state.composer.revision || this.state.composer.selectedClient !== composer.selectedClient
@@ -1046,17 +1579,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }
             const bound = { ...result, draftRevision: revision, clientId: composer.selectedClient,
                 askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, draftDigest: this.digestDraft(composer, scope) };
-            if (captured !== this.previewGeneration || revision !== this.state.composer.revision) return;
-            this.state = { ...this.state, composer: { ...this.state.composer, preview: bound, consumedPacketId: undefined, previewError: undefined } };
-            this.send();
+            this.turn({ preparing: false, preview: bound, consumedPacketId: undefined, previewError: undefined });
         } catch (error) {
             if (captured !== this.previewGeneration || this.disposed) return;
-            this.state = { ...this.state, composer: { ...this.state.composer, preview: undefined, previewError: error instanceof Error ? error.message : String(error) } };
-            this.send();
+            this.turn({ preparing: false, preview: undefined, previewError: messageOf(error) });
         }
     }
     private async sendTurn(): Promise<void> {
-        if (this.state.composer.sending) throw new Error('A Send is already claiming the current preview.');
+        if (this.state.composer.sending) return;
+        if (turnRunning(this.state.composer)) throw new Error('A turn is still running. Stop it, or wait until it ends.');
         this.workingDirectory();
         const preview = this.state.composer.preview, client = this.state.composer.clients.find(item => item.id === this.state.composer.selectedClient);
         if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? `Send is blocked: ${preview.blocked.reason}.` : 'Preview and freeze the native packet before Send.');
@@ -1083,9 +1614,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (this.state.composer.consumedPacketId === preview.request.packet_id) throw new Error('That preview was already consumed. Preview again before Send.');
         const generation = this.previewGeneration;
         const submission = { preview, client, askBeforeEditing: this.state.composer.askBeforeEditing };
-        this.state = { ...this.state, composer: { ...this.state.composer, sending: true, submission,
-            preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined, admissionWarnings: undefined } };
-        this.send();
+        clearTimeout(this.permissionTimer);
+        this.turnTicket++;
+        this.turnFailures = 0;
+        this.unsureAnswers.clear();
+        const earlier = { turn: this.state.composer.turn, transcript: this.state.composer.transcript, lost: this.state.composer.lost, earlierScope: this.state.composer.earlierScope };
+        this.turn({ sending: true, submission, preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined, admissionWarnings: undefined,
+            turn: undefined, transcript: undefined, lost: false, earlierScope: false, unconfirmed: false, stopping: false, pendingPermissions: [], answering: [], problem: undefined, hint: undefined });
         try {
             const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing);
             if (this.state.composer.submission !== submission) throw new Error('The active Send attempt changed before its receipt.');
@@ -1096,24 +1631,43 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
                 || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
                 throw new Error('The Workbench admission receipt differs from the approved packet/client binding.');
-            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, turn, admissionWarnings: turn.snapshot_warnings, transcript:undefined, pendingPermissions: [] } }; this.send();
-            if (this.panel && this.nativePort().pendingPermissions) void this.refreshPermissions().catch(error => this.error(error instanceof Error ? error.message : String(error)));
+            this.turn({ sending: false, turn, admissionWarnings: turn.snapshot_warnings });
+            if (this.panel) void this.readTurn();
         } catch (error) {
             if (error instanceof WorkbenchSnapshotWarningError) {
                 const current = !this.disposed && generation === this.previewGeneration && this.state.composer.revision === preview.draftRevision;
-                this.state = { ...this.state, composer: { ...this.state.composer, sending: false, submission: undefined,
-                    consumedPacketId: undefined, preview: current ? {...preview, snapshotWarnings: error.sources} : undefined } };
-                this.send();
+                this.turn({ ...earlier, sending: false, submission: undefined,
+                    consumedPacketId: undefined, preview: current ? {...preview, snapshotWarnings: error.sources} : undefined });
                 return;
             }
-            this.state = { ...this.state, composer: { ...this.state.composer, sending: false, previewError: error instanceof Error ? error.message : String(error), submission } }; this.send();
+            if (this.state.composer.submission !== submission || this.disposed) return;
+            if (error instanceof WorkbenchSendUnconfirmedError) {
+                // The agent may have the message. The turn says so, and until then nothing is sent again.
+                this.turn({ sending: false, unconfirmed: true, hint: SEND_UNCONFIRMED });
+                void this.readTurn();
+                return;
+            }
+            this.turn({ ...earlier, sending: false, previewError: messageOf(error) });
         }
     }
     private async stopTurn(): Promise<void> {
-        const turn = this.state.composer.turn;
-        if (!turn && !this.state.composer.submission) throw new Error('There is no active turn to stop or reconcile.');
-        const stopped = await this.nativePort().stop(turn);
-        this.state = { ...this.state, composer: { ...this.state.composer, turn: stopped, sending: false } }; this.send();
+        const { turn, submission, stopping } = this.state.composer;
+        if (!turn && !submission) throw new Error('There is no active turn to stop or reconcile.');
+        if (stopping) return;
+        const current = () => !this.disposed && this.state.composer.submission === submission;
+        this.turn({ stopping: true, problem: undefined });
+        try {
+            const stopped = await this.nativePort().stop(turn);
+            if (!current()) return;
+            this.turn({ turn: stopped, stopping: false, sending: false });
+        } catch (error) {
+            if (!current()) return;
+            const code = codeOf(error);
+            // Only AIRK's own refusal says that nothing changed.
+            this.turn({ stopping: false, ...(turnRunning(this.state.composer) || this.state.composer.sending
+                ? { problem: code?.startsWith('workbench_') && code !== 'workbench_owner_invalid_response' ? STOP_REFUSED : STOP_UNCONFIRMED } : {}) });
+        }
+        await this.readTurn();
     }
     private async prepareFeedback(draft: Extract<WebviewMessage, { type: 'feedback.prepare' }>): Promise<void> {
         const { open, busy, form, submitting } = this.state.feedback;
@@ -1194,9 +1748,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
+        const marks = contextMarks(this.state.composer.items, this.state.results);
+        this.state = { ...this.state, ...marks };
+        if (!this.panel) return;
         const scoringLines = this.state.scoring && scoringStatusLines(this.state.scoring);
         const codeScoringMessage = this.state.codeScoring && searchScoringSummary(this.state.codeScoring);
-        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
+        const folders = this.folders();
+        void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(),
+            projects: this.tree.projectIndexes(), project: this.currentProject(), step: this.step(), elsewhere: this.state.results.filter(row => !this.inWindow(row)).map(row => row.id),
+            composer: { ...this.state.composer, folders, folder: this.folder() },
+            exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void {
         this.activeTransport?.close();
@@ -1204,7 +1765,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         for (const transport of this.outlineTransports) transport.close();
         this.outlineTransports.clear();
     }
-    private cancelPreview(): void { this.previewGeneration++; }
+    private cancelPreview(): void {
+        this.previewGeneration++;
+        if (this.state.composer.preparing) this.state = { ...this.state, composer: { ...this.state.composer, preparing: false } };
+    }
     private digestDraft(composer: ComposerState, scope: import('../generated/i2').SelectedScopeObservation): string {
         return createHash('sha256').update(canonical(draftFor(composer, scope)), 'utf8').digest('hex');
     }
@@ -1233,14 +1797,22 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             throw new Error('The live WindowScope selection is unavailable. Choose a search scope before searching.');
         return { project_ids: [...selection.project_ids], index_ids: [...selection.index_ids], member_availability: 'report' };
     }
+    private folders(): string[] {
+        return (vscode.workspace.workspaceFolders ?? []).filter(item => item.uri.scheme === 'file').map(item => item.uri.fsPath);
+    }
+    /** The folder that the agent works in. It is the first one of the window until another is chosen. */
+    private folder(): string {
+        const folders = this.folders();
+        return folders.find(folder => folder === this.chosenFolder) ?? folders[0] ?? '';
+    }
     private workingDirectory(): string {
-        const folder = (vscode.workspace.workspaceFolders ?? []).find(item => item.uri.scheme === 'file');
+        const folder = this.folder();
         if (!folder) throw new Error('Open a local workspace folder before Preview or Send.');
-        return folder.uri.fsPath;
+        return folder;
     }
     private nativePort(): WorkbenchNativePort {
         if (this.native && !this.native.isClosed?.()) return this.native;
-        return this.native = new WorkbenchOwnerClient(this.deps.session, () => this.workingDirectory());
+        return this.native = new WorkbenchOwnerClient(this.deps.session, () => this.folder());
     }
     private selectedScope(): import('../generated/i2').SelectedScopeObservation | undefined {
         return this.deps.host.windowScope.selectedScopeObservation();

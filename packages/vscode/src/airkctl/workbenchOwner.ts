@@ -117,7 +117,8 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
 
     async pendingPermissions(): Promise<PermissionPage> {
         const active = this.activeAttempt, channel = this.channel;
-        if (!active || !channel?.current() || active.generation !== this.generation || channel.hello.status !== 'hello') throw invalid('No current turn.');
+        if (!active || !channel?.current() || active.generation !== this.generation || channel.hello.status !== 'hello')
+            throw new WorkbenchOwnerError('workbench_turn_lost', 'AIRK no longer holds this turn.');
         if (!active.reading) {
             active.reading = this.readPermissions(active, channel, channel.hello.owner_id)
                 .finally(() => { active.reading = undefined; });
@@ -302,7 +303,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     async stop(turn?: WorkbenchTurnSnapshot): Promise<WorkbenchTurnSnapshot> {
         const attempt = this.activeAttempt, channel = this.channel;
         if (!attempt || !channel?.current() || attempt.generation !== this.generation || attempt.conversationId !== this.conversationId)
-            throw invalid('There is no active Workbench turn on the current owner.');
+            throw new WorkbenchOwnerError('workbench_turn_lost', 'AIRK no longer holds this turn.');
         if (turn && (turn.receipt.click_id !== attempt.clickId || turn.receipt.conversation_id !== attempt.conversationId))
             throw invalid('The Stop request crossed a Workbench turn.');
         if (attempt.stopping) return attempt.stopping;

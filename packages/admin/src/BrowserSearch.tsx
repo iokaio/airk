@@ -6,8 +6,7 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import {
-  fields, indexedVersion, partialCoverageLine, searchDetailsLabel, searchFailure,
-  searchNoteGroups, searchQuery, searchResultOrder, searchStatusLine, string,
+  fields, indexedVersion, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string,
   type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
@@ -566,17 +565,13 @@ export function BrowserSearch(props: {
     const problems = (['open', 'add'] as const).flatMap(action => {
       const error = state.errors?.[action];
       return error ? [<div key={action}>
-        <div class="alert" role="alert">
-          <p><strong>{action === 'add' ? 'Could not add this passage.' : 'Could not open this passage.'}</strong> {error.message}</p>
-          <div class="row-actions">
-            {!error.refused && <button type="button" onClick={() => {
-              if (action === 'add') void toggleContext(citation);
-              else void openRow(citation, true);
-            }}>Try again</button>}
-            {!error.refused && <button type="button" onClick={() => void runSearch()}>Search again</button>}
-            <button type="button" class="wk-link" onClick={() => dismissRowError(citation.key, action)}>Close</button>
-          </div>
-        </div>
+        {workbench.Problem(action === 'add' ? 'Could not add this passage.' : 'Could not open this passage.', error.message, [
+          ...(error.refused ? [] : [
+            { label: 'Try again', run: () => { void (action === 'add' ? toggleContext(citation) : openRow(citation, true)); } },
+            { label: 'Search again', run: () => { void runSearch(); } },
+          ]),
+          { label: 'Close', link: true, run: () => dismissRowError(citation.key, action) },
+        ])}
         {error.native && <details>
           <summary>Details</summary>
           <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(citation.revision)}</p>
@@ -585,31 +580,26 @@ export function BrowserSearch(props: {
       </div>] : [];
     });
 
-    const opened = state.open ? <>
-      <div class="passage-head">
-        <h3 tabIndex={-1} ref={node => { if (node) passageHeadings.current.set(citation.key, node); else passageHeadings.current.delete(citation.key); }}>Indexed passage</h3>
-        <button type="button" class="wk-link" onClick={() => closeRow(citation.key)}>Close</button>
-      </div>
-      {citation.liveRange && citation.sourceState === 'moved' && <p class="muted">
-        Working source moved to lines {citation.liveRange.start}–{citation.liveRange.end}.
-      </p>}
-      {state.open.truncated && <p class="muted">Only part of the cited span fits the response budget.</p>}
-      <pre>{state.open.text}</pre>
-      <div class="row-actions">
-        {state.open.origin && <button type="button" data-help-action="pin-to-brief" onClick={() => togglePin(citation, state.open!)}>
-          {pinned ? 'Unpin from brief' : 'Pin to brief'}
-        </button>}
-        <span class="muted">Read from the indexed version.</span>
-      </div>
-      <details>
+    const opened = state.open ? <>{workbench.Passage({
+      text: state.open.text,
+      close: () => closeRow(citation.key),
+      headingRef: node => { if (node) passageHeadings.current.set(citation.key, node as HTMLHeadingElement); else passageHeadings.current.delete(citation.key); },
+      notes: [
+        ...(citation.liveRange && citation.sourceState === 'moved' ? [`Working source moved to lines ${citation.liveRange.start}–${citation.liveRange.end}.`] : []),
+        ...(state.open.truncated ? ['Only part of the cited span fits the response budget.'] : []),
+      ],
+      actions: [state.open.origin ? <button type="button" data-help-action="pin-to-brief" onClick={() => togglePin(citation, state.open!)}>
+        {pinned ? 'Unpin from brief' : 'Pin to brief'}
+      </button> : null],
+      details: <details>
         <summary>Details</summary>
         <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(citation.revision)}</p>
         {state.open.native && <details>
           <summary>Raw result</summary>
           <pre>{JSON.stringify({ revision: citation.revision, result: state.open.native }, null, 2)}</pre>
         </details>}
-      </details>
-    </> : undefined;
+      </details>,
+    })}</> : undefined;
 
     return {
       key: citation.key,
@@ -653,39 +643,16 @@ export function BrowserSearch(props: {
       notices.push(workbench.Notice('Results were cut short; narrow the search.') as JSX.Element);
     }
     if (moreError) {
-      notices.push(<div key="more-error" class="alert" role="alert">
-        <p><strong>Could not load more results.</strong> {moreError}</p>
-        <div class="row-actions">
-          <button type="button" onClick={() => void loadMore()}>Try again</button>
-        </div>
-      </div>);
+      notices.push(<div key="more-error">{workbench.Problem('Could not load more results.', moreError,
+        [{ label: 'Try again', run: () => { void loadMore(); } }])}</div>);
     }
   }
 
-  const noteGroups = result ? searchNoteGroups(result.notices) : undefined;
-  const countsByIndex = new Map<string, number>();
-  for (const citation of result?.citations ?? []) countsByIndex.set(citation.indexId, (countsByIndex.get(citation.indexId) ?? 0) + 1);
-
-  const detailsBlock = result ? <details>
-    <summary>{searchDetailsLabel({
-      indexes: totalIndexes,
-      searched: searchedIndexes,
-      indexing: indexingSet.size,
-      notes: result.notices,
-    })}</summary>
-    <ul class="detail-list">
-      {result.coverage.map(row => {
-        const count = countsByIndex.get(row.indexId) ?? 0;
-        const matches = count + (count === 1 ? ' match' : ' matches');
-        const detail = row.summary ?? (row.name + ' · ' + (row.state === 'complete' ? 'searched' : row.state));
-        return <li key={row.kind + row.indexId}>{detail} · {matches}</li>;
-      })}
-      {noteGroups?.groups.map(group => <li key={group.title}>
-        {group.title}: {group.files.map((file, at) => <>{at ? ', ' : ''}<code>{file}</code></>)}
-      </li>)}
-      {noteGroups?.other.map(note => <li key={note}>{note}</li>)}
-      {result.scoring && <li>{searchScoringSummary(result.scoring)}</li>}
-    </ul>
+  const detailsBlock = result ? workbench.SearchDetails({
+    coverage: result.coverage, found: result.citations.map(row => row.indexId), notes: result.notices,
+    indexes: totalIndexes, searched: searchedIndexes, indexing: indexingSet.size,
+    scoring: result.scoring && searchScoringSummary(result.scoring),
+    extra: [<>
     {scoringStatus && <section aria-label="Local scoring">
       {scoringStatusLines(scoringStatus).map(line => <p key={line}>{line}</p>)}
       <p><a href={SCORING_SETTINGS_PATH} target="_blank" rel="noopener">Open Local scoring settings</a></p>
@@ -695,7 +662,8 @@ export function BrowserSearch(props: {
       <pre>{JSON.stringify({ search: result.native, outlines: result.titleReads ?? [], localScoring: result.scoring }, null, 2)}</pre>
     </details>}
     {exportPages.length > 0 && <WorkbenchExportControls project={props.project.id} kind="evidence" label="Export…" pages={exportPages} />}
-  </details> : null;
+    </>],
+  }) : null;
 
   const orderControl = result && firstOrder?.canToggle
     ? <>
@@ -707,48 +675,24 @@ export function BrowserSearch(props: {
     </>
     : null;
 
-  const emptyMatches = result && !result.citations.length ? <div class="empty">
-    <p>Nothing in {props.project.name} matches “{result.query}”.</p>
-    <p class="muted">{(treeFilter ? 'passages' : kind) === 'passages'
-      ? 'Try fewer words, or change Type to Code to look for an exact name.'
-      : 'Try fewer words, or change Type to Passages to search by words or meaning.'}</p>
-  </div> : null;
+  const emptyMatches = result && !result.citations.length
+    ? workbench.NoMatches(props.project.name, result.query, treeFilter ? 'passages' : kind) : null;
 
   const moreButton = result?.rest === 'more' ? <button type="button" data-help-action="load-more-results" disabled={loadingMore} onClick={() => void loadMore()}>
     {loadingMore ? 'Loading more…' : 'Load more results'}
   </button> : null;
 
-  const failureView = failure ? (() => {
-    const info = searchFailure(failure.cause);
-    return workbench.Results({
-      status: '',
-      rows: [],
-      empty: <>
-        <div class="alert" role="alert">
-          <p><strong>{info.title}</strong> {info.message}</p>
-          {info.command && <>
-            <p>Run this in a terminal, then try again. In VS Code, use Start AIRK Service.</p>
-            <code class="command">{info.command}</code>
-          </>}
-          <div class="row-actions">
-            <button type="button" class="wk-primary" onClick={() => void runSearch(failure.query, failure.kind, failure.scope)}>Try again</button>
-            {info.command && <button type="button" onClick={event => {
-              void copyCommand(info.command!, event).then(said => setCopied({ failure, said }));
-            }}>Copy command</button>}
-            {copied?.failure === failure && <span class="muted" role="status">{copied.said}</span>}
-          </div>
-        </div>
-        <details>
-          <summary>Details</summary>
-          {info.code && <p>Code: <code>{info.code}</code></p>}
-          {failure.result?.native.length ? <details>
-            <summary>Raw result</summary>
-            <pre>{JSON.stringify(failure.result.native, null, 2)}</pre>
-          </details> : null}
-        </details>
-      </>,
-    });
-  })() : null;
+  const failureView = failure ? workbench.Failure({
+    failure: searchFailure(failure.cause),
+    retry: () => { void runSearch(failure.query, failure.kind, failure.scope); },
+    command: { advice: 'Run this in a terminal, then try again. In VS Code, use Start AIRK Service.',
+      copied: copied?.failure === failure ? copied.said : '',
+      copy: event => { void copyCommand(searchFailure(failure.cause).command!, event).then(said => setCopied({ failure, said })); } },
+    raw: failure.result?.native.length ? <details>
+      <summary>Raw result</summary>
+      <pre>{JSON.stringify(failure.result.native, null, 2)}</pre>
+    </details> : null,
+  }) : null;
 
   return <>
     {form}
@@ -774,8 +718,6 @@ export function BrowserSearch(props: {
       empty: emptyMatches,
       more: moreButton,
     })}
-    {!busy && !result && !failure && <section class="wk-card empty">
-      <p class="muted">Search for a name, a setting or a question. Results show the file and lines they come from.</p>
-    </section>}
+    {!busy && !result && !failure && workbench.BeforeSearch()}
   </>;
 }

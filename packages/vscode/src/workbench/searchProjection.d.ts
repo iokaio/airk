@@ -17,12 +17,18 @@ export interface OwnerTranscript {at:number;text:string;through:number;gap:boole
 export const emptyTranscript: OwnerTranscript;
 export function appendEvent(transcript:OwnerTranscript, event:WorkbenchOwnerEvent): OwnerTranscript;
 export function withTurn(transcript:OwnerTranscript, turn:WorkbenchTurnSnapshot, at?:number): OwnerTranscript;
+export function turnSettled(turn?:WorkbenchTurnSnapshot): boolean;
+export function joinTrailPages(turn:WorkbenchTurnSnapshot, pages:readonly unknown[]):unknown;
 export function turnActivityPage(turn:WorkbenchTurnSnapshot, page:unknown):ActivityProjection;
 import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../generated/i2';
 export const dispositionLabels: Record<Extract<ProjectDispositionRequest['request'], { action: 'save' }>['disposition'], string>;
 export function confirmedDisposition(project: string, request: ProjectDispositionRequest, result: ProjectDispositionOutcome): ProjectDispositionOutcome;
 import type { IndexedRoot, SearchState } from './contracts';
 
+type Searched = { readonly indexId: string; readonly name: string; readonly kind: 'Code' | 'Documents' | 'Scope'; readonly state: import('../generated/i3').AgentCoverage;
+    readonly reasons: readonly string[]; readonly summary?: string };
+export function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut' };
+export function mergeCoverage(previous: readonly Searched[], page: readonly Searched[]): Searched[];
 export interface PassageIndex extends IndexedRoot {
     readonly collection: string;
     readonly sources: readonly Record<string, unknown>[];
@@ -37,3 +43,5 @@ export type EditorPassageProjection = Pick<SearchState, 'results' | 'coverage' |
 };
 export function projectEditorPassages(payload: Record<string, unknown>, indexes: readonly PassageIndex[],
     query: string, generation: number): EditorPassageProjection;
+export function projectEditorDocuments(payload: Record<string, unknown>, indexes: readonly PassageIndex[],
+    generation: number): Pick<SearchState, 'results' | 'coverage' | 'partial'>;

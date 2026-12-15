@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The agent conversation beside the Workbench page: who receives the next message, what goes with it,
 // what stops it and the turn in progress. Presentation only: each host keeps the draft and starts the turns.
+import type { PermissionReview, WorkbenchAgentFailure, WorkbenchOwnerEvent } from '../../../contracts-gen/i3';
 import { digestText } from './digestText';
-import { evidenceBytesLine, type ComposerReadiness } from './composeDraft';
+import { EDIT_LEVEL_LABELS, evidenceBytesLine, PERMISSION_SOURCE_LABELS, type ComposerReadiness } from './composeDraft';
 import { indexedVersion } from './search';
 import { activityProblems, type ActivityRow } from './turnActivity';
 
@@ -76,7 +77,44 @@ export type ConversationOptions<N> = {
     send(): void;
   };
   /** The turn in progress. Its buttons take the place of Preview and Send. */
-  running?: { stop(): void; check(): void; checking: boolean; busy?: boolean };
+  running?: {
+    stop(): void;
+    /** Asks for the state of the turn. Left out where the host follows the turn by itself. */
+    check?: { run(): void; checking: boolean; busy?: boolean };
+  };
+};
+
+export type InstructionOptions<N> = {
+  disabled: boolean;
+  helpChat: boolean;
+  base: { on: boolean; text: string; set(on: boolean): void };
+  activities: readonly { name: string; text: string }[];
+  activity: string;
+  choose(activity: string): void;
+  permission?: { agent: string; review: PermissionReview; unread: boolean; save(): void; clear(): void; revoke(): void };
+  /** The agent, its version and what the service says of it. */
+  status?: string;
+  openProfiles(): void;
+  extra?: N | null;
+};
+
+/** Why a preview cannot be sent, and what makes room. */
+export function blockedPreviewMessage(outcome: { reason: string; required_bytes?: number | null; attachment_budget_bytes?: number | null }): string {
+  if (outcome.reason === 'oversized_pins') {
+    if (outcome.required_bytes != null && outcome.attachment_budget_bytes != null) {
+      return `Pinned items need ${outcome.required_bytes.toLocaleString('en-US')} bytes and the limit is ${outcome.attachment_budget_bytes.toLocaleString('en-US')}. Trim or unpin an item, then preview again.`;
+    }
+    return 'Pinned items exceed the attachment limit. Trim or unpin an item, then preview again.';
+  }
+  if (outcome.reason === 'request_too_large') {
+    return 'The outgoing message is too large to send. Shorten the message or trim evidence, then preview again.';
+  }
+  return 'The draft could not be prepared. Check the selected sources and preview again.';
+}
+
+const FAILURE_HEADINGS: Record<WorkbenchAgentFailure['reason'], string> = {
+  folder_trust: 'Folder trust', permission: 'Permission', sign_in: 'Sign-in or account', usage_limit: 'Usage limit',
+  configuration: 'Configuration', agent_error: 'Agent error', exit_without_diagnostic: 'Agent stopped without a diagnostic',
 };
 
 const MAX_SOURCES = 3;
@@ -139,7 +177,8 @@ export function conversationComponents<N>(h: View<N>) {
     // A permission request hides the message box, and what it asks for comes first.
     const why = readiness.message && !send.preparing && !(running && options.ask) ? h('p', { class: 'why', role: 'status' }, readiness.message) : null;
     const row = running ? [action('Stop', running.stop, { primary: !options.ask, help: 'stop-turn' }),
-      action(running.checking ? 'Checking turn status…' : 'Check turn status', running.check, { disabled: running.checking || running.busy, help: 'check-turn' })]
+      ...(running.check ? [action(running.check.checking ? 'Checking turn status…' : 'Check turn status', running.check.run,
+        { disabled: running.check.checking || running.check.busy, help: 'check-turn' })] : [])]
       : [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
           { primary: send.preparing || !readiness.send, disabled: !readiness.preview || send.busy, help: 'prepare-turn' }),
         action(send.changedSources ? 'Send anyway' : 'Send', send.send,
@@ -228,5 +267,49 @@ export function conversationComponents<N>(h: View<N>) {
         technical));
   }
 
-  return { Conversation, Setup, Turn, Latest, Activity };
+  /** What the agent asks for, above the tabs. Each request keeps its buttons until the answer is settled. */
+  function Ask(requests: readonly Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>[], options: {
+      disabled(permission: string): boolean; answer(permission: string, choice: string): void }): N {
+    return h('section', { class: 'ask', 'aria-label': 'Permission request', 'aria-live': 'polite' }, h('strong', null, 'Permission requested'),
+      ...requests.map(request => h('div', { key: request.permission_id }, h('p', null, request.action),
+        request.target_path ? h('p', null, 'Target ', h('code', null, request.target_path)) : null,
+        request.outside_write_root ? h('p', null, 'The target is outside the working folder.') : null,
+        h('div', { class: 'row-actions' }, ...request.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
+          .map(option => h('button', { key: option.choice_id, type: 'button', class: option.choice_id === 'allow' ? 'wk-primary' : undefined,
+            disabled: options.disabled(request.permission_id), 'data-help-action': 'answer-permission',
+            onClick: () => options.answer(request.permission_id, option.choice_id) }, option.label))))));
+  }
+
+  /** Why the agent stopped and how to go on. `recovery` holds the steps with their command. */
+  function AgentFailure(failure: WorkbenchAgentFailure, recovery: N, uncertain: boolean, retry: { disabled: boolean; run(): void }): N {
+    return h('section', { 'aria-label': 'Agent feedback' }, h('h3', null, FAILURE_HEADINGS[failure.reason]), h('p', null, failure.message), recovery,
+      uncertain ? h('p', null, 'The previous turn may have run. Check its activity before approving another Send.') : null,
+      action('Retry', retry.run, { disabled: retry.disabled }));
+  }
+
+  function Instructions(options: InstructionOptions<N>): N {
+    const { base, helpChat, permission } = options, selected = options.activities.find(row => row.name === options.activity);
+    const review = permission?.review;
+    return h('details', { class: 'wk-conversation-options' }, h('summary', null, 'Instructions and saved permission'),
+      h('fieldset', { disabled: options.disabled }, h('legend', null, 'Outgoing instructions'),
+        h('label', { class: 'wb-disclosure' }, h('input', { type: 'checkbox', 'data-help-action': 'base-instruction', disabled: helpChat, checked: !helpChat && base.on,
+          onChange: (event: Event) => base.set((event.currentTarget as HTMLInputElement).checked) }), ' Include base instruction'),
+        !helpChat && base.on ? h('pre', { class: 'wb-compose-text' }, base.text) : null,
+        h('label', null, 'Activity skill', h('select', { 'data-help-action': 'activity-skill', value: options.activity,
+          onChange: (event: Event) => options.choose((event.currentTarget as HTMLSelectElement).value) },
+          h('option', { value: '', selected: !options.activity }, 'None'),
+          ...options.activities.map(row => h('option', { key: row.name, value: row.name, selected: row.name === options.activity }, row.name)))),
+        selected ? h('pre', { class: 'wb-compose-text' }, selected.text) : null),
+      permission && review && !helpChat ? h('fieldset', { disabled: options.disabled }, h('legend', null, 'Saved permission for ' + permission.agent),
+        ...(permission.unread ? [h('p', null, 'This setting could not be read. Press Refresh agents.')] : [
+          h('p', null, `${PERMISSION_SOURCE_LABELS[review.requested.source]}: ${EDIT_LEVEL_LABELS[review.requested.level]}. In effect: ${review.effective ? EDIT_LEVEL_LABELS[review.effective] : 'Unavailable'}.`),
+          h('div', { class: 'row-actions' }, action('Save for this agent', permission.save),
+            review.policy.saved_level ? action('Clear saved level', permission.clear) : null,
+            review.policy.full_access_acknowledged ? action('Revoke Full access acknowledgement', permission.revoke) : null)])) : null,
+      options.status ? h('p', { class: 'muted' }, options.status) : null,
+      options.extra ?? null,
+      h('button', { type: 'button', class: 'wk-link', onClick: options.openProfiles }, 'Manage agent profiles'));
+  }
+
+  return { Conversation, Setup, Turn, Latest, Activity, Ask, AgentFailure, Instructions };
 }

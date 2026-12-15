@@ -41,8 +41,9 @@ function reportRecordsRefusal(code: string, retryable: boolean, retryAfterMs?: n
 }
 
 export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel,
-    focusIndex?: WorkbenchSearchDependencies['focusIndex']): WorkbenchVscodeRegistration {
-    const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex,
+    focusIndex?: WorkbenchSearchDependencies['focusIndex'], setup?: WorkbenchSearchDependencies['setup'],
+    openIndexing?: WorkbenchSearchDependencies['openIndexing']): WorkbenchVscodeRegistration {
+    const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex, setup, openIndexing,
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
     let opening = 0;
     const open = (value?: unknown) => {

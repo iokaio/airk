@@ -184,7 +184,7 @@ export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {ro
   for (const item of unavailable) {
     notices.push('Activity ' + item.sequence + ' unavailable · ' + item.reason.replaceAll('_', ' '));
   }
-  if (page.next_cursor) notices.push('More recorded activity available in Run activity.');
+  if (page.next_cursor) notices.push('More recorded activity is on the Activity page.');
   if (page.status === 'not_indexed' || page.status === 'no_session'
     || (page.events.length && !rows.length && !unavailable.length)) {
     throw Error('Recording unavailable for this turn.');

@@ -184,7 +184,7 @@ test('Workbench offers a retry when the host does not answer its initial read', 
     await user.see('workbenchDeadlines.size === 1');
     await browser.evaluate('expireWorkbenchDeadline()');
     await user.see(retry + '?.checkVisibility() && ' + retry + '?.disabled === false');
-    await user.see(shell + '.innerText.includes("AIRK Workbench did not respond.")');
+    await user.see(shell + '.innerText.includes("AIRK Workbench did not respond")');
     assert.equal(await browser.evaluate(shell + '.innerText.includes("Connecting to the Workbench…")'), false);
     await user.press(retry);
     await user.see(readyPosts + '.length === 2 && ' + shell + '.innerText.includes("Connecting to the Workbench…")');

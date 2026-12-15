@@ -35,6 +35,8 @@ import { refusalOf } from './airkctl/features/windowAgents';
 import { agentConnectRefusalGuidance } from './managementStatus';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
+import type { WindowStep } from './workbench/contracts';
+import { STEP_COMMANDS, windowStep } from './workbenchSetupStep';
 import { registerManagementVscode } from './management/index';
 import type { CopilotRegistration } from './management/contracts';
 import { HostResultPanel } from './management/impact/resultPanel';
@@ -348,7 +350,8 @@ export class SplitExtension implements vscode.Disposable {
     private setupExpanded = false;
     private setupScopeIndex?: string;
     private setupTreeVisible = false;
-    private setupEditorVisible = false;
+    /** Editor pages that show setup now: Management and the Workbench each say so for themselves. */
+    private readonly setupEditors = new Set<'management' | 'workbench'>();
     private setupContexts?: string;
     private lastNotified?: string;
     private installDeferred = false;
@@ -749,6 +752,14 @@ export class SplitExtension implements vscode.Disposable {
         };
     }
 
+    /** What the Workbench of this window still needs, from the same reads as the Setup view. */
+    workbenchStep(): WindowStep | undefined {
+        const scope = this.host?.windowScope, folder = this.setupFolder();
+        return windowStep(this.airkctl.state, this.managementSetup(), { trusted: vscode.workspace.isTrusted,
+            searchable: Boolean(scope?.managementSelection()) || scope?.readRoute?.()?.state === 'workspace',
+            ...(folder ? { folder: path.basename(folder) } : {}) });
+    }
+
     sidebarStatus(state = this.airkctl.state): SetupStatus {
         const base = { state, starting: this.startingService, action: statusAction(state)[0], message: stateMessage(state) };
         if (state.kind !== 'ready' || !this.setupReader) return base;
@@ -783,14 +794,14 @@ export class SplitExtension implements vscode.Disposable {
 
     setSetupVisible(visible: boolean): void {
         this.setupTreeVisible = visible;
-        this.setupReader.setVisible(this.setupTreeVisible || this.setupEditorVisible);
+        this.setupReader.setVisible(this.setupTreeVisible || this.setupEditors.size > 0);
         if (visible && this.setupReader.observation.textReady !== 'building') this.refreshSetup();
     }
 
-    setEditorSetupVisible(visible: boolean): void {
-        if (this.setupEditorVisible === visible) return;
-        this.setupEditorVisible = visible;
-        this.setupReader.setVisible(this.setupTreeVisible || this.setupEditorVisible);
+    setEditorSetupVisible(visible: boolean, editor: 'management' | 'workbench' = 'management'): void {
+        if (this.setupEditors.has(editor) === visible) return;
+        if (visible) this.setupEditors.add(editor); else this.setupEditors.delete(editor);
+        this.setupReader.setVisible(this.setupTreeVisible || this.setupEditors.size > 0);
         if (visible && this.setupReader.observation.textReady !== 'building') this.refreshSetup();
     }
 
@@ -1450,7 +1461,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
             refresh: explicit => extension.refreshSetup(explicit),
             visible: visible => extension.setEditorSetupVisible(visible),
         });
-    const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
+    const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex, {
+        step: () => extension.workbenchStep(),
+        changed: extension.setupChanged.event,
+        visible: visible => extension.setEditorSetupVisible(visible, 'workbench'),
+        next: async step => { const command = STEP_COMMANDS[step]; if (command) await vscode.commands.executeCommand(command); },
+    }, root => management.openIndexSetup(root));
     context.subscriptions.push(workbenchVscode,management);
     extension.setupWindowFocusChanged(vscode.window.state?.focused ?? false);
     context.subscriptions.push(registerSetupSidebar(() => extension.sidebarStatus(),

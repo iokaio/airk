@@ -9,7 +9,6 @@ export const TERMS = {
   project: 'Project',
   projects: 'Projects',
   createProject: 'Create a project',
-  switchProject: 'Switch project',
   unnamedProject: 'Unnamed project',
   allProjectFolders: 'All folders in this project',
   /** Saved scopes that agents use when a call names none. */

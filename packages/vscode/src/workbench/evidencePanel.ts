@@ -8,7 +8,7 @@ import { basename, isAbsolute } from 'node:path';
 import { combinedRows, scoredSearch } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { materializeNativeMetadata } from '../nativeMetadata';
-import { indexedRelativePath, type TreeState, type SearchLocation } from './contracts';
+import { indexedRelativePath, type TreeState, type SearchLocation, type WindowProject } from './contracts';
 import { ToolCallError, type AirkctlToolSession, type ToolTransport } from '../airkctl/tools';
 import type { EvidenceMessage, SearchState } from './contracts';
 import {
@@ -299,6 +299,23 @@ export class WindowProjectTree {
         });
     }
 
+    /** The projects of this window with the folders that a search can choose. A project that was not opened yet lists them when the window has no other. */
+    projectIndexes(): WindowProject[] {
+        const tree=this.snapshot(), scope=this.deps.scope();
+        if (!tree || !scope) return [];
+        const grant=scope.window_scope_selection, names=this.deps.names();
+        return this.projects.flatMap(node=>{
+            const project=this.entries.get(node.id)?.project;
+            if (!project) return [];
+            const listed=(node.children ?? []).flatMap(child=>{
+                const index=this.entries.get(child.id)?.index;
+                return index ? [{id:index,name:child.label}] : [];
+            });
+            const only=grant.project_ids.length===1 ? grant.index_ids.map(id=>({id,name:workbenchName('index',id,names?.indexes.find(row=>row.id===id)?.name)})) : [];
+            return [{id:project,name:node.label,indexes:only.length>listed.length ? only : listed}];
+        });
+    }
+
     forDisplay(state: SearchState): TreeState | undefined {
         const tree=this.snapshot(), scope=this.deps.scope(), stamp=state.scope?.selection;
         if (!tree || !scope || !stamp || stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity ||
@@ -540,6 +557,6 @@ export class WindowProjectTree {
 
     selection(id: string) {
         const branch=this.branch(id);
-        return {project:branch.project,index:branch.index,root:branch.root,path:branch.path,file:branch.citation?.relative,publication:branch.citation?.origin.publication.token};
+        return {label:branch.node.label,project:branch.project,index:branch.index,root:branch.root,path:branch.path,file:branch.citation?.relative,publication:branch.citation?.origin.publication.token};
     }
 }
