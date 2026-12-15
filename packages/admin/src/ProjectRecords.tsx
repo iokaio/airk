@@ -47,16 +47,15 @@ export function ProjectRecords({ project, bookmark, items = [], visible, add, se
     },
     transfer: record => <WorkbenchRecordTransfer project={project} record={record}/>,
   };
-  return <>
-    <RecordsPage {...rest} project={project} bookmark={bookmark} visible={visible} host={host}
+  return <RecordsPage {...rest} project={project} bookmark={bookmark} visible={visible} host={host}
       actions={<>
         <button type="button" onClick={() => { visit(true); setImporting(true); setImportRequest(value => value + 1); }}>Import records…</button>
         <button type="button" aria-expanded={importing} onClick={() => { visit(true); setImporting(!importing); }}>
           {importing ? 'Close saved searches and workflow guides' : 'Saved searches and workflow guides…'}
         </button>
       </>}
-      decision={() => <ProjectDispositions project={project} items={items} newDecision list={(index, cursor) => savedDecisions(project, index, cursor)}/>}/>
-    {visited && <div hidden={!visible || !!bookmark || !importing}><WorkbenchRecipes project={project} query={searchQuery}
+      decision={() => <ProjectDispositions project={project} items={items} newDecision list={(index, cursor) => savedDecisions(project, index, cursor)}/>}>
+    {visited && <div hidden={!importing}><WorkbenchRecipes project={project} query={searchQuery}
       active={visible && !bookmark && importing} importRequest={importRequest} add={add}/></div>}
-  </>;
+  </RecordsPage>;
 }

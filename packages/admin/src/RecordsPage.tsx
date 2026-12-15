@@ -148,7 +148,7 @@ function SelectedRecord({ project, record, detail, close, retry, host }: {
   </section>;
 }
 
-export function RecordsPage({ project, bookmark, visible, open, typeRequest, reviewLauncher, host, actions, decision }: {
+export function RecordsPage({ project, bookmark, visible, open, typeRequest, reviewLauncher, host, actions, decision, children }: {
   project: KnownSpace; bookmark?: string; visible: boolean;
   open: (id?: string) => void;
   typeRequest?: { type: WorkReadClass; sequence: number };
@@ -156,6 +156,7 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
   host: RecordsHost;
   actions?: JSX.Element;
   decision?: (opened: boolean) => JSX.Element;
+  children?: ComponentChildren;
 }): JSX.Element {
   const [kind, setKind] = useState<WorkReadClass | ''>(typeRequest?.type ?? '');
   useLayoutEffect(() => { if (typeRequest) setKind(typeRequest.type); }, [typeRequest]);
@@ -348,6 +349,7 @@ export function RecordsPage({ project, bookmark, visible, open, typeRequest, rev
       close={() => open()} retry={() => { chosen.current = record; setRetry(n => n + 1); }}/>}
     <div hidden={!visible || !!bookmark}>
       <div hidden={!decisionOpen}>{decision?.(decisionOpen)}</div>
+      {children}
     </div>
   </section>;
 }
