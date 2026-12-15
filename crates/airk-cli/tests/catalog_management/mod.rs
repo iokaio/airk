@@ -130,9 +130,24 @@ impl Editor {
     }
 
     fn call_once(&mut self, op: &str, input: &Value) -> Result<(u16, Value)> {
-        let started = std::time::Instant::now();
-        let (target, mut response) =
-            self.frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":20000}}))?;
+        self.call_once_before(op, input, Instant::now() + Duration::from_secs(20))
+    }
+
+    fn call_once_before(
+        &mut self,
+        op: &str,
+        input: &Value,
+        until: Instant,
+    ) -> Result<(u16, Value)> {
+        let started = Instant::now();
+        let deadline_ms = until
+            .saturating_duration_since(started)
+            .as_millis()
+            .min(20_000);
+        ensure!(deadline_ms > 0, "editor deadline expired before {op}");
+        let deadline_ms = u64::try_from(deadline_ms)?;
+        let (target, mut response) = self
+            .frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":deadline_ms}}))?;
         let mut assembly = NativeAdminAssembly::default();
         let mut offset = 0;
         loop {
@@ -261,8 +276,17 @@ impl Catalog<'_> {
     }
 
     fn browser_once(&self, operation: &str, body: &Value) -> Result<(u16, Value)> {
+        self.browser_once_before(operation, body, Instant::now() + Duration::from_secs(60))
+    }
+
+    fn browser_once_before(
+        &self,
+        operation: &str,
+        body: &Value,
+        until: Instant,
+    ) -> Result<(u16, Value)> {
         let host = format!("127.0.0.1:{}", self.port);
-        let reply = exchange(
+        let reply = exchange_before(
             self.port,
             http_request(
                 "POST",
@@ -277,6 +301,7 @@ impl Catalog<'_> {
                 ],
                 &body.to_string(),
             ),
+            until,
         )?;
         Ok((reply.status, serde_json::from_slice(&reply.body)?))
     }
@@ -329,23 +354,30 @@ impl Catalog<'_> {
         );
         let (status, applied) = self.browser("catalog.apply", &json!({"review":preview["review"],
             "method":{"catalog_apply":{"request":request,"preview_digest":preview["result"]["preview_digest"]}}}))?;
+        use common::catalog_receipts::{Review, poll, replies};
+        let review = Review::catalog(
+            &preview["result"]["preview"],
+            &request,
+            &preview["result"]["preview_digest"],
+        );
+        let unknown = review.recover(&applied)?;
         ensure!(
-            (status == 200 && applied["result"]["status"] == "catalog_applied")
-                || registry_unknown(&applied),
+            (status == 200 && applied["result"]["status"] == "catalog_applied") || unknown,
             "set apply: {applied}"
         );
-        let (status, receipt) = self.browser(
-            "catalog.receipt",
-            &json!({"review":preview["review"],"method":{"catalog_receipt":{}}}),
-        )?;
+        let until = Instant::now() + Duration::from_secs(30);
+        let body = json!({"review":preview["review"],"method":{"catalog_receipt":{}}});
+        let receipt = poll(
+            review,
+            &applied,
+            replies(until, || {
+                self.browser_once_before("catalog.receipt", &body, until)
+            }),
+        )?
+        .context("set apply was not prepared")?;
         ensure!(
-            status == 200 && !receipt["result"]["receipt"].is_null(),
-            "original set receipt: {receipt}"
-        );
-        ensure!(
-            registry_unknown(&applied)
-                || applied["result"]["receipt"] == receipt["result"]["receipt"],
-            "original receipt changed"
+            unknown || applied["result"]["receipt"] == receipt["result"]["receipt"],
+            "original receipt changed: {applied} / {receipt}"
         );
         let (status, detail) = self.both(
             "catalog.detail",
@@ -521,17 +553,36 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             status == 200 && review["review"].is_string(),
             "setup review: {review}"
         );
-        let (status, created) = browser(
+        use common::catalog_receipts::{Review, poll, replies};
+        let until = Instant::now() + Duration::from_secs(60);
+        let (status, created) = browser_until(
             "catalog.index_setup_apply",
-            json!({
+            &json!({
                 "review":review["review"],"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}
             }),
+            until,
         )?;
-        ensure!(
-            status == 200 && created["result"]["receipt"]["stage"] == "ready",
-            "setup: {created}"
-        );
-        let receipt = &created["result"]["receipt"];
+        let setup = Review::setup(&review["result"]);
+        let settled;
+        let receipt = if setup.recover(&created)? {
+            let body =
+                json!({"review":review["review"],"method":{"catalog_index_setup_receipt":{}}});
+            settled = poll(
+                setup,
+                &created,
+                replies(until, || {
+                    browser_until("catalog.index_setup_receipt", &body, until)
+                }),
+            )?
+            .context("index setup was not prepared")?;
+            &settled["result"]["receipt"]
+        } else {
+            ensure!(
+                status == 200 && created["result"]["receipt"]["stage"] == "ready",
+                "setup: {created}"
+            );
+            &created["result"]["receipt"]
+        };
         let index: IndexId = serde_json::from_value(receipt["index_id"].clone())?;
 
         use notify::{Event, EventKind, RecursiveMode, Watcher};
@@ -851,4 +902,175 @@ fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
     })();
     service.shutdown_reviewed()?;
     result
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use crate::common::catalog_receipts::{Review, poll};
+    use serde_json::Value;
+    use serde_json::json;
+
+    #[tokio::test(start_paused = true)]
+    async fn native_catalog_recovery_checks_the_caller_key_and_digest() -> anyhow::Result<()> {
+        use crate::common::registry::settle;
+        use airk_core::{
+            catalog_management::{
+                CatalogOperation, CatalogReceipt, CatalogRequest, catalog_operation_id,
+            },
+            identity::{Incarnation, Sha256Digest},
+            index_catalog::{CatalogRevision, QueryProjectId},
+            service::{ControlMethod, ControlResponse, RequestKey},
+        };
+        use std::{future::ready, time::Duration};
+
+        let caller = Incarnation::from_bytes([1; 16]);
+        let key = RequestKey {
+            namespace: Incarnation::from_bytes([2; 16]),
+            epoch: 1,
+            nonce: Incarnation::from_bytes([3; 16]),
+        };
+        let request = CatalogRequest {
+            caller,
+            key: key.clone(),
+            expected_catalog_revision: CatalogRevision::INITIAL,
+            operation: CatalogOperation::CreateProject {
+                id: QueryProjectId::from_identity(Incarnation::from_bytes([4; 16])),
+                name: "Fixture".into(),
+            },
+        };
+        let digest = request.identity()?;
+        let method = ControlMethod::CatalogApply {
+            request,
+            preview_digest: Sha256Digest::from_bytes([5; 32]),
+        };
+        let receipt = CatalogReceipt {
+            schema: 1,
+            operation_id: catalog_operation_id(caller, &key)?,
+            caller,
+            key: key.clone(),
+            request_digest: digest,
+            catalog_revision: CatalogRevision::INITIAL.next()?,
+            authority_fence_required: false,
+        };
+        let crossed_caller = Incarnation::from_bytes([6; 16]);
+        let crossed_key = RequestKey {
+            nonce: crossed_caller,
+            ..key.clone()
+        };
+        let crossed_digest = Sha256Digest::from_bytes([7; 32]);
+        for (incoming_caller, incoming_key, incoming_digest, expected_calls) in [
+            (caller, key.clone(), digest, 2),
+            (crossed_caller, key.clone(), digest, 1),
+            (caller, crossed_key, digest, 1),
+            (caller, key.clone(), crossed_digest, 1),
+        ] {
+            let mut calls = 0;
+            let settled = settle(
+                method.clone(),
+                tokio::time::Instant::now() + Duration::from_secs(1),
+                |sent| {
+                    calls += 1;
+                    if calls == 1 {
+                        assert!(matches!(sent, ControlMethod::CatalogApply { .. }));
+                        ready(Ok(ControlResponse::CatalogOutcomeUnknown {
+                            code: "catalog_apply_outcome_unknown".into(),
+                            caller: incoming_caller,
+                            key: incoming_key.clone(),
+                            request_digest: incoming_digest,
+                            observation: None,
+                        }))
+                    } else {
+                        assert!(matches!(sent, ControlMethod::CatalogReceipt { caller: c, key: k } if c == caller && k == key));
+                        ready(Ok(ControlResponse::CatalogReceipt {
+                            receipt: Some(receipt.clone()),
+                            fence: None,
+                        }))
+                    }
+                },
+            ).await;
+            assert_eq!(calls, expected_calls);
+            if expected_calls == 2 {
+                assert!(
+                    matches!(settled?, ControlResponse::CatalogApplied { receipt: saved, .. } if saved == receipt)
+                );
+            } else {
+                let Err(error) = settled else {
+                    anyhow::bail!("settled an unknown reply belonging to another request");
+                };
+                let error = format!("{error:#}");
+                assert!(
+                    error.contains("crossed unknown fixture catalog outcome"),
+                    "{error}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn projected_catalog_receipt_settles_only_its_original_review() -> anyhow::Result<()> {
+        let preview = json!({"request_digest":"reviewed-digest","next_revision":2,"authority_fence_required":true});
+        let request = json!({"expected_catalog_revision":1,"operation":{"operation":"begin_index_source_change"}});
+        let preview_digest = json!("reviewed-preview");
+        let review = Review::catalog(&preview, &request, &preview_digest);
+        let unknown = json!({"ok":false,"error":{"code":"catalog_apply_outcome_unknown",
+            "native":{"status":"catalog_outcome_unknown","code":"catalog_apply_outcome_unknown",
+                "request_digest":"reviewed-digest"}}});
+        let metadata = json!({"operation_id":"our-operation","authority_fence_required":true,
+            "catalog_revision":2,"request_digest":"reviewed-digest"});
+        let applied = json!({"ok":true,"result":{"status":"catalog_receipt","receipt":metadata,
+            "fence":{"state":"applied","value":{"metadata":metadata,"request":request,"preview_digest":preview_digest}}}});
+        let pending = json!({"ok":true,"result":{"status":"catalog_receipt","receipt":null,
+            "fence":{"state":"pending","value":{"request":request,"preview_digest":preview_digest}}}});
+        let absent =
+            json!({"ok":true,"result":{"status":"catalog_receipt","receipt":null,"fence":null}});
+        let unprepared = json!({"ok":true,"result":{"status":"catalog_receipt_unprepared",
+            "request":request,"request_digest":"reviewed-digest","catalog_clock":{"revision":1}}});
+        let failed =
+            json!({"ok":false,"error":{"code":"registry_busy","message":"transient read failure"}});
+        let check = |replies: Vec<Value>| {
+            poll(
+                review,
+                &unknown,
+                replies
+                    .into_iter()
+                    .map(|v| Ok((if v["ok"] == true { 200 } else { 503 }, v))),
+            )
+        };
+        assert_eq!(check(vec![applied.clone()])?, Some(applied.clone()));
+        assert_eq!(
+            check(vec![pending.clone(), failed.clone(), applied.clone()])?,
+            Some(applied.clone())
+        );
+        assert_eq!(check(vec![unprepared.clone()])?, None);
+
+        let mut crossed = applied.clone();
+        crossed["result"]["receipt"]["request_digest"] = json!("another-request");
+        let error = check(vec![crossed]).unwrap_err().to_string();
+        assert!(error.contains("crossed") && error.contains("another-request"));
+
+        let mut crossed = unknown.clone();
+        crossed["error"]["native"]["request_digest"] = json!("another-request");
+        assert!(
+            review
+                .recover(&crossed)
+                .unwrap_err()
+                .to_string()
+                .contains("another-request")
+        );
+
+        let error = check(vec![pending, absent.clone(), failed.clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&unknown.to_string()) && error.contains(&failed.to_string()));
+        assert!(
+            check(vec![absent]).is_err(),
+            "bare absence proved no effects"
+        );
+        let error = poll(review, &unknown, [Err(anyhow::anyhow!("transport closed"))])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&unknown.to_string()) && error.contains("transport closed"));
+        Ok(())
+    }
 }

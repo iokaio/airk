@@ -653,6 +653,9 @@ fn apply(rpc: &mut Rpc, request: Value, preview: Value) -> Result<Value> {
         .call(json!({"catalog_apply":{"request":request,"preview_digest":preview}}))
     {
         Ok(value) => value,
+        Err(error) if error.is::<super::registry::CatalogReceiptRecoveryFailed>() => {
+            return Err(error);
+        }
         Err(error) => {
             fs::write(
                 rpc.evidence
@@ -733,6 +736,9 @@ fn setup_once(rpc: &mut Rpc, draft: Value) -> Result<IndexSetupReceipt> {
     let digest = typed.request.identity()?;
     let mut response = match rpc.call(json!({"catalog_index_setup_apply":{"draft":draft}})) {
         Ok(value) => value,
+        Err(error) if error.is::<super::registry::CatalogReceiptRecoveryFailed>() => {
+            return Err(error);
+        }
         Err(error) => {
             fs::write(
                 rpc.evidence.join("unknown-index-setup.txt"),

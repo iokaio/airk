@@ -164,6 +164,17 @@ impl std::fmt::Display for OutcomeUnknown {
 
 impl std::error::Error for OutcomeUnknown {}
 
+#[derive(Debug)]
+pub struct CatalogReceiptRecoveryFailed;
+
+impl std::fmt::Display for CatalogReceiptRecoveryFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("fixture catalog receipt recovery failed")
+    }
+}
+
+impl std::error::Error for CatalogReceiptRecoveryFailed {}
+
 /// Observations retain their original revision, cursor, scope and read budget.
 pub fn observation(method: &Method) -> bool {
     use airk_core::{
@@ -279,6 +290,23 @@ pub async fn request_until(
     .await
 }
 
+/// The operator CLI submitted this setup before exposing the draft and reply.
+pub async fn settle_index_setup_reply(
+    control: &Path,
+    draft: airk_core::catalog_setup::IndexSetupDraft,
+    original: &Response,
+    until: Instant,
+) -> Result<Response> {
+    settle_status(
+        Method::CatalogIndexSetupApply { draft },
+        until,
+        |method| airk_cli::service_runtime::request(control, method),
+        original,
+    )
+    .await?
+    .context("setup receipt recovery returned no outcome")
+}
+
 async fn send<Fut: Future<Output = Result<Response>>>(
     until: Instant,
     request: &mut impl FnMut(Method) -> Fut,
@@ -351,7 +379,13 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
             && matches!(response, Response::Failure { code } if code == "native_administrative_connection_rebind")
     };
     let mut response = send(until, &mut request, method.clone()).await?;
-    if !unknown(&response) && !rebind(&response) {
+    let catalog_apply = matches!(
+        &method,
+        Method::CatalogApply { .. } | Method::CatalogIndexSetupApply { .. },
+    );
+    let catalog_unknown =
+        catalog_apply && matches!(&response, Response::CatalogOutcomeUnknown { .. });
+    if !unknown(&response) && !rebind(&response) && !catalog_unknown {
         return Ok(response);
     }
     let rule = settlement(&method);
@@ -362,10 +396,16 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
                 return Ok(response);
             }
         }
-    } else if rule == Settlement::Status
-        && let Some(response) = Box::pin(settle_status(method, until, request)).await?
-    {
-        return Ok(response);
+    } else if rule == Settlement::Status {
+        let settled = Box::pin(settle_status(method, until, request, &response)).await;
+        let settled = if catalog_apply {
+            settled.context(CatalogReceiptRecoveryFailed)?
+        } else {
+            settled?
+        };
+        if let Some(response) = settled {
+            return Ok(response);
+        }
     }
     if rebind(&response) {
         return Ok(response);
@@ -377,6 +417,7 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
     method: Method,
     until: Instant,
     mut request: impl FnMut(Method) -> Fut,
+    original: &Response,
 ) -> Result<Option<Response>> {
     if matches!(
         method,
@@ -452,13 +493,32 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             key: saved.key.clone(),
         };
         let digest = saved.identity()?;
+        check_catalog_unknown(original, saved.caller, &saved.key, digest)?;
+        let mut last = String::new();
         while next_observation(until).await {
-            let observed = send(until, &mut request, receipt_method.clone()).await?;
-            if transient_observation(&observed) {
-                continue;
+            let observed = match send(until, &mut request, receipt_method.clone()).await {
+                Ok(observed) => observed,
+                Err(error) => {
+                    last = format!("{error:#}");
+                    continue;
+                }
+            };
+            last = serde_json::to_string(&observed)?;
+            check_catalog_unknown(&observed, saved.caller, &saved.key, digest)?;
+            if let Response::CatalogReceiptUnprepared {
+                request,
+                request_digest,
+                ..
+            } = &observed
+            {
+                anyhow::ensure!(
+                    request == saved && *request_digest == digest,
+                    "crossed unprepared fixture catalog receipt: {last}"
+                );
+                return Ok(Some(observed));
             }
             let Response::CatalogReceipt { receipt, fence } = observed else {
-                break;
+                continue;
             };
             let Some(receipt) = receipt else {
                 continue;
@@ -473,14 +533,14 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
                     && receipt.key == saved.key
                     && receipt.request_digest == digest
                     && receipt.catalog_revision == saved.expected_catalog_revision.next()?,
-                "crossed fixture catalog receipt"
+                "crossed fixture catalog receipt: {last}"
             );
             let fenced_receipt = match fence {
                 Some(airk_core::catalog_fences::FenceObservation::Applied(fence)) => {
                     fence.validate()?;
                     anyhow::ensure!(
                         fence.request == *saved && fence.preview_digest == *preview_digest,
-                        "crossed fixture catalog fence"
+                        "crossed fixture catalog fence: {last}"
                     );
                     Some(fence)
                 }
@@ -492,7 +552,10 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
                 fenced_receipt,
             }));
         }
-        return Ok(None);
+        anyhow::bail!(
+            "fixture catalog apply did not settle: {}; last receipt read: {last}",
+            serde_json::to_string(original)?
+        );
     }
 
     if let Method::CatalogIndexSetupApply { draft } = &method {
@@ -502,27 +565,36 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             key: saved.key.clone(),
         };
         let digest = saved.identity()?;
+        check_catalog_unknown(original, saved.caller, &saved.key, digest)?;
+        let mut last = String::new();
         while next_observation(until).await {
-            let observed = send(until, &mut request, receipt_method.clone()).await?;
-            match observed {
-                Response::CatalogIndexSetupReceipt {
-                    receipt: Some(receipt),
-                } => {
-                    receipt.validate()?;
-                    anyhow::ensure!(
-                        receipt.request == *saved && receipt.request_digest == digest,
-                        "crossed fixture setup receipt"
-                    );
-                    if receipt.stage == airk_core::catalog_setup::SetupStage::Ready {
-                        return Ok(Some(Response::CatalogIndexSetupApplied { receipt }));
-                    }
+            let observed = match send(until, &mut request, receipt_method.clone()).await {
+                Ok(observed) => observed,
+                Err(error) => {
+                    last = format!("{error:#}");
+                    continue;
                 }
-                Response::CatalogIndexSetupReceipt { receipt: None } => {}
-                ref retry if transient_observation(retry) => {}
-                _ => break,
+            };
+            last = serde_json::to_string(&observed)?;
+            check_catalog_unknown(&observed, saved.caller, &saved.key, digest)?;
+            if let Response::CatalogIndexSetupReceipt {
+                receipt: Some(receipt),
+            } = observed
+            {
+                receipt.validate()?;
+                anyhow::ensure!(
+                    receipt.request == *saved && receipt.request_digest == digest,
+                    "crossed fixture setup receipt: {last}"
+                );
+                if receipt.stage == airk_core::catalog_setup::SetupStage::Ready {
+                    return Ok(Some(Response::CatalogIndexSetupApplied { receipt }));
+                }
             }
         }
-        return Ok(None);
+        anyhow::bail!(
+            "fixture index setup did not settle: {}; last receipt read: {last}",
+            serde_json::to_string(original)?
+        );
     }
 
     if let Method::CatalogPolicyResume {
@@ -801,6 +873,28 @@ pub fn busy_delay(response: &Response) -> Option<Duration> {
         Response::Failure { code } if code == "registry_busy" => Some(Duration::from_millis(25)),
         _ => None,
     }
+}
+
+fn check_catalog_unknown(
+    response: &Response,
+    caller: Incarnation,
+    key: &airk_core::service::RequestKey,
+    digest: airk_core::identity::Sha256Digest,
+) -> Result<()> {
+    if let Response::CatalogOutcomeUnknown {
+        caller: actual_caller,
+        key: actual_key,
+        request_digest,
+        ..
+    } = response
+    {
+        anyhow::ensure!(
+            *actual_caller == caller && actual_key == key && *request_digest == digest,
+            "crossed unknown fixture catalog outcome: {}",
+            serde_json::to_string(response)?
+        );
+    }
+    Ok(())
 }
 
 fn transient_observation(response: &Response) -> bool {

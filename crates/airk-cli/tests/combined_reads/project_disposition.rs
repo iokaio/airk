@@ -272,7 +272,9 @@ async fn setup_transfer_index(
     fs::create_dir(&source)?;
     fs::create_dir(&data)?;
     fs::write(source.join("policy.md"), "# Isolated retention fixture")?;
-    let response = library(
+    use airk_core::{catalog_setup::IndexSetupDraft, service::ControlResponse};
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let (code, stdout, stderr) = airkctl_full(
         fixture,
         &[
             "library",
@@ -291,9 +293,34 @@ async fn setup_transfer_index(
         ],
     )
     .await?;
-    let receipt: airk_core::catalog_setup::IndexSetupReceipt =
-        serde_json::from_value(response["outcome"]["receipt"].clone())
-            .with_context(|| format!("setup reply: {response}"))?;
+    let response: Value = serde_json::from_str(&stdout)
+        .with_context(|| format!("setup reply: {stdout} / {stderr}"))?;
+    let draft: IndexSetupDraft = serde_json::from_value(response["draft"]["draft"].clone())
+        .with_context(|| format!("setup draft: {response}"))?;
+    let outcome: ControlResponse = serde_json::from_value(response["outcome"].clone())
+        .with_context(|| format!("setup outcome: {response} / {stderr}"))?;
+    let outcome = if code == 0 {
+        outcome
+    } else {
+        ensure!(
+            common::registry::unknown(&outcome)
+                || matches!(&outcome, ControlResponse::CatalogOutcomeUnknown { code, .. }
+                    if code == "catalog_index_setup_outcome_unknown"),
+            "setup refused: {response} / {stderr}"
+        );
+        common::registry::settle_index_setup_reply(
+            &fixture.control,
+            draft.clone(),
+            &outcome,
+            deadline,
+        )
+        .await?
+    };
+    let ControlResponse::CatalogIndexSetupApplied { receipt } = outcome else {
+        anyhow::bail!("setup did not apply: {response} / {stderr}");
+    };
+    receipt.validate()?;
+    assert_eq!(receipt.request, draft.request);
     assert_eq!(receipt.stage, airk_core::catalog_setup::SetupStage::Ready);
     Ok(receipt)
 }
@@ -553,6 +580,12 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
     let request_digest = reviewed["preview"]["request_digest"]
         .as_str()
         .context("I3 retirement request digest")?;
+    use common::catalog_receipts::{Review, State};
+    let review = Review::catalog(
+        &reviewed["preview"],
+        &reviewed["request"],
+        &reviewed["preview_digest"],
+    );
     let next_revision = reviewed["preview"]["next_revision"]
         .as_u64()
         .context("I3 retirement next revision")?;
@@ -571,37 +604,47 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
             request_digest
         );
     } else {
-        ensure!(
-            applied["error"]["code"] == "catalog_apply_outcome_unknown"
-                && applied["error"]["native"]["request_digest"] == request_digest,
-            "I3 retirement: {applied}"
-        );
+        ensure!(review.recover(&applied)?, "I3 retirement: {applied}");
     }
     // The worker fence can outlive the Apply reply. Observe its original
     // I3 review token without submitting another mutation.
     let deadline = Instant::now() + Duration::from_secs(90);
+    let mut last = String::new();
     let result = loop {
-        let (status, observed) = surface_closure::browser_exchange(
-            fixture,
-            endpoint,
-            None,
-            "catalog.receipt",
-            json!({"review":draft["review"],"method":{"catalog_receipt":{}}}),
-        )
-        .await?;
-        let receipt = &observed["result"];
         ensure!(
-            status == 200 && receipt["status"] == "catalog_receipt",
-            "I3 retirement receipt: {observed}"
+            Instant::now() < deadline,
+            "I3 retirement did not settle: {applied}; last receipt read: {last}"
         );
-        match receipt["fence"]["state"].as_str() {
-            Some("applied") => break receipt.clone(),
-            Some("pending") => changes
-                .changed(deadline)
-                .await
-                .with_context(|| format!("waiting for I3 retirement receipt: {observed}"))?,
-            _ => anyhow::bail!("I3 retirement receipt has no fence: {observed}"),
+        let observed = tokio::time::timeout_at(
+            deadline.into(),
+            surface_closure::browser_exchange(
+                fixture,
+                endpoint,
+                None,
+                "catalog.receipt",
+                json!({"review":draft["review"],"method":{"catalog_receipt":{}}}),
+            ),
+        )
+        .await;
+        match observed {
+            Ok(Ok((status, observed))) => match review.state(status.as_u16(), &observed)? {
+                State::Applied => break observed["result"].clone(),
+                State::Unprepared => {
+                    anyhow::bail!("I3 retirement was not prepared: {applied} / {observed}")
+                }
+                State::Pending => last = observed.to_string(),
+            },
+            Ok(Err(error)) => last = format!("{error:#}"),
+            Err(_) => {
+                anyhow::bail!("I3 retirement did not settle: {applied}; last receipt read: {last}")
+            }
         }
+        tokio::time::sleep_until(
+            (Instant::now() + Duration::from_millis(25))
+                .min(deadline)
+                .into(),
+        )
+        .await;
     };
     assert_eq!(result["receipt"]["request_digest"], request_digest);
     assert_eq!(result["receipt"]["catalog_revision"], next_revision);

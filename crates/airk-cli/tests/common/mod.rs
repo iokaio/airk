@@ -4,6 +4,7 @@
 //! canonical catalog setup. Neither qualifies release signatures or predecessors.
 #![allow(dead_code)]
 
+pub mod catalog_receipts;
 pub mod ctl;
 pub mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

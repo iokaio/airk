@@ -438,26 +438,27 @@ fn exercise_native_catalog_transports(
 ) -> Result<()> {
     use airk_core::{catalog_management::*, index_catalog::*, service::RequestKey};
     let direct = |method| runtime.block_on(common::registry::request(control, method));
+    let cli_once = |method: ControlMethod, until| async move {
+        let mut command = Ctl::new();
+        command
+            .args(["service", "rpc", "--runtime-dir"])
+            .arg(control)
+            .arg("--stdin")
+            .input(serde_json::to_vec(&method)?);
+        let output = common::read_retry::once_until(&command, until)?;
+        ensure!(
+            output.status.success(),
+            "catalog RPC failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
     let cli = |method: &ControlMethod| -> Result<ControlResponse> {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         runtime.block_on(common::registry::settle(
             method.clone(),
             until.into(),
-            |method| async move {
-                let mut command = Ctl::new();
-                command
-                    .args(["service", "rpc", "--runtime-dir"])
-                    .arg(control)
-                    .arg("--stdin")
-                    .input(serde_json::to_vec(&method)?);
-                let output = common::read_retry::once_until(&command, until)?;
-                ensure!(
-                    output.status.success(),
-                    "catalog RPC failed: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                Ok(serde_json::from_slice(&output.stdout)?)
-            },
+            |method| cli_once(method, until),
         ))
     };
     // The trusted console is retired (split Phase 4); its relay filter is the
@@ -532,10 +533,14 @@ fn exercise_native_catalog_transports(
         request: request.clone(),
         preview_digest,
     };
-    let invalid = cli(&ControlMethod::CatalogApply {
-        request: request.clone(),
-        preview_digest: Sha256Digest::from_bytes([0; 32]),
-    })?;
+    // This negative case inspects the initial unknown response itself.
+    let invalid = runtime.block_on(cli_once(
+        ControlMethod::CatalogApply {
+            request: request.clone(),
+            preview_digest: Sha256Digest::from_bytes([0; 32]),
+        },
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+    ))?;
     let ControlResponse::CatalogOutcomeUnknown {
         code,
         caller,
