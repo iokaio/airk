@@ -15514,3 +15514,13 @@ S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. T
 **Owner ruling: "Completed" (14 December 2026).** A finished agent turn is labelled "Completed" in both hosts, as built. The VS Code drawing's "Finished" is a slip. The owner chose this when lane A asked during SCR-03.
 
 **SCR-03 handed over (coordinator, 14 December 2026).** Lane A handed over the VS Code Workbench at `92726eac3`; its Antigravity companion assessed it separately. Lane B (Sol) and Grok review it.
+
+**SCR-08 unused shell removed (coordinator, 14 December 2026).** `f3324da93` to `9083c8516`, from lane C, on plan section 11 of `browser-management-pages-fix.md`. This supersedes the note above that the removal needs the owner: the approved plan already covers it.
+
+- **What changed.** `App` always runs as the browser shell. The non-browser menu, its hash addresses, the old Search page with its own scope control, and the two small files that only they used are gone. The scope checks that the Workbench still uses moved unchanged to `searchScope.ts`.
+- **Tests.** Tests of shipped behavior moved to the browser shell. Tests of the deleted controls were retired; lane C's handover names each one with its reason, and Grok checked the reasons.
+- **Review.** Grok accepted after one correction: `packages/ui/src/management.ts` still exported the deleted Search page. The coordinator removed that export. The coordinator read the production changes and found nothing else.
+- **Checks.** Coordinator, on `9083c8516`: 696 of 698 VS Code package tests passed (2 skipped); 828 of 833 browser package tests passed (5 skipped); 1,434 script tests passed (18 skipped); the compile, type, repository and documentation link checks passed. On `a6b2c20f8`, all 168 `airk-https` tests passed. The full `airk-cli` suite was not run again, because no Rust source changed.
+- **Tracker.** fable-BMG-09 and OPUS-042 are closed. In total 217 rows are closed and 188 are open.
+
+**SCR-03 reviews (coordinator, 14 December 2026).** Sol and Grok accepted after corrections, and both found that the suspected late Stop fault does not exist. The corrections cover an out-of-date review that closed, Context items outside the new folders, Tool activity that missed the last events, a late Open file, and a Stop during the admission check that let the message go out. The last one is the coordinator's finding. The corrected code adds four short texts that no drawing shows: two on the Context page, one after an early Stop, and one for a file that was still checked. The coordinator accepts them under the delegated screen approval. The reviewers confirm the corrections now.
