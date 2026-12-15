@@ -66,6 +66,7 @@ function mixed(): Entry[] {
 function fixture(initial: Entry[], options: {
     capabilities?: string[]; confirmation?: () => void; repairErrors?: boolean; removalError?: string; malformedAfter?: boolean; cancel?: boolean;
 } = {}) {
+    const recovery = (file: string, operation: string) => ({ message: operation + ' kept your earlier settings.', path: file + '.' + operation + '.before' });
     let current = structuredClone(initial);
     let lists = 0;
     const calls: string[][] = [], messages: string[] = [], logs: string[] = [], receipts: unknown[] = [], prompts: unknown[] = [];
@@ -87,7 +88,12 @@ function fixture(initial: Entry[], options: {
             if (argv[1] === 'repair') {
                 current = current.map(row => row.status === 'https_endpoint_mismatch' || row.status === 'https_unknown_connection'
                     ? { ...row, status: 'ok' } : row);
-                return { schema: 1, blockers: [], actions: options.repairErrors ? [{ file: '/reviewed/repair.config', serverKey: 'airk-repair', changed: null, error: 'repair refused' }] : [] };
+                const changed = initial.filter(row => row.status === 'https_endpoint_mismatch' || row.status === 'https_unknown_connection');
+                return { schema: 1, blockers: [], actions: options.repairErrors ? [{ file: '/reviewed/repair.config', serverKey: 'airk-repair', changed: null, error: 'repair refused' }]
+                    : [...changed.map(row => ({ file: row.file, serverKey: row.serverKey, changed: true, error: null,
+                        recovery: recovery(row.file, 'Repair') })),
+                    { file: '/reviewed/unchanged.config', serverKey: 'airk-unchanged', changed: false, error: null,
+                        recovery: recovery('/reviewed/unchanged.config', 'Repair') }] };
             }
             if (argv[1] === 'remove') {
                 const selected = argv.flatMap((argument, index) => argument === '--entry' ? [JSON.parse(argv[index + 1]) as Entry] : []);
@@ -97,7 +103,8 @@ function fixture(initial: Entry[], options: {
                 const actions = targets.map(row => {
                     const error = row.serverKey === options.removalError ? 'removal refused' : null;
                     if (!error) { survivors.delete(row.serverKey); }
-                    return { file: row.file, serverKey: row.serverKey, connectionId: row.connectionId ?? null, changed: error ? null : true, error };
+                    return { file: row.file, serverKey: row.serverKey, connectionId: row.connectionId ?? null,
+                        changed: error ? null : true, error, recovery: error ? null : recovery(row.file, 'Removal') };
                 });
                 return { schema: 1, blockers: [], actions };
             }
@@ -155,6 +162,15 @@ test('actual Reconnect repairs orphaned HTTPS entries and removes only reviewed 
         'Copilot · airk-copilot-retired · /reviewed/copilot.config',
     ]);
     assert.match(f.messages.at(-1) ?? '', /Repaired 6 agent connections.*Removed 3 retired connections/);
+    const copies = f.summaries.at(-1)?.tables?.find(table => table.label === 'Recovery copies');
+    assert.deepEqual(copies?.rows, [
+        ['Repair', '/reviewed/claude.config', 'Repair kept your earlier settings.', '/reviewed/claude.config.Repair.before'],
+        ['Repair', '/reviewed/codex.config', 'Repair kept your earlier settings.', '/reviewed/codex.config.Repair.before'],
+        ['Repair', '/reviewed/copilot.config', 'Repair kept your earlier settings.', '/reviewed/copilot.config.Repair.before'],
+        ['Removal', '/reviewed/claude.config', 'Removal kept your earlier settings.', '/reviewed/claude.config.Removal.before'],
+        ['Removal', '/reviewed/codex.config', 'Removal kept your earlier settings.', '/reviewed/codex.config.Removal.before'],
+        ['Removal', '/reviewed/copilot.config', 'Removal kept your earlier settings.', '/reviewed/copilot.config.Removal.before'],
+    ]);
     t.diagnostic(JSON.stringify({ prompts: f.prompts, completed: f.messages.at(-1) }));
 });
 

@@ -1140,6 +1140,7 @@ export class SplitExtension implements vscode.Disposable {
         }
 
         const followups: string[][] = [];
+        const recoveryCopies: string[][] = [];
         const nextStep = 'Open Agents to review this configuration, then reconnect if needed.';
         const followup = (target: string, file: string, outcome: string, guidance = nextStep) => {
             const row = [target, file, outcome, guidance];
@@ -1147,10 +1148,15 @@ export class SplitExtension implements vscode.Disposable {
         };
         const actionErrors = (receipt: unknown, operation: 'Repair' | 'Removal') => {
             const failures = agentActionErrors(receipt);
-            const result = receipt as { actions: { file: string; serverKey: string; error: string | null }[];
-                blockers: { file?: string }[] };
+            const result = receipt as { actions: { file: string; serverKey: string; changed: boolean | null; error: string | null;
+                recovery?: { message?: unknown; path?: unknown } | null }[]; blockers: { file?: string }[] };
             for (const action of result.actions) {
                 if (action.error !== null) followup(action.serverKey, action.file, operation + ' could not be completed');
+                const { recovery, file } = action;
+                if (action.changed === true && action.error === null && typeof recovery?.message === 'string' && typeof recovery.path === 'string'
+                    && !recoveryCopies.some(row => row[0] === operation && row[1] === file && row[3] === recovery.path)) {
+                    recoveryCopies.push([operation, file, recovery.message, recovery.path]);
+                }
             }
             for (const blocker of result.blockers) {
                 followup('Agent configuration', blocker?.file ?? 'File unavailable', operation + ' was blocked');
@@ -1250,6 +1256,8 @@ export class SplitExtension implements vscode.Disposable {
                 rows: affected.map(entry => [agentLabels[entry.agent] ?? 'Agent', entry.serverKey, entry.file,
                     isRemoved(entry) ? 'Retired connection removed' : nowCurrent(entry) ? 'Connection current'
                         : selected.includes(entry) ? 'Retired connection still in place' : 'Review needed']) },
+            ...(recoveryCopies.length ? [{ label: 'Recovery copies', columns: ['Action', 'Configuration file', 'Message', 'Recovery path'],
+                rows: recoveryCopies }] : []),
             ...(followups.length ? [{ label: 'Follow-up checks', columns: ['Connection', 'Configuration file', 'Outcome', 'Next step'],
                 rows: followups }] : [])],
         }, { before: report, repaired, after, removalCheck, removed, unresolved: errors });
