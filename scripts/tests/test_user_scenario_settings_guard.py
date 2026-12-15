@@ -101,7 +101,7 @@ with os.fdopen(open_exclusive(Path(sys.argv[2]), True), 'r+b') as handle:
     print('ready', flush=True)
     sys.stdin.readline()
 """
-        with subprocess.Popen([sys.executable, "-B", "-c", code, sys.path[0], str(self.path)],
+        with subprocess.Popen([sys.executable, "-B", "-c", code, str(Path(guard.__file__).parent), str(self.path)],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
             ready = threading.Event()
             lines = []
