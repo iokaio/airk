@@ -63,6 +63,18 @@ def checked_file(path):
     return info
 
 
+def same_recorded_path(recorded, expected):
+    r"""Compare a path in a native receipt. Windows can record C:\folder as \\?\C:\folder."""
+    recorded, expected = str(recorded), Path(expected)
+    if Path(recorded) == expected:
+        return True
+    plain = recorded[4:]
+    return (recorded.startswith("\\\\?\\") and re.match(r"[A-Za-z]:\\", plain) is not None
+            and Path(plain) == expected
+            # A completed removal leaves no folder to compare.
+            and (not os.path.lexists(recorded) or os.path.samefile(recorded, expected)))
+
+
 def validate_packages(args, suffix, published):
     inputs = (args.old, args.new)
     expected = (args.old_sha256.lower(), args.new_sha256.lower())
@@ -326,6 +338,8 @@ def preflight(args):
         require(space[str(anchor)] >= budget, f"Insufficient reserved space at {anchor}.")
     if getattr(args, "remove_existing_program", None):
         plan = uninstall_command(system, previous, out / "remove-predecessor.log")
+        if previous["installed_by"]["installer"] == "inno":
+            inno_installation_targets(previous)
         probe["planned_purge"] = {"version": previous["version"], "id": previous["install_id"],
                                   "roots": previous["locations"], "argv": list(map(str, plan))}
         verify_settings_baselines(args.settings_baseline, args.human_sid)
@@ -432,10 +446,10 @@ class Journey:
         draft = self.native(cli, "library", "setup", "--name", "AIRK upgrade rehearsal",
                             "--root", source, "--data-dir", store)
         request = draft["draft"]["request"]
-        require(Path(request["registration"]["root"]) == source
-                and Path(request["registration"]["data_root"]) == store
+        require(same_recorded_path(request["registration"]["root"], source)
+                and same_recorded_path(request["registration"]["data_root"], store)
                 and len(request["sources"]) == 1
-                and Path(request["sources"][0]["canonical_path"]) == source,
+                and same_recorded_path(request["sources"][0]["canonical_path"], source),
                 "Native draft differs from the generated fixture.")
         review = self.out / "index-draft.json"
         review.write_text(json.dumps(draft), encoding="utf-8")
@@ -656,7 +670,7 @@ def await_removal(pending, installed, pointer, timeout=300):
     require(pending["started"] is True and pending["kind"] == "uninstall" and pending["delete_indexes"] == "purge"
             and re.fullmatch(r"[0-9a-f]{32}", operation), "Native uninstaller did not admit this purge.")
     receipt = Path(installed["locations"]["state"]) / "setup" / (operation + ".json")
-    require(Path(pending["receipt"]) == receipt, "Native removal receipt is outside its recorded state root.")
+    require(same_recorded_path(pending["receipt"], receipt), "Native removal receipt is outside its recorded state root.")
     deadline = time.monotonic() + timeout
     wait = Event().wait
     while time.monotonic() < deadline:
@@ -706,7 +720,7 @@ def inno_removal_requests(local, before, installed):
                     and observed["kind"] == "uninstall" and observed["operation_id"] == match[1]
                     and observed["options"]["delete_indexes"] == "purge"
                     and observed["locations"].keys() == installed["locations"].keys()
-                    and all(Path(path) == Path(installed["locations"][role])
+                    and all(same_recorded_path(path, installed["locations"][role])
                             for role, path in observed["locations"].items())):
                 yield (request, match[1], hashlib.sha256(raw).hexdigest())
 
@@ -756,7 +770,7 @@ def inno_installation_targets(installed):
         checked_file(login_receipt)
         owner = json.loads(login_receipt.read_bytes())
         require(owner["schema"] == 1 and re.fullmatch(r"airk-service-[0-9a-f]{32}", owner["id"])
-                and Path(owner["data_root"]) == login_receipt.parent.parent,
+                and same_recorded_path(owner["data_root"], login_receipt.parent.parent),
                 "Windows startup task ownership could not be established.")
         task = owner["id"]
     path_receipt = program / "user-path-owner.txt"
@@ -764,7 +778,7 @@ def inno_installation_targets(installed):
         checked_file(path_receipt)
         lines = path_receipt.read_text(encoding="utf-8-sig").splitlines()
         require(len(lines) == 6 and lines[:2] == ["airk-user-path/1", "owned"]
-                and Path(lines[2]) == program / "bin", "Windows PATH ownership could not be established.")
+                and same_recorded_path(lines[2], program / "bin"), "Windows PATH ownership could not be established.")
         path_entry = lines[2]
     return program, task, path_entry
 

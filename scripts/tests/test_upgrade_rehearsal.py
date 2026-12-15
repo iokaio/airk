@@ -207,7 +207,7 @@ class RehearsalTests(unittest.TestCase):
         args.disposable, args.name, args.min_free_bytes = "target", "removal", 1024
         args.human_sid, args.existing_program, args.action = "S-1-5-21-1", None, "run"
         args.remove_existing_program = self.root / "program"
-        installed = {"version": "1.9.0", "install_id": "a" * 32,
+        installed = {"version": "1.9.0", "install_id": "a" * 32, "installed_by": {"installer": "inno"},
                      "locations": {key: str(self.root) for key in rehearse.ROLES}}
         for case in ("wrong run", "missing root", "changed file", "appeared file"):
             with self.subTest(case=case), tempfile.TemporaryDirectory(dir=self.root) as sandbox:
@@ -232,6 +232,29 @@ class RehearsalTests(unittest.TestCase):
                             rehearse.preflight(args)
                 finally:
                     self.root = original
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows has the long path form.")
+    def test_startup_receipt_accepts_the_long_form_of_its_own_folder_only(self):
+        state, other = self.root / "state", self.root / "other"
+        (state / "login").mkdir(parents=True)
+        other.mkdir()
+        identity = "airk-service-" + "a" * 32
+        installed = {"locations": {"program": str(self.root / "program"), "state": str(state)}}
+        def write(recorded):
+            (state / "login" / "login-owner.json").write_text(
+                json.dumps({"schema": 1, "id": identity, "data_root": recorded}), encoding="utf-8")
+        for recorded in (str(state), "\\\\?\\" + str(state)):
+            with self.subTest(recorded=recorded):
+                write(recorded)
+                self.assertEqual(rehearse.inno_installation_targets(installed)[1], identity)
+        for recorded in (str(other), "\\\\?\\" + str(other), "\\\\?\\" + str(state) + " ", "\\\\.\\" + str(state),
+                         "\\\\?\\UNC\\localhost\\" + str(state).replace(":", "$", 1)):
+            with self.subTest(recorded=recorded), self.assertRaisesRegex(ValueError, "startup task ownership"):
+                write(recorded)
+                rehearse.inno_installation_targets(installed)
+        gone = self.root / "removed"
+        self.assertTrue(rehearse.same_recorded_path("\\\\?\\" + str(gone), gone))
+        self.assertFalse(rehearse.same_recorded_path("\\\\?\\" + str(gone), other))
 
     def test_removal_rechecks_settings_after_preflight_and_before_launch(self):
         evidence, baselines = self.settings_fixture("current")
