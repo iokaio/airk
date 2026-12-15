@@ -35,7 +35,19 @@ Within step 5, run the scenarios in this order, so that early results help later
 
 ## Limits for agent turns
 
-The catalog needs about 85 agent turns before retests: 48 for A-01 to A-13, 7 for the three-agent scenarios, 6 for the role tasks, 12 for the first and final main path, and about 12 for the other scenarios that send. The survey replaces this estimate with an exact count.
+The catalog would need about 85 agent turns. This run uses about 35 ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). Where this table differs from the catalog, follow the table. Claude Code uses the browser, Codex uses VS Code and Copilot uses the terminal, so each approval, refusal and Stop is also tried on every surface.
+
+| Scenarios | Agents | Turns |
+| --- | --- | --- |
+| A-01, done together with M-07 of the first main path | Each of the three, on its own surface | 3 |
+| A-04, A-05 and A-07: approve an edit, refuse an edit, Stop | Each of the three | 9 |
+| A-11: connect, then ask F1 outside AIRK | Each of the three | 3 |
+| A-02, A-03, A-06, A-08, A-10 and A-12 | One agent each, spread over the three | 9 |
+| A-20 and A-21. A-22 is checked during the Codex edit of A-21. | All three | 6 |
+| W-01 and W-04. The first A-04 turn also serves as W-02, and the F4 step of A-21 as W-03. | One agent each | 2 |
+| Final main path | Each of the three, on its own surface | 3 |
+
+A-09 and A-13 are checked for all three agents without a turn. Scenarios that need no agent turn stay as the catalog has them. If a scenario fails with one agent, repeat it with the other two before deciding whose fault it is. The survey confirms the count. Retests come on top.
 
 - Use the owner's signed-in subscriptions. Use the smallest model that can do the task: Haiku 5.5 for Claude Code, and the lowest suitable model that Codex and Copilot offer. The survey records the exact names.
 - Use a larger model only to learn whether a failure came from the small model.

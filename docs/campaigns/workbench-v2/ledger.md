@@ -15524,3 +15524,21 @@ S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. T
 - **Tracker.** fable-BMG-09 and OPUS-042 are closed. In total 217 rows are closed and 188 are open.
 
 **SCR-03 reviews (coordinator, 14 December 2026).** Sol and Grok accepted after corrections, and both found that the suspected late Stop fault does not exist. The corrections cover an out-of-date review that closed, Context items outside the new folders, Tool activity that missed the last events, a late Open file, and a Stop during the admission check that let the message go out. The last one is the coordinator's finding. The corrected code adds four short texts that no drawing shows: two on the Context page, one after an early Stop, and one for a file that was still checked. The coordinator accepts them under the delegated screen approval. The reviewers confirm the corrections now.
+
+**Fewer agent rounds (owner and coordinator, 14 December 2026).** The owner asked how useful each round between the agents had been, because credits are running short, and approved the cuts in decision 143. The models stay as they are.
+
+- **Count.** The Run had 132 assignments, two of them still running. The coordinator sorted them by hand from the agents' reports. Elapsed time includes waiting and is only a rough guide to cost. Credits per assignment cannot be read from Orca.
+
+| Type | Assignments | Elapsed hours | Result |
+| --- | --- | --- | --- |
+| Building | 25 | 69 | One still running |
+| Build partners | 11 | 14 for the 7 with an end time | Mixed |
+| First reviews | 33 | 9 | 30 found something |
+| Fix rounds | 22 | 8 | One still running |
+| Rechecks | 36 | 3 | 11 found something, 25 found nothing new |
+| Housekeeping | 5 | 1 | No review value |
+
+- **What the count shows.** All 15 first reviews by Sol and Grok found something, and on the four screens that both reviewed, their main findings differed. Sol's rechecks found new problems in 5 of 8 rounds, Grok's in 1 of 7. The SCR-02 build partner called the screen complete three times before Sol found seven defects. Rechecks are many but short, so cutting them saves less than their number suggests.
+- **What changes.** Both first reviews stay. One batch of fixes and one Sol recheck follow. Copilot stops building and reviewing. Partners no longer sign off finished work. User testing uses about 35 agent turns instead of about 85; none has been used yet. The selection is in the [run plan](../../roadmap/1.9.1/user-test-run.md#limits-for-agent-turns).
+- **Expected saving.** The coordinator's guess is 15 to 25 percent of the remaining building and review work, plus about 50 testing turns. It is not measured.
+- **Risk.** Each agent is now tried on one surface for its first question, not on all three. A fault in one combination of agent and surface can be missed.

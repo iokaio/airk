@@ -44,7 +44,7 @@ A new user's first hour. Run it on a clean profile, and again on every final can
 
 ## Agents
 
-Run A-01 to A-13 with each of Claude Code, Codex and Copilot. For A-01, every agent runs on B, V and T. For the rest, Claude Code uses B, Codex uses V and Copilot uses T. If a surface does not offer an action, confirm that it says where to do it, then use that surface.
+Run A-01 to A-13 with each of Claude Code, Codex and Copilot. For A-01, every agent runs on B, V and T. For the rest, Claude Code uses B, Codex uses V and Copilot uses T. If a surface does not offer an action, confirm that it says where to do it, then use that surface. A release's run plan may name a smaller selection.
 
 | ID | Do | Expect | Check by |
 | --- | --- | --- | --- |
