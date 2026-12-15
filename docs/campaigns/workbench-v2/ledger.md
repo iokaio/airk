@@ -15486,3 +15486,10 @@ S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. T
 - **Checks.** Coordinator, on `47db7ec66`: 699 of 701 VS Code package tests passed (2 skipped); 1,434 script tests passed (18 skipped); all 687 tests of the full `airk-cli` suite passed (18 skipped); the type, repository and documentation link checks passed. In the browser packages 815 of 821 tests passed and 5 were skipped. One failed: the test browser did not answer a cookie request within its limit, before the page opened. That file then passed five times in a row. Lane A had seen a test browser not open its page three times, also without a known cause. It is recorded as a test browser fault, not as a product result.
 - **Tracker.** 56 rows are closed with a named test. 42 rows have a note about what remains, most of them the VS Code part in SCR-03. ASTRA-011 stays open for Overview.
 - **Not proven.** A real permission request or agent failure from a real agent in the browser; ten control states were proved with the fixture only. User testing covers them. A real installation has not run.
+
+**Next screens started (coordinator, 14 December 2026).** A fresh worker builds SCR-03. Lane C builds the rest of SCR-08. Lane B builds the browser part of SCR-05 now instead of after SCR-03, because SCR-02 has landed; its VS Code part still follows SCR-03.
+
+**SCR-08 rulings (coordinator, 14 December 2026).**
+- Sign out gets a route that expires the browser's cookie (decision 142).
+- The drawn low-space warning on Overview is not built in 1.9.1. AIRK does not measure free space there, and the page must not guess it from the bytes used. Messages about a full disk or a storage limit link to the cleanup instead.
+- Actions on Impact rows move to SCR-04, which builds one set of row actions for Evidence and Impact. AGY-BM-11 stays open until then.
