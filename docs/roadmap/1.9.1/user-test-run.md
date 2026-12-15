@@ -42,7 +42,7 @@ The catalog would need about 85 agent turns. This run uses about 35 ([decision 1
 | A-01, done together with M-07 of the first main path | Each of the three | 3 |
 | A-04, A-05 and A-07: approve an edit, refuse an edit, Stop | Each of the three | 9 |
 | A-11: connect, then ask F1 outside AIRK | Each of the three | 3 |
-| A-02, A-03, A-06, A-08, A-10 and A-12. A-06 asks for the edit and its test in one turn. Its former separate test prompt becomes the second A-08 trial. | One agent each, spread over the three; both A-08 trials use terminal Copilot | 9 |
+| A-02 (1), A-03 (1), A-06 (1 for the edit and test), A-08 (2), A-10 (1), A-12 (1), and 2 spare turns within this group. | One agent per scenario, spread over the three; both A-08 trials use terminal Copilot | 9 |
 | A-20 and A-21. A-22 is checked during the Codex edit of A-21. | All three | 6 |
 | W-01 and W-04. The first A-04 turn also serves as W-02, and the F4 step of A-21 as W-03. | One agent each | 2 |
 | Final main path | Each of the three | 3 |
@@ -58,6 +58,7 @@ A-09 and A-13 are checked for all three agents without a turn. Scenarios that ne
 | S-09, S-11, S-12 and V-02 | Use two disposable indexes and known source text. Installed 6.13 covers a removed browser folder; 13.19 covers two projects before Send. Check interrupted refresh and the VS Code scope-change leg separately. |
 | G-09 and U-06 | Installed 6.14 checks two signed-in tabs with no turn. Use a stand-in for pending questions, live output and network isolation when those checks would require another paid turn. |
 | A-11 and A-13 | Reduced A-11 asks F1 only. Use the saved copies for the owner's explicitly approved settings and disposable settings for refusal controls. Installed 13.20 covers Cancel and confirmed Codex edits in the private home. |
+| R-02, R-03, R-10 and the prepared checks in T-01 | Astra runs the attachment-size limit, interrupted evidence read, witnessed-case mismatch checks, and terminal Add and trim against separate disposable projects. These checks need no agent turn. |
 | R-05 and G-12 | Reuse installed 6.11 and the operator handoff in 13.12. Keep the delayed Windows Save dialog and following Help to five actual controls. |
 | I-04, I-07 to I-10 | Reuse qualifying Linux/macOS rehearsal receipts with the same inputs. Run missing interrupted, login-startup and ignored-option legs separately. These legs need no agent. |
 

@@ -77,15 +77,15 @@ Judge an agent's work by the facts in its answer, the files it changed and what 
 
 ### Protect the test project
 
-Real questions and edits run in a disposable copy of the pinned public munarium commit. Create it from the tracked public files in a separate checkout and point every AIRK index, editor workspace and agent working folder at that copy. Leave the owner's repositories, other source folders and private ignored files outside the fixture. Use separate disposable indexes for any scenario that removes a project member.
+Real questions and edits run in `D:\code\github\munarium`. Nothing from a test is ever committed there. A scenario that removes a folder from a project, or that needs a prepared or broken state, uses separate disposable projects and indexes.
 
-**Before the run,** record the fixture's commit, references, stash list, configuration hash and working-tree status. Copy the fixture files named in edit scenarios to private storage. Use Git commands with `--no-optional-locks` for read-only status checks. Verify that indexes and records were created for the fixture paths.
+**Before the run,** record the current commit, branches, tags, stash list, Git configuration hash, staged and unstaged changes, untracked files, and the name, size and time of ignored files. Copy each file an edit scenario will change to private storage. Use Git commands with `--no-optional-locks`, so that reading the state does not write to the repository.
 
 **During the run:**
 - Agents may edit only the files the scenario names. Each edit request says not to commit.
 - No commit, push, stash, reset, branch change or configuration change, by a tester or an agent.
-- **Full access** runs in its own disposable fixture copy outside the normal test workspace.
-- Leave the owner's real repositories and any private ignored files outside search, indexing, evidence and captures.
+- **Full access** runs only in a disposable copy outside the project, because the agent would not ask before acting.
+- Some ignored files there are private. Do not open, search for, capture or quote them.
 
 **After each edit scenario,** compare the changed files with the list AIRK shows, then restore the saved copies and remove only files that the scenario created. Compare the whole state with the starting record.
 
