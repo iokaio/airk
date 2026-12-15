@@ -50,7 +50,7 @@ const application = await build({
         return h('main', null,
           h('button', { onClick: () => setOpen(!open) }, open ? 'Close review' : 'Reopen review'),
           open && h(Case, {
-            project: { id: 'project-review' },
+            project: { id: 'project-review', members: [{ id: 'idx-review', roots: [] }, { id: 'idx-other', roots: [] }] },
             items: [], search() {}, report() {}, add() {}, update() {},
             witnessedRuns: {
               session: '11111111111111111111111111111111',
