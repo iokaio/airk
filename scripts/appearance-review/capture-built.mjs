@@ -12,11 +12,14 @@ import { adminBundle } from '../../packages/admin/test/adminBundle.mjs';
 import { projectShellFixture } from '../../packages/admin/test/projectShellFixture.mjs';
 
 const [name, destination, ...wanted] = process.argv.slice(2);
-const SCREENS = { projects: 'service/manage/', search: '' };
-if (!Object.hasOwn(SCREENS, name) || !destination) throw Error('Usage: node capture-built.mjs <projects|search> <existing-empty-folder> [drawing name …]');
+// The browser pages open at an address. The VS Code page opens in a private window of the real extension.
+const SCREENS = { projects: 'service/manage/', search: '', editor: null };
+if (!Object.hasOwn(SCREENS, name) || !destination) throw Error('Usage: node capture-built.mjs <projects|search|editor> <existing-empty-folder> [drawing name …]');
+const editor = name === 'editor';
 const output = resolve(destination);
 assert.deepEqual(await readdir(output), [], 'Captures never replace an earlier set');
-const { built, undrawn = {} } = await import(`./finished/${name}Built.mjs`);
+const { built, undrawn = {}, helperOf } = await import(`./finished/${name}Built.mjs`);
+const { withEditor } = editor ? await import('../../packages/vscode/src/test/editorFixture.mjs') : {};
 const screen = await import(`./finished/${name}.mjs`);
 const drawings = [screen.normal, ...screen.groupsOfStates.flatMap(([, items]) => items)];
 assert.deepEqual(Object.keys(built).toSorted(), drawings.map(item => item.name).toSorted(), 'Every drawing has a built state');
@@ -24,7 +27,7 @@ assert.deepEqual(Object.keys(built).toSorted(), drawings.map(item => item.name).
 const bundle = await adminBundle();
 const root = new URL('../../', import.meta.url);
 const { build } = createRequire(new URL('packages/admin/package.json', root))('esbuild');
-const css = (await build({ absWorkingDir: fileURLToPath(root), bundle: true, write: false, entryPoints: [screen.styles, `scripts/appearance-review/finished/${name}.css`], outdir: 'none' }))
+const css = (await build({ absWorkingDir: fileURLToPath(root), bundle: true, write: false, entryPoints: [screen.styles, ...(screen.sheets ?? [name]).map(sheet => `scripts/appearance-review/finished/${sheet}.css`)], outdir: 'none' }))
   .outputFiles.map(file => file.text).join('\n');
 const drawn = createServer((request, reply) => {
   const [, mode, wanted] = request.url.split('/');
@@ -36,7 +39,7 @@ const drawn = createServer((request, reply) => {
 drawn.listen(0, '127.0.0.1');
 await once(drawn, 'listening');
 let current;
-const product = await projectShellFixture(bundle, { exchange: call => current.exchange(call) });
+const product = editor ? undefined : await projectShellFixture(bundle, { exchange: call => current.exchange(call) });
 const browser = await browserHarness();
 await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
@@ -68,10 +71,10 @@ function use(step) {
   return !!found;
 }
 
-/** Each line of visible text, with how each control is drawn. */
-function wording() {
+/** Each line of visible text under `root`, with how each control is drawn. */
+function wording(root) {
   const lines = [], own = node => [...node.childNodes].filter(child => child.nodeType === 3 || child.matches('span > code')).map(child => child.textContent).join('').replace(/\s+/g, ' ').trim();
-  for (const node of document.querySelectorAll('#app *')) {
+  for (const node of document.querySelectorAll(`${root} *`)) {
     if (!node.checkVisibility() || node.closest('option') || node.matches('span > code')) continue;
     if (node.matches('textarea')) { lines.push('field: ' + node.value); continue; }
     if (node.matches('input, select')) { lines.push(`field: ${node.type === 'checkbox' ? node.checked ? 'checked' : 'not checked' : node.matches('select') ? node.selectedOptions[0]?.textContent.trim().replace(/ · \d+ index(es)?$/, '') : node.value}`); continue; }
@@ -83,14 +86,33 @@ function wording() {
   }
   return lines;
 }
-const read = () => browser.evaluate(`(${wording})()`);
-async function save(picture) {
-  await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  const height = await browser.evaluate(`Math.ceil(Math.max(900, ...[...document.querySelectorAll('main, nav')].map(node => node.getBoundingClientRect().top + node.scrollHeight)))`);
-  await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height, deviceScaleFactor: 1, mobile: false });
-  await browser.evaluate('document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))');
-  assert.equal(await browser.evaluate('document.documentElement.scrollWidth > innerWidth'), false, picture + ' is wider than the page');
-  await writeFile(join(output, picture + '.png'), Buffer.from((await browser.call('Page.captureScreenshot', { format: 'png' })).data, 'base64'), { flag: 'wx' });
+// A VS Code drawing puts the page inside a drawn window, and the built page has no window around it.
+const read = (page = browser, root = editor && page === browser ? '#app .view' : editor ? '#editorShell' : '#app') => page.evaluate(`(${wording})(${JSON.stringify(root)})`);
+async function save(picture, page = browser) {
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  const height = await page.evaluate(`Math.ceil(Math.max(900, ...[...document.querySelectorAll('main, nav')].map(node => node.getBoundingClientRect().top + node.scrollHeight)))`);
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 1440, height, deviceScaleFactor: 1, mobile: false });
+  await page.evaluate('document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))');
+  assert.equal(await page.evaluate('document.documentElement.scrollWidth > innerWidth'), false, picture + ' is wider than the page');
+  await writeFile(join(output, picture + '.png'), Buffer.from((await page.call('Page.captureScreenshot', { format: 'png' })).data, 'base64'), { flag: 'wx' });
+}
+
+/** One VS Code state: the real extension in a private window, its setup step, agent helper and replies, and a person's steps. */
+async function editorState(state, number, seen) {
+  const owner = helperOf(state), trail = state.trail?.(owner), setupStep = state.setupStep;
+  const setup = setupStep && { step: () => setupStep, changed: () => ({ dispose() {} }), visible() {}, next: async () => {} };
+  await withEditor(async context => {
+    const { browser: page, user, vscode } = context;
+    await user.see('!!document.querySelector(\'form[role=search] input[type=search]\')');
+    await state.steps?.({ ...context, owner });
+    await user.see(state.ready);
+    for (const mode of ['dark', 'light']) {
+      await vscode.workspace.getConfiguration('airk').update('appearance', mode);
+      await user.see(`document.body.dataset.airkAppearance === '${mode}'`);
+      if (mode === 'dark') seen.built = await read(page);
+      await save(`${number}-built-${mode}`, page);
+    }
+  }, { owner, setup, folders: state.folders, answer: async (tool, args) => (await trail?.(tool, args)) ?? state.answer?.(tool, args) });
 }
 function differences(drawing, page) {
   const left = [...drawing], added = [];
@@ -113,6 +135,11 @@ try {
     }
     current = built[item.name] ?? undrawn[item.name];
     try {
+      if (editor) {
+        await editorState(current, number, seen);
+        report.push({ drawing: number, ...differences(seen.drawn, seen.built) });
+        continue;
+      }
       await browser.call('Page.navigate', { url: 'about:blank' });
       await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
       await browser.call('Page.navigate', { url: product.origin + '/admin/spaces/' + SCREENS[name] + current.path });
@@ -129,12 +156,12 @@ try {
       await browser.evaluate('localStorage.clear()');
     } catch (error) {
       failed++;
-      report.push({ drawing: number, error: String(error.message ?? error).split('\n')[0], page: await browser.evaluate(`document.querySelector('main')?.innerText`) });
+      report.push({ drawing: number, error: String(error.message ?? error).split('\n')[0], page: editor ? undefined : await browser.evaluate(`document.querySelector('main')?.innerText`) });
     }
   }
 } finally {
   await browser.close();
-  await product.close();
+  await product?.close();
   drawn.close();
 }
 await writeFile(join(output, 'differences.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
