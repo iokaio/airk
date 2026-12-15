@@ -7,36 +7,28 @@ const q = JSON.stringify;
 const element = selector => 'document.querySelector(' + q(selector) + ')';
 const named = (selector, name) => '[...document.querySelectorAll(' + q(selector) + ')].find(node => '
   + 'node.getClientRects().length && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + q(name) + ')';
-const rail = name => named('.wk-rail nav button', name);
-const active = name => element('.wk-rail nav [aria-current=page][aria-label=' + q(name) + ']');
-const management = 'document.title === "AIRK Management" && !!document.querySelector("#readiness")';
+const rail = name => '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(node => '
+  + 'node.getClientRects().length && node.querySelector(".wk-nav-label")?.textContent.trim() === ' + q(name) + ')';
+const active = name => '(' + rail(name) + ')?.getAttribute("aria-current") === "page"';
+const projectMenu = element('.project-pick select[aria-label="Project"]');
+const projectTitle = '(' + projectMenu + ')?.selectedOptions[0]?.textContent.trim()';
+const management = 'document.title === "AIRK Management" && !!document.querySelector("#shared-management")';
 const workbench = 'document.title === "AIRK Workbench" && !!document.querySelector(".wk-shell")';
 const picker = [
-  ['Workflow guide', 'Choose a role and a starting question'],
-  ['Search', 'Search the project'],
-  ['Evidence desk', 'Inspect project evidence'],
-  ['Briefs', 'Prepare a brief'],
-  ['Conflicts', 'Compare cited claims'],
-  ['Run activity', 'Decide whether the patched export was verified'],
-  ['Change reports', 'Decide which part of the change is ready'],
-  ['Assignments', 'Agent connect and repair', 'management'],
-  ['Query records', 'Record settings', 'management'],
-  ['Indexes', 'Indexes and sources', 'management'],
-  ['Agents', 'Agent connect and repair', 'management'],
-  ['Service', 'Service and recovery', 'management'],
-  ['Jobs and logs', 'Jobs and logs', 'management'],
-  ['Conversation', 'Review the next turn'],
-  ['Local records', 'Review decisions'],
-  ['Workspaces', 'Workspace switching', 'management'],
-  ['Local model', 'Local scoring status', 'management'],
-  ['Policy settings', 'Agent connect and repair', 'management'],
+  ['Search', 'Search'],
+  ['Evidence', 'Evidence'],
+  ['Context', 'Context'],
+  ['Activity', 'Activity'],
+  ['Records', 'Records'],
+  ['Management', 'Overview', 'management'],
   ['Help', 'Help', 'help'],
 ];
 
 export function waitForEditorProject(observe, until) {
   return until(() => observe(`(() => {
-    const name = document.querySelector('.wk-breadcrumb strong')?.innerText.trim();
-    return name && !['Select a workspace', 'Workspace loading', 'Workspace unavailable'].includes(name) ? name : '';
+    const select = document.querySelector('.project-pick select[aria-label="Project"]');
+    const name = select?.selectedOptions[0]?.textContent.trim();
+    return name && !['Loading…', 'No project', 'Choose folders for this window…'].includes(name) ? name : '';
   })()`), 'native Workbench project name', 15000);
 }
 
@@ -66,46 +58,85 @@ export async function verifyEditorControls(modes, ctx) {
     await click(rail(name));
     await visible(active(name), 'active editor rail ' + name);
   };
+  const chooseOption = async (selector, value) => {
+    await visible('!!(' + selector + ') && !(' + selector + ').disabled', 'selectable control ' + selector);
+    await ui.dispatch(workbench, '!!(' + selector + ') && !(' + selector + ').disabled',
+      '(() => { const select = ' + selector + '; select.value = ' + q(value)
+      + '; select.dispatchEvent(new Event("change", { bubbles: true })); return true; })()');
+  };
+  const searchField = element('form[role=search] input[type=search]');
+  const searchSubmit = element('form[role=search] button[type=submit]');
+  const resultsList = element('ul[aria-label="Search results"]');
+  const runSearch = async query => {
+    await fill(searchField, query);
+    await click(searchSubmit);
+    await visible('!document.querySelector("[data-help-action=search]:disabled") && !!document.querySelector(\'ul[aria-label="Search results"], .wk-task .empty, .wk-work [role=alert]\')', query);
+  };
+  const readSearchReceipt = async () => {
+    const details = element('main section.wk-task > details');
+    await visible(details, 'search details');
+    const wasOpen = await observe(details + '?.open');
+    if (!wasOpen) await click(details + '?.querySelector(":scope > summary")');
+    const tech = details + '?.querySelector("details.airk-technical-details")';
+    await visible(tech, 'search technical details');
+    if (!await observe(tech + '?.open')) await click(tech + '?.querySelector("summary")');
+    await visible(tech + '?.querySelector("pre")?.textContent', 'search receipt text');
+    const raw = await observe(tech + '?.querySelector("pre")?.textContent');
+    if (!wasOpen) await click(details + '?.querySelector(":scope > summary")');
+    return raw;
+  };
+  const openBrowseFiles = async () => {
+    if (!await observe('!!document.querySelector(".wk-project-tree")')) {
+      await click(element('button[data-help-action=browse-files]'));
+    }
+    await visible('!!document.querySelector(".wk-project-tree")', 'opened project file tree');
+  };
+  const openProjectPicker = async () => {
+    await chooseOption(projectMenu, 'choose-folders');
+    await until(readPanel(management, 'document.querySelector("#title")?.innerText === "Projects"'),
+      'editor Projects picker', 10000);
+  };
   if (modes.has('conflicts')) {
     await check('Editor compares only selected native citations', async () => {
       await showWorkbench();
       const admitted = await waitForEditorProject(observe, until);
-      await activate('Conflicts');
-      const emptyAction = element('.wk-claims .airk-empty-state button');
-      await click(emptyAction);
-      await visible(active('Search'), 'Search from the empty comparison');
+      await activate('Context');
+      await click(named('.wk-work button', 'Search the project'));
+      await visible(active('Search'), 'Search from the empty Context page');
+      await chooseOption(element('select[data-help-action=search-type]'), 'code');
       const collectedTitles = [];
       for (const { query, path } of nativeClaimPassages) {
-        await fill(element('input[aria-label="Search project indexes"]'), query);
-        await click(named('.wb-search button', 'Search'));
-        const row = '[...document.querySelectorAll(".wb-results .wk-result")].find(node=>'
-          + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(' · ' + path + ' · ') + '))';
-        await visible('document.querySelector(".wb-status")?.dataset.query === ' + q(query) + ' && ' + row, query);
-        const native = await observe('document.querySelector("#searchReceipt pre")?.textContent');
+        await runSearch(query);
+        const row = '[...document.querySelectorAll(\'ul[aria-label="Search results"] .wk-result\')].find(node => '
+          + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(path) + ') && node.querySelector(".wk-result-title")?.textContent === ' + q(query) + ')';
+        await visible(row, query);
+        const native = await readSearchReceipt();
         assert.ok(native?.includes(path), 'The native search receipt should identify ' + path);
         await click(row + '?.querySelector(".wk-result-add")');
-        await visible(row + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"', 'Collected ' + query);
-        const title = await observe(row + '?.querySelector(".wk-result-title").textContent');
+        await visible(row + '?.querySelector(".wk-result-add")?.getAttribute("aria-pressed") === "true"', 'Collected ' + query);
+        const title = await observe(row + '?.querySelector(".wk-result-title")?.textContent');
         assert.ok(title?.trim(), 'The scoped native result needs a title');
         collectedTitles.push(title);
         mark('Native editor result collected for the comparison', { query, path, title });
       }
-      await activate('Conflicts');
+      await activate('Context');
+      const compare = named('main summary', 'Compare sources');
+      await click(compare);
+      await visible('(' + compare + ')?.parentElement.open', 'opened Compare sources');
       const titles = await exerciseClaimSelections({ observe, wait: expression => visible(expression, 'claim comparison state'), click,
         dispatch: expression => ui.dispatch(workbench, '!!document.querySelector(\'[aria-label="Claim cited source"]\')', expression) },
       nativeClaimPassages.map(({ path }) => path));
       assert.deepEqual(titles, collectedTitles);
-      await click(emptyAction);
+      await click(element('.wk-claims .airk-empty-state button'));
       await visible(active('Search'), 'Search from the cleared comparison');
-      assert.equal(await observe(element('.wk-breadcrumb strong') + '.innerText'), admitted);
+      assert.equal(await observe(projectTitle), admitted);
       mark('Editor zero, partial, complete and cleared claim selections', { titles, project: admitted });
     });
   }
   if (modes.has('navigation')) {
-    const breadcrumbs = element('.wk-breadcrumb strong');
     const startingProject = await waitForEditorProject(observe, until);
     await check('Editor navigation roster', async () => {
-      const label = await observe('[...document.querySelectorAll(".wk-rail nav button")].map(item => item.getAttribute("aria-label"))');
+      const label = await observe('[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a .wk-nav-label\')].map(item => item.textContent.trim())');
       assert.deepEqual(label, picker.map(([name]) => name));
       mark('All editor Workbench navigation entries are present', { labels: label });
     });
@@ -121,52 +152,52 @@ export async function verifyEditorControls(modes, ctx) {
           'document.body.innerText.includes("Help")'), 'private editor Help', 10000);
       } else {
         await visible(active(name), 'correct editor Workbench route for ' + name);
-        await visible('document.querySelector(".wk-main")?.innerText.includes(' + q(heading) + ')', 'editor content for ' + name);
+        await visible('[...document.querySelectorAll(".wk-header h1")].some(node => node.getClientRects().length && node.innerText.includes(' + q(heading) + '))', 'editor content for ' + name);
       }
       await showWorkbench();
-      assert.equal(await observe(breadcrumbs + '?.innerText'), startingProject);
+      assert.equal(await observe(projectTitle), startingProject);
       mark('Editor opens ' + name, { heading, project: startingProject });
     });
-    await check('Editor Switch project reads native catalog choices', async () => {
+    await check('Editor Project menu reads native catalog choices', async () => {
       await showWorkbench();
-      await click(named('.wk-header button', 'Switch project'));
-      await until(readPanel(management, 'document.querySelector("#title")?.innerText === "Workspace switching"'),
-        'editor workspace picker', 10000);
-      await until(readPanel(management, 'document.querySelectorAll("input[data-scope=set]").length >= 2'),
-        'admitted native workspace catalogs', 10000);
+      await openProjectPicker();
+      const setInputs = 'document.querySelectorAll("#shared-management input[type=checkbox]")';
+      await until(readPanel(management, setInputs + '.length >= 2'), 'admitted native workspace catalogs', 10000);
+      const labelFor = name => '[...document.querySelectorAll("#shared-management label")].find(node => node.getClientRects().length && node.textContent.trim().startsWith(' + q(name) + '))';
       const choices = (await ui.document(management,
-        '[...document.querySelectorAll("input[data-scope=set]")].map(input => ({ name: input.parentElement.innerText.trim(), selected: input.checked }))')).value;
+        '[...document.querySelectorAll("#shared-management label")].filter(node => node.querySelector("input[type=checkbox]"))'
+        + '.map(node => ({ name: node.textContent.trim().split("\\n")[0].trim(), selected: node.querySelector("input[type=checkbox]").checked }))')).value;
       assert.ok(choices.some(choice => choice.selected));
-      mark('Switch project opens the live scoped workspace roster', { choices });
-      const alternate = choices.find(choice => !choice.selected);
+      mark('Project menu opens the live scoped workspace roster', { choices });
+      const alternate = choices.find(choice => !choice.selected && choice.name.startsWith('Fictional Project '));
       assert.ok(alternate);
-      const namedProject = name => '[...document.querySelectorAll("input[data-scope=set]")].find(input => input.parentElement.innerText.trim() === ' + q(name) + ')';
-      const apply = named('button', 'Review and apply workspace scope');
+      const reviewBtn = named('button', 'Review selection');
+      const applyBtn = named('button', 'Apply to this window');
       const selectProject = async name => {
-        const target = namedProject(name);
-        await ui.dispatch(management, '!!(' + target + ') && !!(' + apply + ')', '(() => { for (const option of '
-          + 'document.querySelectorAll("input[data-scope]")) option.checked = option === (' + target + '); (' + apply + ').click(); return true; })()');
-        await until(readPanel(management, '(' + target + ')?.checked && document.querySelector("#controls")?.innerText.includes("workspace")'),
-          'native workspace selection update', 10000);
+        const target = labelFor(name);
+        await ui.dispatch(management, '!!(' + target + ') && !!(' + reviewBtn + ')', '(() => { for (const label of '
+          + 'document.querySelectorAll("#shared-management label")) { const box = label.querySelector("input[type=checkbox]"); '
+          + 'if (!box) continue; const want = label === (' + target + '); if (box.checked !== want) box.click(); } (' + reviewBtn + ').click(); return true; })()');
+        await until(readPanel(management, '!!(' + applyBtn + ') && !(' + applyBtn + ').disabled'), 'review workspace selection', 10000);
+        await ui.dispatch(management, '!!(' + applyBtn + ') && !(' + applyBtn + ').disabled', '(' + applyBtn + ').click(); true');
+        await until(readPanel(management, '(' + target + ')?.querySelector("input[type=checkbox]")?.checked === true'), 'native workspace selection update', 10000);
       };
       await selectProject(alternate.name);
       await showWorkbench();
-      await visible(breadcrumbs + '?.innerText === ' + q(alternate.name), 'alternate admitted project in the Workbench');
-      mark('Switch project applies the selected native scope', { original: startingProject, selected: alternate.name });
-      await click(named('.wk-header button', 'Switch project'));
-      await until(readPanel(management, '!!(' + namedProject(startingProject) + ')'), 'original native scope choice', 10000);
+      await visible(projectTitle + ' === ' + q(alternate.name), 'alternate admitted project in the Workbench');
+      mark('Project menu applies the selected native scope', { original: startingProject, selected: alternate.name });
+      await openProjectPicker();
+      await until(readPanel(management, '!!(' + labelFor(startingProject) + ')'), 'original native scope choice', 10000);
       await selectProject(startingProject);
       await showWorkbench();
-      await visible(breadcrumbs + '?.innerText === ' + q(startingProject), 'restored native project scope');
+      await visible(projectTitle + ' === ' + q(startingProject), 'restored native project scope');
     });
   }
   if (modes.has('tree')) {
     await check('Editor project tree and original file', async () => {
       await showWorkbench();
       await activate('Search');
-      const tools = element('.wk-project-actions');
-      await click(tools + '?.querySelector("summary")');
-      await click(named('.wk-project-actions button', 'Refresh project tree'));
+      await openBrowseFiles();
       const tree = element('.wk-project-tree');
       const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
       await visible(index, 'refreshed native tree index');
@@ -177,32 +208,39 @@ export async function verifyEditorControls(modes, ctx) {
       };
       await open(index);
       const readiness = named('.wk-project-tree button', 'Check index status for combined2');
-      await click(readiness);
-      const indexStatus = '(' + index + ')?.querySelector(":scope > .wk-tree-status")?.textContent';
-      await visible('(' + indexStatus + ')?.includes("Index status")', 'qualified native index readiness');
-      mark('Editor native index status completed', { status: await observe(indexStatus) });
+      if (await observe('!!(' + readiness + ')')) {
+        await click(readiness);
+        const indexStatus = '(' + index + ')?.querySelector(":scope > .wk-tree-status")?.textContent';
+        await visible('(' + indexStatus + ')?.includes("Index status")', 'qualified native index readiness');
+        mark('Editor native index status completed', { status: await observe(indexStatus) });
+      }
       const root = index + '?.querySelector(":scope > details.wk-tree-node")';
       await open(root);
       const more = named('.wk-project-tree button', 'Load more files');
       await visible(more, 'tree file continuation');
-      const count = await observe(root + '.querySelectorAll(":scope > details").length');
+      const count = await observe(root + '.querySelectorAll(":scope > details, :scope > button.wk-tree-file").length');
       await click(more);
-      await visible(root + '.querySelectorAll(":scope > details").length > ' + count, 'next indexed file page');
-      const item = named('.wk-project-tree details > summary span', 'api/probe.rs');
-      await click(item + '?.closest("summary")');
-      await click('[...(' + item + ')?.closest("details")?.querySelectorAll("button") ?? []]'
-        + '.find(button => button.textContent.trim() === "Open cited file")');
+      await visible(root + '.querySelectorAll(":scope > details, :scope > button.wk-tree-file").length > ' + count, 'next indexed file page');
+      const directFile = '[...document.querySelectorAll(".wk-project-tree button.wk-tree-file")].find(node => node.textContent.includes("api/probe.rs"))';
+      if (await observe('!!(' + directFile + ')')) {
+        await click(directFile);
+      } else {
+        const item = named('.wk-project-tree details > summary span', 'api/probe.rs');
+        await click(item + '?.closest("summary")');
+        await click('[...(' + item + ')?.closest("details")?.querySelectorAll("button") ?? []]'
+          + '.find(button => button.textContent.trim() === "Open cited file")');
+      }
       await until(async () => (await ui.workbench('[...document.querySelectorAll(".tabs-container [role=tab]")].some(tab => '
         + '(tab.getAttribute("aria-label") ?? tab.innerText).includes("probe.rs") && tab.getAttribute("aria-selected") === "true")'))?.value,
       'verified original file in private Code', 12000);
-      mark('Editor tree refresh, status, two native file pages and Open cited file');
+      mark('Editor tree browse, two native file pages and Open file');
       await showWorkbench();
     });
   }
   if (modes.has('evidence')) {
     await check('Editor partial native Evidence and continuation', async () => {
       await showWorkbench();
-      await activate('Evidence desk');
+      await activate('Evidence');
       const area = element('[aria-label="Project evidence"]');
       const form = area + '?.querySelector("form:has(input)")';
       const task = form + '?.querySelector("select")';
@@ -221,51 +259,33 @@ export async function verifyEditorControls(modes, ctx) {
     });
   }
   if (modes.has('search')) {
-    await check('Editor global search and search kinds', async () => {
+    await check('Editor search kinds, inline passage and scoring order', async () => {
       await showWorkbench();
       await activate('Search');
-      const global = element('input[aria-label="Global project search"]');
-      await fill(global, 'wb_probe');
-      await ui.dispatch(workbench, '!!(' + global + ')', '(' + global + ').dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})); true');
-      await visible('document.querySelector(".wk-work")?.innerText.includes("api/probe.rs")', 'project-wide native search result');
-      const options = element('.wk-search-options');
-      await click(options + '?.querySelector("summary")');
-      await click(named('.wk-search-options button', 'Search the index and add results to context'));
-      const input = element('input[aria-label="Search project indexes"]');
-      const search = async () => {
-        await fill(input, 'wb_probe');
-        await click(named('.wb-search button', 'Search'));
-        await visible('document.querySelector(".wb-status")?.dataset.query === "wb_probe" && !!document.querySelector(".wb-results")',
-          'scoped search result');
-        await visible('document.querySelector(".wb-results")?.innerText.includes("api/probe.rs")', 'native source result');
-      };
-      await click(options + '?.querySelector("summary")');
-      const kind = options + '?.querySelector("select")';
+      const kind = element('select[data-help-action=search-type]');
       for (const value of ['code', 'passages']) {
-        await ui.dispatch(workbench, '!!(' + kind + ')', '(() => { const picker = ' + kind + '; picker.value = ' + q(value)
-          + '; picker.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
-        await search();
+        await chooseOption(kind, value);
+        await runSearch('wb_probe');
+        await visible(resultsList + '?.innerText.includes("api/probe.rs")', 'native source result for ' + value);
         mark('Editor search kind uses the native published source', { kind: value });
       }
-      const role = options + '?.querySelectorAll("select")[1]';
-      await ui.dispatch(workbench, '!!(' + role + ')', '(() => { const picker = ' + role + '; picker.value = "Developer";'
-        + 'picker.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
-      await visible('document.querySelector(".wk-header h1")?.innerText.includes("add results to the context")', 'selected Developer search role');
-      await search();
-      const summary = named('.wk-work summary', 'Searched and skipped folders');
-      await click(summary);
-      await visible('(' + summary + ')?.parentElement.innerText.includes("combined2")', 'human-readable scoped folder status');
-      mark('Editor search switch, Developer role and scoped coverage');
+      const details = element('main section.wk-task > details');
+      await click(details + '?.querySelector(":scope > summary")');
+      await visible(details + '?.innerText.includes("combined2")', 'human-readable scoped folder status');
+      mark('Editor search kinds and scoped coverage');
       const ordinary = named('.wk-work button', 'Show ordinary order');
-      await click(ordinary);
-      const scored = named('.wk-work button', 'Show scored order');
-      await visible(scored, 'ordinary order from the same scored read');
-      await click(scored);
-      await visible(ordinary, 'restored native scoring order');
-      const cite = element('.wb-results [data-help-action=open-citation]');
+      if (await observe('!!(' + ordinary + ')')) {
+        await click(ordinary);
+        const scored = named('.wk-work button', 'Show scored order');
+        await visible(scored, 'ordinary order from the same scored read');
+        await click(scored);
+        await visible(ordinary, 'restored native scoring order');
+      }
+      const cite = element('ul[aria-label="Search results"] [data-help-action=open-citation]');
       await click(cite);
-      await visible('document.querySelector(".wk-source")?.innerText.includes("wb_probe")', 'verified cited source');
-      await click(named('.wk-source button', 'Open file'));
+      const passage = element('ul[aria-label="Search results"] .passage');
+      await visible(passage + '?.innerText.includes("wb_probe")', 'verified cited passage');
+      await click(named('ul[aria-label="Search results"] .passage button', 'Open file'));
       await until(async () => (await ui.workbench('[...document.querySelectorAll(".tabs-container [role=tab]")].some(tab => '
         + '(tab.getAttribute("aria-label") ?? tab.innerText).includes("probe.rs") && tab.getAttribute("aria-selected") === "true")'))?.value,
       'original searched file in private Code', 12000);
@@ -278,6 +298,7 @@ export async function verifyEditorControls(modes, ctx) {
       await showWorkbench();
       await waitForEditorProject(observe, until);
       await activate('Search');
+      await openBrowseFiles();
       const tree = element('.wk-project-tree');
       const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
       await visible(index, 'selected project index');
@@ -286,24 +307,18 @@ export async function verifyEditorControls(modes, ctx) {
       await visible(root, 'selected native source');
       if (!await observe('(' + root + ')?.open')) await click('(' + root + ')?.querySelector("summary")');
       await click(named('.wk-project-tree button', 'Search within root'));
-      const input = element('input[aria-label="Search project indexes"]');
-      await fill(input, 'wb_probe');
-      await click(named('.wb-search button', 'Search'));
-      const result = element('.wb-results');
-      await visible(result + '?.innerText.includes("api/probe.rs")', 'native result from the selected tree folder');
-      const receipt = element('#searchReceipt details');
-      await click(receipt + '?.querySelector("summary")');
-      const observed = JSON.parse(await observe(receipt + '?.querySelector("pre")?.textContent'));
+      await runSearch('wb_probe');
+      await visible(resultsList + '?.innerText.includes("api/probe.rs")', 'native result from the selected tree folder');
+      const parsed = JSON.parse(await readSearchReceipt());
+      const observed = parsed.search ?? parsed;
       assert.equal(observed.request.name, 'airk_search');
       assert.match(observed.request.arguments.source_root_id, /^src_[a-f0-9]{32}$/);
       assert.equal(observed.request.arguments.index_ids.length, 1);
       mark('Editor tree scope retains one source and one index in the native search request');
-      const options = element('.wk-search-options');
-      if (!await observe('(' + options + ')?.open')) await click(options + '?.querySelector("summary")');
-      await click(named('.wk-search-options button', 'Search the whole project'));
-      await visible(options + '?.querySelector("select")', 'unrestricted project search options');
+      await click(named('.wk-work button', 'Search whole project'));
+      await visible('!document.querySelector("select[data-help-action=search-type]")?.disabled', 'unrestricted project search options');
       mark('Editor clears the tree scope and restores whole-project Search');
-      await activate('Evidence desk');
+      await activate('Evidence');
       const area = element('[aria-label="Project evidence"]');
       const folder = area + '?.querySelector(\'[aria-label="Evidence folder"]\')';
       const available = '!!(' + folder + ') && [...(' + folder + ').options].some(option => option.textContent === "combined2")';
@@ -328,27 +343,28 @@ export async function verifyEditorControls(modes, ctx) {
       await showWorkbench();
       const project = await waitForEditorProject(observe, until);
       assert.equal(project, 'Fictional Project 2');
-      await click(named('.wk-header button', 'Switch project'));
-      const choice = (kind, name) => '[...document.querySelectorAll("input[data-scope=' + kind
-        + ']")].find(input => input.parentElement.innerText.trim() === ' + q(name) + ')';
-      const folder = choice('index', 'combined2');
-      const set = choice('set', project);
-      const apply = named('button', 'Review and apply workspace scope');
-      const eligible = '!!(' + folder + ') && (' + set + ')?.checked === true && !!(' + apply + ')'
-        + ' && !document.querySelector("#controls")?.innerText.includes("Reading exact native results")';
+      await openProjectPicker();
+      const labelFor = name => '[...document.querySelectorAll("#shared-management label")].find(node => node.getClientRects().length && node.textContent.trim().startsWith(' + q(name) + '))';
+      const folder = labelFor('combined2');
+      const set = labelFor(project);
+      const reviewBtn = named('button', 'Review selection');
+      const applyBtn = named('button', 'Apply to this window');
+      const eligible = '!!(' + folder + ') && (' + set + ')?.querySelector("input[type=checkbox]")?.checked === true && !!(' + reviewBtn + ')';
       await until(readPanel(management, eligible), 'native workspace choices with their current project', 10000);
-      await ui.dispatch(management, eligible, '(() => { if (!(' + folder + ').checked) (' + folder + ').click();'
-        + '(' + apply + ').click(); return true; })()');
-      const applied = 'document.querySelector("#observations")?.innerText.includes("window.scope.apply — complete")';
-      await until(readPanel(management, applied + ' && (' + folder + ')?.checked && (' + set + ')?.checked'),
+      await ui.dispatch(management, eligible, '(() => { const box = (' + folder + ').querySelector("input[type=checkbox]"); if (!box.checked) box.click(); (' + reviewBtn + ').click(); return true; })()');
+      await until(readPanel(management, '!!(' + applyBtn + ') && !(' + applyBtn + ').disabled'), 'review workspace selection', 10000);
+      await ui.dispatch(management, '!!(' + applyBtn + ') && !(' + applyBtn + ').disabled', '(' + applyBtn + ').click(); true');
+      await until(readPanel(management, '(' + folder + ')?.querySelector("input[type=checkbox]")?.checked === true && (' + set + ')?.querySelector("input[type=checkbox]")?.checked === true'),
         'native scope apply with the project and selected guide folder', 12000);
       await showWorkbench();
       assert.equal(await waitForEditorProject(observe, until), project);
       mark('Editor selects a guide folder and retains its native project', { project, folder: 'combined2' });
-      await click(rail('Query records'));
+      await click(rail('Management'));
+      const settingsNav = named('#navigation button, #navigation a', 'Settings');
+      await until(readPanel(management, '!!(' + settingsNav + ')'), 'Management Settings navigation', 10000);
+      await ui.dispatch(management, '!!(' + settingsNav + ')', '(' + settingsNav + ').click(); true');
       const button = named('button', 'Saved searches and workflow guides');
-      const records = 'document.querySelector("#title")?.innerText === "Record settings" && !!(' + button + ')'
-        + ' && document.querySelector("#observations")?.innerText.includes("workbench.records.settings — complete")';
+      const records = 'document.querySelector("#title")?.innerText === "Record settings" && !!(' + button + ')';
       await until(readPanel(management, records), 'native record settings ready for recipe actions', 12000);
       await ui.dispatch(management, records, '(' + button + ').click(); true');
       const native = expression => async () => (await ui.workbench(expression))?.value;

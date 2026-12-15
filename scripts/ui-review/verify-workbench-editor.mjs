@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 import helpers from '../editor-ui.cjs';
 import { seedSweepFiles } from './workbench-browser-control-sweep.mjs';
-import { verifyEditorControls } from './workbench-editor-control-sweep.mjs';
+import { verifyEditorControls, waitForEditorProject } from './workbench-editor-control-sweep.mjs';
 import { run as seedBrowserRecipes } from './verify-workbench-browser.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -186,24 +186,28 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await click(palette);
     await visible('document.body.dataset.airkAppearance === "dark"', 'dark Workbench palette');
     checks.push(step);
-    const query = one('.wk-main .wb-form input[type=search]');
-    const hasProject = one('.wk-breadcrumb strong') + '?.textContent';
-    await visible(hasProject + ' && ' + hasProject + ' !== "Select a workspace"', 'admitted project');
+    const query = one('form[role=search] input[type=search]');
+    await waitForEditorProject(observe, until);
     step = 'Search the selected project for the seeded passage';
     await fill(query, 'wb_probe');
-    await click(one('.wk-main .wb-form button[type=submit]'));
+    await click(one('form[role=search] button[type=submit]'));
     const fixturePath = 'api/probe.rs';
-    await visible(one('.wb-results') + '?.innerText.includes(' + q(fixturePath) + ')', 'fixture result');
-    await click(one('#searchReceipt details summary'));
-    const searchReceipt = await observe(one('#searchReceipt pre') + '?.textContent');
+    const resultsList = one('ul[aria-label="Search results"]');
+    await visible(resultsList + '?.innerText.includes(' + q(fixturePath) + ')', 'fixture result');
+    const searchDetails = one('main section.wk-task > details');
+    await click(searchDetails + '?.querySelector(":scope > summary")');
+    const techDetails = searchDetails + '?.querySelector("details.airk-technical-details")';
+    await click(techDetails + '?.querySelector("summary")');
+    const searchReceipt = await observe(techDetails + '?.querySelector("pre")?.textContent');
     assert.ok(searchReceipt?.includes(fixturePath), 'Retained native receipt omitted the displayed path');
     checks.push(step, { search_response_sha256: createHash('sha256').update(searchReceipt).digest('hex') });
-    await click(one('#searchReceipt details summary'));
+    await click(searchDetails + '?.querySelector(":scope > summary")');
     step = 'Inspect the indexed search passage';
-    await click(one('.wb-results [data-help-action=open-citation]'));
-    await visible(one('.wk-source') + '?.innerText.includes("wb_probe")', 'the indexed passage');
+    await click(one('ul[aria-label="Search results"] [data-help-action=open-citation]'));
+    await visible(one('ul[aria-label="Search results"] .passage') + '?.innerText.includes("wb_probe")', 'the indexed passage');
+    await click(exact('ul[aria-label="Search results"] .passage button', 'Close'));
     checks.push(step);
-    const addPassage = one('.wb-results .wk-result-add');
+    const addPassage = one('ul[aria-label="Search results"] .wk-result-add');
     await click(addPassage);
     await visible(addPassage + '?.getAttribute("aria-pressed") === "true"', 'retained indexed passage');
     checks.push('Add the verified search passage to the draft');
@@ -222,7 +226,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         step = 'Deliver a complete retained Workbench export through ' + delivery;
         try {
           if (delivery.startsWith('Copy') && process.env.AIRK_VERIFY_DESKTOP_CLIPBOARD !== '1') continue;
-          await click(exact('.wk-work button', 'Export search results'));
+          if (!await observe(searchDetails + '?.open')) await click(searchDetails + '?.querySelector(":scope > summary")');
+          await click(exact('main section.wk-task > details button', 'Export…'));
           await quickPick('Complete retained result', 'Workbench export');
           await quickPick(delivery, 'Copy or save Workbench export');
           const count = process.env.AIRK_VERIFY_DESKTOP_CLIPBOARD === '1' ? index + 1 : index - 1;
@@ -271,7 +276,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       }
     }
     step = 'Export the scoped retained result and select rows';
-    await click(exact('.wk-work button', 'Export search results'));
+    if (!await observe(searchDetails + '?.open')) await click(searchDetails + '?.querySelector(":scope > summary")');
+    await click(exact('main section.wk-task > details button', 'Export…'));
     await until(outside('!!(' + exact('.quick-input-widget [role=option]', 'Select rows') + ')'), 'native export scope', 10000);
     await ui.quickPick('Select rows', 'Workbench export');
     await until(outside(one('.quick-input-widget .quick-input-title') + '?.textContent.includes("Choose the loaded rows")'), 'native export rows', 12000);
@@ -290,18 +296,19 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await until(outside('!document.querySelector(".quick-input-widget input:focus")'), 'return to Workbench after export cancellation', 8000);
     checks.push('Cancel export returns to Workbench without delivering bytes');
-    step = 'Read Evidence desk in the current window scope';
-    const rail = label => exact('.wk-rail nav button, .wk-rail nav a', label);
-    await click(rail('Evidence desk'));
-    await visible(one('.wk-rail [aria-current=page][aria-label="Evidence desk"]'), 'active Evidence desk');
+    step = 'Read Evidence in the current window scope';
+    const rail = label => '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(node => node.getClientRects().length && node.querySelector(".wk-nav-label")?.textContent.trim() === ' + q(label) + ')';
+    const activeRail = label => '(' + rail(label) + ')?.getAttribute("aria-current") === "page"';
+    await click(rail('Evidence'));
+    await visible(activeRail('Evidence'), 'active Evidence');
     const evidenceForm = one('.wk-work form:has(select):has(input)');
     await fill(evidenceForm + '.querySelector("input")', 'wb_probe');
     await click(evidenceForm + '.querySelector("button[type=submit]")');
     await visible(one('.wk-work') + '?.innerText.includes(' + q(fixturePath) + ')', 'scoped Evidence result');
     checks.push(step);
-    await click(rail('Local records'));
-    await visible(one('.wk-rail [aria-current=page][aria-label="Local records"]'), 'active Local records');
-    checks.push('Local records opens under its own route');
+    await click(rail('Records'));
+    await visible(activeRail('Records'), 'active Records');
+    checks.push('Records opens under its own route');
 
     step = 'Confirm and reopen an actual saved review';
     const review = one('[aria-label="Review decisions"]');
@@ -362,85 +369,96 @@ export async function run({ entry, project, client, control, folder, catalogRoot
 
     if (peer) {
       step = 'Preview and send to the deterministic editor peer';
-      await click(rail('Conversation'));
-      await click(exact('summary', 'Client, folder and instructions'));
-      await click(one('[data-action="composer.clients"]'));
-      const chooser = one('#client');
-      await visible(chooser + '?.options.length > 1', 'deterministic editor picker');
+      const collapsed = one('.chat-closed button');
+      if (await observe('Boolean(' + collapsed + ')')) await click(collapsed);
+      await click(one('[data-help-action=check-helper]'));
+      const chooser = one('select[data-help-action=client]');
+      await visible('[...(' + chooser + '?.options ?? [])].some(option => option.value === "claude")', 'deterministic editor picker');
       const choose = (target, value) => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
         '(() => { const field = ' + target + '; field.value = ' + q(value) +
         '; field.dispatchEvent(new Event("change", { bubbles: true })); return true; })()');
       await choose(chooser, 'claude');
-      const permission = one('.wk-permissions');
-      if (!await observe(permission + '?.open')) await click(permission + '.querySelector("summary")');
-      await visible(one('#permissionLevel') + '?.getClientRects().length', 'native editing policy selector');
-      await choose(one('#permissionLevel'), 'ask_before_editing');
-      await visible(permission + '?.innerText.includes("Ask before editing")', 'reviewed Ask before editing policy');
+      const level = one('select[data-help-action=permission-level]');
+      await visible(level + '?.getClientRects().length', 'native editing policy selector');
+      await choose(level, 'ask_before_editing');
+      const options = one('details.wk-conversation-options');
+      if (!await observe(options + '?.open')) await click(options + '.querySelector("summary")');
+      await visible(options + '?.innerText.includes("In effect: Ask before editing.")', 'reviewed Ask before editing policy');
+      const ackButton = exact('.wk-agent button', 'I acknowledge the Full access risk');
+      const saveButton = exact('.wk-conversation-options button', 'Save for this agent');
+      const clearButton = exact('.wk-conversation-options button', 'Clear saved level');
+      const revokeButton = exact('.wk-conversation-options button', 'Revoke Full access acknowledgement');
       if (finalControls) {
-        await choose(one('#permissionLevel'), 'full_access');
-        await visible(one('#ackFull') + '?.hidden === false', 'native Full access draft requires acknowledgement');
-        await choose(one('#permissionLevel'), 'ask_before_editing');
-        await visible(one('#ackFull') + '?.hidden === true && ' + one('#levelSource') + '?.textContent.includes("Ask before editing")',
+        await choose(level, 'full_access');
+        await visible('!!(' + ackButton + ')', 'native Full access draft requires acknowledgement');
+        await choose(level, 'ask_before_editing');
+        await visible('!(' + ackButton + ') && ' + options + '?.innerText.includes("Ask before editing")',
           'native Ask preference returned before Save');
-        await click(one('[data-action="composer.saveLevel"]'));
-        await visible('!' + one('#clearLevel') + '.hidden', 'persisted editing level');
+        await click(saveButton);
+        await visible('!!(' + clearButton + ')', 'persisted editing level');
         checks.push('Save for this agent persists Ask before editing');
-        await click(one('#clearLevel'));
-        await visible(one('#clearLevel') + '?.hidden', 'cleared editing level');
+        await click(clearButton);
+        await visible('!(' + clearButton + ')', 'cleared editing level');
         checks.push('Clear saved level clears the native agent preference');
-        await choose(one('#permissionLevel'), 'ask_before_editing');
-        await visible(one('#levelSource') + '?.textContent.includes("Ask before editing")', 'native Ask before editing access');
+        await choose(level, 'ask_before_editing');
+        await visible(options + '?.innerText.includes("In effect: Ask before editing.")', 'native Ask before editing access');
         checks.push('Editing level picker applies verified Ask before editing');
       }
-      await choose(one('#prompt'), 'Check the isolated fixture.');
-      await visible(one('#send') + '?.disabled', 'Send remains disabled before a verified preview');
-      await click(one('#previewOutgoing'));
-      await visible(one('.wk-packet') + '?.innerText.includes("Check the isolated fixture.") && !' + one('#send') + '.disabled',
+      const prompt = one('textarea[data-help-action=message]');
+      const prepare = one('[data-help-action=prepare-turn]');
+      const send = one('[data-help-action=send-turn]');
+      await fill(prompt, 'Check the isolated fixture.');
+      await visible(send + '?.disabled', 'Send remains disabled before a verified preview');
+      await click(prepare);
+      await visible(one('section[aria-label="Outgoing message"]') + '?.innerText.includes("Check the isolated fixture.") && !' + send + '.disabled',
         'frozen outgoing prompt');
+      if (finalControls) {
+        await visible(one('.wk-agent dl.reviewed') + '?.innerText.includes("Off. The terminal Workbench can allow them with /subagents on.")',
+          'sub-agents off note in review');
+        checks.push('Editor turns keep sub-agents off and state the terminal command in the review');
+      }
       checks.push('Preview shows the frozen message for the deterministic recipient');
-      await click(one('#send'));
-      await visible(one('.wk-agent') + '?.innerText.includes("fixture cwd verified")', 'deterministic native reply');
+      await click(send);
+      await visible(one('[aria-label="Current turn"]') + '?.innerText.includes("fixture cwd verified")', 'deterministic native reply');
       checks.push('Send reaches only the deterministic peer in the reviewed folder');
       if (finalControls) {
-        await click(exact('.wk-agent button', 'Tool activity'));
-        await visible(one('.wk-agent') + '?.innerText.includes("Tool activity")', 'deterministic tool activity');
-        await click(one('[data-action="composer.permissions"]'));
-        await visible(one('.wk-agent') + '?.innerText.includes("fixture cwd verified") || !' + one('#approvalPanel') + '?.hidden',
-          'live turn remains available after checking permissions');
-        assert.equal(await observe(one('#approvalRows') + '?.children.length'), 0);
-        checks.push('Tool activity and Check pending permissions observe the deterministic turn without a pending write prompt');
+        const agentTab = label => '[...document.querySelectorAll(".wk-agent-tabs button")].find(node => node.getClientRects().length && (node.textContent.trim() === '
+          + q(label) + ' || node.textContent.trim().startsWith(' + q(label + ' (') + ')))';
+        await click(agentTab('Tool activity'));
+        await visible(one('section[aria-label="Recorded tool activity"]'), 'deterministic tool activity');
+        await click(agentTab('Conversation'));
+        await visible(one('[aria-label="Current turn"]') + '?.innerText.includes("fixture cwd verified")',
+          'live turn remains available after viewing Tool activity');
+        assert.equal(await observe('!!document.querySelector(\'[aria-label="Permission request"]\')'), false);
+        checks.push('Tool activity observes the deterministic turn without a pending write prompt');
       }
-      await click(one('#stop'));
-      await visible(one('#stop') + '?.disabled', 'settled deterministic turn');
+      const stop = one('[data-help-action=stop-turn]');
+      await click(stop);
+      await visible('!(' + stop + ') || (' + stop + ').disabled', 'settled deterministic turn');
       checks.push('Stop settles the addressed deterministic turn');
 
       step = 'Full access confirmation and acknowledgement';
-      if (!await observe(permission + '?.open')) await click(permission + '.querySelector("summary")');
-      await choose(one('#permissionLevel'), 'full_access');
-      await click(one('#ackFull'));
+      await choose(level, 'full_access');
+      await click(ackButton);
       const warning = 'Full access lets the agent edit files';
       await until(outside(one('.monaco-dialog-box') + '?.innerText.includes(' + q(warning) + ')'), 'trusted Full access modal', 10000);
       await ui.confirm('Cancel', [warning]);
-      await visible('!' + one('#ackFull') + '.hidden', 'cancel retains the unacknowledged policy');
+      await visible('!!(' + ackButton + ')', 'cancel retains the unacknowledged policy');
       checks.push('Cancel leaves Full access unacknowledged');
-      await click(one('#ackFull'));
+      await click(ackButton);
       await ui.confirm('Acknowledge Full access', [warning]);
-      await visible('!' + one('#revokeFull') + '.hidden', 'accepted Full access policy');
+      if (!await observe(options + '?.open')) await click(options + '.querySelector("summary")');
+      await visible('!!(' + revokeButton + ')', 'accepted Full access policy');
       checks.push('Confirm acknowledges Full access in the private native policy');
-      await click(one('#revokeFull'));
-      await visible('!' + one('#ackFull') + '.hidden', 'revoked Full access policy');
+      await click(revokeButton);
+      await visible('!!(' + ackButton + ')', 'revoked Full access policy');
       checks.push('Revoke removes Full access acknowledgement');
       if (finalControls) {
-        const children = '[...document.querySelectorAll("label")].find(node => node.innerText.trim() === "Allow sub-agents")?.querySelector("input")';
-        assert.deepEqual(await observe('({ disabled: (' + children + ')?.disabled, checked: (' + children + ')?.checked })'),
-          { disabled: true, checked: false });
-        checks.push('Editor turns explicitly keep Allow sub-agents unavailable');
-        const tools = exact('summary', 'Client, folder and instructions');
-        if (!await observe('(' + tools + ')?.parentElement.open')) await click(tools);
-        await click(one('#helpChat'));
-        await visible(one('#helpChatPolicy') + '?.innerText.includes("Read only. Release documentation only.")', 'read-only Help policy');
-        await click(one('#previewOutgoing'));
-        await visible(one('#send') + '?.disabled', 'read-only Help cannot Send through the deterministic fixture');
+        if (!await observe(options + '?.open')) await click(options + '.querySelector("summary")');
+        await choose(one('select[data-help-action=activity-skill]'), 'Help chat');
+        await visible(one('.wk-agent') + '?.innerText.includes("Read only. Release documentation only.")', 'read-only Help policy');
+        await click(prepare);
+        await visible(send + '?.disabled', 'read-only Help cannot Send through the deterministic fixture');
         checks.push('Read-only Help displays the documentation-only boundary with no Send');
       }
     }

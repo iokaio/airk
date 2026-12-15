@@ -7,12 +7,14 @@ import { waitForEditorProject } from './workbench-editor-control-sweep.mjs';
 import { person } from '../../packages/admin/test/person.mjs';
 import helpers from '../editor-ui.cjs';
 
-test('Code sweep waits through the placeholder for the admitted project breadcrumb', { skip: browserSkip }, async () => {
+test('Code sweep waits through the loading Project menu for the admitted project', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
     const { frameTree } = await browser.call('Page.getFrameTree');
+    // The shared Workbench page names the project in its Project menu, which says "Loading…" until the catalog arrives.
     await browser.call('Page.setDocumentContent', { frameId: frameTree.frame.id,
-      html: '<div class="wk-breadcrumb"><strong>Select a workspace</strong></div>' });
+      html: '<div class="wk-shell wk-page"><aside class="wk-rail"><div class="project-pick"><span>Project</span>'
+        + '<select aria-label="Project" disabled><option>Loading…</option></select></div></aside></div>' });
     const placeholder = Promise.withResolvers();
     const named = waitForEditorProject(async expression => {
       const value = await browser.evaluate(expression);
@@ -20,7 +22,13 @@ test('Code sweep waits through the placeholder for the admitted project breadcru
       return value;
     }, helpers.until);
     await placeholder.promise;
-    await browser.evaluate('document.querySelector("strong").innerText = "Fictional Project 2"');
+    await browser.evaluate(`(() => {
+      const select = document.querySelector('select[aria-label="Project"]');
+      select.disabled = false;
+      select.innerHTML = '<option value="prj_1">Fictional Project 1</option><option value="prj_2">Fictional Project 2</option>';
+      select.value = 'prj_2';
+      return true;
+    })()`);
     assert.equal(await named, 'Fictional Project 2');
   } finally { await browser.close(); }
 });

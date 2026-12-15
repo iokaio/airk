@@ -14,36 +14,46 @@ export const reviewBoards={
   '14':{name:'14-writer-approve-wording',folder:1,agent:'claude',activity:'Writer',flow:'wording',step:'decision'},
 };
 
+const railAlias = {
+  'Evidence desk': 'Evidence', Briefs: 'Context', Conflicts: 'Context',
+  'Run activity': 'Activity', 'Change reports': 'Activity',
+  'Local records': 'Records', 'Query records': 'Records', Indexes: 'Management',
+};
+
 export async function captureEditorReview({board,manuscript,payout,fixtureRoot,read,until,click,input,act,one,many,byText,
   search,result,ui,eventually,photograph}) {
   const q=JSON.stringify;
-  const controls={'[data-help-action=message]':'#prompt','[data-help-action=prepare-turn]':'#previewOutgoing',
-    '[data-help-action=send-turn]':'#send','[aria-label="Attachment text"]':'.wk-packet-exact pre'};
-  const selector=css=>one(controls[css] ?? css);
-  const enter=(css,value,event='input')=>input(selector(css),value,css==='[data-help-action=message]'?'change':event);
-  async function navigate(label) { await click(byText('.wk-rail nav button',label)); }
+  const selector=css=>one(css);
+  const enter=(css,value,event='input')=>input(selector(css),value,event);
+  async function navigate(label) {
+    const target=railAlias[label] ?? label;
+    await click('[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(el=>el.querySelector(".wk-nav-label")?.textContent.trim()==='+q(target)+')');
+  }
+  async function openAgentTab(label) {
+    await click('[...document.querySelectorAll(".wk-agent-tabs button")].find(el=>el.textContent.trim()==='+q(label)+' || el.textContent.trim().startsWith('+q(label+' (')+'))');
+  }
   let kind='passages',last='';
   async function addSource(query,file,nextKind='passages',indexName) {
+    await navigate('Search');
+    const kindField='select[data-help-action=search-type]';
     if (kind!==nextKind) {
-      await click(one('.wk-search-options>summary'));
-      await input(one('.wk-search-options label:first-of-type select'),nextKind,'change');
-      await click(one('.wk-search-options>summary'));
+      await input(one(kindField),nextKind,'change');
       kind=nextKind;last='';
     }
     if (board.flow==='patch' && file==='reviews/exporter-tests.txt') {
       // Enqueue returns before publication. Only repeat the scoped read, never either Management action.
-      await enter('.wb-form input',query);
-      const submit=one('.wb-form button[type=submit]');
+      await enter('form[role=search] input[type=search]',query);
+      const submit=one('form[role=search] button[type=submit]');
       await eventually(async()=>{
         if(await read('!!('+result(file)+')')) return true;
         if(await read(submit+' && !'+submit+'.disabled && '+submit+'.getAttribute("aria-disabled")!=="true"')) {
-          await act(submit+' && !'+submit+'.disabled',one('.wb-form')+'.requestSubmit()');
+          await act(submit+' && !'+submit+'.disabled',one('form[role=search]')+'.requestSubmit()');
         }
         return false;
       },'publication of the indexed exporter log');
       last=query;
     } else if (query!==last || !await read('!!('+result(file)+')')) {await search(query);last=query;}
-    const rows=many('.wb-results .wb-citation')+'.filter(el=>el.querySelector(".wb-locator")?.textContent.includes('+q(file)+'))';
+    const rows=many('ul[aria-label="Search results"] .wb-citation')+'.filter(el=>el.querySelector(".wb-locator")?.textContent.includes('+q(file)+'))';
     const match=rows+'.find(el=>!el.querySelector(".wk-result-add[aria-pressed=true]")'
       +(indexName?' && el.querySelector(".wb-locator").textContent.includes('+q(indexName)+')':'')+')';
     const candidate=await read('!!('+match+')');
@@ -55,10 +65,8 @@ export async function captureEditorReview({board,manuscript,payout,fixtureRoot,r
     await click(button);
     await until(rows+'.some(el=>el.querySelector(".wk-result-add[aria-pressed=true]"))');
   }
-  async function useRole(role) {
-    await click(one('.wk-search-options>summary'));
-    await input(one('.wk-search-options label:last-child select'),role,'change');
-    await click(one('.wk-search-options>summary'));
+  async function useRole(_role) {
+    // Shared Search has no role picker.
   }
   async function confirm(label) {
     const shell='!!document.querySelector(".monaco-workbench")';
@@ -72,6 +80,7 @@ export async function captureEditorReview({board,manuscript,payout,fixtureRoot,r
     await ui.dispatch(shell,'!!('+button+')','(()=>{('+button+').click();return true})()','page');
   }
   async function publishExporter() {
+    if (!await read('!!document.querySelector(".wk-project-tree")')) await click(one('button[data-help-action=browse-files]'));
     const branch=many('.wk-tree-node')+'.find(el=>el.querySelector(":scope>summary")?.innerText.includes("Exporter"))';
     await act(branch,'('+branch+').open=true');
     const manage='[...('+branch+').querySelectorAll(":scope>button")].find(el=>el.getAttribute("aria-label")==="Manage index")';
@@ -87,13 +96,20 @@ export async function captureEditorReview({board,manuscript,payout,fixtureRoot,r
       assert.ok(reply.ok && (operation!=='jobs.enqueue' || reply.result?.job?.id),'Expected the native success receipt for '+operation);
     }
     await ui.dispatch(screen,'!!('+button('Return to Workbench')+')','(()=>{('+button('Return to Workbench')+').click();return true})()');
-    await until(one('.wk-breadcrumb')+'?.innerText.includes("Payout CSV")');last='';
+    await until('document.querySelector(\'.project-pick select[aria-label="Project"]\')?.selectedOptions[0]?.textContent.includes("Payout CSV")');last='';
   }
-  const refreshWitnessedActivity=async()=>{
+  const refreshWitnessedActivity=async(changed=[])=>{
+    await openAgentTab('Tool activity');
     const block=one('[aria-label="Recorded tool activity"]');
-    await click('('+block+')?.querySelector("header button")');
-    await until(block+'?.innerText.includes("Command started") && '+block+'?.innerText.includes("Agent statement recorded") && /Command (exited|ended)/.test('+block+'?.innerText)');
-    assert.deepEqual(await read('[...'+block+'.querySelectorAll(".wk-witness")].map(row=>row.textContent)'),['Workbench','Client reported','Workbench']);
+    await until(block);
+    const details=block+'.querySelector(":scope > details")';
+    await until(details);
+    if (!await read(details+'.open')) await click(details+'.querySelector(":scope > summary")');
+    const refresh='[...'+details+'.querySelectorAll("button")].find(button=>button.textContent.trim()==="Refresh")';
+    await click(refresh);
+    await until(block+'?.getAttribute("aria-busy")==="false" && '+block+'?.innerText.includes("Command started") && '+block+'?.innerText.includes("Agent statement recorded") && /Command (exited|ended)/.test('+block+'?.innerText)');
+    const witnesses=await read('[...'+details+'.querySelectorAll("ol.detail-list li")].map(item=>item.textContent.split(" · ")[0])');
+    assert.deepEqual(witnesses,['Seen by Workbench','Client reported','Seen by Workbench',...changed.map(()=>'Seen by Workbench'),...(changed.length?['Seen by Workbench']:[])]);
     return block;
   };
   const journeys=reviewBoardJourneys({manuscript,payout,fixtureRoot,read,interact:expression=>act(one('.wk-shell'),expression),until,selector,navigation:navigate,useRole,

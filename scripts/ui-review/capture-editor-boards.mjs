@@ -118,23 +118,35 @@ async function run(id) {
   const click=target=>act(target+' && !('+target+').disabled','('+target+').click()');
   const input=(target,value,event)=>act(target+' && !('+target+').disabled','const el='+target+';el.value='+q(value)+';el.dispatchEvent(new Event('+q(event)+',{bubbles:true}))');
   const byText=(css,text)=>many(css)+'.find(el=>el.textContent.trim()==='+q(text)+')';
+  const navLink=label=>'[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(el=>el.querySelector(".wk-nav-label")?.textContent.trim()==='+q(label)+')';
+  const readSearchReceipt=async()=>{
+    const details=one('main section.wk-task > details');
+    if(!await read('!!('+details+')')) return undefined;
+    const wasOpen=await read(details+'.open');
+    if(!wasOpen) await click(details+'.querySelector(":scope > summary")');
+    const tech=details+'.querySelector("details.airk-technical-details")';
+    if(await read('!!('+tech+') && !'+tech+'.open')) await click(tech+'.querySelector("summary")');
+    const text=await read(tech+'?.querySelector("pre")?.textContent');
+    if(!wasOpen) await click(details+'.querySelector(":scope > summary")');
+    return text;
+  };
   async function search(query) {
-    await input(one('.wb-form input'),query,'input');
-    const submit=one('.wb-form button[type=submit]');
-    await act(submit+' && !'+submit+'.disabled && '+submit+'.getAttribute("aria-disabled")!=="true"',one('.wb-form')+'.requestSubmit()');
-    await until(one('.wb-status')+'?.dataset.query==='+q(query)+' && '+many('.wb-results .wk-result-title')+'.length>0');
+    await input(one('form[role=search] input[type=search]'),query,'input');
+    const submit=one('form[role=search] button[type=submit]');
+    await act(submit+' && !'+submit+'.disabled && '+submit+'.getAttribute("aria-disabled")!=="true"',one('form[role=search]')+'.requestSubmit()');
+    await until('!document.querySelector("[data-help-action=search]:disabled") && '+many('ul[aria-label="Search results"] .wk-result-title')+'.length>0');
     if (id==='09') {
-      const receipt=await read('document.querySelector("#searchReceipt pre")?.textContent');
+      const receipt=await readSearchReceipt();
       assert.ok(receipt,'Expected the completed QA native search receipt');
-      const disclosure=await read('({status:document.querySelector(".wb-status").textContent,coverage:[...([...document.querySelectorAll("details")].find(d=>d.querySelector(":scope>summary")?.textContent==="Coverage by index")?.querySelectorAll("li")??[])].map(row=>row.textContent),rows:[...document.querySelectorAll(".wb-results .wb-locator")].map(x=>x.textContent)})');
+      const disclosure=await read('({status:document.querySelector(".wk-task .results-head [role=status]")?.textContent,coverage:[...document.querySelectorAll("main section.wk-task > details li")].map(row=>row.textContent),rows:[...document.querySelectorAll(\'ul[aria-label="Search results"] .wb-locator\')].map(x=>x.textContent)})');
       await writeFile(path.join(raw,id+'-search-receipt.json'),JSON.stringify({receipt:JSON.parse(receipt),disclosure},null,2));
     }
   }
-  const result=file=>many('.wb-results .wb-citation')+'.find(el=>el.querySelector(".wb-locator")?.textContent.includes('+q(file)+'))';
+  const result=file=>many('ul[aria-label="Search results"] .wb-citation')+'.find(el=>el.querySelector(".wb-locator")?.textContent.includes('+q(file)+'))';
   async function retain(file) {
     // Search has settled before retaining a row. A partial native result may legitimately omit it.
     if (!await read('!!('+result(file)+')')) {
-      const receipt=await read('document.querySelector("#searchReceipt pre")?.textContent');
+      const receipt=await readSearchReceipt();
       assert.ok(receipt,'The completed search must expose its native request and result');
       await writeFile(path.join(raw,id+'-missing-result.json'),receipt);
       throw Error('The completed search did not return the fixture row '+file);
@@ -152,25 +164,21 @@ async function run(id) {
     const accepted=await readFile(path.resolve('docs/campaigns/workbench-v2/design/images2',name+'.png'));
     const width=accepted.readUInt32BE(16),height=accepted.readUInt32BE(20);
     await host.client.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
-    const liveProject='document.querySelector(".wk-breadcrumb")?.innerText.includes('+q(projectName)+')';
+    const liveProject='document.querySelector(\'.project-pick select[aria-label="Project"]\')?.selectedOptions[0]?.textContent.includes('+q(projectName)+')';
     await until(liveProject);
-    await click(byText('summary','Client, folder and instructions'));
-    await click(one('[data-action="composer.clients"]'));
+    await click(one('[data-help-action=check-helper]'));
     const {agent,activity}=board;
-    await until(many('#client option')+'.some(el=>el.value==='+q(agent)+')');
-    await input(one('#client'),agent,'change');
-    await click(byText('#instructions summary','Release instructions'));
-    await until(many('#releaseActivity option')+'.some(el=>el.value.toLowerCase()==='+q(activity.toLowerCase())+')');
-    const skill=await read(many('#releaseActivity option')+'.find(el=>el.value.toLowerCase()==='+q(activity.toLowerCase())+').value');
-    await input(one('#releaseActivity'),skill,'change');
-    await click(one('#useRelease'));
-    await until(one('#skillName')+'.value==='+q(skill));
-    await click(byText('summary','Client, folder and instructions'));
-    await click(one('.wk-permissions > summary'));
-    await until(many('#permissionLevel option')+'.some(el=>el.value==="ask_before_editing")');
-    await input(one('#permissionLevel'),'ask_before_editing','change');
-    await until(one('.wk-permissions > summary')+'.textContent.includes("Ask before editing")');
-    await click(one('.wk-permissions > summary'));
+    await until(many('select[data-help-action=client] option')+'.some(el=>el.value==='+q(agent)+')');
+    await input(one('select[data-help-action=client]'),agent,'change');
+    await until(many('select[data-help-action=permission-level] option')+'.some(el=>el.value==="ask_before_editing")');
+    await input(one('select[data-help-action=permission-level]'),'ask_before_editing','change');
+    const drawer=one('details.wk-conversation-options');
+    if(!await read(drawer+'?.open')) await click(drawer+'.querySelector(":scope > summary")');
+    await until(drawer+'?.textContent.includes("In effect: Ask before editing.")');
+    await until(many('select[data-help-action=activity-skill] option')+'.some(el=>el.value.toLowerCase()==='+q(activity.toLowerCase())+')');
+    const skill=await read(many('select[data-help-action=activity-skill] option')+'.find(el=>el.value.toLowerCase()==='+q(activity.toLowerCase())+').value');
+    await input(one('select[data-help-action=activity-skill]'),skill,'change');
+    await click(drawer+'.querySelector(":scope > summary")');
     async function photograph(recorded) {
       const file=name+'-vscode';
       const rect='[...document.querySelectorAll("iframe.webview")].map(el=>el.getBoundingClientRect()).find(r=>r.width>0&&r.height>0)?.toJSON()';
@@ -181,6 +189,7 @@ async function run(id) {
         const r=(await ui.workbench(rect))?.value;
         return r && Math.round(r.width)===width && Math.round(r.height)===height ? {x:r.x,y:r.y,width,height,scale:1}:undefined;
       },'reference-size webview');
+      if (!await read('!!document.querySelector(".wk-project-tree")')) await click(one('button[data-help-action=browse-files]'));
       const rail=await read('[...document.querySelectorAll(".wk-project-tree > .wk-named-root > summary")].map(row=>{const name=row.querySelector(":scope>span[title]"),badge=row.querySelector(".wk-badge");return {name:name.textContent,badge:badge?.textContent,fits:name.scrollWidth<=name.clientWidth+1 && (!badge || (name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1 && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().left+row.closest(".wk-rail").clientWidth+1)),watch:/watch/i.test(name.title)};})');
       assert.deepEqual(rail.map(row=>row.name).sort(),order.map(n=>titles[n]).sort(),'The rail must show each full index name');
       assert.ok(rail.every(row=>row.fits && row.badge && row.watch),'Each root needs its complete name, access badge and watch tooltip');
@@ -194,15 +203,20 @@ async function run(id) {
       if(id==='09') {
         const policy=result('export-contract.docx');
         assert.equal(await read('('+policy+')?.querySelector(".wk-result-title")?.textContent'),'Block 14');
-        assert.ok(await read('document.querySelector(".wb-results")?.parentElement.innerText.includes("Truncated · results are incomplete")'),
+        assert.ok(await read('document.querySelector(".wk-task")?.innerText.includes("cut short")'),
           'The QA search must disclose native truncation');
-        assert.ok(await read('(()=>{const source=document.querySelector(".wk-source"), list=document.querySelector(".wb-results");return !!source && !!list && !!(list.compareDocumentPosition(source)&Node.DOCUMENT_POSITION_FOLLOWING) && list.scrollHeight<=list.clientHeight+1;})()'),
-          'The selected source must follow the results in the page scroll area');
+        assert.ok(await read('!!document.querySelector(\'ul[aria-label="Search results"] .passage\')'),
+          'The selected passage must render inline in the search results');
       }
       const snap=async dest=>{const shot=await host.client.call('Page.captureScreenshot',{format:'png',clip});await writeFile(dest,Buffer.from(shot.data,'base64'));};
       await snap(path.join(raw,file+'.png'));
-      const outlines=await read('[...document.querySelectorAll("details")].find(el=>el.querySelector(":scope>summary")?.textContent==="Indexed source outlines")?.querySelector("pre")?.textContent');
-      if(outlines)await writeFile(path.join(raw,file+'-source-outlines.json'),outlines);
+      const searchJson=await readSearchReceipt();
+      if(searchJson) {
+        try {
+          const parsed=JSON.parse(searchJson);
+          if(parsed.outlines?.length) await writeFile(path.join(raw,file+'-source-outlines.json'),JSON.stringify(parsed.outlines,null,2));
+        } catch {}
+      }
       const labels=[{directory:fixture,label:'fixture'},{directory:path.dirname(control),label:'installation'},
         {directory:process.env.AIRK_TEST_WB_SCOPE_HOST_IMAGE,label:'vendor-fixture.exe'}];
       const frame=await ui.document(panel,'document.title');
@@ -220,7 +234,10 @@ async function run(id) {
       for(const [term,file] of [['Manuscript DOCX','export-contract.docx'],['Cut scene','src/docx_writer.rs'],['BLUE HARBOR','runs/qa-17.md']]){
         await search(term);await retain(file);
       }
-      await click(byText('.wk-rail nav button','Conflicts'));
+      await click(navLink('Context'));
+      const compare='[...document.querySelectorAll("main details")].find(d=>d.querySelector(":scope > summary")?.textContent.trim()==="Compare sources")';
+      await until(compare);
+      if(!await read(compare+'.open')) await click(compare+'.querySelector(":scope > summary")');
       for(const [role,file,statement] of [['policy','export-contract','Omit Cut scenes'],['implementation','docx_writer','Include every scene'],['reproduction','qa-17','Both sentinels appear']]){
         await click(one('.wk-claim-'+role));
         const select=one('select[aria-label="Claim cited source"]');
@@ -232,17 +249,10 @@ async function run(id) {
       await click(one('.wk-claim-policy'));
       await click(byText('.wk-inspector button','Close inspection'));
     }else{
-      if(board.role){
-        await click(one('.wk-search-options>summary'));
-        await input(one('.wk-search-options label:last-child select'),board.role,'change');
-        await click(one('.wk-search-options>summary'));
-      }
       let lastTerm, lastKind='passages';
       async function runSearch(term,kind='passages') {
         if(kind!==lastKind){
-          await click(one('.wk-search-options>summary'));
-          await input(one('.wk-search-options label:first-of-type select'),kind,'change');
-          await click(one('.wk-search-options>summary'));
+          await input(one('select[data-help-action=search-type]'),kind,'change');
         }
         if(lastTerm!==term || lastKind!==kind) await search(term);
         lastTerm=term;
@@ -251,73 +261,71 @@ async function run(id) {
       for(const [term,file,kind] of board.sources){await runSearch(term,kind);await retain(file);}
       if(board.query) await runSearch(board.query);
       if(id==='06'){
-        await click(byText('.wk-agent-tabs button','Context'));
-        await click(byText('summary','Edit context and history'));
-        const row=file=>many('#items article')+'.find(el=>el.querySelector(".meta")?.textContent.includes('+q(file)+'))';
+        await click(navLink('Context'));
+        const row=file=>many('section[aria-label="Context for the next message"] details.wb-citation')+'.find(el=>el.innerText.includes('+q(file)+'))';
         const writer=row('src/csv.rs'), consumer=row('tests/payout.rs');
-        const range=await read('(()=>{const source=('+writer+').querySelector("textarea").value;'+
+        await click('('+writer+').querySelector("summary")');
+        await click('[...('+writer+').querySelectorAll("button")].find(b=>b.textContent.trim()==="Trim excerpt")');
+        const range=await read('(()=>{const area=('+writer+').querySelector("textarea");const source=area.value;'+
           'const start=source.indexOf("    row.push(payout.id"),last=source.indexOf("row.push(payout.submitted_at",start),end=source.indexOf("\\n",last);'+
-          'if(start<0||last<start||end<=last)return null;return [start,end].map(i=>new TextEncoder().encode(source.slice(0,i)).length)})()');
+          'if(start<0||last<start||end<=last)return null;area.setSelectionRange(start,end);return [start,end];})()');
         assert.ok(range,'Missing the two indexed writer lines');
-        await act(writer,'const row='+writer+';row.querySelector("[data-trim-start]").value='+range[0]+';row.querySelector("[data-trim-end]").value='+range[1]+';row.querySelector(\'[data-item-action="trim"]\').click()');
-        await until('('+writer+').querySelector(".meta").textContent.includes("trimmed")');
-        await click('('+consumer+').querySelector(\'[data-item-action="remove"]\')');
-        await until('('+consumer+').querySelector(".meta").textContent.includes("removed")');
-        await click(byText('summary','Edit context and history'));
+        await click('[...('+writer+').querySelectorAll("button")].find(b=>b.textContent.trim()==="Keep selection")');
+        await until('('+writer+').querySelector("summary").textContent.includes("Trimmed")');
+        await click('('+consumer+').querySelector("summary")');
+        await click('[...('+consumer+').querySelectorAll("button")].find(b=>b.textContent.trim()==="Remove item")');
+        await until('('+consumer+').querySelector("summary").textContent.includes("Removed")');
+        await click(navLink('Search'));
       }
       if(board.selected){
         await click('('+result(board.selected)+')?.querySelector(".wk-result-title")');
-        await until(one('.wk-source')+'?.innerText.includes('+q(board.selected)+')');
+        await until('('+result(board.selected)+')?.querySelector(".passage")?.innerText.includes("Indexed passage")');
       }
       if (id==='04') {
-        const header=one('input[aria-label="Global project search"]');
-        await input(header,board.query,'input');
-        await act(header,header+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
-        await until(one('.wk-selection')+'?.innerText.includes("2 of 3 indexes searched")');
-        await until(one('.wk-selection')+'?.innerText.includes("Index setup · Payments spec")');
-        await until(one('.wk-source')+'?.innerText.includes("write_payout_row")');
+        await runSearch(board.query,'passages');
+        await until('document.querySelector(".wk-task .results-head [role=status]")?.innerText.includes("2 of 3 indexes searched")');
+        await until('document.querySelector(".wk-task .coverage")?.innerText.includes("Payments spec")');
       } else {
-        await input(one('#prompt'),board.prompt,'change');
-        await click(one('#previewOutgoing'));
-        await until('!'+one('#send')+'.disabled');
+        await input(one('textarea[data-help-action=message]'),board.prompt,'input');
+        await click(one('[data-help-action=prepare-turn]'));
+        await until('!'+one('[data-help-action=send-turn]')+'.disabled');
         if(id==='06'){
-          await until(one('.wk-packet')+'?.innerText.includes("Payments.xlsx")');
-          await until(one('[aria-label="Local omission record"]')+'?.innerText.includes("tests/payout.rs")');
-          assert.equal(await read(one('.wk-packet .wk-source-actions .wk-badge')+'.textContent'),'2 items kept');
-          assert.ok(await read(one('[aria-label="Local omission record"]')+'.innerText.includes("Restore removed item")'));
-          await until(one('.wk-packet-summary')+'?.innerText.includes("Fresh session. No prior messages selected.") && '+one('.wk-packet-summary')+'.innerText.includes("Agent destination")');
-        } else await click(byText('.wk-agent-tabs button','Context'));
+          await until(one('section[aria-label="Outgoing message"]')+'?.innerText.includes("Payments.xlsx")');
+          await until(one('section[aria-label="Outgoing message"]')+'?.innerText.includes("tests/payout.rs")');
+          await until(one('section[aria-label="Outgoing message"]')+'?.innerText.includes("You removed it")');
+          await until(one('.wk-agent dl.reviewed')+'?.innerText.includes("Earlier messages") && '+one('.wk-agent dl.reviewed')+'?.innerText.includes("Agent")');
+        } else await click('[...document.querySelectorAll(".wk-agent-tabs button")].find(b=>b.textContent.trim().startsWith("Context"))');
       }
     }
     if (id==='04') {
+      if (!await read('!!document.querySelector(".wk-project-tree")')) await click(one('button[data-help-action=browse-files]'));
       const badge='[...document.querySelectorAll(".wk-project-tree > details > summary")].find(row=>row.querySelector("span[title]")?.textContent==="Payments spec")?.querySelector(".wk-badge")';
       assert.equal(await read(badge+'?.textContent'),'not published');
       assert.equal(await read('(()=>{const text=new Range();text.selectNodeContents('+badge+');return text.getClientRects().length;})()'),1,'Publication badge occupies one line');
     }
-    if (id==='12') assert.match(await read(one('.wb-status')+'?.textContent'),/1 result from the index, across 1 root for/);
+    if (id==='12') assert.match(await read('document.querySelector(".wk-task .results-head [role=status]")?.textContent ?? ""'),/1 match · /);
     if (!reviewBoards[id]) await photograph(false);
-    if(id==='04'){
-      await click(byText('.wk-selection button','Index setup · Payments spec'));
-      const managed='document.querySelector("#controls h2")?.textContent==="Index Payments spec"';
-      await eventually(async()=>(await ui.document(managed,'true'))?.value,'Payments spec Management');
-      const back=byText('#controls button','Return to Workbench');
-      await ui.dispatch(managed,'!!('+back+')','(()=>{('+back+').click();return true})()');
-      await until(one('.wk-selection')+'?.innerText.includes("settlement date")');
-    }
     if(snapshot) {
       await click(byText('.wk-agent-tabs button','Conversation'));
-      const attachment = one('.wk-packet-exact pre');
+      const reviewSection=one('section[aria-label="Outgoing message"]');
       const digest = async () => {
-        await until('!!'+attachment);
-        const bytes = await read(attachment+'.textContent');
-        assert.ok(bytes.includes('Payments.xlsx'), 'the preview holds the selected evidence');
-        return createHash('sha256').update(bytes,'utf8').digest('hex');
+        await until('!!'+reviewSection);
+        const outer=reviewSection+'.querySelector(":scope > details")';
+        if(!await read(outer+'.open')) await click(outer+'.querySelector(":scope > summary")');
+        const tech=outer+'.querySelector("details.airk-technical-details")';
+        if(!await read(tech+'.open')) await click(tech+'.querySelector("summary")');
+        await until(tech+'.querySelector("pre")?.textContent');
+        const receipt=JSON.parse(await read(tech+'.querySelector("pre").textContent'));
+        assert.ok(receipt.packet_sha256, 'the preview receipt holds the attachment digest');
+        return receipt.packet_sha256;
       };
+      const sendBtn=one('[data-help-action=send-turn]');
+      const prepareBtn=one('[data-help-action=prepare-turn]');
       const prepare = async label => {
-        await input(one('#prompt'),'Snapshot evidence fixture '+label+'.','change');
-        await until(one('#send')+'.disabled');
-        await click(one('#previewOutgoing'));
-        await until('!'+one('#send')+'.disabled');
+        await input(one('textarea[data-help-action=message]'),'Snapshot evidence fixture '+label+'.','input');
+        await until(sendBtn+'.disabled');
+        await click(prepareBtn);
+        await until('!'+sendBtn+'.disabled');
       };
       const seen = (hash, label) => many('[role="log"][aria-label="Agent reply"]')
         + '.some(reply=>reply.getClientRects().length>0 && reply.textContent.includes('
@@ -325,7 +333,7 @@ async function run(id) {
         + ') && [...reply.querySelectorAll("code[title]")].some(code=>code.title==='+q(hash)+'))';
       await prepare('unchanged');
       const first = await digest();
-      await click(one('#send'));
+      await click(sendBtn);
       await until(seen(first, 'unchanged'));
 
       await prepare('republished');
@@ -334,21 +342,21 @@ async function run(id) {
       await eventually(() => readFile(path.join(snapshot,'published'),'utf8').catch(error => {
         if (error.code !== 'ENOENT') throw error;
       }), 'the replacement publication');
-      await click(one('#send'));
-      await until(one('#send')+'.textContent==="Send anyway"');
+      await click(sendBtn);
+      await until(sendBtn+'.textContent==="Send anyway"');
       await until(one('.wk-shell')+'.innerText.includes("1 source changed since this preview")');
-      assert.ok(await read(one('#previewOutgoing')+'.textContent==="Refresh preview"'));
+      assert.ok(await read(prepareBtn+'.textContent==="Refresh preview"'));
       assert.equal(await digest(),frozen);
       assert.equal(await read(seen(frozen, 'republished')), false, 'warning alone dispatches nothing');
-      await click(one('#send'));
+      await click(sendBtn);
       await until(seen(frozen, 'republished'));
       await prepare('refreshed');
-      await until(one('.wk-packet')+'?.innerText.includes("May be out of date")');
+      await until(reviewSection+'?.innerText.includes("May be out of date")');
       assert.equal(await digest(), frozen);
       await writeFile(path.join(snapshot,'verified'), JSON.stringify({first,frozen}));
     } else if(id==='06'){
-      await click(byText('[aria-label="Local omission record"] button','Restore removed item'));
-      await until('!'+one('.wk-packet')+' && '+many('.wk-context-item')+'.length===3 && '+one('#send')+'.disabled');
+      await click(byText('section[aria-label="Outgoing message"] button','Restore'));
+      await until(one('section[aria-label="Outgoing message"]')+'?.innerText.includes("The draft changed after this preview.") && '+one('[data-help-action=send-turn]')+'.disabled');
     }
     console.log('Captured '+name+'-vscode');
   } catch(error) {
