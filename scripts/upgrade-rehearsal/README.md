@@ -21,20 +21,23 @@ Use Python 3.9 or later and Git. On Linux, Python must provide the standard-libr
 
 Name the Windows PC and each Unix host explicitly. On Windows use the verified interactive human account. On Linux use the owner's named WSL 2 distribution with a working systemd user session and a private checkout on its Linux filesystem. The probe matches `WSL_DISTRO_NAME` exactly and verifies the effective UID against the registered non-root default UID in the logged-in Windows human's own distribution registration. A reviewed Linux VM or container with a real user session and systemd remains an alternative. On the Mac Neo verify the SSH UID against `/dev/console` before each batch and use the same logged-in person without `sudo`. The Mac Neo refuses an existing installation.
 
-Existing AIRK or unknown retained integration is refused by default. On this PC or the named WSL distribution, `--remove-existing-program ABSOLUTE_RECORDED_PROGRAM` selects one authenticated recorded installation. Read-only preflight displays the version, install ID, five roots and exact native purge command. With `run`, the same option requires `--settings-run NAME`. After the original uninstaller settles, the runner records its result and pauses for the settings comparison before installing 1.9.0. An unrecorded installation is a blocker. Keep the distribution, source folders, other applications and unrelated files. Teardown always uses the native scope of the recorded AIRK installation.
+Existing AIRK or unknown retained integration is refused by default. On this PC or the named WSL distribution, `--remove-existing-program ABSOLUTE_RECORDED_PROGRAM` selects one authenticated recorded installation. Read-only preflight displays the version, install ID, five roots and exact native purge command. Supply one `--settings-baseline ABSOLUTE_ROOT RUN` argument for each reviewed settings root on both `preflight` and `run`. AIRK checks each named baseline against its root and the current files before accepting the plan and again immediately before invoking the uninstaller. After the original uninstaller settles, the runner records its result and pauses for the settings comparison before installing 1.9.0. An unrecorded installation is a blocker. Keep the distribution, source folders, other applications and unrelated files. Teardown always uses the native scope of the recorded AIRK installation.
 
-Before purging a recorded installation, follow [Protect agent settings](../user-scenarios/README.md#protect-agent-settings-for-a-11-to-a-13) for every Claude Code, Codex and Copilot settings file that AIRK's hook remover may touch. In WSL run the Unix form of the guard from that same named distribution against its Unix user and project settings. When the rehearsal pauses, compare the settings with the private pre-removal record. Review and restore unexpected changes and confirm the final comparison before continuing. Use the same guard before cleanup if AIRK hooks or settings are present.
+Before purging a recorded installation, follow [Protect agent settings](../user-scenarios/README.md#protect-agent-settings-for-a-11-to-a-13) for every Claude Code, Codex and Copilot settings file that AIRK's hook remover may touch. In WSL run the Unix form of the guard from that same named distribution against its Unix user and project settings. When the rehearsal pauses, compare the settings with the private pre-removal record. Review and restore unexpected changes and confirm the final comparison before continuing. Before cleanup, record fresh baselines and supply the same kind of root and run pairs. List the settings paths AIRK may change, including paths that do not yet exist. The runner reads only the named baselines and the files they list.
 
 Append the purge and settings options to both platform commands as applicable.
 
 ```powershell
-python -B scripts/upgrade-rehearsal/rehearse.py preflight @journey --remove-existing-program "$recordedProgram"
-python -B scripts/upgrade-rehearsal/rehearse.py run @journey --remove-existing-program "$recordedProgram" --settings-run remove-old-airk
+$settings = @('--settings-baseline','ABSOLUTE_USER_ROOT','remove-user','--settings-baseline','ABSOLUTE_PROJECT_ROOT','remove-project')
+python -B scripts/upgrade-rehearsal/rehearse.py preflight @journey --remove-existing-program "$recordedProgram" @settings
+python -B scripts/upgrade-rehearsal/rehearse.py run @journey --remove-existing-program "$recordedProgram" @settings
 ```
 
 ```sh
-python3 -B scripts/upgrade-rehearsal/rehearse.py preflight "$@" --remove-existing-program "$recorded_program"
-python3 -B scripts/upgrade-rehearsal/rehearse.py run "$@" --remove-existing-program "$recorded_program" --settings-run remove-old-airk
+set -- "$@" --remove-existing-program "$recorded_program" \
+  --settings-baseline /ABSOLUTE/USER_ROOT remove-user --settings-baseline /ABSOLUTE/PROJECT_ROOT remove-project
+python3 -B scripts/upgrade-rehearsal/rehearse.py preflight "$@"
+python3 -B scripts/upgrade-rehearsal/rehearse.py run "$@"
 ```
 
 For a separately prepared recorded standalone 1.9.0 on the Windows or Linux target, `--existing-program` keeps that predecessor and skips the initial install. A fault checkpoint requires a fresh run-owned installation. Cleanup will not purge an operator-supplied predecessor.
@@ -47,7 +50,7 @@ Replace the uppercase placeholders with the reviewed inputs. Use the same argume
 $journey = @('--name','win-normal','--disposable','WINDOWS_PC_HOSTNAME','--human-sid','HOST_HUMAN_SID','--min-free-bytes','161061273600','--old','ABSOLUTE_190_EXE','--old-sha256','16270116f971d2a1dee1ce9de18e9dc197cd35d0e5bc446e78f7196a463160f9','--new','ABSOLUTE_191_EXE','--new-sha256','CANDIDATE_SHA256')
 python -B scripts/upgrade-rehearsal/rehearse.py preflight @journey
 python -B scripts/upgrade-rehearsal/rehearse.py run @journey
-python -B scripts/upgrade-rehearsal/rehearse.py cleanup --name win-normal --disposable WINDOWS_PC_HOSTNAME --human-sid HOST_HUMAN_SID
+python -B scripts/upgrade-rehearsal/rehearse.py cleanup --name win-normal --disposable WINDOWS_PC_HOSTNAME --human-sid HOST_HUMAN_SID --settings-baseline "ABSOLUTE_USER_ROOT" cleanup-user
 ```
 
 **Linux, in the named WSL 2 distribution**
@@ -62,7 +65,7 @@ set -- --name linux-normal --disposable WSL_HOSTNAME --wsl-distro Ubuntu --human
   --new /ABSOLUTE/191-installer.tar.gz --new-sha256 CANDIDATE_SHA256
 python3 -B scripts/upgrade-rehearsal/rehearse.py preflight "$@"
 python3 -B scripts/upgrade-rehearsal/rehearse.py run "$@"
-python3 -B scripts/upgrade-rehearsal/rehearse.py cleanup --name linux-normal --disposable WSL_HOSTNAME --wsl-distro Ubuntu --human-sid HOST_HUMAN_SID
+python3 -B scripts/upgrade-rehearsal/rehearse.py cleanup --name linux-normal --disposable WSL_HOSTNAME --wsl-distro Ubuntu --human-sid HOST_HUMAN_SID --settings-baseline /ABSOLUTE/USER_ROOT cleanup-user
 ```
 
 **macOS, shell on the Mac Neo under the verified human**
@@ -74,7 +77,7 @@ set -- --name mac-normal --disposable MAC_NEO_HOSTNAME --min-free-bytes REVIEWED
   --new /ABSOLUTE/191-installer.dmg --new-sha256 CANDIDATE_SHA256
 python3 -B scripts/upgrade-rehearsal/rehearse.py preflight "$@"
 python3 -B scripts/upgrade-rehearsal/rehearse.py run "$@"
-python3 -B scripts/upgrade-rehearsal/rehearse.py cleanup --name mac-normal --disposable MAC_NEO_HOSTNAME
+python3 -B scripts/upgrade-rehearsal/rehearse.py cleanup --name mac-normal --disposable MAC_NEO_HOSTNAME --settings-baseline /ABSOLUTE/USER_ROOT cleanup-user
 ```
 
 The runner installs the predecessor, applies a reviewed native library draft over a generated source, and changes the update setting to manual. At the prompt use the disposable Workbench, wait for the generated index to be Ready, search for `airkrehearsalwitness`, open its `witness.md` citation and save a review note. Reopen the note in Records and paste its ID. This is the saved-record journey already used by the [installed Workbench suite](../integrated-suite/workbench.md). After upgrading, check the same citation in Workbench and retain it with the CLI evidence. The runner compares the install ID, roots, publication, saved watch preference, exact saved-note read and generated source hash. It retains raw native responses. An approved change in transport fields would need a documented comparator before treating a difference as expected.

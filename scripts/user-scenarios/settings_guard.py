@@ -13,7 +13,7 @@ import stat
 import subprocess
 import sys
 
-from project_guard_git import directory, optional_info, regular, same_handle, stamp
+from project_guard_git import GuardError, directory, optional_info, regular, same_handle, stamp
 
 REPO = Path(__file__).resolve().parents[2]
 EVIDENCE = REPO / "artifacts" / "agent-settings"
@@ -182,18 +182,36 @@ def root_id(root):
     return [str(root), info.st_dev, info.st_ino]
 
 
+def saved_bytes(saved):
+    if saved is None:
+        return None
+    data = base64.b64decode(saved["backup"], validate=True)
+    require(len(data) == saved["size"] and hashlib.sha256(data).hexdigest() == saved["sha256"],
+            "The saved bytes failed verification.")
+    return data
+
+
+def verify_baseline(root, run, sid):
+    """Establish that a named, recoverable baseline still describes the named files."""
+    require(root.is_absolute() and TOKEN.fullmatch(run), "Use an absolute root and a simple run name.")
+    root = checked_root(root)
+    folder = checked_root(EVIDENCE / run)
+    original = read_record(folder / "baseline.json", "baseline", sid)
+    require(original["root"] == root_id(root), "The settings root differs from the starting record.")
+    for name, saved in original["files"].items():
+        saved_bytes(saved)
+        with observe(settings_path(root, name)) as (current, _, _):
+            require(same_bytes(saved, current), "A named settings file differs from the starting record.")
+    require(original["root"] == root_id(checked_root(root)), "The settings root changed during verification.")
+
+
 def restore(root, original, observed, sid):
     require(original.keys() == observed.keys(), "The observation has a different file list.")
     with ExitStack() as handles:
         operations = []
         for name, saved in original.items():
             path = settings_path(root, name)
-            if saved is not None:
-                data = base64.b64decode(saved["backup"], validate=True)
-                require(len(data) == saved["size"] and hashlib.sha256(data).hexdigest() == saved["sha256"],
-                        "The saved bytes failed verification.")
-            else:
-                data = None
+            data = saved_bytes(saved)
             current, _, stream = handles.enter_context(observe(path, writable=not same_bytes(saved, observed[name])))
             if same_bytes(saved, current):
                 continue

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("rehearse", ROOT / "scripts/upgrade-rehearsal/rehearse.py")
 rehearse = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(rehearse)
+guard = rehearse.settings_guard
 
 
 class RehearsalTests(unittest.TestCase):
@@ -177,6 +178,82 @@ class RehearsalTests(unittest.TestCase):
         Path(self.probe["pointer"]).unlink()
         with self.assertRaisesRegex(ValueError, "recorded installation"):
             rehearse.choose_install(dict(self.probe, paths=["unrecorded"]), None, "Windows", self.root)
+
+    def settings_fixture(self, case):
+        settings = self.root / "settings"
+        settings.mkdir(exist_ok=True)
+        file = settings / "agent.json"
+        file.write_bytes(b"earlier settings")
+        baseline_root = settings
+        if case == "wrong run":
+            baseline_root = self.root / "other-settings"
+            baseline_root.mkdir(exist_ok=True)
+        baseline = {"version": 1, "kind": "baseline", "root": guard.root_id(baseline_root),
+                    "files": guard.capture(baseline_root, ["agent.json", "missing.json"], backup=True)}
+        evidence = self.root / "agent-settings"
+        report = evidence / "chosen"
+        report.mkdir(parents=True, exist_ok=True)
+        (report / "baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+        if case == "changed file":
+            file.write_bytes(b"changed")
+        elif case == "appeared file":
+            (settings / "missing.json").write_bytes(b"appeared")
+        elif case == "missing root":
+            settings = self.root / "absent-root"
+        return evidence, [[str(settings), "chosen"]]
+
+    def test_removal_preflight_refuses_wrong_or_stale_settings_baselines(self):
+        args = self.args
+        args.disposable, args.name, args.min_free_bytes = "target", "removal", 1024
+        args.human_sid, args.existing_program, args.action = "S-1-5-21-1", None, "run"
+        args.remove_existing_program = self.root / "program"
+        installed = {"version": "1.9.0", "install_id": "a" * 32,
+                     "locations": {key: str(self.root) for key in rehearse.ROLES}}
+        for case in ("wrong run", "missing root", "changed file", "appeared file"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=self.root) as sandbox:
+                original = self.root
+                self.root = Path(sandbox)
+                try:
+                    evidence, args.settings_baseline = self.settings_fixture(case)
+                    with patch.object(rehearse, "ARTIFACTS", self.root), \
+                         patch.object(guard, "EVIDENCE", evidence), \
+                         patch.object(guard, "check_output"), patch.object(guard, "verify_identity"), \
+                         patch.object(rehearse.platform, "system", return_value="Windows"), \
+                         patch.object(rehearse.platform, "machine", return_value="AMD64"), \
+                         patch.object(rehearse.platform, "node", return_value="target"), \
+                         patch.object(rehearse, "validate_packages", return_value=("a", "b")), \
+                         patch.object(rehearse, "choose_install", return_value=installed), \
+                         patch.object(rehearse, "uninstall_command", return_value=["fixture"]), \
+                         patch.object(rehearse, "windows_probe", return_value=dict(self.probe)), \
+                         patch.object(rehearse.shutil, "which", return_value="fixture"), \
+                         patch.object(rehearse.shutil, "disk_usage", return_value=SimpleNamespace(free=10**8)), \
+                         patch.dict(os.environ, {"LOCALAPPDATA": sandbox}):
+                        with self.assertRaisesRegex(ValueError, "Settings baseline"):
+                            rehearse.preflight(args)
+                finally:
+                    self.root = original
+
+    def test_removal_rechecks_settings_after_preflight_and_before_launch(self):
+        evidence, baselines = self.settings_fixture("current")
+        folder = Path(baselines[0][0])
+        root = self.root / "second-settings"
+        root.mkdir()
+        second = evidence / "second"
+        second.mkdir()
+        (second / "baseline.json").write_text(json.dumps({
+            "version": 1, "kind": "baseline", "root": guard.root_id(root),
+            "files": guard.capture(root, ["absent.json"], backup=True),
+        }), encoding="utf-8")
+        baselines.append([str(root), "second"])
+        command = SimpleNamespace(run=lambda *args, **kwargs: self.fail("Removal was launched"))
+        with patch.object(guard, "EVIDENCE", evidence), patch.object(guard, "check_output"), \
+             patch.object(guard, "verify_identity"), \
+             patch.object(rehearse, "uninstall_command", return_value=["fixture"]):
+            rehearse.verify_settings_baselines(baselines, None)
+            (folder / "agent.json").write_bytes(b"changed after the first verification")
+            with self.assertRaisesRegex(ValueError, "Settings baseline"):
+                rehearse.native_purge("Windows", {}, self.root / "pointer", command,
+                                      self.root / "uninstall.log", baselines, None)
 
     def test_native_async_purge_requires_closed_matching_receipt_and_absent_pointer(self):
         operation = "b" * 32

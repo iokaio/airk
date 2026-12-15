@@ -40,6 +40,11 @@ def load_existing(name, file):
 
 mac = load_existing("mac_install", "check-current-macos-install.py")
 require = mac.require
+sys.path.insert(0, str(ROOT / "scripts" / "user-scenarios"))
+try:
+    settings_guard = load_existing("settings_guard", "user-scenarios/settings_guard.py")
+finally:
+    sys.path.pop(0)
 
 
 def digest(path):
@@ -262,6 +267,17 @@ def settled_purge(pointer, observed_paths):
         return False
 
 
+def verify_settings_baselines(baselines, sid):
+    require(baselines, "Settings baselines are required before removal. Supply --settings-baseline ROOT RUN for each reviewed root.")
+    try:
+        settings_guard.verify_identity(sid)
+        for root, run in baselines:
+            settings_guard.verify_baseline(Path(root), run, sid)
+    except (settings_guard.Refused, settings_guard.GuardError, OSError, ValueError, KeyError, TypeError,
+            subprocess.SubprocessError) as error:
+        raise ValueError(f"Settings baseline verification failed: {error}") from error
+
+
 def preflight(args):
     system = platform.system()
     key = system, platform.machine().lower()
@@ -309,11 +325,7 @@ def preflight(args):
         plan = uninstall_command(system, previous, out / "remove-predecessor.log")
         probe["planned_purge"] = {"version": previous["version"], "id": previous["install_id"],
                                   "roots": previous["locations"], "argv": list(map(str, plan))}
-        if args.action == "run":
-            require(re.fullmatch(r"[A-Za-z0-9_-]+", args.settings_run or ""),
-                    "Record settings and supply the exact --settings-run before removing existing AIRK.")
-            settings = ARTIFACTS / "agent-settings" / args.settings_run / "baseline.json"
-            checked_file(settings)
+        verify_settings_baselines(args.settings_baseline, args.human_sid)
     return system, hashes, probe, previous, out, space
 
 
@@ -522,14 +534,16 @@ class Journey:
             removal = self.report["removed_predecessor"]
             try:
                 result = native_purge(self.system, self.removing, self.pointer, self.commands,
-                                      self.out / "remove-predecessor.log")
+                                      self.out / "remove-predecessor.log",
+                                      self.args.settings_baseline, self.args.human_sid)
                 removal["result"] = dict(result, status="settled")
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 removal["result"] = {"status": "refused or unsettled", "detail": str(error)}
                 raise
             finally:
                 self.commands.retain()
-            print(f"Compare the settings guard run {self.args.settings_run} after native removal.")
+            print("Compare each settings guard run after native removal: "
+                  + ", ".join(run for _, run in self.args.settings_baseline))
             require(input("Type checked after reviewing the settings comparison: ").strip() == "checked",
                     "Settings comparison after native removal has not been confirmed.")
         program = Path(self.previous["locations"]["program"]) if self.previous else self.out / "program"
@@ -656,8 +670,9 @@ def await_removal(pending, installed, pointer, timeout=300):
     raise ValueError("Native removal did not settle before the deadline.")
 
 
-def native_purge(system, installed, pointer, commands, log):
+def native_purge(system, installed, pointer, commands, log, baselines, sid):
     command = uninstall_command(system, installed, log)
+    verify_settings_baselines(baselines, sid)
     if installed["installed_by"]["installer"] == "inno":
         done = commands.run(command, timeout=300)
         result = {"exit_code": done.returncode}
@@ -691,6 +706,7 @@ def cleanup(args):
     else:
         require(folder.stat().st_uid == os.getuid() and not folder.stat().st_mode & 0o022,
                 "Unsafe cleanup receipt folder.")
+    verify_settings_baselines(args.settings_baseline, args.human_sid)
     program = Path(report["roots"]["program"])
     sentinel = program / FOREIGN
     if os.path.lexists(sentinel) and "foreign" in report:
@@ -699,7 +715,8 @@ def cleanup(args):
                 and digest(sentinel) == report["foreign"]["sha256"], "Foreign canary changed; preserving it.")
         sentinel.unlink()
     commands = mac.Commands(folder, report)
-    native_purge(system, installed, pointer, commands, folder / "uninstall.log")
+    native_purge(system, installed, pointer, commands, folder / "uninstall.log",
+                 args.settings_baseline, args.human_sid)
     for mount in reversed(report["mounts"]):
         if not mount["detached"]:
             require(Path(mount["path"]).parent == folder, "Unrecognized mount location.")
@@ -719,7 +736,8 @@ def main(argv=None):
     parser.add_argument("--human-sid")
     parser.add_argument("--wsl-distro", help="exact running WSL 2 distribution name")
     parser.add_argument("--remove-existing-program", type=Path, help="purge this exact recorded Windows/WSL AIRK first")
-    parser.add_argument("--settings-run", help="private settings guard baseline required before purging existing AIRK")
+    parser.add_argument("--settings-baseline", action="append", nargs=2, metavar=("ROOT", "RUN"),
+                        help="absolute settings root and settings guard run name (repeat for each reviewed root)")
     parser.add_argument("--existing-program", type=Path, help="explicit exception for a disposable 1.9.0 installation")
     for tag in ("old", "new"):
         parser.add_argument(f"--{tag}", type=Path)
