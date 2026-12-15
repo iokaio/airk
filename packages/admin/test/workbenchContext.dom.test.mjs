@@ -132,6 +132,39 @@ test('an item whose part of the folder left the project leaves Context, the mess
   });
 });
 
+test('a preview or a Send that the service refuses for changed folders reads the project again, and the next preview goes out', options, async () => {
+  const refuse = {};
+  const service = turnService({ refuse });
+  let part;
+  const answer = service.answer;
+  service.answer = (op, body) => (part ? narrowed(part, op, body) : undefined) ?? answer(op, body);
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user, ['Exporter', 'Importer']);
+    await user.type(MESSAGE, 'Which row writes the date?');
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Included evidence'));
+    part = 'docs';
+    refuse['workbench.admission.claim'] = 'workbench_scope_changed';
+    await user.press(CHAT('Send'));
+    await user.see(MAIN_HAS('The folders of this project changed. Your message was kept; 1 context item was removed because the project no longer includes its file.'));
+    await user.see(`!${CHAT('Send')} || ${CHAT('Send')}.disabled`);
+    assert.equal(service.of('workbench.admission.claim').length, 1);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`(${ENTRIES}).length === 1 && (${ENTRIES})[0].innerText.includes('Importer')`);
+    assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
+
+    // The same for a preview, when the folders changed before it.
+    refuse['workbench.prepare_turn'] = () => { delete refuse['workbench.prepare_turn']; return 'catalog_revision_changed'; };
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(`document.querySelector('#project-chat').innerText.includes('The folders of this project changed. Preview again before you send.')`);
+    await user.press(CHAT('Preview outgoing turn'));
+    await user.see(MAIN_HAS('Included evidence'));
+    const sent = service.of('workbench.prepare_turn').at(-1);
+    assert.equal(sent.draft.evidence.length, 1);
+    assert.equal(sent.selection.expected_catalog_revision, 8, 'the preview names the folders that the project has now');
+  });
+});
+
 test('each excerpt control changes only the draft, and the preview carries exactly what the page shows', options, async () => {
   const service = turnService();
   await withTurns(service, async ({ browser, user }) => {

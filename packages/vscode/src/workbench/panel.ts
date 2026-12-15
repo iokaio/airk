@@ -1948,13 +1948,22 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!this.selectedScope() && project) {
             const transport = this.evidenceTransport();
             try {
-                const { payload } = await readEditorEvidence(transport, { tool: 'airk_query_scope', arguments: { view: 'indexes', project_id: project, limit: 1, max_bytes: 4096 } }, {}, 30_000);
+                // In a window with one folder, AIRK names the folders only in the answer that also says whether they are watched.
+                const { payload } = await readEditorEvidence(transport, { tool: 'airk_query_scope', arguments: { view: 'indexes', project_id: project, include_watch: true, limit: 1, max_bytes: 4096 } }, {}, 30_000);
                 owner.observeSelectedScope?.(payload.selection);
             } finally { transport.close(); }
         }
         const scope = this.selectedScope();
         if (!scope) throw new Error(project ? 'AIRK could not confirm the folders of this window. Preview again.' : 'Choose folders for this window first.');
         return scope;
+    }
+    /** AIRK can know of other folders before this window does. Its refusal then counts like that of a read. */
+    private async asked<T>(answer: Promise<T>): Promise<T> {
+        try { return await answer; }
+        catch (error) {
+            if (codeOf(error) === 'workbench_scope_changed') this.deps.host.windowScope.refused?.('scoped_read_unavailable');
+            throw error;
+        }
     }
     private async preparePreview(): Promise<void> {
         const captured = ++this.previewGeneration, { preview: prior, previewStale } = this.state.composer;
@@ -1972,7 +1981,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (captured !== this.previewGeneration || this.disposed) return;
             const composer = this.state.composer, revision = composer.revision;
             const draft = draftFor(composer, scope);
-            const result = nativePreview(await this.nativePort().prepare(draft, revision));
+            const result = nativePreview(await this.asked(this.nativePort().prepare(draft, revision)));
             if (captured !== this.previewGeneration || revision !== this.state.composer.revision || this.state.composer.selectedClient !== composer.selectedClient
                 || this.state.composer.askBeforeEditing !== composer.askBeforeEditing) return;
             if (result.request) {
@@ -2026,7 +2035,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.turn({ sending: true, submission, preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined, admissionWarnings: undefined,
             turn: undefined, transcript: undefined, lost: false, earlierScope: false, unconfirmed: false, stopping: false, pendingPermissions: [], answering: [], problem: undefined, hint: undefined });
         try {
-            const turn = await this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing);
+            const turn = await this.asked(this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing));
             if (this.state.composer.submission !== submission) throw new Error('This turn was replaced before the agent confirmed it.');
             const receipt = turn.receipt;
             const binding = preview.binding;

@@ -1446,6 +1446,14 @@ const regrant = async (scope, session, selection, identity, granted = () => {}) 
   await scope.applyManagementSelection(selection, { namespace, revision });
 };
 
+/** The service names the folders that the window has at that time. */
+const windowsFolders = current => (tool, args) => {
+  const granted = current();
+  if (tool !== 'airk_query_scope' || args.view !== 'indexes' || !granted) return undefined;
+  const { structuredContent: body } = readReply(tool, args), { identity, index_ids, project_ids } = granted();
+  return toolResult({ ...body, selection: { ...body.selection, index_ids, project_ids, selection: { ...body.selection.selection, scope_identity: identity } } });
+};
+
 test('26. a passage leaves Context when the window no longer searches its project, also when its folder is still searched', options, async () => {
   const whole = indexes.map(index => [project, index, '']);
   await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session, workbench }) => {
@@ -1481,6 +1489,34 @@ test('26b. a passage leaves Context when its project no longer covers its path, 
     await waitUntil(() => panel.posted.at(-1).state.composer.itemsCheck === undefined, 'the check ended');
     assert.equal(await browser.evaluate(CONTEXT_COUNT(1)), true);
   }, { control: membershipsOf(() => [[project, exporter, path], [project, importer, path && 'src/csv.rs']]) });
+});
+
+test('26d. a Send that AIRK refuses for changed folders ends the old folders, so the next preview cannot go out with them', options, async () => {
+  const refusals = [];
+  let granted;
+  const owner = ownerChannel({ override: method => method === 'workbench_admission_claim' && !refusals.length && refusals.push(method)
+    ? { status: 'refused', code: 'workbench_scope_changed', retryable: false } : undefined });
+  await withEditorTurns(owner, async ({ browser, user, scope, session }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await user.type(MESSAGE_BOX, 'Which row writes the date?');
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled === false`);
+    await user.press(PANE_BUTTON('Send'));
+    await waitUntil(() => scope.searchScopeSummary().outOfDate, 'the window knows that its folders are out of date');
+    await user.see(`!${REVIEW} && (!${PANE_BUTTON('Send')} || ${PANE_BUTTON('Send')}.disabled)`);
+    assert.equal(await browser.evaluate(`(${MESSAGE_BOX}).value`), 'Which row writes the date?');
+    assert.equal(owner.of('send').length, 0, 'the agent got nothing');
+
+    granted = () => ({ identity: scope.searchScopeSummary().scopeIdentity, ...scope.managementSelection() });
+    await regrant(scope, session, { project_ids: [project], index_ids: [importer.id] }, '86');
+    await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS("The window's folders changed. Your message was kept; 1 context item from the old folders was removed.")}`);
+    await user.see(`${PANE_BUTTON('Preview outgoing turn')}?.disabled === false`);
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW}`);
+    assert.deepEqual(owner.of('prepare_turn').at(-1).draft.evidence.map(row => row.origin.index_id), [importer.id]);
+  }, { control: membershipsOf(() => indexes.map(index => [project, index, ''])),
+    answer: windowsFolders(() => granted) });
 });
 
 test('26c. Preview waits until AIRK has checked the items in Context, and checks again after a failure', options, async () => {
@@ -1523,11 +1559,7 @@ test('26c. Preview waits until AIRK has checked the items in Context, and checks
         return catalog(method);
       },
       // The service names the folders that this window has now.
-      answer: (tool, args) => {
-        if (tool !== 'airk_query_scope' || args.view !== 'indexes' || !granted) return undefined;
-        const { structuredContent: body } = readReply(tool, args), { identity, index_ids, project_ids } = granted();
-        return toolResult({ ...body, selection: { ...body.selection, index_ids, project_ids, selection: { ...body.selection.selection, scope_identity: identity } } });
-      },
+      answer: windowsFolders(() => granted),
     });
   } finally { held?.resolve(); }
 });

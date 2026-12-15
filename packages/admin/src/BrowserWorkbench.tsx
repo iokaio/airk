@@ -110,6 +110,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   /** Whether the person removed this item after `asked`, a time of `performance.now()`. */
   removedSince(key: string, asked: number): boolean;
   onWaiting?(waiting: { message: boolean; items: number; runningAgent?: string }): void;
+  /** The service has other folders for this project than this page. */
+  onChanged?(): void;
   open(route: BrowserRoute, logIndex?: string): void; navigate(id: WorkbenchDestinationId): void;
   showIndexes(root?: string): void; showExistingIndex(id: string): void;
   projectMenu: JSX.Element; folders: string; notice?: JSX.Element; setup?: JSX.Element;
@@ -948,6 +950,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       }}
       attached={attached} onAttach={setAttached} viewEvidence={() => { showContext(initialContextView); toContext(); }}
       openItem={key => { showContext(initialContextView); toContext(key); }}
+      onProjectChanged={() => props.onChanged?.()}
       onOverLimit={over => { setOverLimit(over); if (over) { showContext(initialContextView); toContext(); } }}
       quiet={plain && current === 'context' && !fileView && workbench.contextOwnsPrimary(props.items, contextView)} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
       reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}

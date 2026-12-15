@@ -203,6 +203,8 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     : new WindowScope(session, () => ['session/2', 'tools/1', 'window-scope/1'], { get: () => undefined, update: async () => {} },
       () => ({ command: 'airk', installDir: 'install', root: local(workspace) }));
   if (live) {
+    // The first reply says what this service can do.
+    await session.control('health');
     await scope.readSearchScope();
     await scope.applySearchScope(live.scope);
   } else if (searched) {
@@ -247,7 +249,7 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     assert.deepEqual(violations, [], 'the page stays within its Content Security Policy');
     assert.deepEqual(failures, [], 'the page takes every message of the extension');
   } finally {
-    session.closed = true;
+    if (!live) session.closed = true;
     workbench.dispose();
     for (const panel of stub.panels) panel.deliver = undefined;
     try { await browser?.close(); } finally { if (server) await closeFixtureServer(server); }

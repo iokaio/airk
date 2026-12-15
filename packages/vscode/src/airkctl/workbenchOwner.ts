@@ -11,6 +11,7 @@ import type {
 import { composerEditMode, type WorkbenchNativePort, type ComposerDraft } from '../workbench/model';
 import { nativeContextSelection } from '../scoringPresentation';
 import type { ComposerClient, PendingPermission, PreviewProjection } from '../workbench/contracts';
+import { presentError } from '../errorCatalog';
 import { AirkctlSession, MAX_REQUEST_FRAME_BYTES, RequestOversizeError, SessionError, type WorkbenchOwnerChannel } from './session';
 
 // The native auth check and issue creation are bounded at 10 s and 30 s.
@@ -53,6 +54,12 @@ export class WorkbenchSendUnconfirmedError extends Error {
     }
 }
 
+/** A code of the helper, or of the connection to it, in words. */
+function sentenceOf(code: string): string {
+    const { message, nextStep } = presentError({ code }, { action: 'this agent request' });
+    return message + ' ' + nextStep;
+}
+
 function refusalMessage(code: string): string {
     switch (code) {
         case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
@@ -64,8 +71,8 @@ function refusalMessage(code: string): string {
         case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
         case 'workbench_send_claim_expired': return 'This Send expired before it started. Preview again.';
         case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
-        case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
-        default: return `Workbench owner refused the request: ${code}`;
+        case 'workbench_scope_changed': return "The window's folders changed after the preview. Preview again before you send.";
+        default: return sentenceOf(code);
     }
 }
 
@@ -441,7 +448,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private mapError(error: unknown): unknown {
         if (error instanceof RequestOversizeError) return new WorkbenchRequestTooLargeError(error.bytes, MAX_REQUEST_FRAME_BYTES);
         return error instanceof SessionError
-            ? new WorkbenchOwnerError(error.code, `Workbench owner channel failed: ${error.code}`, error.retryable)
+            ? new WorkbenchOwnerError(error.code, sentenceOf(error.code), error.retryable)
             : error;
     }
     private reset(): void {

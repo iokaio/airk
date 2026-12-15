@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
-import { exporterText, indexes, namespace, project, query, revision } from '../../../ui/test/fixtures/workbenchSearch.mjs';
+import { exporterText, indexes, namespace, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { ownerChannel, readReply, refused, toolResult, withEditor, withEditorTurns } from './editorFixture.mjs';
 import {
   addPassages, CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_SAYS, REVIEW,
@@ -247,6 +247,21 @@ test('a turn that is too large for one request to AIRK stays here, says which li
     await user.press(PREVIEW);
     await user.see(`!!${REVIEW}`);
     assert.equal(owner.of('prepare_turn')[0].draft.evidence.length, 1);
+  }, { answer });
+});
+
+test('a window that searches one folder previews a message before any search', options, async () => {
+  const owner = ownerChannel();
+  // In such a window AIRK names the folders only in the answer that also says whether they are watched.
+  const answer = (tool, args) => tool !== 'airk_query_scope' || args.include_watch ? undefined
+    : toolResult({ schema: 'airk.query-scope/1', mode: 'frozen_single_index', status: 'configuration_required', projects: [], indexes: [], sources: [],
+      observed_selection: { project_ids: [project], index_ids: [exporter.id] }, selection: { owner: 'window', scope_identity: scopeIdentity, catalog_revision: revision } });
+  await withEditorTurns(owner, async ({ user }) => {
+    await readyChat(user);
+    await user.type(MESSAGE_BOX, 'What does this project do?');
+    await user.press(PREVIEW);
+    await user.see(`!!${REVIEW}`);
+    assert.equal(owner.of('prepare_turn').length, 1);
   }, { answer });
 });
 

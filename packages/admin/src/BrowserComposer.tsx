@@ -47,7 +47,8 @@ function workbenchRefusal(code: string): string {
   switch (code) {
     case 'workbench_send_claim_expired': return 'This Send expired before it started. Preview again.';
     case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
-    case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
+    case 'workbench_scope_changed':
+    case 'catalog_revision_changed': return 'The folders of this project changed. Preview again before you send.';
     case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
     case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
     case 'workbench_antigravity_startup_timeout': return 'Antigravity did not finish starting within 45 seconds. Workbench did not send your message. Run agy in the working folder to check startup, then preview and send again.';
@@ -62,6 +63,8 @@ function workbenchRefusal(code: string): string {
     }
   }
 }
+
+const projectChanged = (code: string | undefined) => code === 'workbench_scope_changed' || code === 'catalog_revision_changed';
 
 /** A refusal that names only its code becomes a sentence. */
 function problemText(error: unknown, fallback: string): string {
@@ -98,6 +101,8 @@ export function BrowserComposer(props: {
   /** Opens the one list of evidence, at its top or at an item. */
   viewEvidence(): void; openItem(key: string): void;
   onOverLimit(over: ContextOverLimit | undefined): void;
+  /** The service refused the turn, because the folders of the project are no longer the ones on this page. */
+  onProjectChanged(): void;
   /** The page beside the conversation has the primary action. */
   quiet?: boolean;
   reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
@@ -443,6 +448,7 @@ export function BrowserComposer(props: {
     try { await work(); }
     catch (error) {
       if (mounted.current) setProblem(problemText(error, 'The helper request failed.'));
+      if (mounted.current && projectChanged(refusalOf(error))) props.onProjectChanged();
     }
     finally {
       locked.current = false;
@@ -517,7 +523,11 @@ export function BrowserComposer(props: {
       }
       if (sendingRevision === revision.current) invalidate(true);
       setStale(false);
-      if (sent.status === 'refused') { setProblem(workbenchRefusal(sent.code)); return; }
+      if (sent.status === 'refused') {
+        setProblem(workbenchRefusal(sent.code));
+        if (projectChanged(sent.code)) props.onProjectChanged();
+        return;
+      }
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
       sentPacket.current = sameScope ? frozen : undefined;

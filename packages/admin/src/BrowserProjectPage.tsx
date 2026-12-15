@@ -417,7 +417,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   if (project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
-      onWaiting={setWaiting}
+      onWaiting={setWaiting} onChanged={() => setReload(n => n + 1)}
       onContext={keepExcerpt} updateItem={updateItem} forgetRemoved={forgetRemoved}
       removedSince={(key, asked) => (removedAt.current.get(key) ?? -1) > asked}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {
