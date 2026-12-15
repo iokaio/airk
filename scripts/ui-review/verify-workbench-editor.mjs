@@ -311,6 +311,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     checks.push('Records opens under its own route');
 
     step = 'Confirm and reopen an actual saved review';
+    await click(exact('[aria-label="Records"] button', 'New decision'));
     const review = one('[aria-label="Review decisions"]');
     const note = 'Harbor survey confirms the indexed probe.';
     const noteEditor = review + '?.querySelector("textarea")';
@@ -336,22 +337,17 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await visible(savedReview + '?.innerText.includes("Decision saved with 1 citation.")', 'native saved review result');
     await visible(savedReview + '?.innerText.includes("api/probe.rs · line")', 'native saved citation location');
     checks.push('Confirm save persists the exact review and its selected citation');
-    await click(exact('[aria-label="Review decisions"] button', 'Find saved decisions'));
-    const decision = review + '?.querySelector("label:last-of-type select")';
-    await visible(decision + '?.selectedOptions[0]?.textContent.includes(' + q(note) + ')', 'readable saved decision title');
-    await click(exact('[aria-label="Review decisions"] button', 'Open saved decision'));
-    const noteDisclosure = '[...document.querySelectorAll("[aria-label=\\\"Review decisions\\\"] label")].find(node => ' +
-      'node.textContent.trim() === "Show note text")?.querySelector("input")';
-    await click(noteDisclosure);
-    await visible(review + '?.innerText.includes(' + q(note) + ')', 'native saved review text');
+    await click(exact('[aria-label="Records"] button', 'Close decision form'));
+    await click(exact('[aria-label="Records"] button', 'Back to first page'));
+    await click(exact('table[aria-label="Saved records"] tbody a', 'Review note'));
+    const selected = one('[aria-label="Selected record"]');
+    await click(exact('[aria-label="Selected record"] button', 'Open saved decision'));
+    await visible(selected + '?.innerText.includes(' + q(note) + ')', 'native saved review text');
     checks.push('List and reopen the saved decision with exact note text');
     if (finalControls) {
-      await visible(review + '?.innerText.includes("Accept wording · Harbor QA")', 'stored disposition and reviewer');
-      const disclosure = '[...(' + review + ')?.querySelectorAll("label") ?? []].find(node => '
-        + 'node.textContent.trim() === "Show citation details")?.querySelector("input")';
-      await click(disclosure);
-      await visible(review + '?.innerText.includes("wb_probe")', 'saved cited passage');
-      await click(exact('[aria-label="Review decisions"] button', 'Open source'));
+      await click(exact('[aria-label="Selected record"] button', 'Open receipt'));
+      await visible(selected + '?.innerText.includes("Accept wording · Harbor QA")', 'stored disposition and reviewer');
+      await click(exact('[aria-label="Receipt citations"] button', 'Open source'));
       await until(outside('[...document.querySelectorAll(".tabs-container [role=tab]")].some(tab => '
         + 'tab.getAttribute("aria-selected") === "true" && (tab.getAttribute("aria-label") ?? tab.textContent).includes("probe.rs"))'),
       'opened verified saved source', 12000);

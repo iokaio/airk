@@ -831,9 +831,9 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Cancel this window review', { reviewed: !before, cancelled: true });
     await go('records');
     await port.disclose('Browse saved run activity');
-    const available = await screen.evaluate('[...document.querySelectorAll("main button")].some(button => button.innerText === "Open Workspaces")');
+    const available = await screen.evaluate('[...document.querySelectorAll("main button")].some(button => button.innerText === "Open Projects")');
     if (available) {
-      await port.click('Open Workspaces');
+      await port.click('Open Projects');
       await screen.observed('document.querySelector("#workspace-defaults-heading")?.checkVisibility()');
       await port.text(TERMS.folderDefaults);
       prove('Open Folder defaults', { reached: TERMS.folderDefaults });

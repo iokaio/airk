@@ -259,7 +259,7 @@ test('browser Help controls use the isolated service and installed guides', {
       ['.help-actions a', 'Open Agents', 'agents', 'connect-agent'],
       ['.help-actions a', 'Open Jobs and logs', 'activity', 'index-progress'],
       ['.help-actions a', 'Open Service and recovery', 'service', 'service-check'],
-      ['.help-actions a', 'Open Workspace switching', 'overview', 'scope-which-index'],
+      ['.help-actions a', 'Open Projects', 'overview', 'scope-which-index'],
       ['.help-actions a', 'Open Record settings', 'records', 'workbench-record-settings'],
     ]) {
       if (topic) {

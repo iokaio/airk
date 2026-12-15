@@ -186,8 +186,9 @@ async function workbenchSearch(c, query, { selection = false, timeout = 30_000 }
 
 async function openRecords(c) {
     await c.command('airk.workbench2.open');
-    await click(c, WORKBENCH, 'button', 'Local records');
-    await readView(c, WORKBENCH, '!!document.querySelector(' + JSON.stringify(RECORDS) + ')', 'review decisions');
+    await click(c, WORKBENCH, 'nav[aria-label="Workbench pages"] a', 'Records');
+    await readView(c, WORKBENCH, 'document.querySelector(' + JSON.stringify('[aria-label="Records"]') +
+        ')?.checkVisibility()', 'project Records');
 }
 
 async function coveringWorkspace(c, createFixture = createFixtureIndex) {
@@ -224,6 +225,8 @@ async function saveNote(c, query) {
     const hit = view.results.find(result => result.id === attached.id);
     expect(hit, 'The cited composer item did not come from the settled search');
     await openRecords(c);
+    const formOpen = (await c.ui.document(WORKBENCH, 'document.querySelector(' + JSON.stringify(RECORDS) + ')?.checkVisibility()'))?.value;
+    if (!formOpen) await click(c, WORKBENCH, '[aria-label="Records"] button', 'New decision');
     const note = 'AIRK integrated suite review note ' + path.basename(c.input.run) + '/' + c.id;
     await setInput(c, WORKBENCH, RECORDS + ' form input[required]', 'AIRK integrated test');
     await setInput(c, WORKBENCH, RECORDS + ' form textarea', note);
@@ -246,19 +249,27 @@ async function saveNote(c, query) {
 
 async function reopenNote(c, saved) {
     await openRecords(c);
-    const recordId = RECORDS + ' > label > select:has(option[value="' + saved.id + '"])';
-    await click(c, WORKBENCH, RECORDS + ' button', 'Find saved decisions');
-    await setInput(c, WORKBENCH, recordId, saved.id);
+    const table = 'table[aria-label="Saved records"]';
+    await listen(c, WORKBENCH, 'records.result', '__airkSuiteRecordList');
+    await click(c, WORKBENCH, '[aria-label="Records"] button', 'Back to first page');
+    const listing = await readView(c, WORKBENCH, observations('__airkSuiteRecordList') +
+        '?.findLast(message=>message.result?.response?.structuredContent?.schema==="airk.workbench.read-work-list/2")',
+    'native project record list');
+    const rows = listing.result.response.structuredContent.result.records.filter(row => row.status === 'found');
+    const row = rows.findIndex(item => item.ref.id === saved.id && item.ref.class === 'review_note');
+    expect(row >= 0, 'The project list omitted the saved review');
+    await click(c, WORKBENCH, table + ' tbody tr:nth-child(' + (row + 1) + ') a');
+    const selected = '[aria-label="Selected record"]';
     const present = (await c.ui.document(WORKBENCH, '!!' + observations('__airkSuiteRecords')))?.value;
     if (!present) await listen(c, WORKBENCH, 'review.result', '__airkSuiteRecords');
-    await click(c, WORKBENCH, RECORDS + ' button', 'Open saved decision');
+    await click(c, WORKBENCH, selected + ' button', 'Open saved decision');
+    await click(c, WORKBENCH, selected + ' button', 'Open receipt');
     const reopen = await readView(c, WORKBENCH, observations('__airkSuiteRecords') +
         '?.findLast(e=>e.result?.status==="found" && e.result.id===' + JSON.stringify(saved.id) + ')', 'reopened native review');
     const citation = reopen.result.citations.find(item => item.status === 'available');
     expect(citation?.locator?.source_relative_path === saved.hit.origin.source_relative_path &&
         citation.locator.publication === saved.hit.origin.publication.token, 'Reopened citation changed file or revision');
-    await click(c, WORKBENCH, RECORDS + ' label:has(input[type="checkbox"])', 'Show note text');
-    await readView(c, WORKBENCH, 'document.querySelector(' + JSON.stringify(RECORDS) + ').innerText.includes(' +
+    await readView(c, WORKBENCH, 'document.querySelector(' + JSON.stringify(selected) + ').innerText.includes(' +
         JSON.stringify(saved.note) + ')', 'saved note text');
     await c.record('reopened-review', reopen);
     return citation;

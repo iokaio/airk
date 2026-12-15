@@ -33,7 +33,23 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
   async function reopenSavedDecision(status,citations,closed,shown) {
     await until(selector(status)+'?.textContent.startsWith("Decision saved")');
     assert.equal(await read(selector(status)+'.textContent.trim()'),'Decision saved with '+citations+' citations.');
-    await navigation('Local records');
+    await navigation('Records');
+    if (!browser) {
+      const named = label => '[...document.querySelectorAll("main button")].find(button=>button.checkVisibility()&&button.textContent.trim()==='+q(label)+')';
+      if (await read('!!('+named('Back to Records')+')')) await interact(named('Back to Records')+'.click()');
+      await until(named('Back to first page'));
+      await interact(named('Back to first page')+'.click()');
+      const note = '[...document.querySelectorAll(\'table[aria-label="Saved records"] tbody a\')].find(link=>link.checkVisibility()&&link.textContent.trim()==="Review note")';
+      await until(note);
+      await interact(note+'.click()');
+      const selected = selector('[aria-label="Selected record"]');
+      await until(selected);
+      assert.ok(!await read(selected+'.innerText.includes('+q(closed)+')'),'The selected record keeps its note closed');
+      await until(named('Open saved decision'));
+      await interact(named('Open saved decision')+'.click()');
+      for(const text of shown) await until(selected+'?.innerText.includes('+q(text)+')');
+      return;
+    }
     if (browser) {
       const create='[...document.querySelectorAll("main button")].find(button=>button.checkVisibility()&&button.textContent==="New decision")';
       await until(create);
@@ -82,18 +98,25 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     if(architect){
       await indexedSource('QA exports','QA-17','runs/qa-17.md');
       await indexedSource('QA exports','AMBER LANTERN','out/manuscript-old.docx');
-      // Both hosts compare sources on the Context page.
-      await navigation('Context');
-      await openDisclosure('Compare sources');
-      await click('.wk-review-launch');
+      if (browser) {
+        await navigation('Context');
+        await openDisclosure('Compare sources');
+        await click('.wk-review-launch');
+      } else {
+        await navigation('Records');
+        await openDisclosure('New review');
+        await interact('[...document.querySelectorAll("main button")].find(x=>x.textContent==="Compare two options and record a decision").click()');
+      }
     } else {
       await indexedSource('QA exports','QA-18','runs/qa-18.md');
       if (browser) {
         await navigation('Records');
         await openDisclosure('New review');
-        await interact('[...document.querySelectorAll(".wk-review-launch")].find(x=>x.textContent.includes("Review guide wording")).click()');
+        await interact('[...document.querySelectorAll(".wk-review-launch")].find(x=>x.textContent.includes("Review documentation wording")).click()');
       } else {
-        await click('.wk-review-launch');
+        await navigation('Records');
+        await openDisclosure('New review');
+        await interact('[...document.querySelectorAll("main button")].find(x=>x.textContent==="Review documentation wording").click()');
       }
     }
     // The form is open from the start.
@@ -135,8 +158,7 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       assert.equal(await read(activity+'.querySelector(".wk-packet-summary")?.textContent'),expectedContext);
       assert.equal(await read(activity+'.querySelector("ul")?.textContent.includes("Sent with this turn")'),false);
       assert.equal(await read(activity+'.querySelectorAll("li small").length'),0);
-      const route=architect || !deciding?'Conflicts':'Change reports';
-      assert.equal(await read('document.querySelector(".wk-rail [aria-current=page]")?.textContent.trim()'),route);
+      assert.equal(await read('document.querySelector(\'nav[aria-label="Workbench pages"] [aria-current=page] .wk-nav-label\')?.textContent.trim()'),'Records');
     }
     if(!architect)assert.ok(await read('document.querySelector(".wk-source").textContent.includes('+q(deciding?'export-contract.docx':'docs/compatibility.md')+')'));
     if(deciding)assert.equal(await read('document.querySelector(".wk-review-status").textContent'),architect?'Awaiting owner':'Ready for editorial approval');
@@ -183,11 +205,10 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
       await indexedSource('Exporter','Exporter test log','reviews/exporter-tests.txt');
       await indexedSource('Exporter','write_payout_row_v2','reviews/candidate-v2.rs','code');
     }
-    if (browser) {
-      await navigation('Records');
-      await openDisclosure('New review');
-    }
-    await click('[data-run-open='+flow+']');
+    await navigation('Records');
+    await openDisclosure('New review');
+    const runLabel = patch ? 'Review a change against its evidence' : worksheet ? 'Check expected output' : 'Check a recorded run’s result';
+    await interact('[...document.querySelectorAll("main button")].find(x=>x.checkVisibility()&&x.textContent==='+q(runLabel)+').click()');
     await until(selector('.wk-run-review .wk-review-editor'));
     const sources=patch?{source:'Payments.xlsx',candidate:'reviews/candidate-v2.rs',log:'reviews/exporter-tests.txt'}
       :{source:'runs/qa-17.md',log:worksheet?'out/manuscript-old.docx':'runs/retest-exit-zero.md'};
@@ -235,18 +256,23 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     await configureClient('codex',2,'Qa');
     await useRole('QA');
     await addSource('two-scene fixture','fixtures/two-scene.fixture.json');
-    if (browser) {
-      await navigation('Records');
-      await openDisclosure('New review');
-    }
-    await click(action('launch'));
-    await input(field('index'),run.index,'change');
-    await input(field('run'),'f'.repeat(32));
-    await click(action('open'));
-    await until('document.querySelector("[data-case-status]")?.textContent.includes("No witnessed run")');
-    assert.ok(await read(selector(action('accept'))+'.disabled'));
-    await input(field('run'),run.run);
-    await click(action('open'));
+    await navigation('Records');
+    await openDisclosure('New review');
+    const named = (label, root = 'main') => '[...document.querySelectorAll('+q(root+' button')+
+      ')].find(button=>button.checkVisibility()&&button.textContent.trim()==='+q(label)+')';
+    await until(named('Review a witnessed test case'));
+    await interact(named('Review a witnessed test case')+'.click()');
+    const picker = '[aria-label="Find a witnessed run"]';
+    await input(picker+' select',run.index,'change');
+    await interact(named('Find recorded sessions',picker)+'.click()');
+    const session = named('Session 1',picker);
+    await until(session);
+    await interact(session+'.click()');
+    await until(named('Find witnessed runs'));
+    await interact(named('Find witnessed runs')+'.click()');
+    const witnessed = '[...document.querySelectorAll(\'[aria-label="Witnessed runs"] button\')].find(button=>button.textContent.includes("two-scene.fixture.json"))';
+    await until(witnessed);
+    await interact(witnessed+'.click()');
     await until(selector(field('source')));
     const selected=await read('[...'+selector(field('source'))+'.options].find(x=>x.textContent.includes("fixtures/two-scene.fixture.json"))?.value');
     assert.ok(selected,'Missing indexed test fixture');
@@ -267,16 +293,15 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     await capture('11-qa-reopen-receipt');
     await click(action('accept')); await confirmSave();
     await until('document.querySelector("[data-case-status]")?.textContent.includes("Case accepted")');
-    await click(action('edit')); await click(action('reopen'));
-    await until('document.querySelector(".wk-case-summary")?.textContent.includes("Recorded by Local QA")');
-    assert.equal(await read('document.querySelector(".wk-case").textContent.includes('+q(note)+')'),false);
-    assert.equal(await read('!!document.querySelector(".wk-case-observations")'),false);
-    const detail=label=>'[...document.querySelectorAll(".wk-case-summary button")].find(x=>x.textContent==='+q(label)+').click()';
-    await interact(detail('Show saved note'));
-    await until('document.querySelector(".wk-case-note")?.textContent==='+q(note));
-    await interact(detail('Open linked receipt'));
-    await until('document.querySelector(".wk-case-observations")');
-    assert.equal(await read('!!document.querySelector(".wk-case-note")'),false);
+    await until(named('Open saved decision','[aria-label="Witnessed case"]'));
+    await interact(named('Open saved decision','[aria-label="Witnessed case"]')+'.click()');
+    const saved = '[aria-label="Selected record"]';
+    await until(selector(saved)+'?.innerText.includes("Recorded by Local QA")');
+    assert.equal(await read(selector(saved)+'.innerText.includes('+q(note)+')'),false);
+    await interact(named('Open saved decision',saved)+'.click()');
+    await until(selector(saved)+'?.innerText.includes('+q(note)+')');
+    await interact(named('Open receipt',saved)+'.click()');
+    await until(selector('[aria-label="Original case receipt"]')+'?.innerText.includes("Receipt available")');
   }
   return {editorialBoard,runEvidenceBoard,qaCase};
 }
