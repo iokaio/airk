@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The terminal's physical owner holds a native W4 selection.
 
-use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
+use super::{ErrorLine, PAGE_TITLES, SelectedScopeObservation, VERSION, owner_error};
 use crate::workbench::broker::WindowAuthority;
 use crate::workbench::window::{GrantedScope, LeaseRenewal};
 use airk_core::{
@@ -594,7 +594,7 @@ async fn console_paints_search_notice_and_sends_w2_before_the_held_read_replies(
         },
         move || {
             let pending = Screen::new(
-                "Search",
+                PAGE_TITLES.search,
                 "Field notes",
                 "Workbench",
                 super::command_notice("/search relay"),
@@ -631,7 +631,7 @@ async fn down_keeps_the_passage_list_visible_during_scope_check() -> anyhow::Res
     let call = scope.clone();
     let tick = scope.renewal.as_ref().unwrap().tick_handle();
     let list = Screen::new(
-        "Search",
+        PAGE_TITLES.search,
         "Field notes",
         "Indexed passages",
         "1. Power relay\n2. Relay timing",
@@ -650,7 +650,7 @@ async fn down_keeps_the_passage_list_visible_during_scope_check() -> anyhow::Res
         },
         move || {
             let pending = Screen::new(
-                "Search",
+                PAGE_TITLES.search,
                 "Field notes",
                 "Workbench",
                 "Checking project scope…",

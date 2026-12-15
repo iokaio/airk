@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read-only projections and focused rows for the foreground console.
 use super::{
-    Chat, console_commands,
+    Chat, PAGE_TITLES, console_commands,
     search::SearchPage,
     terminal::{Region, Screen},
 };
@@ -1654,7 +1654,7 @@ impl Chat {
                 let _ = write!(out, " · Indexed version {}", source.publication.generation);
             }
         }
-        if view == "Search" && self.search.binding.is_some() {
+        if view == PAGE_TITLES.search && self.search.binding.is_some() {
             let page = &self.search;
             let count = page.passages.len();
             let _ = write!(

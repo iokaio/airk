@@ -65,7 +65,10 @@ use serde_json::{Map, Value, value::to_raw_value};
 use std::{
     collections::BTreeMap,
     io,
-    sync::mpsc::{RecvTimeoutError, sync_channel},
+    sync::{
+        LazyLock,
+        mpsc::{RecvTimeoutError, sync_channel},
+    },
     thread,
     time::Duration,
 };
@@ -73,6 +76,23 @@ use terminal::{Input, Screen, Terminal};
 use views::Panels;
 
 use super::super::super::{CLI_NAME, Output, VERSION, json_line, window_control_path};
+
+#[derive(serde::Deserialize)]
+struct WorkbenchPageTitles {
+    search: &'static str,
+    evidence: &'static str,
+    activity: &'static str,
+    records: &'static str,
+    help: &'static str,
+}
+
+static PAGE_TITLES: LazyLock<WorkbenchPageTitles> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/ui/src/workbench-page-titles.json"
+    )))
+    .expect("bundled Workbench page titles")
+});
 
 const TICK: Duration = Duration::from_millis(125);
 const INPUT_LIMIT: usize = 65_536;
@@ -567,7 +587,7 @@ impl Chat {
                 )
             });
             let observed_panels = match view {
-                "Search" if self.search.binding.is_some() => {
+                title if title == PAGE_TITLES.search && self.search.binding.is_some() => {
                     Some(Panels::search(&self.search, &self.unverified))
                 }
                 "Turn activity" => self
@@ -589,7 +609,7 @@ impl Chat {
             } else if palette.is_some() || (!raw && !display.label.is_empty()) {
                 rows = display.list(selected);
                 &rows
-            } else if view == "Activity" {
+            } else if view == PAGE_TITLES.activity {
                 &activity
             } else {
                 &detail
@@ -648,13 +668,17 @@ impl Chat {
                     .as_ref()
                     .map(search::SearchBinding::published);
             }
-            if view == "Search" && self.search.binding.is_some() && !raw && filter.is_none() {
+            if view == PAGE_TITLES.search
+                && self.search.binding.is_some()
+                && !raw
+                && filter.is_none()
+            {
                 screen.results = Some((&self.search, selected));
             }
             let (page, offset) = terminal.paint(
                 &screen,
                 filter.as_deref().unwrap_or(input),
-                if view == "Activity" && follow && filter.is_none() {
+                if view == PAGE_TITLES.activity && follow && filter.is_none() {
                     usize::MAX
                 } else {
                     scroll
@@ -679,7 +703,7 @@ impl Chat {
                         Some("Checking project scope…")
                     }
                     terminal::Event::Key(Input::Enter)
-                        if view == "Search"
+                        if view == PAGE_TITLES.search
                             && input.is_empty()
                             && !raw
                             && !panels.choices.is_empty() =>
@@ -898,7 +922,7 @@ impl Chat {
                     if input.is_empty() && !*pasted && !raw && !panels.choices.is_empty() =>
                 {
                     input.clone_from(&panels.choices[selected].command);
-                    if view == "Search" {
+                    if view == PAGE_TITLES.search {
                         Input::Command
                     } else {
                         continue;
@@ -941,7 +965,7 @@ impl Chat {
                     *limited = false;
                     self.confirmation = None;
                     panels = Panels::default();
-                    view = "Activity";
+                    view = PAGE_TITLES.activity;
                     follow = true;
                 }
                 Input::Commands => {
@@ -993,7 +1017,7 @@ impl Chat {
                     match command.as_str() {
                         "/exit" => return Ok(()),
                         "/activity" => {
-                            view = "Activity";
+                            view = PAGE_TITLES.activity;
                             follow = true;
                             continue;
                         }
@@ -1006,7 +1030,7 @@ impl Chat {
                                 Ok(true) => {
                                     terminal.paint(
                                         &Screen::new(
-                                            "Search",
+                                            PAGE_TITLES.search,
                                             &self.project.name,
                                             "Project",
                                             "Reopening project…",
@@ -1021,7 +1045,7 @@ impl Chat {
                                     command = "/search".into();
                                     terminal.paint(
                                         &Screen::new(
-                                            "Search",
+                                            PAGE_TITLES.search,
                                             &self.project.name,
                                             "Workbench",
                                             "Searching…",
@@ -1063,7 +1087,7 @@ impl Chat {
                     }
                     let permission_list = command.trim() == "/permission";
                     let children_list = command.trim() == "/subagents";
-                    let mut next = "Activity";
+                    let mut next = PAGE_TITLES.activity;
                     let (text, result) = capture(cx, |cx| match key {
                         Input::Preview => {
                             self.confirmation = None;
@@ -1098,24 +1122,26 @@ impl Chat {
                                 Some("/evidence") if command.trim() == "/evidence" => {
                                     "Draft evidence"
                                 }
-                                Some("/search" | "/more") => "Search",
+                                Some("/search" | "/more") => PAGE_TITLES.search,
                                 Some("/evidence") => "Outgoing preview",
                                 Some("/permission" | "/mode") => "Permissions",
                                 Some("/subagents") => "Sub-agents",
-                                Some("/records" | "/record") => "Records",
+                                Some("/records" | "/record") => PAGE_TITLES.records,
                                 Some("/transfer") => "Record transfer",
                                 Some("/worksheet" | "/review") => "Review decision",
                                 Some("/case") => "QA case review",
                                 Some("/turn-activity") => "Turn activity",
                                 Some("/trail") => "Trail",
-                                Some("/find" | "/read-document" | "/excerpt") => "Evidence",
+                                Some("/find" | "/read-document" | "/excerpt") => {
+                                    PAGE_TITLES.evidence
+                                }
                                 Some("/related") => "Related code",
                                 Some("/impact") => "Impact",
                                 Some("/map") => "Session map",
                                 Some("/tests") => "Covering tests",
-                                Some("/help") => "Help",
+                                Some("/help") => PAGE_TITLES.help,
                                 Some("/scoring") => "Local scoring",
-                                _ => "Activity",
+                                _ => PAGE_TITLES.activity,
                             };
                             self.line(cx, command, feedback::run)
                         }
@@ -1138,13 +1164,15 @@ impl Chat {
                             format!("{}\n{text}", error.message)
                         };
                         view = "Workbench response";
-                    } else if next == "Activity" {
+                    } else if next == PAGE_TITLES.activity {
                         append_activity(&mut activity, &text);
                         view = next;
                         follow = true;
                     } else {
                         panels = match next {
-                            "Search" if self.search.binding.is_some() => {
+                            title
+                                if title == PAGE_TITLES.search && self.search.binding.is_some() =>
+                            {
                                 Panels::search(&self.search, &self.unverified)
                             }
                             "Outgoing preview" if terminal::color_mode() => {

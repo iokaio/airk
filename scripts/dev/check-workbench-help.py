@@ -135,7 +135,7 @@ def production_roster(root, native):
     # The side menu has one entry for each Workbench page.
     menu, = source_matches(root, "packages/ui/src/destinations.ts",
                            r"^export const WORKBENCH_DESTINATIONS = \[\n([\s\S]+?)^\] as const")
-    browser_menu = re.findall(r"\bid: '([a-z]+)', label: '", menu)
+    browser_menu = re.findall(r"^\s*\{ id: '([a-z]+)',", menu, flags=re.MULTILINE)
     if not browser_menu:
         raise ValueError("Cannot identify the pages in the Workbench side menu")
     host = rust_variants(root, "crates/airk-core/src/workbench_owner.rs", "WorkbenchOwnerRequest")

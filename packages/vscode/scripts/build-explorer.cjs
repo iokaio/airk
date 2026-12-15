@@ -77,7 +77,7 @@ const EDITOR_INPUTS = {
     browser: ['src/editorWebview/editorShell.tsx',
         'src/editorWebview/editorRecords.tsx', '../admin/src/RecordsPage.tsx', '../admin/src/RecordedActivity.tsx',
         '../admin/src/recordReads.ts', '../ui/src/workbench/runActivity.ts', '../ui/src/workbench/records.css', '../ui/src/workbench/recipes.ts', 'src/editorWebview/editorSearch.tsx', 'src/editorWebview/editorConversation.tsx', 'src/editorWebview/editorContext.tsx', 'src/editorWebview/editorEvidence.tsx', 'src/editorWebview/editorImpact.tsx', '../ui/src/workbench/impactResult.ts', 'src/editorWebview/evidencePage.ts', '../admin/src/AgentRecovery.tsx', '../ui/src/workbench/contextList.ts', '../ui/src/workbench/contextPage.ts',
-        '../ui/src/workbench/searchPage.ts', '../ui/src/workbench/searchPage.css', '../ui/src/workbench/conversation.ts', '../ui/src/workbench/turnTranscript.ts', '../ui/src/destinations.ts', 'src/scoringPresentation.ts', 'src/agentFacts.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
+        '../ui/src/workbench/searchPage.ts', '../ui/src/workbench/searchPage.css', '../ui/src/workbench/conversation.ts', '../ui/src/workbench/turnTranscript.ts', '../ui/src/destinations.ts', '../ui/src/workbench-page-titles.json', 'src/scoringPresentation.ts', 'src/agentFacts.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
         'src/editorWebview/evidenceDesk.ts', 'src/workbench/evidenceReads.ts', 'src/explorerContracts.ts', 'src/explorerEvidenceCore.ts',
         'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/savedSourceObservation.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts',
         '../ui/src/nameResolver.ts', '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts', '../ui/src/presentation.ts',
@@ -259,7 +259,7 @@ async function build() {
         '../contracts-gen/i3.agent-catalog.ts',
         '../ui/src/additionalErrorMessages.ts',
         '../ui/src/browserPilot.ts',
-        '../ui/src/destinations.ts',
+        '../ui/src/destinations.ts', '../ui/src/workbench-page-titles.json',
         '../ui/src/errorCatalog.ts',
         '../ui/src/errorMessages.ts',
         '../ui/src/indexProgress.ts',
@@ -323,7 +323,7 @@ async function build() {
     checkInputs('Result panel', resultPanel.metafile, [
         'src/editorWebview/resultPanel.tsx', 'src/management/impact/resultData.ts', 'src/savedSourceObservation.ts', '../ui/src/presentation.ts', '../ui/src/resultPresenter.ts',
         '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts',
-        '../ui/src/workbench/recipes.ts', '../ui/src/workbench/search.ts', '../ui/src/destinations.ts',
+        '../ui/src/workbench/recipes.ts', '../ui/src/workbench/search.ts', '../ui/src/destinations.ts', '../ui/src/workbench-page-titles.json',
         '../ui/src/appearance.ts', /^node_modules\/preact\//,
     ]);
     // This process must survive removal of the extension: bundle the hook alone.

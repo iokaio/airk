@@ -62,6 +62,13 @@ test('the Workbench menu has seven entries, each with its own address in the pro
   assert.equal(actual.parseBrowserPath(at('workbench/briefs')), undefined);
 });
 
+test('terminal and graphical Workbenches read their page titles from the same catalog', async () => {
+  const titles = JSON.parse(await readFile(new URL('../src/workbench-page-titles.json', import.meta.url), 'utf8'));
+  const terminal = await readFile(new URL('../../../crates/airkctl/src/cli/workbench/chat/live.rs', import.meta.url), 'utf8');
+  assert.match(terminal, /include_str![\s\S]{0,180}packages\/ui\/src\/workbench-page-titles\.json/);
+  assert.deepEqual(actual.WORKBENCH_DESTINATIONS.map(({ id, label }) => [id, label]), Object.entries(titles));
+});
+
 test('each address lights one menu entry', () => {
   const project = 'prj_0123456789abcdef0123456789abcdef';
   const lit = path => actual.workbenchDestination(actual.parseBrowserPath('/admin/spaces/' + project + '/' + path));
