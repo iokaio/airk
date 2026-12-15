@@ -136,7 +136,7 @@ export function EditorConversation(props: {
     { label: 'Agent', value: binding?.destination ?? preview?.request?.destination ?? agent },
     { label: 'Working folder', value: binding?.working_directory ?? folder, code: true },
     { label: 'Permission', value: EDIT_LEVEL_LABELS[binding?.effective_edit_mode ?? effective] },
-    { label: 'Can read', value: (c.helpChat ? 'Release guides · ' : '') + readableScope(preview) },
+    { label: 'Can read', value: c.helpChat ? 'Release guides' : readableScope(preview) },
     { label: 'Billing', value: 'Unknown' },
     { label: 'Earlier messages', value: kept.length ? kept.length + (kept.length === 1 ? ' message' : ' messages') : 'None' },
     { label: 'Instructions', value: instructionNames },

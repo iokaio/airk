@@ -559,6 +559,12 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), false);
       await capture('outgoing-preview');
 
+      const helpPreview = { ...preview, request: { ...request, context_enabled: false, history: [],
+        skill: { name: 'Help chat', text: 'Use AIRK release Help to answer the question.' } },
+        binding: { ...preview.binding, effective_edit_mode: 'read_only' } };
+      await present({ ...composer, helpChat: true, preview: helpPreview });
+      await browser.observed(reviewed + '.querySelectorAll("dd")[3]?.textContent === "Release guides"');
+
       const screenOrigin = { screen_context: { operation: 'covering_tests', read_scope_id: 'ab'.repeat(32) } };
       const exactScreenText = JSON.stringify({ arguments: { path: 'api/settlement.ts' }, result: {
         schema: 'airk.agent.tests/1', target: { path: 'api/settlement.ts' },
