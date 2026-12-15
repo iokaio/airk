@@ -59,6 +59,7 @@ MODULES = (
     "managementStatus.js",
     "management/native.js", "management/helpPanel.js", "management/webview.js",
     "management/serviceWebview.js", "management/serviceRequestPage.js", "workbenchRecipes.js",
+    "workbenchRecordIntents.js", "workbenchRecordOperations.js",
     "workbenchRecipeScope.js", "evidenceRows.js", "workbenchSavedDecisions.js", "workbenchSearchRows.js",
     "workbenchSetupStep.js",
 )

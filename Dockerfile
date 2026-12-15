@@ -397,8 +397,11 @@ COPY packages/admin/src/overview.tsx ./packages/admin/src/overview.tsx
 COPY packages/admin/src/ProjectDispositions.tsx ./packages/admin/src/ProjectDispositions.tsx
 COPY packages/admin/src/ProjectRecords.tsx ./packages/admin/src/ProjectRecords.tsx
 COPY packages/admin/src/ProjectRunActivity.tsx ./packages/admin/src/ProjectRunActivity.tsx
+COPY packages/admin/src/RecordedActivity.tsx ./packages/admin/src/RecordedActivity.tsx
+COPY packages/admin/src/RecordsPage.tsx ./packages/admin/src/RecordsPage.tsx
 COPY packages/admin/src/projectSpace.ts ./packages/admin/src/projectSpace.ts
 COPY packages/admin/src/recordBrowser.ts ./packages/admin/src/recordBrowser.ts
+COPY packages/admin/src/recordReads.ts ./packages/admin/src/recordReads.ts
 COPY packages/admin/src/recordSettings.tsx ./packages/admin/src/recordSettings.tsx
 COPY packages/admin/src/reviewHost.ts ./packages/admin/src/reviewHost.ts
 COPY packages/admin/src/RunEvidenceReview.tsx ./packages/admin/src/RunEvidenceReview.tsx
@@ -458,6 +461,7 @@ COPY packages/ui/src/workbench/runEvidenceScreen.ts ./packages/ui/src/workbench/
 COPY packages/ui/src/workbench/runReview.ts ./packages/ui/src/workbench/runReview.ts
 COPY packages/ui/src/workbench/search.ts ./packages/ui/src/workbench/search.ts
 COPY packages/ui/src/workbench/searchPage.css ./packages/ui/src/workbench/searchPage.css
+COPY packages/ui/src/workbench/records.css ./packages/ui/src/workbench/records.css
 COPY packages/ui/src/workbench/searchPage.ts ./packages/ui/src/workbench/searchPage.ts
 COPY packages/ui/src/workbench/shell.ts ./packages/ui/src/workbench/shell.ts
 COPY packages/ui/src/workbench/turnActivity.ts ./packages/ui/src/workbench/turnActivity.ts
@@ -479,6 +483,7 @@ COPY packages/vscode/src/management/serviceRequestPage.ts ./packages/vscode/src/
 COPY packages/vscode/src/savedSourceObservation.ts ./packages/vscode/src/savedSourceObservation.ts
 COPY packages/vscode/src/scoringPresentation.ts ./packages/vscode/src/scoringPresentation.ts
 COPY packages/vscode/src/workbench/contracts.ts ./packages/vscode/src/workbench/contracts.ts
+COPY packages/vscode/src/workbenchRecordIntents.ts ./packages/vscode/src/workbenchRecordIntents.ts
 COPY packages/vscode/src/workbench/reviewIntents.ts ./packages/vscode/src/workbench/reviewIntents.ts
 COPY packages/vscode/src/workbench/evidenceReads.ts ./packages/vscode/src/workbench/evidenceReads.ts
 COPY packages/vscode/src/workbenchRecipeScope.ts ./packages/vscode/src/workbenchRecipeScope.ts
