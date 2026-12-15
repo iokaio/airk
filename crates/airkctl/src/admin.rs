@@ -262,7 +262,12 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_err(|_| failed("admin_open_failed", "The browser could not be started for AIRK Management."))?;
+        .map_err(|_| {
+            failed(
+                "admin_open_failed",
+                "The browser could not be started for AIRK Management.",
+            )
+        })?;
     if status.success() {
         Ok(())
     } else {
