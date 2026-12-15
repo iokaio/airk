@@ -218,6 +218,28 @@ test('each excerpt control changes only the draft, and the preview carries exact
   });
 });
 
+test('Trim takes a selection that was made with the keyboard, and its field keeps the original text', options, async () => {
+  await withTurns(turnService(), async ({ browser, user }) => {
+    await addPassages(user);
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(IN_ENTRY(0, 'Trim excerpt'));
+    const area = `(${ENTRIES})[0].querySelector('textarea')`;
+    await user.press(area);
+    await user.key('Home', { modifiers: 2 });
+    for (let at = 0; at < 12; at++) await user.key('ArrowRight', { modifiers: 8 });
+    const selected = `(node => node.value.slice(node.selectionStart, node.selectionEnd))(${area})`;
+    assert.equal(await browser.evaluate(selected), exporterText.slice(0, 12));
+    // Typing, Backspace and a paste leave the text and the selection as they are.
+    await user.key('x');
+    await user.key('Backspace');
+    await browser.call('Input.insertText', { text: 'pasted' });
+    assert.equal(await browser.evaluate(`${area}.value`), exporterText);
+    assert.equal(await browser.evaluate(selected), exporterText.slice(0, 12));
+    await user.press(IN_ENTRY(0, 'Keep selection'));
+    await user.see(`${MAIN_HAS('Selection kept in this draft.')} && ${ENTRY_TEXT(0)} === ${JSON.stringify(exporterText.slice(0, 12))}`);
+  });
+});
+
 test('Remove, Restore and Forget keep the filter, and only active items go to the service', options, async () => {
   const service = turnService();
   await withTurns(service, async ({ browser, user }) => {

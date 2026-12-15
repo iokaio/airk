@@ -166,9 +166,11 @@ export function contextPageComponents<N>(h: View<N>) {
     return h('section', { class: 'wk-card wk-context-entry', key: item.key, 'aria-label': (trimming ? 'Trim ' : 'Edit ') + item.title },
       h('h2', null, (trimming ? 'Trim ' : 'Edit ') + item.title),
       trimming ? h('p', null, 'Select the text to keep from the original excerpt.') : null,
-      h('label', null, trimming ? 'Original excerpt' : 'Edited excerpt', h('textarea', { rows: 6, readOnly: trimming, ref: (node: HTMLElement | null) => options.itemRef?.(item.key, node),
+      h('label', null, trimming ? 'Original excerpt' : 'Edited excerpt', h('textarea', { rows: 6, 'aria-readonly': trimming ? 'true' : undefined, ref: (node: HTMLElement | null) => options.itemRef?.(item.key, node),
         value: trimming ? original : editor.text,
-        onInput: trimming ? undefined : (event: Event) => options.show({ ...view, editor: { ...editor, text: (event.currentTarget as HTMLTextAreaElement).value, problem: '' } }) })),
+        // A read-only field takes no caret keys in Chromium, so this one refuses each change instead and keyboard selection works.
+        onbeforeinput: trimming ? (event: Event) => event.preventDefault() : undefined,
+        onInput: trimming ? (event: Event) => { (event.currentTarget as HTMLTextAreaElement).value = original; } : (event: Event) => options.show({ ...view, editor: { ...editor, text: (event.currentTarget as HTMLTextAreaElement).value, problem: '' } }) })),
       editor.problem ? h('p', { class: 'refused', role: 'alert' }, editor.problem) : null,
       row(button(trimming ? 'Keep selection' : 'Save excerpt', save, { primary: true }), button('Cancel', close)),
       options.details(item));

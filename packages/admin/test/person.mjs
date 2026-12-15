@@ -11,7 +11,7 @@ export const PATIENCE_MS = 15_000;
 export const KEY_GAP_MS = 100;
 const LOOK_MS = 40, MOVE_MS = 30;
 const rest = ms => new Promise(resolve => setTimeout(resolve, ms));
-const KEYS = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, Home: 36, ArrowUp: 38, ArrowDown: 40, Backspace: 8 };
+const KEYS = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8 };
 
 /** `between` runs at each look, for a page whose replies the test itself carries. */
 export function person(browser, { between = async () => {} } = {}) {
