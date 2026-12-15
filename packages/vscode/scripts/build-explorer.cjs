@@ -157,13 +157,18 @@ async function build() {
     }
     const readiness = await esbuild.build({ ...common, entryPoints: [readinessSource], outfile: 'out/setupReadiness.js',
         write: false, platform: 'node', format: 'cjs', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
-    checkInputs('Setup readiness', readiness.metafile, [readinessSource, '../ui/src/workbench/composeDraft.ts']);
+    checkInputs('Setup readiness', readiness.metafile, [readinessSource, '../ui/src/workbench/composeDraft.ts', '../ui/src/indexProgress.ts']);
     fs.writeFileSync(path.join(root, 'out/setupReadiness.js'), readiness.outputFiles[0].contents);
     const agentCatalogSource = 'src/generated/i3.agent-catalog.ts';
     const agentCatalog = await esbuild.build({ ...common, entryPoints: [agentCatalogSource], write: false,
         platform: 'node', format: 'cjs', target: 'node20' });
     checkInputs('Agent catalog', agentCatalog.metafile, [agentCatalogSource]);
     fs.writeFileSync(path.join(root, 'out/agentCatalog.js'), agentCatalog.outputFiles[0].contents);
+    const indexProgressSource = '../ui/src/indexProgress.ts';
+    const indexProgress = await esbuild.build({ ...common, entryPoints: [indexProgressSource], write: false,
+        platform: 'node', format: 'cjs', target: 'node20' });
+    checkInputs('Index progress', indexProgress.metafile, [indexProgressSource]);
+    fs.writeFileSync(path.join(root, 'out/indexProgress.js'), indexProgress.outputFiles[0].contents);
     const appearanceSource = '../ui/src/appearance.ts';
     const appearance = await esbuild.build({
         ...common, entryPoints: [appearanceSource], write: false, format: 'iife', globalName: 'AirkAppearance',

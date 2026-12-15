@@ -7,8 +7,15 @@ import { fileURLToPath } from 'node:url';
 const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
 const output = await build({ entryPoints: [fileURLToPath(new URL('../src/indexProgress.ts', import.meta.url))],
   bundle: true, platform: 'node', format: 'esm', write: false });
-const { vectorBuildDisplay, workProgressDisplay } = await import('data:text/javascript;base64,' +
+const { textIndexCounts, vectorBuildDisplay, workProgressDisplay } = await import('data:text/javascript;base64,' +
   Buffer.from(output.outputFiles[0].contents).toString('base64'));
+
+test('editor indexing headlines retain observed counts and distinguish missing counts from zero', () => {
+    assert.equal(textIndexCounts(1_200, 1_500), '1,200 of 1,500');
+    assert.equal(textIndexCounts(0, 5), '0 of 5');
+    assert.equal(textIndexCounts(undefined, 5), undefined);
+    assert.equal(textIndexCounts(0, undefined), undefined);
+});
 
 const vectorWork={current:true,worker:'connected',phase:'preparing',captured:0,extracted:0,committed:32,publications:1,
     semanticUnits:10511,elapsedMs:185585,lastAdvanceMs:3571,wait:'No matching native wait observation',phaseTimes:[]};

@@ -33,7 +33,7 @@ MODULES = (
     "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
     "errorCatalog.js", "setupReadiness.js", "setupObservation.js", "recentSetupProjects.js",
  "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js",
-    "nativeMetadataOwner.js", "generated/readBudget.js", "agentCatalog.js",
+    "nativeMetadataOwner.js", "generated/readBudget.js", "agentCatalog.js", "indexProgress.js",
  "sourceVerification.js", "savedSourceObservation.js",
     "agentFacts.js", "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js",
     "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Presentation of a sampled job. The caller has already bound the read to its index.
 
+/** Count the files observed in a text indexing attempt. */
+export function textIndexCounts(done: number | undefined, total: number | undefined): string | undefined {
+    return done !== undefined && total !== undefined
+        ? done.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') : undefined;
+}
+
 type ProgressMetrics = {
   current: boolean;
   phase?: string;

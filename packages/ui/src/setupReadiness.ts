@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { textIndexCounts } from './indexProgress';
 // What is set up, what is next and what nobody has read yet. Each host supplies facts from its own reads
 // and handles the actions; the order and the words are the same everywhere.
 import { helperCommand, signInCommand } from './workbench/composeDraft';
@@ -89,9 +90,9 @@ function textStep(facts: SetupFacts, unread: Unread): Step {
   if (facts.textReady === 'failed') {
     return { state: 'next', sentence: 'Indexing stopped before text search was ready. Open the job to see why.', action: progress };
   }
-  const { textFilesDone: done, textFilesTotal: total } = facts;
-  return { state: 'waiting', action: progress, sentence: done !== undefined && total !== undefined
-    ? 'Reading files ' + done.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + '.' : 'AIRK is reading your files.' };
+  const counts = textIndexCounts(facts.textFilesDone, facts.textFilesTotal);
+  return { state: 'waiting', action: progress, sentence: counts
+    ? 'Reading files ' + counts + '.' : 'AIRK is reading your files.' };
 }
 
 function projectStep(facts: SetupFacts, unread: Unread): Step {

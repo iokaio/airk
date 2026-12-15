@@ -43,6 +43,7 @@ import { HostResultPanel } from './management/impact/resultPanel';
 import type { ResultSummary } from './management/impact/resultData';
 import { presentError } from './errorCatalog';
 import { AGENT_CATALOG } from './agentCatalog';
+import { textIndexCounts } from './indexProgress';
 
 /** User scope only: a workspace cannot turn native execution back on. */
 function nativeExecutionSetting(): boolean {
@@ -778,8 +779,8 @@ export class SplitExtension implements vscode.Disposable {
         const nextAction = command && title ? { title, command }
             : observed.outdated ? { title: 'Check again', command: 'airk.checkAgain' } : undefined;
         const indexing = first?.id === 'R6' && observed.textReady === 'building';
-        const count = observed.textFilesDone !== undefined && observed.textFilesTotal !== undefined
-            ? observed.textFilesDone.toLocaleString('en-US') + ' of ' + observed.textFilesTotal.toLocaleString('en-US') + ' files.' : undefined;
+        const counts = textIndexCounts(observed.textFilesDone, observed.textFilesTotal);
+        const count = counts === undefined ? undefined : counts + ' files.';
         const indexingMessage = observed.outdated
             ? 'Indexing progress may be out of date.' + (count ? ' Last reported: ' + count : '')
             : 'AIRK is reading this folder.' + (count ? ' ' + count : '');
