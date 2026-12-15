@@ -148,7 +148,8 @@ export type ManagementMessage =
     | { readonly type: 'recipes' }
     | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string; readonly index?: string }
     | { readonly type: 'scoring-setting' } & Omit<ScoringChange, 'type'>
-    | { readonly type: 'open-workbench' | 'open-folder' }
+    | { readonly type: 'open-folder' }
+    | { readonly type: 'open-workbench'; readonly projectId?: string }
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
     | { readonly type: 'catalog-watch-status'; readonly project: string }
@@ -183,11 +184,17 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
         return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}),
             ...(typeof row.index === 'string' ? { index: row.index } : {}) };
     }
+    if (row.type === 'open-workbench') {
+        if (Object.keys(row).length === 1) return { type: row.type };
+        if (Object.keys(row).length === 2 && typeof row.projectId === 'string' && /^prj_[a-f0-9]{32}$/.test(row.projectId))
+            return { type: row.type, projectId: row.projectId };
+        return undefined;
+    }
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect'
         || row.type === 'copilot-status' || row.type === 'copilot-manage' || row.type === 'copilot-settings'
-        || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes')
+        || row.type === 'open-guides' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes')
         return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'setup-action' && Object.keys(row).length === 2
         && (row.action === 'install-service' || row.action === 'start-service'

@@ -23,15 +23,16 @@ export interface RecipeReadScope extends RecipeSelection {
     roots: readonly string[];
 }
 
-export function captureRecipeWindow(value: unknown): RecipeSelection | undefined {
+export function captureRecipeWindow(value: unknown, selectedIndex?: string): RecipeSelection | undefined {
     const captured = fields(value), grant = fields(captured.window_scope_selection);
     const indexes = grant.index_ids, projects = grant.project_ids;
+    const index = selectedIndex ?? (Array.isArray(indexes) && indexes.length === 1 ? indexes[0] : undefined);
     if (!digest(captured.scope_identity) || !ident(grant.namespace, '')
         || typeof grant.expected_catalog_revision !== 'number' || !Number.isSafeInteger(grant.expected_catalog_revision)
-        || !Array.isArray(indexes) || indexes.length !== 1 || !ident(indexes[0], 'idx_')
+        || !Array.isArray(indexes) || !ident(index, 'idx_') || !indexes.includes(index)
         || !Array.isArray(projects) || projects.length !== 1 || !ident(projects[0], 'prj_')) return undefined;
     return { namespace: grant.namespace, revision: grant.expected_catalog_revision, identity: String(captured.scope_identity),
-        index: indexes[0], project: projects[0] };
+        index, project: projects[0] };
 }
 
 export function recipeMembershipRoots(value: unknown, scope: RecipeSelection, wholeOnly = false): string[] {

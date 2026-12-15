@@ -54,7 +54,7 @@ const reviewable = (c: ComposerState) => !!c.preview?.request && !c.preview.bloc
 export function EditorConversation(props: {
   state: SearchState; send: Send; items: readonly ContextItem[]; catalog: InstructionCatalog;
   tab: ConversationTab; selectTab(tab: ConversationTab): void; reviewOpen: boolean;
-  context: JSX.Element; collapse(): void; editContext(): void;
+  context: JSX.Element; collapse(): void; editContext(): void; secondaryPreview?: boolean;
 }): JSX.Element {
   const { state, send, items, catalog, tab } = props, c = state.composer, step: WindowStep | undefined = state.step;
   const agents = c.clients.filter(installed), client = agents.find(row => row.id === c.selectedClient);
@@ -215,7 +215,7 @@ export function EditorConversation(props: {
       state.feedback.submitting ? <p class="notice" role="status">Feedback is still posting. Preview and Send are available when it finishes.</p> : null,
     ],
     problem,
-    send: { readiness, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!preview?.snapshotWarnings?.length,
+    send: { readiness, hidePreview: !state.project && !c.helpChat, secondaryPreview: props.secondaryPreview, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!preview?.snapshotWarnings?.length,
       prepare: () => send({ type: 'composer.preview' }), send: () => send({ type: 'composer.send' }) },
     running: inFlight ? { stop: () => send({ type: 'composer.stop' }) } : undefined,
   })}</div>;

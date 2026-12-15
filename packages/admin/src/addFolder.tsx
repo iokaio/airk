@@ -75,7 +75,7 @@ function FolderAdded({ name, indexId, binding, value, workbench, readIndexStatus
     <div role="status"><h3>Folder added</h3><p>{folderAdded(name, named ? describe(named).name : name)}</p></div>
     <IndexingLine activity={status?.phase === 'done' ? indexActivity(status.result, status.progress) : null} />
     <div class="actions">
-      {workbench && ('open' in workbench ? <button type="button" onClick={workbench.open}>{TERMS.openInWorkbench}</button>
+      {workbench && ('open' in workbench ? <button type="button" onClick={() => workbench.open()}>{TERMS.openInWorkbench}</button>
         : named ? <a class="admin-action" href={workbench.href(project)}>{TERMS.openInWorkbench}</a>
         : <button type="button" disabled>{TERMS.openInWorkbench}</button>)}
       <button type="button" class="secondary" onClick={() => onOpenIndex(indexId)}>{TERMS.followProgress}</button>

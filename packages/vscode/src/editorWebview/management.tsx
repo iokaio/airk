@@ -136,7 +136,8 @@ type AgentRequest = AgentConnectionWrite | { type: 'agent-clients' | 'open-folde
   | { type: 'run-activity'; index: string; session: string; cursor?: string };
 type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage
   | ManagementSetupRequest
-  | { type: 'refresh' | 'open-workbench' | 'open-guides'; }
+  | { type: 'refresh' | 'open-guides'; }
+  | { type: 'open-workbench'; projectId?: string }
   | { type: 'screen'; screen: 'indexes' | 'jobs' | 'workspace' | 'service' | 'agents' }
   | { type: 'copilot-status' | 'copilot-manage' | 'copilot-settings' };
 type SharedProps = { state: SharedState; send(message: SharedRequest): void };
@@ -457,7 +458,7 @@ function EditorIndexes({ state, send, gated }: SharedProps & { gated: boolean })
               selectedJob = job;
               send({ type: 'screen', screen: 'jobs' });
             }}
-            workbench={{ open: () => send({ type: 'open-workbench' }) }} onSetupGuide={() => send({ type: 'open-guides' })}
+            workbench={{ open: projectId => send({ type: 'open-workbench', ...(projectId && { projectId }) }) }} onSetupGuide={() => send({ type: 'open-guides' })}
             readIndexStatus={id => indexStatus(id, send)} />
         </NativeCatalogExport.Provider>
       </PageVisible.Provider>

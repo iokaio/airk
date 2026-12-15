@@ -867,13 +867,12 @@ export function IndexDetail(props: {
     <PageHead title={detail.phase === 'done' ? 'Index' : 'Loading index…'} />
     {detail.phase === 'done' ? <LoadFailure what="index" state={detail} retry={load} /> : <p role="status">Loading this index…</p>}
   </>;
-  // VS Code's Workbench searches its window's folders, so it never waits for a project.
   const bound = props.workbench !== undefined && 'href' in props.workbench;
   const target = searchableIn?.find(row => row.id === props.preferred) ?? searchableIn?.[0];
   return <>{back}
     <PageHead title={name}>
       <button type="button" class="secondary" onClick={props.onChanged}>Refresh</button>
-      {props.workbench && !retired && (!bound || target ? <OpenWorkbench entry={props.workbench} project={target?.id ?? ''} />
+      {props.workbench && !retired && (target || (!bound && searchableIn?.length === 0) ? <OpenWorkbench entry={props.workbench} project={target?.id ?? ''} />
         : <>{searchableIn && <span class="why">Not in a project yet</span>}<button type="button" disabled>Open Workbench</button></>)}
     </PageHead>
     <div class="page-facts">

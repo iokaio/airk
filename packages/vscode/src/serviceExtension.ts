@@ -207,11 +207,11 @@ interface SetupStatus {
     readonly recentUnavailable?: boolean;
 }
 
-function setupSidebarItem(label: string, command?: string, icon?: string): vscode.TreeItem {
+function setupSidebarItem(label: string, command?: string, icon?: string, args?: string[]): vscode.TreeItem {
     return {
         label,
         ...(icon ? { iconPath: new vscode.ThemeIcon(icon) } : {}),
-        ...(command ? { command: { title: label, command } } : {}),
+        ...(command ? { command: { title: label, command, ...(args && { arguments: args }) } } : {}),
     } as vscode.TreeItem;
 }
 
@@ -268,7 +268,7 @@ function registerSetupSidebar(current: () => SetupStatus, onDidChange: vscode.Ev
                     setupSidebarItem('Help', 'airk.management2.help', 'question'),
                 ]),
                 group('Recent projects', [
-                    ...(snapshot.recent?.map(row => setupSidebarItem(row.name, undefined, 'folder')) ?? []),
+                    ...(snapshot.recent?.map(row => setupSidebarItem(row.name, 'airk.workbench2.open', 'folder', [row.id])) ?? []),
                     ...(snapshot.recentUnavailable || state.kind !== 'ready'
                         ? [setupSidebarItem('Recent projects appear when AIRK Service is running.')]
                         : !snapshot.recent ? [setupSidebarItem('Checking recent projects…')]
@@ -841,6 +841,11 @@ export class SplitExtension implements vscode.Disposable {
         if (index !== this.setupReader.observation.indexId || identity !== owner.searchScopeSummary().scopeIdentity
             || choices?.revision !== selection.expected_catalog_revision || !choices.indexes.some(row => row.id === index)) return;
         return { index, project, revision: selection.expected_catalog_revision, identity };
+    }
+
+    async rememberWorkbenchProject(id: string, name: string): Promise<void> {
+        await this.recentProjects.rememberOpened(id, name);
+        this.refreshSetup(true);
     }
 
     refreshSetup(explicit = false): void {
@@ -1466,7 +1471,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         changed: extension.setupChanged.event,
         visible: visible => extension.setEditorSetupVisible(visible, 'workbench'),
         next: async step => { const command = STEP_COMMANDS[step]; if (command) await vscode.commands.executeCommand(command); },
-    }, root => management.openIndexSetup(root));
+    }, root => management.openIndexSetup(root), (id, name) => extension.rememberWorkbenchProject(id, name));
     context.subscriptions.push(workbenchVscode,management);
     extension.setupWindowFocusChanged(vscode.window.state?.focused ?? false);
     context.subscriptions.push(registerSetupSidebar(() => extension.sidebarStatus(),

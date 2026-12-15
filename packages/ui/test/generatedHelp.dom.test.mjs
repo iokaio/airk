@@ -108,6 +108,22 @@ test('actual packaged Workbench Help reads installed guides without native execu
         manifest:${JSON.stringify(manifest)},nativeAvailable:false}}))`);
       await browser.observed('document.querySelector(".help-search input")');
       await checkWorkbenchGuide(browser, native);
-      assert.deepEqual(await browser.evaluate('window.requests'), ['ready']);
+      const choose = (label, scope = '.help-screen') => '[...document.querySelectorAll(' + JSON.stringify(scope + ' button') +
+        ')].find(button => button.checkVisibility() && button.textContent.trim().endsWith(' + JSON.stringify(label) + ')' + ')';
+      await browser.evaluate(choose('Help home') + '.click()');
+      for (const [role, heading, action] of [
+        ['Architect', 'Compare two options and record a decision', 'review-architecture'],
+        ['Developer', 'Trace behavior to the code', 'review-change'],
+        ['QA', 'Verify an expected result', 'review-case'],
+        ['Writer', 'Check what a guide can say', 'review-wording'],
+      ]) {
+        await browser.observed(choose(role, '[aria-label="Workbench roles"]'));
+        await browser.evaluate(choose(role, '[aria-label="Workbench roles"]') + '.click()');
+        await browser.observed('document.querySelector("article")?.innerText.includes(' + JSON.stringify(heading) + ')');
+        await browser.evaluate(choose('Open review', '.help-actions') + '.click()');
+        assert.deepEqual(await browser.evaluate('window.requests.at(-1)'), { type: 'navigate', action });
+        await browser.evaluate(choose('Back to Workbench Help') + '.click()');
+      }
+      assert.equal(await browser.evaluate('window.requests.filter(message => message.type === "read").length'), 0);
     } finally { await browser.close(); }
   });

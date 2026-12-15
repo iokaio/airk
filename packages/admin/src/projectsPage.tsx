@@ -20,11 +20,11 @@ import { currentSession } from './session';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 
 /** The browser opens one project's Workbench at its address. VS Code opens its own window. */
-export type WorkbenchEntry = { href(project: string): string } | { open(): void };
+export type WorkbenchEntry = { href(project: string): string } | { open(project?: string): void };
 
 export function OpenWorkbench({ entry, project }: { entry: WorkbenchEntry; project: string }): JSX.Element {
   return 'href' in entry ? <a class="admin-action" href={entry.href(project)}>Open Workbench</a>
-    : <button type="button" onClick={entry.open}>Open Workbench</button>;
+    : <button type="button" onClick={() => entry.open(project || undefined)}>Open Workbench</button>;
 }
 
 type ProjectRow = { id: string; name: string; value: Rec; indexes: Rec[] };

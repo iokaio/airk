@@ -46,6 +46,137 @@ const emitter = browser => state => browser.evaluate('window.dispatchEvent(new M
 const navLink = label => '[...document.querySelectorAll(\'nav[aria-label="Workbench pages"] a\')].find(link=>link.querySelector(".wk-nav-label").textContent===' + JSON.stringify(label) + ')';
 const current = 'document.querySelector(\'nav[aria-label="Workbench pages"] [aria-current="page"] .wk-nav-label\')?.textContent';
 const buttonNamed = label => '([...document.querySelectorAll("button")].find(el=>el.textContent.trim()===' + JSON.stringify(label) + ') ?? null)';
+test('SCR-05 opens a scoped Records table from the rail and drops a late filtered page', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  try {
+    const capture = await loadShell(browser, t);
+    const index = indexes[0], id = '42'.repeat(16), binding = '56'.repeat(32);
+    const base = initialState();
+    await emitter(browser)({ ...base, project, projects: [{ id: project, name: 'Coastal Atlas', indexes: [{ id: index.id, name: index.name }] }],
+      reviewProjects: [{ id: project, name: 'Coastal Atlas', binding, namespace: '12'.repeat(16), revision: 1,
+        members: [{ id: index.id, name: index.name, roots: [{ id: index.rootId, path: index.root, missing: false }] }] }] });
+    await browser.observed('document.querySelector(\'select[aria-label="Project"]\')?.value === ' + JSON.stringify(project));
+    await browser.evaluate(navLink('Records') + '.click()');
+    const list = 'posts.filter(message => message.type === "records.read" && message.tool === "read_work")';
+    try { await browser.observed(list + '.length === 1'); } catch (error) {
+      t.diagnostic(JSON.stringify(await browser.evaluate('({ visible: document.body.innerText, posts })')));
+      throw error;
+    }
+    await browser.observed('document.body.innerText.includes("Loading project records")');
+    await capture('records-loading');
+    await browser.evaluate('(() => { const select = [...document.querySelectorAll("label")].find(label => label.textContent.startsWith("Record type")).querySelector("select"); select.value = "decision"; select.dispatchEvent(new Event("change", {bubbles:true})); })()');
+    await browser.observed(list + '.length === 2');
+    const requests = await browser.evaluate(list);
+    assert.deepEqual(requests[1].args.classes, ['decision']);
+    const answer = (ticket, title) => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'records.result', ticket, result: { response: { structuredContent: { schema: 'airk.workbench.read-work-list/2',
+        result: { project_id: project, disclosure: 'full_text', records: [{ status: 'found', index_id: index.id,
+          ref: { class: 'decision', id }, record: { title, full_text: null } }], next_cursor: null } } } },
+    }) + '})); true');
+    await answer(requests[1].ticket, 'Retained decision');
+    await browser.observed('document.querySelector("table[aria-label=\'Saved records\']")?.innerText.includes("Retained decision")');
+    await capture('records-listed');
+    await browser.evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw Error("Clipboard denied"); } } })');
+    await browser.evaluate(buttonNamed('Copy shown results') + '.click()');
+    await browser.observed('posts.some(message => message.type === "records.copy")');
+    const copied = await browser.evaluate('posts.find(message => message.type === "records.copy")');
+    assert.deepEqual(copied.exportRequest.selection, { mode: 'subset', filter: '', rows: ['0:/result/records/0'] });
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'records.result', ticket: copied.ticket, result: '{"title":"Retained decision"}',
+    }) + '})); true');
+    await browser.observed('document.querySelector("textarea[aria-label=\'Shown results\']")?.value.includes("Retained decision")');
+    assert.equal(await browser.evaluate(buttonNamed('Copy shown results') + '.checkVisibility()'), true);
+    assert.equal(await browser.evaluate('document.querySelector("[aria-label=\'Records\'] details.airk-technical-details")?.checkVisibility()'), true);
+    await answer(requests[0].ticket, 'Earlier page');
+    assert.equal(await browser.evaluate('document.body.innerText.includes("Earlier page")'), false);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('SCR-05 Activity reads one recorded session and a case chooses a witnessed run without filling expected hashes',
+  { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    try {
+      const capture = await loadShell(browser, t);
+      const base = initialState(), folder = indexes[0], binding = '77'.repeat(32);
+      const session = '87'.repeat(16), run = 'ba'.repeat(16);
+      await emitter(browser)({ ...base, project, projects: [{ id: project, name: 'Coastal Atlas', indexes: [] }],
+        reviewProjects: [{ id: project, name: 'Coastal Atlas', binding, namespace: '12'.repeat(16), revision: 1,
+          members: [{ id: folder.id, name: folder.name, roots: [{ id: folder.rootId, path: folder.root, missing: false }] }] }] });
+      const read = async (tool, filter = '') => {
+        const request = 'posts.findLast(msg => msg.type === "records.read" && msg.tool === ' + JSON.stringify(tool) + filter + ')';
+        await browser.observed(request);
+        return browser.evaluate(request);
+      };
+      const reply = (request, value) => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+        type: 'records.result', ticket: request.ticket, ...value,
+      }) + '})); true');
+      const respond = (request, packet) => reply(request, { result: { request, response: { structuredContent: packet } } });
+      const roster = { schema: 'airk.workbench.trail-sessions/1', index_id: folder.id, sessions: [session], next_after: null, scan_limited: true };
+      const event = { row: { id: run, index_id: folder.id, session_id: session, observed_at_ms: 1796925600000, status: 'observed',
+        witness: { kind: 'workbench_host', client: 'claude', observation_id: run },
+        event: { kind: 'case_witness', project_id: project, format: 'manuscript_docx',
+          fixture: { source_relative_path: 'manual.docx' }, exit_code: 0, assertions: [] } } };
+      const trail = { schema: 'airk.workbench.trail-query/1', result: {
+        status: 'found', session_id: session, index_id: folder.id, events: [event], gaps: [], next_cursor: null,
+      } };
+      await browser.evaluate(navLink('Activity') + '.click()');
+      const pending = await read('workbench_trail_sessions');
+      assert.deepEqual(pending.indexes, [folder.id]);
+      await browser.observed('document.body.innerText.includes("Looking for recorded sessions")');
+      await reply(pending, { error: 'The service refused to read the recorded sessions.' });
+      await browser.observed('document.body.innerText.includes("The service refused to read the recorded sessions")');
+      await browser.evaluate(buttonNamed('Try again') + '.click()');
+      const retry = await read('workbench_trail_sessions', ' && msg.ticket !== ' + JSON.stringify(pending.ticket));
+      await respond(retry, roster);
+      const one = await read('trail_query', ' && msg.args.limit === 1');
+      await respond(one, trail);
+      await browser.observed('document.querySelector("table[aria-label=\'Recorded sessions\']")?.innerText.includes("Claude")');
+      await browser.evaluate(buttonNamed('Session 1') + '.click()');
+      const opened = await read('trail_query', ' && !msg.args.limit');
+      assert.equal(opened.args.session, session);
+      await respond(opened, trail);
+      await browser.observed('document.querySelector("[aria-label=\'Activity timeline\']")?.innerText.includes("Test case observed")');
+      await capture('activity-session');
+      await browser.evaluate(buttonNamed('Saved change reviews') + '.click()');
+      await browser.observed(current + ' === "Records"');
+      await browser.observed('document.querySelector(\'section[aria-label="Records"] select\')?.value === "change_report"');
+      await browser.evaluate('[...document.querySelectorAll("summary")].find(node => node.textContent === "New review").click()');
+      await browser.evaluate(buttonNamed('Review a witnessed test case') + '.click()');
+      await browser.observed('document.querySelector("[aria-label=\'Find a witnessed run\']")?.checkVisibility()');
+      await browser.evaluate('[...document.querySelectorAll("button")].find(node => node.checkVisibility() && node.textContent === "Find recorded sessions").click()');
+      const witnessRoster = await read('workbench_trail_sessions', ' && msg.ticket !== ' + JSON.stringify(pending.ticket)
+        + ' && msg.ticket !== ' + JSON.stringify(retry.ticket));
+      await respond(witnessRoster, roster);
+      const sessionButton = '[...document.querySelectorAll("button")].find(node => node.checkVisibility() && node.textContent === "Session 1")';
+      await browser.observed(sessionButton);
+      await browser.evaluate(sessionButton + '.click()');
+      await browser.observed(buttonNamed('Find witnessed runs'));
+      await browser.evaluate(buttonNamed('Find witnessed runs') + '.click()');
+      const witness = await read('trail_query', ' && msg.args.kinds?.[0] === "case_witness"');
+      await respond(witness, trail);
+      await browser.observed('document.body.innerText.includes("manual.docx")');
+      await browser.evaluate('[...document.querySelectorAll("button")].find(node => node.checkVisibility() && node.textContent.includes("manual.docx")).click()');
+      await browser.observed('posts.some(msg => msg.type === "review.call" && msg.intent.action === "read_case_run")');
+      const selected = await browser.evaluate('posts.findLast(msg => msg.type === "review.call")');
+      assert.equal(selected.intent.run, run);
+      const digest = '82'.repeat(32), fixtureHash = '8a'.repeat(32);
+      await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+        type: 'review.result', ticket: selected.ticket, scope: binding, result: { status: 'case_run_detail', run_id: run,
+          availability: { status: 'qualified' }, receipt: {
+            case_id: '91'.repeat(32), project_id: project, format: 'manuscript_docx', exit_code: 0, assertions: [],
+            fixture: { ...event.row.event.fixture, index_id: folder.id, source_root_id: folder.rootId, content_sha256: fixtureHash },
+            build: { artifact_sha256: digest, relative_path: 'render' }, output: { locator: 'run-output.docx', content_sha256: fixtureHash },
+          } },
+      }) + '})); true');
+      await browser.observed('document.querySelector("input[data-case-field=build]") && document.querySelector("input[data-case-field=fixture]")');
+      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("input[data-case-field=build],input[data-case-field=fixture]")].map(input => input.value)'), ['', '']);
+      assert.equal(await browser.evaluate('document.querySelector("input[data-case-field=run],input[data-case-field=record]")'), null);
+      await capture('witness-selected');
+    } finally { await browser.close(); }
+  });
+
 const harbor = 'C:\\Workspaces\\Coastal Atlas\\Survey guides';
 const agentFixture = { id: 'Harbor Code', version: '1.1', executable: 'C:/agents/harbor.exe', capabilitiesVerified: true, permissionRelay: true,
   editModes: ['ask_before_editing'], workingDirectory: harbor, destination: 'Harbor Code', billingMode: 'Local' };
@@ -640,44 +771,83 @@ test('editor evidence renders task drafts, loading, success, error and closed te
   } finally { await browser.close(); }
 });
 
-test('editor saved decisions show the scoped titles returned by the host', { skip: browserSkip }, async t => {
+test('editor Records reopens the saved decision and original receipt with two project folders', { skip: browserSkip }, async t => {
   const browser = await browserHarness();
   try {
     const capture = await loadShell(browser, t);
-    const initial = initialState();
-    const index = indexes[0];
-    const binding = '4a'.repeat(32);
-    const fixture = { ...initial, tree: { label: 'Coastal Atlas', binding, nodes: [] }, reviewProjects: [{
-      id: project, name: 'Coastal Atlas', binding, namespace: '5a'.repeat(16), revision: 7,
-      members: [{ id: index.id, name: 'Survey guides', roots: [{ id: index.rootId, path: index.root, missing: false }] }],
-    }] };
+    const initial = initialState(), binding = '4a'.repeat(32), id = 'ea'.repeat(16);
+    const members = indexes.slice(0, 2).map(index => ({ id: index.id, name: index.name, roots: [
+      { id: index.rootId, path: index.root, missing: false },
+    ] }));
+    await emitter(browser)({ ...initial, project, projects: [{ id: project, name: 'Coastal Atlas', indexes: [] }],
+      reviewProjects: [{ id: project, name: 'Coastal Atlas', binding, namespace: '5a'.repeat(16), revision: 7, members }] });
     const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '})); true');
-    await emit({ type: 'state', state: fixture });
-    const button = label => '[...document.querySelectorAll("button")].find(el=>el.textContent===' + JSON.stringify(label) + ')';
-    await browser.observed(navLink('Records'));
+    const wait = async (type, suffix = '') => {
+      const expression = 'posts.findLast(message => message.type === ' + JSON.stringify(type) + suffix + ')';
+      await browser.observed(expression);
+      return browser.evaluate(expression);
+    };
+    const read = (request, body) => emit({ type: 'records.result', ticket: request.ticket,
+      result: { request, response: { structuredContent: body } } });
+    const selected = 'document.querySelector(\'[aria-label="Selected record"]\')';
+    const [first, second] = indexes;
+    const citations = [first, second].map((index, offset) => ({ status: 'available', reference: {
+      id: (offset ? 'ab' : 'ac').repeat(16), class: 'selected_evidence', locator: {
+        index_id: index.id, source_root_id: index.rootId, source_relative_path: offset ? 'operations.md' : 'indexer.md',
+        publication: index.publication.token, lines: { first: 4, last: 6 }, content_sha256: null,
+      },
+    } }));
     await browser.evaluate(navLink('Records') + '.click()');
-    await browser.observed(button('Find saved decisions'));
-    await capture('records-fresh');
-    await browser.evaluate(button('Find saved decisions') + '.click()');
-    await browser.observed('posts.find(message=>message.type==="review.list")');
-    const sent = await browser.evaluate('posts.find(message=>message.type==="review.list")');
-    assert.equal(sent.project, project);
-    assert.equal(sent.index, index.id);
-    await capture('records-loading');
-    const id = 'ea'.repeat(16);
-    await emit({ type:'review.list.result', scope: binding, ticket: sent.ticket,
-      result: { rows: [{ id, title: 'Keep the governing passage' }], next: null } });
-    const area = 'document.querySelector(\'[aria-label="Review decisions"]\')';
-    await browser.observed(area + '?.innerText.includes("Keep the governing passage")');
-    assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(id) + ')'), false);
-    await capture('records');
-    await browser.evaluate(button('Find saved decisions') + '.click()');
-    const replaced = await browser.evaluate('posts.findLast(message=>message.type==="review.list")');
-    assert.notEqual(replaced.ticket, sent.ticket);
-    await emit({ type: 'review.list.result', scope: binding, ticket: replaced.ticket,
-      error: 'The workspace changed. Choose a folder and find saved decisions again.' });
-    await browser.observed(area + '?.innerText.includes("Could not list saved decisions")');
-    assert.equal(await browser.evaluate(button('Find saved decisions') + '.disabled'), false);
+    const list = await wait('records.read', ' && message.args.view === "project_list"');
+    assert.deepEqual(list.indexes, [first.id, second.id]);
+    const ref = { class: 'review_note', id };
+    await read(list, { schema: 'airk.workbench.read-work-list/2', result: {
+      project_id: project, disclosure: 'full_text', next_cursor: 'next-records',
+      records: [{ status: 'found', index_id: first.id, ref, record: { title: 'Keep the governing passage', citations } },
+        { status: 'omitted', reason: 'outside_scope' }],
+    } });
+    await browser.observed('document.body.innerText.includes("1 record was withheld")');
+    await browser.evaluate(buttonNamed('Load more records') + '.click()');
+    const more = await wait('records.read', ' && message.args.cursor === "next-records"');
+    await emit({ type: 'records.result', ticket: more.ticket, error: 'The next page could not be read.' });
+    await browser.observed('document.body.innerText.includes("The next page could not be read")');
+    const row = '[...document.querySelectorAll("table a,table button")].find(node => node.textContent === "Keep the governing passage")';
+    await browser.observed(row);
+    await browser.evaluate(row + '.click()');
+    const detail = await wait('records.read', ' && message.args.view === "detail"');
+    assert.deepEqual(detail.indexes, [first.id]);
+    await read(detail, { schema: 'airk.workbench.read-work/1', result: {
+      status: 'found', ref, view: 'detail', disclosure: 'full_text', references: [], next_cursor: null,
+      record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'review_note', text: 'Keep both sources with this decision.' } } },
+    } });
+    await browser.observed(buttonNamed('Open saved decision'));
+    await browser.evaluate(buttonNamed('Open saved decision') + '.click()');
+    await browser.observed(selected + '.innerText.includes("Keep both sources with this decision")');
+    const text = await browser.evaluate(selected + '.innerText');
+    assert.match(text, /indexer\.md:4–6/);
+    assert.match(text, /operations\.md:4–6/);
+    await browser.evaluate(buttonNamed('Open receipt') + '.click()');
+    const reopen = await wait('review.call', ' && message.intent.action === "reopen"');
+    assert.equal(reopen.id, id);
+    assert.equal(reopen.index, first.id);
+    await emit({ type: 'review.result', ticket: reopen.ticket, scope: binding,
+      result: { status: 'found', id, author: 'Harbor QA', citations: citations.map(({ reference }) => ({
+        status: 'available', id: reference.id, locator: reference.locator,
+      })), saved_at_ms: 1796925600000, disposition: 'offer_patch' },
+    });
+    await browser.observed(selected + '.innerText.includes("Saved decision receipt")');
+    await capture('records-selected');
+    await browser.evaluate(buttonNamed('Export record…') + '.click()');
+    await browser.evaluate(buttonNamed('Review record export') + '.click()');
+    const preview = await wait('records.preview');
+    await emit({ type: 'records.result', ticket: preview.ticket, result: { title: 'Keep the governing passage', omitted: [2] } });
+    await browser.observed(selected + '.innerText.includes("Citation 2 · Outside the selected folders")');
+    await capture('records-export-reviewed');
+    await browser.evaluate(buttonNamed('Save record') + '.click()');
+    const save = await wait('records.save');
+    assert.deepEqual(save.record, { index: first.id, id, class: 'review_note' });
+    await emit({ type: 'records.result', ticket: save.ticket, result: 'C:/fixture/decision.json' });
+    await browser.observed(selected + '.innerText.includes("Export saved to C:/fixture/decision.json.")');
   } finally { await browser.close(); }
 });
 
@@ -692,7 +862,7 @@ test('editor review shows each planned and confirmed citation by indexed source 
         project_ids: [project], publication },
       lines: { first: 12, last: 13 }, edit: 'original', originalText: 'Record the tide.', text: 'Record the tide.',
       pinned: false, removed: false };
-    const fixture = { ...initial, tree: { label: 'Coastal Atlas', binding, nodes: [] },
+    const fixture = { ...initial, project, tree: { label: 'Coastal Atlas', binding, nodes: [] },
       composer: { ...initial.composer, items: [item] }, reviewProjects: [{
         id: project, name: 'Coastal Atlas', binding, namespace: '5a'.repeat(16), revision: 7,
         members: [{ id: index.id, name: 'Survey guides', roots: [{ id: index.rootId, path: index.root, missing: false }] }],
@@ -701,6 +871,8 @@ test('editor review shows each planned and confirmed citation by indexed source 
     await emit({ type: 'state', state: fixture });
     await browser.observed(navLink('Records'));
     await browser.evaluate(navLink('Records') + '.click()');
+    await browser.observed(buttonNamed('New decision'));
+    await browser.evaluate(buttonNamed('New decision') + '.click()');
     const area = 'document.querySelector(\'[aria-label="Review decisions"]\')';
     await browser.observed(area);
     assert.match(await browser.evaluate(area + '.innerText'), /1 selected citation\s+survey\.md · lines 12–13 · Survey guides/);
@@ -708,7 +880,22 @@ test('editor review shows each planned and confirmed citation by indexed source 
       const field=${area}.querySelector(query);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
     }`);
     await browser.evaluate(area + '.querySelector("form").requestSubmit()');
-    const sent = await browser.evaluate('posts.find(message=>message.type==="review.call")');
+    const first = await browser.evaluate('posts.find(message=>message.type==="review.call")');
+    assert.deepEqual(first.intent.items, [nativeId]);
+    await emit({ type: 'review.result', scope: binding, ticket: first.ticket, error: 'workbench_disposition_unknown_fixture_code', noSave: true });
+    await browser.observed(area + '?.querySelector("[role=status]")?.innerText.includes("AIRK")');
+    assert.equal(await browser.evaluate(area + '.innerText.includes("workbench_disposition_unknown_fixture_code")'), false);
+    await browser.evaluate(area + '.querySelector("form").requestSubmit()');
+    await browser.observed('posts.filter(message=>message.type==="review.call").length === 2');
+    const refusedSave = await browser.evaluate('posts.findLast(message=>message.type==="review.call")');
+    await emit({ type: 'review.result', scope: binding, ticket: refusedSave.ticket, result: { status: 'recording_off' } });
+    await browser.observed(area + '.innerText.includes("Recording is off")');
+    await browser.evaluate(buttonNamed('Record settings') + '.click()');
+    await browser.observed('posts.some(message => message.type === "management.open" && message.screen === "records")');
+    assert.equal(await browser.evaluate(area + '.querySelector("textarea").value'), 'Retain the tide measurement');
+    await browser.evaluate(area + '.querySelector("form").requestSubmit()');
+    await browser.observed('posts.filter(message=>message.type==="review.call").length === 3');
+    const sent = await browser.evaluate('posts.findLast(message=>message.type==="review.call")');
     assert.deepEqual(sent.intent.items, [nativeId]);
     assert.equal(sent.intent.text, 'Retain the tide measurement');
     await emit({ type: 'review.result', scope: binding, ticket: sent.ticket, result: {

@@ -4,6 +4,7 @@ import { bindAppearance, currentAppearance } from '../appearance';
 import { appearanceAttribute, appearanceHeader, appearanceStyles, type AppearanceMode } from '../appearanceView';
 import { randomBytes } from 'node:crypto';
 import type { Airkctl } from '../airkctl';
+import { roleReviews } from '../workbench/recordIntents';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 
 const TOOL = 'airk_help';
@@ -63,11 +64,12 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
 
     constructor(private readonly context: vscode.ExtensionContext, private readonly airkctl: Airkctl) {}
 
-    open(): void {
+    open(guide?: unknown): void {
+        const requested = typeof guide === 'string' && /^workbench-(architect|developer|qa|writer)$/.test(guide) ? guide : undefined;
         const out = vscode.Uri.joinPath(this.context.extensionUri, 'out');
         if (this.panel) {
             this.panel.reveal(vscode.ViewColumn.Active);
-            void this.panel.webview.postMessage({ type: 'home' });
+            void this.panel.webview.postMessage(requested ? { type: 'guide', guide: requested } : { type: 'home' });
             void this.bundled(this.panel, out);
             return;
         }
@@ -84,7 +86,17 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
         });
         const listener = panel.webview.onDidReceiveMessage((input: unknown) => {
             if (appearance.receive(input)) return;
-            if (input === 'ready') { void this.bundled(panel, out); return; }
+            if (input === 'ready') {
+                if (requested) void panel.webview.postMessage({ type: 'guide', guide: requested });
+                void this.bundled(panel, out);
+                return;
+            }
+            const message = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+            const workbench = message.action === 'search' ? 'Search' : roleReviews.find(review => review === message.action);
+            if (message.type === 'navigate' && Object.keys(message).length === 2 && workbench) {
+                void vscode.commands.executeCommand('airk.workbench2.open', workbench);
+                return;
+            }
             const command = helpCommand(input);
             if (command) {
                 void vscode.commands.executeCommand(command).then(undefined, () => {

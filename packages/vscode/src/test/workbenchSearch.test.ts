@@ -656,6 +656,24 @@ test('a project outside this window opens only after the person agrees to search
     } finally { f.owner.dispose(); }
 });
 
+test('opening another project keeps an existing Workbench draft on Stay here', async () => {
+    const f = openProjectFixture();
+    try {
+        assert.equal(await f.open(f.payments), true);
+        await f.send({ type: 'composer.prompt', text: 'Keep the proposed test in this window.' });
+        f.answers.push('Stay here');
+        assert.equal(await f.open(f.checkout), false);
+        assert.deepEqual(f.asked.at(-1)?.actions, ['Open in a new tab', 'Switch and discard', 'Stay here']);
+        assert.equal(f.state().project, f.payments);
+        assert.equal(f.state().composer.prompt, 'Keep the proposed test in this window.');
+        assert.deepEqual(f.granted, []);
+        f.answers.push('Switch and discard');
+        assert.equal(await f.open(f.checkout), true);
+        assert.equal(f.state().project, f.checkout);
+        assert.equal(f.state().composer.prompt, '');
+    } finally { f.owner.dispose(); }
+});
+
 test('a project that AIRK no longer knows gives one message and opens the choice of folders', async () => {
     const f = openProjectFixture();
     try {

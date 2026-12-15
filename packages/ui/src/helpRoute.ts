@@ -19,7 +19,15 @@ export function formatHelpLocation(location: HelpLocation): URLSearchParams {
   return params;
 }
 
-export type HelpAction = 'indexes' | 'workbench' | 'agents' | 'jobs' | 'service' | 'workspace'
+export const WORKBENCH_ROLE_GUIDES = [
+  ['workbench-architect', 'Architect', 'review-architecture'],
+  ['workbench-developer', 'Developer', 'review-change'],
+  ['workbench-qa', 'QA', 'review-case'],
+  ['workbench-writer', 'Writer', 'review-wording'],
+] as const;
+
+export type RoleReviewAction = typeof WORKBENCH_ROLE_GUIDES[number][2];
+export type HelpAction = RoleReviewAction | 'search' | 'indexes' | 'workbench' | 'agents' | 'jobs' | 'service' | 'workspace'
   | 'records' | 'trust' | 'management' | 'report';
 
 export const HELP_STARTING_TASKS = [
@@ -59,10 +67,14 @@ export const GUIDE_ACTIONS: Readonly<Record<string, readonly [HelpAction, string
   'index-folder': ['indexes', 'Open Indexes'],
   'index-rebuild': ['indexes', 'Open Indexes'],
   'workbench-search': ['workbench', 'Open Workbench'],
+  'workbench-architect': ['review-architecture', 'Open review'],
+  'workbench-developer': ['review-change', 'Open review'],
+  'workbench-qa': ['review-case', 'Open review'],
+  'workbench-writer': ['review-wording', 'Open review'],
   'connect-agent': ['agents', 'Open Agents'],
   'index-progress': ['jobs', 'Open Jobs and logs'],
   'service-check': ['service', 'Open Service and recovery'],
-  'scope-which-index': ['workspace', 'Open Workspace switching'],
+  'scope-which-index': ['workspace', 'Open Projects'],
   'workbench-record-settings': ['records', 'Open Record settings'],
   'workbench-workspace-trust': ['trust', 'Review workspace trust'],
 };

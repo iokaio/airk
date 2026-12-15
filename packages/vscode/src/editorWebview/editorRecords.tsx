@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { RecordsPage, type RecordsHost } from '../../../admin/src/RecordsPage';
+import { RecordedActivity } from '../../../admin/src/RecordedActivity';
+import { findListedRecord, readRecordsPage, readSelectedRecord, type KnownSpace, type RecordDisplay, type RecordRead } from '../../../admin/src/recordReads';
+import { browserId, type ContextItem } from '../../../ui/src/workbench/composeDraft';
+import { caseReason } from '../../../ui/src/workbench/caseReview';
+import type { SearchState } from '../workbench/contracts';
+import type { ReviewProject } from '../workbench/reviewIntents';
+import { EditorReview, editorReviewHost, reviewTitle, type ReviewView } from './editorReviews';
+
+type Send = (message: Record<string, unknown>) => void;
+const reviewChoices = [
+  ['Review a change against its evidence', { page: 'run', flow: 'patch' }],
+  ['Check expected output', { page: 'run', flow: 'worksheet' }],
+  ['Check a recorded run’s result', { page: 'run', flow: 'hold' }],
+  ['Review a witnessed test case', { page: 'case' }],
+  ['Compare two options and record a decision', { page: 'editorial', flow: 'architecture', step: 'draft' }],
+  ['Review documentation wording', { page: 'editorial', flow: 'wording', step: 'draft' }],
+] as const satisfies readonly (readonly [string, ReviewView])[];
+
+export function EditorRecords({ project, destination, items, send, search, records, navigation }: {
+  project: ReviewProject; destination: string; items: ContextItem[]; send: Send; search(): void; records(): void;
+  navigation?: SearchState['navigation'];
+}) {
+  const [selected, select] = useState<string>();
+  const [review, setReview] = useState<ReviewView>();
+  const [reviewOpen, showReview] = useState(false);
+  const [owner, setOwner] = useState('');
+  const [changeReviews, setChangeReviews] = useState<{ type: 'change_report'; sequence: number }>();
+  const helpReview = navigation?.review;
+  useLayoutEffect(() => {
+    if (helpReview === 'review-architecture') setReview(reviewChoices[4][1]);
+    if (helpReview === 'review-change') setReview(reviewChoices[0][1]);
+    if (helpReview === 'review-case') setReview(reviewChoices[3][1]);
+    if (helpReview === 'review-wording') setReview(reviewChoices[5][1]);
+    if (helpReview) showReview(true);
+  }, [navigation?.sequence]);
+  const active = destination === 'records' || destination === 'activity';
+  const current = useRef(active);
+  current.current = active;
+  const draft = useRef(items);
+  draft.current = items;
+  const views = useMemo(() => editorReviewHost(project, () => draft.current, message => send({ ...message })), [project.binding, project.id]);
+  useLayoutEffect(views.listen, [views]);
+
+  const request = useMemo(() => {
+    const pending = new Map<string, (message: { result?: unknown; error?: string }) => void>();
+    const listen = ({ data }: MessageEvent) => {
+      if (data?.type === 'records.result') pending.get(data.ticket)?.(data);
+    };
+    return {
+      listen() {
+        window.addEventListener('message', listen);
+        return () => {
+          window.removeEventListener('message', listen);
+          for (const resolve of pending.values()) resolve({ error: 'Records closed. Open the page again.' });
+          pending.clear();
+        };
+      },
+      call<T>(message: Record<string, unknown>): Promise<T> {
+        if (!current.current) return Promise.reject(Error('Open Records or Activity and try again.'));
+        return new Promise((resolve, reject) => {
+          const ticket = browserId();
+          const timer = window.setTimeout(() => pending.get(ticket)?.({ error: 'AIRK did not reply. Try again.' }), 35000);
+          pending.set(ticket, reply => {
+            pending.delete(ticket);
+            window.clearTimeout(timer);
+            if (reply.error) reject(Error(reply.error));
+            else resolve(reply.result as T);
+          });
+          send({ ...message, scope: project.binding, project: project.id, ticket });
+        });
+      },
+    };
+  }, [project.binding, project.id]);
+  useLayoutEffect(request.listen, [request]);
+  const space = useMemo<KnownSpace>(() => ({
+    ...project, state: 'catalogued', truncated: false,
+    members: project.members.map(member => ({ ...member, state: 'catalogued' })),
+  }), [JSON.stringify(project)]);
+  const read: RecordRead = (_project, indexes, tool, args) => request.call({ type: 'records.read', indexes, tool, args });
+
+  function openReview(view: ReviewView) {
+    setOwner('');
+    setReview(view);
+    showReview(true);
+  }
+
+  function renderReview(view: ReviewView, visible = true) {
+    return <EditorReview key={view.page === 'run' ? view.flow : view.page === 'editorial' ? view.flow : view.page}
+      view={view} project={project} items={items} send={message => send({ ...message })} search={search}
+      visible={visible} witness={{ project: space, read }} owner={setOwner}
+      openRecord={id => { showReview(false); select(id); records(); }} activity={() => {}}
+      next={() => { if (view.page === 'editorial') setReview({ ...view, step: 'decision' }); }}
+      add={item => {
+        const retained = items.find(row => row.key === item.key);
+        if (!retained) return false;
+        if (retained.evidence.removed) send({ type: 'composer.item', id: item.key, action: 'restore' });
+        return true;
+      }}
+      update={item => send({ type: 'composer.item', id: item.key, action: item.evidence.removed ? 'remove' : 'pin' })} />;
+  }
+
+  const [recipeNotice, setRecipeNotice] = useState('');
+  async function recipe(type: 'records.import' | 'records.recipes') {
+    setRecipeNotice('');
+    try { await request.call({ type }); }
+    catch (error) {
+      if (current.current) setRecipeNotice(error instanceof Error ? error.message : 'AIRK could not open the recipe action.');
+    }
+  }
+  const host: RecordsHost = {
+    list: (filters, cursor) => readRecordsPage(space, filters, cursor, read, 'full_text'),
+    find: (id, current, firstPage) => findListedRecord(cursor => readRecordsPage(space, {}, cursor, read, 'full_text'), id, current, firstPage),
+    detail: (address, retain) => readSelectedRecord(address, retain, ({ indexId, ref }) =>
+      read(space, [indexId], 'read_work', { view: 'detail', ref })),
+    exportDocument: exportRequest => request.call({ type: 'records.copy', exportRequest }),
+    copy: text => navigator.clipboard.writeText(text),
+    canOpenReceipt: record => record.ref.class === 'review_note',
+    async openCitation(record, citation) {
+      await views.call(record.indexId, record.ref.id, { action: 'open_source', record: citation });
+    },
+    async receipt(record, caseId, current) {
+      const { indexId, ref } = record;
+      if (!caseId) {
+        const summary = await views.call(indexId, ref.id, { action: 'reopen' });
+        if (summary.status === 'found') return summary;
+        throw Error(summary.status === 'expired' ? 'This saved decision has expired.' : 'The saved decision receipt is unavailable.');
+      }
+      const summary = await views.call(indexId, ref.id, { action: 'reopen_case' });
+      if (summary.status === 'case_unavailable') throw Error(caseReason[summary.reason]);
+      if (summary.status !== 'case_found') throw Error('The original case receipt is unavailable.');
+      if (!current()) throw Error('Open the saved decision again to read its receipt.');
+      const receipt = await views.call(indexId, ref.id, { action: 'read_case_detail', record: summary.evidence_id });
+      if (receipt.status === 'case_unavailable') throw Error(caseReason[receipt.reason]);
+      if (receipt.status !== 'case_run_detail' || receipt.receipt.case_id !== caseId) throw Error('The original case receipt does not match this decision.');
+      return receipt;
+    },
+    transfer: record => <RecordExport record={record} call={request.call}/>,
+  };
+  return <div class="wk-record-work" hidden={!active}>
+    <div hidden={destination !== 'records' || reviewOpen}>
+      {recipeNotice && <p role="alert">{recipeNotice}</p>}
+      <RecordsPage project={space} visible={destination === 'records' && !reviewOpen} bookmark={selected} open={select} host={host}
+        decision={opened => opened ? renderReview({ page: 'records' }) : <></>}
+        actions={<>
+          <button type="button" onClick={() => void recipe('records.import')}>Import records…</button>
+          <button type="button" onClick={() => void recipe('records.recipes')}>Saved searches and workflow guides…</button>
+        </>}
+        typeRequest={changeReviews} reviewLauncher={<details><summary>New review</summary><div class="wb-actions">
+          {reviewChoices.map(([label, view]) => <button key={label} type="button" onClick={() => openReview(view)}>{label}</button>)}
+        </div></details>}/>
+    </div>
+    <div hidden={destination !== 'activity' || reviewOpen}>
+      <div class="wb-actions">
+        <button type="button" onClick={() => {
+          setChangeReviews(previous => ({ type: 'change_report', sequence: (previous?.sequence ?? 0) + 1 }));
+          select(undefined);
+          records();
+        }}>Saved change reviews</button>
+        <button type="button" onClick={() => openReview({ page: 'run', flow: 'patch' })}>New change review</button>
+        <button type="button" class="wk-link" onClick={() => send({ type: 'management.open', screen: 'records' })}>Record settings</button>
+      </div>
+      <RecordedActivity project={space} visible={destination === 'activity' && !reviewOpen} readTool={read}/>
+    </div>
+    {review && <section class="wk-review-work" aria-label={reviewTitle(review).page} hidden={!active || !reviewOpen}>
+      <button type="button" onClick={() => showReview(false)}>Back to {destination === 'activity' ? 'Activity' : 'Records'}</button>
+      {owner && <p>{owner}</p>}
+      {renderReview(review, active && reviewOpen)}
+    </section>}
+  </div>;
+}
+
+type ExportReview = { title: string; omitted: number[] };
+function RecordExport({ record, call }: { record: RecordDisplay; call<T>(payload: Record<string, unknown>): Promise<T> }) {
+  const [review, setReview] = useState<ExportReview>();
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => () => { void call({ type: 'records.cancel-transfer' }).catch(() => {}); }, [record.indexId, record.ref.id]);
+  async function perform(save: boolean) {
+    setBusy(true);
+    setError(false);
+    setMessage('');
+    setReview(undefined);
+    const recordAddress = { index: record.indexId, id: record.ref.id, class: record.ref.class };
+    try {
+      if (save) {
+        const file = await call<string | null>({ type: 'records.save', record: recordAddress });
+        if (file) setMessage('Export saved to ' + file + '.');
+      } else setReview(await call<ExportReview>({ type: 'records.preview', record: recordAddress }));
+    } catch (problem) {
+      setError(true);
+      setMessage(problem instanceof Error ? problem.message : 'AIRK could not export this record.');
+    } finally { setBusy(false); }
+  }
+  return <section aria-label="Export record">
+    <h3>Export record</h3>
+    {busy && <p role="status">Checking the record export…</p>}
+    {message && <p role={error ? 'alert' : 'status'}>{message}</p>}
+    {review ? <>
+      <p>{review.title || record.title}</p>
+      <p>Citations omitted {review.omitted.length}</p>
+      {review.omitted.length > 0 && <ul aria-label="Citations excluded from the export">
+        {review.omitted.map(ordinal => <li key={ordinal}>Citation {ordinal} · Outside the selected folders</li>)}
+      </ul>}
+      <button type="button" disabled={busy} onClick={() => void perform(true)}>Save record</button>
+    </> : <button type="button" disabled={busy} onClick={() => void perform(false)}>{error ? 'Review record again' : 'Review record export'}</button>}
+  </section>;
+}

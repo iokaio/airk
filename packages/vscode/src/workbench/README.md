@@ -41,6 +41,8 @@ editor shows the warning and requires a fresh click before submitting that
 exact review again. Closing the panel ends the owner connection. The native
 per-user record protects the review across panel disposal and reloads.
 
-Context lists the added passages and compares the selected sources, with **Compare remedies**. Activity opens the QA hold review and Records opens project dispositions; both keep their 1.9.0 review pages until SCR-05.
+Records lists retained records across the chosen project's admitted folders. The Saved under filter limits the displayed page, so it can retain a decision saved in one folder that cites another folder of the project. A selected row opens its saved detail. Case decisions use the retained case and linked receipt reads. Activity lists recorded sessions for one folder and keeps the session timeline below the list. A witnessed case begins with a recorded session and a witnessed run, then asks the reviewer for the expected executable and fixture hashes.
+
+The editor uses the same record list and Activity presentation as the browser. The Window session supplies editor reads, and the private owner reviews the exact snapshot before saving an export to a local file. Recipe import previews a selected file and reports confirmed writes. The bundled Help editor has Architect, Developer, QA and Writer guides with links to the corresponding review forms.
 
 The webview sends a closed review intent with context item IDs. The extension reconstructs source locations from its retained indexed evidence and supplies the live Window grant to the native record operation. A trusted confirmation displays the destination, author, note and sources for saves. Accepting a case requires the previously inspected native run and its qualified build, fixture and assertions. Recorded activity uses the native turn's index and session address, and the host checks the turn and grant again after the outline read.

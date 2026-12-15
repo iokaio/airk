@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { presentError } from '../errorCatalog';
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest } from '../../../contracts-gen/i3';
 
 export const dispositionLabels: Record<Disposition, string> = {
@@ -16,7 +17,11 @@ export function dispositionMessage(code: string): string {
     case 'workbench_disposition_citation_missing': return 'The cited record or source is unavailable.';
     case 'workbench_disposition_citation_expired': return 'The cited record expired.';
     case 'multi_index_export_unavailable': return 'This item cites evidence in another index. Portable download is unavailable. Reopen it in its project to inspect the evidence.';
-    default: return code;
+    default: {
+      if (!/^[a-z][a-z0-9_]*_[a-z0-9_]+$/.test(code)) return code;
+      const problem = presentError({ code }, { action: 'opening or saving this review', dispatch: 'read' });
+      return problem.message + ' ' + problem.nextStep;
+    }
   }
 }
 

@@ -43,6 +43,7 @@ export interface ReviewHost<N, Project extends {id: string}> {
   projectDisposition: ReviewOperation;
   verifyReviewWrites?: boolean;
   recordSettingsHref?: string;
+  openRecordSettings?(): void;
   openCitation?(index: string, note: string, citation: string): Promise<void>;
   onSessionChange(clear: () => void): () => void;
 }
@@ -50,13 +51,14 @@ export interface ReviewHost<N, Project extends {id: string}> {
 /** Show the settings link only when the service explicitly refused because recording is off. */
 export type ReviewFeedback = string | { recordingOff: string };
 export function renderReviewFeedback<N, Project extends {id: string}>(
-  { h, recordSettingsHref }: Pick<ReviewHost<N, Project>, 'h' | 'recordSettingsHref'>,
+  { h, recordSettingsHref, openRecordSettings }: Pick<ReviewHost<N, Project>, 'h' | 'recordSettingsHref' | 'openRecordSettings'>,
   message: ReviewFeedback, attrs: Record<string, unknown> = {},
 ): N | undefined {
   if (!message) return;
   if (typeof message === 'string') return h('p', { role: 'status', ...attrs }, message);
   return h('p', { role: 'status', ...attrs }, message.recordingOff, recordSettingsHref
-    ? [' ', h('a', { href: recordSettingsHref, target: '_blank', rel: 'noopener' }, 'Record settings')] : null);
+    ? [' ', h('a', { href: recordSettingsHref, target: '_blank', rel: 'noopener' }, 'Record settings')]
+    : openRecordSettings ? [' ', h('button', { type: 'button', class: 'wk-link', onClick: openRecordSettings }, 'Record settings')] : null);
 }
 
 export function reviewPresentation<N>(element: (tag: string, attrs: Record<string, unknown> | null, ...children: (N | string | null)[]) => N) {
@@ -128,7 +130,13 @@ export function saveProjectReview<N, Project extends {id: string}>(
     }
     if (marker.recovery) throw Error(unconfirmedReview);
     return result;
-  }, () => { throw Error(unconfirmedReview); }).finally(() => { marker.sending = false; });
+  }, (error: unknown) => {
+    if (error instanceof Error && 'noSave' in error && error.noSave === true) {
+      marker.recovery = undefined;
+      throw error;
+    }
+    throw Error(unconfirmedReview);
+  }).finally(() => { marker.sending = false; });
 }
 
 /** Check only the original address. A recovery press never dispatches a second write. */

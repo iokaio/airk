@@ -20,13 +20,12 @@ const packages = fileURLToPath(new URL('../../', import.meta.url));
 
 // Shown on the extension's pages today.
 const onPages = {
-  'SCR-06': ['"workspaces" in "Workspaces"', '"workspaces" in "Open Workspaces"'],
+  'SCR-06': ['"workspaces" in "Workspaces"'],
 };
 
 // How many old names each source file still writes.
 const written = {
   'SCR-02': { 'admin/src/workbenchSearch.ts': 6, 'ui/src/workbench/shell.ts': 1 },
-  'SCR-05': { 'admin/src/recordSettings.tsx': 1, 'ui/src/helpRoute.ts': 1 },
   'SCR-06': { 'vscode/src/airkctl/features/adminOpener.ts': 2,
     'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/version.ts': 1,
     'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 1, 'vscode/src/management/native.ts': 2 },

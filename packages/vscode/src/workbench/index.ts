@@ -4,6 +4,8 @@ import type { WorkReadClass, WorkbenchExportPage } from '../generated/i3';
 import { errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
+import { roleReviews, type RoleReview } from './recordIntents';
+import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
@@ -42,13 +44,16 @@ function reportRecordsRefusal(code: string, retryable: boolean, retryAfterMs?: n
 
 export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel,
     focusIndex?: WorkbenchSearchDependencies['focusIndex'], setup?: WorkbenchSearchDependencies['setup'],
-    openIndexing?: WorkbenchSearchDependencies['openIndexing']): WorkbenchVscodeRegistration {
+    openIndexing?: WorkbenchSearchDependencies['openIndexing'],
+    rememberProject?: (id: string, name: string) => Promise<void>): WorkbenchVscodeRegistration {
     const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex, setup, openIndexing,
+        recordOwner: airkctl, recipes: (current, importOnly, members) => manageWorkbenchRecipes(airkctl, host, current, importOnly, members),
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
     let opening = 0;
     const open = (value?: unknown) => {
         const request = ++opening;
         if (typeof value === 'string' && value.startsWith('prj_')) return openProject(value, () => request === opening);
+        if (roleReviews.includes(value as RoleReview)) return panel.openDestination('Local records', value as RoleReview);
         const destination = resultWorkbenchDestinations.find(page => page === value);
         if (!destination) return panel.open();
         const routed = panel as WorkbenchSearchPanel & {
@@ -96,10 +101,29 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             await vscode.commands.executeCommand('airk.management2.workspace');
             return false;
         }
+        const protectedWork = panel.projectChangeWouldLeaveWork(id);
+        if (protectedWork) {
+            const newTab = 'Open in a new tab', discard = 'Switch and discard', stay = 'Stay here';
+            const answer = await vscode.window.showWarningMessage('Open ' + name + '?', { modal: true,
+                detail: 'Changing this window’s project would leave work behind. A new browser Workbench tab keeps this window as it is.' },
+            newTab, discard, stay);
+            if (!latest()) return false;
+            if (answer === newTab) {
+                try {
+                    const result = await airkctl.openAdmin(['--path', '/admin/spaces/' + id + '/workbench/search']);
+                    if (result.class !== 'success') throw Error('The new Workbench tab could not be opened.');
+                    return true;
+                } catch {
+                    if (latest()) void vscode.window.showErrorMessage('AIRK: The new Workbench tab could not be opened. Try again.');
+                    return false;
+                }
+            }
+            if (answer !== discard || !await panel.stopForProjectChange() || !latest()) return false;
+        }
         if (!scope.managementSelection()?.project_ids.includes(id)) {
             const searched = scope.searchScopeSummary().label;
             const agree = 'Search ' + name;
-            const answer = await vscode.window.showWarningMessage('Search ' + name + ' in this window?', { modal: true,
+            const answer = protectedWork ? agree : await vscode.window.showWarningMessage('Search ' + name + ' in this window?', { modal: true,
                 detail: searched ? 'This window searches ' + searched + ' now. It will search the folders of ' + name + ' instead.'
                     : 'This window will search the folders of ' + name + '.' }, agree);
             if (answer !== agree || !latest()) return false;
@@ -115,7 +139,13 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             }
             if (!latest()) return false;
         }
-        return panel.openProject(id);
+        if (protectedWork) panel.discardProjectDraft();
+        const opened = await panel.openProject(id);
+        if (opened && latest() && rememberProject) {
+            try { await rememberProject(id, name); }
+            catch { output.appendLine('AIRK could not save the recent project.'); }
+        }
+        return opened;
     };
     const searchSelection = async () => {
         if (!await serviceReady()) return;

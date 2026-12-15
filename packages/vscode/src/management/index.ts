@@ -31,7 +31,7 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
         controller,
         registerImpactManagement(host, airkctl, addScreenEvidence),
         vscode.commands.registerCommand('airk.management2.readScoringStatus', () => controller.readScoringStatus()),
-        ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => screen === 'help' ? help.open() : controller.open(screen))),
+        ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, (guide?: unknown) => screen === 'help' ? help.open(guide) : controller.open(screen))),
     );
     return Object.assign(registration, {
         focusIndex: controller.openFocused.bind(controller),

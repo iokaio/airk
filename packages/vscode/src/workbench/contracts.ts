@@ -205,7 +205,7 @@ export interface ActivityProjection {rows:{id:string;witness:string;summary:stri
 export type WorkbenchResultDestination = 'Search' | 'Evidence desk' | 'Run activity' | 'Local records';
 
 export interface SearchState {
-    readonly navigation?: { destination: WorkbenchResultDestination; sequence: number };
+    readonly navigation?: { destination: WorkbenchResultDestination; sequence: number; review?: RoleReview };
     readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string; /** AIRK has events after the ones that were read. */ more?:boolean; reading?:boolean; failure?:string};
     readonly tree?: TreeState;
     /** The project of this window that the person works in. Without one it is the window's first project. */
@@ -278,8 +278,10 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.follow'; readonly id: string }
     | { readonly type: 'evidence.next' }
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source'; /** The result whose passage is exported. */ readonly id?: string };
+import { parseRecordAction, parseRecordRead, type RecordActionMessage, type RecordReadMessage, type RoleReview } from './recordIntents';
+
 export type WebviewMessage =
-    | ReviewMessage | ReviewListMessage
+    | ReviewMessage | ReviewListMessage | RecordReadMessage | RecordActionMessage
     | EvidenceMessage
     | { readonly type: 'management.open'; readonly screen: ManagementDestination }
     | { readonly type: 'tree.manage'; readonly id: string; readonly screen: 'indexes' | 'jobs' }
@@ -354,6 +356,9 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
+        case 'records.read': return parseRecordRead(row);
+        case 'records.copy': case 'records.preview': case 'records.save': case 'records.import': case 'records.recipes': case 'records.cancel-transfer':
+            return parseRecordAction(row);
         case 'review.call': return parseReviewMessage(row);
         case 'review.list': return parseReviewListMessage(row);
         case 'management.open':

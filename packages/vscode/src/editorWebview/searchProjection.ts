@@ -77,6 +77,8 @@ export function projectEditorDocuments(payload: Record<string,unknown>, indexes:
         coverage: editorCoverage(projected), partial: projected.partial };
 }
 
+export { withheldCitationOrdinals } from '../../../ui/src/workbench/recipes';
+
 export function projectEditorPassages(payload: Record<string,unknown>, indexes: readonly PassageIndex[], query: string,
     generation: number): EditorPassageProjection {
     const selected = indexes.map(indexedSources);

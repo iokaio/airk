@@ -4,7 +4,7 @@
 import { contextScoringLines } from '../scoringPresentation';
 import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { EditorReview, type ReviewView } from './editorReviews';
+import { EditorRecords } from './editorRecords';
 import { indexedVersion } from '../../../ui/src/workbench/search';
 import { fields } from '../../../ui/src/workbench/search';
 import { createNameResolver } from '../../../ui/src/nameResolver';
@@ -25,6 +25,7 @@ import { CompareSources } from '../../../admin/src/BrowserContextPage';
 import { EditorConversation, turnInFlight, type InstructionCatalog } from './editorConversation';
 import '../../../ui/src/workbench/shell.css';
 import '../../../ui/src/workbench/searchPage.css';
+import '../../../ui/src/workbench/records.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
 const ui = presentationComponents<ComponentChildren>(element);
@@ -214,12 +215,10 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [filesOpen, openFiles] = useState(false);
   const [node, selectNode] = useState<{ id: string; label: string }>();
-  const [projectId, selectReviewProject] = useState('');
-  const [, setReviewOwner] = useState('');
   const query = useRef<HTMLInputElement | null>(null);
   const heading = useRef<HTMLHeadingElement | null>(null);
   const c = state.composer, items = c.items.map(asItem), included = items.filter(item => !item.evidence.removed);
-  const projects = state.reviewProjects ?? [], reviewProject = projects.find(row => row.id === projectId) ?? projects[0];
+  const reviewProject = state.reviewProjects?.find(row => row.id === state.project);
   // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
   const packet = c.preview?.request && !c.preview.blocked ? c.preview.request.packet_id : undefined;
   const seen = useRef<string>();
@@ -253,7 +252,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     return () => window.removeEventListener('keydown', focus);
   }, [destination, reviewOpen, c.preparing, packet]);
   useLayoutEffect(() => {
-    selectNode(undefined); selectReviewProject('');
+    selectNode(undefined);
     if (state.tree?.binding) send({ type: 'tree.overview' });
   }, [state.tree?.binding]);
   const indexName = (id: string) => state.roots.find(root => root.id === id)?.name
@@ -339,22 +338,19 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const contextTab = <><h3>Context for the next message</h3>
     <p>{itemCount(included.length)} you added · <button type="button" class="wk-link" onClick={() => go('context')}>Edit</button></p>
     {ContextItems(items, () => go('context'), sourceName)}</>;
-  const reviewView: ReviewView | undefined = destination === 'activity' ? { page: 'run', flow: 'hold' } : destination === 'records' ? { page: 'records' } : undefined;
-  const reviewScreen = reviewView && (reviewProject ? <div class="wk-review-work">
-    {projects.length > 1 ? <label>Project <select value={reviewProject.id} onChange={event => selectReviewProject(event.currentTarget.value)}>
-      {projects.map(row => <option key={row.id} value={row.id}>{row.name || 'Unnamed project'}</option>)}</select></label> : null}
-    <EditorReview key={reviewProject.binding + reviewProject.id + reviewView.page} view={reviewView} project={reviewProject} items={items}
-      send={message => send({ ...message })} search={() => go('search')} owner={setReviewOwner} activity={() => {}} next={() => {}}
-      add={item => items.some(row => row.key === item.key && !row.evidence.removed)}
-      update={item => send({ type: 'composer.item', id: item.key, action: item.evidence.removed ? 'remove' : 'pin' })} />
-  </div> : <section class="wk-card empty"><p role="status">Choose a project in the current window scope.</p></section>);
-  const work = review ?? (destination === 'search'
+  const recordsPage = !showReview && (destination === 'records' || destination === 'activity');
+  const work = <>{review ?? (destination === 'search'
     ? searchOff ? <StepPage step={searchOff} send={send} />
       : <>{unindexedBanner}<EditorSearch state={state} send={send} inputRef={query} projectName={projectName}
         node={node} clearNode={() => selectNode(undefined)} /></>
     : destination === 'evidence' ? <section class="wk-card wk-task"><EvidenceDesk key={state.tree?.binding} state={state} send={send} /></section>
     : destination === 'context' ? <>{contextPage}{compare}</>
-    : reviewScreen);
+    : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} /> : !reviewProject
+      ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}
+    {reviewProject && <EditorRecords key={reviewProject.binding + '/' + reviewProject.id} project={reviewProject}
+      destination={recordsPage && !searchOff ? destination : ''} items={items} send={send} navigation={state.navigation}
+      search={() => { go('search'); requestAnimationFrame(() => query.current?.focus()); }} records={() => go('records')} />}
+  </>;
   const pending = turnInFlight(c) && !!c.pendingPermissions?.length;
   const notices = [
     ...(state.notices ?? []).map(text => <div key={'n' + text}>{page.Notice(<span role="alert">{text}</span>,
@@ -373,7 +369,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     collapsed: state.collapsed ? <span class="chat-closed"><button type="button" onClick={() => send({ type: 'collapse', collapsed: false })}>
       {pending || c.prompt.trim() ? <span class="dot" /> : null}{pending ? 'Chat · permission requested' : c.prompt.trim() ? 'Chat · draft' : 'Chat'}</button></span> : null,
     conversation: <div hidden={!!state.collapsed}><EditorConversation state={state} send={send} items={items} catalog={catalog()}
-      tab={tab} selectTab={setTab} reviewOpen={showReview} context={contextTab}
+      tab={tab} selectTab={setTab} reviewOpen={showReview} context={contextTab} secondaryPreview={recordsPage}
       collapse={() => send({ type: 'collapse', collapsed: true })} editContext={() => go('context')} /></div>,
   }) as JSX.Element;
 }

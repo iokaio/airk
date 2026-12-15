@@ -624,7 +624,8 @@ window.adminReply = function(message) {
     if (message.operation === 'catalog.page') {
       const request = message.payload.body.catalog_page.request;
       const { kind } = request;
-      const items = f.empty ? [] : kind === 'indexes' ? [f.indexRow] : kind === 'projects' ? [f.setRow] : kind === 'sources' ? [f.sourceRow] : [];
+      const items = f.empty ? [] : kind === 'indexes' ? [f.indexRow] : kind === 'projects' ? [f.setRow] : kind === 'sources' ? [f.sourceRow]
+        : kind === 'memberships' && f.hasProject ? [{ kind: 'membership', value: { index_id: f.indexRow.value.id, project_id: f.setRow.value.id } }] : [];
       const page = Number(request.after?.after ?? 0);
       const continuation = kind === 'indexes' && f.partialNames && page < 16
         ? { namespace: f.namespace, revision: 1, after: String(page + 1) } : null;
@@ -917,6 +918,13 @@ window.adminReply = function(message) {
   await contains('Not in a project');
   await click('Open Workbench');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
+  await browser.evaluate('window.managementFixture.hasProject = true');
+  await click('Refresh');
+  await contains('Field guides');
+  await click('Open Workbench');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.type === "open-workbench")'),
+    { type: 'open-workbench', projectId: set }, 'the index detail opens its admitted project');
+  await browser.evaluate('window.managementFixture.hasProject = false');
   const openFold = async name => {
     const summary = '[...document.querySelectorAll("#shared-management summary")].find(node => node.textContent === ' + JSON.stringify(name) + ' && node.checkVisibility())';
     await press(summary);

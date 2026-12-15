@@ -289,7 +289,10 @@ export class ManagementController implements vscode.Disposable {
                 await vscode.commands.executeCommand('vscode.openFolder', folder, { forceNewWindow: true });
             return;
         }
-        if (message.type === 'open-workbench') { await vscode.commands.executeCommand('airk.workbench2.open'); return; }
+        if (message.type === 'open-workbench') {
+            await vscode.commands.executeCommand('airk.workbench2.open', ...(message.projectId ? [message.projectId] : []));
+            return;
+        }
         if (message.type === 'screen') {
             this.state = { ...this.state, indexSetup: undefined };
             await this.select(message.screen);

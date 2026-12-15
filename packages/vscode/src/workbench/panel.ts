@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { bindAppearance, currentAppearance } from '../appearance';
-import type { AirkctlSession } from '../airkctl/session';
+import { ProjectDispositionRefused, type AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
 import { canonical } from '../evidenceRows';
@@ -27,6 +27,9 @@ import { indexedRelativePath, parseWebviewMessage, type ComposerState, type Cont
 
 import { evidencePayload } from './evidenceReads';
 import { ScopedReviewOperations } from './reviewOperations';
+import { readProjectRecords, RecordTransfers } from './recordOperations';
+import { nativeExportDocument } from './export';
+import type { Airkctl } from '../airkctl';
 import { savedDecisions } from '../workbenchSavedDecisions';
 import type { ReviewListMessage, ReviewListResult } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
@@ -126,6 +129,8 @@ const notAdded = (row: SearchLocation, reason: string): string => 'Not added to 
 
 export interface WorkbenchSearchDependencies {
     readonly session: AirkctlSession;
+    readonly recordOwner?: Pick<Airkctl, 'oneShot' | 'oneShotJson'>;
+    readonly recipes?: (current: () => boolean, importOnly: boolean, members: readonly { id: string; name: string }[]) => Promise<void>;
     readonly host: AirkctlExplorerHost;
     readonly output: Pick<vscode.OutputChannel, 'appendLine'>;
     readonly focusIndex?: (screen:'indexes'|'jobs',target:import('../management/contracts').IndexFocus)=>Promise<void>;
@@ -165,6 +170,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }),
         changed: () => this.send(),
     });
+    private readonly transfers = new RecordTransfers();
+    private recordPageEpoch = 0;
     private readonly reviews = new ScopedReviewOperations({
         current: projectId => {
             if (this.disposed || !this.panel?.visible) return;
@@ -238,10 +245,34 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (query) await this.search(query, source);
     }
 
-    async openDestination(destination: NonNullable<SearchState['navigation']>['destination']): Promise<void> {
+    async openDestination(destination: NonNullable<SearchState['navigation']>['destination'],
+        review?: NonNullable<SearchState['navigation']>['review']): Promise<void> {
         if (this.disposed) throw new Error('AIRK Workbench is closed.');
-        this.state = { ...this.state, navigation: { destination, sequence: ++this.navigationSequence } };
+        this.state = { ...this.state, navigation: { destination, sequence: ++this.navigationSequence, review } };
         await this.open();
+    }
+
+    projectChangeWouldLeaveWork(id: string): boolean {
+        const c = this.state.composer;
+        return !!this.panel && this.currentProject() !== id && (this.composerHasActiveTurn()
+            || !!c.prompt.trim() || c.items.some(item => !item.removed) || c.preparing === true || !!c.preview);
+    }
+
+    private composerHasActiveTurn(): boolean {
+        return turnRunning(this.state.composer) || this.state.composer.sending === true;
+    }
+
+    async stopForProjectChange(): Promise<boolean> {
+        if (!this.composerHasActiveTurn()) return true;
+        await this.stopTurn();
+        return !this.composerHasActiveTurn();
+    }
+
+    discardProjectDraft(): void {
+        this.cancelPreview();
+        this.closeNative();
+        this.state = { ...this.state, composer: blankState().composer, turnActivity: undefined };
+        this.send();
     }
 
     /** Opens the Workbench on a project that this window already searches. */
@@ -1028,12 +1059,56 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async receive(message: WebviewMessage): Promise<void> {
+        if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
+            || message.type === 'records.save' || message.type === 'records.import' || message.type === 'records.recipes'
+            || message.type === 'records.cancel-transfer') {
+            const panel = this.panel, owner = this.deps.host.windowScope;
+            const selection = owner.managementSelection(), identity = owner.identity(), epoch = this.recordPageEpoch;
+            const project = this.tree.reviewProjects().find(row => row.id === message.project && row.binding === message.scope);
+            const current = () => !!identity && this.panel === panel && !!panel?.visible && !this.disposed
+                && vscode.workspace.isTrusted && this.deps.host.trusted() && owner.identity() === identity
+                && this.currentProject() === message.project && this.recordPageEpoch === epoch;
+            const deliver = (value: object) => {
+                if (this.panel === panel) void panel?.webview.postMessage({ type: 'records.result', ticket: message.ticket, ...value });
+            };
+            try {
+                if (!selection || !project) throw Error('Choose a project with readable folders.');
+                if (!current()) throw Error('Open this project to use its records.');
+                let result: unknown;
+                switch (message.type) {
+                    case 'records.read':
+                        result = await readProjectRecords(this.deps.session, message, project, selection, () => owner.retryScope(), current);
+                        break;
+                    case 'records.copy':
+                        if (!this.deps.recordOwner) throw Error('The record export is unavailable.');
+                        result = await nativeExportDocument(this.deps.recordOwner, message.exportRequest);
+                        break;
+                    case 'records.preview': case 'records.save':
+                        if (!this.deps.recordOwner) throw Error('The record export is unavailable.');
+                        result = await this.transfers.run(this.deps.recordOwner, message.record, message.type === 'records.save', project, selection, current);
+                        break;
+                    case 'records.cancel-transfer':
+                        this.transfers.clear();
+                        break;
+                    case 'records.import': case 'records.recipes':
+                        if (!this.deps.recipes || selection.project_ids.length !== 1 || selection.project_ids[0] !== project.id)
+                            throw Error('Choose this project in the window before opening recipe actions.');
+                        await this.deps.recipes(current, message.type === 'records.import', project.members);
+                        break;
+                }
+                if (current()) deliver({ result });
+            } catch (error) {
+                deliver({ error: current() ? messageOf(error) : 'The project changed. Try again in its Records or Activity page.' });
+            }
+            return;
+        }
         if (message.type==='turn.activity') { await this.readTurnActivity(); return; }
         if (message.type==='review.list') { await this.listSavedDecisions(message); return; }
         if (message.type==='review.call') {
-            const panel=this.panel, scope=this.deps.host.windowScope.identity();
+            const panel=this.panel, scope=this.deps.host.windowScope.identity(), epoch = this.recordPageEpoch;
             if (!panel || !scope) return;
-            const current = () => this.panel === panel && vscode.workspace.isTrusted && scope === this.deps.host.windowScope.identity();
+            const current = () => this.panel === panel && vscode.workspace.isTrusted && scope === this.deps.host.windowScope.identity()
+                && (message.intent.action !== 'open_source' || epoch === this.recordPageEpoch);
             const deliver=(value:object)=>{
                 if (current()) {
                     void panel.webview.postMessage({type:'review.result',ticket:message.ticket,scope:message.scope,...value});
@@ -1045,11 +1120,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     if (result.status !== 'evidence_detail' || result.id !== message.intent.record) {
                         throw new Error('The saved citation is unavailable.');
                     }
-                    await this.openReviewSource(result.locator, message.project, current);
+                    await this.openReviewSource(result.locator, message.project, () => current() && panel.visible);
                 }
                 deliver({result});
             }
-            catch (error) { deliver({error:error instanceof Error?error.message:'The record request failed.'}); }
+            catch (error) {
+                const reason = error instanceof Error ? error.message : 'The record request failed.';
+                const noSave = reason === 'Save cancelled.' || error instanceof ProjectDispositionRefused;
+                deliver({ error: reason, ...(noSave && { noSave }) });
+            }
             return;
         }
         if (message.type === 'tree.overview') { await this.tree.prepareOverview(); return; }
@@ -1132,7 +1211,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (message.type === 'project') {
             if (!this.deps.host.windowScope.managementSelection?.()?.project_ids.includes(message.id)) throw new Error('This window no longer searches that project. Choose another one.');
-            this.chooseProject(message.id); return;
+            await vscode.commands.executeCommand('airk.workbench2.open', message.id);
+            return;
         }
         if (message.type === 'setup.folders') { await vscode.commands.executeCommand('airk.management2.workspace'); return; }
         if (message.type === 'setup.next') {
@@ -1167,7 +1247,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.composer({ clients: this.state.composer.clients.map(client => ({ ...client, workingDirectory: message.path })) });
             return;
         }
-        if (message.type === 'page.left') { this.leaveFile(); return; }
+        if (message.type === 'page.left') {
+            this.recordPageEpoch++;
+            this.transfers.clear();
+            this.leaveFile();
+            return;
+        }
         if (message.type === 'composer.left') {
             const { preparing, preview } = this.state.composer;
             if (!preparing && !preview) return;

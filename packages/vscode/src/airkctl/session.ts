@@ -244,6 +244,8 @@ export interface InvokeResult {
     readonly exitCode: number; readonly class: ExitClass; readonly stdout: string; readonly stderr: string; readonly error?: ErrorLine;
 }
 /** A non-success `invoked` result, carried complete (I2 read-parity rule). */
+export class ProjectDispositionRefused extends SessionError {}
+
 export class AirkctlCommandError extends Error {
     constructor(readonly argv: readonly string[], readonly result: InvokeResult) {
         super(result.error?.message ?? `airk ${argv[0] ?? ''} exited with ${result.class}`);
@@ -503,7 +505,7 @@ export class AirkctlSession {
     }
     async projectDisposition(project: string, request: ProjectDispositionRequest): Promise<ProjectDispositionOutcome> {
         const { outcome } = await this.exchangeWorkbench({ project_disposition: { project, request } }, 20_000);
-        if (outcome.status === 'refused') throw new SessionError(outcome.code, false);
+        if (outcome.status === 'refused') throw new ProjectDispositionRefused(outcome.code, false);
         if (outcome.status !== 'project_disposition') throw new SessionError('session_invalid_response', false);
         return outcome.result;
     }

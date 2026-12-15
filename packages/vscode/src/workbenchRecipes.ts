@@ -64,13 +64,23 @@ export class RecipeHandoffError extends Error {
 }
 
 /** Runs only on the native management host and keeps the selected window scope attached to every read. */
-export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExplorerHost, active: () => boolean): Promise<void> {
+export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExplorerHost, active: () => boolean,
+    importOnly = false, projectMembers?: readonly { id: string; name: string }[]): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     const selectedText = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection).trim() : '';
     const greeting = airkctl.session.hello;
     const window = host.windowScope;
     const rawScope = window.retryScope();
-    const captured = captureRecipeWindow(rawScope);
+    const initialScope = JSON.stringify(rawScope);
+    let destination = importOnly ? projectMembers?.[0]?.id : undefined;
+    if (importOnly && projectMembers && projectMembers.length > 1) {
+        destination = (await vscode.window.showQuickPick(projectMembers.map(member => ({ ...member, label: member.name })),
+            { title: 'Destination folder for the imported records' }))?.id;
+        if (!destination) return;
+    }
+    if (!active() || !host.trusted() || initialScope !== JSON.stringify(window.retryScope()))
+        throw Error('The window folders changed. Choose the destination folder again.');
+    const captured = captureRecipeWindow(rawScope, destination);
     if (!greeting?.serviceInstance || !captured || window.searchScopeSummary().automatic) {
         throw new RecipeHandoffError('workspace', 'In Projects, apply one project and one index to this window, then try again.');
     }
@@ -93,14 +103,15 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         return response;
     };
     check();
-    const action = await vscode.window.showQuickPick([
+    const action = importOnly ? 'Import saved searches and guides' : await vscode.window.showQuickPick([
         'Preview a workflow guide', 'Save a search',
         'List saved searches and guides', 'Open a saved search or guide', 'Review removal',
         'Export saved searches and guides', 'Import saved searches and guides',
     ], { title: 'Saved searches and workflow guides', placeHolder: 'Choose a saved record action' });
     if (!action) return;
-    const windowLabel = window.searchScopeSummary().label ?? 'Selected project and folder';
-    if (action === 'Import saved searches and guides') {
+    const windowLabel = projectMembers?.find(member => member.id === index)?.name
+        ?? window.searchScopeSummary().label ?? 'Selected project and folder';
+    if (action === 'Import saved searches and guides' && !importOnly) {
         const choice = await vscode.window.showInformationMessage(
             'Review and import saved searches and workflow guides in the browser Workbench.',
             'Open browser Workbench',
@@ -167,7 +178,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             throw Error('Recipe transfers and changes require the whole current index.');
         }
         check();
-        start();
+        if (!importOnly) start();
         let response: unknown;
         try {
             response = await airkctl.oneShotJson(['records', 'owner'], { input: JSON.stringify(request) });
@@ -186,6 +197,54 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         return parsed;
     }
     const mutate = (request: RecipeMutation) => owner({ action: 'recipe', scope, request });
+
+    async function importRecipes(): Promise<void> {
+        const requested = await vscode.window.showQuickPick(recipeTypes.map(choice => ({ ...choice, picked: true })),
+            { canPickMany: true, title: 'Record types to import into ' + windowLabel });
+        if (!requested?.length) return;
+        check();
+        const file = (await vscode.window.showOpenDialog({ title: 'Choose a saved search or workflow guide bundle',
+            filters: { JSON: ['json'] }, canSelectMany: false }))?.[0];
+        if (!file) return;
+        check();
+        if (file.scheme !== 'file' || (await vscode.workspace.fs.stat(file)).size > 60 * 1024)
+            throw Error('Choose a local recipe bundle of at most 60 KiB.');
+        const bytes = await vscode.workspace.fs.readFile(file);
+        if (bytes.byteLength > 60 * 1024) throw Error('Recipe bundle exceeds 60 KiB.');
+        check();
+        const bundle = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const offered = fields(fields(JSON.parse(bundle)).manifest).classes;
+        const chosen = requested.map(choice => choice.value).filter(value => Array.isArray(offered) && offered.includes(value));
+        if (!chosen.length) throw Error('The file contains none of the selected recipe types.');
+        const preview = await mutate({ operation: 'preview_bundle', bundle, classes: chosen });
+        if (preview.status !== 'previewed' || typeof preview.review !== 'string' ||
+            !/^[a-f0-9]{32}$/.test(preview.review)) throw Error('AIRK could not review this recipe bundle.');
+        const plan = fields(preview.plan);
+        const items = rows(plan.items), ready = items.filter(item => item.outcome === 'imported').length;
+        const omissions = rows(plan.citation_omissions).length;
+        if (!ready) {
+            void vscode.window.showInformationMessage('No new items can be imported from the selected file.');
+            return;
+        }
+        const accept = await vscode.window.showWarningMessage('Import ' + ready + (ready === 1 ? ' item' : ' items') + ' into ' + windowLabel + '?',
+            { modal: true, detail: ready + ' of ' + items.length + ' items can be imported. ' + omissions + ' records have citation omissions.' }, 'Import reviewed items');
+        if (accept !== 'Import reviewed items') return;
+        check();
+        try {
+            const result = await mutate({ operation: 'apply_bundle', bundle, review: preview.review });
+            if (result.status !== 'applied' || !Array.isArray(fields(result.result).items)) throw Error('The import was not confirmed.');
+            const count = rows(fields(result.result).items).filter(item => item.outcome === 'imported').length;
+            void vscode.window.showInformationMessage('Imported ' + count + (count === 1 ? ' item' : ' items') + ' into ' + windowLabel + '.');
+        } catch (error) {
+            if (error instanceof AirkctlCommandError && error.result.class === 'refused') throw error;
+            throw Error('AIRK could not confirm the import. Review the same bundle again to check what was saved.', { cause: error });
+        }
+    }
+
+    if (importOnly) {
+        try { await importRecipes(); } finally { transport.close(); }
+        return;
+    }
 
     async function plan(arguments_: Record<string, unknown>): Promise<void> {
         const preview = await read('airk_parse', { schema: 'airk.parse.request/1', mode: 'prepare', ...arguments_ });

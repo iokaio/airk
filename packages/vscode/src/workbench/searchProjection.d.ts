@@ -21,6 +21,7 @@ export function turnSettled(turn?:WorkbenchTurnSnapshot): boolean;
 export function joinTrailPages(turn:WorkbenchTurnSnapshot, pages:readonly unknown[]):unknown;
 export function turnActivityPage(turn:WorkbenchTurnSnapshot, page:unknown):ActivityProjection;
 import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../generated/i2';
+export function withheldCitationOrdinals(value: unknown): number[];
 export const dispositionLabels: Record<Extract<ProjectDispositionRequest['request'], { action: 'save' }>['disposition'], string>;
 export function confirmedDisposition(project: string, request: ProjectDispositionRequest, result: ProjectDispositionOutcome): ProjectDispositionOutcome;
 import type { IndexedRoot, SearchState } from './contracts';

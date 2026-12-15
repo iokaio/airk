@@ -29,7 +29,7 @@ The recursive project tree, the cards and the source panel are rendered by shell
 
 `editorialScreen.ts`, `dispositionScreen.ts`, `runEvidenceScreen.ts` and `caseScreen.ts` render the four role views through the host’s `h()` and hooks. The browser adapter lives in `packages/admin/src/reviewHost.ts`. `confirmedDisposition` checks that each native outcome belongs to the requested operation and record.
 
-From **Conflicts**, select **Compare remedies** to prepare a recommendation. From a Writer search, select **Review guide wording** to draft and compare a replacement sentence. In **Edit review**, enter the two alternatives, who owns the decision or what the evidence covers, the reviewer, and the governing passage from the current context. Choose the owning index before saving. These screens use the same project disposition operation as Records. A recommendation leaves approval with the decision owner. Accepting wording records an editorial note. The review and its source selection are local to the current project scope.
+From **Records**, choose **New review** to prepare a recommendation or compare replacement wording. The corresponding Help article also opens the review. Enter the two alternatives, who owns the decision or what the evidence covers, the reviewer, and the governing passage from the current context. Choose the owning folder before saving. These screens use the same project disposition operation as Records. A recommendation leaves approval with the decision owner. Accepting wording records an editorial note. The review and its source selection are local to the current project scope.
 
 `roleSurface.ts` gives the name of an agent as every Workbench screen shows it.
 
@@ -39,13 +39,7 @@ The project tree projects host-supplied nodes into the shared shell. Hosts bind 
 The graphical run-review components present indexed logs, candidate files, worksheet observations and review dispositions. Positive sentinel matches describe the selected output passage. The Client reported badge requires a completed reply in the same project and working root with an explicit `Run log: <source-relative path> · SHA-256 <file hash>` reference. Other files retain their Indexed source label. The shared review screens retain draft selections and stable save IDs. The host supplies the active project, index membership and native disposition transport.
 
 
-In the QA role, choose **Review a witnessed case**. Open a run returned by
-`airk case run`, select the indexed fixture from context and enter the expected
-build and fixture SHA-256 values and both literals. **Check this case** asks the
-native witness to qualify that selection. **Accept this case** saves a Decision
-for that run and records the name supplied by the reviewer. From Local records,
-**Reopen a QA Decision** shows the recorded author and availability. Open the
-note or linked receipt to inspect its contents. [Case contract](../../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+From **New review**, choose **Review a witnessed test case**. Open a recorded session and choose its witnessed run. Select the indexed fixture from Context and enter the expected build and fixture SHA-256 values and both literals. **Check this case** asks the native witness to qualify that selection. **Accept this case** saves a decision for that run and records the name supplied by the reviewer. In Records, select that decision to open the note and its original receipt. [Case contract](../../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
 
 
 The browser and editor rails both render `projectTree.ts`. Browser nodes and their action handles come from the bookmarked project, root roster, verified file listing and native watch observation in `packages/admin/src/browserProjectTree.ts`. Both hosts pass the current member search coverage to the renderer. The rail shows **not published** for a confirmed absence and **unavailable** for a failed or unverified read. The badge stays on one line. In a narrow rail it sits below the index name. Without a search observation, a root outside the intended write folder remains **in scope**. The agent panel continues to show its access separately. The generic renderer forwards actions to the current host. File search and Add to context retain the originating project, index, source root and publication. The browser checks each listed file against the publication vector for its page and scopes watch labels to the current project observation.

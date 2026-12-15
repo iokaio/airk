@@ -73,6 +73,8 @@ export type ConversationOptions<N> = {
     busy: boolean;
     /** The sources changed after the preview. The person can look again or send what was reviewed. */
     changedSources: boolean;
+    hidePreview?: boolean;
+    secondaryPreview?: boolean;
     prepare(): void;
     send(): void;
   };
@@ -179,8 +181,8 @@ export function conversationComponents<N>(h: View<N>) {
     const row = running ? [action('Stop', running.stop, { primary: !options.ask, help: 'stop-turn' }),
       ...(running.check ? [action(running.check.checking ? 'Checking turn status…' : 'Check turn status', running.check.run,
         { disabled: running.check.checking || running.check.busy, help: 'check-turn' })] : [])]
-      : [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
-          { primary: send.preparing || !readiness.send, disabled: !readiness.preview || send.busy, help: 'prepare-turn' }),
+      : [...!send.hidePreview ? [action(send.preparing ? 'Preparing preview…' : send.changedSources ? 'Refresh preview' : 'Preview outgoing turn', send.prepare,
+          { primary: !send.secondaryPreview && (send.preparing || !readiness.send), disabled: !readiness.preview || send.busy, help: 'prepare-turn' })] : [],
         action(send.changedSources ? 'Send anyway' : 'Send', send.send,
           { primary: readiness.send && !send.preparing, disabled: !readiness.send || send.busy, help: 'send-turn' })];
     return [h('div', { class: 'row-actions send' }, ...row), ...(why ? [why] : [])];

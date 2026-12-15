@@ -56,6 +56,8 @@ How an agent turn works:
 - When an agent asks about folder trust, a permission or sign-in, or stops with a reason, Workbench shows the agent's own message and relays only the option you pick.
 - Saved evidence is a snapshot. A citation whose source has changed shows "may be out of date".
 
+Use **Records** to open a saved decision and its citations or to start a review. **Activity** lists recorded sessions under the chosen folder. **Help** offers guides for Architect, Developer, QA and Writer tasks.
+
 The same Workbench opens in the browser with `airk workbench --web` and in the terminal with `airk workbench`.
 
 ![AIRK Workbench in the browser with cited search results from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png)

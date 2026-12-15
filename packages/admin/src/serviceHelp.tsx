@@ -10,7 +10,7 @@ import { helpHits, helpObject, nativeHelpContent } from '../../ui/src/nativeHelp
 import { helpExcerpt, installedHelpScorer } from '../../ui/src/helpSearch';
 import {
   formatHelpLocation, GUIDE_ACTIONS, GUIDE_RELATIONS, HELP_PROBLEMS, HELP_STARTING_TASKS,
-  HELP_TOPICS, isHelpGuide, parseHelpLocation, type HelpAction, type HelpLocation,
+  HELP_TOPICS, WORKBENCH_ROLE_GUIDES, isHelpGuide, parseHelpLocation, type HelpAction, type HelpLocation,
 } from '../../ui/src/helpRoute';
 import { Markdown } from './helpMarkdownView';
 import { Text } from './helpText';
@@ -24,6 +24,7 @@ export type HelpNavigationProps = {
   seq?: number;
   onNavigate?(params: URLSearchParams, replace: boolean): void;
   destinations?: Partial<Record<HelpAction, HelpDestination>>;
+  workbenchRoles?: boolean;
   reportPanel?: JSX.Element;
 };
 type Props = HelpNavigationProps & { read?: HelpReader; manifest?: typeof manifestData | null };
@@ -64,7 +65,7 @@ function HelpLink({ label, destination }: { label: string; destination?: HelpDes
     {expanded ? <p>{destination.instruction}</p> : null}</>;
 }
 
-export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinations, reportPanel }: Props): JSX.Element {
+export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinations, reportPanel, workbenchRoles }: Props): JSX.Element {
   const initial = parseHelpLocation(params);
   const [query, setQuery] = useState(initial.query);
   const [installed, setInstalled] = useState(initial.installed || !read);
@@ -303,12 +304,17 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
         <a href="https://airk.ioka.io/index.html" target="_blank" rel="noopener noreferrer">Installation instructions</a></div> : null}
       {guide ? <div class="help-article-layout">
         <article ref={article} tabIndex={-1} class="help-box help-article">
-          <button type="button" class="help-back" onClick={back}>← {showResults ? 'Back to search results' : 'Help home'}</button>
+          <button type="button" class="help-back" onClick={back}>← {showResults ? 'Back to search results' : workbenchRoles && WORKBENCH_ROLE_GUIDES.some(([id]) => id === guide.id)
+            ? 'Back to Workbench Help' : 'Help home'}</button>
           <h1 class="help-page-title"><Text value={guide.title} /></h1>
           <Markdown source={guide.text} />
           {guide.next ? <div class="help-notice">Read through line {guide.next - 1} of {guide.total}.
             <button type="button" disabled={!!pending} onClick={() => readNext(guide)}>Read next section</button></div> : null}
-          {action ? <div class="help-actions" key={guide.id}><HelpLink label={action[1]} destination={destinations?.[action[0]]} /></div> : null}
+          {action ? <div class="help-actions" key={guide.id}>
+            {workbenchRoles && WORKBENCH_ROLE_GUIDES.some(([id]) => id === guide.id) &&
+              <HelpLink label="Open Search" destination={destinations?.search} />}
+            <HelpLink label={action[1]} destination={destinations?.[action[0]]}/>
+          </div> : null}
         </article>
         <div class="help-article-nav">
           {related.length ? <aside class="help-box"><h2>Related topics</h2>{guideLinks(related)}</aside> : null}
@@ -344,6 +350,9 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
             <strong>{label}</strong><span>{description}</span>
           </button>)}</div></section>
         <div class="help-home-grid">
+          {workbenchRoles && <section class="help-box" aria-label="Workbench roles"><h2>Workbench roles</h2>
+            {WORKBENCH_ROLE_GUIDES.map(([id, role]) => <button key={id} type="button" onClick={() => open(id, { local: true })}>{role}</button>)}
+          </section>}
           <section class="help-box"><h2>Browse by topic</h2>{guideLinks(HELP_TOPICS)}
             {library.length ? <details open={browsing || undefined}><summary>All guides</summary>
               {guideLinks(library.map(topic => [topic.id, topic.title]))}</details> : null}</section>
