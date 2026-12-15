@@ -97,6 +97,7 @@ export type PendingPermission = Extract<WorkbenchOwnerEvent, { kind: 'permission
 export interface ComposerClient {
     readonly permission?: PermissionReview;
     readonly vendorVersion?: string;
+    readonly statusLabel?: string;
     readonly id: string;
     readonly label: string;
     readonly version: string;

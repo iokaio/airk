@@ -471,7 +471,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
 function capability(value: WorkbenchClientCapability, workingDirectory: string): ComposerClient {
     const label = value.status_label ? value.adapter_id + ' · ' + value.status_label : value.adapter_id;
     return { id: value.adapter_id, label, version: value.adapter_version,
-        permission: value.permission ?? undefined, vendorVersion: value.vendor_version ?? undefined,
+        permission: value.permission ?? undefined, vendorVersion: value.vendor_version ?? undefined, statusLabel: value.status_label ?? undefined,
         executable: value.executable ?? 'Unknown', workingDirectory, destination: value.destination, billingMode: value.billing,
         editModes: value.edit_modes, supportsResume: value.adapter_id === 'claude', capabilitiesVerified: value.available,
         permissionRelay: value.edit_modes.includes('ask_before_editing'), writeRootEnforced: value.write_root_enforced, ...(value.available ? {} : { unavailableReason: value.status_label ?? 'Client unavailable' }) };

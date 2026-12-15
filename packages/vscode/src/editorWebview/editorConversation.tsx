@@ -172,11 +172,11 @@ export function EditorConversation(props: {
     choose: name => send({ type: 'composer.instructions', base: c.includeBase !== false, activity: name }),
     permission: client && c.permission ? { agent, review: c.permission, unread,
       save: () => send({ type: 'composer.saveLevel' }), clear: () => send({ type: 'composer.clearLevel' }), revoke: () => send({ type: 'composer.revoke' }) } : undefined,
-    status: client ? [agent, client.vendorVersion, client.unavailableReason].filter(Boolean).join(' · ') : undefined,
+    status: client ? [agent, client.vendorVersion, client.statusLabel ?? client.unavailableReason].filter(Boolean).join(' · ') : undefined,
     openProfiles: () => send({ type: 'composer.manageProfiles' }),
   });
   const agentRows = agents.length ? [...client ? [] : [{ id: '', label: 'Choose an agent' }], ...agents.map(row => {
-    const said = agentState({ available: usable(row), statusLabel: row.unavailableReason });
+    const said = agentState({ available: usable(row), statusLabel: row.statusLabel ?? row.unavailableReason });
     return { id: row.id, label: agentDisplayName(row.id) + ' · ' + said, disabled: said === 'Not available' && row.id !== c.selectedClient };
   })] : [{ id: '', label: step?.id === 'connecting' ? 'Checking agents…' : step ? 'Not checked yet' : c.checking || !c.checked && !c.checkFailed ? 'Checking agents…' : c.checkFailed ? 'Not checked' : 'No agent found' }];
   return <div class="wb-compose" id="project-chat">{talk.Conversation({

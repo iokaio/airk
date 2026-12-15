@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import type { SelectedScopeObservation, WorkbenchPublicationBinding } from '../generated/i2';
+import type { SelectedScopeObservation, WorkbenchClientCapability, WorkbenchPublicationBinding } from '../generated/i2';
 import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
 import { AirkctlSession, FrameReader, SessionError } from '../airkctl/session';
 import { draftFor, initialComposer, nativePreview } from '../workbench/model';
@@ -131,6 +131,31 @@ test('Workbench owner reuses the W4 session and closes without ending the window
     assert.equal(child.ended, false);
     assert.deepEqual(await f.session.control({}), { ok: true });
     f.session.dispose();
+});
+
+test('Workbench owner preserves agent status separately from unavailability', async t => {
+    const checked: WorkbenchClientCapability = {
+        adapter_id: 'grok', adapter_version: 'acp/1', available: true, billing: 'unknown',
+        children_available: false, destination: 'Grok', edit_modes: ['full_access'],
+        executable: '/fixture/grok', status_label: 'Sign-in unverified. Full access only.',
+        write_root_enforced: false,
+    };
+    const signedOut = { ...checked, adapter_id: 'codex', available: false, edit_modes: [],
+        status_label: 'Not signed in. Run `codex login` to sign in.' };
+    const withoutStatus = { ...signedOut, adapter_id: 'claude', status_label: null };
+    const f = factory(request => 'capabilities' in request
+        ? { status: 'capabilities', clients: [checked, signedOut, withoutStatus] } : hostHandler(request));
+    t.after(() => { f.client.close(); f.session.dispose(); });
+
+    const [available, unavailable, fallback] = await f.client.clients();
+    assert.equal(available.statusLabel, checked.status_label);
+    assert.equal(available.capabilitiesVerified, true);
+    assert.equal(Object.hasOwn(available, 'unavailableReason'), false);
+    assert.equal(unavailable.statusLabel, signedOut.status_label);
+    assert.equal(unavailable.capabilitiesVerified, false);
+    assert.equal(unavailable.unavailableReason, signedOut.status_label);
+    assert.equal(fallback.statusLabel, undefined);
+    assert.equal(fallback.unavailableReason, 'Client unavailable');
 });
 
 test('an older session without the broker capability receives no Workbench frame', async () => {

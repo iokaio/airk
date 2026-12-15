@@ -1530,6 +1530,34 @@ test('Agent matrix: VS Code preserves unverified Copilot sign-in status', option
       'GitHub Copilot · Sign-in not checked');
     await openOptions(browser, user);
     await user.see(PANE_SAYS(copilot.vendor + ' · ' + copilot.signIn));
-    assert.deepEqual(owner.of('send'), [], 'checking the roster starts no agent turn');
+    await user.type(MESSAGE_BOX, matrixQuestion);
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(REVIEW + '?.textContent.includes(' + JSON.stringify(copilot.destination) + ')');
+    await user.see(PANE_BUTTON('Send') + '?.disabled === false');
+    assert.deepEqual(owner.of('send'), [], 'Preview starts no agent turn');
+  });
+});
+
+test('VS Code shows unverified Grok sign-in without bypassing Full access acknowledgement', options, async () => {
+  const status = 'Sign-in unverified. Full access only. Grok ACP cannot verify a restricted permission mode. Workbench child controls are unavailable.';
+  const grok = {
+    adapter_id: 'grok', adapter_version: 'acp/1', vendor_version: '1.2.3', available: true,
+    executable: 'C:\\Tools\\grok.exe', destination: 'Grok', billing: 'unknown', children_available: false,
+    edit_modes: ['full_access'], write_root_enforced: false, status_label: status,
+    permission: permissionReview('grok', 'grok-rev', { saved: 'full_access', acknowledged: false }),
+  };
+  const owner = ownerChannel({ clients: [grok] });
+  await withEditorTurns(owner, async ({ browser, user }) => {
+    const menu = PANE_MENU('Agent');
+    await user.see(menu + '?.value === "grok"');
+    assert.equal(await browser.evaluate(menu + '.selectedOptions[0].textContent.trim()'),
+      'Grok · Sign-in not checked');
+    await openOptions(browser, user);
+    await user.see(PANE_SAYS(grok.vendor_version + ' · ' + status));
+    await user.type(MESSAGE_BOX, matrixQuestion);
+    await user.see(`!!${PANE_BUTTON('I acknowledge the Full access risk')}`);
+    assert.equal(await browser.evaluate(PANE_BUTTON('Preview outgoing turn') + '.disabled'), true);
+    assert.deepEqual(owner.of('prepare_turn'), []);
+    assert.deepEqual(owner.of('send'), []);
   });
 });
