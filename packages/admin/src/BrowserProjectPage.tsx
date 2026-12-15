@@ -319,7 +319,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           }} />
         </section> : undefined;
   const feedback = useBrowserFeedback(space, project ? lastScope.current : undefined,
-    !setup && route.area === 'manage' && route.view === 'help', report);
+    !setup && route.area === 'manage' && route.view === 'help', report, () => setReport(true));
   const helpPage = <BrowserServiceHelp params={help.params} seq={help.seq}
     onNavigate={(params, replace) => {
       const next = new URLSearchParams(params);

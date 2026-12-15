@@ -1054,13 +1054,15 @@ const feedbackRef = {
   owner_generation: feedbackCases.prepared.owner_generation,
   review_id: feedbackCases.prepared.review_id,
 };
-const feedbackPath = projectBase + '/manage/help#help?report=1';
+const plainHelpPath = projectBase + '/manage/help';
 const feedbackForm = 'document.querySelector("#project-help-report fieldset")';
 const feedbackPreview = 'document.querySelector(\'[aria-label="Final public issue"]\')';
 const unconfirmedFeedback = mainShows('AIRK could not confirm that the request reached the helper');
 
-async function reviewFeedback(fixture, browser, user) {
-  await browser.call('Page.navigate', { url: fixture.origin + feedbackPath });
+async function reviewFeedback(fixture, browser, user, { plainHelp = false } = {}) {
+  const path = plainHelp ? plainHelpPath : plainHelpPath + '#help?report=1';
+  await browser.call('Page.navigate', { url: fixture.origin + path });
+  if (plainHelp) await user.press(mainButton('Report a problem'));
   await user.press(mainButton('Open feedback form'));
   await user.choose(feedbackForm + '?.querySelector("select")', feedbackCases.draft.kind);
   await user.type(feedbackForm + '.querySelector("input[required]")', feedbackCases.draft.title);
@@ -1153,6 +1155,43 @@ test('An expired feedback status keeps the reviewed issue and offers one new for
       await user.press(mainButton('Open a new feedback form'));
       await user.see(feedbackForm + ' && !' + feedbackForm + '.disabled && !' + feedbackPreview);
       assert.equal(await browser.evaluate(feedbackForm + '.querySelector("input[required]").value'), '');
+      assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review', 'status', 'form']);
+    } finally {
+      release.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('Plain project Help keeps the new form open after a lost confirmation and expired status',
+  { skip: browserSkip, timeout: 45_000 }, async t => {
+    const release = Promise.withResolvers();
+    const fixture = await feedbackFixture(release, {
+      status: 409, envelope: { ok: false, error: { class: 'refused', code: 'feedback_review_stale', retryable: false } },
+    });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      await reviewFeedback(fixture, browser, user, { plainHelp: true });
+      await user.see(mainShows('Checking issue submission…'));
+      release.resolve();
+      await user.see(unconfirmedFeedback);
+      assert.equal(await browser.evaluate('location.pathname + location.hash'), plainHelpPath);
+      await user.key('k', { modifiers: 2 });
+      await user.see('location.pathname.endsWith("/workbench/search") && !' + feedbackPreview);
+      await browser.evaluate('history.back()');
+      await user.see('location.pathname + location.hash === ' + JSON.stringify(plainHelpPath) + ' && ' + mainButton('Check status'));
+      await user.press(mainButton('Check status'));
+      await user.see(mainShows('The issue may already have been posted.'));
+      await assertFeedbackPreview(browser);
+      assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review', 'status']);
+
+      await user.press(mainButton('Open a new feedback form'));
+      await user.see(feedbackForm + '?.checkVisibility() && !' + feedbackForm + '.disabled && !' + feedbackPreview);
+      const title = feedbackForm + '.querySelector("input[required]")';
+      assert.equal(await browser.evaluate(title + '.value'), '');
+      await captureCorrection(t, browser, fixture, 'feedback-new-form-from-plain-help');
+      await user.type(title, 'New report');
       assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review', 'status', 'form']);
     } finally {
       release.resolve();

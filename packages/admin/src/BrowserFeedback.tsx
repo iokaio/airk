@@ -27,7 +27,9 @@ const messages: Record<string, string> = {
   workbench_helper_unavailable: 'Open the local Workbench for this project to review and post an issue.',
 };
 
-export function useBrowserFeedback(project: string, scope: string | undefined, visible: boolean, showForm: boolean) {
+export function useBrowserFeedback(
+  project: string, scope: string | undefined, visible: boolean, showForm: boolean, keepFormOpen: () => void,
+) {
   const session = currentSession();
   const [form, setForm] = useState<Form>();
   const [kind, setKind] = useState<WorkbenchFeedbackKind>();
@@ -127,6 +129,7 @@ export function useBrowserFeedback(project: string, scope: string | undefined, v
 
   function open() {
     if (inFlight.current) return;
+    keepFormOpen();
     resetForm();
     void run({ action: 'form' });
   }
