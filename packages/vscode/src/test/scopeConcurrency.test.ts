@@ -34,7 +34,7 @@ test('U108 wording: about twice, three times, N times; at least for a lower boun
     assert.equal(concurrencyNote({ indexes: 9, concurrency: 4, atLeast: true, subject: 'scope' }),
         'This scope searches at least 9 indexes; this machine searches 4 at a time, so searches take at least three times as long.');
     assert.equal(concurrencyNote({ indexes: 8, concurrency: 4, subject: 'set' }),
-        'This index set will hold 8 indexes; this machine searches 4 at a time, so searching it takes about twice as long.');
+        'This project will hold 8 indexes; this machine searches 4 at a time, so searching it takes about twice as long.');
 });
 
 test('U108 the pending selection count is the union; incomplete memberships give a lower bound', () => {

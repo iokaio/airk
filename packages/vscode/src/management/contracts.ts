@@ -205,7 +205,7 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
         ? { type: row.type, project: row.project } : undefined;
     if (row.type === 'workspace') {
         if ([row.indexIds, row.projectIds].some(items => Array.isArray(items) && items.length > 32)) {
-            limit?.('Choose up to 32 indexes and 32 index sets.'); return undefined;
+            limit?.('Choose up to 32 indexes and 32 projects.'); return undefined;
         }
         const valid = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === 'string' && item.length <= 64);
         const reviewed = rec(row.reviewed);

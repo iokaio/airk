@@ -247,7 +247,7 @@ export class ManagementNative implements vscode.Disposable {
         });
         try {
             if (!current() || index && !scope.managementSelection()?.index_ids.includes(index))
-                throw Error('Choose a Workbench read scope for this window before reading run activity.');
+                throw Error('Choose folders for this window before reading run activity.');
             const response = await transport.request('tools/call', request, 90_000);
             if (!current()) throw Error('The Workbench scope changed while reading run activity.');
             const result = record(record(record(response)?.structuredContent)?.result);
@@ -349,7 +349,7 @@ export class ManagementNative implements vscode.Disposable {
         });
         const sets = loaded.projects.map(item => {
             const id = String(item.id);
-            return { kind: 'set' as const, id, name: typeof item.name === 'string' ? item.name : 'Unnamed index set',
+            return { kind: 'set' as const, id, name: typeof item.name === 'string' ? item.name : 'Unnamed project',
                 memberNames: loaded.indexSetsComplete ? indexes.filter(index => loaded.indexSets?.[index.id]?.includes(id)).map(index => index.folder ?? index.name) : undefined,
                 selected: selectedProjects.has(id) };
         });

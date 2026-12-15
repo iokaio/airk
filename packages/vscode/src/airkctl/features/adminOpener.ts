@@ -23,11 +23,11 @@ export class AdminTargetInvalid extends Error {
 export function adminArgs(target: AdminTarget): string[] {
     if (!(ADMIN_PAGES as readonly string[]).includes(target.page)) { throw new AdminTargetInvalid(`unknown page ${String(target.page)}`); }
     const prefill = [target.forFolder, target.showIndex, target.showSet].filter(value => value !== undefined).length;
-    if (prefill > 1) { throw new AdminTargetInvalid('choose one folder, index or index set'); }
+    if (prefill > 1) { throw new AdminTargetInvalid('choose one folder, index or project'); }
     if (prefill && target.page !== 'index-library') { throw new AdminTargetInvalid('prefill belongs to the index library'); }
     if (target.forFolder !== undefined && (!target.forFolder || target.forFolder.startsWith('-'))) { throw new AdminTargetInvalid('invalid folder'); }
     if (target.showIndex !== undefined && !INDEX.test(target.showIndex)) { throw new AdminTargetInvalid('invalid index'); }
-    if (target.showSet !== undefined && !SET.test(target.showSet)) { throw new AdminTargetInvalid('invalid index set'); }
+    if (target.showSet !== undefined && !SET.test(target.showSet)) { throw new AdminTargetInvalid('invalid project'); }
     return ['--page', target.page,
         ...(target.forFolder !== undefined ? ['--for-folder', target.forFolder] : []),
         ...(target.showIndex !== undefined ? ['--show-index', target.showIndex] : []),

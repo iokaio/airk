@@ -244,7 +244,7 @@ export class WindowAgents {
         } catch (error) {
             this.followError = failure(error);
             if (this.followError.code === 'workspace_folders_changed') this.options.folderDefaultRefused?.(this.followError.message);
-            this.log(`AIRK: this window's search scope was not stored as the workspace default (${this.followError.code}): ${this.followError.message}`);
+            this.log(`AIRK: the folders searched by this window were not saved as the folder default (${this.followError.code}): ${this.followError.message}`);
         }
     }
 }

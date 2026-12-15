@@ -24,7 +24,7 @@ export const activityInstructions: readonly Instruction[] = [
     if (!topic.id.startsWith('workbench-')) return [];
     const skill = paragraphsByHeading(topic.body).find(row => row.name === 'Activity instruction');
     return skill ? [{
-      name: topic.id.slice('workbench-'.length).replaceAll('-', ' ').replace(/^./, first => first.toUpperCase()),
+      name: topic.id === 'workbench-workspaces' ? 'Projects' : topic.id.slice('workbench-'.length).replaceAll('-', ' ').replace(/^./, first => first.toUpperCase()),
       text: skill.text,
     }] : [];
   }),

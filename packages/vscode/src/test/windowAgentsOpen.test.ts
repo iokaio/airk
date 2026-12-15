@@ -55,7 +55,7 @@ test('U110 explicit Clear removes the default and write failures are reported', 
     ]);
     fail = true;
     await f.host.storeWorkspaceDefault({ kind: 'apply', scope: auto });
-    assert.match(f.logs.at(-1)!, /not stored as the workspace default \(workspace_defaults_unwritable\): The control root is read-only\./);
+    assert.match(f.logs.at(-1)!, /not saved as the folder default \(workspace_defaults_unwritable\): The control root is read-only\./);
     const view = await f.host.read();
     assert.deepEqual(view.followError, { code: 'workspace_defaults_unwritable', message: 'The control root is read-only.' });
     fail = false;

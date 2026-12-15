@@ -589,7 +589,7 @@ export function concurrencyNote(input: { indexes: number; concurrency: number | 
     const machine = `this machine searches ${input.concurrency} at a time`;
     return input.subject === 'scope'
         ? `This scope searches ${count}; ${machine}, so searches take ${estimate}.`
-        : `This index set will hold ${count}; ${machine}, so searching it takes ${estimate}.`;
+        : `This project will hold ${count}; ${machine}, so searching it takes ${estimate}.`;
 }
 
 /**

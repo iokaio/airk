@@ -20,19 +20,15 @@ const packages = fileURLToPath(new URL('../../', import.meta.url));
 
 // Shown on the extension's pages today.
 const onPages = {
-  'SCR-06': ['"workspaces" in "Workspaces"'],
+  // All current screens use the approved project wording.
 };
 
 // How many old names each source file still writes.
 const written = {
-  'SCR-02': { 'admin/src/workbenchSearch.ts': 2 },
-  // The approved drawing of SCR-04 says that a folder was outside the scope of a read.
+  // SCR-04 uses "read scope" for the boundary of a specific read.
   'SCR-04': { 'ui/src/workbench/impactResult.ts': 1 },
-  'SCR-06': { 'vscode/src/airkctl/features/adminOpener.ts': 2,
-    'vscode/src/airkctl/features/windowAgents.ts': 1, 'vscode/src/airkctl/version.ts': 1,
-    'vscode/src/indexingCatalog.ts': 1, 'vscode/src/management/contracts.ts': 1, 'vscode/src/management/native.ts': 2 },
-  // A web address, which keeps its spelling so that saved links still open.
-  address: { 'admin/src/browserRoutes.ts': 1 },
+  // Keep the legacy bookmark and the bundled Help topic ID so saved links open.
+  compatibility: { 'admin/src/browserRoutes.ts': 1, 'ui/src/workbench/instructions.ts': 1 },
 };
 
 const input = { catalog_page: { request: { kind: 'indexes' } } };

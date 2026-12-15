@@ -159,7 +159,7 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
       scope.set(project, atoms);
     }
     if (scope.size > 0) indexes.push({ id: indexId, name, collection, roots, projects: scope });
-    else exclude('Index has no readable index set');
+    else exclude('Index is outside every readable project');
   }
   return { indexes, registered, excluded };
 }
@@ -494,7 +494,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       };
       if (selectedIndex) result.notices.push('Search is limited to the selected index.');
       if (!scope.indexes.length) {
-        result.notices.push('No readable indexes are available. Set up an index or add it to an index set.');
+        result.notices.push('No readable indexes are available. Add a folder or add an index to a project.');
         result.partial = true;
         return result;
       }

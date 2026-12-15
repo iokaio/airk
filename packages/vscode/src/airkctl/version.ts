@@ -21,7 +21,7 @@ export const EXTENSION_REQUIREMENTS: ExtensionRequirements = Object.freeze({
     required: ['session/2', 'tools/1'],
     optional: Object.freeze({
         'events/1': 'Live status and job updates',
-        'window-scope/1': 'Choosing this window\'s search scope',
+        'window-scope/1': 'Choosing folders for this window',
         'agents/1': 'Agent connection management',
         'agents-entry-remove/1': 'Removing reviewed agent configuration entries',
         'admin-launch/1': 'Open AIRK Admin',
