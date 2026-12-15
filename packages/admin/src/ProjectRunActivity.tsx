@@ -10,6 +10,7 @@ import type { KnownSpace } from './recordBrowser';
 import { currentSession } from './session';
 import { searchBody } from './SearchScreen';
 import { renderTrailPage, shownTrailText, trailReadStatus } from '../../ui/src/workbench/runActivity';
+import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPresentation';
 
 const PAGE_SIZE = 8;
@@ -47,14 +48,11 @@ async function readSessions(project: KnownSpace, index: string, after?: string):
   return { ids: packet.sessions, next: packet.next_after ?? undefined, limited: packet.scan_limited };
 }
 
-const agents: Record<string, string> = {
-  codex: 'Codex', claude_code: 'Claude Code', copilot: 'GitHub Copilot', grok: 'Grok', antigravity: 'Google Antigravity',
-};
 const eventRow = (id: string, outcome: TrailQueryResult['result']): SessionRow => {
   const first = 'status' in outcome ? outcome.events[0]?.row : undefined;
   const timestamp = first?.observed_at_ms;
   return { id, started: typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8.64e15
-    ? timestamp : undefined, agent: first?.witness?.client ? agents[first.witness.client] : undefined };
+    ? timestamp : undefined, agent: first?.witness?.client ? agentDisplayName(first.witness.client) : undefined };
 };
 
 export function ProjectRunActivity({ project, chooseSession, visible = true }: {

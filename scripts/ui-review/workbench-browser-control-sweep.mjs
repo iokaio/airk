@@ -172,7 +172,7 @@ export async function verifyBrowserControls(modes, ctx) {
       await click(rail('Records'));
       await wait(active('Records'));
       const area = element('[aria-label="Saved searches and workflow guides"]');
-      await click(named('.wk-work summary', 'Saved searches and workflow guides'));
+      await click(named('.wk-work button', 'Saved searches and workflow guides…'));
       await choose(browser, wait, area + '?.querySelector("select")', 'combined2');
       await click(named('.wk-work summary', 'Saved searches and guides'));
       const field = label => '[...document.querySelectorAll(".wk-work label")].find(node => '
@@ -197,7 +197,7 @@ export async function verifyBrowserControls(modes, ctx) {
       await fill(field('Limit to a folder within the index'), 'api');
       await click(named('.wk-work button', 'Preview workflow guide'));
       await shown(element('[aria-label="Workflow guide preview"]'), 'Searches combined2 / api.');
-      await fill(field('Record name'), 'Harbor source workflow');
+      await fill(field('Workflow guide name'), 'Harbor source workflow');
       await click(named('.wk-work button', 'Save workflow guide'));
       await shown(area, 'Saved Harbor source workflow.');
       const start = requests.length;

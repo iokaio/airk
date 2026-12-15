@@ -475,12 +475,14 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     });
     await check('Local records and saved searches', async () => {
       await nav('Records');
-      const transfer = element('[aria-label="Record transfer"]');
-      await click(textButton('Review portable downloads'));
-      await shown(transfer, 'available for transfer');
-      publicCase('Record transfer list displays the fixture’s empty record class');
-      await click(textButton('Saved searches and workflow guides', '.wk-work summary'));
-      const folderPicker = element('[aria-label="Saved searches and workflow guides"] select');
+      const records = element('#project-records');
+      await shown(records, 'No saved records on this page.');
+      publicCase('The fixture starts with an empty Records table');
+      const recipes = element('[aria-label="Saved searches and workflow guides"]');
+      if (!await browser.evaluate(recipes + '?.checkVisibility()')) {
+        await click(textButton('Saved searches and workflow guides…', '.wk-work button'));
+      }
+      const folderPicker = recipes + '?.querySelector("select")';
       await wait(folderPicker + '?.options.length > 1');
       await browser.evaluate(`(() => {
         const select = ${folderPicker};
@@ -501,7 +503,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const details = element('[aria-label="Saved search or guide details"]');
       await shown(details, 'Query wb_probe');
       await click(textButton('Run saved search'));
-      await shown(details, source);
+      await shown(element('[aria-label="Saved search results"]'), source);
       await compareRead('Save, list, open and replay a scoped search', '"query":"' + needle + '"', source);
       if (finalControls) await check('Export the selected saved item', async () => {
         const after = requests.length;
@@ -513,20 +515,18 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       });
 
       await check('Reviewed record download', async () => {
-        await browser.evaluate(`(() => {
-          const selected = ${transfer}.querySelector('select');
-          selected.value = 'saved_query';
-          selected.dispatchEvent(new Event('change', { bubbles: true }));
-        })()`);
-        await click(textButton('Review portable downloads', '[aria-label="Record transfer"] button'));
-        await click(textButton('Harbor API review · combined2', '[aria-label="Available records"] button'));
-        const review = element('[aria-label="Review record download"]');
-        await shown(review, 'Source folder');
-        await shown(review, 'combined2');
-        await shown(review, 'Citations omitted');
+        await click(textButton('Back to first page'));
+        const row = textButton('Harbor API review', 'table[aria-label="Saved records"] a');
+        await click(row);
+        await click(textButton('Export record…'));
+        const transfer = element('[aria-label="Export record"]');
+        await click(textButton('Review record export', '[aria-label="Export record"] button'));
+        await shown(transfer, 'Saved under');
+        await shown(transfer, 'combined2');
+        await shown(transfer, 'Citations omitted');
         const file = await downloaded('airk-record-harbor-api-review.json',
-          () => click(textButton('Download record', '[aria-label="Record transfer"] button')));
-        await shown(transfer, 'Downloaded the reviewed record.');
+          () => click(textButton('Download record', '[aria-label="Export record"] button')));
+        await shown(transfer, 'Download started: airk-record-harbor-api-review.json.');
         const native = requests.findLast(row => row.ready && row.payload.includes('"workbench_record_export"'));
         assert.ok(native, 'Download completed without a native export receipt');
         const { body } = await browser.call('Network.getResponseBody', { requestId: native.id });
@@ -534,6 +534,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const bundle = response.result?.result?.structuredContent?.bundle;
         assert.equal(file.bytes.toString('utf8'), bundle);
         publicCase('Select and download one reviewed record', { bytes: file.bytes.length, sha256: digestBytes(file.bytes) });
+        await click(textButton('Close record'));
       });
 
       await check('Reviewed import', async () => {
@@ -578,6 +579,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await click(addButton);
       await wait(addButton + '?.getAttribute("aria-pressed") === "true"');
       await nav('Records');
+      await click(textButton('New decision'));
       const decision = element('[aria-label="Review decisions"]');
       const wanted = element('[aria-label="Citations selected for this decision"]');
       await shown(wanted, '1 selected citation');
@@ -646,8 +648,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     });
     await check('Workflow guide', async () => {
       await nav('Records');
-      await click(textButton('Saved searches and workflow guides', '.wk-work summary'));
-      const folderPicker = element('[aria-label="Saved searches and workflow guides"] select');
+      const recipes = element('[aria-label="Saved searches and workflow guides"]');
+      if (!await browser.evaluate(recipes + '?.checkVisibility()')) {
+        await click(textButton('Saved searches and workflow guides…', '.wk-work button'));
+      }
+      const folderPicker = recipes + '?.querySelector("select")';
       await wait(folderPicker + '?.options.length > 1');
       await browser.evaluate(`(() => {
         const select = ${folderPicker};

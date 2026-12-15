@@ -950,7 +950,9 @@ words: trail query, run activity, completion unknown, trail cursor, recording of
 
 ### Read and continue a trail
 
-Select the admitted session and time or sequence bounds. Read each event's witness, capture level, scope and gap indicators. Follow the returned cursor with the same selection. Use the observer's receipt to distinguish command launch, completion and an actual output assertion. A missing completion is unknown. A reported exit code gives no evidence about an unobserved assertion.
+In the browser Workbench, open **Activity**, choose a folder, and select a session in **Recorded sessions**. **Load more activity** continues the same run. **Copy shown results** copies the displayed events. The run and **Details** stay open. Activity shows gaps when AIRK could not record an event.
+
+For a trail read, keep the admitted session and the same time or sequence bounds when continuing. Use the witness and receipt to distinguish command launch, completion and an observed output check. A missing completion is unknown. A reported exit code gives no evidence about an unobserved check.
 
 The row shows its witness and gaps, or the reader explains a missing session, unavailable coverage or disabled recording. Reopen the exact revision when a source locator is present.
 
@@ -974,11 +976,11 @@ words: `read_work`, titles only, record disclosure, full text, local access, cit
 
 ### Check record access and provenance
 
-Open **Records** in the project's Workbench. Filter by type or retention and choose a saved title. Open its references to check the original location and saved revision. Use **Load more records** to continue within the same project and filters. Each withheld row shows a reason without identifying the record.
+Open **Records** in the project's Workbench. Filter by record type, saved-under folder or retention. **Filter titles on this page** searches the current page. Use **Load more records** to continue in the same project. A count explains records AIRK withheld without identifying them.
 
 Tokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.
 
-Private CLI and VS Code reads can return admitted full text independently of the loopback setting. The browser lists titles and provenance first. Expand one record's details to request that record's text or excerpts. The browser makes no details request before expansion and cannot change disclosure policy. Indexed Search can still show a short matched snippet, and opening its citation shows the passage.
+Private CLI and VS Code reads can return admitted full text independently of the loopback setting. In the browser, choose a title or open its bookmarked address to request that record. The record opens below the list with its available sources and export. An unavailable address gives a way back to Records.
 
 MCP in 1.9 supports the single-index `read_work` list. Cross-index browsing is available in the browser, console and private CLI.
 

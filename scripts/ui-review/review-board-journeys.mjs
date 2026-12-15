@@ -34,6 +34,11 @@ export function reviewBoardJourneys({manuscript,payout,fixtureRoot,projectPage,c
     await until(selector(status)+'?.textContent.startsWith("Decision saved")');
     assert.equal(await read(selector(status)+'.textContent.trim()'),'Decision saved with '+citations+' citations.');
     await navigation('Local records');
+    if (browser) {
+      const create='[...document.querySelectorAll("main button")].find(button=>button.checkVisibility()&&button.textContent==="New decision")';
+      await until(create);
+      await interact(create+'.click()');
+    }
     const form=selector('section[aria-label="Review decisions"]');
     const button=label=>'[...'+form+'.querySelectorAll("button")].find(x=>x.textContent.trim()==='+q(label)+')';
     await until(form+' && '+button('Find saved decisions')+' && !'+button('Find saved decisions')+'.disabled');

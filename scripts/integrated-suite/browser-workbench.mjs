@@ -199,7 +199,8 @@ function dispositionResponse(page, action, interact) {
 
 async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
   const area = c.page.getByRole('region',{name:'Review decisions',exact:true});
-  await area.getByRole('combobox',{name:'Folder',exact:true}).selectOption(fixture.index);
+  if (!await area.isVisible()) await button(c.page,'New decision').click();
+  await area.getByRole('combobox',{name:'Save under',exact:true}).selectOption(fixture.index);
   await button(area,'Find saved decisions').click();
   const selection = area.getByRole('combobox',{name:'Saved decision',exact:true});
   await selection.selectOption(saved.id);
@@ -230,7 +231,10 @@ async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
 export async function fixtureRecipePanel(c, index) {
   const {page} = c;
   const area = exact(page,'region','Saved searches and workflow guides');
-  if (!await area.isVisible()) await page.locator('summary').filter({hasText:/^Saved searches and workflow guides$/}).click();
+  if (!await area.isVisible()) {
+    await page.getByRole('button', { name: 'Saved searches and workflow guides…', exact: true })
+      .or(page.locator('summary').filter({hasText:/^Saved searches and workflow guides$/})).click();
+  }
   await exact(area,'combobox','Folder for saved searches and guides').selectOption(index);
   if (!await button(area,'List saved recipes').isVisible()) {
     await area.locator('summary').filter({hasText:/^Saved searches and guides$/}).click();
@@ -359,9 +363,10 @@ async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
   await addToContext(result);
   await exact(workbenchMenu(c.page),'link','Records').click();
   await c.page.waitForURL(c.origin + base + 'records');
+  await button(c.page, 'New decision').click();
   await c.capture('fixture-note-form');
   const area = c.page.getByRole('region',{name:'Review decisions',exact:true});
-  await area.getByRole('combobox',{name:'Folder',exact:true}).selectOption(fixture.index);
+  await area.getByRole('combobox',{name:'Save under',exact:true}).selectOption(fixture.index);
   await area.getByText('1 selected citation',{exact:true}).waitFor();
   await area.getByLabel('Reviewer',{exact:true}).fill(fixtureNotePrefix);
   await area.getByLabel('Review note',{exact:true}).fill(note);
@@ -563,6 +568,7 @@ export const workbenchCases = {
     await queryInput(c.page).waitFor();
     await c.capture('search');
     await openView(c,'records',base);
+    await button(c.page, 'New decision').click();
     await c.page.getByRole('region',{name:'Review decisions',exact:true}).waitFor();
     await c.capture('record-note');
     await openView(c,'compose',base);

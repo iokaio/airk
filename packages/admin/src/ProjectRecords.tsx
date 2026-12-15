@@ -15,7 +15,7 @@ import { ProjectDispositions, projectDisposition } from './ProjectDispositions';
 import { projectSelection } from './projectSpace';
 import type { ProjectDispositionOutcome } from '../../contracts-gen/i3';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
-import { browseRecords, findBookmarkedRecord, RECORD_CLASSES, readRecordBody,
+import { browseRecords, findBookmarkedRecord, RECORD_CLASSES, readRecordBody, savedDecisions,
   type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordBrowser';
 
 const keyOf = ({ indexId, ref }: RecordAddress) => [indexId, ref.class, ref.id].join('/');
@@ -250,7 +250,7 @@ export function ProjectRecords({ project, bookmark, items = [], visible, open, a
     }
   }
 
-  return <section class="wb-search wb-records" aria-label="Records">
+  return <section id="project-records" class="wb-search wb-records" aria-label="Records">
     {!bookmark && <div class="wb-actions" role="group" aria-label="Record actions">
       <button type="button" class={decisionOpen ? undefined : 'wk-primary'} aria-expanded={decisionOpen}
         onClick={() => setDecisionOpen(!decisionOpen)}>{decisionOpen ? 'Close decision form' : 'New decision'}</button>
@@ -270,7 +270,7 @@ export function ProjectRecords({ project, bookmark, items = [], visible, open, a
       <label>Saved under<select value={folder} onChange={event => setFolder(event.currentTarget.value)}>
         <option value="">All folders</option>{readable.map(member => <option value={member.id} key={member.id}>{member.name}</option>)}
       </select></label>
-      <label>Retention<select value={retention} onChange={event => {
+      <label>Retention<select data-help-action="filter-records" value={retention} onChange={event => {
         const value = event.currentTarget.value;
         setRetention(value === 'days_90' || value === 'until_removed' ? value : '');
       }}><option value="">All records</option><option value="days_90">90 days</option><option value="until_removed">Until removed</option></select></label>
@@ -312,7 +312,8 @@ export function ProjectRecords({ project, bookmark, items = [], visible, open, a
     {record && bookmark && <SelectedRecord key={keyOf(record)} project={project} record={record} detail={detail}
       close={() => open()} retry={() => { chosen.current = record; setRetry(n => n + 1); }}/>}
     <div hidden={!visible || !!bookmark}>
-      <div hidden={!decisionOpen}><ProjectDispositions project={project} items={items} saveOnly openRecord={open}/></div>
+      <div hidden={!decisionOpen}><ProjectDispositions project={project} items={items} newDecision
+        list={(index, cursor) => savedDecisions(project, index, cursor)}/></div>
       {visitedRecipes && <div hidden={!importing}><WorkbenchRecipes project={project} query={searchQuery}
         active={visible && !bookmark && importing} importRequest={importRequest} add={add}/></div>}
     </div>

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { describe, indexes, project, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
-import { NAME_OF, withWorkbench } from './workbenchFixture.mjs';
+import { MAIN_BUTTON, NAME_OF, withWorkbench } from './workbenchFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 const records = projectBase + '/workbench/records';
@@ -15,7 +15,7 @@ const [exporter, importer, payments] = indexes;
 const AREA = `document.querySelector('section[aria-label="Review decisions"]')`;
 const BUTTON = name => `([...(${AREA}?.querySelectorAll('button') ?? [])].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
 const FIND = BUTTON('Find saved decisions'), MORE = BUTTON('Show more decisions');
-const FOLDER = `([...(${AREA}?.querySelectorAll('select') ?? [])].find(node => ${NAME_OF}(node) === 'Folder'))`;
+const FOLDER = `([...(${AREA}?.querySelectorAll('select') ?? [])].find(node => ${NAME_OF}(node) === 'Save under'))`;
 const SAVED = `([...(${AREA}?.querySelectorAll('select') ?? [])].find(node => ${NAME_OF}(node) === 'Saved decision'))`;
 const TITLES = `[...(${SAVED}?.options ?? [])].slice(1).map(option => option.textContent)`;
 const HAS = text => `${AREA}?.innerText.includes(${JSON.stringify(text)})`;
@@ -53,6 +53,7 @@ test('a decision with sources in three folders is found under its own folder onl
   const { asked, answer } = airk([[decision(1, 'Keep the payout date', exporter, [exporter, importer, payments]),
     decision(2, 'Accept the importer wording', importer)]], { before: async call => { if (call === 1) await held; } });
   await withWorkbench(records, async ({ browser, user }) => {
+    await user.press(MAIN_BUTTON('New decision'));
     await user.press(FIND);
     await user.see(`${FIND}.disabled`);
     // The page stays usable while the list is on its way.
@@ -75,6 +76,7 @@ test('a page that holds only decisions of other folders is not the end of the li
     [decision(2, 'Keep the payout date', exporter)], [decision(3, 'Hold the importer', importer)],
     [decision(4, 'Reopen the importer', importer)]]);
   await withWorkbench(records, async ({ browser, user }) => {
+    await user.press(MAIN_BUTTON('New decision'));
     await user.press(FIND);
     await user.see(HAS('No saved decisions in this folder on this page. Choose “Show more decisions” to look further.'));
     assert.equal(await browser.evaluate(`${SAVED} === undefined`), true);
@@ -103,6 +105,7 @@ test('a folder whose index is missing is not asked for, and the decisions of the
   const { asked, answer } = airk([[decision(1, 'Keep the payout date', exporter), decision(2, 'Check the worksheet', exporter, [exporter, importer])]],
     { members: [exporter, { ...importer, missing: true }, payments] });
   await withWorkbench(records, async ({ browser, user }) => {
+    await user.press(MAIN_BUTTON('New decision'));
     await user.press(FIND);
     await user.see(ONLY('Keep the payout date'));
     assert.deepEqual(asked, [{ folders: [exporter.id, payments.id], cursor: undefined }]);
@@ -115,6 +118,7 @@ test('when AIRK refuses the list of all folders, the chosen folder alone is list
   const { asked, answer } = airk([[decision(1, 'Keep the payout date', exporter)], [decision(2, 'Check the worksheet', exporter)]],
     { refuse: folders => folders.length > 1 });
   await withWorkbench(records, async ({ browser, user }) => {
+    await user.press(MAIN_BUTTON('New decision'));
     await user.press(FIND);
     await user.see(ONLY('Keep the payout date'));
     assert.equal(await browser.evaluate(HAS(notice)), true);
@@ -129,6 +133,7 @@ test('when AIRK refuses the list of all folders, the chosen folder alone is list
 test('when the chosen folder is refused too, the page says that the list could not be read', options, async () => {
   const { asked, answer } = airk([[]], { refuse: () => true });
   await withWorkbench(records, async ({ user }) => {
+    await user.press(MAIN_BUTTON('New decision'));
     await user.press(FIND);
     await user.see(HAS('Could not list saved decisions. Check the folder and try again.'));
     await user.see(`!${FIND}.disabled`);
@@ -149,6 +154,7 @@ test('a decision that is being saved still reports, and does not replace what th
   const SAVE = `${AREA}.querySelector('form button')`;
   try {
     await withWorkbench(records, async ({ browser, user }) => {
+      await user.press(MAIN_BUTTON('New decision'));
       await user.press(FIND);
       await user.see(`${TITLES}.length === 2`);
       await user.type(`([...${AREA}.querySelectorAll('input')].find(node => ${NAME_OF}(node) === 'Reviewer'))`, 'Harbor QA');

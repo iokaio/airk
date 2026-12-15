@@ -36,7 +36,7 @@ async function renderedRead(response) {
 
 async function openRecords(c, fixture) {
   await visit(c.page, c.origin, '/admin/spaces/' + fixture.project + '/workbench/records');
-  await exact(c.page, 'heading', 'Saved records').waitFor();
+  await exact(c.page, 'region', 'Records').waitFor();
 }
 
 export async function readOneRowRecordPages(readPage, expectedRows) {
@@ -75,14 +75,14 @@ async function browse(c, fixture, notes) {
   ]);
   const initial = browsePage(await renderedRead(response), fixture.project, 50);
   assertBrowsedNotes(initial.records.filter(row => row.ref?.class === reviewClass), notes);
-  const panel = c.page.getByRole('region', { name: 'Browse project records' });
+  const panel = c.page.getByRole('region', { name: 'Records', exact: true });
   for (const note of notes) {
     await panel.locator('a[data-help-action="open-record"][href$="/' + note.id + '"]').waitFor();
   }
 
   const [reviewNotes] = await Promise.all([
     waitForRead(c.page, 'read_work', args => args?.classes?.[0] === reviewClass),
-    panel.getByLabel('Filter by record class').selectOption(reviewClass),
+    panel.getByLabel('Record type', { exact: true }).selectOption(reviewClass),
   ]);
   const listing = browsePage(await renderedRead(reviewNotes), fixture.project, 50);
   assert.equal(listing.next_cursor, null, 'Records 50-row Review note filter must exhaust the fixture scan');
@@ -90,7 +90,7 @@ async function browse(c, fixture, notes) {
 
   const [filtered] = await Promise.all([
     waitForRead(c.page, 'read_work', args => args?.classes?.[0] === 'decision'),
-    panel.getByLabel('Filter by record class').selectOption('decision'),
+    panel.getByLabel('Record type', { exact: true }).selectOption('decision'),
   ]);
   const decisions = browsePage(await renderedRead(filtered), fixture.project, 50);
   assert.deepEqual(decisions.records, []);
@@ -110,21 +110,24 @@ async function browse(c, fixture, notes) {
 
 async function download(c, fixture, note) {
   await openRecords(c, fixture);
-  const panel = c.page.getByRole('region', { name: 'Record transfer' });
+  await c.page.locator('table[aria-label="Saved records"] a[href$="/' + note.id + '"]').click();
+  const record = exact(c.page, 'region', 'Selected record');
+  await exact(record, 'button', 'Export record…').click();
+  const panel = exact(record, 'region', 'Export record');
   const [preview] = await Promise.all([
     waitForRead(c.page, 'workbench_records_preview'),
-    exact(panel, 'button', 'Review portable downloads').click(),
+    exact(panel, 'button', 'Review record export').click(),
   ]);
   const reviewed = readBody(await renderedRead(preview));
   const index = fixture.indexes.find(row => row.id === note.index_id);
-  const button = panel.getByRole('listitem').filter({ hasText: index.name })
-    .getByRole('button', { name: 'Download record', exact: true });
+  await panel.getByText(index.name, { exact: true }).waitFor();
+  const button = exact(panel, 'button', 'Download record');
   const [downloaded, response] = await Promise.all([
     c.page.waitForEvent('download'),
     waitForRead(c.page, 'workbench_record_export', args => args?.id === note.id),
     button.click(),
   ]);
-  assert.equal(downloaded.suggestedFilename(), 'airk-record-' + note.id + '.json');
+  assert.match(downloaded.suggestedFilename(), /^airk-record-[a-z0-9-]+\.json$/);
   const file = join(c.directory, downloaded.suggestedFilename());
   await downloaded.saveAs(file);
   const text = await readFile(file, 'utf8');

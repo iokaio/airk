@@ -93,7 +93,7 @@ test('every project bookmark opens in the one Workbench page with its entry mark
       ['workbench/context', 'Context', 'No evidence is selected.'],
       ['workbench/activity', 'Activity', 'Run activity'],
       ['workbench/records', 'Records', 'New review'],
-      ['workbench/records/' + record, 'Records', 'New review'],
+      ['workbench/records/' + record, 'Records', 'Filter titles on this page'],
       ['workbench/compose', 'Search', 'Agent conversation'],
       ['workbench/compose/' + record, 'Search', 'Agent conversation'],
     ];
@@ -641,48 +641,37 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await go('Search');
       await browser.observed('!!document.querySelector("main input[type=search]")');
       await go('Activity');
-      await seen('Choose an index to see its recorded sessions');
+      const runArea = 'document.querySelector(\'[aria-label="Run activity"]\')';
+      const sessionChoice = runArea + '.querySelector(\'table[aria-label="Recorded sessions"] button\')';
+      await browser.observed(sessionChoice);
+      const date = await browser.evaluate('new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(' + observedAt + ')');
+      await browser.observed(sessionChoice + '?.closest("tr")?.innerText.includes(' + JSON.stringify(date) + ')');
       await capture('project-run-activity-ready');
-      await select(2, indexes[0].id);
-      const checkSessions = '[...' + area + '.querySelectorAll("button")].find(button => button.textContent.trim() === "Check saved sessions")';
-      if (await browser.evaluate('!!' + checkSessions)) {
-        await browser.evaluate(checkSessions + '.click()');
-        const sessionChoice = area + '.querySelector(".airk-compact-list button")';
-        await browser.observed(sessionChoice);
-        const date = await browser.evaluate('new Date(' + observedAt + ').toLocaleString()');
-        assert.equal(await browser.evaluate(sessionChoice + '.textContent'), date);
-        await browser.evaluate(sessionChoice + '.click()');
-        await browser.observed(sessionChoice + '?.getAttribute("aria-pressed") === "true"');
-        await capture('project-run-activity-selected', sessionChoice);
-        assert.equal(await browser.evaluate(area + '.querySelector("fieldset button").textContent.trim()'), 'Load activity');
-        assert.equal(await browser.evaluate(area + '.innerText.includes("See what happened during this run.")'), false);
-        await run();
-        await seen('2 recorded events in this view.');
-        const timeline = area + '.querySelector(\'table[aria-label="Activity events"]\')';
-        const rows = await browser.evaluate('[...' + timeline + '.tBodies[0].rows].map(row => ({ time: row.querySelector("time").dateTime, text: [...row.cells].slice(1).map(cell => cell.innerText) }))');
-        assert.deepEqual(rows, [
-          { time: new Date(observedAt).toISOString(), text: ['1 · Command started', 'cargo test payout::quotes_csv_amount', 'Outcome not recorded.'] },
-          { time: new Date(observedAt + 3000).toISOString(), text: ['2 · Test results', 'Cargo', '2 passed, 1 failed, 0 ignored · payout::quotes_csv_amount'] },
-        ]);
-        await seen('Some activity could not be recorded.');
-        assert.equal(await browser.evaluate(sessionChoice + '?.getAttribute("aria-pressed")'), 'true');
-        assert.equal(await browser.evaluate(details + '.open'), false);
-        assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(savedSession) + ')'), false);
-        const read = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
-        assert.deepEqual(read.body.selection.index_ids, [indexes[0].id]);
-        assert.deepEqual(read.body.method.tools_call.arguments, { session: savedSession });
-        await capture('project-run-activity-result', timeline);
-        const more = '[...' + area + '.querySelectorAll("button")].find(button => button.textContent === "Load more activity")';
-        await browser.evaluate(more + '.click()');
-        await seen('Read completed');
-        const continued = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
-        assert.deepEqual(continued.body.selection, read.body.selection);
-        assert.deepEqual(continued.body.method.tools_call.arguments, { session: savedSession, cursor: 'private-activity-continuation' });
-        assert.equal(await browser.evaluate('!!' + more), false);
-      } else {
-        assert.ok(!process.env.AIRK_UI_REVIEW_SCENES?.includes('project-run-activity-result'),
-          'Join the named activity selector before capturing the selected activity');
-      }
+      await browser.evaluate(sessionChoice + '.click()');
+      await browser.observed(sessionChoice + '?.getAttribute("aria-pressed") === "true"');
+      await capture('project-run-activity-selected', sessionChoice);
+      await browser.observed(runArea + '?.innerText.includes("2 recorded events in this view.")');
+      const timeline = runArea + '.querySelector(\'table[aria-label="Activity events"]\')';
+      const rows = await browser.evaluate('[...' + timeline + '.tBodies[0].rows].map(row => ({ time: row.querySelector("time").dateTime, text: [...row.cells].slice(1).map(cell => cell.innerText) }))');
+      assert.deepEqual(rows, [
+        { time: new Date(observedAt).toISOString(), text: ['1 · Command started', 'cargo test payout::quotes_csv_amount', 'Outcome not recorded.'] },
+        { time: new Date(observedAt + 3000).toISOString(), text: ['2 · Test results', 'Cargo', '2 passed, 1 failed, 0 ignored · payout::quotes_csv_amount'] },
+      ]);
+      await browser.observed(runArea + '?.innerText.includes("Some activity could not be recorded.")');
+      assert.equal(await browser.evaluate(sessionChoice + '?.getAttribute("aria-pressed")'), 'true');
+      assert.equal(await browser.evaluate(runArea + '.querySelector("details").open'), false);
+      assert.equal(await browser.evaluate(runArea + '.innerText.includes(' + JSON.stringify(savedSession) + ')'), false);
+      const read = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
+      assert.deepEqual(read.body.selection.index_ids, [indexes[0].id]);
+      assert.deepEqual(read.body.method.tools_call.arguments, { session: savedSession, recording_index: indexes[0].id, capture: 'outline' });
+      await capture('project-run-activity-result', timeline);
+      const more = '[...' + runArea + '.querySelectorAll("button")].find(button => button.textContent === "Load more activity")';
+      await browser.evaluate(more + '.click()');
+      await browser.observed(runArea + '?.innerText.includes("Read completed")');
+      const continued = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
+      assert.deepEqual(continued.body.selection, read.body.selection);
+      assert.deepEqual(continued.body.method.tools_call.arguments, { session: savedSession, recording_index: indexes[0].id, capture: 'outline', cursor: 'private-activity-continuation' });
+      assert.equal(await browser.evaluate('!!' + more), false);
       await go('Search');
     } finally {
       pending?.resolve();
