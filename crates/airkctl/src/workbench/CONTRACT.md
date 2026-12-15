@@ -375,6 +375,13 @@ level. `/mode` shows it as the current choice, apart from the saved preference.
 revoking a saved setting and choosing another agent leave Read only on. An agent
 that cannot enforce it gets no preview until the person chooses again.
 
+A window that replaces the terminal's conversation, after a reconnect or a
+return from index setup, keeps the person's permission choice and reviews it
+against the fresh policy. If that policy or agent offers only a stricter level,
+the terminal uses it and names the change before the next preview. It never
+widens the choice. The earlier preview, Send confirmation and permission answers
+are dropped, and the Full access acknowledgement comes from the fresh policy.
+
 ### Private AIRK tools during project turns (decision 78)
 
 Each project turn prepares its own evidence connection before launching the

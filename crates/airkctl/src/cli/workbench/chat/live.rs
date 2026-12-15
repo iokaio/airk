@@ -311,7 +311,6 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
         };
         let opening = Screen::new("Workbench", &project.name, "Project", "Opening Workbench…");
         terminal.paint(&opening, "", 0)?;
-        let initial_mode = options.edit_mode;
         let project_id = project.id;
         let mut chat = match Chat::open(control.clone(), &selection, project, options.clone(), None)
         {
@@ -335,7 +334,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
             }
             Err(error) => return Err(error),
         };
-        chat.run(cx, &mut terminal, &selection, initial_mode, &mut editor)
+        chat.run(cx, &mut terminal, &selection, &mut editor)
     })();
     match outcome {
         Ok(()) => ExitClass::Success.code(),
@@ -490,18 +489,21 @@ impl Chat {
         cx: &mut Context,
         terminal: &mut Terminal,
         selection: &Selection,
-        initial_mode: Option<ConsoleEditMode>,
         editor: &mut terminal::Editor,
-        reconnected: Option<bool>,
+        reconnected: Option<(bool, String)>,
     ) -> Result<(), ErrorLine> {
         let (mut view, mut detail, mut panels, mut observed_binding) =
-            if let Some(unknown_outcome) = reconnected {
+            if let Some((unknown_outcome, permission)) = reconnected {
                 // Reopen already admitted the replacement grant and checked its
                 // destination. Show the retained draft immediately. Commands
                 // and lease refreshes still observe publication state.
                 let mut detail =
                     "Connection restored. Preview again before Send. Press F5 to review the draft."
                         .to_owned();
+                if !permission.is_empty() {
+                    detail.push('\n');
+                    detail.push_str(&permission);
+                }
                 if unknown_outcome {
                     detail.push_str(
                         "\nThe interrupted turn outcome is unknown. Check it before sending again.",
@@ -1039,10 +1041,20 @@ impl Chat {
                                         input,
                                         0,
                                     )?;
-                                    self.reacquire_after_management(selection, initial_mode)?;
+                                    let past = self.edit_mode();
+                                    self.reacquire_after_management(selection)?;
                                     activity.clear();
                                     observed_binding = Some(self.scope.search_binding()?);
                                     self.search.query = query;
+                                    if self.edit_mode() != past {
+                                        view = "Workbench response";
+                                        detail = format!(
+                                            "{}\nRun /search to refresh this query.",
+                                            self.permission_after(past)
+                                        );
+                                        scroll = 0;
+                                        continue;
+                                    }
                                     command = "/search".into();
                                     terminal.paint(
                                         &Screen::new(

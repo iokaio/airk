@@ -1799,7 +1799,7 @@ async fn management_return_after_change(released: bool) -> anyhow::Result<()> {
             collection: "fixture".into(),
             collection_explicit: true,
         };
-        let error = chat.reacquire_after_management(&options, None).unwrap_err();
+        let error = chat.reacquire_after_management(&options).unwrap_err();
         assert_eq!(error.code, "workbench_scope_changed");
         assert_eq!(chat.search.query, "settlement date");
     });

@@ -54,7 +54,6 @@ impl Chat {
     pub(super) fn reacquire_after_management(
         &mut self,
         selection: &super::Selection,
-        mode: Option<crate::workbench::ConsoleEditMode>,
     ) -> Result<(), ErrorLine> {
         let original = &self
             .search
@@ -69,15 +68,7 @@ impl Chat {
             self.project.id,
             Some(retained.expected_catalog_revision),
         )?;
-        let options = crate::workbench::ConsoleOptions {
-            console: true,
-            web: false,
-            project: Some(project.id),
-            index: retained.index_ids,
-            // Keep Search only if the prior window had no selected agent.
-            adapter: Some(self.adapter.clone()),
-            edit_mode: mode,
-        };
+        let options = self.kept_options(project.id, retained.index_ids);
         let replacement = Chat::open(
             control,
             selection,

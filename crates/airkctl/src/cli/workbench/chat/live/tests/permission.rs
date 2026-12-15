@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 
 const READ_ONLY_SAVE: &str = "Read only applies to this conversation and cannot be saved as the default. Choose another permission with /mode to save one.";
 
+const ALL_LEVELS: [Level; 3] = [Level::FullAccess, Level::Automatic, Level::AskBeforeEditing];
+
 fn policy(saved_level: Option<Level>, full_access_acknowledged: bool) -> AgentPermissionPolicy {
     AgentPermissionPolicy {
         agent: AgentCli::Codex,
@@ -19,7 +21,15 @@ fn policy(saved_level: Option<Level>, full_access_acknowledged: bool) -> AgentPe
 
 /// An idle Codex conversation whose owner answers from independent settings.
 fn conversation(root: &Path, settings: &Arc<Mutex<AgentPermissionPolicy>>) -> Chat {
-    const SUPPORTED: [Level; 3] = [Level::FullAccess, Level::Automatic, Level::AskBeforeEditing];
+    conversation_with(root, settings, &ALL_LEVELS)
+}
+
+fn conversation_with(
+    root: &Path,
+    settings: &Arc<Mutex<AgentPermissionPolicy>>,
+    supported: &[Level],
+) -> Chat {
+    let supported = supported.to_vec();
     let seed = Incarnation::from_bytes([1; 16]);
     let cursor = WorkbenchTurnCursor {
         owner_id: seed,
@@ -58,7 +68,7 @@ fn conversation(root: &Path, settings: &Arc<Mutex<AgentPermissionPolicy>>) -> Ch
             ),
         };
         Outcome::PermissionReviewed {
-            review: policy.review(draft, &SUPPORTED),
+            review: policy.review(draft, &supported),
         }
     }));
     chat
@@ -173,4 +183,72 @@ fn read_only_stays_on_for_an_agent_that_cannot_enforce_it() {
         );
         assert_eq!(chat.edit_mode(), offered.then_some(EditMode::ReadOnly));
     }
+}
+
+/// Reopen the way `Chat::open` does: the kept options and a review of the fresh policy.
+fn reopened(past: &mut Chat, root: &Path, saved: Option<Level>, supported: &[Level]) -> Chat {
+    let options = past.kept_options(past.project.id, past.indexes.clone());
+    assert_eq!(options.adapter.as_deref(), Some("codex"));
+    let settings = Arc::new(Mutex::new(policy(saved, true)));
+    let mut fresh = conversation_with(root, &settings, supported);
+    fresh.mode = options.edit_mode;
+    fresh.permission = Some(
+        permissions::query(
+            &mut fresh.owner,
+            &fresh.scope,
+            "codex",
+            permissions::draft(options.edit_mode),
+        )
+        .unwrap(),
+    );
+    past.restore_local(&mut fresh).unwrap();
+    fresh
+}
+
+#[test]
+fn reconnect_keeps_the_permission_chosen_for_this_conversation() {
+    let root = tempfile::tempdir().unwrap();
+    for (choice, kept) in [
+        ("/mode read-only", EditMode::ReadOnly),
+        ("/mode ask", EditMode::AskBeforeEditing),
+        ("/mode auto", EditMode::Automatic),
+        // Nothing was chosen for this conversation, so the saved level applies.
+        ("/mode inherit", EditMode::FullAccess),
+    ] {
+        let settings = Arc::new(Mutex::new(policy(Some(Level::FullAccess), true)));
+        let mut past = conversation(root.path(), &settings);
+        run(&mut past, choice).0.unwrap();
+        past.draft.prompt = "unsent text".into();
+        let fresh = reopened(&mut past, root.path(), Some(Level::FullAccess), &ALL_LEVELS);
+        assert_eq!(fresh.draft.prompt, "unsent text");
+        assert_eq!(fresh.edit_mode(), Some(kept), "{choice}");
+        assert_eq!(
+            fresh.permission_after(past.edit_mode()),
+            format!("Permission: {}.", fresh.edit_mode_label())
+        );
+    }
+}
+
+#[test]
+fn reconnect_uses_and_names_the_stricter_level_when_the_choice_is_no_longer_offered() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = Arc::new(Mutex::new(policy(None, true)));
+    let mut past = conversation(root.path(), &settings);
+    run(&mut past, "/mode auto").0.unwrap();
+
+    let stricter = [Level::FullAccess, Level::AskBeforeEditing];
+    let fresh = reopened(&mut past, root.path(), None, &stricter);
+    assert_eq!(fresh.edit_mode(), Some(EditMode::AskBeforeEditing));
+    assert_eq!(
+        fresh.permission_after(past.edit_mode()),
+        "Permission changed from Edit automatically to Ask before editing."
+    );
+
+    // Only a wider level is left, so nothing is allowed until the person chooses.
+    let fresh = reopened(&mut past, root.path(), None, &[Level::FullAccess]);
+    assert_eq!(fresh.edit_mode(), None);
+    assert_eq!(
+        fresh.permission_after(past.edit_mode()),
+        "Permission unavailable. Choose one with /mode before the next preview."
+    );
 }

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Re-admit a disconnected terminal window while preserving local edits and focus.
 use super::{Chat, Context, ErrorLine, Input, Screen, Selection, Terminal, terminal::Editor};
-use crate::workbench::{ConsoleEditMode, ConsoleOptions};
-use airk_core::service::WindowConnectionClass as Class;
+use crate::workbench::ConsoleOptions;
+use airk_core::{
+    index_catalog::{IndexId, QueryProjectId},
+    service::WindowConnectionClass as Class,
+};
 use std::time::{Duration, Instant};
 
 const CONNECTING: &str = "Lost connection to the Workbench service · reconnecting…";
@@ -122,12 +125,11 @@ impl Chat {
         cx: &mut Context,
         terminal: &mut Terminal,
         selection: &Selection,
-        mode: Option<ConsoleEditMode>,
         editor: &mut Editor,
     ) -> Result<(), ErrorLine> {
         let mut restored = None;
         loop {
-            let error = match self.connected(cx, terminal, selection, mode, editor, restored) {
+            let error = match self.connected(cx, terminal, selection, editor, restored) {
                 Ok(()) => return Ok(()),
                 Err(error) => error,
             };
@@ -156,9 +158,8 @@ impl Chat {
                             )
                         })
             });
-            let replacement = reconnect(terminal, editor, &error, unknown, || {
-                self.reopen(selection, mode)
-            })?;
+            let replacement =
+                reconnect(terminal, editor, &error, unknown, || self.reopen(selection))?;
             let Some(mut fresh) = replacement else {
                 return Ok(());
             };
@@ -167,32 +168,39 @@ impl Chat {
                 let _ = fresh.scope.report_connection(Some(class));
             }
             self.restore_local(&mut fresh)?;
+            let permission = fresh.permission_after(self.edit_mode());
             *self = fresh;
             #[cfg(all(windows, debug_assertions, feature = "test-support"))]
             crate::workbench::reconnect_gate().map_err(|error| {
                 super::owner_error("fixture_observation_failed", &error.to_string())
             })?;
-            restored = Some(unknown);
+            restored = Some((unknown, permission));
         }
     }
 
-    fn reopen(
+    /// The choices of this conversation, for a window that replaces it. The fresh
+    /// policy decides what the kept permission allows.
+    pub(super) fn kept_options(
         &self,
-        selection: &Selection,
-        mode: Option<ConsoleEditMode>,
-    ) -> Result<Self, ErrorLine> {
+        project: QueryProjectId,
+        index: Vec<IndexId>,
+    ) -> ConsoleOptions {
+        ConsoleOptions {
+            console: true,
+            web: false,
+            project: Some(project),
+            index,
+            // An empty retained ID keeps this window in Search only.
+            adapter: Some(self.adapter.clone()),
+            edit_mode: self.mode,
+        }
+    }
+
+    fn reopen(&self, selection: &Selection) -> Result<Self, ErrorLine> {
         let control = super::window_control_path(selection)?;
         let project = super::project::selected(&control, self.project.id, None)?;
         let original = self.scope.live_reconnect_scope(&control)?;
-        let options = ConsoleOptions {
-            console: true,
-            web: false,
-            project: Some(project.id),
-            index: self.indexes.clone(),
-            // An empty retained ID keeps this window in Search only.
-            adapter: Some(self.adapter.clone()),
-            edit_mode: mode,
-        };
+        let options = self.kept_options(project.id, self.indexes.clone());
         let fresh = Self::open(
             control,
             selection,

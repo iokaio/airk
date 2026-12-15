@@ -74,6 +74,16 @@ pub(super) fn summary(review: &PermissionReview) -> String {
     )
 }
 
+fn mode_label(mode: Option<EditMode>) -> &'static str {
+    match mode {
+        Some(EditMode::AskBeforeEditing) => "Ask before editing",
+        Some(EditMode::Automatic) => "Edit automatically",
+        Some(EditMode::FullAccess) => "Full access",
+        Some(EditMode::ReadOnly) => "Read only",
+        None => "Permission unavailable",
+    }
+}
+
 impl Chat {
     fn read_only(&self) -> bool {
         self.mode == Some(ConsoleEditMode::ReadOnly)
@@ -131,12 +141,27 @@ impl Chat {
     }
 
     pub(super) fn edit_mode_label(&self) -> &'static str {
-        match self.edit_mode() {
-            Some(EditMode::AskBeforeEditing) => "Ask before editing",
-            Some(EditMode::Automatic) => "Edit automatically",
-            Some(EditMode::FullAccess) => "Full access",
-            Some(EditMode::ReadOnly) => "Read only",
-            None => "Permission unavailable",
+        mode_label(self.edit_mode())
+    }
+
+    /// Say what a reopened conversation may do before its next preview.
+    pub(super) fn permission_after(&self, past: Option<EditMode>) -> String {
+        let now = self.edit_mode();
+        if self.adapter.is_empty() {
+            String::new()
+        } else if now.is_none() {
+            format!(
+                "{}. Choose one with /mode before the next preview.",
+                mode_label(now)
+            )
+        } else if past.is_none() || past == now {
+            format!("Permission: {}.", mode_label(now))
+        } else {
+            format!(
+                "Permission changed from {} to {}.",
+                mode_label(past),
+                mode_label(now)
+            )
         }
     }
 
