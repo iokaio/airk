@@ -2,6 +2,7 @@
 import { h, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { TrailQuery, TrailQueryResult } from '../../contracts-gen/workbench_reads';
+import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { callProject } from './api';
 import { recordId } from './browserRoutes';
 import { body } from './operations';
@@ -10,7 +11,6 @@ import type { KnownSpace } from './recordBrowser';
 import { currentSession } from './session';
 import { searchBody } from './SearchScreen';
 import { renderTrailPage, shownTrailText, trailReadStatus } from '../../ui/src/workbench/runActivity';
-import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import { workbenchPresentation as ui, workbenchReadProblem } from './WorkbenchPresentation';
 
 const PAGE_SIZE = 8;
@@ -51,8 +51,10 @@ async function readSessions(project: KnownSpace, index: string, after?: string):
 const eventRow = (id: string, outcome: TrailQueryResult['result']): SessionRow => {
   const first = 'status' in outcome ? outcome.events[0]?.row : undefined;
   const timestamp = first?.observed_at_ms;
+  const client = first?.witness?.client;
+  const agent = AGENT_CATALOG.windows.find(entry => entry.id === client || entry.aliases.some(alias => alias === client));
   return { id, started: typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8.64e15
-    ? timestamp : undefined, agent: first?.witness?.client ? agentDisplayName(first.witness.client) : undefined };
+    ? timestamp : undefined, agent: agent?.display_name };
 };
 
 export function ProjectRunActivity({ project, chooseSession, visible = true }: {

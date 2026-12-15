@@ -263,6 +263,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
 
   const failures = [];
   const selectedCases = new Set((process.env.AIRK_WORKBENCH_FINAL_BROWSER_CASES ?? '').split(',').filter(Boolean));
+  const seededSession = process.env.AIRK_HOST_CONTROL_TRAIL_SESSION;
   async function check(action, work) {
     if (finalControls && selectedCases.size && !selectedCases.has(action)) return;
     try { await work(); }
@@ -301,7 +302,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     ] });
     const entered = await browser.call('Page.navigate', { url: entry.href });
     assert.equal(entered.errorText, undefined, 'I4 browser launch failed');
-    await wait('location.origin === ' + expression(entry.origin) + ' && /index-library/.test(location.pathname)');
+    const entryPath = seededSession ? '/admin/spaces/' + project + '/workbench/records' : '/admin/spaces/service/manage/index-library';
+    await wait('location.origin === ' + expression(entry.origin) + ' && location.pathname === ' + expression(entryPath));
     const searchRoute = '/admin/spaces/' + project + '/workbench/search';
     await browser.call('Page.navigate', { url: entry.origin + searchRoute });
     await wait(searchField);
@@ -572,6 +574,33 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       });
       await nav('Search');
     });
+    if (seededSession) await check('Recorded session in Activity', async () => {
+      await nav('Activity');
+      const roster = await compareRead('List the native recording folder sessions', '"workbench_trail_sessions"', seededSession);
+      assert.deepEqual(roster.sessions, [seededSession]);
+      const table = element('table[aria-label="Recorded sessions"]');
+      await shown(table, 'Session 1');
+      const first = await compareRead('Read first native recording event for the sessions table', row =>
+        row.payload.includes('"trail_query"') && row.payload.includes(seededSession) && row.payload.includes('"limit":1'));
+      publicCase('Private roster annotation evidence', { status: first.result.status, first: first.result.events?.[0]?.row?.witness,
+        table: await browser.evaluate(table + '.innerText') });
+      const after = requests.length;
+      await click(textButton('Session 1', 'table[aria-label="Recorded sessions"] button'));
+      const trail = await compareRead('Open the exact native recorded session', row =>
+        row.payload.includes('"trail_query"') && row.payload.includes(seededSession), undefined, after);
+      assert.equal(trail.result.session_id, seededSession);
+      assert.equal(trail.result.index_id, roster.index_id);
+      assert.deepEqual(trail.result.events.map(({row}) => row.event.kind), ['command_launch', 'command_exit']);
+      const timeline = element('[aria-label="Activity timeline"]');
+      await shown(table, 'Claude Code');
+      await shown(timeline, 'Command started');
+      await shown(timeline, 'Command finished');
+      await shown(timeline, 'Details');
+      await click(textButton('Back to Activity'));
+      await shown(table, 'Session 1');
+      await wait('!(' + timeline + ')');
+      publicCase('Close the native run and retain its sessions table');
+    });
     await check('Selected and saved decision citations', async () => {
       await nav('Search');
       await search(needle);
@@ -644,6 +673,20 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       }
       assert.match(await browser.evaluate(saved + '?.innerText'), /api\/probe\.rs · lines? [0-9]+/);
       publicCase('Review and save the named indexed citation', { path: source, evidence: 1, native_body_sha256: digestBytes(body) });
+      if (finalControls) {
+        assert.match(receipt.id, /^[a-f0-9]{32}$/);
+        await browser.evaluate('localStorage.clear();sessionStorage.clear();');
+        const bookmark = '/admin/spaces/' + project + '/workbench/records/' + receipt.id;
+        const after = requests.length;
+        await browser.call('Page.navigate', { url: entry.origin + bookmark });
+        const selected = element('[aria-label="Selected record"]');
+        await click(textButton('Open saved decision', '[aria-label="Selected record"] button'));
+        await shown(selected, request.text);
+        await shown(selected, source);
+        const opened = await compareRead('Reopen the exact saved decision from a clean browser address', row =>
+          row.operation === 'workbench.record.details' && JSON.parse(row.payload).ref.id === receipt.id, request.text, after);
+        assert.equal(opened.result.ref.id, receipt.id);
+      }
       await nav('Search');
     });
     await check('Workflow guide', async () => {

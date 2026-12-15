@@ -677,7 +677,7 @@ test('records open from clean storage, keep newer details, and Activity keeps th
     unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' }],
     gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
     events: [{ row: { sequence: cursor ? 2 : 1, id: session, observed_at_ms: 1796820000000, status: 'observed',
-      witness: { kind: 'typed_receipt' }, event: cursor
+      witness: { kind: 'typed_receipt', client: 'claude_code' }, event: cursor
         ? { kind: 'command_exit', termination: { kind: 'timeout' } }
         : { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', capture_state: 'unknown',
           counts: { passed: 0, failed: 1, ignored: 0 }, failing_names: ['cases::fails'] } } }],
@@ -907,7 +907,7 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   const activity = 'document.querySelector(\'section[aria-label="Run activity"]\')';
   const sessions = activity + '?.querySelector(\'table[aria-label="Recorded sessions"]\')';
   const sessionRow = sessions + '?.querySelector("button")';
-  await user.see(sessionRow);
+  await user.see(sessions + '?.innerText.includes("Claude Code")');
   assert.deepEqual(await browser.evaluate(`[...${sessions}.querySelectorAll("th")].map(node => node.innerText)`), ['Run', 'Agent', 'Folder', 'Started']);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("[data-run-open]")].some(node => node.checkVisibility())'), false);
   await captureReview(t, browser, origin, 'activity-sessions');
