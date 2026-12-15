@@ -4,6 +4,8 @@ AIRK 1.9.0 shipped on 13 December 2026, but a large share of its Workbench and M
 
 Each file describes one area. It covers what the user sees, the causes in the code with file references, a proposed fix, tests, any decisions for the owner, and a "Findings covered" table. Nothing here is fixed yet, and the owner approves each fix before work starts.
 
+[Owner manual checklist for the 1.9.1 candidate](manual-checklist.md)
+
 ## How this inventory was made
 
 - **Owner reports.** The owner found the first seven defects by hand on a fresh laptop install (marked † below).
