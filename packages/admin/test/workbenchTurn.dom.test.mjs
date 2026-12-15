@@ -10,6 +10,8 @@ import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, PANE_BUTTON, PANE_M
 import { describe } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { addPassages, codex, indexes, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
+import { agentMatrix, matrixAnswer, matrixCases, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../ui/test/fixtures/workbenchAgentMatrix.mjs';
+
 const options = { skip: browserSkip, timeout: 120_000 };
 const question = 'Which date does the payout writer use?';
 const REPLY = `document.querySelector('[role="log"]')`;
@@ -601,3 +603,96 @@ test('Refresh agents without the permission of the agent keeps Preview and Send 
     });
   } finally { gate?.resolve(); }
 });
+
+for (const agent of agentMatrix) {
+  for (const scenario of matrixCases) {
+    // The existing Codex history and late-permission Stop journeys already cover these cells.
+    if (agent.id === 'codex' && ['answer', 'Stop'].includes(scenario)) continue;
+    test('Agent matrix: ' + agent.name + ' ' + scenario, options, async () => {
+      const offered = Promise.withResolvers(), release = Promise.withResolvers(), decision = Promise.withResolvers();
+      const finish = Promise.withResolvers();
+      const edit = matrixEdit();
+      const isEdit = scenario.endsWith('edit');
+      const mode = 'ask_before_editing';
+      const client = matrixClient(agent, mode);
+      const service = turnService({
+        async stream({ event }) {
+          offered.resolve();
+          await release.promise;
+          if (scenario === 'Stop') { await finish.promise; return; }
+          if (isEdit) {
+            event(matrixPermission(agent, permissionId, service.prepared().working_directory));
+            const choice = await decision.promise;
+            if (!choice) return;
+            event({ kind: 'permission_resolved', permission_id: permissionId, resolution: 'answered', choice_id: choice });
+            event({ kind: 'output', text: edit.decide(choice) });
+          } else {
+            event({ kind: 'output', text: matrixAnswer });
+          }
+          Object.assign(service.state, { phase: 'terminal', terminal: 'completed', stop: 'stopped' });
+          event({ kind: 'turn', turn: service.answer('workbench.turn.read').turn });
+          await finish.promise;
+        },
+        clients: [client],
+      });
+      const answer = (operation, body) => {
+        if (operation === 'workbench.permission.review') return reviewMatrixMode(client, body.draft);
+        if (operation === 'workbench.permission.decide') decision.resolve(body.choice_id);
+        return service.answer(operation, body);
+      };
+      try {
+        await withTurns({ ...service, answer }, async ({ browser, user }) => {
+          await user.see(PANE_SAYS('Type a message.'));
+          const menu = PANE_MENU('Permission');
+          await user.see(menu + '?.value === "ask_before_editing"');
+          if (scenario === 'approved edit' && !agent.automatic) {
+            await user.open(`document.querySelector('.wk-conversation-options')`);
+            await user.choose(menu, 'automatic');
+            await user.see(PANE_SAYS('In effect: Ask before editing.'));
+          }
+          assert.equal(await browser.evaluate(PANE_MENU('Agent') + '.value'), agent.id);
+          if (agent.id === 'copilot') {
+            assert.equal(await browser.evaluate(PANE_MENU('Agent') + '.selectedOptions[0].textContent.trim()'),
+              'GitHub Copilot · Sign-in not checked');
+          }
+          await send(user, isEdit ? 'Change the payout date.' : matrixQuestion);
+          await offered.promise;
+          await user.see(PANE_BUTTON('Stop') + '?.disabled === false');
+          assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '', 'the agent reply is deliberately delayed');
+          const prepared = service.prepared(), click_id = service.state.click;
+          const address = { owner_generation: service.state.generation, conversation_id: prepared.conversation_id, click_id };
+          assert.equal(prepared.adapter_id, agent.id);
+          assert.equal(prepared.edit_mode, mode);
+          assert.deepEqual(service.of('workbench.admission.claim'), [{ conversation_id: prepared.conversation_id, click_id }]);
+
+          if (scenario === 'Stop') {
+            await user.press(PANE_BUTTON('Stop'));
+            await user.see(PANE_SAYS(agent.name + ' · Stopped'));
+            assert.deepEqual(service.of('workbench.turn.stop'), [address]);
+            assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '');
+            return;
+          }
+
+          release.resolve();
+          if (isEdit) {
+            await user.see(CHOOSABLE);
+            const permissionText = await browser.evaluate(ASK + '.innerText');
+            assert.ok(permissionText.includes(agent.action));
+            assert.match(permissionText, /src[\\/]csv\.rs/);
+            edit.expectOriginal();
+            assert.deepEqual(service.of('workbench.permission.decide'), []);
+            const choice = scenario === 'approved edit' ? 'allow' : 'deny';
+            await user.press(PANE_BUTTON(agent[choice]));
+            await user.see(PANE_SAYS(choice === 'allow' ? 'Changed src/csv.rs' : 'Edit refused. No files changed.'));
+            await user.see('!' + ASK);
+            assert.deepEqual(service.of('workbench.permission.decide'), [{ ...address, permission_id: permissionId, choice_id: choice }]);
+            edit.expectDecision(choice);
+          } else {
+            await user.see(REPLY + '?.textContent.includes(' + JSON.stringify(matrixAnswer) + ')');
+          }
+          await user.see(PANE_SAYS(agent.name + ' · Completed'));
+        });
+      } finally { release.resolve(); decision.resolve(); finish.resolve(); }
+    });
+  }
+}

@@ -1367,3 +1367,347 @@ fn reconnect_restores_only_local_composer_in_the_newly_admitted_scope() {
     assert!(fresh.review.is_none() && fresh.confirmation.is_none() && fresh.active.is_none());
     assert!(fresh.search.binding.is_none() && fresh.pending.is_empty());
 }
+
+#[cfg(windows)]
+mod agent_matrix {
+    use super::*;
+    use airk_core::workbench_owner::WorkbenchClientCapability;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    const ANSWER: &str = "Use the settlement date documented in src/csv.rs:12.";
+    const BEFORE: &str = "date = submitted\n";
+    const AFTER: &str = "date = settlement\n";
+
+    struct Agent {
+        id: &'static str,
+        name: &'static str,
+        adapter: &'static str,
+        version: &'static str,
+        destination: &'static str,
+        sign_in: &'static str,
+        action: &'static str,
+        deny: &'static str,
+        allow: &'static str,
+        automatic: bool,
+    }
+
+    const CLAUDE: Agent = Agent {
+        id: "claude",
+        name: "Claude Code",
+        adapter: "claude-stream/1",
+        version: "2.1.296",
+        destination: "Claude Code configured account",
+        sign_in: "Claude subscription",
+        action: "Edit",
+        deny: "Deny",
+        allow: "Allow once",
+        automatic: true,
+    };
+    const CODEX: Agent = Agent {
+        id: "codex",
+        name: "Codex",
+        adapter: "codex-app-server/1",
+        version: "0.164.0",
+        destination: "OpenAI Codex configured account",
+        sign_in: "ChatGPT subscription",
+        action: "Edit file",
+        deny: "Deny",
+        allow: "Allow once",
+        automatic: true,
+    };
+    const COPILOT: Agent = Agent {
+        id: "copilot",
+        name: "GitHub Copilot",
+        adapter: "acp/1",
+        version: "1.0.0",
+        destination: "GitHub Copilot subscription",
+        sign_in: "Sign-in unverified. Ask before editing",
+        action: "Edit settlement date",
+        deny: "Reject this change",
+        allow: "Approve this change",
+        automatic: false,
+    };
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Case {
+        Answer,
+        Allow,
+        Deny,
+        Stop,
+    }
+
+    impl Case {
+        fn choice(self) -> Option<&'static str> {
+            match self {
+                Self::Allow => Some("allow"),
+                Self::Deny => Some("deny"),
+                _ => None,
+            }
+        }
+    }
+
+    struct Session {
+        reads: u32,
+        decision: Option<String>,
+        stops: u32,
+        closes: u32,
+        file: &'static str,
+    }
+
+    fn terminal_case(agent: Agent, case: Case) {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().display().to_string();
+        let target = root.path().join("src/csv.rs").display().to_string();
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let packet = Incarnation::from_bytes([4; 16]);
+        let permission = Incarnation::from_bytes([5; 16]);
+        let mut chat = console_with_active_turn(root.path(), &cursor, packet);
+        let mut modes = vec![EditMode::FullAccess];
+        if agent.automatic {
+            modes.push(EditMode::Automatic);
+        }
+        modes.extend([EditMode::AskBeforeEditing, EditMode::ReadOnly]);
+        chat.adapter = agent.id.into();
+        chat.clients = vec![WorkbenchClientCapability {
+            adapter_id: agent.id.into(),
+            adapter_version: agent.adapter.into(),
+            vendor_version: Some(agent.version.into()),
+            destination: agent.destination.into(),
+            executable: Some(format!("{}.exe", agent.id)),
+            available: true,
+            edit_modes: modes,
+            status_label: Some(agent.sign_in.into()),
+            write_root_enforced: false,
+            permission: None,
+            children_available: false,
+            billing: WorkbenchBilling::Unknown,
+        }];
+        let clients = Panels::clients(&chat.clients).summary();
+        assert!(clients.contains(agent.name) && clients.contains(agent.sign_in));
+        let running = json!({
+            "phase":"streaming","terminal_kind":null,"stop_status":"running",
+            "uncertain_reason":null,"vendor_session_id":null,"vendor_turn_id":null,
+            "receipt":{
+                "owner_id":cursor.owner_id,"conversation_id":cursor.conversation_id,"click_id":cursor.click_id,
+                "process_owner_id":"14".repeat(16),"adapter_id":agent.id,"packet_id":packet,
+                "packet_sha256":"16".repeat(32),"intended_write_folder":if case.choice().is_some() { Some(&folder) } else { None },
+                "read_scope_id":"17".repeat(32),"executable":format!("{}.exe", agent.id),
+                "adapter_version":agent.adapter,"destination":agent.destination,
+                "effective_edit_mode":if case.choice().is_some() { "ask_before_editing" } else { "read_only" },
+                "history":{"kind":"fresh"},"turn_kind":if case.choice().is_some() { "work" } else { "read_only" },
+                "allow_subagents":false,"child_limit":0
+            }
+        });
+        let session = Arc::new(Mutex::new(Session {
+            reads: 0,
+            decision: None,
+            stops: 0,
+            closes: 0,
+            file: BEFORE,
+        }));
+        let standin = Arc::clone(&session);
+        let owner_cursor = cursor;
+        let displayed_target = target.clone();
+        chat.owner.fixture_exchange = Some(Box::new(move |request| {
+            let mut state = standin.lock().unwrap();
+            let mut turn = running.clone();
+            let settle = |turn: &mut Value, kind| {
+                turn["phase"] = json!("terminal");
+                turn["terminal_kind"] = json!(kind);
+                turn["stop_status"] = json!("stopped");
+            };
+            let event_cursor = |sequence| WorkbenchTurnCursor {
+                sequence,
+                ..owner_cursor.clone()
+            };
+            match request {
+                Request::Read {
+                    conversation_id,
+                    click_id,
+                    cursor,
+                } => {
+                    assert_eq!(conversation_id, owner_cursor.conversation_id);
+                    assert_eq!(click_id, owner_cursor.click_id);
+                    assert_eq!(
+                        cursor.unwrap().sequence,
+                        if state.reads < 2 { 1 } else { 2 }
+                    );
+                    state.reads += 1;
+                    let mut events = Vec::new();
+                    if state.reads == 2 {
+                        match case {
+                            Case::Answer => {
+                                events.push(
+                                    json!({"cursor":event_cursor(2),"kind":"output","text":ANSWER}),
+                                );
+                                settle(&mut turn, "completed");
+                            }
+                            Case::Stop => {
+                                assert_eq!(state.stops, 1);
+                                settle(&mut turn, "cancelled");
+                            }
+                            Case::Allow | Case::Deny => {
+                                turn["phase"] = json!("waiting_for_approval");
+                                events.push(json!({"cursor":event_cursor(2),"kind":"permission_request",
+                                    "permission_id":permission,"child_id":null,"action":agent.action,
+                                    "target_path":displayed_target,"target_root":folder,"outside_write_root":false,
+                                    "options":[{"choice_id":"deny","label":agent.deny},{"choice_id":"allow","label":agent.allow}]}));
+                            }
+                        }
+                    } else if state.reads == 3 {
+                        let choice = state.decision.as_deref().unwrap();
+                        events.push(
+                            json!({"cursor":event_cursor(3),"kind":"permission_resolved",
+                            "permission_id":permission,"resolution":"answered","choice_id":choice}),
+                        );
+                        let text = if choice == "allow" {
+                            "Changed src/csv.rs to use the settlement date."
+                        } else {
+                            "Edit refused. No files changed."
+                        };
+                        events.push(json!({"cursor":event_cursor(4),"kind":"output","text":text}));
+                        settle(&mut turn, "completed");
+                    }
+                    serde_json::from_value(json!({"status":"turn_read","turn":turn,"events":events,
+                        "next_cursor":events.last().map(|event| &event["cursor"]),"gap":false}))
+                    .unwrap()
+                }
+                Request::DecidePermission {
+                    conversation_id,
+                    click_id,
+                    permission_id,
+                    choice_id,
+                } => {
+                    assert_eq!(conversation_id, owner_cursor.conversation_id);
+                    assert_eq!(click_id, owner_cursor.click_id);
+                    assert_eq!(permission_id, permission);
+                    assert_eq!(Some(choice_id.as_str()), case.choice());
+                    assert!(state.decision.is_none());
+                    if choice_id == "allow" {
+                        state.file = AFTER;
+                    }
+                    state.decision = Some(choice_id);
+                    Outcome::PermissionRelayed { permission_id }
+                }
+                Request::Stop {
+                    conversation_id,
+                    click_id,
+                    child_id,
+                } => {
+                    assert_eq!(conversation_id, owner_cursor.conversation_id);
+                    assert_eq!(click_id, owner_cursor.click_id);
+                    assert!(child_id.is_none());
+                    assert!(case == Case::Stop);
+                    state.stops += 1;
+                    settle(&mut turn, "cancelled");
+                    serde_json::from_value(json!({"status":"turn","turn":turn})).unwrap()
+                }
+                Request::CloseOwner {} => {
+                    state.closes += 1;
+                    Outcome::OwnerClosed {}
+                }
+                request => panic!(
+                    "unexpected console owner request: {}",
+                    serde_json::to_value(request).unwrap()
+                ),
+            }
+        }));
+
+        let mut stdin = Cursor::new([]);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Json,
+            io: &mut io,
+        };
+        let command = |chat: &mut Chat, cx: &mut Context, line: &str| {
+            assert!(
+                chat.line(cx, line.into(), |_| panic!("unexpected form"))
+                    .is_ok()
+            );
+        };
+
+        // Poll once while the stand-in has no reply, then read its release.
+        chat.read_active(&mut cx).unwrap();
+        assert!(chat.pending.is_empty());
+        assert_eq!(session.lock().unwrap().file, BEFORE);
+        if case == Case::Stop {
+            command(&mut chat, &mut cx, "/stop");
+        }
+        chat.read_active(&mut cx).unwrap();
+        if let Some(choice) = case.choice() {
+            assert_eq!(chat.pending.len(), 1);
+            assert_eq!(session.lock().unwrap().file, BEFORE);
+            command(&mut chat, &mut cx, "/permission");
+            command(
+                &mut chat,
+                &mut cx,
+                if choice == "allow" {
+                    "/permission 2"
+                } else {
+                    "/permission 1"
+                },
+            );
+            assert!(chat.pending.is_empty());
+            chat.read_active(&mut cx).unwrap();
+        }
+        assert!(chat.active.is_none() && chat.pending.is_empty());
+        drop(chat);
+        let state = session.lock().unwrap();
+        assert_eq!(state.closes, 1);
+        assert_eq!(state.stops, u32::from(case == Case::Stop));
+        assert_eq!(state.decision.as_deref(), case.choice());
+        assert_eq!(state.file, if case == Case::Allow { AFTER } else { BEFORE });
+        let output = String::from_utf8(stderr).unwrap();
+        match case {
+            Case::Answer => assert!(output.contains(ANSWER)),
+            Case::Allow | Case::Deny => {
+                assert!(output.contains(agent.action) && output.contains(&target));
+                assert!(output.contains(agent.allow) && output.contains(agent.deny));
+                let message = if case == Case::Allow {
+                    "Changed src/csv.rs"
+                } else {
+                    "Edit refused. No files changed."
+                };
+                assert!(output.contains(message));
+            }
+            Case::Stop => assert!(!output.contains(ANSWER)),
+        }
+        assert!(output.contains("Turn settled · process stopped."));
+    }
+
+    macro_rules! matrix_tests {
+        ($($test:ident: $agent:ident, $case:ident);+ $(;)?) => {
+            $(#[test] fn $test() { terminal_case($agent, Case::$case); })+
+        };
+    }
+
+    matrix_tests! {
+        terminal_claude_answer: CLAUDE, Answer;
+        terminal_claude_approved_edit: CLAUDE, Allow;
+        terminal_claude_refused_edit: CLAUDE, Deny;
+        terminal_claude_stop: CLAUDE, Stop;
+        terminal_codex_answer: CODEX, Answer;
+        terminal_codex_approved_edit: CODEX, Allow;
+        terminal_codex_refused_edit: CODEX, Deny;
+        terminal_codex_stop: CODEX, Stop;
+        terminal_copilot_answer: COPILOT, Answer;
+        terminal_copilot_approved_edit: COPILOT, Allow;
+        terminal_copilot_refused_edit: COPILOT, Deny;
+        terminal_copilot_stop: COPILOT, Stop;
+    }
+}

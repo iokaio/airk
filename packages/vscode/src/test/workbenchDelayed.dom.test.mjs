@@ -16,6 +16,8 @@ import {
   addPassages, previewAndSend, ROW, ROWS, ROW_TEXT, SEARCH_BOX, searchFor, waitUntil, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS,
 } from './editorPerson.mjs';
 
+import { agentMatrix, matrixAnswer, matrixCases, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../../ui/test/fixtures/workbenchAgentMatrix.mjs';
+
 const options = { skip: browserSkip, timeout: 120_000 };
 const [exporter, importer] = indexes;
 const msg = 'Where is the retry limit?';
@@ -1435,3 +1437,99 @@ for (const [which, earlier] of [['the first message', false], ['a second message
     } finally { admitted.resolve(); }
   });
 }
+
+for (const agent of agentMatrix) {
+  for (const scenario of matrixCases) {
+    // The existing Codex late-read case already verifies this Stop.
+    if (agent.id === 'codex' && scenario === 'Stop') continue;
+    test('Agent matrix: ' + agent.name + ' ' + scenario, options, async () => {
+      const isEdit = scenario.endsWith('edit');
+      const mode = 'ask_before_editing';
+      const edit = matrixEdit();
+      const decision = Promise.withResolvers();
+      const client = matrixClient(agent, mode);
+      const owner = ownerChannel({
+        clients: [client],
+        async override(method, body, fallback) {
+          if (method === 'review_permission') return { status: 'permission_reviewed', review: reviewMatrixMode(client, body.draft) };
+          if (method !== 'decide_permission') return undefined;
+          await decision.promise;
+          owner.pushEvent({ kind: 'permission_resolved', permission_id: body.permission_id,
+            resolution: 'answered', choice_id: body.choice_id });
+          owner.pushEvent(textDelta(edit.decide(body.choice_id)));
+          completed(owner);
+          return fallback();
+        },
+      });
+      try {
+        await withEditorTurns(owner, async ({ browser, user }) => {
+          await readyChat(user);
+          const menu = PANE_MENU('Permission');
+          await user.see(menu + '?.value === "ask_before_editing"');
+          if (scenario === 'approved edit' && !agent.automatic) {
+            await openOptions(browser, user);
+            await user.choose(menu, 'automatic');
+            await user.see(PANE_SAYS('In effect: Ask before editing.'));
+          }
+          assert.equal(await browser.evaluate(PANE_MENU('Agent') + '.value'), agent.id);
+          await sendMessage(user, isEdit ? 'Change the payout date.' : matrixQuestion);
+          await waitUntil(() => owner.of('send').length === 1, 'Send reached the owner once');
+          await user.see(PANE_BUTTON('Stop') + '?.disabled === false');
+          assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '', 'the agent reply is deliberately delayed');
+          const [sent] = owner.of('send');
+          assert.equal(sent.adapter_id, agent.id);
+          assert.equal(sent.edit_mode, mode);
+          assert.equal(sent.packet.destination, agent.destination);
+          const address = { conversation_id: sent.conversation_id, click_id: sent.click_id };
+
+          if (scenario === 'Stop') {
+            await user.press(PANE_BUTTON('Stop'));
+            await user.see(PANE_SAYS('Stopped') + ' && !' + PANE_BUTTON('Stop'));
+            assert.deepEqual(owner.of('stop'), [address]);
+            assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '');
+            return;
+          }
+
+          if (isEdit) {
+            owner.pushEvent(matrixPermission(agent, permissionId, owner.prepared().working_directory));
+            await user.see(ASK_CHOOSABLE);
+            const permissionText = await browser.evaluate(ASK + '.innerText');
+            assert.ok(permissionText.includes(agent.action));
+            assert.match(permissionText, /src[\\/]csv\.rs/);
+            edit.expectOriginal();
+            assert.deepEqual(owner.of('decide_permission'), []);
+            const choice = scenario === 'approved edit' ? 'allow' : 'deny';
+            await user.press(PANE_BUTTON(agent[choice]));
+            await waitUntil(() => owner.of('decide_permission').length === 1, 'human decision reached the owner');
+            assert.deepEqual(owner.of('decide_permission'), [{ ...address, permission_id: permissionId, choice_id: choice }]);
+            edit.expectOriginal();
+            decision.resolve();
+            await user.see(PANE_SAYS(choice === 'allow' ? 'Changed src/csv.rs' : 'Edit refused. No files changed.'));
+            await user.see('!' + ASK);
+            edit.expectDecision(choice);
+          } else {
+            owner.pushEvent(textDelta(matrixAnswer));
+            await user.see(REPLY + '?.textContent.includes(' + JSON.stringify(matrixAnswer) + ')');
+            completed(owner);
+          }
+          await user.see(PANE_SAYS('Completed') + ' && !' + PANE_BUTTON('Stop'));
+        });
+      } finally { decision.resolve(); }
+    });
+  }
+}
+
+test('Agent matrix: VS Code preserves unverified Copilot sign-in status', options, async () => {
+  const copilot = agentMatrix.find(agent => agent.id === 'copilot');
+  const owner = ownerChannel({ clients: [matrixClient(copilot, 'ask_before_editing')] });
+  await withEditorTurns(owner, async ({ browser, user }) => {
+    await readyChat(user);
+    const menu = PANE_MENU('Agent');
+    await user.see(menu + '?.value === "copilot"');
+    assert.equal(await browser.evaluate(menu + '.selectedOptions[0].textContent.trim()'),
+      'GitHub Copilot · Sign-in not checked');
+    await openOptions(browser, user);
+    await user.see(PANE_SAYS(copilot.vendor + ' · ' + copilot.signIn));
+    assert.deepEqual(owner.of('send'), [], 'checking the roster starts no agent turn');
+  });
+});

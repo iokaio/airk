@@ -35,7 +35,7 @@ export function turnService({ clients = [codex], alter = reply => reply, refuse 
   const of = operation => calls.filter(call => call.operation === operation).map(call => call.body);
   const address = () => ({ conversation_id: prepared.conversation_id, click_id: state.click });
   const turn = () => ({ phase: state.phase, terminal_kind: state.terminal, stop_status: state.stop, agent_failure: state.failure,
-    receipt: { owner_id: owner, adapter_id: 'codex', read_scope_id: scopeIdentity, ...address() } });
+    receipt: { owner_id: owner, adapter_id: prepared.adapter_id, read_scope_id: scopeIdentity, ...address() } });
 
   function answer(operation, body) {
     switch (operation) {
