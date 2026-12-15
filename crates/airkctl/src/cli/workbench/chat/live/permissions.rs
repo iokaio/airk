@@ -9,13 +9,15 @@ use airk_core::agent_assist::settings::workbench_permissions::{
     PermissionUpdate,
 };
 
-pub(super) fn startup(mode: Option<ConsoleEditMode>) -> (bool, Option<Level>) {
-    match mode {
-        None => (false, None),
-        Some(ConsoleEditMode::ReadOnly) => (true, None),
-        Some(ConsoleEditMode::FullAccess) => (false, Some(Level::FullAccess)),
-        Some(ConsoleEditMode::Automatic) => (false, Some(Level::Automatic)),
-        Some(ConsoleEditMode::AskBeforeEditing) => (false, Some(Level::AskBeforeEditing)),
+const READ_ONLY_SAVE: &str = "Read only applies to this conversation and cannot be saved as the default. Choose another permission with /mode to save one.";
+
+/// Read only has no stored level, so the policy is reviewed without a draft.
+pub(super) fn draft(mode: Option<ConsoleEditMode>) -> Option<Level> {
+    match mode? {
+        ConsoleEditMode::ReadOnly => None,
+        ConsoleEditMode::FullAccess => Some(Level::FullAccess),
+        ConsoleEditMode::Automatic => Some(Level::Automatic),
+        ConsoleEditMode::AskBeforeEditing => Some(Level::AskBeforeEditing),
     }
 }
 
@@ -49,13 +51,16 @@ pub(super) fn query(
     )?)
 }
 
-pub(super) fn summary(review: &PermissionReview) -> String {
-    use airk_core::agent_assist::settings::workbench_permissions::PermissionSource;
-    let label = |level| match level {
+fn level_label(level: Level) -> &'static str {
+    match level {
         Level::FullAccess => "Full access",
         Level::Automatic => "Edit automatically",
         Level::AskBeforeEditing => "Ask before editing",
-    };
+    }
+}
+
+pub(super) fn summary(review: &PermissionReview) -> String {
+    use airk_core::agent_assist::settings::workbench_permissions::PermissionSource;
     let source = match review.requested.source {
         PermissionSource::Draft => "this draft",
         PermissionSource::Saved => "saved for this agent",
@@ -63,30 +68,66 @@ pub(super) fn summary(review: &PermissionReview) -> String {
     };
     format!(
         "Requested {} ({}). Effective {}.",
-        label(review.requested.level),
+        level_label(review.requested.level),
         source,
-        review.effective.map(label).unwrap_or("unavailable")
+        review.effective.map(level_label).unwrap_or("unavailable")
     )
 }
 
-pub(super) fn label(review: &PermissionReview) -> String {
-    let mut text = summary(review) + "\n";
-    if review.acknowledgement_required {
-        text.push_str(&format!(
-            "{} To acknowledge this warning, type /mode acknowledge.\n",
-            review.warning
-        ));
-    }
-    text
-}
-
 impl Chat {
+    fn read_only(&self) -> bool {
+        self.mode == Some(ConsoleEditMode::ReadOnly)
+    }
+
     pub(super) fn edit_mode(&self) -> Option<EditMode> {
-        if self.read_only {
-            Some(EditMode::ReadOnly)
+        if self.read_only() {
+            // The choice stays on an agent that cannot enforce it, and nothing can be sent.
+            let refused = self.clients.iter().any(|client| {
+                client.adapter_id == self.adapter
+                    && !client.edit_modes.contains(&EditMode::ReadOnly)
+            });
+            (!refused).then_some(EditMode::ReadOnly)
         } else {
             self.permission.as_ref()?.effective.map(Into::into)
         }
+    }
+
+    /// The current choice. Read only is shown apart from the saved preference.
+    pub(super) fn permission_summary(&self) -> Option<String> {
+        let review = self.permission.as_ref()?;
+        if !self.read_only() {
+            return Some(summary(review));
+        }
+        let mut text = String::from("Read only (this conversation).");
+        if self.edit_mode().is_none() {
+            text.push_str(&format!(
+                "\nRead only is not available for {}. Choose another permission with /mode or another agent with /client.",
+                super::agent_name(&self.adapter)
+            ));
+        }
+        text.push_str(&match review.policy.saved_level {
+            Some(level) => format!("\nSaved preference: {}.", level_label(level)),
+            None => format!(
+                "\nSaved preference: None. The factory default is {}.",
+                level_label(review.policy.requested(None).level)
+            ),
+        });
+        Some(text)
+    }
+
+    pub(super) fn permission_label(&self) -> String {
+        let Some((review, mut text)) = self.permission.as_ref().zip(self.permission_summary())
+        else {
+            return String::new();
+        };
+        text.push('\n');
+        if review.acknowledgement_required {
+            text.push_str(&format!(
+                "{} To acknowledge this warning, type /mode acknowledge.\n",
+                review.warning
+            ));
+        }
+        text
     }
 
     pub(super) fn edit_mode_label(&self) -> &'static str {
@@ -112,6 +153,9 @@ impl Chat {
                 self.search_only_guidance(),
             ));
         }
+        if arg == "save" && self.read_only() {
+            return Err(owner_error("usage", READ_ONLY_SAVE));
+        }
         let id = agent(&self.adapter)?;
         let current = self.permission.as_ref();
         let change = match arg {
@@ -133,46 +177,46 @@ impl Chat {
             }
             _ => None,
         };
-        let review = if let Some(change) = change {
+        let mode = match (arg, change) {
+            // Read only does not come from the saved preference, so a change to that one keeps it.
+            (_, Some(_)) if self.read_only() => self.mode,
+            (_, Some(PermissionChange::Save { .. } | PermissionChange::Clear)) | ("inherit", _) => {
+                None
+            }
+            ("", _) | (_, Some(_)) => self.mode,
+            ("full", _) => Some(ConsoleEditMode::FullAccess),
+            ("auto", _) => Some(ConsoleEditMode::Automatic),
+            ("ask", _) => Some(ConsoleEditMode::AskBeforeEditing),
+            ("read-only", _) => Some(ConsoleEditMode::ReadOnly),
+            _ => {
+                return Err(owner_error(
+                    "usage",
+                    "Use /mode, /mode full|auto|ask|inherit|read-only, /mode save|clear|revoke, or /mode acknowledge after reviewing the warning.",
+                ));
+            }
+        };
+        if let Some(change) = change {
             let expected_revision = current
                 .ok_or_else(unreviewed)?
                 .policy
                 .settings_revision
                 .clone();
-            let original = current.filter(|r| r.requested.source == airk_core::agent_assist::settings::workbench_permissions::PermissionSource::Draft)
-                .map(|r| r.requested.level);
             reviewed(self.exchange(Request::UpdatePermission(PermissionUpdate {
                 action_token: current.and_then(|r| r.action_token),
                 agent: id,
                 expected_revision,
                 change,
             }))?)?;
-            let draft = match change {
-                PermissionChange::AcknowledgeFullAccess | PermissionChange::RevokeFullAccess => {
-                    original
-                }
-                _ => None,
-            };
-            query(&mut self.owner, &self.scope, &self.adapter, draft)?
-        } else {
-            let draft = match arg {
-                "" => current.filter(|r| r.requested.source == airk_core::agent_assist::settings::workbench_permissions::PermissionSource::Draft).map(|r| r.requested.level),
-                "full" => Some(Level::FullAccess),
-                "auto" => Some(Level::Automatic),
-                "ask" => Some(Level::AskBeforeEditing),
-                "inherit" | "read-only" => None,
-                _ => return Err(owner_error("usage", "Use /mode, /mode full|auto|ask|inherit|read-only, /mode save|clear|revoke, or /mode acknowledge after reviewing the warning.")),
-            };
-            query(&mut self.owner, &self.scope, &self.adapter, draft)?
-        };
+        }
+        let review = query(&mut self.owner, &self.scope, &self.adapter, draft(mode))?;
         if !arg.is_empty() {
-            self.read_only = arg == "read-only";
+            self.mode = mode;
             self.draft.revision = super::id()?;
             self.review = None;
             self.confirmation = None;
         }
-        let summary = label(&review);
         self.permission = Some(review);
+        let summary = self.permission_label();
         if cx.output == super::Output::Json {
             super::check_output(super::json_line(cx, &self.permission))?;
         }

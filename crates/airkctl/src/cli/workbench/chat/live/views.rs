@@ -1164,9 +1164,7 @@ impl Panels {
             },
             side: Some((
                 "Permission level",
-                chat.permission
-                    .as_ref()
-                    .map(super::permissions::summary)
+                chat.permission_summary()
                     .unwrap_or_else(|| "Permission unavailable.".into()),
             )),
             choices,

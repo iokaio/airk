@@ -653,7 +653,7 @@ pub(crate) struct ConsoleOptions {
     pub edit_mode: Option<ConsoleEditMode>,
 }
 
-#[derive(clap::ValueEnum, Clone, Copy)]
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConsoleEditMode {
     FullAccess,
     Automatic,

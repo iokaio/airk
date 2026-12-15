@@ -369,6 +369,12 @@ and rechecks the panel, trust and reviewed selection before recording consent.
 The warning reads “Full access lets the agent edit files and run commands without asking.” Clearing a preference restores the factory choice. Revoking
 acknowledgement fences future Full launches. [Settings storage](../../../airk-core/src/agent_assist/CONTRACT.md)
 
+The terminal's Read only choice belongs to the conversation and has no stored
+level. `/mode` shows it as the current choice, apart from the saved preference.
+`/mode save` refuses it and writes nothing. Changing, clearing, acknowledging or
+revoking a saved setting and choosing another agent leave Read only on. An agent
+that cannot enforce it gets no preview until the person chooses again.
+
 ### Private AIRK tools during project turns (decision 78)
 
 Each project turn prepares its own evidence connection before launching the

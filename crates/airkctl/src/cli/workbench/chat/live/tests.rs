@@ -678,7 +678,7 @@ pub(super) fn console_with_active_turn(
         adapter: "fixture".into(),
         permission: None,
         startup_notice: None,
-        read_only: true,
+        mode: Some(ConsoleEditMode::ReadOnly),
         allow_subagents: false,
         pending: BTreeMap::new(),
         permission_menu: Vec::new(),
@@ -1092,15 +1092,17 @@ fn terminal_and_explicit_cli_full_send_refuse_before_owner_exchange() {
         let requested = launch.edit_mode;
         let mut chat = console_with_active_turn(root.path(), &cursor, cursor.click_id);
         chat.active = None;
-        let (read_only, draft) = permissions::startup(requested);
-        chat.read_only = read_only;
+        chat.mode = requested;
         let policy = AgentPermissionPolicy {
             agent: AgentCli::Claude,
             settings_revision: "absent".into(),
             saved_level: None,
             full_access_acknowledged: false,
         };
-        chat.permission = Some(policy.review(draft, &[PermissionLevel::FullAccess]));
+        chat.permission = Some(policy.review(
+            permissions::draft(requested),
+            &[PermissionLevel::FullAccess],
+        ));
         let mut input = Cursor::new(Vec::new());
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -1253,6 +1255,8 @@ fn workbench_console_prints_copilot_trust_steps_from_the_shared_cases() {
 }
 
 pub(super) mod passages;
+#[cfg(windows)]
+mod permission;
 
 #[test]
 fn workbench_window_refuses_index_mutations_before_contacting_the_service() {

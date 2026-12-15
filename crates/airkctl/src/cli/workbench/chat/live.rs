@@ -29,7 +29,7 @@ use crate::{
         WorkbenchBilling, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerRequest as Request,
         WorkbenchPrepareTurn, WorkbenchSendTurn,
     },
-    workbench::{ConsoleOptions, HELP_CHAT_SKILL},
+    workbench::{ConsoleEditMode, ConsoleOptions, HELP_CHAT_SKILL},
 };
 use airk_core::{
     agent_assist::settings::workbench_permissions::PermissionReview,
@@ -274,7 +274,8 @@ struct Chat {
     adapter: String,
     permission: Option<PermissionReview>,
     startup_notice: Option<String>,
-    read_only: bool,
+    /// Chosen for this conversation. None follows the agent's saved or factory preference.
+    mode: Option<ConsoleEditMode>,
     allow_subagents: bool,
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
     permission_menu: Vec<(Incarnation, String)>,
@@ -380,7 +381,7 @@ impl Chat {
         let observed = scope.observe()?;
         let folder_name = scope.folder_name(&working_directory);
         let mut owner = Owner::open(&scope)?;
-        let (read_only, requested) = permissions::startup(options.edit_mode);
+        let requested = permissions::draft(options.edit_mode);
         let clients = crate::workbench::client_routes();
         let mut selected = None;
         let mut startup_notice = None;
@@ -457,7 +458,7 @@ impl Chat {
             adapter,
             permission,
             startup_notice,
-            read_only,
+            mode: options.edit_mode,
             allow_subagents: false,
             pending: BTreeMap::new(),
             permission_menu: Vec::new(),
@@ -489,7 +490,7 @@ impl Chat {
         cx: &mut Context,
         terminal: &mut Terminal,
         selection: &Selection,
-        initial_mode: Option<crate::workbench::ConsoleEditMode>,
+        initial_mode: Option<ConsoleEditMode>,
         editor: &mut terminal::Editor,
         reconnected: Option<bool>,
     ) -> Result<(), ErrorLine> {
@@ -1288,9 +1289,7 @@ impl Chat {
             agent_name(&self.adapter),
             self.edit_mode_label(),
         );
-        if let Some(review) = &self.permission {
-            detail.push_str(&permissions::label(review));
-        }
+        detail.push_str(&self.permission_label());
         if self.adapter.is_empty() {
             detail.push('\n');
             detail.push_str(self.search_only_guidance());
@@ -1628,8 +1627,16 @@ impl Chat {
                 None,
             )?)
         };
-        self.read_only = false;
+        // A level belongs to its agent. Read only belongs to the conversation.
+        self.mode = self.mode.filter(|mode| *mode == ConsoleEditMode::ReadOnly);
         self.write_root_enforced = client.write_root_enforced;
+        if let Some(known) = self
+            .clients
+            .iter_mut()
+            .find(|known| known.adapter_id == client.adapter_id)
+        {
+            known.edit_modes.clone_from(&client.edit_modes);
+        }
         self.adapter = client.adapter_id;
         self.draft.destination = client.destination;
         self.allow_subagents = false;
