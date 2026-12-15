@@ -950,7 +950,7 @@ words: trail query, run activity, completion unknown, trail cursor, recording of
 
 ### Read and continue a trail
 
-In the browser Workbench, open **Activity**, choose a folder, and select a session in **Recorded sessions**. **Load more activity** continues the same run. **Copy shown results** copies the displayed events. The run and **Details** stay open. Activity shows gaps when AIRK could not record an event.
+In the browser and VS Code Workbenches, open **Activity**, choose a folder, and use **Find recorded sessions** to list the runs. Select a session in **Recorded sessions**. **Load more activity** continues the same run. **Copy shown results** copies the displayed events. The run and **Details** stay open. Activity shows gaps when AIRK could not record an event.
 
 For a trail read, keep the admitted session and the same time or sequence bounds when continuing. Use the witness and receipt to distinguish command launch, completion and an observed output check. A missing completion is unknown. A reported exit code gives no evidence about an unobserved check.
 

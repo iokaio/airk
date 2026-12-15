@@ -601,6 +601,16 @@ fn workbench_help_states_the_current_record_disclosure() {
 }
 
 #[test]
+fn workbench_activity_guide_names_both_hosts() {
+    let guide =
+        answer(serde_json::from_value(json!({"topic":"workbench-run-activity"})).unwrap()).unwrap();
+    let body = guide["content"].as_str().unwrap();
+    assert!(body.contains("browser and VS Code"));
+    assert!(body.contains("**Activity**"));
+    assert!(body.contains("**Find recorded sessions**"));
+}
+
+#[test]
 fn workbench_help_ranks_guides_for_committed_tasks() {
     let fixtures: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/split/workbench_help/ranking.json"
