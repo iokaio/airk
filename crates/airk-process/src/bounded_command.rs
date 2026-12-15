@@ -575,8 +575,9 @@ printf 'unrelated tail\n'"#,
         #[test]
         fn login_path_times_out_a_hanging_shell() {
             let (home, account) = fixture_with_background("wait");
+            // The shell needs time to write background-pid. macOS can start a new file slowly.
             assert_eq!(
-                run_login_path(&account, Instant::now() + Duration::from_millis(350), false),
+                run_login_path(&account, Instant::now() + LIMIT, false),
                 Err(LoginPathSkip::TimedOut)
             );
             assert_background_gone(home.path());
