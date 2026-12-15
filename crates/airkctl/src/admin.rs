@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Open or print the bookmark for an AIRK Admin space.
+//! Open or print the bookmark for an AIRK Management page.
 mod launch;
 
 use crate::contract::{ErrorLine, ExitClass};
@@ -209,7 +209,7 @@ pub fn local_desktop(
     if remote || !display {
         return Err(failed(
             "admin_no_local_desktop",
-            "airk open needs a local graphical session on this computer; AIRK Admin is not opened over SSH or port forwarding",
+            "airk open needs a local graphical session on this computer; AIRK Management opens in a local browser",
         ));
     }
     Ok(())
@@ -238,7 +238,7 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
     } else {
         Err(failed(
             "admin_open_failed",
-            "The desktop could not open AIRK.",
+            "The desktop could not open AIRK Management.",
         ))
     }
 }
@@ -262,13 +262,13 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_err(|_| failed("admin_open_failed", "The browser could not be started."))?;
+        .map_err(|_| failed("admin_open_failed", "The browser could not be started for AIRK Management."))?;
     if status.success() {
         Ok(())
     } else {
         Err(failed(
             "admin_open_failed",
-            "the desktop could not open the AIRK Admin bookmark",
+            "The desktop could not open the AIRK Management bookmark.",
         ))
     }
 }
@@ -612,7 +612,9 @@ mod tests {
                 true,
             ),
         ] {
-            assert_eq!(refused.unwrap_err().code, "admin_no_local_desktop");
+            let error = refused.unwrap_err();
+            assert_eq!(error.code, "admin_no_local_desktop");
+            assert!(error.message.contains("AIRK Management"));
         }
     }
 }

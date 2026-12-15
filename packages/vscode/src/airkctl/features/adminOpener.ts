@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Open standalone AIRK Admin in the OS default browser through airk.
+//! Open standalone AIRK Management in the OS default browser through airk.
 import { ADMIN_PAGES, type AdminPage } from '../../explorerContracts';
 import { AirkctlCommandError, type InvokeResult } from '../session';
 
@@ -16,7 +16,7 @@ export interface AdminTarget {
 const INDEX = /^idx_[0-9a-f]{32}$/, SET = /^prj_[0-9a-f]{32}$/;
 export class AdminTargetInvalid extends Error {
     readonly code = 'admin_target_invalid';
-    constructor(detail: string) { super(`AIRK Admin cannot open this page: ${detail}`); }
+    constructor(detail: string) { super(`AIRK Management cannot open this page: ${detail}`); }
 }
 
 /** `--page <page>` and the prefill flags, in `airk`'s `AdminPage` order. */
@@ -48,6 +48,6 @@ export class AdminOpener {
         if (result.class !== 'success') {
             throw new AirkctlCommandError(['open', ...args], { ...result, stdout: '' });
         }
-        this.host.log(`AIRK Admin (${target.page}) opened in the browser.`);
+        this.host.log(`AIRK Management (${target.page}) opened in the browser.`);
     }
 }

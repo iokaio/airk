@@ -15,20 +15,22 @@ test('admin arguments name the page and at most one index-library prefill, in ai
     for (const bad of [
         { page: 'settings' }, { page: 'overview', forFolder: '/src' }, { page: 'index-library', showIndex: set }, { page: 'index-library', showSet: index },
         { page: 'index-library', forFolder: '/src', showIndex: index }, { page: 'index-library', forFolder: '--page' }, { page: 'index-library', forFolder: '' },
-    ]) { assert.throws(() => adminArgs(bad as never), /AIRK Admin cannot open this page/, JSON.stringify(bad)); }
+    ]) { assert.throws(() => adminArgs(bad as never), /AIRK Management cannot open this page/, JSON.stringify(bad)); }
 });
 
 test('standalone Admin invokes the browser launcher with the reviewed page', async () => {
     const calls: string[][] = [];
+    const logs: string[] = [];
     const opener = new AdminOpener({
         open: async args => {
             calls.push([...args]);
             return { exitCode: 0, class: 'success', stdout: '', stderr: '' };
         },
-        log: () => {},
+        log: line => { logs.push(line); },
     });
     await opener.open({ page: 'index-library', showIndex: index });
     assert.deepEqual(calls, [['--page', 'index-library', '--show-index', index]]);
+    assert.deepEqual(logs, ['AIRK Management (index-library) opened in the browser.']);
 });
 
 test('a failed launcher does not retain its stdout', async () => {

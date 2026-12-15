@@ -24,7 +24,7 @@ export const EXTENSION_REQUIREMENTS: ExtensionRequirements = Object.freeze({
         'window-scope/1': 'Choosing folders for this window',
         'agents/1': 'Agent connection management',
         'agents-entry-remove/1': 'Removing reviewed agent configuration entries',
-        'admin-launch/1': 'Open AIRK Admin',
+        'admin-launch/1': 'Open Management in Browser',
     }),
 });
 
