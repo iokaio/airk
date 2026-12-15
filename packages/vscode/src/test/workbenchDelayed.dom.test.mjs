@@ -1335,6 +1335,43 @@ test('28. Open file that is still checked ends when the person leaves the page, 
   } finally { held?.resolve(); }
 });
 
+test('28b. Open file that failed keeps its own error when the person leaves the page and comes back', options, async () => {
+  let fail = false;
+  const failed = 'The file read was interrupted.', left = 'You left the page before the file was ready.';
+  await withEditorTurns(ownerChannel(), async ({ browser, user, opened }) => {
+    await searchFor(user, query);
+    await user.see(`${ROWS}.length === 3`);
+    await user.press(`${ROW(0)}.querySelector('.wk-result-title')`);
+    await user.see(`!!${ROW(0)}.querySelector('pre')`);
+    fail = true;
+    await user.press(IN_ROW(0, 'Open file'));
+    await user.see(`${ROW_TEXT(0)}.includes(${JSON.stringify(failed)})`);
+
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`${MAIN_HEADING} === 'Context'`);
+    await user.press(MENU_ENTRY('Search'));
+    await user.see(`${MAIN_HEADING} === 'Search'`);
+    // The passage of another result shows that VS Code has heard of both page changes.
+    fail = false;
+    await user.press(`${ROW(1)}.querySelector('.wk-result-title')`);
+    await user.see(`!!${ROW(1)}.querySelector('pre')`);
+    const row = await browser.evaluate(ROW_TEXT(0));
+    assert.ok(row.includes(failed), 'the row keeps the error of the read');
+    assert.equal(row.includes(left), false);
+    assert.deepEqual(opened, []);
+
+    await user.press(IN_ROW(0, 'Open file'));
+    await waitUntil(() => opened.length === 1, 'the file opened');
+    await user.see(`!${ROW_TEXT(0)}.includes(${JSON.stringify(failed)})`);
+  }, {
+    // The read itself fails. AIRK's refusal would be a reply.
+    answer: async tool => {
+      if (tool === 'airk_read_file' && fail) throw Error(failed);
+      return undefined;
+    },
+  });
+});
+
 // Case 29: Stop while AIRK still admits the message
 for (const [which, earlier] of [['the first message', false], ['a second message', true]]) {
   test(`29. Stop while ${which} is being admitted keeps it from the agent and leaves every other turn alone`, options, async () => {

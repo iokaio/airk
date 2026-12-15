@@ -845,6 +845,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (request !== this.openingFile) return;
             if (!shown) throw error;
             this.row(id, { openingFile: false }, 'file', { message: messageOf(error) });
+        } finally {
+            // A read that has failed is over as well. A later press has its own marker.
+            if (this.checkingFile?.request === request) this.checkingFile = undefined;
         }
     }
     /** A file that is still checked when the person goes to another page stays closed, and its row says so. */
