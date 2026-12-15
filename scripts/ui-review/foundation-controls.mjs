@@ -183,9 +183,9 @@ export async function run({ entry, project, client, control, catalogRoot }) {
     await browser.observed(evidence);
     await browser.evaluate(evidence + '.click()');
     const folderChoice = 'document.querySelector(\'select[data-help-action=evidence-folder]\')';
-    await browser.observed(folderChoice + '?.options.length === 2');
-    const folderId = await browser.evaluate(folderChoice + '.options[1].value');
-    assert.equal(await browser.evaluate(folderChoice + '.options[1].textContent'), 'combined2');
+    const fixtureFolder = folderChoice + ' && [...(' + folderChoice + ').options].find(option => option.text === "combined2")';
+    await browser.observed(fixtureFolder);
+    const folderId = await browser.evaluate('(' + fixtureFolder + ').value');
     assert.match(folderId, /^idx_[a-f0-9]{32}$/);
     await ui.choose(folderChoice, folderId);
     const evidenceTask = 'document.querySelector(\'select[data-help-action=evidence-task]\')';

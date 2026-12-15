@@ -87,7 +87,9 @@ export async function managementJourneys({ browser, origin, project, observation
     await browser.observed('location.pathname.endsWith("/logs")');
     record('Activity views', 'Logs', 'Opened the Logs tab');
     // The folder list comes after the page and moves the button beside it.
-    await browser.observed('[...(' + panel('Recent service logs') + ').querySelectorAll("option")].length > 1');
+    const folder = '(' + panel('Recent service logs') + ')?.querySelector("select")';
+    await browser.observed(folder + '?.options.length > 1');
+    await user.choose(folder, '');
     await sent('logs.recent', byText(panel('Recent service logs'), 'button', 'Check recent service logs'));
     record('Recent service logs', 'Check recent service logs', 'Received the service log page');
     await click(query('button', 'Jobs'));
@@ -242,7 +244,7 @@ export async function managementJourneys({ browser, origin, project, observation
     await go('Help', 'help');
     const management = byText(element('.help-rail'), 'a', 'Management');
     await click(management);
-    await arrived('location.pathname.endsWith("/index-library") && !!document.querySelector(\'table[aria-label="Indexes"]\')');
+    await arrived('location.pathname === ' + JSON.stringify(serviceRoot + 'overview') + ' && !!document.querySelector(".admin-overview")');
     record('Help', 'Management', 'The online Help destination opened its Management bookmark');
   });
   await overview();
@@ -295,10 +297,16 @@ export async function workbenchRailJourney({ browser, origin, project, observati
   } catch (error) { failures.push({ name: 'Workbench navigation: Add a folder', message: error.message }); }
   for (const [name, path, selected] of expected) {
     try {
-      await browser.call('Page.navigate', { url: origin + search });
-      await browser.observed(button('Search') + '?.getAttribute("aria-current")==="page"');
+      const start = name === 'Search' ? ['Evidence', base + '/workbench/evidence'] : ['Search', search];
+      await browser.call('Page.navigate', { url: origin + start[1] });
+      await browser.observed(button(start[0]) + '?.getAttribute("aria-current")==="page"');
       const control = button(name);
-      await user.press(control);
+      if (name === 'Search') {
+        await browser.observed(element('section[aria-label="Find evidence"] select[data-help-action=evidence-folder]') + '?.options.length');
+        await browser.evaluate('(' + control + ').focus()');
+        await browser.observed('document.activeElement === (' + control + ')');
+        await user.key('Enter');
+      } else await user.press(control);
       await browser.observed('location.pathname+location.hash===' + JSON.stringify(path) +
         ' && ' + button(selected) + '?.getAttribute("aria-current")==="page"');
       checks.push({ scope: 'Workbench pages', label: name, witness: 'Activated and reached the expected native browser route' });

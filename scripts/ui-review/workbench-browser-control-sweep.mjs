@@ -170,16 +170,27 @@ export async function verifyBrowserControls(modes, ctx) {
       await fill(field('Workflow guide name'), 'Harbor source workflow');
       await click(named('.wk-work button', 'Save workflow guide'));
       await shown(area, 'Saved Harbor source workflow.');
+      const listRecipes = named('.wk-work button', 'List saved recipes');
+      // Saving also refreshes the list. Let that read settle before witnessing the explicit list action.
+      await wait('(' + listRecipes + ') && !(' + listRecipes + ').matches(":disabled")');
       const start = requests.length;
-      await click(named('.wk-work button', 'List saved recipes'));
+      await click(listRecipes);
       const more = named('.wk-work button', 'More saved recipes');
-      await wait(more);
-      const first = await compareRead('Browser recipes return the first scoped native page', '"view":"list"', undefined, start);
+      const recipePage = (row, cursor) => {
+        if (row.operation !== 'search.call') return false;
+        const { tool, arguments: args } = JSON.parse(row.payload).method.tools_call ?? {};
+        return tool === 'read_work' && args.view === 'list' && args.cursor === cursor;
+      };
+      const first = await compareRead('Browser recipes return the first scoped native page', row => recipePage(row), undefined, start);
       assert.equal(first.schema, 'airk.workbench.read-work-list/1');
-      const before = await browser.evaluate('document.querySelectorAll("[aria-label=\\\"Saved recipes\\\"] li").length');
+      assert.ok(first.result.next_cursor, 'Native recipes first page must provide a continuation');
+      const savedRows = element('section[aria-label="Saved searches and guides"]');
+      await wait(savedRows + '?.querySelectorAll("li").length === ' + first.result.records.length);
+      const before = first.result.records.length;
       const next = requests.length;
       await click(more);
-      const second = await compareRead('Browser saved recipes follow the native continuation', '"view":"list"', undefined, next);
+      const second = await compareRead('Browser saved recipes follow the native continuation',
+        row => recipePage(row, first.result.next_cursor), undefined, next);
       assert.ok(second.result.records.length);
       assert.notEqual(second.result.records[0].ref.id, first.result.records[0].ref.id);
       const unique = new Set([...first.result.records, ...second.result.records].map(record => record.record.title));
@@ -247,8 +258,11 @@ export async function verifyBrowserControls(modes, ctx) {
       const opened = requests.length;
       await click(rail('Records'));
       await wait(active('Records'));
-      const section = element('[aria-labelledby="browse-project-records"]');
-      const list = element('[aria-label="Project record results"]');
+      const section = element('section[aria-label="Records"]');
+      const list = element('table[aria-label="Saved records"]');
+      const selectedRecord = element('section[aria-label="Selected record"]');
+      const controls = label => '[...(' + section + ').querySelectorAll("label")].find(node => '
+        + 'node.firstChild?.textContent === ' + q(label) + ')?.querySelector("select")';
       const request = row => row.payload.includes('"view":"project_list"');
       const page = await compareRead('Browser opens the native project record list', request, 'Harbor source search', opened);
       assert.equal(page.schema, 'airk.workbench.read-work-list/2');
@@ -258,49 +272,49 @@ export async function verifyBrowserControls(modes, ctx) {
       const recorded = page.result.records.find(row => row.record?.title.startsWith('Harbor source search '));
       assert.ok(recorded?.record.title);
       await fill(filter, recorded.record.title);
-      const link = named('[aria-label="Project record results"] a', recorded.record.title);
+      const link = named('table[aria-label="Saved records"] a[data-help-action="open-record"]', recorded.record.title);
       await wait(link);
-      await wait(list + '?.querySelectorAll(":scope > li").length === 1');
+      await wait(list + '?.querySelectorAll("tbody tr").length === 1');
       await shown(list, 'combined2');
       await shown(list, 'Saved query');
-      const row = '(' + link + ')?.closest("li")';
-      const details = row + '?.querySelector("input[data-help-action=record-details]")';
       const read = requests.length;
-      await click(details);
+      await click(link);
       const stored = await compareRead('Browser shows the actual scoped record detail', native => native.operation === 'workbench.record.details',
         recorded.record.title, read);
       assert.equal(stored.result.ref.id, recorded.ref.id);
-      await shown(row, 'Within api');
-      await shown(row, 'Skip api/generated');
+      await shown(selectedRecord, 'Within api');
+      await shown(selectedRecord, 'Skip api/generated');
+      await click(named('section[aria-label="Selected record"] button', 'Close record'));
       await fill(filter, '');
       const next = requests.length;
-      await click(named('[aria-labelledby="browse-project-records"] button', 'Next page'));
+      await click(named('section[aria-label="Records"] button', 'Load more records'));
       const second = await compareRead('Browser project records continue their live native page',
         native => request(native) && JSON.parse(native.payload).method.tools_call.arguments.cursor === page.result.next_cursor, undefined, next);
       assert.ok(second.result.records.some(record => record.status === 'found'));
       const resetPage = requests.length;
-      await click(named('[aria-labelledby="browse-project-records"] button', 'Reload first page'));
+      await click(named('section[aria-label="Records"] button', 'Back to first page'));
       await compareRead('Browser reloads the native project records first page', request, recorded.record.title, resetPage);
       await wait(link);
-      const controls = section + '?.querySelectorAll("select")';
       const selected = requests.length;
-      await choose(browser, wait, controls + '[0]', 'Saved query');
+      await choose(browser, wait, controls('Record type'), 'Saved query');
       const queries = await compareRead('Browser reads the selected saved query class',
         native => request(native) && native.payload.includes('"classes":["saved_query"]'), 'Harbor source search', selected);
       assert.ok(queries.result.records.every(record => !record.ref || record.ref.class === 'saved_query'));
       const retained = requests.length;
-      await choose(browser, wait, controls + '[1]', 'Until removed');
+      await choose(browser, wait, controls('Retention'), 'Until removed');
       await compareRead('Browser forwards its selected retention to the native record list',
         native => request(native) && native.payload.includes('"retention":"until_removed"'), undefined, retained);
-      await choose(browser, wait, controls + '[1]', 'All retention modes');
+      await choose(browser, wait, controls('Retention'), 'All records');
       await wait(link);
       const bookmark = await browser.evaluate('(' + link + ').pathname + (' + link + ').search');
       const bookmarkRead = requests.length;
-      await click(link);
+      await browser.call('Page.navigate', { url: entry.origin + bookmark });
       await wait('location.pathname + location.search === ' + q(bookmark));
-      await shown(element('.wk-work'), recorded.record.title);
-      await compareRead('Browser reopens the named record permalink in the same project',
-        native => native.operation === 'search.call' && native.payload.includes('"view":"detail"'), recorded.record.title, bookmarkRead);
+      await shown(selectedRecord, recorded.record.title);
+      const reopened = await compareRead('Browser reopens the named record permalink in the same project',
+        native => native.operation === 'workbench.record.details', recorded.record.title, bookmarkRead);
+      assert.equal(reopened.result.ref.id, recorded.ref.id);
+      await shown(selectedRecord, 'Within api');
     });
   }
   if (modes.has('tree')) {

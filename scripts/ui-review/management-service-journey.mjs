@@ -739,6 +739,7 @@ async function exercise(port, fixture, host, results) {
     await port.click('Logs', jobs);
     // The folder list comes after the page and moves the button beside it.
     await port.text(fixture.indexName ? fixture.indexName : 'All service logs');
+    if (browserHost) await port.select(['Folder'], '', 'All service logs');
     const packet = await operation(port, 'logs.recent', () => port.click('Check recent service logs'), async native => {
       assert.ok(Array.isArray(native.page.records));
       if (native.page.records.some(record => record.kind === 'service_started')) await port.text('Service started');
@@ -816,10 +817,12 @@ async function exercise(port, fixture, host, results) {
     await port.disclose('Start AIRK when I sign in');
     return observation;
   });
-  await run('Review stop and Cancel', 'Local review', async () => {
+  await run('Review the service stop and Cancel', 'Local review', async () => {
     const original = (await port.wire()).filter(row => row.operation === 'service.stop').length;
-    await port.click('Review stop');
-    await port.text('Stopping ends the service connection.');
+    await port.click(browserHost ? 'Stop the service…' : 'Review stop');
+    await port.text(browserHost
+      ? 'This page will disconnect. Start the service again in a terminal or use Start AIRK Service in VS Code, then reopen Management.'
+      : 'Stopping ends the service connection.');
     await port.click('Cancel');
     assert.equal((await port.wire()).filter(row => row.operation === 'service.stop').length, original);
   });
@@ -967,6 +970,11 @@ async function exercise(port, fixture, host, results) {
   });
   const recordValue = (document, kind, key) => document.entries.find(entry => entry.key === 'workbench.records.' + kind + '.' + key)?.value;
   async function observedChoice(field, value, label) {
+    if (browserHost) {
+      const term = '[...document.querySelectorAll("main dl.summary dt")].find(node => node.textContent === ' + quote(field) + ')';
+      await browser.observed('(' + term + ')?.nextElementSibling?.textContent === ' + quote(label));
+      return;
+    }
     const element = '[...document.querySelectorAll("main label")].find(node => node.getClientRects().length'
       + ' && node.firstChild?.textContent.trim() === ' + quote(field) + ')?.querySelector("select")';
     await browser.observed(element + '?.value === ' + quote(value));
@@ -1030,8 +1038,15 @@ async function exercise(port, fixture, host, results) {
       + 'node.textContent.trim() === ' + quote(label) + ')?.querySelector("input")';
   }
   async function scoringFields(native) {
-    await browser.observed(scoringCheck('Sort passage search results') + '?.checked === ' + quote(native.search_enabled));
-    await browser.observed(scoringCheck('Select screen context') + '?.checked === ' + quote(native.screen_context_enabled));
+    for (const [label, enabled] of [['Sort passage search results', native.search_enabled],
+      ['Select screen context', native.screen_context_enabled]]) {
+      if (browserHost) {
+        const setting = "[...document.querySelectorAll('main [aria-label=\"Local scoring settings\"] .airk-scoring-choice span')]"
+          + '.find(node => node.textContent === ' + quote(label) + ')';
+        await browser.observed('(' + setting + ')?.closest(".airk-scoring-choice").querySelector("strong").textContent === '
+          + quote(enabled ? 'On' : 'Off'));
+      } else await browser.observed(scoringCheck(label) + '?.checked === ' + quote(enabled));
+    }
     await port.text(native.availability === 'verified' ? 'Local scoring is ready'
       : native.availability === null && native.verification === 'verified' ? 'Local scoring is idle' : 'Local scoring is unavailable');
   }

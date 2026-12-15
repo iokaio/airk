@@ -580,6 +580,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     assert.ok(eventTable || (await port.snapshot()).includes('No events'));
     prove('Event count and event time', { native: events.output.result.page, shown: eventTable });
     await jobs.click('Logs');
+    if (!editor) await port.select(['Folder'], '', 'All service logs');
     const logs = await result('logs.recent', () => port.click('Check recent service logs'));
     assert.ok(Array.isArray(logs.output.result.page.records));
     const shown = await port.snapshot();
@@ -627,16 +628,21 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Read selected index settings from Usage', { settings, primary });
   });
 
-  await check(['Service tab', 'Review restart', 'Review recovery options', 'Check plan', 'Review closed logs purge plan', 'Observed startup result and change custody'], async prove => {
+  const lifecycleReview = editor ? 'Review restart' : 'Stop the service…';
+  await check(['Service tab', lifecycleReview, 'Review recovery options', 'Check plan', 'Review closed logs purge plan', 'Observed startup result and change custody'], async prove => {
     await go('service');
     await service.click('Service');
     const health = await result('service.health', () => port.click('Check again'));
     assert.equal(health.output.result.observation.instance, fixture.instance);
     prove('Service tab', health);
-    await port.click('Review restart');
-    await port.text('Stop AIRK Service for restart');
-    await port.click('Cancel');
-    prove('Review restart', { sameInstance: fixture.instance, mutation: false });
+    await port.click(lifecycleReview);
+    await port.text(editor ? 'Stop AIRK Service for restart' : 'This page will disconnect.');
+    if (!editor) {
+      await port.text('airk service start');
+      await port.text('airk open');
+    }
+    await noWire(port, editor ? 'service.restart' : 'service.stop', () => port.click('Cancel'));
+    prove(lifecycleReview, { sameInstance: fixture.instance, mutation: false });
     await port.disclose('Start AIRK when I sign in');
     const startup = await result('service.login_startup_status', () => port.click('Check status'));
     const login = startup.output.result.login;
@@ -849,12 +855,10 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
   if (!editor) await check(['How to change settings', 'How to change this setting'], async prove => {
     await go('records');
-    await port.disclose('How to change these settings');
-    await port.text('Record settings');
+    await port.text('Read-only in the browser. In VS Code, open AIRK Management, then Record settings to change capture, retention or access.');
     prove('How to change settings', { path: 'VS Code Management / Record settings' });
     await go('scoring');
-    await port.disclose('How to change this setting');
-    await port.text('In the VS Code Command Palette, open AIRK Management and choose Local scoring status.');
+    await port.text('Read-only in the browser. In VS Code, open AIRK Management, then Local scoring status to change these settings.');
     prove('How to change this setting', { path: 'VS Code Management / Local scoring status' });
   });
 

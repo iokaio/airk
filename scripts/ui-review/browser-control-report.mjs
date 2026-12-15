@@ -165,8 +165,7 @@ function owner({ screen, surface, state, node }) {
         'Export the retained native overview observation as Markdown', tests.overview, 'overviewMarkdown');
     }
     const bindings = {
-      'Check again': overview('onClick={check}', 'Read service.health again', 'overview'),
-      'Check indexes again': overview('onClick={refresh}', 'Read indexes.list and refresh folder names', 'overview'),
+      Refresh: overview('onClick={refresh}', 'Read service health and the registered index page', 'overview'),
       'Load more indexes': overview('onClick={() => load(cursor)}', 'Read the next indexes.list page with the original revision'),
       Index: overview('setProgress(event.currentTarget.value)', 'Select the folder whose indexing progress is observed'),
       'Check progress': use(admin + 'progress.tsx', 'Check progress', 'Read indexes.progress for the selected folder', tests.overview, 'overview'),
@@ -174,7 +173,7 @@ function owner({ screen, surface, state, node }) {
     if (bindings[label]) return bindings[label];
     if (region === 'Indexes' && element === 'th') return overview('label: \'Source folder\'', 'Show registered name, folder or indexing policy from indexes.list', 'overview');
     if (element === 'dt' || element === 'progress') return use(admin + 'progress.tsx', 'function Summary(', 'Display indexing state and progress from indexes.progress', tests.overview);
-    if (['Indexes and sources', 'Open Indexes and sources', 'Jobs and logs', 'Service and recovery'].includes(label)) {
+    if (['Indexes and sources', 'Jobs and logs', 'Service and recovery'].includes(label)) {
       return shell('onActivity={() => setPage', 'Open the corresponding Management destination', tests.overview);
     }
   }
@@ -215,11 +214,15 @@ function owner({ screen, surface, state, node }) {
         screen === 'Search and evidence' ? 'workbenchSearch' : screen === 'Review' ? 'evidence.handoff' : undefined);
     }
   }
-  if (screen === 'Run activity') {
-    if (['Load activity', 'Load more activity'].includes(label)) {
+  if (screen === 'Run activity' || region === 'Recorded sessions' || region === 'Activity timeline') {
+    if (label === 'Load more activity') return use(admin + 'RecordedActivity.tsx', 'onMore: next => void read(selected, next)',
+      'Read the next native page of the selected session', tests.activity, 'moreActivity');
+    if (label === 'Find recorded sessions' || /^Session \d+$/.test(label)) return use(admin + 'RecordedActivity.tsx',
+      label === 'Find recorded sessions' ? 'void list()' : 'void read(id)',
+      'Read the folder’s native sessions or open a named session', tests.activity, 'runActivity');
+    if (label === 'Load activity') {
       return use(admin + 'impact/BrowserImpact.tsx', "tool = 'trail_query'",
-        'Read the selected native session activity and its continuation', tests.impact,
-        label === 'Load more activity' ? 'moreActivity' : 'runActivity');
+        'Read the selected native session activity', tests.impact, 'runActivity');
     }
     if (['Time (local)', 'Event', 'Subject', 'Outcome'].includes(label)) {
       return use(ui + 'workbench/runActivity.ts', 'export function renderTrailPage',
@@ -246,7 +249,7 @@ function owner({ screen, surface, state, node }) {
       'Related code': 'related', 'Session map': 'map', 'Covering tests': 'covering' }[screen];
     return use(admin + 'impact/BrowserImpact.tsx', 'const request = agentFactRequest',
       'Prepare and present the selected scoped evidence task', tests.impact,
-      named && ['Index', 'Task', 'Review changes', 'Find evidence', 'Changed paths or diff', 'Symbol', 'Focus',
+      named && ['Folder', 'Task', 'Review changes', 'Read impact', 'Find evidence', 'Review pasted changes', 'Symbol', 'Focus',
         'Purpose', 'Input format', 'Change kind', 'Indexed path'].includes(label) ? 'evidence.' + named : undefined);
   }
   if (screen.includes('Help') || /guide|Management Overview/i.test(label)) {

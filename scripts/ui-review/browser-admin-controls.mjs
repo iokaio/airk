@@ -189,14 +189,16 @@ async function overview(browser, output, checks) {
   const indexPage = successful(await waitFor('indexes.list'), 'projects').page;
   assert.ok(Array.isArray(indexPage.projects), 'Native index page is missing');
   const service = area('Local service');
-  const check = action(service, 'Check again');
-  await browser.observed(`${check} && (${service}).innerText.includes('The service is running')`);
+  const indexes = area('Indexes');
+  const refresh = action(indexes, 'Refresh');
+  await browser.observed(`${refresh} && !(${refresh}).disabled && (${service}).innerText.includes('The service is running')`);
   const after = observations.length;
-  await browser.evaluate(check + '.click()');
+  await browser.evaluate(refresh + '.click()');
   const refreshed = await waitFor('service.health', after);
+  const updated = successful(await waitFor('indexes.list', after), 'projects').page;
   assert.equal(successful(refreshed, 'health').observation.instance, health.envelope.result.observation.instance);
-  await browser.observed(check);
   const disclosure = '(' + service + ').querySelector(".airk-technical-details")';
+  await browser.observed(disclosure);
   assert.equal(await browser.evaluate(disclosure + '.open'), false);
   await browser.evaluate(disclosure + '.querySelector("summary").click()');
   const raw = await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent)');
@@ -224,13 +226,7 @@ async function overview(browser, output, checks) {
   }
   await browser.evaluate(disclosure + '.querySelector("summary").click()');
 
-  const indexes = area('Indexes');
-  const checkIndexes = action(indexes, 'Check indexes again');
-  await browser.observed(checkIndexes);
-  const beforeIndexes = observations.length;
-  await browser.evaluate(checkIndexes + '.click()');
-  const updated = successful(await waitFor('indexes.list', beforeIndexes), 'projects').page;
-  await browser.observed(checkIndexes);
+  await browser.observed(refresh + ' && !(' + refresh + ').disabled');
   if (!updated.projects.length) {
     assert.match(await browser.evaluate('(' + indexes + ').innerText'), /No registered indexes/);
   } else {
@@ -310,7 +306,7 @@ async function overview(browser, output, checks) {
       }
     }
     await browser.evaluate(nav('Overview') + '.click()');
-    await browser.observed(check);
+    await browser.observed(refresh + ' && !(' + refresh + ').disabled');
   }
 
   if (checks) {
@@ -318,13 +314,13 @@ async function overview(browser, output, checks) {
       { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await network(true);
     try {
-      await browser.evaluate(check + '.click()');
+      await browser.evaluate(refresh + '.click()');
       await browser.observed('(' + service + ').innerText.includes("Service status unavailable")');
       checks.push({ scope: 'Overview', label: 'Service status unavailable Couldn’t check whether the service is running.',
         witness: 'The private browser lost transport and retained its last observed service status' });
     } finally { await network(false); }
     const restored = observations.length;
-    await browser.evaluate(check + '.click()');
+    await browser.evaluate(refresh + '.click()');
     assert.equal((await waitFor('service.health', restored)).status, 200);
   }
   const toggle = 'document.querySelector("button.airk-appearance-toggle[role=switch]")';
@@ -789,10 +785,18 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
   })()`);
   const choice = (label, value) => set(label, 'select', value, 'change');
   const input = (label, type, value) => set(label, type, value, 'input');
+  const fixtureFolder = async () => {
+    const field = formField('Folder', 'select');
+    const option = field + ' && [...(' + field + ').options].find(option => option.text === "combined2")';
+    await browser.observed(option);
+    const id = await browser.evaluate('(' + option + ').value');
+    await choice('Folder', id);
+    return id;
+  };
   const path = 'api/probe.rs';
   const cases = [
     ['changes', 'review_changes', 'Review changes', { view: 'changes', input: { format: 'paths', text: path, change: 'modified' } }],
-    ['impact', 'review_changes', 'Review changes', { view: 'impact', input: { format: 'paths', text: path, change: 'modified' } }],
+    ['impact', 'review_changes', 'Read impact', { view: 'impact', input: { format: 'paths', text: path, change: 'modified' } }],
     ['tests', 'review_changes', 'Review changes', { view: 'tests', input: { format: 'paths', text: path, change: 'modified' } }],
     ['related', 'airk_related_code', 'Find evidence', { target: 'wb_probe', purpose: 'trace' }],
     ['map', 'airk_session_map', 'Find evidence', { focus: 'components' }],
@@ -806,15 +810,12 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
       const modeField = formField('Task', 'select');
       await browser.observed(modeField);
       if (await browser.evaluate(modeField + '.value') !== mode) await choice('Task', mode);
-      const indexField = formField('Index', 'select');
-      await browser.observed(indexField + '?.options.length>1');
-      const selected = await browser.evaluate(indexField + '.options[1].value');
-      await choice('Index', selected);
+      const selected = await fixtureFolder();
       if (tool === 'review_changes') {
         if (checks) expected.input.text += '\napi/missing-review-file.rs';
         await choice('Input format', 'paths');
         await choice('Change kind', 'modified');
-        await input('Changed paths or diff', 'textarea', expected.input.text);
+        await input('Review pasted changes', 'textarea', expected.input.text);
       } else if (mode === 'related') {
         await input('Symbol', 'input', 'wb_probe');
         await choice('Purpose', 'trace');
@@ -863,10 +864,10 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
         if (mode === 'covering' && response.links?.length) {
           const table = panel + '.querySelector(\'[aria-label="Test files"] tbody\')';
           await browser.observed(table + '?.rows.length === ' + response.links.length);
-          const shown = await browser.evaluate('[...(' + table + ').rows].map(row => [...row.cells].map(cell => cell.innerText))');
+          const shown = await browser.evaluate('[...(' + table + ').rows].map(row => [...row.cells].slice(0, 3).map(cell => cell.innerText))');
           assert.deepEqual(shown, response.links.map(link => [link.path, link.path,
             [link.uses?.length ? 'uses ' + link.uses.join(', ') : '', link.tests?.length ? 'tests ' + link.tests.join(', ') : ''].filter(Boolean).join(' · ')]));
-          for (const label of ['Result', 'Location', 'Observation']) checks.push({ scope: 'Evidence task covering', label,
+          for (const label of ['Result', 'Location', 'Why it appears']) checks.push({ scope: 'Evidence task covering', label,
             witness: 'Matched the native covering test paths and each supplied call and test name' });
         }
         const partial = mode === 'related' ? response.more > 0 || response.dropped > 0 || response.limit_reached || response.locations?.some(row => row.live === 'unchecked')
@@ -879,24 +880,24 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
         if (mode === 'related') {
           const table = panel + '.querySelector(\'[aria-label="Call path, in order"] tbody\')';
           await browser.observed(table + '?.rows.length === ' + response.locations.length);
-          const shown = await browser.evaluate('[...(' + table + ').rows].map(row => [...row.cells].map(cell => cell.innerText))');
+          const shown = await browser.evaluate('[...(' + table + ').rows].map(row => [...row.cells].slice(0, 3).map(cell => cell.innerText))');
           assert.deepEqual(shown, response.locations.map(item => {
             const range = item.range && (item.range.start === item.range.end ? String(item.range.start) : item.range.start + '–' + item.range.end);
             return [item.name ?? item.path, item.path + (range ? ':' + range : ''), item.why ?? ''];
           }));
-          for (const label of ['Result', 'Location', 'Observation']) checks.push({ scope: 'Evidence task related', label,
+          for (const label of ['Result', 'Location', 'Why it appears']) checks.push({ scope: 'Evidence task related', label,
             witness: 'Matched every displayed name, source line and explanation with the scoped Related code response' });
         }
         const add = action(panel, 'Add current result to context');
         if (await browser.evaluate('Boolean(' + add + ')')) {
           await browser.evaluate(add + '.click()');
-          await browser.observed(panel + '?.innerText.includes("Added to outgoing context.")');
+          await browser.observed(panel + '?.innerText.includes("Added to context.")');
           attached = true;
           checks.push({ scope: 'Evidence task ' + key, label: 'Add current result to context',
             witness: 'Attached the current matched native evidence rather than a previous result' });
         }
         if (tool === 'review_changes') {
-          const shown = await browser.evaluate(`[...${panel}.querySelectorAll('table[aria-label="Changed files"] tbody tr')].map(row => [...row.cells].map(cell => cell.innerText))`);
+          const shown = await browser.evaluate(`[...${panel}.querySelectorAll('table[aria-label="Changed files"] tbody tr')].map(row => [...row.cells].slice(0, 3).map(cell => cell.innerText))`);
           const missing = 'api/missing-review-file.rs';
           const missingRead = response.files.find(file => file.path === missing)?.reads[0].response;
           assert.equal(missingRead.isError, false);
@@ -907,7 +908,11 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
             witness: 'Matched each changed path, supplied change and actual disposition to the native review' });
           {
             const warning = await browser.evaluate(panel + '?.querySelector("[role=alert]")?.innerText');
-            assert.match(warning, /^Some files could not be read in .+\. Review the file observations and refresh if needed\.$/);
+            const toolOff = response.files.some(file => file.reads.some(read =>
+              read.response.isError && read.response.structuredContent?.error?.code === 'tool_disabled'));
+            assert.equal(warning, 'Some files could not be read in combined2. ' + (toolOff
+              ? 'Impact checks are off for combined2. In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.'
+              : 'Check the paths, then read them again.'));
             checks.push({ scope: 'Evidence task ' + key, label: 'Part of the review could not be read',
               witness: 'The native receipt reported the submitted path unavailable, and the page showed the named coverage warning' });
           }
@@ -940,9 +945,7 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
   if (checks && toolsEnabled) {
     try {
       await choice('Task', 'related');
-      const indexField = formField('Index', 'select');
-      const selected = await browser.evaluate(indexField + '.options[1].value');
-      await choice('Index', selected);
+      const selected = await fixtureFolder();
       await choice('Purpose', 'trace');
       await input('Symbol', 'input', '');
       await input('Indexed path', 'input', path);
@@ -1046,22 +1049,22 @@ async function emptyIndexJourney(browser, origin, { cli, fixture, control }, che
   await browser.call('Page.navigate', { url: origin + adminRoot + 'overview' });
   const listed = successful(await waitFor('indexes.list', before), 'projects');
   assert.deepEqual(listed.page.projects, []);
-  const target = action(area('Indexes'), 'Open Indexes and sources');
-  await browser.observed(target);
+  const target = action(area('Indexes'), 'Indexes and sources');
+  await browser.observed(target + ' && (' + area('Indexes') + ').innerText.includes("No registered indexes")');
   await browser.evaluate(target + '.click()');
   // The list keeps retired indexes, so it does not become empty.
   await browser.observed(`(() => {
     const states = [...document.querySelectorAll('main table[aria-label="Indexes"] [data-index-id]')];
     return location.pathname.endsWith('/index-library') && states.length === ${entries.length} && states.every(state => state.textContent === 'Retired');
   })()`);
-  checks.push({ scope: 'Overview', label: 'Open Indexes and sources', witness: 'Activated the empty-state action after retiring all explicitly named indexes in the private catalog' });
+  checks.push({ scope: 'Overview', label: 'Indexes and sources', witness: 'Confirmed the empty Overview after retiring every private fixture index and opened the retained retired rows' });
 }
 
 async function expiredSession(browser, origin, checks) {
   await browser.call('Page.navigate', { url: origin + adminRoot + 'overview' });
   const service = area('Local service');
-  const check = action(service, 'Check again');
-  await browser.observed(check + ' && (' + service + ').innerText.includes("The service is running")');
+  const refresh = action(area('Indexes'), 'Refresh');
+  await browser.observed(refresh + ' && !(' + refresh + ').disabled && (' + service + ').innerText.includes("The service is running")');
   const before = observations.length;
   const { cookies } = await browser.call('Network.getCookies', { urls: [origin + '/admin/'] });
   assert.ok(cookies.length, 'The private fixture browser has no admitted cookie');
@@ -1070,7 +1073,7 @@ async function expiredSession(browser, origin, checks) {
     await browser.call('Network.deleteCookies', { name, domain, path });
   }
   // The first authenticated request may be Overview's concurrent progress read.
-  await browser.evaluate('(' + check + ')?.click()');
+  await browser.evaluate(refresh + '.click()');
   await waitFor(undefined, before, row => row.status === 401 && row.envelope.error?.code === 'admin_session_invalid');
   const notice = 'document.querySelector(".admin-session-gate")';
   await browser.observed(notice + '?.innerText.includes("Your session expired")');
@@ -1285,11 +1288,13 @@ async function recordedActivity(browser, { client, control, folder, project, own
     await act(rail('Activity'));
     await browser.observed(rail('Activity') + '?.getAttribute("aria-current") === "page"');
     assert.equal(await browser.evaluate('location.pathname'), '/admin/spaces/' + project + '/workbench/activity');
-    const index = element('.project-impact [aria-label="Task inputs"] label:nth-of-type(2) select');
-    await browser.observed(index + '?.options.length > 1');
-    const selected = await browser.evaluate(index + '.options[1].value');
+    const index = element('[aria-label="Run activity"] select');
+    const option = index + ' && [...(' + index + ').options].find(option => option.text === "combined2")';
+    await browser.observed(option);
+    const selected = await browser.evaluate('(' + option + ').value');
     await choose(index, JSON.stringify(selected));
-    const check = button('Check saved sessions');
+    const check = button('Find recorded sessions');
+    await browser.observed(check + ' && !(' + check + ').disabled');
     const beforeList = observations.length;
     await act(check);
     const read = (tool, after, extra = () => true) => waitFor('search.call', after,
@@ -1301,16 +1306,15 @@ async function recordedActivity(browser, { client, control, folder, project, own
     assert.deepEqual(list.input.selection.project_ids, [project]);
     assert.equal(saved.sessions.length, 1, 'One deterministic turn should record one visible session');
     const session = saved.sessions[0];
-    const sessionButton = element('ul[aria-label^="Saved activity sessions"] button');
+    const sessionButton = element('table[aria-label="Recorded sessions"] button');
+    await browser.observed(sessionButton + '?.textContent === "Session 1"');
+    const beforeLoad = observations.length;
     await act(sessionButton);
     await browser.observed(sessionButton + '?.getAttribute("aria-pressed") === "true"');
-    const label = await browser.evaluate(sessionButton + '.textContent');
-    assert.ok(label.trim() && !label.includes(session), 'The picker must use the dated or named session label');
-    const beforeLoad = observations.length;
-    await act(button('Load activity'));
-    const activity = await read('trail_query', beforeLoad);
+    const activity = await read('trail_query', beforeLoad, row => row.input.method.tools_call.arguments.limit !== 1);
     assert.equal(activity.envelope.ok, true);
     assert.equal(activity.input.method.tools_call.arguments.session, session);
+    assert.equal(activity.input.method.tools_call.arguments.recording_index, selected);
     assert.deepEqual(activity.input.selection.index_ids, [selected]);
     assert.deepEqual(activity.input.selection.project_ids, [project]);
     const page = body(activity.envelope.result.result).result;
@@ -1494,7 +1498,11 @@ export async function run({ entry, project, client, control: state, folder, cata
   const temporary = await realpath(new URL('../../temp/', import.meta.url));
   const lease = await realpath(tmpdir());
   const checkout = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]+$/, '');
-  const approvedParent = await realpath(checkout + '-source-scratch');
+  const sourceScratch = process.env.AIRK_ADMIN_CONTROL_SOURCE_SCRATCH ?? checkout + '-source-scratch';
+  const approvedParent = await realpath(sourceScratch);
+  // The native runner admits the scratch beside the checkout it was compiled from.
+  assert.equal(dirname(approvedParent), dirname(checkout), 'Use source scratch beside the review worktree');
+  assert.match(basename(approvedParent), /-source-scratch$/);
   assert.equal(dirname(lease), approvedParent, 'Use a dedicated child of the approved source scratch');
   assert.match(basename(lease), /^browser-admin-[a-z0-9-]+$/i);
   const fixture = await privatePath(lease, dirname(state), 'Owned native capture fixture');

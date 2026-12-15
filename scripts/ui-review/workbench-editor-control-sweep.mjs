@@ -280,18 +280,19 @@ export async function verifyEditorControls(modes, ctx) {
       mark('Editor clears the tree scope and restores whole-project Search');
       await activate('Evidence');
       const area = element('[aria-label="Project evidence"]');
-      const folder = area + '?.querySelector(\'[aria-label="Evidence folder"]\')';
+      const folder = area + '?.querySelector("select[data-help-action=evidence-folder]")';
       const available = '!!(' + folder + ') && [...(' + folder + ').options].some(option => option.textContent === "combined2")';
       await visible(available, 'admitted Evidence folder option');
       await ui.dispatch(workbench, available, '(() => { const select = ' + folder + ';'
         + 'select.value = [...select.options].find(option => option.textContent === "combined2").value;'
         + 'select.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
-      const form = area + '?.querySelector("form")';
+      const form = area + '?.querySelector(\'section[aria-label="Find evidence"] form\')';
+      await chooseOption(form + '?.querySelector("select[data-help-action=evidence-task]")', 'airk_symbols');
       await fill(form + '?.querySelector("input")', 'wb_probe');
       await click(form + '?.querySelector("button[type=submit]")');
-      await visible(area + '?.querySelector(\'[aria-label="Evidence results"]\')?.innerText.includes("api/probe.rs")',
-        'native Evidence from the selected folder');
-      const detail = area + '?.querySelector("details.airk-technical-details")';
+      const answer = area + '?.querySelector(\'section[aria-label="Symbols"]\')';
+      await visible(answer + '?.innerText.includes("api/probe.rs")', 'native Evidence from the selected folder');
+      const detail = answer + '?.querySelector(":scope > details.airk-technical-details")';
       await click(detail + '?.querySelector("summary")');
       const calls = JSON.parse(await observe(detail + '?.querySelector("pre")?.textContent'));
       assert.deepEqual(calls[0].request.arguments.index_ids, observed.request.arguments.index_ids);
@@ -319,14 +320,8 @@ export async function verifyEditorControls(modes, ctx) {
       await showWorkbench();
       assert.equal(await waitForEditorProject(observe, until), project);
       mark('Editor selects a guide folder and retains its native project', { project, folder: 'combined2' });
-      await click(rail('Management'));
-      const settingsNav = named('#navigation button, #navigation a', 'Settings');
-      await until(readPanel(management, '!!(' + settingsNav + ')'), 'Management Settings navigation', 10000);
-      await ui.dispatch(management, '!!(' + settingsNav + ')', '(' + settingsNav + ').click(); true');
-      const button = named('button', 'Saved searches and workflow guides');
-      const records = 'document.querySelector("#title")?.innerText === "Record settings" && !!(' + button + ')';
-      await until(readPanel(management, records), 'native record settings ready for recipe actions', 12000);
-      await ui.dispatch(management, records, '(' + button + ').click(); true');
+      await activate('Records');
+      await click(named('section[aria-label="Records"] button', 'Saved searches and workflow guides…'));
       const native = expression => async () => (await ui.workbench(expression))?.value;
       const menu = '[...document.querySelectorAll(".quick-input-widget")].find(node => node.getBoundingClientRect().height)';
       const titleIs = title => '(' + menu + ')?.querySelector(".quick-input-title")?.textContent.trim() === ' + q(title);

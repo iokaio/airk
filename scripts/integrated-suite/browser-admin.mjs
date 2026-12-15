@@ -280,8 +280,9 @@ export function restartedServiceStatus(page, action = 'stop') {
       '(?:Service restarted\\. Sign in again\\.|Service reachable\\. Sign-in required\\.)$')});
 }
 
-async function checkBrowserLifecycle(c, action) {
-  const label = action === 'restart' ? 'Stop for restart' : 'Stop AIRK Service';
+async function checkBrowserLifecycle(c) {
+  const action = 'stop';
+  const label = 'Stop AIRK Service';
   const step = (name, run, timeout) => browserStep('5.8 ' + action + ' ' + name, run, timeout);
   const cli = (name, args) => step(name, () => c.cli(args, {name:action + '-' + name}), 50_000);
   await step('open Service', () => open(c, 'service'));
@@ -292,7 +293,7 @@ async function checkBrowserLifecycle(c, action) {
   let requested = false;
   try {
     try {
-      await step('review action', () => button(c.page, action === 'restart' ? 'Review restart' : 'Review stop').click());
+      await step('review action', () => button(c.page, 'Stop the service…').click());
       const submit = button(c.page,label);
       assert.equal(await submit.isDisabled(), true, 'Lifecycle command was available before confirmation');
       const phrase = action + ' service';
@@ -469,8 +470,9 @@ export const adminCases = {
         button(scoring, 'Check again').click(),
       ]);
       successful({status: refreshed.status(), body: await refreshed.json()});
-      const setting = scoring.getByRole('checkbox', {name:'Sort passage search results', exact:true});
-      await poll(async () => await setting.isChecked() === changed.search_enabled, 'Displayed Search scoring setting');
+      const setting = scoring.getByRole('list', {name:'Local scoring settings', exact:true}).getByRole('listitem')
+        .filter({has: c.page.getByText('Sort passage search results', {exact:true})});
+      await setting.getByText(changed.search_enabled ? 'On' : 'Off', {exact:true}).waitFor();
       await c.capture('scoring-switched');
     } finally {
       await c.restore(async () => {
@@ -535,8 +537,7 @@ export const adminCases = {
     }
   },
   '5.8': async c => {
-    await checkBrowserLifecycle(c, 'stop');
-    await checkBrowserLifecycle(c, 'restart');
+    await checkBrowserLifecycle(c);
   },
   '5.9': async c => {
     const assertLocked = async (page, name) => {

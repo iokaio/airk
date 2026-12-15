@@ -116,7 +116,8 @@ test('browser Help controls use the isolated service and installed guides', {
     return JSON.parse(result.base64Encoded ? Buffer.from(result.body, 'base64').toString('utf8') : result.body);
   };
   const article = async id => {
-    await browser.observed(node('.help-article h1') + ' && new URLSearchParams(history.state?.help).get("guide") === ' + q(id));
+    await browser.observed(node('.help-article h1') + ' && location.hash.startsWith("#help?")'
+      + ' && new URLSearchParams(location.hash.slice("#help?".length)).get("guide") === ' + q(id));
     const call = last('search.call');
     assert.equal(call.request.tools_call.arguments.topic, id);
     const guide = nativeResult(await reply(call));
@@ -243,8 +244,7 @@ test('browser Help controls use the isolated service and installed guides', {
 
   await t.test('unknown guide refusals and index, Workbench and Management destinations', async () => {
     await home();
-    await browser.evaluate('history.pushState({help:"guide=fixture-missing-help-topic"}, "", location.pathname);'
-      + 'dispatchEvent(new PopStateEvent("popstate", {state:history.state}));');
+    await browser.call('Page.navigate', { url: entry.origin + helpPath + '#help?guide=fixture-missing-help-topic' });
     await browser.observed(node('.help-screen [role=alert]'));
     assert.match(await text('.help-screen [role=alert]'), /We couldn’t open this guide/);
     cleanHelp(await text('.help-screen'));
@@ -253,22 +253,26 @@ test('browser Help controls use the isolated service and installed guides', {
     await home();
 
     for (const [selector, label, route, topic] of [
-      ['.help-rail a', 'Workbench', 'projects'], ['.help-rail a', 'Management', 'index-library'],
+      ['.help-rail a', 'Workbench', 'projects'], ['.help-rail a', 'Management', 'overview'],
       ['.help-actions a', 'Open Indexes', 'index-library', 'index-folder'],
       ['.help-actions a', 'Open Workbench', 'projects', 'workbench-search'],
       ['.help-actions a', 'Open Agents', 'agents', 'connect-agent'],
       ['.help-actions a', 'Open Jobs and logs', 'activity', 'index-progress'],
       ['.help-actions a', 'Open Service and recovery', 'service', 'service-check'],
-      ['.help-actions a', 'Open Projects', 'overview', 'scope-which-index'],
+      ['.help-actions a', 'Open Projects', 'agents#agents?view=workspaces', 'scope-which-index'],
       ['.help-actions a', 'Open Record settings', 'records', 'workbench-record-settings'],
     ]) {
       if (topic) {
-        await browser.evaluate('history.pushState({help:' + q('guide=' + topic) + '}, "", location.pathname);'
-          + 'dispatchEvent(new PopStateEvent("popstate", {state:history.state}));');
+        await browser.call('Page.navigate', { url: entry.origin + helpPath + '#help?guide=' + encodeURIComponent(topic) });
         await article(topic);
       }
+      const destination = elementByText(selector, label);
+      const targetPath = '/admin/spaces/service/manage/' + route;
+      await browser.observed(destination);
+      assert.equal(await browser.evaluate('(' + destination + ').pathname + (' + destination + ').hash'), targetPath, label);
       await click(selector, label);
-      await browser.observed('location.pathname === ' + q('/admin/spaces/service/manage/' + route));
+      await browser.observed('location.pathname + location.hash === ' + q(targetPath));
+      if (topic === 'scope-which-index') await browser.observed(node('#workspace-defaults-heading'));
       await browser.call('Page.navigate', { url: entry.origin + helpPath });
       await browser.observed(node('.help-start-grid'));
     }
@@ -346,7 +350,7 @@ test('browser Help controls use the isolated service and installed guides', {
       await offline(false);
     }
     await click('#help-report-draft button', 'Reload projects');
-    const projectLinks = '#help-report-draft a[href$="/manage/help"]';
+    const projectLinks = '#help-report-draft a[aria-label^="Continue with this project, "]';
     await browser.observed(node(projectLinks));
     const page = await reply(last('catalog.page'));
     assert.equal(page.ok, true);
@@ -354,9 +358,11 @@ test('browser Help controls use the isolated service and installed guides', {
     assert.ok(projects.length, 'Seed a fictional project in the private instance first');
     assert.deepEqual(await browser.evaluate(nodes('#help-report-draft li > strong') + '.map(project=>project.textContent)'),
       projects.map(project => project.name));
+    const reportBookmark = '/admin/spaces/' + projects[0].id + '/manage/help#help?report=1';
+    assert.equal(await browser.evaluate(node(projectLinks) + '.getAttribute("href")'), reportBookmark);
     await click(projectLinks);
-    await browser.observed('location.pathname === ' + q('/admin/spaces/' + projects[0].id + '/manage/help')
-      + ' && ' + node('.help-screen'));
+    await browser.observed('location.pathname + location.hash === ' + q(reportBookmark)
+      + ' && ' + node('#project-help-report'));
     assert.ok(!last('workbench.feedback'), 'Choosing a project must not submit feedback');
   });
 });
