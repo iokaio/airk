@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { exerciseClaimSelections } from '../../../../scripts/ui-review/workbench-claims-journey.mjs';
 import { browserSkip, browserHarness } from '../../../ui/test/browserHarness.mjs';
+import { person, WORK_BUTTON, WORK_SAYS } from './editorPerson.mjs';
 
 const require = createRequire(import.meta.url);
 const { workbenchHtml } = require('../../out/workbench/webview.js');
@@ -992,6 +993,247 @@ test('editor review shows each planned and confirmed citation by indexed source 
     const visible = await browser.evaluate(outcome + '.innerText');
     assert.match(visible, /Decision saved with 1 citation\.\s+survey\.md · lines 12–13/);
     assert.ok(!visible.includes(nativeId) && !visible.includes(sent.id));
+  } finally { await browser.close(); }
+});
+
+
+const reviewFixture = () => {
+  const [folder, otherFolder] = indexes, binding = '14'.repeat(32), initial = initialState();
+  const sources = [
+    ['governing', 'Retry policy', 'retry-policy.md', folder, 'Retain the old scope until Stop is confirmed.'],
+    ['log', 'Recorded test output', 'run.log', otherFolder, 'Command: test retry\nExit: 0'],
+    ['candidate', 'Candidate implementation', 'runner.rs', folder, 'if stopped { switch_project(); }'],
+    ['manual', 'Witnessed manual', 'manual.docx', folder, 'Approved retry policy.'],
+  ].map(([id, label, path, owner, originalText], at) => ({
+    id, label, nativeId: String(at + 1).repeat(32), originalText, text: originalText, edit: 'original',
+    lines: { first: 1, last: 2 }, pinned: false, removed: false, origin: {
+      index_id: owner.id, source_root_id: owner.rootId, project_ids: [project], source_relative_path: path, publication: owner.publication,
+    },
+  }));
+  return { folder, otherFolder, binding, state: { ...initial, project, composer: { ...initial.composer, items: sources },
+    projects: [{ id: project, name: 'Harbor project', indexes: [] }],
+    reviewProjects: [{ id: project, name: 'Harbor project', binding, namespace: '13'.repeat(16), revision: 7,
+      members: [folder, otherFolder].map(index => ({ id: index.id, name: index.name,
+        roots: [{ id: index.rootId, path: index.root, missing: false }] })) }],
+  } };
+};
+
+async function openReviewForm(browser, t, route) {
+  await loadShell(browser, t);
+  const fixture = reviewFixture(), user = person(browser);
+  await emitter(browser)(fixture.state);
+  await user.press(navLink('Records'));
+  await user.press(`[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`);
+  await user.press(WORK_BUTTON(route));
+  await user.see('document.querySelector(".wk-review-work")?.checkVisibility()');
+  return { ...fixture, user };
+}
+
+const inputMessages = '[...document.querySelectorAll(\'.wk-review-work ul[aria-label="Required inputs"] button\')].filter(node => node.checkVisibility())';
+const requiredMessage = text => `(${inputMessages}.find(node => node.textContent.trim() === ${JSON.stringify(text)}))`;
+const reviewField = (family, name) => `document.querySelector('.wk-review-work [data-${family}-field="${name}"]')`;
+
+async function exerciseRequiredInputs(browser, user, family, steps, action, deviations = [], otherMessages = []) {
+  for (const [position, { name, message, value, select }] of steps.entries()) {
+    const remaining = steps.slice(position).map(step => step.message).filter(Boolean);
+    const actual = await browser.evaluate(`[...new Set(${inputMessages}.map(node => node.textContent.trim()))]`);
+    for (const missing of remaining) {
+      if (!actual.includes(missing) && !deviations.includes('Missing guidance: ' + missing)) deviations.push('Missing guidance: ' + missing);
+    }
+    for (const unexpected of actual.filter(text => !remaining.includes(text) && !otherMessages.includes(text))) {
+      deviations.push('Unexpected guidance before filling ' + name + ': ' + unexpected);
+    }
+    if (await browser.evaluate(`(${action})?.disabled !== true`)) deviations.push('Action enabled before filling ' + name);
+    const field = reviewField(family, name);
+    if (message && actual.includes(message)) {
+      await user.press(requiredMessage(message));
+      if (!await browser.evaluate(`document.activeElement === ${field}`)) deviations.push('Guidance did not focus ' + name);
+    }
+    if (select) await user.choose(field, value);
+    else if (value.length > 50) {
+      await user.press(field);
+      await browser.call('Input.insertText', { text: value });
+      await user.see(`${field}.value === ${JSON.stringify(value)}`);
+    } else await user.type(field, value);
+  }
+  return deviations;
+}
+
+const runFields = [
+  { name: 'title', message: 'Enter a review title.', value: 'Retry check' },
+  { name: 'source', message: 'Choose the governing source.', value: 'governing', select: true },
+  { name: 'log', message: 'Choose the run log.', value: 'log', select: true },
+  { name: 'scope', message: 'Describe the build, fixture and review scope.', value: 'Build 7' },
+  { name: 'followup', message: 'Enter the open follow-up.', value: 'Check delay' },
+  { name: 'author', message: 'Enter who is recording the review.', value: 'Harbor QA' },
+];
+const candidate = { name: 'candidate', message: 'Choose the candidate file.', value: 'candidate', select: true };
+for (const { flow, route, fields, action } of [
+  { flow: 'patch', route: 'Review a change against its evidence', fields: [...runFields.slice(0, 3), candidate, ...runFields.slice(3)], action: 'Record change review' },
+  { flow: 'hold', route: 'Check a recorded run’s result', fields: runFields, action: 'Record run review' },
+  { flow: 'worksheet', route: 'Check expected output',
+    fields: [{ name: 'log', message: 'Choose the indexed output log.', value: 'log', select: true }], action: 'Open output log' },
+]) {
+  test('SCR-05 names and focuses each required input for ' + route, { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    try {
+      const { user, otherFolder } = await openReviewForm(browser, t, route);
+      const actionButton = WORK_BUTTON(action);
+      const deviations = await exerciseRequiredInputs(browser, user, 'run', fields, actionButton);
+      await user.see(`${actionButton}?.disabled === false`);
+      if (flow === 'worksheet') {
+        await user.press(actionButton);
+        await user.see(`[...document.querySelectorAll('pre')].some(node => node.checkVisibility() && node.textContent.includes('Exit: 0'))`);
+      } else {
+        await user.choose(reviewField('run', 'index'), otherFolder.id);
+        const log = reviewField('run', 'log'), duplicateLog = 'Choose a different log from the governing source.';
+        await user.choose(log, 'governing');
+        await user.see(`${actionButton}.disabled && ${requiredMessage(duplicateLog)}`);
+        await user.press(requiredMessage(duplicateLog));
+        assert.equal(await browser.evaluate(`document.activeElement === ${log}`), true);
+        await user.choose(log, 'log');
+        if (flow === 'patch') {
+          const input = reviewField('run', 'candidate'), duplicate = 'Choose a candidate file distinct from the source and log.';
+          await user.choose(input, 'log');
+          await user.see(`${actionButton}.disabled && ${requiredMessage(duplicate)}`);
+          await user.press(requiredMessage(duplicate));
+          assert.equal(await browser.evaluate(`document.activeElement === ${input}`), true);
+          await user.choose(input, 'candidate');
+        }
+      }
+      await user.see(`${actionButton}?.disabled === false`);
+      assert.deepEqual(await browser.evaluate(`${inputMessages}.map(node => node.textContent.trim())`), []);
+      assert.equal(await browser.evaluate('posts.some(message => message.type === "review.call")'), false);
+      assert.deepEqual(deviations, []);
+    } finally { await browser.close(); }
+  });
+}
+
+const editorialFields = [
+  { name: 'subject', message: 'Enter the question or section.', value: 'Retry scope' },
+  { name: 'firstText', message: 'Describe the first option or current wording.', value: 'Switch now' },
+  { name: 'secondText', message: 'Describe the alternative or proposed wording.', value: 'Wait for Stop' },
+  { name: 'owner', message: 'Enter the decision owner or evidence summary.', value: 'Harbor QA' },
+  { name: 'rationale', message: 'Describe the rationale or scope of the evidence.', value: 'Keep scope' },
+  { name: 'source', message: 'Choose a governing source from this project.', value: 'governing', select: true },
+];
+const recorder = { name: 'author', message: 'Enter who is recording the review.', value: 'Harbor QA' };
+for (const { route, action, wording } of [
+  { route: 'Compare two options and record a decision', action: 'Save recommendation' },
+  { route: 'Review documentation wording', action: 'Accept wording', wording: true },
+]) {
+  test('SCR-05 names and focuses each required input for ' + route, { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    try {
+      const { user, otherFolder } = await openReviewForm(browser, t, route);
+      const preview = WORK_BUTTON('Review draft'), save = WORK_BUTTON(action);
+      const deviations = await exerciseRequiredInputs(browser, user, 'review', editorialFields, preview);
+      if (wording) {
+        // Drawing 45 and the control record require a distinct, qualified edited passage alongside the governing one.
+        const editedSource = reviewField('review', 'editedSource');
+        const guidance = `(${inputMessages}.find(node => /edited source|guide passage being edited/i.test(node.textContent)))`;
+        if (await browser.evaluate(`Boolean(${guidance})`)) {
+          await user.press(guidance);
+          if (!await browser.evaluate(`document.activeElement === ${editedSource}`)) deviations.push('Edited source guidance did not focus its field');
+        } else deviations.push('No missing-input guidance for the edited source');
+        if (!await browser.evaluate(`${preview}.disabled`)) deviations.push('Review draft enabled without an edited source');
+        await user.choose(editedSource, 'governing');
+        if (!await browser.evaluate(`${preview}.disabled`)) deviations.push('Review draft enabled when the edited and governing sources are the same');
+        if (!await browser.evaluate(`Boolean(${guidance})`)) deviations.push('No guidance to choose a distinct edited source');
+        await user.choose(editedSource, 'candidate');
+      }
+      await user.see(`${preview}?.disabled === false`);
+      await user.press(preview);
+      await user.see(`!!${save}`);
+      await exerciseRequiredInputs(browser, user, 'review', [recorder], save, deviations);
+      await user.choose(reviewField('review', 'index'), otherFolder.id);
+      await user.see(`${save}.disabled === false`);
+      assert.deepEqual(await browser.evaluate(`${inputMessages}.map(node => node.textContent.trim())`), []);
+      assert.equal(await browser.evaluate('posts.some(message => message.type === "review.call")'), false);
+      assert.deepEqual(deviations, []);
+    } finally { await browser.close(); }
+  });
+}
+
+test('SCR-05 names and focuses the witnessed run, each expected case input and both acceptance fields', { skip: browserSkip }, async t => {
+  const browser = await browserHarness();
+  try {
+    const { user, folder, binding } = await openReviewForm(browser, t, 'Review a witnessed test case');
+    const session = '34'.repeat(16), run = '56'.repeat(16), caseId = '78'.repeat(32);
+    const executable = '12'.repeat(32), fixtureHash = '34'.repeat(32);
+    const fixture = { index_id: folder.id, source_root_id: folder.rootId, source_relative_path: 'manual.docx',
+      publication: folder.publication.token, content_sha256: fixtureHash, lines: null };
+    const build = { artifact_sha256: executable, relative_path: 'render' };
+    const trailRow = { row: { id: run, index_id: folder.id, session_id: session, observed_at_ms: 1796925600000,
+      status: 'observed', witness: { kind: 'workbench_host', client: 'claude', observation_id: run },
+      event: { kind: 'case_witness', project_id: project, format: 'manuscript_docx', fixture, exit_code: 0, assertions: [] } } };
+    const trail = { schema: 'airk.workbench.trail-query/1', result: {
+      status: 'found', session_id: session, index_id: folder.id, events: [trailRow], gaps: [], next_cursor: null,
+    } };
+    const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '})); true');
+    async function post(type, predicate) {
+      const expression = 'posts.findLast(message => message.type === ' + JSON.stringify(type) + ' && ' + predicate + ')';
+      await user.see(expression);
+      return browser.evaluate(expression);
+    }
+    const read = async (predicate, data) => {
+      const request = await post('records.read', predicate);
+      await emit({ type: 'records.result', ticket: request.ticket,
+        result: { request, response: { structuredContent: data } } });
+    };
+    const reply = (request, result) => emit({ type: 'review.result', ticket: request.ticket, scope: binding, result });
+    // The first selectable run is discovered through the native session roster.
+    await user.press(WORK_BUTTON('Find recorded sessions'));
+    await read('message.tool === "workbench_trail_sessions"', {
+      schema: 'airk.workbench.trail-sessions/1', index_id: folder.id, sessions: [session], next_after: null, scan_limited: false,
+    });
+    await read('message.tool === "trail_query" && message.args.limit === 1', trail);
+    await user.press(WORK_BUTTON('Session 1'));
+    const runMessage = 'Choose a witnessed run with an available receipt.';
+    await user.press(requiredMessage(runMessage));
+    assert.equal(await browser.evaluate(`document.activeElement === ${reviewField('case', 'run')}`), true, 'run guidance focuses the witness finder');
+    await user.key('Enter');
+    await read('message.tool === "trail_query" && message.args.kinds?.[0] === "case_witness"', trail);
+    await user.press(requiredMessage(runMessage));
+    assert.equal(await browser.evaluate(`document.activeElement === ${reviewField('case', 'run')}`), true, 'once loaded, run guidance focuses the witness row');
+    await user.key('Enter');
+    const chosen = await post('review.call', 'message.intent.action === "read_case_run"');
+    assert.equal(chosen.intent.run, run);
+    await reply(chosen, { status: 'case_run_detail', run_id: run, availability: { status: 'qualified' },
+      receipt: { case_id: caseId, project_id: project, format: 'manuscript_docx', build, fixture,
+        output: { locator: 'run-output.docx', content_sha256: 'cd'.repeat(32) }, exit_code: 0, assertions: [] } });
+    await user.see(`${reviewField('case', 'build')}?.value === '' && ${reviewField('case', 'fixture')}?.value === ''`);
+    const qualify = WORK_BUTTON('Check this case'), accept = WORK_BUTTON('Accept this case');
+    const deviations = await exerciseRequiredInputs(browser, user, 'case', [
+      { name: 'source', message: 'Choose the indexed fixture.', value: 'manual', select: true },
+      { name: 'build', message: 'Enter the full expected executable SHA-256.', value: executable },
+      { name: 'fixture', message: 'Enter the full expected fixture SHA-256.', value: fixtureHash },
+      { name: 'present', message: 'Enter the text the output must contain on one line.', value: 'Harbor' },
+      { name: 'absent', message: 'Enter the text the output must not contain on one line.', value: 'Unsafe' },
+    ], qualify, [], ['Enter who is recording the decision.', 'Enter a coverage note.']);
+    const absent = reviewField('case', 'absent');
+    await user.type(absent, 'Harbor');
+    await user.see(`${qualify}.disabled && ${requiredMessage('Enter different text for the present and absent checks.')}`);
+    await user.press(requiredMessage('Enter different text for the present and absent checks.'));
+    assert.equal(await browser.evaluate(`document.activeElement === ${absent}`), true);
+    await user.type(absent, 'Unsafe');
+    await user.see(`${qualify}.disabled === false && ${accept}.disabled === true`);
+    await user.press(requiredMessage('Check this case.'));
+    assert.equal(await browser.evaluate(`document.activeElement === ${qualify}`), true);
+    await user.key('Enter');
+    const check = await post('review.call', 'message.intent.action === "qualify_case"');
+    assert.deepEqual([check.intent.inputs.source, check.intent.inputs.build, check.intent.inputs.fixture],
+      ['4'.repeat(32), executable, fixtureHash]);
+    await reply(check, { status: 'case_qualified', case_id: caseId, run_id: run });
+    await user.see(WORK_SAYS('Both observations recorded'));
+    await exerciseRequiredInputs(browser, user, 'case', [
+      { ...recorder, message: 'Enter who is recording the decision.' },
+      { name: 'note', message: 'Enter a coverage note.', value: 'One fixture' },
+    ], accept, deviations);
+    await user.see(`${accept}.disabled === false`);
+    assert.deepEqual(await browser.evaluate(`${inputMessages}.map(node => node.textContent.trim())`), []);
+    assert.equal(await browser.evaluate('posts.some(message => message.intent?.action === "accept_case")'), false);
+    assert.deepEqual(deviations, []);
   } finally { await browser.close(); }
 });
 
