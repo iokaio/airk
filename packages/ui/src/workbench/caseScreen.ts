@@ -6,7 +6,7 @@ import { caseReason, missingCaseAcceptInputs, missingCaseCheckInputs, reviewedCa
 import type { ContextItem } from './composeDraft';
 import { dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 type Run = Extract<ProjectDispositionOutcome, {
     status: 'case_run_detail';
 }>;
@@ -36,6 +36,7 @@ export function createCaseReview<N, Project extends {
         witnessedRuns?: {
             session: string;
             index?: string;
+            admitted?: boolean;
             read(binding: CaseTrailBinding, cursor?: string): Promise<TrailQueryOutcome>;
         };
         search(): void;
@@ -52,7 +53,7 @@ export function createCaseReview<N, Project extends {
         const [list, setList] = useState<ReturnType<typeof witnessedRunPage>>();
         const [listing, setListing] = useState(false), [listProblem, setListProblem] = useState('');
         const listScope = (() => {
-            if (!props.witnessedRuns || !index) return;
+            if (!props.witnessedRuns || props.witnessedRuns.admitted === false || !members.some(member => member.id === index)) return;
             try { return JSON.stringify(projectSelection(project, [index])); }
             catch { return; }
         })();
@@ -68,8 +69,8 @@ export function createCaseReview<N, Project extends {
         const [busy, setBusy] = useState(false), [message, setMessage] = useState<ReviewFeedback>('');
         const [editing, setEditing] = useState(true), [inspect, setInspect] = useState(false);
         const generation = useRef(0), attempt = useRef<SaveAttempt['current']>();
-        useReviewWork(host, !!attempt.current?.recovery || busy || (!savedNote && !!(author.trim() || note.trim() ||
-            fixtureKey || Object.values(inputs).some(Boolean))));
+        const hasDraft = !!(author.trim() || note.trim() || fixtureKey || Object.values(inputs).some(Boolean));
+        useReviewWork(host, !!attempt.current?.recovery || busy || (!savedNote && hasDraft));
         const sources = props.items.filter(item => {
             const origin = item.evidence.origin;
             return !item.evidence.removed && 'index_id' in origin && origin.index_id === index && origin.project_ids.includes(project.id);
@@ -170,6 +171,12 @@ export function createCaseReview<N, Project extends {
             return () => { generation.current++; stop(); window.removeEventListener('pagehide', clear); };
         }, []);
         useLayoutEffect(() => { invalidate(); }, [fixture?.key, fixtureOrigin?.publication.token]);
+        useReviewAdmission(host, project, attempt, unconfirmed => {
+            closeList(); closeDisclosure();
+            setRun(''); setRecord('');
+            if (!members.some(member => member.id === index)) setIndex('');
+            setMessage(unconfirmed ? reviewFoldersChanged : '');
+        });
         function call(id: string, request: DispositionAction) {
             return projectDisposition(project.id, { selection: projectSelection(project, [index]), index_id: index, id, request });
         }
@@ -380,7 +387,8 @@ export function createCaseReview<N, Project extends {
                     props.witnessedRuns ? fragment(
                         h('button', { type: 'button', 'data-case-field': list?.runs.length ? undefined : 'run',
                             disabled: listing || !listScope, onClick: () => void listRuns() }, 'Find witnessed runs'),
-                        !listScope && h('p', null, 'Choose an available folder to read witnessed runs.'),
+                        !listScope && h('p', null, props.witnessedRuns.admitted === false
+                            ? 'Choose a current recorded session.' : 'Choose an available folder to read witnessed runs.'),
                         listing && h('p', { role: 'status', tabIndex: -1,
                             'data-case-field': list?.runs.length ? undefined : 'run' }, 'Finding witnessed runs…'),
                         listProblem && h('p', { role: 'alert' }, listProblem),
@@ -407,7 +415,7 @@ export function createCaseReview<N, Project extends {
                                 onInput: e => { closeDisclosure(); setRun(e.currentTarget.value); } })),
                         h("button", { "data-case-action": "open", disabled: !recordId(run),
                             onClick: () => showRun(run) }, "Open witnessed receipt")),
-                    witness && !summary && fragment(h("p", null,
+                    (witness || hasDraft) && !summary && fragment(witness && h("p", null,
                             "Check the expected inputs against the run of ",
                             h("code", null, witness.build.relative_path),
                             " for ", witnessedFormat(witness.format), "."),

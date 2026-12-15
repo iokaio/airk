@@ -95,6 +95,113 @@ test('SCR-05 opens a scoped Records table from the rail and drops a late filtere
   }
 });
 
+
+for (const condition of ['running', 'stopped', 'reading']) {
+  test('SCR-05 Records removes revoked details · ' + condition, { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    t.after(() => browser.close());
+    await loadShell(browser, t);
+    const user = person(browser);
+    const ref = { class: 'brief', id: '42'.repeat(16) };
+    const members = indexes.slice(0, 2).map(index => ({
+      id: index.id, name: index.name, roots: [{ id: index.rootId, path: index.root, missing: false }],
+    }));
+    const state = (revoked = false, stopped = false) => {
+      const selected = revoked ? members.slice(1) : members;
+      return { ...initialState(), project, projects: [{ id: project, name: 'Coastal Atlas', indexes: selected }],
+        reviewProjects: [{ id: project, name: 'Coastal Atlas', binding: (revoked ? '76' : '56').repeat(32),
+          namespace: '12'.repeat(16), revision: revoked ? 2 : 1, members: selected }],
+        ...(stopped && { step: { id: 'start' } }) };
+    };
+    const post = view => 'posts.findLast(msg => msg.type === "records.read" && msg.args.view === ' + JSON.stringify(view) + ')';
+    const reply = async (request, packet) => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'records.result', ticket: request.ticket, result: {request, response: {structuredContent: packet}},
+    }) + '})); true');
+    const recordTitle = 'Title from the revoked folder';
+    const recordText = 'Full note from the revoked folder';
+    await emitter(browser)(state());
+    await user.press(navLink('Records'));
+    await user.see(post('project_list'));
+    await reply(await browser.evaluate(post('project_list')), { schema: 'airk.workbench.read-work-list/2', result: {
+      project_id: project, disclosure: 'full_text', next_cursor: null,
+      records: [{status: 'found', index_id: members[0].id, ref, record: {title: recordTitle}}],
+    } });
+    const link = 'document.querySelector(\'table[aria-label="Saved records"] a\')';
+    await user.press(link);
+    await user.see(post('detail'));
+    const detail = await browser.evaluate(post('detail'));
+    const answer = () => reply(detail, { schema: 'airk.workbench.read-work/1', result: {
+      status: 'found', ref, view: 'detail', disclosure: 'full_text', references: [], next_cursor: null,
+      record: {full_text: {body: {class: 'brief', text: recordText}}},
+    } });
+    if (condition !== 'reading') {
+      await answer();
+      await user.see(WORK_SAYS(recordText));
+    }
+    if (condition === 'running') {
+      await browser.evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw Error("Clipboard denied"); } } })');
+      await user.press(WORK_BUTTON('Copy shown results'));
+      const copy = 'posts.find(msg => msg.type === "records.copy")';
+      await user.see(copy);
+      const { ticket } = await browser.evaluate(copy);
+      await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+        type: 'records.result', ticket, result: recordTitle,
+      }) + '})); true');
+      await user.see('document.querySelector("textarea[aria-label=\'Shown results\']")?.value === ' + JSON.stringify(recordTitle));
+    }
+    await emitter(browser)(state(true, condition === 'stopped'));
+    if (condition === 'stopped') await user.see(WORK_BUTTON('Start service'));
+    if (condition === 'reading') await answer();
+    await user.see(`!document.querySelector('[aria-label="Selected record"]')`);
+    assert.equal(await browser.evaluate(WORK_SAYS(recordTitle)), false);
+    assert.equal(await browser.evaluate(WORK_SAYS(recordText)), false);
+    assert.equal(await browser.evaluate('!!document.querySelector("textarea[aria-label=\'Shown results\']")'), false);
+    assert.equal(await browser.evaluate('posts.filter(msg => msg.type === "records.read" && msg.args.view === "detail").length'), 1);
+  });
+}
+
+
+for (const condition of ['running', 'stopped', 'reading']) {
+  test('SCR-05 Activity removes revoked sessions · ' + condition, { skip: browserSkip }, async t => {
+    const browser = await browserHarness();
+    t.after(() => browser.close());
+    await loadShell(browser, t);
+    const user = person(browser), session = '63'.repeat(16);
+    const [removed, remaining] = indexes.map(index => ({
+      id: index.id, name: index.name, roots: [{ id: index.rootId, path: index.root, missing: false }],
+    }));
+    const show = (changed = false) => emitter(browser)({ ...initialState(), project,
+      reviewProjects: [{id: project, name: 'Coastal Atlas', binding: (changed ? '76' : '56').repeat(32),
+        namespace: '12'.repeat(16), revision: changed ? 2 : 1, members: changed ? [remaining] : [removed, remaining]}],
+      ...(changed && condition === 'stopped' && { step: { id: 'start' } }),
+    });
+    const post = tool => 'posts.findLast(msg => msg.type === "records.read" && msg.tool === ' + JSON.stringify(tool) + ')';
+    const response = (request, structuredContent) => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+      type: 'records.result', ticket: request.ticket, result: {request, response: {structuredContent}},
+    }) + '})); true');
+    await show();
+    await user.press(navLink('Activity'));
+    await user.see(post('workbench_trail_sessions'));
+    await response(await browser.evaluate(post('workbench_trail_sessions')), {
+      schema: 'airk.workbench.trail-sessions/1', index_id: removed.id, sessions: [session], next_after: null, scan_limited: false,
+    });
+    await user.press(WORK_BUTTON('Session 1'));
+    await user.see('posts.findLast(msg => msg.tool === "trail_query" && !msg.args.limit)');
+    const read = await browser.evaluate('posts.findLast(msg => msg.tool === "trail_query" && !msg.args.limit)');
+    const timeline = 'document.querySelector(\'[aria-label="Activity timeline"]\')';
+    const reply = () => response(read, { schema: 'airk.workbench.trail-query/1', result: { index_id: removed.id, session_id: session,
+      events: [], next_cursor: null, gaps: [], unavailable: [], status: 'found', client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline' } });
+    if (condition !== 'reading') {
+      await reply();
+      await user.see(timeline + '?.querySelector("details")');
+    }
+    await show(true);
+    if (condition === 'reading') await reply();
+    await user.see('!' + timeline);
+    assert.equal(await browser.evaluate('!!document.querySelector(\'[aria-label="Recorded sessions"] table,table[aria-label="Recorded sessions"]\')'), false);
+  });
+}
+
 test('SCR-05 Activity reads one recorded session and a case chooses a witnessed run without filling expected hashes',
   { skip: browserSkip }, async t => {
     const browser = await browserHarness();
@@ -175,6 +282,16 @@ test('SCR-05 Activity reads one recorded session and a case chooses a witnessed 
       assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("input[data-case-field=build],input[data-case-field=fixture]")].map(input => input.value)'), ['', '']);
       assert.equal(await browser.evaluate('document.querySelector("input[data-case-field=run],input[data-case-field=record]")'), null);
       await capture('witness-selected');
+      const user = person(browser), draft = 'a'.repeat(64), build = 'document.querySelector("input[data-case-field=build]")';
+      await user.type(build, draft);
+      const remaining = indexes[1];
+      await emitter(browser)({ ...base, project, step: { id: 'start' },
+        reviewProjects: [{ id: project, name: 'Coastal Atlas', binding: '76'.repeat(32), namespace: '12'.repeat(16), revision: 2,
+          members: [{ id: remaining.id, name: remaining.name, roots: [{ id: remaining.rootId, path: remaining.root, missing: false }] }] }] });
+      await user.see(WORK_BUTTON('Start service'));
+      await user.see(build + '?.value === ' + JSON.stringify(draft));
+      assert.equal(await browser.evaluate('document.querySelector("main")?.innerText.includes("manual.docx")'), false);
+      assert.equal(await browser.evaluate(buttonNamed('Find witnessed runs') + '?.disabled'), true);
     } finally { await browser.close(); }
   });
 
@@ -993,6 +1110,14 @@ test('editor review shows each planned and confirmed citation by indexed source 
     const visible = await browser.evaluate(outcome + '.innerText');
     assert.match(visible, /Decision saved with 1 citation\.\s+survey\.md · lines 12–13/);
     assert.ok(!visible.includes(nativeId) && !visible.includes(sent.id));
+    const other = indexes[1];
+    await emit({ type: 'state', state: { ...fixture, step: { id: 'start' },
+      reviewProjects: [{ ...fixture.reviewProjects[0], binding: '76'.repeat(32), revision: 8,
+        members: [{ id: other.id, name: other.name, roots: [{ id: other.rootId, path: other.root, missing: false }] }] }],
+    } });
+    await browser.observed('!' + outcome);
+    assert.equal(await browser.evaluate(area + '?.innerText.includes("survey.md")'), false);
+    assert.equal(await browser.evaluate(area + '.querySelector("textarea").value'), 'Retain the tide measurement');
   } finally { await browser.close(); }
 });
 

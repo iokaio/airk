@@ -175,6 +175,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly transfers = new RecordTransfers();
     private readonly imports = new RecordImports();
     private recordPageEpoch = 0;
+    private recordScopeGeneration = 0;
     private reviewWorkProject?: string;
     private readonly reviews = new ScopedReviewOperations({
         current: projectId => {
@@ -388,6 +389,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
      * goes on, and is followed to its end without showing what it says about folders that this window left.
      */
     private scopeChanged(): void {
+        this.recordScopeGeneration++;
+        this.recordPageEpoch++;
+        this.transfers.clear();
         const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.deps.host.windowScope.managementSelection?.();
         const running = this.composerHasActiveTurn(), searching = busy && !this.scopeBusy;
         this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
@@ -2007,7 +2011,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const currentReview = reviewProjects.find(row => row.id === project);
         if (scope && currentReview) this.dropImport(this.imports.reconcile(currentReview, scope));
         void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects,
-            recordTransferNotice: this.transfers.notice(project), recordImportRecovery: project && this.imports.recovery(project),
+            recordScopeGeneration: this.recordScopeGeneration, recordTransferNotice: this.transfers.notice(project), recordImportRecovery: project && this.imports.recovery(project),
             projects: this.tree.projectIndexes(), project, step: this.step(), elsewhere: this.state.results.filter(row => !this.inWindow(row)).map(row => row.id),
             composer: { ...this.state.composer, folders, folder: this.folder() },
             exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });

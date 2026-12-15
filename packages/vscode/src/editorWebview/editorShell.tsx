@@ -225,12 +225,14 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const heading = useRef<HTMLHeadingElement | null>(null);
   const c = state.composer, items = c.items.map(asItem), included = items.filter(item => !item.evidence.removed);
   const liveReviewProject = state.reviewProjects?.find(row => row.id === state.project);
-  const lastReviewProject = useRef(liveReviewProject);
-  if (liveReviewProject) lastReviewProject.current = liveReviewProject;
-  else if (state.step?.id !== 'start' || (state.project && state.project !== lastReviewProject.current?.id)) {
-    lastReviewProject.current = undefined;
-  }
-  const reviewProject = liveReviewProject ?? lastReviewProject.current;
+  const lastReview = useRef<{ project: NonNullable<typeof liveReviewProject>; generation?: number }>();
+  if (liveReviewProject) lastReview.current = { project: liveReviewProject, generation: state.recordScopeGeneration };
+  else if (state.project && state.project !== lastReview.current?.project.id) lastReview.current = undefined;
+  const retained = lastReview.current;
+  const reviewProject = liveReviewProject ?? (retained && (
+    state.step?.id === 'start' && retained.generation === state.recordScopeGeneration ? retained.project
+      : { ...retained.project, members: [] }
+  ));
   // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
   const packet = c.preview?.request && !c.preview.blocked ? c.preview.request.packet_id : undefined;
   const seen = useRef<string>();

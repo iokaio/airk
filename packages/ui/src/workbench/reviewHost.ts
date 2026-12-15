@@ -38,6 +38,7 @@ export interface ReviewHost<N, Project extends {id: string}> {
   hooks: Hooks;
   workbench: Pick<ReturnType<typeof workbenchComponents<N>>, 'Source'> & ReturnType<typeof caseReviewComponents<N>>
     & ReturnType<typeof editorialComponents<N>> & ReturnType<typeof runReviewComponents<N>>;
+  admission?(project: Project): string;
   composerIndexes(project: Project): readonly {id: string; name: string}[];
   projectSelection(project: Project, indexes: string[]): WindowScopeSelection;
   projectDisposition: ReviewOperation;
@@ -119,6 +120,23 @@ export function useReviewWork<N, Project extends { id: string }>(host: ReviewHos
     return () => host.reviewWork?.(key.current, false);
   }, [pending]);
 }
+
+/** Drop owner results and in-flight replies, while leaving fields typed by the reader alone. */
+export function useReviewAdmission<N, Project extends { id: string }>(
+  host: ReviewHost<N, Project>, project: Project, attempt: SaveAttempt, clear: (unconfirmed: boolean) => void,
+) {
+  const scope = host.admission?.(project) ?? project.id;
+  const previous = host.hooks.useRef(scope);
+  host.hooks.useLayoutEffect(() => {
+    if (previous.current === scope) return;
+    previous.current = scope;
+    const unconfirmed = !!attempt.current?.recovery;
+    attempt.current = undefined;
+    clear(unconfirmed);
+  }, [scope]);
+}
+
+export const reviewFoldersChanged = 'The folders changed. Check Records in the original folders before saving again.';
 
 /** Retain the request identity only while the owning selection and exact save contents match. */
 export function saveProjectReview<N, Project extends {id: string}>(

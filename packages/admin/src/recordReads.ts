@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WorkbenchExportPage, WorkReadClass, WorkReadRef } from '../../contracts-gen/i3';
 import type { ProjectWorkList, ProjectWorkOmission } from '../../contracts-gen/workbench_reads';
+import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { recordId } from '../../ui/src/workbench/disposition';
 import { array, fields, relativePath, string } from '../../ui/src/workbench/search';
 import type { ProjectSpace } from './projectSpace';
@@ -17,6 +18,24 @@ export const RECORD_CLASSES = [
   ['reusable_read_plan', 'Reusable read plan'],
 ] as const satisfies readonly (readonly [WorkReadClass, string])[];
 export type KnownSpace = Exclude<ProjectSpace, { state: 'not_found' }>;
+type Admission = Pick<KnownSpace, 'id' | 'namespace' | 'revision'> & { binding?: string; members: readonly {
+  id: string; state?: string; roots: readonly { id: string; path: string; missing: boolean }[];
+}[] };
+
+/** Retained results may include citations from any folder admitted to the read. */
+export function recordScope(project: Admission) {
+  const members = project.members.map(member => JSON.stringify([member.id, member.state,
+    member.roots.map(root => JSON.stringify([root.id, root.path, root.missing])).sort()])).sort();
+  return JSON.stringify([project.id, project.namespace, project.revision, project.binding, members]);
+}
+
+export function admittedReviewItems(project: Admission, items: readonly ContextItem[]) {
+  const admitted = items.filter(({ evidence: { origin } }) => 'index_id' in origin &&
+    project.members.some(member => member.id === origin.index_id && (member.state ?? 'catalogued') === 'catalogued'
+      && member.roots.some(root => root.id === origin.source_root_id && !root.missing)));
+  return admitted.length === items.length ? items : admitted;
+}
+
 export type RecordAddress = { indexId: string; ref: WorkReadRef };
 export type RecordDisplay = RecordAddress & { title: string; owner?: string; status: 'found' | 'expired' | 'not_found';
   location?: string; citations: string[] };

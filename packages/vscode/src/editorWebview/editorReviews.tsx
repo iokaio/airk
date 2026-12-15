@@ -10,7 +10,7 @@ import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../../ui/src/
 import { reviewPresentation, type ReviewHost } from '../../../ui/src/workbench/reviewHost';
 import { createRunEvidenceReview } from '../../../ui/src/workbench/runEvidenceScreen';
 import { runLabels, type RunFlow, type TurnReport } from '../../../ui/src/workbench/runReview';
-import type { RecordRead, KnownSpace } from '../../../admin/src/recordReads';
+import { recordScope, type RecordRead, type KnownSpace } from '../../../admin/src/recordReads';
 import { RecordedActivity, readRecordedTrail, type RecordedSession } from '../../../admin/src/RecordedActivity';
 import type { ReviewIntent, ReviewListMessage, ReviewListResult, ReviewMessage, ReviewProject } from '../workbench/reviewIntents';
 
@@ -74,7 +74,7 @@ export function editorReviewHost(project: ReviewProject | (() => ReviewProject),
     const host:ReviewHost<JSX.Element,ReviewProject>={
         h:element, fragment:(...children)=>h(Fragment,null,...children), component:(view,props)=>h(view,props),
         hooks:{useState,useRef,useLayoutEffect},workbench:reviewPresentation<JSX.Element>(element),
-        composerIndexes:project=>project.members,
+        admission: recordScope, composerIndexes:project=>project.members,
         projectSelection:(project,indexes)=>({namespace:project.namespace,expected_catalog_revision:project.revision,project_ids:[project.id],index_ids:indexes}),
         verifyReviewWrites: true, reviewWork,
         onSessionChange:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);},
@@ -124,21 +124,22 @@ export function editorReviewHost(project: ReviewProject | (() => ReviewProject),
         };}};
 }
 
-export function EditorReview(props:{view:ReviewView; project:ReviewProject; items:ContextItem[];
+export function EditorReview(props:{view:ReviewView; project:ReviewProject; items:readonly ContextItem[];
     send: Parameters<typeof editorReviewHost>[2]; search():void;
     owner(name:string):void; activity(value:JSX.Element|undefined):void; next():void;
     add(item:ContextItem):boolean; update(item:ContextItem):void; report?:TurnReport;
-    openRecord?(id: string): void; findDecisions?(): void; visible?: boolean; witness?: { project: KnownSpace; read: RecordRead };
+    openRecord?(id: string): void; findDecisions?(): void; visible?: boolean; offline?: boolean; witness?: { project: KnownSpace; read: RecordRead };
     reviewWork?: ReviewHost<JSX.Element, ReviewProject>['reviewWork'] }) {
     const items=useRef(props.items); items.current=props.items;
     const selected = useRef(props.project); selected.current = props.project;
     const views=useMemo(()=>editorReviewHost(()=>selected.current,()=>items.current,props.send,props.reviewWork),[props.project.id]);
     useLayoutEffect(views.listen,[views]);
-    const [session, setSession] = useState<RecordedSession>();
+    const [session, setSession] = useState<RecordedSession & { admission: string }>();
     const [visited, retainSession] = useState<RecordedSession[]>([]);
+    const admission = recordScope(props.project);
     const sessionKey = (row: RecordedSession) => row.index + '/' + row.id;
     function selectSession(next: RecordedSession) {
-        setSession(next);
+        setSession({ ...next, admission });
         retainSession(previous => previous.some(row => sessionKey(row) === sessionKey(next)) ? previous : [...previous, next]);
     }
     const common={project:props.project,items:props.items,search:props.search,add:props.add,update:props.update,openRecord:props.openRecord};
@@ -149,13 +150,15 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
         if (!witness) return null;
         return <>
             {props.findDecisions && <button type="button" onClick={props.findDecisions}>Find saved decisions</button>}
-            <RecordedActivity project={witness.project} readTool={witness.read} chooseSession={selectSession} visible={props.visible}/>
+            <RecordedActivity project={witness.project} readTool={witness.read} chooseSession={selectSession} visible={props.visible} paused={props.offline}/>
             {visited.map(row => {
-                const active = props.visible && session && sessionKey(session) === sessionKey(row);
+                const active = !!props.visible && !!session && sessionKey(session) === sessionKey(row);
+                const admitted = session?.admission === admission
+                    && props.project.members.some(member => member.id === row.index && member.roots.length);
                 return <div key={sessionKey(row)} hidden={!active}>
                     {h(views.case, { ...common, active, report: props.activity,
-                        witnessedRuns: { index: row.index, session: row.id, async read(binding, cursor) {
-                            if (!active || binding.project !== witness.project.id || binding.index !== row.index || binding.session !== row.id)
+                        witnessedRuns: { index: row.index, session: row.id, admitted, async read(binding, cursor) {
+                            if (!active || !admitted || props.offline || binding.project !== witness.project.id || binding.index !== row.index || binding.session !== row.id)
                                 throw Error('Choose the current recorded session.');
                             const { trail } = await readRecordedTrail(witness.project, row, { kinds: ['case_witness'], cursor }, witness.read);
                             return trail.result;

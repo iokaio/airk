@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, missingRunInputs, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createRunEvidenceReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -63,6 +63,12 @@ export function createRunEvidenceReview<N, Project extends {
             }
         }
         const [recovered, setRecovered] = useState<string>();
+        useReviewAdmission(host, project, attempt, unconfirmed => {
+            sequence.current++;
+            setBusy(false); setInspecting(undefined); setSaved(undefined); setRecovered(undefined);
+            if (!members.some(member => member.id === index)) setIndex('');
+            setMessage(unconfirmed ? reviewFoldersChanged : '');
+        });
         function set(field: keyof RunDraft, value: string) { setDraft(old => ({ ...old, [field]: value })); setMessage(''); }
         async function save() {
             if (!ready || busy || flow === 'worksheet')

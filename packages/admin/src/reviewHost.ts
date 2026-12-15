@@ -7,6 +7,7 @@ import { reviewPresentation, type ReviewHost } from '../../ui/src/workbench/revi
 import { callProject } from './api';
 import { browserResult, composerIndexes, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
+import { recordScope } from './recordReads';
 import { onSessionChange } from './session';
 import { RECORD_SETTINGS } from './browserRoutes';
 
@@ -22,6 +23,6 @@ export const reviewHost: ReviewHost<JSX.Element, KnownSpace> = {
   component: (view, props) => h(view, props),
   hooks: {useLayoutEffect, useRef, useState},
   workbench: reviewPresentation<JSX.Element>(element),
-  composerIndexes, projectSelection, projectDisposition, onSessionChange, verifyReviewWrites: true,
+  admission: recordScope, composerIndexes, projectSelection, projectDisposition, onSessionChange, verifyReviewWrites: true,
   recordSettingsHref: RECORD_SETTINGS,
 };

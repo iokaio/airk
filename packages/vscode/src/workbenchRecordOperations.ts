@@ -149,7 +149,7 @@ export class RecordImports {
     private roots(project: ReviewProject, index: string): string | undefined {
         const roots = project.members.find(member => member.id === index)?.roots;
         return roots?.length && roots.every(root => !root.missing)
-            ? JSON.stringify([project.namespace, roots.map(root => root.id).sort()]) : undefined;
+            ? JSON.stringify([project.namespace, roots.map(root => JSON.stringify([root.id, root.path])).sort()]) : undefined;
     }
 
     reconcile(project: ReviewProject, selection: WindowSelection): boolean {

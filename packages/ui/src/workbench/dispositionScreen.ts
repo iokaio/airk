@@ -2,7 +2,7 @@
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
@@ -133,6 +133,13 @@ export function createProjectDispositions<N, Project extends {
             setSummary(undefined);
             setSavedEvidence(undefined);
         }
+        useReviewAdmission(host, project, attempt, unconfirmed => {
+            clear();
+            picked.current++;
+            setRecord(''); setChoiceList([]); setSaved(undefined); setCursor(undefined); setListPages([]);
+            if (!members.some(member => member.id === index)) setIndex('');
+            setMessage(unconfirmed ? reviewFoldersChanged : '');
+        });
         /** Another choice ends the read of the one before it. A save goes on and still says what came of it. */
         function leave() {
             picked.current++;

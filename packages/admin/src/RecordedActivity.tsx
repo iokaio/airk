@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { TrailQuery, TrailQueryResult } from '../../contracts-gen/workbench_reads';
 import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { recordId } from '../../ui/src/workbench/disposition';
-import type { KnownSpace, RecordRead } from './recordReads';
+import { recordScope, type KnownSpace, type RecordRead } from './recordReads';
 import { searchBody } from '../../ui/src/workbench/search';
 import { renderTrailPage, shownTrailText, trailReadStatus } from '../../ui/src/workbench/runActivity';
 import { recordPresentation as ui, workbenchReadProblem } from './RecordsPage';
@@ -57,19 +57,23 @@ export function RecordedActivity({ project, chooseSession, visible = true, pause
   const members = project.members.filter(member => member.roots.length);
   const [folder, setFolder] = useState('');
   const index = members.some(member => member.id === folder) ? folder : members[0]?.id ?? '';
-  const [selected, setSelected] = useState('');
+  const [selectedRun, setSelected] = useState('');
   const [readProblem, setReadProblem] = useState('');
   const [pending, setPending] = useState(false);
-  const [observations, setObservations] = useState<Awaited<ReturnType<typeof readRecordedTrail>>[]>([]);
-  const [roster, setRoster] = useState<Roster>();
+  const [retainedObservations, setObservations] = useState<Awaited<ReturnType<typeof readRecordedTrail>>[]>([]);
+  const [retainedRoster, setRoster] = useState<Roster>();
   const [shown, setShown] = useState(PAGE_SIZE);
   const [annotations, setAnnotations] = useState<Record<string, SessionRow>>({});
   const [listProblem, setListProblem] = useState<{message: string; after?: string}>();
   const [listing, setListing] = useState(false);
   const generation = useRef(0), rosterGeneration = useRef(0), reading = useRef<string>(), listingNow = useRef(false);
   const loaded = useRef('');
+  const scope = JSON.stringify([recordScope(project), index]);
   const activeScope = useRef('');
-  const scope = JSON.stringify([project.id, project.namespace, project.revision, project.members, index]);
+  const admits = activeScope.current === scope;
+  const selected = admits ? selectedRun : '';
+  const observations = admits ? retainedObservations : [];
+  const roster = admits ? retainedRoster : undefined;
   const pendingAnnotations = useRef(new Map<string, Promise<SessionRow>>());
   const copyTicket = useRef(0);
   const [copyNotice, setCopyNotice] = useState('');
@@ -209,7 +213,7 @@ export function RecordedActivity({ project, chooseSession, visible = true, pause
     {roster ? <>
       {roster.ids.length ? ui.CompactTable({ label: 'Recorded sessions', rows: roster.ids.slice(0, shown), key: id => id, columns: [
         { label: 'Run', cell: id => <button type="button" aria-pressed={selected === id}
-          onClick={() => chooseSession ? chooseSession({ index, id }) : void read(id)}>Session {roster.ids.indexOf(id) + 1}</button> },
+          disabled={paused} onClick={() => chooseSession ? chooseSession({ index, id }) : void read(id)}>Session {roster.ids.indexOf(id) + 1}</button> },
         { label: 'Agent', cell: id => annotations[id]?.agent ?? (annotations[id] ? 'Agent unavailable' : 'Checking…') },
         { label: 'Folder', cell: () => members.find(member => member.id === index)?.name ?? '' },
         { label: 'Started', cell: id => {

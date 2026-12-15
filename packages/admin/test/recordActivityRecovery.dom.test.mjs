@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
-import { indexes, project, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, project, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, withWorkbench } from './workbenchFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 40_000 };
@@ -190,6 +190,52 @@ const recordRow = { status: 'found', index_id: indexes[0].id, ref: decisionRef,
   record: { title: recordName, citations: [], full_text: null } };
 const projectList = (project_id, records) => packet({ schema: 'airk.workbench.read-work-list/2',
   result: { project_id, records, disclosure: 'titles_only', next_cursor: null } });
+
+
+for (const condition of ['running', 'stopped', 'reading']) {
+  test('Records forgets a revoked bookmark and its export · ' + condition, options, async () => {
+    const late = Promise.withResolvers(), requested = Promise.withResolvers();
+    let revoked = false, detailReads = 0;
+    const text = 'Private note in the removed folder';
+    try {
+      await withWorkbench(page('records') + '/' + decisionRef.id, async ({ browser, user }) => {
+        await requested.promise;
+        if (condition !== 'reading') {
+          await user.press(MAIN_BUTTON('Open saved decision'));
+          await user.see(mainSays(text));
+          await user.press(MAIN_BUTTON('Export record…'));
+          await user.press(MAIN_BUTTON('Review record export'));
+          await user.see(MAIN_BUTTON('Download record'));
+        }
+        revoked = true;
+        await browser.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
+        await user.see(`!document.querySelector('select option[value="${indexes[0].id}"]')`);
+        late.resolve();
+        await user.see(`!document.querySelector('[aria-label="Selected record"],[aria-label="Export record"]')`);
+        assert.equal(await browser.evaluate(mainSays(recordName)), false);
+        assert.equal(await browser.evaluate(mainSays(text)), false);
+        assert.equal(detailReads, 1);
+      }, (operation, body) => {
+        if (operation === 'project.describe' && revoked) return describe(indexes.slice(1, 2), { catalog_revision: 8 });
+        if (operation === 'workbench.record.details') {
+          detailReads++;
+          requested.resolve();
+          const reply = { schema: 'airk.workbench.read-work/1', result: { status: 'found', ref: decisionRef,
+            view: 'detail', disclosure: 'full_text', references: [], next_cursor: null,
+            record: { full_text: { body: { class: 'decision', text } } } } };
+          return condition === 'reading' ? late.promise.then(() => reply) : reply;
+        }
+        if (operation === 'search.call' && body.method?.tools_call?.arguments.view === 'project_list' && !(revoked && condition === 'stopped'))
+          return projectList(project, revoked ? [] : [recordRow]);
+        if (operation === 'search.call' && body.method?.tools_call?.tool === 'workbench_records_preview')
+          return packet({ scope_identity: scopeIdentity, items: [{ ...decisionRef, index_id: indexes[0].id,
+            kind: 'record', snapshot, title: recordName }] });
+      }, ({ operation }) => {
+        if (operation === 'search.call' && revoked && condition === 'stopped') return unavailable;
+      });
+    } finally { late.resolve(); }
+  });
+}
 
 test('A lost primary export reply and a second press require a fresh review', options, async t => {
   const held = Promise.withResolvers();

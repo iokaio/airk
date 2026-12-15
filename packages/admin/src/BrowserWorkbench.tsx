@@ -41,6 +41,7 @@ const legacyEvidence: Record<string, EvidenceTask> = {
 };
 const reviewMode = (hash: string): 'impact' | 'tests' | 'changes' => hash === '#review/impact' ? 'impact' : hash === '#review/tests' ? 'tests' : 'changes';
 import type { KnownSpace } from './recordBrowser';
+import { admittedReviewItems } from './recordReads';
 
 const pageTitle = (id: WorkbenchDestinationId) => WORKBENCH_DESTINATIONS.find(entry => entry.id === id)!.label;
 
@@ -183,10 +184,13 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       setUnindexed(undefined);
       setFindingFolders(false);
       setOutgoing(undefined);
-      setReview(undefined);retainReview({});showReview(false);setReviewOwner('');setCaseActivity(undefined);setTurnReport(undefined);
+      setCaseActivity(undefined);setTurnReport(undefined);
     };
     reset();
-    return onSessionChange(reset);
+    return onSessionChange(() => {
+      reset();
+      setReview(undefined);retainReview({});showReview(false);setReviewOwner('');
+    });
   }, [props.scopeKey]);
   useLayoutEffect(() => {
     if (!fileView?.focusSeq) return;
@@ -673,13 +677,13 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     {!props.setup && props.other && <Fragment key="other">{props.other.content}</Fragment>}
     {valid ? <Fragment key="project">
       {outgoingView}
-      {Object.entries(reviewHistory).map(([key, form]) => <div class="wk-review-work" key={props.scopeKey + '/' + key} hidden={shown !== form}>
-        {form.kind === 'run' && <RunEvidenceReview flow={form.flow} project={project} items={props.items}
+      {Object.entries(reviewHistory).map(([key, form]) => <div class="wk-review-work" key={key} hidden={shown !== form}>
+        {form.kind === 'run' && <RunEvidenceReview flow={form.flow} project={project} items={admittedReviewItems(project, props.items)}
           report={turnReport?.scope===props.scopeKey?turnReport:undefined} openRecord={openSavedRecord} add={props.onContext} update={props.updateItem} search={()=>toSearch()}/>}
-        {form.kind === 'case' && <CaseReview active={shown === form} project={project} items={props.items} search={()=>toSearch()}
+        {form.kind === 'case' && <CaseReview active={shown === form} project={project} items={admittedReviewItems(project, props.items)} search={()=>toSearch()}
           report={setCaseActivity} openRecord={openSavedRecord} findDecisions={findDecisions} add={props.onContext} update={props.updateItem}/>}
         {form.kind === 'editorial' && <EditorialReview project={project} flow={form.flow} step={form.step}
-          ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={props.items} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
+          ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={admittedReviewItems(project, props.items)} update={props.updateItem} add={props.onContext} search={()=>toSearch()}
           next={()=>openReview({ ...form, step: 'decision' })}/>}
       </div>)}
       <div class="wk-work" hidden={!plain || !onSearch}>

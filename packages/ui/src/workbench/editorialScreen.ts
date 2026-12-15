@@ -5,7 +5,7 @@ import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, missingEditorialInputs, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedPassageIdentity, indexedSourceLabel } from './roleReview';
-import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
+import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewFoldersChanged, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 export function createEditorialReview<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -39,6 +39,12 @@ export function createEditorialReview<N, Project extends {
         const version = useRef(0), attempt = useRef<SaveAttempt['current']>();
         useLayoutEffect(() => () => { version.current++; }, []);
         const [recovered, setRecovered] = useState<string>();
+        useReviewAdmission(host, project, attempt, unconfirmed => {
+            version.current++;
+            setBusy(false); inspect(undefined); setSaved(undefined); setRecovered(undefined);
+            if (!members.some(member => member.id === index)) setIndex('');
+            setMessage(unconfirmed ? reviewFoldersChanged : '');
+        });
         async function recover() {
             if (busy || !attempt.current?.recovery) return;
             const ticket = ++version.current;

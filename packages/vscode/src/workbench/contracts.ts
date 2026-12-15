@@ -242,6 +242,7 @@ export interface SearchState {
     readonly elsewhere?: readonly string[];
     /** What could not be added, said after its result was gone. */
     readonly notices?: readonly string[];
+    readonly recordScopeGeneration?: number;
     readonly recordTransferNotice?: string;
     readonly recordImportRecovery?: string;
     /** Something other than a search or a turn that did not happen. */

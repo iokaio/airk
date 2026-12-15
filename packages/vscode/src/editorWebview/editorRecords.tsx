@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { RecipeImportPreview, RecordsPage, recipeImportClasses, recipeImportItems, recipeImportLabels, recipeImportPlan, type RecipeImportClass, type RecordsHost } from '../../../admin/src/RecordsPage';
 import { RecordedActivity } from '../../../admin/src/RecordedActivity';
-import { findListedRecord, readRecordsPage, readSelectedRecord, type KnownSpace, type RecordDisplay, type RecordRead } from '../../../admin/src/recordReads';
+import { admittedReviewItems, findListedRecord, readRecordsPage, readSelectedRecord, recordScope, type KnownSpace, type RecordDisplay, type RecordRead } from '../../../admin/src/recordReads';
 import { browserId, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import { caseReason } from '../../../ui/src/workbench/caseReview';
 import type { SearchState } from '../workbench/contracts';
@@ -47,8 +47,9 @@ export function EditorRecords({ project, destination, items, send, search, recor
   const active = destination === 'records' || destination === 'activity';
   const current = useRef(active);
   current.current = active && !offline;
-  const draft = useRef(items);
-  draft.current = items;
+  const draftItems = admittedReviewItems(project, items);
+  const draft = useRef(draftItems);
+  draft.current = draftItems;
   const views = useMemo(() => editorReviewHost(project, () => draft.current, message => send({ ...message })), [project.binding, project.id]);
   useLayoutEffect(views.listen, [views]);
 
@@ -100,8 +101,8 @@ export function EditorRecords({ project, destination, items, send, search, recor
 
   function renderReview(view: ReviewView, visible = true) {
     return <EditorReview key={reviewKey(view)} reviewWork={reviewWork}
-      view={view} project={project} items={items} send={message => send({ ...message })} search={search}
-      visible={visible} witness={{ project: space, read }} owner={setOwner}
+      view={view} project={project} items={draftItems} send={message => send({ ...message })} search={search}
+      visible={visible} offline={offline} witness={{ project: space, read }} owner={setOwner}
       openRecord={id => { showReview(false); select(id); records(); }} activity={() => {}}
       findDecisions={() => {
         setRecordType(previous => ({ type: 'decision', sequence: (previous?.sequence ?? 0) + 1 }));
@@ -119,8 +120,10 @@ export function EditorRecords({ project, destination, items, send, search, recor
       update={item => send({ type: 'composer.item', id: item.key, action: item.evidence.removed ? 'remove' : 'pin' })} />;
   }
 
+  const admission = recordScope(space);
   const [recipeNotice, setRecipeNotice] = useState('');
   const [importOpen, showImport] = useState(false);
+  useLayoutEffect(() => { setRecipeNotice(''); }, [admission]);
   async function recipe() {
     setRecipeNotice('');
     try { await request.call({ type: 'records.recipes' }); }
@@ -213,7 +216,7 @@ function RecordImport({ project, recovery, call, close }: { project: KnownSpace;
   useLayoutEffect(() => () => { generation.current++; }, []);
   const folder = folders.find(folder => folder.id === index);
   const [selectedScope, retainScope] = useState<string>();
-  const folderScope = folder && JSON.stringify(folder.roots.map(root => root.id).sort());
+  const folderScope = folder && JSON.stringify([project.namespace, folder.roots.map(root => JSON.stringify([root.id, root.path])).sort()]);
   useLayoutEffect(() => {
     if (!index || (folder && (!selectedScope || selectedScope === folderScope))) return;
     generation.current++;

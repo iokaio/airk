@@ -13,6 +13,7 @@ import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { caseReason } from '../../ui/src/workbench/caseReview';
 import { browseRecords, findBookmarkedRecord, readRecordBody, savedDecisions } from './recordBrowser';
 import { RecordsPage, type RecordsHost } from './RecordsPage';
+import { admittedReviewItems } from './recordReads';
 
 export function ProjectRecords({ project, bookmark, items = [], visible, add, searchQuery = '', ...rest }:
   Omit<ComponentProps<typeof RecordsPage>, 'host' | 'actions' | 'decision'> & {
@@ -54,7 +55,7 @@ export function ProjectRecords({ project, bookmark, items = [], visible, add, se
           {importing ? 'Close saved searches and workflow guides' : 'Saved searches and workflow guides…'}
         </button>
       </>}
-      decision={() => <ProjectDispositions project={project} items={items} newDecision list={(index, cursor) => savedDecisions(project, index, cursor)}/>}>
+      decision={() => <ProjectDispositions project={project} items={admittedReviewItems(project, items)} newDecision list={(index, cursor) => savedDecisions(project, index, cursor)}/>}>
     {visited && <div hidden={!importing}><WorkbenchRecipes project={project} query={searchQuery}
       active={visible && !bookmark && importing} importRequest={importRequest} add={add}/></div>}
   </RecordsPage>;

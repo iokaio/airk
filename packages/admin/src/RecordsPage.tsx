@@ -11,7 +11,7 @@ import { array, fields, string } from '../../ui/src/workbench/search';
 import { readPlanFacts, withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
 import { caseReason } from '../../ui/src/workbench/caseReview';
 import { dispositionLabels } from '../../ui/src/workbench/disposition';
-import { RECORD_CLASSES, type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordReads';
+import { RECORD_CLASSES, recordScope, type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordReads';
 
 export const recordPresentation = presentationComponents<ComponentChildren>((tag, attributes, ...children) => h(tag, attributes, ...children));
 
@@ -226,10 +226,10 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
   const [retention, setRetention] = useState<NonNullable<ProjectWorkList['retention']> | ''>('');
   const [folder, setFolder] = useState('');
   const [title, setTitle] = useState('');
-  const [page, setPage] = useState<RecordBrowsePage>();
+  const [retainedPage, setPage] = useState<RecordBrowsePage>();
   const [listing, setListing] = useState(false);
   const [listProblem, setListProblem] = useState<{ message: string; cursor?: string }>();
-  const [record, setRecord] = useState<RecordDisplay>();
+  const [retainedRecord, setRecord] = useState<RecordDisplay>();
   const [opening, setOpening] = useState(false);
   const [openProblem, setOpenProblem] = useState('');
   const [detail, setDetail] = useState<Detail>();
@@ -242,7 +242,19 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
   const chosen = useRef<RecordDisplay>();
   const readable = project.members.filter(member => member.roots.length);
   const canRead = readable.length > 0;
-  const listIdentity = JSON.stringify([project.namespace, project.id, project.revision, project.members, kind, retention]);
+  const admission = recordScope(project);
+  const activeAdmission = useRef(admission);
+  const admitted = activeAdmission.current === admission;
+  const page = admitted ? retainedPage : undefined;
+  const record = admitted ? retainedRecord : undefined;
+  const listIdentity = JSON.stringify([admission, kind, retention]);
+  useLayoutEffect(() => {
+    if (activeAdmission.current === admission) return;
+    activeAdmission.current = admission;
+    chosen.current = undefined;
+    setRecord(undefined); setDetail(undefined); setOpenProblem('');
+    if (folder && !readable.some(member => member.id === folder)) setFolder('');
+  }, [admission]);
   const loaded = useRef('');
   const displayedList = useRef(listIdentity);
   displayedList.current = listIdentity;
@@ -308,8 +320,9 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
       } catch (error) {
         if (current()) {
           const message = (host.problem ?? workbenchReadProblem)(error, 'opening a saved record');
+          setRecord(undefined);
+          chosen.current = undefined;
           setOpenProblem(message);
-          setDetail({ problem: message });
         }
       } finally {
         if (current()) setOpening(false);
@@ -403,8 +416,8 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
       <button type="button" disabled={copying || !shown.length} onClick={() => void copyShown()}>Copy shown results</button>
       <button type="button" disabled={listing} onClick={() => void load()}>Back to first page</button>
     </div>}
-    {copyNotice && <p role="status">{copyNotice}</p>}
-    {manualCopy && <details open><summary>Copy shown results manually</summary>
+    {admitted && copyNotice && <p role="status">{copyNotice}</p>}
+    {admitted && manualCopy && <details open><summary>Copy shown results manually</summary>
       <label>Shown results<textarea aria-label="Shown results" readOnly value={manualCopy} onFocus={event => event.currentTarget.select()} /></label>
     </details>}
     {page && ui.TechnicalDetails({ value: page.retained, filename: 'airk-record-list.json' })}
