@@ -53,7 +53,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     const open = (value?: unknown) => {
         const request = ++opening;
         if (typeof value === 'string' && value.startsWith('prj_')) return openProject(value, () => request === opening);
-        if (roleReviews.includes(value as RoleReview)) return panel.openDestination('Local records', value as RoleReview);
+        if (roleReviews.includes(value as RoleReview)) return panel.openDestination('Records', value as RoleReview);
         const destination = resultWorkbenchDestinations.find(page => page === value);
         if (!destination) return panel.open();
         const routed = panel as WorkbenchSearchPanel & {

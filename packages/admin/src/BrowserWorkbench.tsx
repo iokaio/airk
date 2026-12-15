@@ -7,10 +7,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { projectTree } from '../../ui/src/workbench/projectTree';
 import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
-import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { CONTEXT_FULL, type ContextChange } from '../../ui/src/workbench/contextList';
-import { contextNotice, excerptNotice, forgottenNotice, initialContextView, pinNotice, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
-import { passageLines, reviewRows } from '../../ui/src/workbench/searchPage';
+import { contextNotice, excerptNotice, forgottenNotice, initialContextView, originalLocation, pinNotice, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
+import { reviewRows } from '../../ui/src/workbench/searchPage';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
@@ -95,9 +95,6 @@ const HELD_REASONS = {
   unchecked: 'AIRK could not read the folders of this project. Refresh the project, then add it again.',
 } as const;
 
-/** The path of an indexed file in its own folder, as the system writes it. */
-const originalLocation = (folder: string, path: string): string => folder.includes('\\')
-  ? folder.replace(/\\$/, '') + '\\' + path.replaceAll('/', '\\') : folder.replace(/\/$/, '') + '/' + path;
 
 /** Why AIRK does not know whether an original file still matches its indexed copy. */
 function notCompared(verification: unknown): string {
@@ -806,17 +803,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     },
     find: () => props.navigate('evidence'),
     details: item => {
-      const { origin, lines, edit, original_text } = item.evidence;
-      return <details><summary>Details</summary><dl class="reviewed">
-        {'index_id' in origin ? <>
-          <dt>Folder</dt><dd>{sourceName(item)}</dd>
-          <dt>Source</dt><dd>{[origin.source_relative_path, passageLines(lines)].filter(Boolean).join(' · ')}</dd>
-          <dt>Indexed version</dt><dd>{indexedVersion(origin.publication.token)}</dd>
-          <dt>Original location</dt><dd>{originalOf(origin) ?? 'Unavailable'}</dd>
-        </> : <><dt>Origin</dt><dd>{item.title}</dd><dt>Scope</dt><dd>{project.name}</dd></>}
-        {edit !== 'original' && <><dt>Original excerpt</dt><dd class="wb-compose-text">{original_text}</dd></>}
-      </dl>{workbenchPresentation.TechnicalDetails({ value: { origin, lines, text: evidenceText(item.evidence) }, filename: 'airk-context-item.json', label: 'Item as JSON' })}</details>;
+      const { origin } = item.evidence;
+      return workbench.ItemDetails(item, { folder: sourceName(item), original: 'index_id' in origin ? originalOf(origin) : undefined, scope: project.name });
     },
+    moved: key => focusContext({ key }),
     headingRef: node => { contextHeading.current = node; },
     itemRef: (key, node) => { if (node) contextEntries.current.set(key, node); else contextEntries.current.delete(key); },
   });

@@ -14,14 +14,15 @@ import { evidencePayload, evidenceTaskRequest, type EvidenceRequest } from '../w
 import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows } from './evidenceDesk';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { workbenchComponents } from '../../../ui/src/workbench/shell';
-import { readableScreenContext, roleReviewComponents } from '../../../ui/src/workbench/roleReview';
+import { roleReviewComponents } from '../../../ui/src/workbench/roleReview';
 import { reviewRows } from '../../../ui/src/workbench/searchPage';
-import { textBytes, trimSelection, type ContextItem } from '../../../ui/src/workbench/composeDraft';
+import { contextSources } from '../../../ui/src/workbench/contextList';
+import { evidenceText, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import type { ConversationTab } from '../../../ui/src/workbench/conversation';
 import type { WorkbenchDestinationId } from '../../../ui/src/destinations';
 import type { ContextDraft, SearchState, WorkbenchResultDestination } from '../workbench/contracts';
 import { EditorSearch, page, StepPage } from './editorSearch';
-import { CompareSources } from '../../../admin/src/BrowserContextPage';
+import { useEditorContext } from './editorContext';
 import { EditorConversation, turnInFlight, type InstructionCatalog } from './editorConversation';
 import '../../../ui/src/workbench/shell.css';
 import '../../../ui/src/workbench/searchPage.css';
@@ -91,74 +92,6 @@ function EvidenceDesk({ state, send }: { state: SearchState; send: Send }) {
   </section>;
 }
 
-function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: string; send: Send }) {
-  const [mode, setMode] = useState<'trim' | 'edit'>();
-  const [draft, setDraft] = useState('');
-  const [problem, setProblem] = useState('');
-  const selection = useRef<HTMLTextAreaElement>(null);
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => { if (mode) selection.current?.focus({ preventScroll: true }); }, [mode]);
-  const edit = (next: 'trim' | 'edit', button: HTMLButtonElement) => {
-    trigger.current = button;
-    setMode(next);
-    setProblem('');
-  };
-  const close = () => {
-    trigger.current?.focus();
-    trigger.current = null;
-    setProblem('');
-    setMode(undefined);
-  };
-  const action = (value: string, fields: Record<string, unknown> = {}) => {
-    close();
-    send({ type: 'composer.item', id: item.id, action: value, ...fields });
-  };
-  const screen = 'screen_context' in item.origin;
-  const excerptActions = item.removed ? null : <>
-    <button type="button" onClick={event => edit('trim', event.currentTarget)}>Trim excerpt</button>
-    <button type="button" onClick={event => { setDraft(item.text); edit('edit', event.currentTarget); }}>Edit excerpt</button>
-  </>;
-  const excerptEditor = <>
-  {!item.removed && mode === 'trim' && <div class="wk-excerpt-editor">
-    <label>Select the text to keep<textarea readOnly ref={selection} rows={3} value={item.originalText} /></label>
-    <button type="button" onClick={() => {
-      const area = selection.current;
-      const selectionEdit = area && trimSelection(item.originalText, area.selectionStart, area.selectionEnd);
-      if (!selectionEdit) { setProblem('Select text in the original excerpt.'); area?.focus(); return; }
-      action('trim', selectionEdit.trim);
-    }}>Keep selection</button>
-    <button type="button" onClick={close}>Cancel</button>
-  </div>}
-  {!item.removed && mode === 'edit' && <div class="wk-excerpt-editor">
-    <label>Edited excerpt<textarea ref={selection} rows={3} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
-    <button type="button" onClick={() => {
-      if (textBytes(draft) > 65536) { setProblem('Shorten the edited excerpt to 64 KB.'); return; }
-      action('edit', { text: draft });
-    }}>Save excerpt</button>
-    <button type="button" onClick={close}>Cancel</button>
-  </div>}
-  {problem ? <p role="alert">{problem}</p> : null}
-  </>;
-  return <details class="wb-citation">
-    <summary>{item.label} · {item.removed ? 'Removed' : item.edit === 'trimmed' ? 'Trimmed' : item.edit === 'edited' ? 'Edited' : 'Original'}{item.pinned && !item.removed ? ' · Pinned' : ''}</summary>
-    {'screen_context' in item.origin ? <p>From this screen</p> : <p>{folder} · {item.origin.source_relative_path}
-      {item.lines ? ' · lines ' + item.lines.first + '–' + item.lines.last : ''} · {indexedVersion(item.origin.publication.token)}</p>}
-    {'screen_context' in item.origin ? <>
-      <pre class="wb-compose-text">{readableScreenContext(item.origin.screen_context.operation, item.text)}</pre>
-      {ui.TechnicalDetails({ value: item.text, filename: 'airk-screen-context.json', allowDownload: false, extraActions: <>{excerptActions}{excerptEditor}</> })}
-    </> : <pre class="wb-compose-text">{item.text}</pre>}
-    <div class="wb-actions">
-      <button type="button" onClick={() => action(item.removed ? 'restore' : 'remove')}>{item.removed ? 'Restore item' : 'Remove item'}</button>
-      {!item.removed && <>
-        <button type="button" onClick={() => action('pin')}>{item.pinned ? 'Unpin item' : 'Pin item'}</button>
-        {!screen && excerptActions}
-        {item.edit !== 'original' && <button type="button" onClick={() => action('original')}>Restore original excerpt</button>}
-      </>}
-    </div>
-    {!screen && excerptEditor}
-  </details>;
-}
-
 function asItem(item: ContextDraft): ContextItem {
   return { key:item.id, title:item.label, sourceHash:item.sourceHash, evidence:{id:item.nativeId, origin:item.origin, lines:item.lines,
     original_text:item.originalText, edit:item.edit === 'edited' ? {replace:item.text} : item.edit === 'trimmed'
@@ -167,7 +100,6 @@ function asItem(item: ContextDraft): ContextItem {
 
 
 const CHOOSE_FOLDERS = 'choose-folders';
-const itemCount = (count: number) => count === 1 ? '1 item' : count.toLocaleString('en-US') + ' items';
 const PAGE_TITLES: Record<WorkbenchDestinationId, string> = {
   search: 'Search', evidence: 'Evidence', context: 'Context', activity: 'Activity', records: 'Records', management: 'Management', help: 'Help',
 };
@@ -233,6 +165,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     state.step?.id === 'start' && retained.generation === state.recordScopeGeneration ? retained.project
       : { ...retained.project, members: [] }
   ));
+  const context = useEditorContext({ state, items, send, shown: destination === 'context' && !reviewOpen, open: () => go('context') });
   // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
   const packet = c.preview?.request && !c.preview.blocked ? c.preview.request.packet_id : undefined;
   const seen = useRef<string>();
@@ -334,31 +267,19 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     });
   })() : null;
   const searchOff = state.step;
-  const contextPage = <section class="wk-card wk-task" aria-label="Context for the next message">
-    <h2>Context for the next message</h2>
-    <p>{itemCount(included.length)} you added · {included.reduce((sum, item) => sum + textBytes(item.evidence.original_text), 0).toLocaleString('en-US')} source bytes</p>
-    <label>Evidence attachment limit (KB) <input type="number" min={4} max={32} step="any" value={c.attachmentBudgetBytes / 1024}
-      onChange={event => send({ type: 'composer.budget', bytes: Math.round(Number(event.currentTarget.value) * 1024) })} /></label>
-    <p class="muted">The review of the outgoing message shows the attachment size and any omitted excerpts.</p>
-    {c.itemsCheck === 'checking' ? <p role="status">Checking that this window can still read these items…</p>
-      : c.itemsCheck ? <p role="alert">AIRK could not confirm that this window can still read these items. Preview checks them again.</p> : null}
-    {c.items.map(item => <EditExcerpt key={item.id} item={item} send={send} folder={
-      'screen_context' in item.origin ? '' : indexName(item.origin.index_id) ?? 'Unavailable folder'} />)}
-    {!included.length ? <div class="empty"><p>No evidence is selected.</p>
-      <button type="button" onClick={() => { go('search'); requestAnimationFrame(() => query.current?.focus()); }}>Search the project</button></div> : null}
-  </section>;
-  const compare = <CompareSources items={items} sourceName={sourceName} search={() => go('search')} compare={() => go('activity')}
-    update={item => send({ type: 'composer.item', id: item.key, action: 'pin' })} />;
+  const contextPage = context.page({ source: sourceName, scope: projectName, open: id => send({ type: 'composer.open', id }),
+    find: () => { go('evidence'); } });
+  const screens = included.filter(item => 'screen_context' in item.evidence.origin).length;
   const contextTab = <><h3>Context for the next message</h3>
-    <p>{itemCount(included.length)} you added · <button type="button" class="wk-link" onClick={() => go('context')}>Edit</button></p>
-    {ContextItems(items, () => go('context'), sourceName)}</>;
+    <p>{contextSources(included.length - screens, screens) || 'No evidence is selected'} · {included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0).toLocaleString('en-US')} source bytes</p>
+    {ContextItems(items, item => { context.show(item.key); go('context'); }, sourceName)}</>;
   const recordsPage = !showReview && (destination === 'records' || destination === 'activity');
   const work = <>{review ?? (destination === 'search'
     ? searchOff ? <StepPage step={searchOff} send={send} />
       : <>{unindexedBanner}<EditorSearch state={state} send={send} inputRef={query} projectName={projectName}
         node={node} clearNode={() => selectNode(undefined)} /></>
     : destination === 'evidence' ? <section class="wk-card wk-task"><EvidenceDesk key={state.tree?.binding} state={state} send={send} /></section>
-    : destination === 'context' ? <>{contextPage}{compare}</>
+    : destination === 'context' ? contextPage
     : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} showSearch={false} /> : !reviewProject
       ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}
     {reviewProject && <EditorRecords key={reviewProject.id} project={reviewProject} offline={!!searchOff}
@@ -385,8 +306,8 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     collapsed: collapsed ? <span class="chat-closed"><button type="button" onClick={() => send({ type: 'collapse', collapsed: false })}>
       {pending || c.prompt.trim() ? <span class="dot" /> : null}{pending ? 'Chat · permission requested' : c.prompt.trim() ? 'Chat · draft' : 'Chat'}</button></span> : null,
     conversation: <div hidden={collapsed}><EditorConversation state={state} send={send} items={items} catalog={catalog()}
-      tab={tab} selectTab={setTab} reviewOpen={showReview} context={contextTab} secondaryPreview={recordsPage}
-      collapse={() => send({ type: 'collapse', collapsed: true })} editContext={() => go('context')} /></div>,
+      tab={tab} selectTab={setTab} reviewOpen={showReview} context={contextTab} blocked={context.blocked} quiet={recordsPage || destination === 'context' && !showReview && context.ownsPrimary}
+      collapse={() => send({ type: 'collapse', collapsed: true })} viewEvidence={() => { context.show(); go('context'); }} /></div>,
   }) as JSX.Element;
 }
 

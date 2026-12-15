@@ -6,7 +6,6 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
-import { exerciseClaimSelections } from '../../../../scripts/ui-review/workbench-claims-journey.mjs';
 import { browserSkip, browserHarness } from '../../../ui/test/browserHarness.mjs';
 import { person, WORK_BUTTON, WORK_SAYS } from './editorPerson.mjs';
 
@@ -618,64 +617,30 @@ test('editor Context lists the added passages and says how to add one when it is
     const state = { ...initial, roots: [{ id: index.id, name: 'Survey guides', root: index.root }],
       tree: { label: 'Coastal Atlas', binding: 'context-fixture', nodes: [] } };
     const present = items => emitter(browser)({ ...state, composer: { ...initial.composer, items } });
-    const area = 'document.querySelector(\'[aria-label="Context for the next message"]\')';
+    const area = 'document.querySelector(".wk-context-page")', titles = '[...' + area + '.querySelectorAll(".wk-context-entry > h2")].map(row=>row.textContent)';
     await present([]);
     await browser.observed(navLink('Context'));
     await browser.evaluate(navLink('Context') + '.click()');
     await browser.observed(current + ' === "Context" && ' + area);
-    assert.match(await browser.evaluate(area + '.innerText'), /0 items you added[\s\S]*No evidence is selected/);
+    assert.match(await browser.evaluate(area + '.innerText'), /0 in context · 0 removed · 0 pinned[\s\S]*No evidence in this draft/);
     assert.equal(await browser.evaluate(navLink('Context') + '.querySelector(".wk-count")'), null);
     await capture('context-empty');
 
     const unpinned = { ...pin, id: 'other-passage', nativeId: '72'.repeat(16), label: 'Loose notes', pinned: false };
     await present([pin, unpinned]);
-    await browser.observed(area + '.innerText.includes("2 items you added")');
-    assert.deepEqual(await browser.evaluate('[...' + area + '.querySelectorAll("details.wb-citation > summary")].map(row=>row.textContent)'),
-      ['Tide survey guide · Original · Pinned', 'Loose notes · Original']);
+    await browser.observed(area + '.innerText.includes("2 in context · 0 removed · 1 pinned")');
+    assert.deepEqual(await browser.evaluate(titles), ['Tide survey guidePinned', 'Loose notes']);
     assert.equal(await browser.evaluate(navLink('Context') + '.querySelector(".wk-count").textContent'), '2');
 
     await present([{ ...pin, removed: true }, unpinned]);
-    await browser.observed(area + '.innerText.includes("1 item you added")');
-    assert.equal(await browser.evaluate('[...' + area + '.querySelectorAll("details.wb-citation > summary")][0].textContent'), 'Tide survey guide · Removed');
+    await browser.observed(area + '.innerText.includes("1 in context · 1 removed · 0 pinned")');
+    assert.deepEqual(await browser.evaluate(titles), ['Loose notes']);
+    await browser.evaluate(buttonNamed('Removed') + '.click()');
+    await browser.observed(area + '.innerText.includes("Tide survey guide")');
     await capture('context-removed');
-    await browser.evaluate(area + '.querySelector("details.wb-citation").open=true');
-    await browser.evaluate(buttonNamed('Restore item') + '.click()');
+    await browser.evaluate(buttonNamed('Restore') + '.click()');
     assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="composer.item")'),
       [{ type: 'composer.item', id: pin.id, action: 'restore' }]);
-  } finally { await browser.close(); }
-});
-
-test('editor Context compares only selected sources and resets when cleared', { skip: browserSkip }, async t => {
-  const browser = await browserHarness();
-  try {
-    const capture = await loadShell(browser, t);
-    const initial = initialState();
-    const index = indexes[0];
-    const passages = [
-      ['Survey policy', 'survey.md', 'Measure the water before recording the result.'],
-      ['Tide calculation', 'src/tide.rs', 'The calculation uses the current measurement.'],
-      ['Survey retest', 'tests/survey.rs', 'The retest records the observed water level.'],
-    ];
-    const items = passages.map(([label, path, text], offset) => ({
-      id: 'survey-' + offset, nativeId: String(71 + offset).repeat(16), label,
-      origin: { source_relative_path: path, index_id: index.id, source_root_id: index.rootId, publication: index.publication },
-      lines: { first: 12, last: 12 }, edit: 'original', originalText: text, text, pinned: false, removed: false,
-    }));
-    await emitter(browser)({ ...initial, roots: [{ id: index.id, name: 'Survey guides', root: index.root }],
-      tree: { label: 'Coastal Atlas', binding: 'claims-fixture', nodes: [] }, composer: { ...initial.composer, items } });
-    const wait = browser.observed;
-    const click = async selector => {
-      await wait(selector);
-      await browser.evaluate('(' + selector + ').click()');
-    };
-    await click(navLink('Context'));
-    await wait(current + ' === "Context"');
-    await click('[...document.querySelectorAll(".wk-work summary")].find(node=>node.textContent==="Compare sources")');
-    const titles = await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate, capture },
-      passages.map(([,path]) => path));
-    assert.deepEqual(titles, passages.map(([title]) => title));
-    await click('document.querySelector(".wk-claims .airk-empty-state button")');
-    await wait(current + ' === "Search" && document.querySelector(\'input[aria-label="Search this project"]\')');
   } finally { await browser.close(); }
 });
 
@@ -690,15 +655,14 @@ test('editor selection keeps keyboard focus and preserves the original excerpt o
       lines: { first: 12, last: 13 }, edit: 'original', originalText: original, text: original, pinned: false, removed: false };
     const state = { ...initial, roots: [{ id: indexes[0].id, name: 'Survey guides', root: indexes[0].root }],
       tree: { label: 'Coastal Atlas', binding: 'excerpt-fixture', nodes: [] }, composer: { ...initial.composer, items: [item] } };
-    const present = value => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
-      JSON.stringify({ type: 'state', state: { ...state, composer: { ...state.composer, items: [value] } } }) + '})); true');
+    const present = (value, changed) => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state: { ...state, composer: { ...state.composer, items: [value], changed } } }) + '})); true');
     await present(item);
     const text = (tag, label) => '[...document.querySelectorAll(".wk-work '+ tag +'")].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ')';
     await browser.observed(navLink('Context'));
     await browser.evaluate(navLink('Context') + '.click()');
     await browser.observed(current + ' === "Context"');
-    const excerpt = 'document.querySelector(".wk-work details.wb-citation")';
-    await browser.evaluate(excerpt + '.querySelector("summary").click()');
+    const excerpt = 'document.querySelector(".wk-work .wk-context-entry")';
     await browser.evaluate(text('button', 'Trim excerpt') + '.click()');
     await browser.observed('document.activeElement === ' + excerpt + '.querySelector("textarea")');
     assert.equal(await browser.evaluate(excerpt + '.querySelector("textarea").value'), original);
@@ -706,21 +670,25 @@ test('editor selection keeps keyboard focus and preserves the original excerpt o
     await browser.observed(excerpt + '?.querySelector("[role=alert]")?.innerText.includes("Select text")');
     assert.equal(await browser.evaluate('posts.filter(message=>message.type==="composer.item").length'), 0);
     await browser.evaluate(text('button', 'Cancel') + '.click()');
+    await browser.observed(text('button', 'Trim excerpt'));
     await browser.evaluate(text('button', 'Trim excerpt') + '.click()');
-    const editor = 'document.querySelector(".wk-excerpt-editor")';
+    const editor = excerpt + '.querySelector("textarea")';
+    await browser.observed(editor);
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await browser.observed('(() => {const box=' + editor + '.getBoundingClientRect(), page=document.querySelector(".wk-work").getBoundingClientRect();return box.width>0 && box.left>=page.left-1 && box.right<=page.right+1;})()');
     await browser.evaluate(excerpt + '.querySelector("textarea").setSelectionRange(0, 15)');
     await capture('context-selection');
     await browser.evaluate(text('button', 'Cancel') + '.click()');
-    assert.equal(await browser.evaluate('document.activeElement.textContent'), 'Trim excerpt');
+    await browser.observed('document.activeElement === ' + excerpt + '.querySelector("h2") && document.activeElement.textContent === "Survey guide"');
     assert.equal(await browser.evaluate(excerpt + '.querySelector("pre").innerText'), original);
     await browser.evaluate(text('button', 'Trim excerpt') + '.click()');
+    await browser.observed(editor);
     await browser.evaluate(excerpt + '.querySelector("textarea").setSelectionRange(0, 15)');
     await browser.evaluate(text('button', 'Keep selection') + '.click()');
     assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="composer.item")'),
       [{type: 'composer.item', id: item.id, action: 'trim', start: 0, end: Buffer.byteLength(original.slice(0, 15))}]);
-    await present({ ...item, edit: 'trimmed', text: original.slice(0, 15), trimStart: 0, trimEnd: Buffer.byteLength(original.slice(0, 15)) });
+    await present({ ...item, edit: 'trimmed', text: original.slice(0, 15), trimStart: 0, trimEnd: Buffer.byteLength(original.slice(0, 15)) },
+      { serial: 1, change: 'trimmed', id: item.id, title: 'Survey guide' });
     await browser.observed(text('button', 'Restore original excerpt'));
     await browser.evaluate(text('button', 'Restore original excerpt') + '.click()');
     assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="composer.item").at(-1)'),

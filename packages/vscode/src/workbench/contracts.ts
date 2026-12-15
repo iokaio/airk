@@ -92,6 +92,17 @@ export interface ContextDraft {
     readonly revision: string;
     /** The passage that the item holds. It stays the same when a later search finds the passage again. */
     readonly passage?: string;
+    /** Where its file is, so that it opens without the list that it was added from. */
+    readonly file?: { readonly folder: string; readonly root: string; readonly relative: string };
+}
+/** What the last change that the Context page asked for did to the list. */
+export interface ContextResult {
+    readonly serial: number;
+    readonly change: 'added' | 'present' | 'restored' | 'removed' | 'full' | 'missing' | 'forgotten' | 'pinned' | 'unpinned' | 'original' | 'trimmed' | 'edited';
+    readonly id?: string;
+    readonly title?: string;
+    /** How many removed items are gone for good. */
+    readonly forgotten?: number;
 }
 export type PendingPermission = Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>;
 export interface ComposerClient {
@@ -112,7 +123,7 @@ export interface ComposerClient {
     readonly writeRootEnforced?: boolean;
     readonly unavailableReason?: string;
 }
-export interface DraftHistory extends HistoryEntry { readonly kept: boolean }
+export interface DraftHistory extends HistoryEntry { readonly kept: boolean; /** The agent that answered. */ readonly agent?: string }
 export interface PreviewProjection {
     readonly screenContextScoring?: import('../generated/i2').WorkbenchContextSelection;
     readonly permission?: PermissionReview;
@@ -142,7 +153,9 @@ export interface ComposerState {
     readonly contextEnabled: boolean;
     readonly attachmentBudgetBytes: number;
     readonly askBeforeEditing: boolean;
+    /** The evidence for the next message. Items that the person removed come after the others, the oldest first. */
     readonly items: readonly ContextDraft[];
+    readonly changed?: ContextResult;
     /** Whether the folders that this window has now still cover the items. Without it they do. */
     readonly itemsCheck?: 'checking' | 'failed';
     readonly clients: readonly ComposerClient[];
@@ -245,6 +258,8 @@ export interface SearchState {
     readonly recordScopeGeneration?: number;
     readonly recordTransferNotice?: string;
     readonly recordImportRecovery?: string;
+    /** The source of a Context item that is being opened, or why it did not open. */
+    readonly itemFile?: { readonly id: string; readonly busy?: boolean; readonly problem?: string };
     /** Something other than a search or a turn that did not happen. */
     readonly problem?: string;
     readonly projects?: readonly WindowProject[];
@@ -326,7 +341,10 @@ export type WebviewMessage =
     | { readonly type: 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }
     | { readonly type: 'composer.answer'; readonly permissionId: string; readonly choiceId: string }
     | { readonly type: 'composer.history'; readonly index: number; readonly kept: boolean }
-    | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'original' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number }
+    | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'original' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number;
+        /** What the person pressed: Pin or Unpin. Without it the item changes over. */ readonly on?: boolean }
+    | { readonly type: 'composer.open'; readonly id: string }
+    | { readonly type: 'composer.forget' }
     | { readonly type: 'composer.manageProfiles' }
     | { readonly type: 'composer.clients' }
     | { readonly type: 'composer.preview' }
@@ -458,13 +476,15 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'composer.history': return Number.isSafeInteger(row.index) && Number(row.index) >= 0 && typeof row.kept === 'boolean' && keys.length === 3 ? { type: row.type, index: Number(row.index), kept: row.kept } : undefined;
         case 'composer.item': {
             if (typeof row.id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(row.id) || !['remove', 'restore', 'original', 'trim', 'edit', 'pin'].includes(String(row.action))) return undefined;
-            const allowed = row.action==='trim' ? ['type','id','action','start','end'] : row.action==='edit' ? ['type','id','action','text'] : ['type','id','action'];
+            const allowed = row.action==='trim' ? ['type','id','action','start','end'] : row.action==='edit' ? ['type','id','action','text'] : row.action==='pin' ? ['type','id','action','on'] : ['type','id','action'];
             if (keys.some(key=>!allowed.includes(key))) return undefined;
-            if (row.text !== undefined && (typeof row.text !== 'string' || utf8(row.text) > 65536)) return undefined;
+            if (row.text !== undefined && (typeof row.text !== 'string' || utf8(row.text) > 65536) || row.on !== undefined && typeof row.on !== 'boolean') return undefined;
             if (row.start !== undefined && (!Number.isSafeInteger(row.start) || Number(row.start) < 0) || row.end !== undefined && (!Number.isSafeInteger(row.end) || Number(row.end) < 0)) return undefined;
-            return { type: row.type, id: row.id, action: row.action, ...(typeof row.text === 'string' ? { text: row.text } : {}), ...(row.start !== undefined ? { start: Number(row.start) } : {}), ...(row.end !== undefined ? { end: Number(row.end) } : {}) } as WebviewMessage;
+            return { type: row.type, id: row.id, action: row.action, ...(typeof row.text === 'string' ? { text: row.text } : {}), ...(typeof row.on === 'boolean' ? { on: row.on } : {}), ...(row.start !== undefined ? { start: Number(row.start) } : {}), ...(row.end !== undefined ? { end: Number(row.end) } : {}) } as WebviewMessage;
         }
-        case 'composer.manageProfiles': case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
+        case 'composer.open':
+            return keys.length === 2 && resultId(row.id) ? { type: row.type, id: row.id } : undefined;
+        case 'composer.forget': case 'composer.manageProfiles': case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
             return keys.length === 1 ? { type: row.type } as WebviewMessage : undefined;
         case 'feedback.open': case 'feedback.close':
             return keys.length === 1 ? { type: row.type } : undefined;

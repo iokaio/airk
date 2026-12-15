@@ -13,14 +13,14 @@ import { citationRead, defaultCodeSearch, type EvidenceObservation, type Evidenc
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex } from './searchProjection';
+import { CONTEXT_FULL, contextScopeNotice, draftItems, joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
 import {
-    composerEditMode, draftFor, editItem, includedContextItems, nativePreview, previewBytes,
+    composerEditMode, draftFor, editItem, forgetItems, includedContextItems, nativePreview, previewBytes,
     receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type EditorSearchKind, type IndexedRoot, type MissingRoot, type ResultRowState, type RowProblem, type SearchAsk, type SearchLocation, type SearchState, type WebviewMessage, type WindowStep } from './contracts';
@@ -37,22 +37,16 @@ import { searchScoringSummary } from '../scoringPresentation';
 import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, withPage } from '../workbenchSearchRows';
 import { activityInstructions, visibleInstruction } from './releaseInstructions';
 
-const MAX_SELECTION = 32, MAX_ITEMS = 128, KEPT_HISTORY = 32, TRAIL_PAGES = 10;
+const MAX_SELECTION = 32, KEPT_HISTORY = 32, TRAIL_PAGES = 10;
 /** Opening a passage reads more of it than adding it keeps. */
 const OPEN_BYTES = 32768;
-const ITEMS_FULL = 'Agent chat context holds up to 128 items.';
 const FOLDERS_CHANGED = 'The folders of this window changed.';
 const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
 const FILE_LEFT = 'You left the page before the file was ready. Open it again.';
 const STOPPED_EARLY = 'Stopped before the message was sent. Preview it again to send it.';
 const ITEMS_UNCONFIRMED = 'AIRK could not confirm that this window can still read the selected evidence. Try Preview again.';
-const itemsLeft = (count: number): string => count === 1 ? '1 item left the context. It is outside what this window searches now.'
-    : count + ' items left the context. They are outside what this window searches now.';
-/** Text from a screen belongs to the folders that the window had, whether or not they stay. */
-const screensLeft = (count: number): string => count === 1 ? '1 item left the context. It was read before the folders of this window changed.'
-    : count + ' items left the context. They were read before the folders of this window changed.';
-/** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
 const IMPORT_SCOPE_CHANGED = 'Check Records in the original folder before importing that file again.';
+/** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
 const CONVERSATION_COLLAPSED = 'airk.workbench.conversationCollapsed';
 const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
 const SEND_UNCONFIRMED = 'Send is unconfirmed. AIRK is checking the turn.';
@@ -126,6 +120,14 @@ const rowProblem = (error: unknown): RowProblem => {
 };
 const refusedRead = (error: unknown): Error =>
     new Error(workerStartRefusal(error) ?? String(record(error).message ?? 'AIRK refused the search.'), { cause: error });
+/** A held item as the place that it was added from. */
+const itemLocation = (item: ContextDraft, generation: number): SearchLocation => {
+    const { origin, file, lines } = item;
+    if ('screen_context' in origin || !file || !lines) throw new Error('This item has no file to open.');
+    return { id: item.id, generation, indexId: origin.index_id, indexName: file.folder, root: file.root, relative: file.relative, startLine: lines.first, endLine: lines.last,
+        name: item.label, role: '', text: item.originalText, sourceState: 'indexed_only', coverage: 'complete', truncated: item.truncated, origin,
+        ...(item.sourceHash ? { contentHash: item.sourceHash } : {}) };
+};
 const notAdded = (row: SearchLocation, reason: string): string => 'Not added to context: ' + row.relative + ', ' + linesOf(row) + '. ' + reason;
 
 export interface WorkbenchSearchDependencies {
@@ -204,13 +206,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly rowTickets = new Map<string, number>();
     private ticket = 0;
     private openingFile = 0;
-    /** The file that is checked before it opens. */
-    private checkingFile?: { readonly id: string; readonly request: number; readonly row: boolean };
+    /** The file that is checked before it opens, and where to say that it did not. */
+    private checkingFile?: { readonly request: number; refuse(problem: string): void };
     private itemsTicket = 0;
     private itemsRead?: Promise<void>;
+    /** The folders that the window had last, and what left the context when they changed. */
+    private lastFolders?: string;
+    private departed = { gone: { folders: 0, paths: 0, screens: 0 }, message: false, said: '' };
     private folderTicket = 0;
     /** Passages that are read to be added. Another search does not end them. */
-    private readonly adding = new Map<string, { pinned: boolean; readonly row: SearchLocation }>();
+    private readonly adding = new Map<string, { pinned: boolean; readonly row: SearchLocation; readonly rows: Set<string> }>();
     private chosenFolder?: string;
     private clientTicket = 0;
     private permissionTicket = 0;
@@ -317,13 +322,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (Buffer.byteLength(text, 'utf8') > 65536) throw new Error('Narrow the read to fit the evidence item limit.');
         await this.open();
         if (!current()) throw new Error('The window scope changed before the result was attached.');
-        const items = this.state.composer.items;
-        if (items.length >= MAX_ITEMS) throw new Error('Remove an item before adding more context.');
         const id = randomBytes(16).toString('hex');
         const item: ContextDraft = { id, nativeId: id, label, origin: { screen_context: origin }, lines: null,
             originalText: text, text, edit: 'original', removed: false, pinned: false, truncated: false,
             revision: origin.read_scope_id };
-        this.composer({ items: [...items, item] });
+        const { items, outcome } = draftItems.add([...this.state.composer.items], item);
+        if (outcome === 'full') throw new Error(CONTEXT_FULL);
+        this.composer({ items });
     }
 
     async openFeedback(): Promise<void> {
@@ -354,6 +359,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         panel.webview.html = workbenchHtml(freshNonce(), currentAppearance());
         this.panel = panel;
         let scope = JSON.stringify(this.deps.host.windowScope.retryScope());
+        this.lastFolders = this.foldersOf();
         const scopeListener = this.deps.host.windowScope.onDidChange?.(() => {
             const current = JSON.stringify(this.deps.host.windowScope.retryScope());
             if (current === scope) return;
@@ -408,8 +414,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const left = composer.items.filter(item => !item.removed && !items.includes(item));
         const screens = left.filter(({ origin }) => 'screen_context' in origin).length, gone = left.length - screens;
         const importDropped = selection && this.imports.selectionChanged(selection);
-        const said = [...notices ?? [], ...(importDropped ? [IMPORT_SCOPE_CHANGED] : []), ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED)),
-            ...(gone ? [itemsLeft(gone)] : []), ...(screens ? [screensLeft(screens)] : [])];
+        const before = this.lastFolders, now = this.foldersOf();
+        this.lastFolders = now ?? before;
+        this.departed = { gone: { folders: gone, paths: 0, screens }, message: !!now && !!before && now !== before && !!composer.prompt.trim(), said: '' };
+        this.state = { ...this.state, notices: [...notices ?? [], ...(importDropped ? [IMPORT_SCOPE_CHANGED] : []), ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED))] };
+        this.sayDeparted();
+        const said = this.state.notices;
         this.adding.clear();
         const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, ...draft } = composer;
         this.state = { ...blankState(), generation: this.generation, query, collapsed, notices: said,
@@ -445,11 +455,23 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 return !found.length ? [] : found.length === item.origin.project_ids.length ? [item] : [{ ...item, origin: { ...item.origin, project_ids: found } }];
             });
             const gone = items.filter(item => !item.removed && admitted.get(item.nativeId)?.length === 0).length;
-            if (gone) this.state = { ...this.state, notices: [...this.state.notices ?? [], itemsLeft(gone)] };
+            if (gone) { this.departed.gone.paths += gone; this.sayDeparted(); }
             // A preview that waits for this goes on, unless it would now go out with less than the person chose.
             if (gone) this.composer({ items: kept, itemsCheck: undefined });
             else this.turn({ items: kept, itemsCheck: undefined });
         }, () => { if (latest()) this.turn({ itemsCheck: 'failed' }); });
+    }
+
+    private foldersOf(): string | undefined {
+        const selection = this.deps.host.windowScope.managementSelection?.();
+        return selection && JSON.stringify([[...selection.project_ids].sort(), [...selection.index_ids].sort()]);
+    }
+    /** One notice for one change of the folders. What the check of the paths finds later goes into the same one. */
+    private sayDeparted(): void {
+        const { gone, message, said } = this.departed, text = contextScopeNotice('window', gone, message);
+        if (!text) return;
+        this.departed.said = text;
+        this.state = { ...this.state, notices: [...(this.state.notices ?? []).filter(row => row !== said), text] };
     }
 
     /** A window whose folder is indexed gets its own scope, so that opening the Workbench is enough to search. */
@@ -886,22 +908,31 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         return (vscode.workspace.workspaceFolders ?? []).some(folder => inside(target, path.resolve(folder.uri.fsPath)));
     }
     /** Only the last press opens a file. An earlier one that is still checked does not take the editor. */
-    private async openFile(id: string): Promise<void> {
+    private async openFile(id: string, item?: ContextDraft): Promise<void> {
         const request = ++this.openingFile, prior = Object.entries(this.state.rows ?? {}).find(([, row]) => row.openingFile)?.[0];
         if (prior) this.row(prior, { openingFile: false });
-        const shown = this.row(id, { openingFile: true }, 'file');
-        this.checkingFile = { id, request, row: shown };
+        if (item || this.state.itemFile) this.state = { ...this.state, itemFile: item && { id, busy: true } };
+        if (item) this.send();
+        const shown = !item && this.row(id, { openingFile: true }, 'file');
+        const refuse = (message: string) => {
+            if (shown) { this.row(id, { openingFile: false }, 'file', { message }); return; }
+            this.state = { ...this.state, ...(item ? { itemFile: { id, problem: message } } : { problem: message }) };
+            this.send();
+        };
+        this.checkingFile = { request, refuse };
+        const latest = () => {
+            if (request !== this.openingFile) return false;
+            this.checkingFile = undefined;
+            return true;
+        };
         try {
-            await this.openResult(id, false, () => {
-                if (request !== this.openingFile) return false;
-                this.checkingFile = undefined;
-                return true;
-            });
-            if (request === this.openingFile) this.row(id, { openingFile: false });
-        } catch (error) {
+            if (item) await this.openLocation(itemLocation(item, this.generation), false, latest, true);
+            else await this.openResult(id, false, latest);
             if (request !== this.openingFile) return;
-            if (!shown) throw error;
-            this.row(id, { openingFile: false }, 'file', { message: messageOf(error) });
+            if (item) { this.state = { ...this.state, itemFile: undefined }; this.send(); }
+            else this.row(id, { openingFile: false });
+        } catch (error) {
+            if (request === this.openingFile) refuse(messageOf(error));
         } finally {
             // A read that has failed is over as well. A later press has its own marker.
             if (this.checkingFile?.request === request) this.checkingFile = undefined;
@@ -913,9 +944,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.checkingFile = undefined;
         if (!file || file.request !== this.openingFile) return;
         this.openingFile++;
-        if (file.row) { this.row(file.id, { openingFile: false }, 'file', { message: FILE_LEFT }); return; }
-        this.state = { ...this.state, problem: FILE_LEFT };
-        this.send();
+        file.refuse(FILE_LEFT);
     }
     /** The last press on a row decides. What an earlier one finds later is dropped. */
     private press(id: string): () => boolean {
@@ -947,6 +976,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     async openResult(id: string, inspect = false, latest = () => true): Promise<void> {
         const result = this.location(id);
         if (!result) throw new Error('The selected Workbench result is no longer current. Search again.');
+        await this.openLocation(result, inspect, latest);
+    }
+    /** Checks the source of a citation, and opens it at the cited line. With `keep`, a later search does not end the check. */
+    private async openLocation(result: SearchLocation, inspect: boolean, latest: () => boolean, keep = false): Promise<void> {
         const relative = indexedRelativePath(result.relative);
         if (!relative) throw new Error('The cited Workbench path is not a canonical indexed-relative path.');
         const sourceRoot = path.resolve(result.root), target = path.resolve(sourceRoot, ...(indexedRelativePath(result.origin.source_relative_path) ?? relative).split('/'));
@@ -954,7 +987,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const folder = (vscode.workspace.workspaceFolders ?? []).find(item => inside(result.root, item.uri.fsPath) || inside(item.uri.fsPath, result.root));
         if (!inspect && !folder) throw new Error('The indexed source is not open in this workspace window.');
         if (!inspect && folder && !inside(target, path.resolve(folder.uri.fsPath))) throw new Error('The cited Workbench path escapes its workspace folder.');
-        const observed = await this.readCitedSource(result);
+        const observed = await this.readCitedSource(result, undefined, keep);
         if (!latest()) return;
         const payload = toolBody(observed.observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
@@ -1348,8 +1381,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.composer({ history: this.state.composer.history.map((item, index) => index === message.index ? { ...item, kept: message.kept } : item) }); return;
         }
         if (message.type === 'composer.item') {
-            const items = editItem(this.state.composer, message.id, message.action, { text: message.text, start: message.start, end: message.end }).items;
-            this.composer({ items }); return;
+            const { items, changed } = editItem(this.state.composer, message.id, message.action, message);
+            if (items === this.state.composer.items) this.turn({ changed });
+            else this.composer({ items, changed });
+            return;
+        }
+        if (message.type === 'composer.forget') { this.turn(forgetItems(this.state.composer)); return; }
+        if (message.type === 'composer.open') {
+            const item = this.state.composer.items.find(row => row.id === message.id);
+            if (!item) throw new Error('This item is no longer in context.');
+            await this.openFile(message.id, item);
+            return;
         }
         if (message.type === 'composer.manageProfiles') { await vscode.commands.executeCommand('airk.management2.agents'); return; }
         if (message.type === 'composer.clients') { await this.refreshClients(); return; }
@@ -1431,30 +1473,42 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async contextResult(id: string, pin: boolean, on?: boolean): Promise<void> {
         const result = this.location(id);
         if (!result) throw new Error('This result is no longer in the list. Search again to add it.');
-        const passage = passageOf(result), items = () => this.state.composer.items;
+        const passage = passageOf(result), items = () => [...this.state.composer.items];
         const held = itemOf(items(), passage), active = !!held && !held.removed, waiting = this.adding.get(passage);
-        const change = (next: Partial<ContextDraft>) => this.composer({ items: items().map(item => item === held ? { ...item, ...next } : item) });
-        if (!(on ?? !(pin ? active && held.pinned || waiting?.pinned : active || waiting))) {
-            if (waiting && pin) waiting.pinned = false;
-            else if (waiting) { this.adding.delete(passage); this.row(id, { adding: false }, 'add'); }
-            if (active) change(pin ? { pinned: false } : { removed: true });
-            return;
-        }
-        if (held) {
-            change({ removed: false, pinned: pin || active && held.pinned });
-            this.row(id, {}, 'add');
-            return;
-        }
-        if (waiting && waiting.row.id === id) { waiting.pinned ||= pin; return; }
-        pin ||= !!waiting?.pinned;
-        const full = () => items().filter(item => !item.removed).length >= MAX_ITEMS;
-        const refuse = (reason: RowProblem) => {
-            if (this.row(id, { adding: false }, 'add', reason)) return;
+        const pinned = (value: boolean) => this.composer({ items: items().map(item => item === held ? { ...item, pinned: value } : item) });
+        const refuse = (reason: RowProblem, rows: Iterable<string> = [id]) => {
+            let shown = false;
+            for (const row of rows) shown = this.row(row, { adding: false }, 'add', reason) || shown;
+            if (shown) return;
             this.state = { ...this.state, notices: [...this.state.notices ?? [], notAdded(result, reason.message)] };
             this.send();
         };
-        if (full()) { refuse({ message: ITEMS_FULL }); return; }
-        const ask = { pinned: pin, row: result }, wanted = () => this.adding.get(passage) === ask;
+        if (!(on ?? !(pin ? active && held.pinned || waiting?.pinned : active || waiting))) {
+            if (waiting && pin) waiting.pinned = false;
+            else if (waiting) { this.adding.delete(passage); for (const row of waiting.rows) this.row(row, { adding: false }, 'add'); }
+            if (active && pin) pinned(false);
+            else if (active) this.composer({ items: draftItems.remove(items(), held.id).items });
+            return;
+        }
+        if (held) {
+            if (active) { if (pin && !held.pinned) pinned(true); }
+            else {
+                const restored = draftItems.restore(items(), held.id, pin);
+                if (restored.outcome === 'full') { refuse({ message: CONTEXT_FULL }); return; }
+                this.composer({ items: restored.items });
+            }
+            this.row(id, {}, 'add');
+            return;
+        }
+        // The passage is read once, also when it is on view twice.
+        if (waiting && this.location(waiting.row.id)) {
+            waiting.pinned ||= pin;
+            if (!waiting.rows.has(id)) { waiting.rows.add(id); this.row(id, { adding: true, kept: undefined }, 'add'); }
+            return;
+        }
+        pin ||= !!waiting?.pinned;
+        if (!draftItems.room(items(), id)) { refuse({ message: CONTEXT_FULL }); return; }
+        const ask = { pinned: pin, row: result, rows: new Set([id]) }, wanted = () => this.adding.get(passage) === ask;
         this.adding.set(passage, ask);
         this.row(id, { adding: true, kept: undefined }, 'add');
         let read: Awaited<ReturnType<WorkbenchSearchPanel['readPassage']>>;
@@ -1463,20 +1517,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         } catch (error) {
             if (!wanted()) return;
             this.adding.delete(passage);
-            refuse(rowProblem(error));
+            refuse(rowProblem(error), ask.rows);
             return;
         }
         if (!wanted()) return;
         this.adding.delete(passage);
-        // Other passages may have arrived meanwhile.
-        if (full()) { refuse({ message: ITEMS_FULL }); return; }
-        const item: ContextDraft = { id: items().some(row => row.id === id) ? randomBytes(16).toString('hex') : id, nativeId: randomBytes(16).toString('hex'),
+        // The same passage or others may have arrived meanwhile.
+        const added = draftItems.add(items(), { id: items().some(row => row.id === id) ? randomBytes(16).toString('hex') : id, nativeId: randomBytes(16).toString('hex'),
             label: result.name, origin: result.origin, sourceHash: result.contentHash, passage, lines: { first: result.startLine, last: read.last },
-            originalText: read.text, text: read.text, edit: 'original', removed: false, pinned: ask.pinned, truncated: read.truncated, revision: result.origin.publication.token };
-        // AIRK takes 128 items in all, so the oldest removed one makes room.
-        const rest = items(), spare = rest.length >= MAX_ITEMS ? rest.find(row => row.removed) : undefined;
-        this.composer({ items: [...rest.filter(row => row !== spare), item] });
-        this.row(id, { adding: false, kept: read.truncated ? Buffer.byteLength(read.text, 'utf8') : undefined }, 'add');
+            file: { folder: result.indexName, root: result.root, relative: result.relative },
+            originalText: read.text, text: read.text, edit: 'original', removed: false, pinned: ask.pinned, truncated: read.truncated, revision: result.origin.publication.token });
+        if (added.outcome === 'full') { refuse({ message: CONTEXT_FULL }, ask.rows); return; }
+        this.composer({ items: added.items });
+        for (const row of ask.rows) this.row(row, { adding: false, kept: read.truncated ? Buffer.byteLength(read.text, 'utf8') : undefined }, 'add');
     }
     /** Reads the exact lines of a result. With `keep`, a later search does not end the read. */
     private async readCitedSource(result: SearchLocation, bytes?: number, keep = false) {
@@ -1683,7 +1736,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         const sent = submission?.preview.request?.prompt ?? '';
-        const said = [...(sent ? [{ role: 'user' as const, text: sent, kept: false }] : []), ...(transcript?.text ? [{ role: 'assistant' as const, text: transcript.text, kept: false }] : [])];
+        const said = [...(sent ? [{ role: 'user' as const, text: sent, kept: false }] : []),
+            ...(transcript?.text ? [{ role: 'assistant' as const, text: transcript.text, kept: false, agent: submission?.client.id }] : [])];
         // An answered message is done. After a stop or a failure it stays, to be sent again.
         this.composer({ ...over, history: [...history, ...said].slice(-KEPT_HISTORY), preview: undefined, previewStale: false,
             ...(turn.terminal_kind === 'completed' && prompt === sent ? { prompt: '' } : {}) });

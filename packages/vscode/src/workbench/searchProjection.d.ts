@@ -24,7 +24,18 @@ import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../ge
 export function withheldCitationOrdinals(value: unknown): number[];
 export const dispositionLabels: Record<Extract<ProjectDispositionRequest['request'], { action: 'save' }>['disposition'], string>;
 export function confirmedDisposition(project: string, request: ProjectDispositionRequest, result: ProjectDispositionOutcome): ProjectDispositionOutcome;
-import type { IndexedRoot, SearchState } from './contracts';
+import type { ContextDraft, IndexedRoot, SearchState } from './contracts';
+
+export const CONTEXT_FULL: string;
+export function contextScopeNotice(scope: 'window' | 'project', gone: { folders: number; paths: number; screens: number }, messageKept: boolean): string;
+export interface DraftChange { items: ContextDraft[]; outcome: 'added' | 'present' | 'restored' | 'removed' | 'full' | 'missing'; forgotten?: ContextDraft }
+export const draftItems: {
+    room(items: readonly ContextDraft[], id: string): boolean;
+    add(items: ContextDraft[], item: ContextDraft): DraftChange;
+    restore(items: ContextDraft[], id: string, pin?: boolean): DraftChange;
+    remove(items: ContextDraft[], id: string): DraftChange;
+    forget(items: readonly ContextDraft[]): { items: ContextDraft[]; forgotten: number };
+};
 
 type Searched = { readonly indexId: string; readonly name: string; readonly kind: 'Code' | 'Documents' | 'Scope'; readonly state: import('../generated/i3').AgentCoverage;
     readonly reasons: readonly string[]; readonly summary?: string };

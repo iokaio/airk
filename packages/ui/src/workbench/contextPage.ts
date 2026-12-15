@@ -29,8 +29,8 @@ export const initialContextView: ContextView = { filter: 'All', forgetting: fals
 /** Pinned evidence that the service could not fit into the turn. `changed` says that the list is not the one it measured. */
 export type ContextOverLimit = { required: number; allowed: number; changed?: boolean };
 
-/** The size of the attachment in KB, as the person types it. */
-export type ContextLimitField = { value: string; problem: string; type(value: string): void };
+/** The size of the attachment in KB, as the person types it. `leave` runs once they are done with the field. */
+export type ContextLimitField = { value: string; problem: string; type(value: string): void; leave(): void };
 
 export type ContextPageOptions<N> = {
   items: readonly ContextItem[];
@@ -54,6 +54,8 @@ export type ContextPageOptions<N> = {
   change(item: ContextItem, edit: EvidenceDraft['edit']): void;
   find(): void;
   details(item: ContextItem): N;
+  /** An editor opened or closed on this item, so the keyboard goes there. */
+  moved(key: string): void;
   headingRef?(node: HTMLElement | null): void;
   itemRef?(key: string, node: HTMLElement | null): void;
 };
@@ -90,6 +92,10 @@ export const pinNotice = (pinned: boolean): string => pinned ? 'Pinned in contex
 export const excerptNotice = (edit: EvidenceDraft['edit']): string => edit === 'original' ? 'Original excerpt restored.'
   : 'trim' in edit ? 'Selection kept in this draft.' : 'Excerpt saved in this draft.';
 
+/** The path of an indexed file in its own folder, as the system writes it. */
+export const originalLocation = (folder: string, path: string): string => folder.includes('\\')
+  ? folder.replace(/\\$/, '') + '\\' + path.replaceAll('/', '\\') : folder.replace(/\/$/, '') + '/' + path;
+
 export function overLimitMessage({ required, allowed, changed }: ContextOverLimit, adjustable: boolean): string {
   if (changed) return 'The evidence changed. Preview the turn again to check its size.';
   return `Pinned evidence needs ${number(required)} bytes. This turn allows ${number(allowed)} bytes. Trim an excerpt, or unpin or remove a pinned item, then preview again.`
@@ -97,7 +103,7 @@ export function overLimitMessage({ required, allowed, changed }: ContextOverLimi
 }
 
 export function contextPageComponents<N>(h: View<N>) {
-  const { EmptyState } = presentationComponents(h);
+  const { EmptyState, TechnicalDetails } = presentationComponents(h);
   const button = (label: string, run: (event: Event) => void, options: { primary?: boolean; disabled?: boolean; help?: string; name?: string; busy?: boolean } = {}) =>
     h('button', { type: 'button', class: options.primary ? 'wk-primary' : undefined, disabled: options.disabled, 'aria-label': options.name,
       'aria-busy': options.busy ? 'true' : undefined, 'data-help-action': options.help, onClick: run }, label);
@@ -118,7 +124,7 @@ export function contextPageComponents<N>(h: View<N>) {
       field ? h('div', { class: 'wk-context-limit' },
         h('label', null, 'Evidence attachment limit (KB) ', h('input', { type: 'number', min: MIN_ATTACHMENT_KB, max: MAX_ATTACHMENT_KB, step: 'any', value: field.value,
           'aria-invalid': field.problem ? 'true' : undefined, 'aria-describedby': 'wk-context-limit-range',
-          onInput: (event: Event) => field.type((event.currentTarget as HTMLInputElement).value) })),
+          onInput: (event: Event) => field.type((event.currentTarget as HTMLInputElement).value), onChange: field.leave })),
         h('span', { id: 'wk-context-limit-range', class: 'muted' }, `${MIN_ATTACHMENT_KB} to ${MAX_ATTACHMENT_KB} KiB`),
         field.problem ? h('span', { class: 'refused', role: 'alert' }, field.problem) : null)
         : h('p', { class: 'muted' }, `Evidence attachment limit: ${number(limit as number)} bytes per turn.`),
@@ -129,7 +135,7 @@ export function contextPageComponents<N>(h: View<N>) {
 
   function Editor(item: ContextItem, editor: NonNullable<ContextView['editor']>, options: ContextPageOptions<N>): N {
     const { view } = options, trimming = editor.mode === 'trim', original = item.evidence.original_text;
-    const close = () => options.show({ ...view, editor: undefined });
+    const close = () => { options.show({ ...view, editor: undefined }); options.moved(item.key); };
     const refuse = (problem: string) => options.show({ ...view, editor: { ...editor, problem } });
     const save = (event: Event) => {
       if (trimming) {
@@ -141,9 +147,9 @@ export function contextPageComponents<N>(h: View<N>) {
       else options.change(item, { replace: editor.text });
     };
     return h('section', { class: 'wk-card wk-context-entry', key: item.key, 'aria-label': (trimming ? 'Trim ' : 'Edit ') + item.title },
-      h('h2', { tabIndex: -1, ref: (node: HTMLElement | null) => options.itemRef?.(item.key, node) }, (trimming ? 'Trim ' : 'Edit ') + item.title),
+      h('h2', null, (trimming ? 'Trim ' : 'Edit ') + item.title),
       trimming ? h('p', null, 'Select the text to keep from the original excerpt.') : null,
-      h('label', null, trimming ? 'Original excerpt' : 'Edited excerpt', h('textarea', { rows: 6, readOnly: trimming,
+      h('label', null, trimming ? 'Original excerpt' : 'Edited excerpt', h('textarea', { rows: 6, readOnly: trimming, ref: (node: HTMLElement | null) => options.itemRef?.(item.key, node),
         value: trimming ? original : editor.text,
         onInput: trimming ? undefined : (event: Event) => options.show({ ...view, editor: { ...editor, text: (event.currentTarget as HTMLTextAreaElement).value, problem: '' } }) })),
       editor.problem ? h('p', { class: 'refused', role: 'alert' }, editor.problem) : null,
@@ -155,7 +161,10 @@ export function contextPageComponents<N>(h: View<N>) {
     const { view } = options, { evidence, title } = item, { origin, edit } = evidence;
     if (view.editor?.key === item.key) return Editor(item, view.editor, options);
     const screen = 'screen_context' in origin, text = evidenceText(evidence), problem = options.problems?.[item.key];
-    const begin = (mode: 'trim' | 'edit') => () => options.show({ ...view, notice: undefined, editor: { key: item.key, mode, text, problem: '' } });
+    const begin = (mode: 'trim' | 'edit') => () => {
+      options.show({ ...view, notice: undefined, editor: { key: item.key, mode, text, problem: '' } });
+      options.moved(item.key);
+    };
     const where = screen ? ['From this screen', options.source(item)]
       : [options.source(item), origin.source_relative_path, passageLines(evidence.lines), indexedVersion(origin.publication.token)];
     return h('section', { class: 'wk-card wk-context-entry', key: item.key, 'aria-label': title },
@@ -215,10 +224,22 @@ export function contextPageComponents<N>(h: View<N>) {
       ...body);
   }
 
+  /** Where an item came from. `original` is the file on this computer, and `scope` the project of a screen item. */
+  function ItemDetails(item: ContextItem, from: { folder: string; original?: string; scope: string; download?: boolean }): N {
+    const { origin, lines, edit, original_text } = item.evidence;
+    const facts: [string, string][] = 'screen_context' in origin ? [['Origin', item.title], ['Scope', from.scope]]
+      : [['Folder', from.folder], ['Source', [origin.source_relative_path, passageLines(lines)].filter(Boolean).join(' · ')],
+        ['Indexed version', indexedVersion(origin.publication.token)], ['Original location', from.original ?? 'Unavailable']];
+    return h('details', null, h('summary', null, 'Details'), h('dl', { class: 'reviewed' },
+      ...facts.flatMap(([name, value]) => [h('dt', null, name), h('dd', null, value)]),
+      ...(edit === 'original' ? [] : [h('dt', null, 'Original excerpt'), h('dd', { class: 'wb-compose-text' }, original_text)])),
+      TechnicalDetails({ value: { origin, lines, text: evidenceText(item.evidence) }, filename: 'airk-context-item.json', label: 'Item as JSON', allowDownload: from.download }));
+  }
+
   /** The page has a primary action of its own, so the conversation beside it has none. */
   const ownsPrimary = (items: readonly ContextItem[], view: ContextView): boolean => view.filter === 'Removed'
     ? view.forgetting && items.some(item => item.evidence.removed)
     : !items.some(item => !item.evidence.removed) || items.some(item => !item.evidence.removed && item.key === view.editor?.key);
 
-  return { ContextPage, contextOwnsPrimary: ownsPrimary };
+  return { ContextPage, ItemDetails, contextOwnsPrimary: ownsPrimary };
 }

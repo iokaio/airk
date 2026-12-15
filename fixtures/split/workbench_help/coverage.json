@@ -440,6 +440,8 @@
     {"kind":"browser_action","id":"include-context","topic":"workbench-context","owner":"WP-21","reason":"The topic does not mention \"Attach selected evidence\""},
     {"kind":"browser_action","id":"trim-item","topic":"workbench-context","owner":"WP-21","reason":"Keeping part of an excerpt is not described"},
     {"kind":"browser_action","id":"edit-item","topic":"workbench-context","owner":"WP-21","reason":"Editing an excerpt is not described"},
+    {"kind":"vscode_action","id":"composer.open","topic":"workbench-context","owner":"WP-21","reason":"Opening the file of a selected item at its cited lines is not described"},
+    {"kind":"vscode_action","id":"composer.forget","topic":"workbench-context","owner":"WP-21","reason":"The limits of active and removed items, and forgetting the removed ones, are not described"},
     {"kind":"browser_action","id":"open-context-file","topic":"workbench-context","owner":"WP-21","reason":"Opening the file of a selected item at its cited lines is not described"},
     {"kind":"browser_action","id":"view-selected-evidence","topic":"workbench-context","owner":"WP-21","reason":"The way from the conversation to the list of selected evidence is not described"},
     {"kind":"browser_action","id":"find-evidence","topic":"workbench-context","owner":"WP-21","reason":"The way from an empty Context page to Evidence is not described"},

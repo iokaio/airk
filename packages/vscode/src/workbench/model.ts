@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { nativeContextSelection } from '../scoringPresentation';
-import { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from './searchProjection';
+import { codeCoverageReasons, draftItems, nativeCodeLocation, publicationNotice, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
     WorkbenchEvidenceWarning, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchPublicationBinding, WorkbenchTurnSnapshot,
 } from '../generated/i2';
-import { generatedEvidence, indexedRelativePath, type ComposerClient, type ComposerState, type ContextDraft, type DraftHistory, type IndexedRoot, type MissingRoot, type PreviewProjection, type SearchLocation, type SearchState } from './contracts';
+import { generatedEvidence, indexedRelativePath, type ComposerClient, type ComposerState, type ContextDraft, type ContextResult, type DraftHistory, type IndexedRoot, type MissingRoot, type PreviewProjection, type SearchLocation, type SearchState } from './contracts';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const stringValue = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
@@ -98,7 +98,7 @@ export function draftFor(state: ComposerState, scope: SelectedScopeObservation, 
     const help = skill?.name === helpChatSkill.name;
     return { prompt: state.prompt, skill, permission: state.permission,
         history: help ? [] : state.history, contextEnabled: !help && state.contextEnabled, attachmentBudgetBytes: state.attachmentBudgetBytes,
-        items: help ? [] : state.items, client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
+        items: help ? [] : state.items.filter(item => !item.removed), client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
 }
 export function initialComposer(): ComposerState {
     return { revision: 0, prompt: '', skillName: '', skillText: '', helpChat: false, history: [], contextEnabled: true, attachmentBudgetBytes: 4096,
@@ -119,22 +119,40 @@ function utf8Trim(text: string, start: number, end: number): string | undefined 
     try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start, end)); }
     catch { return undefined; }
 }
-export function editItem(state: ComposerState, id: string, action: 'remove' | 'restore' | 'original' | 'trim' | 'edit' | 'pin', input: { text?: string; start?: number; end?: number } = {}): ComposerState {
-    const items = state.items.map(item => {
-        if (item.id !== id) return item;
-        switch (action) {
-            case 'remove': return { ...item, removed: true };
-            case 'restore': return { ...item, removed: false };
-            case 'original': return { ...item, text: item.originalText, edit: 'original' as const, trimStart: undefined, trimEnd: undefined };
-            case 'pin': return { ...item, pinned: !item.pinned };
-            case 'edit': return typeof input.text === 'string' ? { ...item, text: input.text, edit: 'edited' as const } : item;
-            case 'trim': {
-                const text = typeof input.start === 'number' && typeof input.end === 'number' ? utf8Trim(item.originalText, input.start, input.end) : undefined;
-                return text !== undefined ? { ...item, text, edit: 'trimmed' as const, trimStart: input.start, trimEnd: input.end } : item;
-            }
+type ItemEdit = { text?: string; start?: number; end?: number; on?: boolean };
+/** Changes one item of the draft, and says what came of it. */
+export function editItem(state: ComposerState, id: string, action: 'remove' | 'restore' | 'original' | 'trim' | 'edit' | 'pin', input: ItemEdit = {}): ComposerState {
+    const items = [...state.items], item = items.find(row => row.id === id);
+    const done = (next: readonly ContextDraft[], change: ContextResult['change'], more: Partial<ContextResult> = {}): ComposerState => ({ ...state, items: next,
+        changed: { serial: (state.changed?.serial ?? 0) + 1, change, id, title: item?.label, ...more },
+        ...(next === state.items ? {} : { preview: undefined, previewError: undefined }) });
+    const changed = (next: Partial<ContextDraft>, change: ContextResult['change']) => done(items.map(row => row === item ? { ...row, ...next } : row), change);
+    if (action === 'remove' || action === 'restore') {
+        const result = action === 'remove' ? draftItems.remove(items, id) : draftItems.restore(items, id);
+        return done(result.items === items ? state.items : result.items, result.outcome, result.forgotten ? { forgotten: 1 } : {});
+    }
+    if (!item || item.removed) return done(state.items, 'missing');
+    switch (action) {
+        case 'original': return changed({ text: item.originalText, edit: 'original', trimStart: undefined, trimEnd: undefined }, 'original');
+        case 'pin': {
+            const pinned = input.on ?? !item.pinned;
+            return changed({ pinned }, pinned ? 'pinned' : 'unpinned');
         }
-    });
-    return { ...state, items, preview: undefined, previewError: undefined };
+        case 'edit': {
+            if (typeof input.text !== 'string') return state;
+            return changed({ text: input.text, edit: 'edited', trimStart: undefined, trimEnd: undefined }, 'edited');
+        }
+        case 'trim': {
+            const text = typeof input.start === 'number' && typeof input.end === 'number' ? utf8Trim(item.originalText, input.start, input.end) : undefined;
+            if (text === undefined) throw new Error('Select text in the original excerpt.');
+            return changed({ text, edit: 'trimmed', trimStart: input.start, trimEnd: input.end }, 'trimmed');
+        }
+    }
+}
+/** The removed items are gone for good. What goes out stays the same, and so does its preview. */
+export function forgetItems(state: ComposerState): ComposerState {
+    const { items, forgotten } = draftItems.forget(state.items);
+    return { ...state, items, changed: { serial: (state.changed?.serial ?? 0) + 1, change: 'forgotten', forgotten } };
 }
 const text = (value: unknown, fallback: string, maximum = 4096): string => typeof value === 'string' && value ? value.slice(0, maximum) : fallback;
 const id = (generation: number, index: string, member: number, location: number): string => `${generation}-${index.slice(-12)}-${member}-${location}`;

@@ -5,9 +5,15 @@ export { codeCoverageReasons, mergeCoverage, nativeCodeLocation, pageLimits, pub
 export { appendEvent, emptyTranscript, turnSettled, withTurn } from '../../../ui/src/workbench/turnTranscript';
 export { joinTrailPages, turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
+export { CONTEXT_FULL, contextScopeNotice } from '../../../ui/src/workbench/contextList';
 import type { EditorPassageProjection, PassageIndex } from '../workbench/searchProjection';
-import type { CoverageRow, SearchLocation, SearchState } from '../workbench/contracts';
+import type { ContextDraft, CoverageRow, SearchLocation, SearchState } from '../workbench/contracts';
+import { contextList } from '../../../ui/src/workbench/contextList';
 import { createNameResolver } from '../../../ui/src/nameResolver';
+
+/** The limits of the evidence list, on the items as the extension host holds them. */
+export const draftItems: typeof import('../workbench/searchProjection').draftItems = contextList<ContextDraft>({
+    key: item => item.id, removed: item => item.removed, pinned: item => item.pinned, mark: (item, change) => ({ ...item, ...change }) });
 
 export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string {
     return createNameResolver([{ kind, id, name: typeof name === 'string' ? name : undefined }]).resolve(kind, id).label;

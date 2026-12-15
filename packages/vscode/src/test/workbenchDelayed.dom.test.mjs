@@ -1018,7 +1018,7 @@ test('17. two concurrent adds at the 128-item cap put exactly 128 items in Conte
 
       hold128.resolve();
       hold129.resolve();
-      await user.see(`${CONTEXT_COUNT(128)} && !!${IN_ROW(0, '✓ In context · Remove')} && ${ROW_TEXT(1)}.includes('Agent chat context holds up to 128 items.')`);
+      await user.see(`${CONTEXT_COUNT(128)} && !!${IN_ROW(0, '✓ In context · Remove')} && ${ROW_TEXT(1)}.includes('Context is full. Remove one active item before restoring or adding another. Nothing was removed.')`);
       assert.equal(await browser.evaluate(`${WORK_SAYS('2 matches · 1 of 1 index searched')}`), true, 'Search status stays intact');
     }, {
       owner: ownerChannel(),
@@ -1236,7 +1236,7 @@ test('22. scope change while a turn is sending or running keeps message, drops o
 
       await scope.applyManagementSelection({ project_ids: [project], index_ids: [importer.id] }, { namespace, revision });
       await user.see(`${PANE_SAYS('Turn started in a previous scope. Stop is available.')} && ${CONTEXT_COUNT(0)}`);
-      assert.equal(await browser.evaluate(`${WORK_SAYS('1 item left the context.')}`), true);
+      assert.equal(await browser.evaluate(WORK_SAYS("The window's folders changed. Your message was kept; 1 context item from the old folders was removed.")), true);
 
       holdSend.resolve();
       owner.pushEvent(textDelta('Old scope secret reply'));
@@ -1458,8 +1458,7 @@ test('26. a passage leaves Context when the window no longer searches its projec
     await user.see(CONTEXT_COUNT(2));
 
     await regrant(scope, session, { project_ids: [otherProject], index_ids: [exporter.id] }, '84');
-    await user.see(`${CONTEXT_COUNT(0)} && ${WORK_SAYS('1 item left the context. It is outside what this window searches now.')}
-      && ${WORK_SAYS('1 item left the context. It was read before the folders of this window changed.')}`);
+    await user.see(`${CONTEXT_COUNT(0)} && ${WORK_SAYS("The window's folders changed. 1 context item from the old folders was removed. 1 screen item was removed. Add it again from its page.")}`);
     assert.equal(await browser.evaluate(WORK_SAYS('src/csv.rs')), false);
   }, { control: membershipsOf(() => [...whole, [otherProject, exporter, 'public']]) });
 });
@@ -1473,7 +1472,7 @@ test('26b. a passage leaves Context when its project no longer covers its path, 
     await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('src/csv.rs')}`);
     path = 'sr';
     await regrant(scope, session, { project_ids: [project] }, '84');
-    await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. It is outside what this window searches now.')}`);
+    await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS("The window's folders changed. 1 context item was removed because the window no longer includes its file.")}`);
     assert.deepEqual(panel.posted.at(-1).state.composer.items.map(item => item.origin.index_id), [importer.id], 'a longer folder name does not count');
 
     // The folder itself, and the exact file, are both enough.
@@ -1504,7 +1503,7 @@ test('26c. Preview waits until AIRK has checked the items in Context, and checks
       await user.see(`!!${PANE_BUTTON('Preparing preview…')}`);
       assert.equal(owner.of('prepare_turn').length, 0, 'nothing is prepared before the check');
       held.resolve();
-      await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS('1 item left the context. It is outside what this window searches now.')}`);
+      await user.see(`${CONTEXT_COUNT(1)} && ${WORK_SAYS("The window's folders changed. 1 context item was removed because the window no longer includes its file.")}`);
       assert.equal(await browser.evaluate(WORK_SAYS('Checking that this window can still read these items…')), false);
 
       // A check that fails keeps the item, says so, and Preview makes it again.

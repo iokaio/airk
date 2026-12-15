@@ -54,7 +54,11 @@ const reviewable = (c: ComposerState) => !!c.preview?.request && !c.preview.bloc
 export function EditorConversation(props: {
   state: SearchState; send: Send; items: readonly ContextItem[]; catalog: InstructionCatalog;
   tab: ConversationTab; selectTab(tab: ConversationTab): void; reviewOpen: boolean;
-  context: JSX.Element; collapse(): void; editContext(): void; secondaryPreview?: boolean;
+  context: JSX.Element; collapse(): void; viewEvidence(): void;
+  /** A field of another page that has to be corrected before the next preview. */
+  blocked?: string;
+  /** The page beside the conversation has the primary action. */
+  quiet: boolean;
 }): JSX.Element {
   const { state, send, items, catalog, tab } = props, c = state.composer, step: WindowStep | undefined = state.step;
   const agents = c.clients.filter(installed), client = agents.find(row => row.id === c.selectedClient);
@@ -100,6 +104,7 @@ export function EditorConversation(props: {
     : c.checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : unread && !inFlight ? stopped('Press Refresh agents to read the permission again.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
+    : props.blocked && found.preview && !c.helpChat && c.contextEnabled && included.length ? stopped(props.blocked)
     : found.preview && !c.helpChat && client && !client.editModes.includes(effective) ? stopped('Choose a permission.') : found;
   const reviewingNow = props.reviewOpen && reviewable(c);
   const instructionNames = c.helpChat ? 'None' : [c.includeBase !== false ? 'Base instruction' : '', c.activity ?? ''].filter(Boolean).join(', ') || 'None';
@@ -149,9 +154,9 @@ export function EditorConversation(props: {
       { disabled: busy || !readiness.preview, run: () => send({ type: 'composer.preview' }) }) : null}
   </section>;
   const body = <>
-    {curating && !reviewingNow ? <section aria-label="Curate messages"><h3>Curate messages</h3>
-      {c.history.map((row, index) => <label key={index}><input type="checkbox" checked={row.kept} disabled={off}
-        onChange={event => send({ type: 'composer.history', index, kept: event.currentTarget.checked })} />{row.role} · {row.text}</label>)}</section> : null}
+    {curating && !reviewingNow && c.history.length ? talk.EarlierMessages({ disabled: off, done: () => setCurating(false),
+      rows: c.history.map(row => ({ role: row.role, agent: row.agent ? agentDisplayName(row.agent) : sentAgent, text: row.text, kept: row.kept })),
+      keep: (index, kept) => send({ type: 'composer.history', index, kept }) }) : null}
     {tab === 'Conversation' && reviewingNow ? <p>The message and its evidence are ready for your review.</p> : null}
     {tab === 'Conversation' ? turnView : null}
     {tab === 'Conversation' && toolActivity ? talk.Latest(toolActivity, pending.length > 0, () => props.selectTab('Tool activity')) : null}
@@ -215,7 +220,8 @@ export function EditorConversation(props: {
       state.feedback.submitting ? <p class="notice" role="status">Feedback is still posting. Preview and Send are available when it finishes.</p> : null,
     ],
     problem,
-    send: { readiness, hidePreview: !state.project && !c.helpChat, secondaryPreview: props.secondaryPreview, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!preview?.snapshotWarnings?.length,
+    viewEvidence: reviewingNow ? undefined : props.viewEvidence,
+    send: { readiness, hidePreview: !state.project && !c.helpChat, quiet: props.quiet, preparing: !!c.preparing, busy: busy || !!c.preparing, changedSources: !!preview?.snapshotWarnings?.length,
       prepare: () => send({ type: 'composer.preview' }), send: () => send({ type: 'composer.send' }) },
     running: inFlight ? { stop: () => send({ type: 'composer.stop' }) } : undefined,
   })}</div>;

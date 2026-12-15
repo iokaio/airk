@@ -1896,7 +1896,7 @@ test('removed evidence contributes zero bytes and an oversized explicit pin bloc
     assert.equal(args.origin_publication, first.origin.publication.token);
     f.send({ type: 'composer.item', id: first.id, action: 'remove' }); f.send({ type: 'composer.clients' }); await until(() => panel.snapshot().composer.clients.length > 0, 'client picker did not settle'); f.send({ type: 'composer.preview' }); await until(() => !!panel.snapshot().composer.preview || !!panel.snapshot().composer.previewError, 'removed preview did not complete');
     assert.equal(panel.snapshot().composer.previewError, undefined);
-    assert.equal(draft.items[0].removed, true); assert.equal(panel.snapshot().composer.preview?.request?.attachment_utf8, ''); assert.equal(starts, 0);
+    assert.deepEqual(draft.items, [], 'a removed item stays with the draft and is not sent'); assert.equal(panel.snapshot().composer.preview?.request?.attachment_utf8, ''); assert.equal(starts, 0);
     f.send({ type: 'composer.item', id: first.id, action: 'restore' }); f.send({ type: 'composer.item', id: first.id, action: 'pin' }); f.send({ type: 'composer.preview' });
     await until(() => !!panel.snapshot().composer.preview?.blocked, 'oversized pin preview did not complete');
     assert.equal(panel.snapshot().composer.preview?.blocked?.reason, 'oversized_pins');
