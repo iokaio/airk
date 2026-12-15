@@ -3,6 +3,7 @@
 // or not ready yet. Changing the project never loses a message without asking.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { describe, indexes, namespace, project, query, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
@@ -174,13 +175,14 @@ test('an agent at work is named before the project changes', options, async () =
 const path = retryPath;
 
 const notFound = { status: 'tool_result', result: { isError: true, structuredContent: { error: { code: 'not_found', message: 'The file is not in the index.' } }, content: [] } };
-const refuseFirstRead = () => {
-  let refuse = 1;
-  return kind => kind === 'lines' && refuse-- > 0 ? notFound : undefined;
+/** The index has a newer version at the first press, and the second finds no lines. */
+const refuseFirstReads = () => {
+  let facts = 1, lines = 1;
+  return kind => kind === 'info' ? facts-- > 0 ? { publication: { token: 'c5'.repeat(32) } } : undefined : lines-- > 0 ? notFound : undefined;
 };
 
 test('Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses', options, async () => {
-  const listing = Promise.withResolvers(), file = indexedFile({ listing: listing.promise, before: refuseFirstRead() });
+  const listing = Promise.withResolvers(), file = indexedFile({ listing: listing.promise, before: refuseFirstReads() });
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
       await user.type(MESSAGE_BOX, message);
@@ -198,8 +200,17 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
       listing.resolve();
       await user.press(SIDE(path));
 
+      // The index changed after its files were listed. The card says so, and Details has the full text.
+      await user.see(CARD_SAYS('Could not open this file. The indexed version changed after AIRK showed this. Search again, then use the new result.'));
+      assert.equal(await browser.evaluate(`/publication|originating|source hash/.test(${CARD}.innerText)`), false);
+      await captureScene(browser, 'browser-file-version-changed');
+      await user.press(`${CARD}.querySelector('.airk-failure-details summary')`);
+      await user.see(CARD_SAYS('The originating member publication changed.'));
+      await user.press(CARD_BUTTON('Try again'));
+
       // The read was refused once: the file's card says so and repeats only that read.
-      await user.see(`${CARD_SAYS('Could not open this file.')}`);
+      await user.see(CARD_SAYS('Could not open this file. AIRK did not find this in the index. Search again, then use the new result.'));
+      assert.equal(await browser.evaluate(CARD_SAYS('The file is not in the index.')), false);
       await user.press(CARD_BUTTON('Try again'));
       await user.see(CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;'));
       assert.ok(await browser.evaluate(CARD_SAYS('Exporter · src/retry.rs · 8 lines')));

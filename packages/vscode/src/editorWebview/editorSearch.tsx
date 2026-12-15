@@ -77,9 +77,10 @@ const rowProblem = (problem: RowProblem, action: 'open' | 'add' | 'file', row: S
       { label: 'Close', link: true, run: dismiss },
     ])}
     {problem.observation ? <details><summary>Details</summary>
+      {problem.technical ? <p>{problem.technical}</p> : null}
       <p>{row.indexName} · <code>{row.relative}</code> · {indexedVersion(row.origin.publication.token)}</p>
       {ui.TechnicalDetails({ value: problem.observation, filename: 'airk-passage-read.json', allowDownload: false })}
-    </details> : null}
+    </details> : ui.FailureDetails(problem.technical)}
   </div>;
 };
 

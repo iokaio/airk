@@ -163,7 +163,7 @@ test('document coverage rejects missing, extra and repeated scope members', () =
   duplicate.members[1] = structuredClone(duplicate.members[0]);
 
   for (const malformed of [missing, extra, duplicate]) {
-    assert.throws(() => owner.projectDocuments(malformed, roots), /Document coverage differs from the accepted index scope/);
+    assert.throws(() => owner.projectDocuments(malformed, roots), /AIRK answered for other folders than the ones you searched/);
   }
 });
 

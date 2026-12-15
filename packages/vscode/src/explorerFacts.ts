@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import type { EvidenceClass, FactItemView, FactListView, ProvenanceView } from './explorerContracts';
-import { explorerError } from './explorerErrors';
+import { CHANGED_VERSION, explorerError } from './explorerErrors';
 import { EvidenceFailure, type EvidenceReadPort, type NativeTool } from './explorerEvidenceCore';
 import { combinedRows, HandleRegistry, locationLabel, originArgs, QualifiedOrigin, RefRegistry, relativePrefix } from './explorerSearch';
 import { readResultBody } from './sourceVerification';
@@ -191,10 +191,10 @@ export async function continueNativePage(session: EvidenceReadPort, handles: Fac
     const result = await session.call(handle.tool, { ...handle.args, cursor: handle.cursor }, { timeout: READ_TRANSPORT_DEADLINE_MS });
     if (handle.publicationVector && (result.payload.schema !== 'airk.combined-read/1'
         || comparePublicationVector({ authority: project, vector: handle.publicationVector }, { authority: project, vector: result.payload.publication_vector }) !== 'equal')) {
-        throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'A selected member publication or query scope changed; run the combined query again instead of continuing.'));
+        throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'A selected member publication or query scope changed; run the combined query again instead of continuing.', CHANGED_VERSION));
     }
     if (handle.publication && handle.publication !== result.publication) {
-        throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The index was republished; run the query again instead of continuing.'));
+        throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The index was republished; run the query again instead of continuing.', CHANGED_VERSION));
     }
     return { handle, result };
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure evidence observations shared by editor and browser adapters.
-import {explorerError, type ExplorerError} from './explorerErrors';
+import {CHANGED_VERSION, explorerError, type ExplorerError} from './explorerErrors';
 
 /** Read-only native tool catalog. The Explorer calls nothing else on AIRK Retrieval. */
 export const NATIVE_TOOLS = ['airk_search', 'airk_read_file', 'airk_list_files', 'airk_status', 'airk_diagnostics', 'airk_help', 'airk_file_info', 'airk_outline',
@@ -29,7 +29,7 @@ export class EvidenceFailure extends Error {
 export interface ToolResult { readonly payload: Record<string, unknown>; readonly rawPayload?: Record<string, unknown>; readonly publication?: string; readonly scoring?: unknown }
 /** A changed, present identity is retryable at report scope; missing identity is not. */
 export class PublicationChanged extends EvidenceFailure {
-    constructor() { super(explorerError('EVIDENCE_MISMATCH', 'The index changed during this report; refresh it.')); }
+    constructor() { super(explorerError('EVIDENCE_MISMATCH', 'The index changed during this report; refresh it.', CHANGED_VERSION)); }
 }
 /** One report must never silently combine different publications. Missing identity fails closed. */
 export function samePublication(expected: string | undefined, result: ToolResult): string {

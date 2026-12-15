@@ -108,7 +108,7 @@ export function useEditorContext({ state, items, send, shown, open }: { state: S
             },
             leave: () => setLimit(now => ({ ...now, problem: check(now.value) })) },
           over, closeOver: () => setOver(undefined), source: from.source,
-          opening: file?.busy ? file.id : undefined, problems: file?.problem ? { [file.id]: file.problem } : undefined,
+          opening: file?.busy ? file.id : undefined, problems: file?.problem ? { [file.id]: { message: file.problem, technical: file.technical } } : undefined,
           open: item => from.open(item.key),
           pin: (item, pinned) => change(item, 'pin', { on: pinned }),
           remove: item => change(item, 'remove'),

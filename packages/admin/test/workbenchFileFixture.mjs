@@ -35,9 +35,9 @@ export function indexedFile({ path = retryPath, lines = retryLines, info, listin
       return reply(body, { paths: [path] }, '/paths/0');
     }
     if (call.tool === 'airk_file_info') {
-      await before?.('info');
+      const other = await before?.('info');
       return reply(body, { path, publication: index.publication, content_hash: hash, indexed_lines: lines.length,
-        extraction_method: pages ? 'pdf' : 'utf8', source: { root: index.root, relative_path: path }, ...info }, '');
+        extraction_method: pages ? 'pdf' : 'utf8', source: { root: index.root, relative_path: path }, ...info, ...other }, '');
     }
     if (call.tool !== 'airk_read_file' || call.arguments.path !== path) return undefined;
     asked.push([first, last]);

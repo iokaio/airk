@@ -20,7 +20,7 @@ import type { KnownSpace } from './recordBrowser';
 import { currentSession, onSessionChange } from './session';
 import { evidenceExportPages } from './WorkbenchEvidenceScreen';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
-import { copyCommand, workbenchReadProblem } from './WorkbenchPresentation';
+import { copyCommand, workbenchPresentation, workbenchReadFailure } from './WorkbenchPresentation';
 import { browserWorkbenchSearch, withOutlines, type NativePacket, type WorkbenchSearchResult } from './workbenchSearch';
 
 export type SearchCommand = { tree?: TreeSearch; sequence: number };
@@ -38,6 +38,8 @@ type RowError = {
   message: string;
   refused?: boolean;
   native?: NativePacket;
+  /** What the failure itself says, for Details. */
+  technical?: string;
 };
 
 /** Opening and adding are separate: each has its own progress and its own message. */
@@ -72,14 +74,12 @@ function formatLocatorLabel(label: string): string {
   return label.replace(/^Line(s?) /, 'line$1 ');
 }
 
-function formatRowError(raw?: string): string {
+function rowError(cause: unknown, native?: NativePacket): RowError {
+  const raw = cause instanceof Error ? cause.message : '';
   if (!raw || raw === 'not_found' || raw.includes('The indexed text for this exact citation is unavailable')) {
-    return 'The indexed text for this result is unavailable. Search again to find the current one.';
+    return { message: 'The indexed text for this result is unavailable. Search again to find the current one.', native };
   }
-  if (/^[a-z][a-z0-9_]+$/.test(raw)) {
-    return workbenchReadProblem(new Error(raw), 'opening the indexed passage');
-  }
-  return raw;
+  return { ...workbenchReadFailure(cause, 'opening the indexed passage'), native };
 }
 
 function extractFailureCause(error: unknown): { code?: string; message?: string; transport?: boolean } {
@@ -394,9 +394,9 @@ export function BrowserSearch(props: {
     try {
       const next = await port.open(active, currentHit, check);
       if (next.content) content = { text: next.content.text, truncated: next.content.truncated, origin: next.origin, native: next.native };
-      else error = { message: formatRowError(next.error), native: next.native };
+      else error = rowError(next.failure ?? Error(next.error), next.native);
     } catch (problem) {
-      error = { message: formatRowError(problem instanceof Error ? problem.message : undefined) };
+      error = rowError(problem);
     }
     if (!alive()) return;
     settleRow(key, 'open', { opening: false, ...(content && { open: content }) }, error);
@@ -438,9 +438,9 @@ export function BrowserSearch(props: {
       check();
       if (next.refused) error = { refused: true, message: next.refused, native: next.native };
       else if (next.content && next.origin) error = keep(next.origin, next.content.text);
-      else error = { message: formatRowError(next.error), native: next.native };
+      else error = rowError(next.failure ?? Error(next.error), next.native);
     } catch (problem) {
-      error = { message: formatRowError(problem instanceof Error ? problem.message : undefined) };
+      error = rowError(problem);
     }
     if (session !== currentSession()) return;
     if (!alive()) {
@@ -573,8 +573,9 @@ export function BrowserSearch(props: {
           ]),
           { label: 'Close', link: true, run: () => dismissRowError(citation.key, action) },
         ])}
-        {error.native && <details>
+        {!error.native ? workbenchPresentation.FailureDetails(error.technical) : <details>
           <summary>Details</summary>
+          {error.technical && <p>{error.technical}</p>}
           <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(citation.revision)}</p>
           <pre>{JSON.stringify(error.native, null, 2)}</pre>
         </details>}

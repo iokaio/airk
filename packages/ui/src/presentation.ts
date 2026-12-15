@@ -129,5 +129,10 @@ export function presentationComponents<N>(h: View<N>) {
     return h('div', { class: 'airk-toolbar', role: 'group', 'aria-label': options.label }, ...options.items);
   }
 
-  return { Outcome, TechnicalDetails, CompactTable, CompactList, Toolbar, EmptyState, LoadingState };
+  /** What a failure itself says. Its plain sentence stands above. */
+  function FailureDetails(technical: string | undefined): N | null {
+    return technical ? h('details', { class: 'airk-failure-details' }, h('summary', null, 'Details'), h('p', null, technical)) : null;
+  }
+
+  return { Outcome, TechnicalDetails, FailureDetails, CompactTable, CompactList, Toolbar, EmptyState, LoadingState };
 }

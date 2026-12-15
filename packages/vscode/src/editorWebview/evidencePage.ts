@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Evidence page: one form at a time, the passages that a read found and what can be done with each.
 // Presentation only: the browser reads for itself, and the VS Code page asks its extension host.
+import { presentationComponents } from '../../../ui/src/presentation';
 import { indexedVersion, partialCoverageLine } from '../../../ui/src/workbench/search';
 import { EVIDENCE_READS, EVIDENCE_TASKS, evidenceTaskRequest, type EvidenceAnswer, type EvidenceBatch, type EvidenceFailure, type EvidenceRequest, type EvidenceRow, type EvidenceTask } from '../workbench/evidenceReads';
 import { sourceVerificationLabel } from './evidenceDesk';
@@ -16,13 +17,13 @@ export type EvidenceDraft = { form: 'find' | 'citation'; task: EvidenceTask; val
 export const initialEvidenceDraft: EvidenceDraft = { form: 'find', task: 'airk_search', values: {}, index: '', report: '', passage: '' };
 
 /** One citation that was checked on its own. Without a state, the check is still running or did not answer. */
-export type CheckedPassage = { passage: EvidencePassage; busy?: boolean; state?: string; code?: string; problem?: string };
+export type CheckedPassage = { passage: EvidencePassage; busy?: boolean; state?: string; code?: string; problem?: string; technical?: string };
 export type EvidenceRowState = {
     readonly opening?: boolean; readonly adding?: boolean; readonly pinning?: boolean; readonly openingFile?: boolean;
     readonly opened?: { readonly text: string; readonly truncated?: boolean };
     /** Why this host cannot open the file. */
     readonly away?: string;
-    readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: { readonly message: string; readonly refused?: boolean } };
+    readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: { readonly message: string; readonly refused?: boolean; readonly technical?: string } };
 };
 export type EvidencePageOptions<N> = {
     draft: EvidenceDraft; change(draft: EvidenceDraft): void;
@@ -124,6 +125,7 @@ export function citationOutcome({ passage, state, code, problem }: CheckedPassag
 }
 
 export function evidencePageComponents<N>(h: View<N>) {
+    const { FailureDetails } = presentationComponents<N>(h);
     const button = (label: string, run: () => void, options: { link?: boolean; primary?: boolean; disabled?: boolean; busy?: boolean; name?: string; help?: string; ref?(node: HTMLElement | null): void } = {}) =>
         h('button', { type: 'button', class: options.primary ? 'wk-primary' : options.link ? 'wk-link' : undefined, disabled: options.disabled,
             'aria-busy': options.busy ? 'true' : undefined, 'aria-label': options.name, 'data-help-action': options.help, ref: options.ref, onClick: run }, label);
@@ -218,7 +220,7 @@ export function evidencePageComponents<N>(h: View<N>) {
         const { source } = row, state = source ? options.row(source.key) : {}, held = source && options.held(source.key);
         const problem = (action: 'open' | 'add' | 'file', again: string, run: () => void) => {
             const found = state.problems?.[action];
-            return found ? h('div', { class: 'alert', role: 'alert' }, h('p', null, found.message), found.refused ? null : button(again, run, { primary: action === 'add', help: 'retry-evidence' })) : null;
+            return found ? h('div', { class: 'alert', role: 'alert' }, h('p', null, found.message), found.refused ? null : button(again, run, { primary: action === 'add', help: 'retry-evidence' }), FailureDetails(found.technical)) : null;
         };
         const lines = source?.start !== undefined;
         return h('article', { class: state.opened ? 'wk-evidence-row open' : 'wk-evidence-row', key: String(position), 'aria-label': row.title },
@@ -271,7 +273,8 @@ export function evidencePageComponents<N>(h: View<N>) {
             h('p', { class: 'wb-locator' }, [passage.folder, passage.path, lineRange(passage.start, passage.end)].filter(Boolean).join(' · ')),
             outcome ? notice(outcome.tone === 'ok' ? 'wk-said' : outcome.tone === 'changed' ? 'coverage' : 'alert', outcome.text) : notice('wk-said', 'Checking this citation…'),
             passage.text ? h('pre', null, passage.text) : null,
-            outcome?.next === 'open' && state.problems?.file ? notice('alert', state.problems.file.message) : null,
+            checked.problem ? FailureDetails(checked.technical) : null,
+            outcome?.next === 'open' && state.problems?.file ? notice('alert', state.problems.file.message, FailureDetails(state.problems.file.technical)) : null,
             actions(outcome?.next === 'open' ? openFile(state, () => options.openChecked(passage))
                 : outcome?.next === 'again' ? button('Check citation again', () => options.check(passage), { disabled: !!options.blocked, help: 'check-citation' })
                 : outcome ? button('Search the folder', searchAgain, { disabled: !!options.blocked, help: 'search-cited-folder' }) : null,

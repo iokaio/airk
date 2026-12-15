@@ -341,11 +341,11 @@ test('the browser tree reads watch state only for selected indexes and validates
   assert.deepEqual(await port.treeWatch(unchanged),{[first.id]:'Watch paused',[second.id]:'Not watching'});
   assert.deepEqual(requests,[null,'next']);
   fault='index';
-  await assert.rejects(port.treeWatch(unchanged),/unrelated or invalid watch/);
+  await assert.rejects(port.treeWatch(unchanged),/answer about another folder/);
   fault='selection';
   await assert.rejects(port.treeWatch(unchanged),/folders of this project changed/);
   fault='generation';
-  await assert.rejects(port.treeWatch(unchanged),/watch observation changed/);
+  await assert.rejects(port.treeWatch(unchanged),/changed while they were checked/);
 });
 
 test('a file search keeps the index, root, path and issuing publication on the native request',async ()=>{
@@ -366,7 +366,7 @@ test('a file search keeps the index, root, path and issuing publication on the n
   assert.equal(args.origin_publication,index.publication.token);
   await assert.rejects(port.search('date',unchanged,indexes[1].id,'passages',tree),/Select the tree item again/);
   const search = selection => port.search('date', unchanged, index.id, 'passages', selection);
-  await assert.rejects(search({ ...tree, file: undefined, root: indexes[1].rootId }), /source root is unavailable/);
+  await assert.rejects(search({ ...tree, file: undefined, root: indexes[1].rootId }), /folder that you selected is unavailable/);
   for (const change of [{ index_id: indexes[1].id }, { source_root_id: indexes[1].rootId },
     { project_ids: [] }, { source_relative_path: 'another.rs' }]) {
     await assert.rejects(search({ ...tree, file: { ...tree.file, origin: { ...origin, ...change } } }), /does not belong/);

@@ -66,7 +66,7 @@ export function dispositionEvidence(items: readonly ContextItem[], selection: Wi
     const { origin } = evidence;
     if (!('index_id' in origin)) throw Error('A saved citation requires an indexed source. Remove the screen item or select its source.');
     if (!selection.index_ids.includes(origin.index_id) || !origin.project_ids.some(id => selection.project_ids.includes(id))) {
-      throw Error('A selected passage belongs to a different scope. Select it again in this project.');
+      throw Error('A selected passage belongs to another project. Select it again in this project.');
     }
     result.push({ id: evidence.id, excerpt: evidenceText(evidence), locator: {
       index_id: origin.index_id, source_root_id: origin.source_root_id, source_relative_path: origin.source_relative_path,

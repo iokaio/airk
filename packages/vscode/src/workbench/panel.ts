@@ -35,7 +35,7 @@ import { savedDecisions } from '../workbenchSavedDecisions';
 import type { ReviewListMessage, ReviewListResult, ReviewProject } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
 import { searchScoringSummary } from '../scoringPresentation';
-import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, withPage } from '../workbenchSearchRows';
+import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, readFailure, withPage } from '../workbenchSearchRows';
 import { activityInstructions, visibleInstruction } from './releaseInstructions';
 
 const MAX_SELECTION = 32, KEPT_HISTORY = 32, TRAIL_PAGES = 10;
@@ -115,13 +115,10 @@ const PREVIEW_DIFFERS = 'The prepared message differs from what you reviewed. Pr
 
 class SourceListError extends Error {}
 class PassageReadError extends Error {
-    constructor(readonly observation: EvidenceObservation, cause: unknown) { super(messageOf(cause), { cause: cause instanceof Error ? cause.cause : undefined }); }
+    constructor(readonly observation: EvidenceObservation, readonly refusal: unknown) { super(messageOf(refusal)); }
 }
-const rowProblem = (error: unknown): RowProblem => {
-    const { transport, message } = failureOf(error);
-    return { message: transport ? 'AIRK could not reach its local service.' : message ?? 'The passage could not be read.',
-        ...(error instanceof PassageReadError ? { observation: error.observation } : {}) };
-};
+const rowProblem = (error: unknown, action = 'reading this passage'): RowProblem => error instanceof PassageReadError
+    ? { ...readFailure(error.refusal, action), observation: error.observation } : readFailure(error, action);
 const refusedRead = (error: unknown): Error =>
     new Error(workerStartRefusal(error) ?? String(record(error).message ?? 'AIRK refused the search. Try again.'), { cause: error });
 /** A held item as the place that it was added from. */
@@ -251,7 +248,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private ticket = 0;
     private openingFile = 0;
     /** The file that is checked before it opens, and where to say that it did not. */
-    private checkingFile?: { readonly request: number; /** Another search does not end it. */ readonly kept: boolean; refuse(problem: string): void };
+    private checkingFile?: { readonly request: number; /** Another search does not end it. */ readonly kept: boolean; refuse(problem: RowProblem): void };
     private itemsTicket = 0;
     /** The folders that the state on view belongs to, as the service names them. */
     private scope?: string;
@@ -1029,9 +1026,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (item || this.state.itemFile) this.state = { ...this.state, itemFile: item && { id, busy: true } };
         if (item) this.send();
         const shown = !item && this.row(id, { openingFile: true }, 'file');
-        const refuse = (message: string) => {
-            if (shown) { this.row(id, { openingFile: false }, 'file', { message }); return; }
-            this.state = { ...this.state, ...(item ? { itemFile: { id, problem: message } } : { problem: message }) };
+        const refuse = (problem: RowProblem) => {
+            if (shown) { this.row(id, { openingFile: false }, 'file', problem); return; }
+            const { message, technical } = problem;
+            this.state = { ...this.state, ...(item ? { itemFile: { id, problem: message, technical } } : { problem: message }) };
             this.send();
         };
         this.checkingFile = { request, kept: !!item || !!this.keptPlace(id), refuse };
@@ -1047,7 +1045,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (item) { this.state = { ...this.state, itemFile: undefined }; this.send(); }
             else this.row(id, { openingFile: false });
         } catch (error) {
-            if (request === this.openingFile) refuse(messageOf(error));
+            if (request === this.openingFile) refuse(rowProblem(error, 'opening this file'));
         } finally {
             // A read that has failed is over as well. A later press has its own marker.
             if (this.checkingFile?.request === request) this.checkingFile = undefined;
@@ -1059,7 +1057,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.checkingFile = undefined;
         if (!file || file.request !== this.openingFile) return;
         this.openingFile++;
-        file.refuse(FILE_LEFT);
+        file.refuse({ message: FILE_LEFT });
     }
     /** The last press on a row decides. What an earlier one finds later is dropped. */
     private press(id: string): () => boolean {
@@ -1327,7 +1325,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 deliver({ result: writing && !current() ? retiredReviewWrite(result) : result });
             }
             catch (error) {
-                const reason = error instanceof Error ? error.message : 'The record request failed.';
+                // The page of a review has no Details for its source, so the full text of the failure goes to the output.
+                const failed = message.intent.action === 'open_source' ? readFailure(error, 'opening this file') : undefined;
+                if (failed?.technical) this.deps.output.appendLine('AIRK Workbench could not open the source of a review: ' + failed.technical);
+                const reason = failed?.message ?? (error instanceof Error ? error.message : 'The record request failed.');
                 const noSave = reason === 'Save cancelled.' || error instanceof ProjectDispositionRefused;
                 // The old address only needs the disposition of the write after admission changes.
                 deliver({ error: writing && !current() ? 'The review scope changed.' : reason, ...(noSave && { noSave }) });
@@ -1583,7 +1584,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type.startsWith('composer.')) { this.turn({ problem: messageOf(error) }); return; }
         if (message.type.startsWith('feedback.')) { this.feedbackError(error); return; }
         if (message.type === 'search' || message.type === 'tree.search') { this.searchFailed(error); return; }
-        this.state = { ...this.state, problem: messageOf(error) };
+        this.state = { ...this.state, problem: message.type === 'open' ? readFailure(error, 'opening this file').message : messageOf(error) };
         this.send();
     }
     private async findFolders(): Promise<void> {

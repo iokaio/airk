@@ -13,7 +13,7 @@ import type { browserWorkbenchSearch, NativePacket } from './workbenchSearch';
 import { composerIndexes } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
-import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
+import { workbenchPresentation, workbenchReadFailure, workbenchReadProblem } from './WorkbenchPresentation';
 import { currentSession } from './session';
 
 export function evidenceExportPages(packets: readonly NativePacket[]): WorkbenchExportPage[] {
@@ -162,8 +162,12 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
       problem => setChecked({ passage, problem }));
   }
 
+  const openFailed = (passage: EvidencePassage, cause: unknown): CheckedPassage => {
+    const { message, technical } = workbenchReadFailure(cause, 'opening this file');
+    return { passage, problem: message, technical };
+  };
   const setRow = (key: string, next: Partial<(typeof rows)[string]>) => setRows(shown => ({ ...shown, [key]: { ...shown[key], ...next } }));
-  const settle = (key: string, action: Action, next: Partial<(typeof rows)[string]>, problem?: { message: string; refused?: boolean }) =>
+  const settle = (key: string, action: Action, next: Partial<(typeof rows)[string]>, problem?: { message: string; refused?: boolean; technical?: string }) =>
     setRows(shown => ({ ...shown, [key]: { ...shown[key], ...next, problems: { ...shown[key]?.problems, [action]: problem } } }));
   /** A newer press of the same kind, another read or other folders end what a row shows. */
   function rowRead(key: string, action: Action) {
@@ -188,9 +192,9 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
       const found = await port.openCitation(citationOf(row), () => { if (!alive()) throw Error('The passage is no longer asked for.'); });
       if (!alive()) return;
       settle(key, 'open', { opening: false, native: found.native, ...(found.content && { opened: found.content, origin: found.origin }) },
-        found.content ? undefined : { message: workbenchReadProblem(Error(found.error), 'opening this passage') });
+        found.content ? undefined : workbenchReadFailure(found.failure ?? Error(found.error), 'opening this passage'));
     } catch (cause) {
-      if (alive()) settle(key, 'open', { opening: false }, { message: workbenchReadProblem(cause, 'opening this passage') });
+      if (alive()) settle(key, 'open', { opening: false }, workbenchReadFailure(cause, 'opening this passage'));
     }
   }
   function close(row: EvidenceRow) {
@@ -224,15 +228,16 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
     const wish = { pinned }, { alive, ended } = rowRead(key, 'add');
     adding.current.set(key, wish);
     settle(key, 'add', { adding: true, pinning: pinned });
-    let problem: { message: string; refused?: boolean } | undefined;
+    let problem: { message: string; refused?: boolean; technical?: string } | undefined;
     try {
       // The person asked for this passage. Another read does not cancel it, and other folders are checked when it arrives.
       const found = await port.openCitation(citationOf(row), () => { if (ended()) throw Error('The session ended.'); });
       if (found.refused) problem = { message: found.refused, refused: true };
       else if (found.content && found.origin) problem = keep(found.origin, found.content.text, wish.pinned);
-      else problem = { message: `AIRK could not read this excerpt from ${(row.version ?? 'its indexed version').toLowerCase()}. Search again or retry the read.` };
+      else problem = { message: `AIRK could not read this excerpt from ${(row.version ?? 'its indexed version').toLowerCase()}. Search again or retry the read.`,
+        technical: found.failure ? workbenchReadFailure(found.failure, 'adding this passage').technical : undefined };
     } catch (cause) {
-      problem = { message: workbenchReadProblem(cause, 'adding this passage') };
+      problem = workbenchReadFailure(cause, 'adding this passage');
     } finally {
       if (adding.current.get(key) === wish) adding.current.delete(key);
     }
@@ -283,8 +288,8 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
         else if (hit) {
           void port.openCitation(hit, () => { if (!mounted.current) throw Error('The page was closed.'); }).then(found => {
             if (found.origin) openFile({ path: hit.relative, indexedPath: hit.path, origin: found.origin }, { first: hit.range.start, last: hit.range.end });
-            else setChecked(shown => shown?.passage.key === passage.key ? { passage, problem: 'AIRK could not open this file. Check the citation again.' } : shown);
-          }, cause => setChecked(shown => shown?.passage.key === passage.key ? { passage, problem: workbenchReadProblem(cause, 'opening this file') } : shown));
+            else setChecked(shown => shown?.passage.key === passage.key ? openFailed(passage, found.failure ?? Error('AIRK could not open this file. Check the citation again.')) : shown);
+          }, cause => setChecked(shown => shown?.passage.key === passage.key ? openFailed(passage, cause) : shown));
         }
       },
       impact,

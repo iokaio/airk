@@ -91,6 +91,23 @@ test('Evidence reads the folders of the project, opens a verified passage under 
   });
 });
 
+test('a passage whose indexed version is gone says so in plain words on Inspect, Open file and Add, with the full text in Details', options, async () => {
+  const api = service({ airk_read_file: () => refused('revision_unavailable', 'the originating publication is not retained') });
+  await withEditor(async ({ browser, user, opened }) => {
+    await openEvidence(user);
+    await find(user);
+    for (const [at, label] of [[0, 'Inspect passage'], [1, 'Open file'], [2, '+ Add to context']]) {
+      await user.press(CARD(at, label));
+      await user.see(CARD_HAS(at, 'AIRK no longer has this version of the file. Search again, then use the new result.'));
+      assert.equal(await browser.evaluate(CARD_HAS(at, 'originating')), false, label);
+      await user.press(`(${CARDS})[${at}].querySelector('.airk-failure-details summary')`);
+      await user.see(CARD_HAS(at, 'revision_unavailable: the originating publication is not retained'));
+    }
+    assert.deepEqual(opened, []);
+    await captureScene(browser, 'editor-evidence-version-gone');
+  }, { answer: api.answer });
+});
+
 test('a Search does not end what Evidence shows or reads, and Evidence is as it was after other pages', options, async () => {
   const hold = Promise.withResolvers(), api = service({ airk_read_file: async (args, n) => { if (n === 1) await hold.promise; } });
   try {
@@ -167,7 +184,7 @@ test('an add that failed stays on its row and can be tried again', options, asyn
     await openEvidence(user);
     await find(user);
     await user.press(CARD(1, '+ Add to context'));
-    await user.see(`${CARD_HAS(1, 'The indexed version is gone.')} && !!${CARD(1, 'Retry add')}`);
+    await user.see(`${CARD_HAS(1, 'AIRK no longer has this version of the file.')} && !!${CARD(1, 'Retry add')}`);
     await captureScene(browser, 'editor-add-failed');
     await user.press(CARD(1, 'Retry add'));
     await user.see(`${CONTEXT_COUNT(1)} && !!${CARD(1, '✓ In context · Remove')}`);

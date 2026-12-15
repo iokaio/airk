@@ -500,7 +500,7 @@ test('Evidence adds a late page to its own answer, and reads with the current pr
   await browser.observed(indexNode);
   await browser.evaluate(indexNode + '.click()');
   await observeTree('accepted watch observation', tree + '.innerText.includes("Update monitoring off")');
-  await observeTree('foreign file origin', tree + '.innerText.includes("An indexed file has a different origin")');
+  await observeTree('foreign file origin', tree + '.innerText.includes("AIRK listed a file from another folder")');
   assert.ok(!(await browser.evaluate(tree + '.innerText')).includes('first.rs'));
 });
 

@@ -59,7 +59,7 @@ export function selectionArguments(selection: ToolSelection): string[] {
 export function evidenceSelection(spec: LaunchSpec, client: 'airk-explorer' | 'airk-workbench', windowActive: boolean, route?: ReadRouteView): ToolSelection {
     if (spec.openSelection) { return { open: { indexes: [...spec.openSelection.indexes], sets: [...spec.openSelection.sets] } }; }
     if (route && ['checking', 'failed', 'not_readable'].includes(route.state)) {
-        throw new ToolCallError('unavailable', route.message ?? 'The requested index scope is being checked or could not be resolved.');
+        throw new ToolCallError('unavailable', route.message ?? 'AIRK is still checking the folders of this window, or could not read them. Try again.');
     }
     if (client === 'airk-workbench' && spec.windowScope?.grantAnchor) {
         return { window: true, requireWindowGrant: spec.windowScope.grantAnchor };

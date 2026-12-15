@@ -502,7 +502,7 @@ const SMALL_TEXTS = [
   ['Management, Agents and Logs', 'Open a project space', 'Open a project'],
   ['Management, retiring an index', 'Retiring this index removes it from every index set and keeps its history.', 'Retiring this index removes it from every project and keeps its history.'],
   ['Management, an index in no project', 'It is not a member of any index set.', 'Not in a project'],
-  ['Workbench search', 'The selected index is no longer in this project. Choose a read scope again.', 'The selected index is no longer in this project. Choose the folders to search again.'],
+  ['Workbench search', 'The folder that you selected is no longer in this project. Choose another folder.', 'The selected index is no longer in this project. Choose the folders to search again.'],
   ['Workbench search', 'No readable indexes are available. Set up an index or add it to an index set.', 'This project has no searchable folder yet. Add a folder, then wait for text indexing to finish.'],
   ['Error message', 'Choose a project space.', 'Choose a project.'],
 ];

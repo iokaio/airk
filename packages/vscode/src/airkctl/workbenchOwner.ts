@@ -254,7 +254,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         if (!pending || pending.claimed || !channel?.current() || pending.generation !== this.generation || pending.conversationId !== this.conversationId)
             throw invalid('The preview claim was already consumed or belongs to a lost owner.');
         if (!isDeepStrictEqual(preview.previewBinding, pending.previewBinding))
-            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The native preview binding differs from the approved packet.');
+            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The prepared message differs from the one that you approved. Preview it again.');
         const editMode = composerEditMode(preview.request.skill, askBeforeEditing, preview.permission);
         if (client.id !== pending.adapterId || editMode !== pending.editMode || client.id !== pending.binding.adapter_id
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)

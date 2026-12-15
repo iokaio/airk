@@ -48,7 +48,7 @@ export type ContextPageOptions<N> = {
   closeOver(): void;
   /** A source that is being opened, and what went wrong with an item. */
   opening?: string;
-  problems?: Readonly<Record<string, string>>;
+  problems?: Readonly<Record<string, { message: string; technical?: string }>>;
   source(item: ContextItem): string;
   open(item: ContextItem): void;
   pin(item: ContextItem, pinned: boolean): void;
@@ -120,7 +120,7 @@ export function overLimitMessage(over: ContextOverLimit, adjustable: boolean): s
 }
 
 export function contextPageComponents<N>(h: View<N>) {
-  const { EmptyState, TechnicalDetails } = presentationComponents(h);
+  const { EmptyState, TechnicalDetails, FailureDetails } = presentationComponents(h);
   const button = (label: string, run: (event: Event) => void, options: { primary?: boolean; disabled?: boolean; help?: string; name?: string; busy?: boolean } = {}) =>
     h('button', { type: 'button', class: options.primary ? 'wk-primary' : undefined, disabled: options.disabled, 'aria-label': options.name,
       'aria-busy': options.busy ? 'true' : undefined, 'data-help-action': options.help, onClick: run }, label);
@@ -196,7 +196,7 @@ export function contextPageComponents<N>(h: View<N>) {
         : number(attachedItemBytes(evidence)) + ' bytes in the attachment') : null,
       withheld ? h('p', { class: 'muted' }, EXCERPT_WITHHELD)
         : h('pre', { class: 'wb-compose-text' }, screen ? readableScreenContext(origin.screen_context.operation, text) : text),
-      problem ? h('p', { class: 'refused', role: 'alert' }, problem) : null,
+      problem ? h('p', { class: 'refused', role: 'alert' }, problem.message) : null, FailureDetails(problem?.technical),
       row(...(edit === 'original' || withheld ? [] : [button('Restore original excerpt', () => options.change(item, 'original'), { help: 'restore-item-text' })]),
         ...(screen || withheld ? [] : [button(options.opening === item.key ? 'Opening file…' : 'Open file', () => options.open(item),
           { help: 'open-context-file', disabled: options.opening === item.key, busy: options.opening === item.key })]),

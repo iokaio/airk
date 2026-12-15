@@ -961,7 +961,7 @@ test('16. in-flight Add finishes across search, Scope, and Type, or reports deta
       await user.choose(WORK_MENU('Type'), 'code');
       await user.see(`${WORK_SAYS('searched')}`);
       await release(importer.id, refused('not_found', 'Passage gone.'));
-      await user.see(`${WORK_SAYS('Not added to context:')} && ${WORK_SAYS('Passage gone.')}`);
+      await user.see(`${WORK_SAYS('Not added to context:')} && ${WORK_SAYS('AIRK did not find this in the index.')}`);
       assert.equal(await browser.evaluate(`${WORK_SAYS('Search failed')}`), false);
       await user.press(WORK_BUTTON('Close'));
       await user.see(`!${WORK_SAYS('Not added to context:')}`);
@@ -1083,7 +1083,7 @@ test('18. concurrent Open and Add on the same row settle independently, keep fai
       await user.press(`${ROW(2)}.querySelector('.wk-result-title')`);
       const openFail = await next(6);
       addFail.resolve(refused('not_found', 'Add gone.'));
-      openFail.resolve(refused('not_found', 'Open gone.'));
+      openFail.resolve(refused('revision_unavailable', 'Open gone.'));
       await user.see(`${ROW_TEXT(2)}.includes('Could not add this passage.') && ${ROW_TEXT(2)}.includes('Could not open this passage.')`);
       assert.equal(await browser.evaluate(`${ROW(2)}.querySelectorAll('[role=alert]').length`), 2);
       assert.equal(await browser.evaluate(`${WORK_SAYS('Search failed')}`), false);
@@ -1886,7 +1886,7 @@ test('28. Open file that is still checked ends when the person leaves the page, 
 
 test('28b. Open file that failed keeps its own error when the person leaves the page and comes back', options, async () => {
   let fail = false;
-  const failed = 'The file read was interrupted.', left = 'You left the page before the file was ready.';
+  const failed = 'AIRK could not reach its local service.', left = 'You left the page before the file was ready.';
   await withEditorTurns(ownerChannel(), async ({ browser, user, opened }) => {
     await searchFor(user, query);
     await user.see(`${ROWS}.length === 3`);
@@ -1915,7 +1915,7 @@ test('28b. Open file that failed keeps its own error when the person leaves the 
   }, {
     // The read itself fails. AIRK's refusal would be a reply.
     answer: async tool => {
-      if (tool === 'airk_read_file' && fail) throw Error(failed);
+      if (tool === 'airk_read_file' && fail) throw Error('The file read was interrupted.');
       return undefined;
     },
   });

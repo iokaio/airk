@@ -53,6 +53,8 @@ export interface RowProblem {
     readonly message: string;
     /** The same press would be refused again. */
     readonly refused?: boolean;
+    /** What the failure itself says, for Details. */
+    readonly technical?: string;
     readonly observation?: EvidenceObservation;
 }
 /** Opening, adding and opening the file are separate: each has its own progress and its own message. */
@@ -266,7 +268,7 @@ export interface SearchState {
     readonly recordTransferNotice?: string;
     readonly recordImportRecovery?: string;
     /** The source of a Context item that is being opened, or why it did not open. */
-    readonly itemFile?: { readonly id: string; readonly busy?: boolean; readonly problem?: string };
+    readonly itemFile?: { readonly id: string; readonly busy?: boolean; readonly problem?: string; readonly technical?: string };
     /** Something other than a search or a turn that did not happen. */
     readonly problem?: string;
     readonly projects?: readonly WindowProject[];

@@ -22,7 +22,7 @@ import { createBrowserNativeMetadataCodec } from '../../../ui/src/nativeMetadata
 import { CONTEXT_FULL } from '../../../ui/src/workbench/contextList';
 import type { QualifiedOrigin } from '../../../contracts-gen/i3';
 import type { browserWorkbenchSearch } from '../workbenchSearch';
-import { workbenchReadProblem } from '../WorkbenchPresentation';
+import { workbenchReadFailure } from '../WorkbenchPresentation';
 import { CHANGE_KINDS, diagnosticOf, impactRefusal, impactResultComponents, impactView, relatedSources, type ImpactSource } from '../../../ui/src/workbench/impactResult';
 import { renderTrailPage, trailReadStatus } from '../../../ui/src/workbench/runActivity';
 
@@ -69,7 +69,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
     const [trailOutcome, setTrailOutcome] = useState<TrailQueryOutcome>();
     const [capture, setCapture] = useState<{ item: ContextItem; session: ReturnType<typeof currentSession> }>();
     const [attachment, setAttachment] = useState('');
-    const [opening, setOpening] = useState<{ key: string; problem?: string }>();
+    const [opening, setOpening] = useState<{ key: string; problem?: string; technical?: string }>();
     const serial = useRef(0), heading = useRef<HTMLHeadingElement>(null);
     const members = project.members.filter(member => member.roots.length);
     const related = screen === 'related';
@@ -103,11 +103,12 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             const { range } = source;
             const found = await port.openCitation({ ...source, range: { start: range.start, end: range.start } }, () => { if (!current()) throw Error('The result is no longer shown.'); });
             if (!current()) return;
-            if (!found.origin) throw Error(found.error ?? found.refused);
+            if (!found.origin) throw found.failure ?? Error(found.error ?? found.refused);
             setOpening(undefined);
             openFile({ path: source.relative, indexedPath: source.path, origin: found.origin }, lines ? { first: range.start, last: range.end } : undefined);
         } catch (cause) {
-            if (current()) setOpening({ key: source.key, problem: `AIRK could not open ${source.path}. ${workbenchReadProblem(cause, 'opening this file')}` });
+            const { message, technical } = workbenchReadFailure(cause, 'opening this file');
+            if (current()) setOpening({ key: source.key, problem: `AIRK could not open ${source.path}. ${message}`, technical });
         }
     }
     const openButton = (source: ImpactSource | undefined, lines = true) => source && <button type="button" class="wk-link" aria-label={'Open file ' + source.path}
@@ -194,7 +195,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             }
             if (reply.kind === 'failed') {
                 refusal = reply.envelope.error;
-                throw Error('The native read was refused.');
+                throw Error('AIRK refused this read. Try again.');
             }
             const response = reply.envelope.result;
             const native = fields(fields(response).result);
@@ -203,7 +204,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             if (fields(response).status !== 'tool_result' || native.isError !== false) {
                 const error = fields(result.error);
                 refusal = diagnosticOf(error);
-                throw Error('The native read was refused.');
+                throw Error('AIRK refused this read. Try again.');
             }
             const binding = { scopeIdentity: readScope, catalogRevision: selection.expected_catalog_revision,
                 indexIds: selection.index_ids, projectIds: selection.project_ids };
@@ -216,16 +217,16 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
                             || !Array.isArray(observedTrail.events) || !Array.isArray(observedTrail.gaps)
                         : observedTrail.reason !== 'cursor_expired' && observedTrail.reason !== 'byte_limit')
                     || await api.scopeIdentity(selection) !== readScope) {
-                    throw Error('The run activity did not match the selected scope.');
+                    throw Error('AIRK answered for another run or folder than the one you chose. Try again.');
                 }
                 trail = result.result as TrailQueryOutcome;
             } else if (result.schema === 'airk.combined-read/1') {
-                if (!returnedSearchScopeMatches(result, binding)) throw Error('The result did not match the selected scope.');
+                if (!returnedSearchScopeMatches(result, binding)) throw Error('AIRK answered for another folder than the one you chose. Try again.');
                 const restored = await createBrowserNativeMetadataCodec().materializeNativeMetadata(result, () => {
-                    if (!current()) throw Error('The selected scope changed.');
+                    if (!current()) throw Error('The folders of this project changed. Try again.');
                 });
                 if (!current()) return;
-                if (!returnedSearchScopeMatches(restored, binding, true)) throw Error('A member result did not match the selected scope.');
+                if (!returnedSearchScopeMatches(restored, binding, true)) throw Error('AIRK answered for another folder than the one you chose. Try again.');
                 logical = restored;
             } else if (review) {
                 const files = result.files;
@@ -235,9 +236,9 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
                         const child = fields(fields(value).response);
                         return child.isError === true || matchesImpactScope(child.structuredContent, binding);
                     });
-                })) throw Error('The review result did not match the selected scope.');
+                })) throw Error('AIRK answered for another folder than the one you chose. Try again.');
             } else if (!matchesImpactScope(result, binding)) {
-                throw Error('The result did not match the selected scope.');
+                throw Error('AIRK answered for another folder than the one you chose. Try again.');
             }
             if (!current()) return;
             setPages(prior => continuation ? [...prior, { request, response }] : [{ request, response }]);
@@ -315,7 +316,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
         {back && <div class="row-actions"><button type="button" onClick={back}>Back to Evidence</button></div>}
         {screen === 'trail' && trailPicker && <AgentTrailSessions {...trailPicker} />}
         {busy ? ui.LoadingState({ message: screen === 'trail' ? 'Reading recorded activity…' : 'Reading indexed evidence…' }) : null}
-        {opening?.problem && <p role="alert">{opening.problem}</p>}
+        {opening?.problem && <><p role="alert">{opening.problem}</p>{ui.FailureDetails(opening.technical)}</>}
         {pages.length ? <>
             {view && Array.isArray(observation.files) && ImpactResult({ view, opening: opening && !opening.problem ? opening.key : undefined, open: (source, lines) => void open(source, lines) })}
             {trailOutcome && <>

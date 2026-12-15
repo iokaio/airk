@@ -548,7 +548,7 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
   const byId = new Map(indexes.map(index => [index.id, index]));
   const members = array(body.members);
   if (evidence.members.length !== indexes.length || evidence.members.length !== members.length) {
-    throw Error('Code coverage differs from the accepted index scope.');
+    throw Error('AIRK answered for other folders than the ones you searched. Search again.');
   }
   let partial = body.partial === true || body.truncated === true || evidence.continuation?.state !== 'complete';
   for (const [position, member] of evidence.members.entries()) {
@@ -598,11 +598,11 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
   const citations: SearchCitation[] = [];
   const members = array(body.members), ranking = array(body.ranking);
   const coverage: SearchCoverage[] = [];
-  if (members.length !== indexes.length) throw Error('Document coverage differs from the accepted index scope.');
+  if (members.length !== indexes.length) throw Error('AIRK answered for other folders than the ones you searched. Search again.');
   for (const [position, value] of members.entries()) {
     const member = fields(value), index = indexes.find(item => item.id === member.index_id);
     if (!index || coverage.some(row => row.indexId === index.id)) {
-      throw Error('Document coverage differs from the accepted index scope.');
+      throw Error('AIRK answered for other folders than the ones you searched. Search again.');
     }
     const visible = ranking.map(fields).filter(row => row.index_id === index.id);
     const nativeBody = fields(fields(member.result).structuredContent ?? member.result);
@@ -652,7 +652,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
 export function projectPassages(body: Fields, indexes: readonly SearchIndex[], query = ''): SearchProjection {
   const members = array(body.members).map(fields), ranking = array(body.ranking).map(fields);
   if (members.length !== indexes.length || !Array.isArray(body.ranking) || ranking.length > 100
-      || new Set(members.map(row => row.index_id)).size !== members.length) throw Error('Passage coverage differs from the admitted index scope.');
+      || new Set(members.map(row => row.index_id)).size !== members.length) throw Error('AIRK answered for other folders than the ones you searched. Search again.');
   const coverage = members.map(member => {
     const id = string(member.index_id), index = indexes.find(index => index.id === id);
     if (!index) throw Error('The passage result named a different index.');

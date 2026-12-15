@@ -53,14 +53,14 @@ export function projectObservation(value: unknown, id: string): ProjectSpace {
   if ((state !== 'catalogued' && state !== 'unindexed' && state !== 'partial') || !isIncarnation(namespace)
       || (revision !== null && (!Number.isSafeInteger(revision) || Number(revision) < 0))
       || !Array.isArray(row.members) || row.members.length > 32 || typeof row.members_truncated !== 'boolean') {
-    throw Error('The service returned an invalid project observation.');
+    throw Error('AIRK gave an answer about this project that this page cannot use. Reload the page.');
   }
   const members: ProjectMember[] = [], seen = new Set<string>();
   for (const raw of row.members) {
     const member = fields(raw), index = string(member.index_id), status = member.state;
     if (!isCatalogId('idx_', index) || seen.has(index)
         || (status !== 'catalogued' && status !== 'unindexed' && status !== 'missing')) {
-      throw Error('The service returned an invalid project member.');
+      throw Error('AIRK gave an answer about the folders of this project that this page cannot use. Reload the page.');
     }
     seen.add(index);
     const roots: ProjectFolder[] = [], rootIds = new Set<string>();
@@ -114,22 +114,22 @@ async function projectCatalogRows(kind: 'projects' | 'memberships', check: () =>
     const observed = string(response.namespace);
     if (!isIncarnation(observed) || !Number.isSafeInteger(response.revision) || Number(response.revision) < 0
         || !Array.isArray(response.items) || (identity.namespace && (identity.namespace !== observed || identity.revision !== response.revision))) {
-      throw Error('The project catalog changed. Reload this view.');
+      throw Error('The list of projects changed while it was read. Reload the page.');
     }
     identity.namespace = observed;
     identity.revision = Number(response.revision);
     for (const raw of response.items) {
       const item = fields(raw);
-      if (item.kind !== (kind === 'projects' ? 'project' : 'membership')) throw Error('The project catalog returned an invalid row.');
+      if (item.kind !== (kind === 'projects' ? 'project' : 'membership')) throw Error('AIRK gave a list of projects that this page cannot use. Reload the page.');
       rows.push(fields(item.value));
     }
     if (response.continuation === null) return rows;
     const cursor = fields(response.continuation), key = JSON.stringify(cursor);
-    if (cursor.namespace !== identity.namespace || cursor.revision !== identity.revision || cursors.has(key)) throw Error('The project catalog returned an invalid continuation.');
+    if (cursor.namespace !== identity.namespace || cursor.revision !== identity.revision || cursors.has(key)) throw Error('AIRK gave a list of projects that this page cannot use. Reload the page.');
     cursors.add(key);
     after = cursor;
   }
-  throw Error('The project catalog exceeds the browser page limit.');
+  throw Error('There are more projects than this page can list.');
 }
 
 /** The project with the paths that it admits. The catalog can change between the two reads, so they are made again once. */
@@ -141,7 +141,7 @@ export async function describeProjectScope(id: string, check: () => void): Promi
     try {
       const rows = await projectCatalogRows('memberships', check, { namespace: project.namespace, revision: project.revision }, { projectId: id });
       const scope = rows.flatMap(row => {
-        if (row.project_id !== id || typeof row.index_id !== 'string' || !Array.isArray(row.scope)) throw Error('The service returned a different project membership.');
+        if (row.project_id !== id || typeof row.index_id !== 'string' || !Array.isArray(row.scope)) throw Error('AIRK answered about another project. Reload the page.');
         const index = row.index_id;
         return row.scope.map((value): ScopePath => {
           const { source_root_id: folder, kind, path } = fields(value);
@@ -161,7 +161,7 @@ export async function describeProjectScope(id: string, check: () => void): Promi
 function namedProjects(rows: Record<string, unknown>[]): KnownProject[] {
   const seen = new Set<string>();
   return rows.map(value => {
-    if (!projectId(value.id) || seen.has(value.id)) throw Error('The project catalog returned an invalid project.');
+    if (!projectId(value.id) || seen.has(value.id)) throw Error('AIRK gave an answer about this project that this page cannot use. Reload the page.');
     seen.add(value.id);
     return { id: value.id, name: string(value.name) || TERMS.unnamedProject };
   });
@@ -178,7 +178,7 @@ export async function projectsForIndex(indexId: string, check: () => void): Prom
   const members = await projectCatalogRows('memberships', check, identity, { indexId });
   const projects = new Set<string>();
   for (const member of members) {
-    if (member.index_id !== indexId || !projectId(member.project_id)) throw Error('The project catalog returned a different membership.');
+    if (member.index_id !== indexId || !projectId(member.project_id)) throw Error('AIRK answered about another project. Reload the page.');
     projects.add(member.project_id);
   }
   if (!projects.size) return [];
@@ -243,7 +243,7 @@ export function projectSelection(
 ): WindowScopeSelection {
   if (project.revision === null || !indexes.length || new Set(indexes).size !== indexes.length
       || !indexes.every(id => project.members.some(member => member.id === id && member.roots.length > 0))) {
-    throw Error('This project does not admit the selected index members.');
+    throw Error('A folder that you selected is no longer in this project. Search again.');
   }
   return {
     namespace: project.namespace,

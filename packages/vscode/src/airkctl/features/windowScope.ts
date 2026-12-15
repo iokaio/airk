@@ -128,7 +128,7 @@ export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
             if (typeof body.workspace === 'string' && body.workspace) {
                 const stored = catalogObject(body.default);
                 if (typeof stored.folder !== 'string' || !Number.isSafeInteger(stored.applied_unix_ms)) {
-                    throw new WindowScopeError('session_invalid_response', 'AIRK returned an invalid stored scope.');
+                    throw new WindowScopeError('session_invalid_response', 'AIRK gave an answer about the stored folders that this window cannot use. Try again.');
                 }
                 return { workspace: body.workspace, workspaceDefault: JSON.stringify(stored) };
             }
@@ -136,7 +136,7 @@ export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
             const indexes = ids(selection.index_ids, 'idx_'), projects = ids(selection.project_ids, 'prj_');
             if (indexes.length !== 1 || !projects.length || typeof body.index_name !== 'string' || !body.index_name
                 || typeof body.index_root !== 'string' || !body.index_root) {
-                throw new WindowScopeError('session_invalid_response', 'AIRK returned an invalid covering scope.');
+                throw new WindowScopeError('session_invalid_response', 'AIRK gave an answer about the folders of this window that it cannot use. Try again.');
             }
             return {
                 selection: { namespace: catalogHex(selection.namespace), expected_catalog_revision: catalogRevision(selection.expected_catalog_revision),
@@ -404,7 +404,7 @@ export class WindowScope {
             : value.index_id === entity.index_id && value.project_id === entity.project_id;
         if (answer.status !== 'catalog_detail' || detail.revision !== expected || (namespace !== undefined && detail.namespace !== namespace)
             || item.kind !== entity.kind || !matches) {
-            throw new WindowScopeError('scoped_read_unavailable', 'The catalog changed while loading source locations.');
+            throw new WindowScopeError('scoped_read_unavailable', 'The indexed folders changed while they were read. Try again.');
         }
         return value;
     }
@@ -462,11 +462,11 @@ export class WindowScope {
                 throw new WindowScopeError('catalog_revision_changed_refresh', 'The list of projects and indexes changed. Refresh Projects and choose again.');
             }
             const rows = catalogItems(response), expectedKind = category === 'indexes' ? 'index' : 'project';
-            if (rows.some(row => row.kind !== expectedKind)) { throw new WindowScopeError('crossed_search_scope_page', 'The service answered another kind of catalog page.'); }
+            if (rows.some(row => row.kind !== expectedKind)) { throw new WindowScopeError('crossed_search_scope_page', 'AIRK gave a list that this window cannot use. Try again.'); }
             const cursor = body.continuation === null || body.continuation === undefined ? null : catalogObject(body.continuation);
             if (cursor && (cursor.namespace !== namespace || cursor.revision !== revision || cursor.kind !== category || cursor.index_id !== null || cursor.project_id !== null
                 || next && JSON.stringify(cursor) === JSON.stringify(continuation))) {
-                throw new WindowScopeError('crossed_search_scope_continuation', 'The service answered a continuation of another page.');
+                throw new WindowScopeError('crossed_search_scope_continuation', 'AIRK gave a list that this window cannot use. Try again.');
             }
             const values = [...(next ? category === 'indexes' ? choices.indexes : choices.projects : []), ...rows.map(row => row.value)];
             if (new Set(values.map(value => value.id)).size !== values.length) { throw new WindowScopeError('search_scope_duplicate_items', 'The service listed a choice twice.'); }
@@ -597,7 +597,7 @@ export class WindowScope {
                 }
                 responses.push(response);
                 for (const row of catalogItems(response)) {
-                    if (row.kind !== 'membership') { throw new WindowScopeError('crossed_index_set_membership', 'The service answered another kind of catalog page.'); }
+                    if (row.kind !== 'membership') { throw new WindowScopeError('crossed_index_set_membership', 'AIRK gave a list that this window cannot use. Try again.'); }
                     const index = catalogId(row.value.index_id, 'idx_'), set = catalogId(row.value.project_id, 'prj_');
                     if (!hasMembershipReadScope(row.value.scope)) { continue; }
                     const held = sets[index] ??= [];
@@ -765,7 +765,7 @@ export class WindowScope {
 
     private async resolveDefault(folder: string, ticket: number): Promise<void> {
         const live = () => ticket === this.defaultTicket && folder === this.routeFolder && this.available();
-        const check = () => { if (!live()) { throw new WindowScopeError('request_superseded', 'A newer window scope replaced this resolution.'); } };
+        const check = () => { if (!live()) { throw new WindowScopeError('request_superseded', 'The folders of this window changed meanwhile. Try again.'); } };
         if (!live()) { return; }
         if (this.current && !this.current.auto) { this.setRoute({ state: 'scope', automatic: false }); return; }
         if (this.scopeCleared()) { this.setRoute({ state: 'cleared' }); return; }
@@ -909,7 +909,7 @@ export class WindowScope {
             if (outcome.code === 'scoped_read_unavailable' && this.current) { this.stale = true; this.changed(); }
             throw new WindowScopeError(outcome.code, refusalMessage(outcome.code), { ...outcome });
         }
-        if (outcome.status !== 'scope') { throw new WindowScopeError('session_invalid_response', 'The AIRK session answered the scope request unexpectedly.'); }
+        if (outcome.status !== 'scope') { throw new WindowScopeError('session_invalid_response', 'AIRK gave an answer that this window cannot use. Try again.'); }
         this.current = { selection, scopeIdentity: outcome.scope_identity, catalogRevision: outcome.catalog_revision, expiresAtMs: outcome.expires_at_ms,
             label: options.label, explicit: options.chosenIndexIds.length > 0, kind: options.kind,
             chosenIndexIds: [...options.chosenIndexIds], chosenProjectIds: [...options.chosenProjectIds], ...(options.auto ? { auto: options.auto } : {}),
@@ -973,7 +973,7 @@ export class WindowScope {
     async admissions(sources: readonly { readonly index_id: string; readonly source_root_id: string; readonly source_relative_path: string }[]): Promise<{ readonly projects: string[]; readonly whole: boolean }[]> {
         const scope = JSON.stringify(this.retryScope());
         const check = () => {
-            if (!scope || JSON.stringify(this.retryScope()) !== scope) throw new WindowScopeError('request_superseded', 'The window scope changed.');
+            if (!scope || JSON.stringify(this.retryScope()) !== scope) throw new WindowScopeError('request_superseded', 'The folders of this window changed. Try again.');
         };
         check();
         const grant = this.managementSelection(), stored = grant ? undefined : await this.storedSelection(this.route?.workspaceDefault ?? '');
@@ -1014,7 +1014,7 @@ export class WindowScope {
         const selection = this.managementSelection(), identity = this.identity();
         if (!selection?.project_ids.length) return undefined;
         const check = () => {
-            if (!current() || this.identity() !== identity || !this.managementSelection()) throw Error('The window scope changed.');
+            if (!current() || this.identity() !== identity || !this.managementSelection()) throw Error('The folders of this window changed. Try again.');
         };
         const roots = new Map<string, string | null>();
         let unresolvedRoot = false;

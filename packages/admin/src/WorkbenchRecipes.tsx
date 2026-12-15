@@ -13,7 +13,7 @@ import { currentSession, onSessionChange } from './session';
 import { captureRecipeWindow, recipeReadMatchesScope, serializeRecipeResponse } from '../../vscode/src/workbenchRecipeScope';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { WorkbenchGuideOutcome, type GuideOutcome } from './WorkbenchGuideOutcome';
-import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
+import { workbenchPresentation, workbenchReadFailure, workbenchReadProblem } from './WorkbenchPresentation';
 import { combinedRows } from '../../vscode/src/explorerSearch';
 import { browserWorkbenchSearch } from './workbenchSearch';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
@@ -71,7 +71,7 @@ function RecipeSource({ project, source, add, active }: {
   const [opened, setOpened] = useState<Awaited<ReturnType<ReturnType<typeof browserWorkbenchSearch>['openCitation']>>>();
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | { recordingOff: string }>('');
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState(''), [technical, setTechnical] = useState<string>();
   const ticket = useRef(0);
   useLayoutEffect(() => {
     setLoading(false);
@@ -81,17 +81,19 @@ function RecipeSource({ project, source, add, active }: {
     if (!active || loading) return;
     const sequence = ++ticket.current, session = currentSession();
     const current = () => sequence === ticket.current && session === currentSession();
-    setProblem(''); setNotice(''); setLoading(true);
+    setProblem(''); setTechnical(undefined); setNotice(''); setLoading(true);
     try {
       const outcome = await browserWorkbenchSearch(project).openCitation(source, () => {
         if (!current()) throw Error('The evidence view changed.');
       });
       if (!current()) return;
-      if (!outcome.content) throw Error(outcome.error || 'The indexed passage is unavailable.');
+      if (!outcome.content) throw outcome.failure ?? Error(outcome.error || 'The indexed passage is unavailable.');
       setOpened(outcome);
       if (outcome.refused) setProblem(outcome.refused);
     } catch (error) {
-      if (current()) setProblem(workbenchReadProblem(error, 'opening indexed text'));
+      if (!current()) return;
+      const failed = workbenchReadFailure(error, 'opening indexed text');
+      setProblem(failed.message); setTechnical(failed.technical);
     } finally {
       if (current()) setLoading(false);
     }
@@ -111,7 +113,7 @@ function RecipeSource({ project, source, add, active }: {
       }}>Add to Context</button>}
     </div>
     {loading && <p role="status">Opening indexed text…</p>}
-    {problem && <p role="alert">{problem}</p>}
+    {problem && <><p role="alert">{problem}</p>{workbenchPresentation.FailureDetails(technical)}</>}
     {notice && <p role="status">{notice}</p>}
     {opened?.content && <pre class="wb-record-text">{opened.content.text}</pre>}
   </article>;
@@ -240,7 +242,7 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
       throw Error('The service returned a recipe result for a different selection.');
     }
     setReceipt(page);
-    if (fields(fields(response).result).isError === true) throw Error('The native read was refused. See the complete receipt.');
+    if (fields(fields(response).result).isError === true) throw Error('AIRK refused this read. Details has its complete answer.');
     return { payload, page };
   }
 

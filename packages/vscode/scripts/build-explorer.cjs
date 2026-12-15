@@ -272,6 +272,7 @@ async function build() {
         'src/airkctl/agents/locations.ts',
         'src/editorWebview/management.tsx',
         'src/editorWebview/managementPort.ts',
+        'src/explorerErrors.ts',
         'src/explorerStatus.ts',
         'src/indexingCatalog.ts',
         'src/managementStatus.ts',

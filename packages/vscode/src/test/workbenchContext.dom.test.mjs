@@ -312,7 +312,7 @@ test('with Attach evidence off, no excerpt goes to AIRK with the message', optio
 });
 
 test('Open file opens the source editor at the cited line of a held item after another search, and a failure stays on its item', options, async () => {
-  let changed = false;
+  let changed;
   await withEditorTurns(ownerChannel(), async ({ browser, user, opened, reads }) => {
     await readyChat(user);
     await addPassages(user, query, ['Exporter']);
@@ -327,10 +327,20 @@ test('Open file opens the source editor at the cited line of a held item after a
     assert.equal(opened[0].line, 88);
     const { args } = reads.filter(row => row.tool === 'airk_read_file').at(-1);
     assert.deepEqual([args.index_ids, args.path], [[exporter.id], 'src/csv.rs'], 'the read names the source of the item');
-    changed = true;
+    changed = () => refused('busy', 'publication worker is busy');
     await user.press(IN_ENTRY(0, 'Open file'));
-    await user.see(`(${ENTRIES})[0].innerText.includes('The service is busy.') && !${IN_ENTRY(0, 'Open file')}.disabled`);
+    await user.see(`(${ENTRIES})[0].innerText.includes('AIRK is busy. Wait a moment, then try again.') && !${IN_ENTRY(0, 'Open file')}.disabled`);
+    assert.equal(await browser.evaluate(`(${ENTRIES})[0].innerText.includes('publication worker')`), false, 'the words of the service are in Details');
+
+    // The index has a newer version than the one that the item names.
+    changed = () => refused('revision_unavailable', 'the originating publication is not retained');
+    await user.press(IN_ENTRY(0, 'Open file'));
+    await user.see(`(${ENTRIES})[0].innerText.includes('AIRK no longer has this version of the file. Search again, then use the new result.')`);
     await captureScene(browser, 'editor-open-failed');
+    const FAILURE = `(${ENTRIES})[0].querySelector('.airk-failure-details')`;
+    assert.equal(await browser.evaluate(`(${ENTRIES})[0].innerText.includes('originating')`), false);
+    await user.press(`${FAILURE}.querySelector('summary')`);
+    await user.see(`${FAILURE}.open && ${FAILURE}.innerText.includes('revision_unavailable: the originating publication is not retained')`);
     assert.equal(opened.length, 1);
     assert.equal(await browser.evaluate(ENTRY_TEXT(0)), exporterText, 'the excerpt stays');
   }, {
@@ -342,7 +352,7 @@ test('Open file opens the source editor at the cited line of a held item after a
         body.ranking = body.ranking.filter(row => row.index_id === importer.id);
         return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
       }
-      return changed && tool === 'airk_read_file' ? refused('busy', 'The service is busy.') : undefined;
+      return tool === 'airk_read_file' ? changed?.() : undefined;
     },
   });
 });
@@ -364,7 +374,7 @@ test('a pin during a slow add makes one pinned item from one read, and an add th
       await user.press(IN_ROW('Importer', '+ Add to context'));
       await waitUntil(() => gates.length === 2, 'the second add reads its passage');
       gates[1].resolve(refused('not_found', 'Passage gone.'));
-      await user.see(`${ROW_TEXT('Importer')}.includes('Could not add this passage.') && ${ROW_TEXT('Importer')}.includes('Passage gone.')`);
+      await user.see(`${ROW_TEXT('Importer')}.includes('Could not add this passage.') && ${ROW_TEXT('Importer')}.includes('AIRK did not find this in the index.')`);
       await user.see(CONTEXT_COUNT(1));
     }, {
       owner: ownerChannel(),

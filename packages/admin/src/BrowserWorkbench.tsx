@@ -15,7 +15,8 @@ import { combinedRows, originArgs, originatingResult } from '../../vscode/src/ex
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
-import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
+import { workbenchPresentation, workbenchReadFailure, workbenchReadProblem } from './WorkbenchPresentation';
+import type { ReadFailure } from '../../vscode/src/explorerErrors';
 import { browserPath, RECORD_SETTINGS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
 import { conversationCollapsed, projectHolds, rememberConversation } from './projectSpace';
@@ -68,12 +69,12 @@ type OpenedFileState = {
   /** What the service says about the original file, the indexed version and the packet it said it in. */
   facts?: { state: string; version: string; folder?: string; text: boolean; unchecked?: string; observation: unknown };
   error?: 'info' | 'lines' | 'more' | 'earlier' | 'document';
-  problem?: string;
+  problem?: ReadFailure;
   from: string;
   to: string;
   adding?: boolean;
   addMessage?: string;
-  addError?: string;
+  addError?: ReadFailure;
   focusSeq: number;
 };
 
@@ -349,17 +350,17 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         arguments:{ index_ids:[indexId], prefix:'',limit:32,max_bytes:32768, ...(more ? {cursor:previous.cursor} : {}) } }, check, () => {}, true);
       check();
       const rows = combinedRows(payload);
-      if (!rows) throw Error('The service omitted the indexed origins.');
+      if (!rows) throw Error('AIRK gave an answer that this page cannot use. Open the folder again.');
       const vector = fields(payload.publication_vector);
       const vectorMembers = array(vector.members);
       const vectorMember = fields(vectorMembers[0]);
       const notice = publicationNotice(vectorMember);
-      if (notice) throw Error('Index publication · ' + notice);
+      if (notice) throw Error('AIRK cannot list these files now: ' + notice);
       const token = vectorMembers.length === 1 && vectorMember.index_id === indexId
         ? fields(vectorMember.publication).token : undefined;
-      if (typeof token !== 'string') throw Error('The service did not return the indexed version.');
+      if (typeof token !== 'string') throw Error('AIRK did not say which version it listed. Open the folder again.');
       const publication = token;
-      if (more && previous.publication !== publication) throw Error('The index publication changed. Reopen the listing.');
+      if (more && previous.publication !== publication) throw Error('The index changed while its files were listed. Open the folder again.');
       const files = new Map<string,IndexedFile>();
       for (const file of more ? previous.files : []) files.set(JSON.stringify([file.origin.source_root_id,file.path]),file);
       for (const {row,origin} of rows) {
@@ -368,7 +369,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         const member=project.members.find(item=>item.id===indexId);
         if (!path || !indexedPath || origin.publication.token !== token
           || origin.index_id!==indexId || origin.project_ids.length!==1 || origin.project_ids[0]!==project.id
-          || !member?.roots.some(root=>!root.missing && root.id===origin.source_root_id)) throw Error('An indexed file has a different origin.');
+          || !member?.roots.some(root=>!root.missing && root.id===origin.source_root_id)) throw Error('AIRK listed a file from another folder. Open the folder again.');
         files.set(JSON.stringify([origin.source_root_id,path]),{path,indexedPath,origin});
       }
       const cursor = continuationOf(payload);
@@ -413,7 +414,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       try { check(); } catch { return; }
       if (fileTicket.current !== ticket) return;
       setFileView(prev => prev && fileTicket.current === ticket
-        ? { ...prev, loading: false, indexedLines, problem: workbenchReadProblem(cause, 'opening this file'),
+        ? { ...prev, loading: false, indexedLines, problem: workbenchReadFailure(cause, 'opening this file'),
             error: cause instanceof LineRangeError && prev.facts?.text === false ? 'document' : 'lines' }
         : prev);
     }
@@ -428,10 +429,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       const { payload, observation } = await capture.read({ tool: 'airk_file_info', arguments: { ...originArgs(file.origin), path: file.indexedPath, verification: 'report' } }, check, () => {}, true);
       check();
       if (fileTicket.current !== ticket) return;
-      if (payload.schema !== 'airk.combined-read/1') throw Error('Missing qualified file response.');
+      if (payload.schema !== 'airk.combined-read/1') throw Error('AIRK gave an answer that this page cannot use. Try again.');
       const verified = originatingResult(payload, file.origin);
       const indexedLines = Number(verified.payload.indexed_lines);
-      if (!Number.isSafeInteger(indexedLines) || indexedLines < 0) throw Error('The service omitted the file line count.');
+      if (!Number.isSafeInteger(indexedLines) || indexedLines < 0) throw Error('AIRK did not say how many lines this file has. Try again.');
       const state = nativeSavedSourceState(verified.payload, string(verified.payload.content_hash), verified.publication);
       const facts = {
         state: state === 'matches_index' ? 'Original matches the indexed copy'
@@ -448,7 +449,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       try { check(); } catch { return; }
       if (fileTicket.current !== ticket) return;
       setFileView(prev => prev && fileTicket.current === ticket
-        ? { ...prev, loading: false, error: 'info', problem: workbenchReadProblem(cause, 'opening this file') } : prev);
+        ? { ...prev, loading: false, error: 'info', problem: workbenchReadFailure(cause, 'opening this file') } : prev);
     }
   }
   function retryOpenFile() {
@@ -483,7 +484,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       try { check(); } catch { return; }
       if (fileTicket.current !== ticket) return;
       setFileView(prev => prev && fileTicket.current === ticket
-        ? { ...prev, loadingMore: false, error: 'more', problem: workbenchReadProblem(cause, 'reading more lines') } : prev);
+        ? { ...prev, loadingMore: false, error: 'more', problem: workbenchReadFailure(cause, 'reading more lines') } : prev);
     }
   }
   /** Reads the lines before those on view, when a citation opened the file part of the way down. */
@@ -498,7 +499,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       for (let next = start; next < loadedStart;) {
         const chunk = await port.treeLines(file, next, loadedStart - 1, check, true);
         check();
-        if (chunk.end < next) throw Error('The service returned no lines. Refresh the project.');
+        if (chunk.end < next) throw Error('AIRK returned no lines. Try again.');
         lines.push(...chunk.lines);
         if (chunk.cut) cut.push(chunk.end);
         next = chunk.end + 1;
@@ -508,7 +509,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     } catch (cause) {
       try { check(); } catch { return; }
       if (fileTicket.current !== ticket) return;
-      setFileView(prev => prev && { ...prev, loadingMore: false, error: 'earlier', problem: workbenchReadProblem(cause, 'reading earlier lines') });
+      setFileView(prev => prev && { ...prev, loadingMore: false, error: 'earlier', problem: workbenchReadFailure(cause, 'reading earlier lines') });
     }
   }
   function closeFile() {
@@ -532,9 +533,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     const check = () => { if (session !== currentSession()) throw Error('The session ended.'); };
     const { file } = fileView;
     const named = fromLine === toLine ? `Line ${fromLine}` : `Lines ${fromLine}–${toLine}`, one = fromLine === toLine;
-    const settle = (addMessage?: string, addError?: string) => {
+    const settle = (addMessage?: string, addError?: ReadFailure) => {
       if (fileTicket.current === ticket) setFileView(prev => prev && { ...prev, adding: false, addMessage, addError });
-      else if (addError) reportNotAdded(`${file.path}, ${named.toLowerCase()}`, file.origin, addError);
+      else if (addError) reportNotAdded(`${file.path}, ${named.toLowerCase()}`, file.origin, addError.message);
     };
     setFileView(prev => prev ? { ...prev, adding: true, addMessage: undefined, addError: undefined } : prev);
     try {
@@ -543,10 +544,10 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       const key = JSON.stringify([origin.index_id, origin.source_root_id, file.path, origin.publication.token, fromLine, toLine, sourceHash ?? null]);
       const item = contextItem(key, file.path, origin, text, { first: fromLine, last: toLine });
       const refused = addToContext({ ...item, sourceHash, excerpt: text, indexedPath: file.indexedPath }, asked);
-      settle(refused || props.removedSince(key, asked) ? undefined : `${named} ${one ? 'is' : 'are'} in context.`, refused);
+      settle(refused || props.removedSince(key, asked) ? undefined : `${named} ${one ? 'is' : 'are'} in context.`, refused ? { message: refused } : undefined);
     } catch (error) {
       try { check(); } catch { return; }
-      settle(undefined, workbenchReadProblem(error, 'adding these lines'));
+      settle(undefined, workbenchReadFailure(error, 'adding these lines'));
     }
   }
   async function checkUnindexedFolders(workspace: string) {
@@ -713,10 +714,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         <button type="button" disabled={fileView.loading} onClick={() => void openIndexedFile(fileView.treeId, fileView.file, fileView.page, fileView.cited)}>Check again</button>)}
       {fileView.loading && <p role="status">Loading file…</p>}
       {(fileView.error === 'info' || fileView.error === 'lines') && <div class="alert" role="alert">
-        <p><strong>Could not open this file.</strong> {fileView.problem}</p>
+        <p><strong>Could not open this file.</strong> {fileView.problem?.message}</p>
         <div class="row-actions">
           <button type="button" onClick={retryOpenFile}>Try again</button>
         </div>
+        {workbenchPresentation.FailureDetails(fileView.problem?.technical)}
       </div>}
       {fileView.error === 'document' && <p>AIRK reads this document one page or section at a time, so it cannot show the whole text here. Search inside this file to find a passage and add it.</p>}
       {hasContent && total === 0 && <p class="muted">This indexed file is empty.</p>}
@@ -725,7 +727,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
           <button type="button" data-help-action="show-earlier-lines" disabled={fileView.loadingMore} onClick={() => void loadEarlierLines()}>
             {fileView.loadingMore ? 'Loading lines…' : 'Show earlier lines'}
           </button></div>}
-        {fileView.error === 'earlier' && <p role="alert">{fileView.problem}</p>}
+        {fileView.error === 'earlier' && <><p role="alert">{fileView.problem?.message}</p>{workbenchPresentation.FailureDetails(fileView.problem?.technical)}</>}
         <div class="wk-file-lines" role="region" aria-label="File lines">
           {fileView.lines.map((line, index) => {
             const at = fileView.loadedStart + index, cited = fileView.cited && at >= fileView.cited.first && at <= fileView.cited.last;
@@ -737,8 +739,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         </div>
         {fileView.loadedEnd < total && (fileView.error === 'more'
           ? <div class="alert" role="alert">
-              <p><strong>Could not load more lines.</strong> {fileView.problem}</p>
+              <p><strong>Could not load more lines.</strong> {fileView.problem?.message}</p>
               <div class="row-actions"><button type="button" onClick={() => void loadMoreLines()}>Try again</button></div>
+              {workbenchPresentation.FailureDetails(fileView.problem?.technical)}
             </div>
           : <div class="row-actions">
               <button type="button" data-help-action="show-more-lines" disabled={fileView.loadingMore} onClick={() => void loadMoreLines()}>
@@ -762,7 +765,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         </div>
         {!rangeValid && <p role="alert">Choose lines from 1 to {total}.</p>}
         {fileView.addMessage && <p role="status">{fileView.addMessage}</p>}
-        {fileView.addError && <p role="alert">{fileView.addError}</p>}
+        {fileView.addError && <><p role="alert">{fileView.addError.message}</p>{workbenchPresentation.FailureDetails(fileView.addError.technical)}</>}
       </>}
       {!fileView.loading && fileView.facts && <details>
         <summary>Details</summary>

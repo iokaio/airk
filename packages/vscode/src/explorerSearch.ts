@@ -5,7 +5,7 @@ import type { SearchLocation, SearchState } from './workbench/contracts';
 import type { WorkbenchSearchScoring } from './generated/i3';
 import { VERIFIED_SCORING_LABEL, scoredTokens, scoringCoverageNotes } from './scoringPresentation';
 export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoredPassageNote, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
-import { explorerError } from './explorerErrors';
+import { CHANGED_VERSION, explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './evidenceRows';
 import { readResultBody } from './sourceVerification';
@@ -170,7 +170,7 @@ export function projectScoredCode(
 ): Pick<SearchState, 'scoredCodeIds' | 'codeScoring'> {
     if (scoring.state !== 'scored') return { codeScoring: scoring };
     const ranking = payload.ranking;
-    if (!Array.isArray(ranking)) throw new Error('The native code ranking was missing.');
+    if (!Array.isArray(ranking)) throw new Error('AIRK gave an answer without the order of its results. Search again.');
     const byPointer = new Map(ordinary.flatMap(row => [row.resultPointer, ...row.mergedPointers ?? []].map(pointer => [pointer, row] as const)));
     const taken = new Set<string>();
     const ids = scoring.scored.map(({ ordinary_rank }) => {
@@ -264,7 +264,7 @@ export function originatingResult(payload: Value, origin?: QualifiedOrigin): { p
         throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED', 'Choose one originating index from qualified evidence for this read.'));
     }
     const token = obj(body.publication).token ?? obj(obj(body.read).publication).token ?? obj(obj(body.evidence).publication).token;
-    if (token !== origin.publication.token) { throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The originating member publication changed.')); }
+    if (token !== origin.publication.token) { throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The originating member publication changed.', CHANGED_VERSION)); }
     const source = obj(body.source);
     if (source.root !== undefined || source.relative_path !== undefined) {
         const rows = combinedRows(payload), matching = rows?.filter(row => row.origin.index_id === origin.index_id

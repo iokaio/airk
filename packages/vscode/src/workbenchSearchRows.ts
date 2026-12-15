@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the results of one search, the evidence that was added from them and their failures have in common.
-import { SessionError } from './airkctl/session';
+import { AirkctlCommandError, SessionError } from './airkctl/session';
 import { ToolCallError } from './airkctl/tools';
 import type { ContextDraft, CoverageRow, SearchLocation, SearchState } from './workbench/contracts';
-import { mergeCoverage } from './workbench/searchProjection';
+import { presentError } from './errorCatalog';
+import { failureCause, PLAIN_READS, plainFailure, type ReadFailure } from './explorerErrors';
+import { mergeCoverage, workerStartRefusal } from './workbench/searchProjection';
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -33,7 +35,23 @@ export function contextMarks(items: readonly ContextDraft[], results: readonly S
 export const linesOf = (row: Pick<SearchLocation, 'startLine' | 'endLine'>): string =>
     row.startLine === row.endLine ? 'line ' + row.startLine : 'lines ' + row.startLine + '–' + row.endLine;
 
-export const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
+export const messageOf = (error: unknown): string => plainFailure(error)?.message ?? (error instanceof Error ? error.message : String(error));
+
+/** Why AIRK could not read or open something: words for a person, and what the failure itself says for Details. */
+export function readFailure(error: unknown, action: string): ReadFailure {
+    const plain = plainFailure(error);
+    if (plain) return plain;
+    const { code, message, transport } = error instanceof AirkctlCommandError ? { code: error.code, message: error.message, transport: false } : failureOf(error);
+    const technical = [code, message === code ? undefined : message].filter(Boolean).join(': ');
+    if (error instanceof ToolCallError && transport && (error.code === 'timeout' || error.code === 'overloaded')) return { message: PLAIN_READS[error.code === 'timeout' ? 'timed_out' : 'busy'], technical };
+    if (transport) return { message: 'AIRK could not reach its local service.', technical };
+    if (!code) return { message: message ?? 'AIRK could not finish this. Try again.', technical: failureCause(error) };
+    const guidance = workerStartRefusal({ code, message });
+    if (Object.hasOwn(PLAIN_READS, code)) return { message: PLAIN_READS[code], technical };
+    if (guidance && !guidance.startsWith(code)) return { message: guidance, technical };
+    const said = presentError({ code }, { action, dispatch: 'read' });
+    return { message: said.message + ' ' + said.nextStep, technical };
+}
 
 /** Why a read failed: the code and the words of AIRK when it answered, and whether AIRK was reached at all. */
 export function failureOf(error: unknown): NonNullable<SearchState['failure']> {

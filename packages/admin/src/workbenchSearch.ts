@@ -2,6 +2,7 @@
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
 import { combinedRows, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import { plainFailure } from '../../vscode/src/explorerErrors';
 import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
@@ -63,7 +64,7 @@ const itemKinds = { memberships: 'membership', sources: 'source' } as const;
 
 async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchScope> {
   const { namespace, revision } = project;
-  if (revision === null) throw Error('The project catalog revision is unavailable.');
+  if (revision === null) throw Error('AIRK could not read the folders of this project. Refresh the project.');
   const list = async (kind: keyof typeof itemKinds, indexId?: string) => {
     const rows = [], seen = new Set<string>();
     let after: unknown = null;
@@ -73,31 +74,31 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
       check();
       const page = fields(resultOf(reply).page);
       if (page.namespace !== namespace || page.revision !== revision || !Array.isArray(page.items)) {
-        throw Error('The index catalog changed. Reload this project and search again.');
+        throw Error('The folders of this project changed. Refresh the project, then try again.');
       }
       for (const value of page.items) {
         const item = itemOf(value);
-        if (!item || item.kind !== itemKinds[kind]) throw Error('The catalog returned an unexpected item.');
+        if (!item || item.kind !== itemKinds[kind]) throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
         rows.push(item.value);
       }
       if (page.continuation === null) return rows;
       const cursor = fields(page.continuation), key = JSON.stringify(cursor);
       if (cursor.namespace !== namespace || cursor.revision !== revision || seen.has(key)) {
-        throw Error('The index catalog returned an invalid continuation.');
+        throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
       }
       seen.add(key);
       after = cursor;
     }
-    throw Error('The index catalog exceeded the page limit. Global coverage is unavailable.');
+    throw Error('This project has more folders than this page can read.');
   };
 
   const memberships = await list('memberships');
   const registered = project.members.flatMap(member => member.roots.map(root => root.path)), indexes: SearchIndex[] = [];
   const excluded: SearchCoverage[] = [];
-  if (memberships.some(row => row.project_id !== project.id)) throw Error('The service returned a different project membership.');
+  if (memberships.some(row => row.project_id !== project.id)) throw Error('AIRK answered about another project. Refresh the project.');
 
   if (selectedIndex && !project.members.some(member => member.id === selectedIndex)) {
-    throw Error('The selected index is no longer in this project. Choose a read scope again.');
+    throw Error('The folder that you selected is no longer in this project. Choose another folder.');
   }
   for (const member of project.members) {
     const indexId = member.id;
@@ -113,7 +114,7 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
     const detail = fields(resultOf(reply).detail), item = itemOf(detail.item);
     if (detail.namespace !== namespace || detail.revision !== revision || item?.kind !== 'index'
         || item.value.id !== indexId || item.value.tombstone !== false) {
-      throw Error('The index catalog changed. Reload this project and search again.');
+      throw Error('The folders of this project changed. Refresh the project, then try again.');
     }
     const value = item.value, name = string(value.name) || member.name, backing = fields(value.backing);
     const primaryRoot = absoluteRoot(backing.root), collection = string(backing.collection);
@@ -134,7 +135,7 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
           || !Array.isArray(source.aliases) || (source.owner && sourceAliases.length > 0)
           || sourceAliases.some(alias => !/^[a-z0-9_-]{1,32}$/.test(alias) || aliases.has(alias))
           || new Set(sourceAliases).size !== sourceAliases.length) {
-        throw Error('The service returned an invalid source roster.');
+        throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
       }
       roots.set(rootId, { path, primary: source.owner, aliases: sourceAliases });
       sourceAliases.forEach(alias => aliases.add(alias));
@@ -146,12 +147,12 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
     const scope = new Map<string, readonly SourceScope[]>();
     for (const member of memberRows) {
       const project = string(member.project_id);
-      if (scope.has(project)) throw Error('The service returned a duplicate index set membership.');
+      if (scope.has(project)) throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
       const atoms = array(member.scope).map(raw => {
         const atom = fields(raw), root = string(atom.source_root_id), kind = atom.kind;
         const path = kind === 'subtree' && atom.path === '' ? '' : relativePath(atom.path);
         if (!roots.has(root) || (kind !== 'exact' && kind !== 'subtree') || path === undefined) {
-          throw Error('An index set returned an invalid source scope.');
+          throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
         }
         return { root, kind, path } as const;
       });
@@ -213,7 +214,7 @@ async function missingFolders(port: BrowserPort, workspace: string, registered: 
     if (listing.continuation === undefined) return { missing: [...missing.values()], partial };
     next = string(listing.continuation);
     if (!next || next.length > 4096 || /[\u0000-\u001f\u007f\\/]/.test(next) || cursors.has(next)) {
-      throw Error('The folder listing returned an invalid continuation.');
+      throw Error('AIRK gave a list of folders that this page cannot use. Try again.');
     }
     cursors.add(next);
   }
@@ -394,11 +395,11 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           ? 'This passage is too long to add whole. Open the file and choose fewer lines.'
           : 'AIRK could not confirm where this passage came from, so it cannot be added.'
         : undefined;
-      return { content, native, origin, refused, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current publication.' };
+      return { content, native, origin, refused, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current version.' };
     } catch (error) {
       check();
       if (!native) throw error;
-      return { native, error: error instanceof Error ? error.message : 'The source read failed.' };
+      return { native, failure: error, error: plainFailure(error)?.message ?? (error instanceof Error ? error.message : 'AIRK could not read this file. Try again.') };
     }
   }
 
@@ -415,24 +416,24 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         const selected=fields(raw.selection);
         const observed=JSON.stringify([raw.scope_identity,selected.identity,fields(selected.selection).scope_identity]);
         if(raw.view!=='indexes' || !Array.isArray(raw.items) || (identity && identity!==observed))
-          throw Error('The project watch observation changed. Refresh the tree.');
+          throw Error('The folders of this project changed while they were checked. Refresh the tree.');
         identity=observed;
         for(const value of raw.items) {
           const row=fields(value), index=string(row.index_id), member=fields(fields(row.membership).membership);
           const label=watchLabel(row.watch_state);
           if(!ids.includes(index) || member.index_id!==index || member.project_id!==project.id || Object.hasOwn(states,index) || !label)
-            throw Error('The service returned an unrelated or invalid watch observation.');
+            throw Error('AIRK gave an answer about another folder. Refresh the tree.');
           states[index]=label;
         }
         if(raw.truncated===false && raw.cursor===null) {
-          if(Object.keys(states).length!==ids.length)throw Error('The service omitted a selected index watch state.');
+          if(Object.keys(states).length!==ids.length)throw Error('AIRK did not answer about every folder. Refresh the tree.');
           return states;
         }
         cursor=string(raw.cursor);
         if(!cursor || cursors.has(cursor))throw Error('Watch status is incomplete. Refresh the tree.');
         cursors.add(cursor);
       }
-      throw Error('The project watch listing exceeded its page limit.');
+      throw Error('This project has more folders than this page can check.');
     },
     async captureEvidence(check: CheckCurrent) {
       const scope = await catalog(port, project, check);
@@ -446,7 +447,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           packet = observed;
           retain(observed);
         }, undefined, materialized);
-        if (!packet) throw Error('The service omitted the read receipt.');
+        if (!packet) throw Error('AIRK gave an answer that this page cannot use. Try again.');
         return { payload, observation: packet };
       };
       return { indexes, read: readEvidence };
@@ -485,7 +486,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       }
       const scope = await catalog(port, project, check, selectedIndex);
       if (tree?.root && scope.indexes.length && !scope.indexes.find(index => index.id === tree.index)?.roots.has(tree.root)) {
-        throw Error('The selected source root is unavailable. Refresh the tree.');
+        throw Error('The folder that you selected is unavailable. Refresh the tree.');
       }
       const result: WorkbenchSearchResult = {
         query, citations: [], coverage: [...scope.excluded], native: [], notices: [],
@@ -650,7 +651,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       if (!show && content.truncated) throw Error('These lines are too long to add together. Choose fewer lines.');
       const { lines, cut } = completeLines(content.text, content.truncated);
       if (lines.length > end - start + 1 || !content.truncated && lines.length !== end - start + 1) {
-        throw new LineRangeError('The service returned a different number of lines. Refresh the project.');
+        throw new LineRangeError('AIRK returned a different number of lines. Refresh the project.');
       }
       const sourceHash = string(fields(hit.row.citation).content_hash);
       return {
