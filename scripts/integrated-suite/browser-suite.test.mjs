@@ -115,6 +115,15 @@ test('a scope change rejects lingering search membership and sign-out rejects li
   assert.throws(()=>assertScrubbed('Signed out · private lines',['private lines']),/still exposes project text/);
 });
 
+test('sign-out guidance accepts the whole note and rejects a missing sentence', () => {
+  const guidance = 'Signing out ends access in every AIRK tab in this browser and clears unsent messages.\n' +
+    'Run airk open to open AIRK again. An agent that is already working keeps running.\n' +
+    'Answer its permission questions or stop it before you sign out.';
+  suite.assertSignOutNote(guidance);
+  assert.throws(()=>suite.assertSignOutNote(guidance.split('\n').at(-1)),/did not explain/);
+  assert.throws(()=>suite.assertSignOutNote(''),/did not explain/);
+});
+
 test('service recovery rejects a lost draft, stale preview and an automatic replay', () => {
   const expected = {document:100,draft:'Private draft',scope:'private-index'};
   const valid = {...expected,previews:0,canSend:false,searches:1,submissions:0};

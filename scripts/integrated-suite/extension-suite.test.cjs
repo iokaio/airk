@@ -71,9 +71,7 @@ test('the Connect case overrides hostile outer agent and editor homes for every 
 });
 
 test('fixture citation and private target checks reject a mismatched reply', async t => {
-    const { assertPassage, privateAgentTargets, assertProjectNames } = require('./suite-assertions.cjs');
-    assertProjectNames('Second private project, First private project',['First private project','Second private project']);
-    assert.throws(()=>assertProjectNames('First private project',['First private project','Second private project']),/both independently/);
+    const { assertPassage, privateAgentTargets } = require('./suite-assertions.cjs');
     const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(),'airk-connect-targets-'));
     t.after(()=>fs.rm(root,{recursive:true,force:true}));
     const target = path.join(root,'home','settings.json');
@@ -85,6 +83,38 @@ test('fixture citation and private target checks reject a mismatched reply', asy
     assertPassage(reply,expected);
     assert.throws(()=>assertPassage({...reply,text:'wrong'},expected),/seeded file/);
     assert.throws(()=>assertPassage({...reply,revision:'stale'},expected),/wrong indexed revision/);
+});
+
+test('Can read compares projects and their individual folders', () => {
+    const { assertProjectNames } = require('./suite-assertions.cjs');
+    const scope = [{project:'Coast',folders:['Inlet','Estuary']},{project:'Weather',folders:['Wind']}];
+    assertProjectNames('Weather: Wind · Coast: Estuary, Inlet',scope);
+    for (const wrong of ['Coast: Inlet, Estuary','Coast: Inlet · Weather: Wind',
+        'Coast: Inlet, Wind · Weather: Estuary','Coast: Inlet, Estuary · AIRK could not name project prj_1: Wind']) {
+        assert.throws(()=>assertProjectNames(wrong,scope),/fixture folders|unnamed scope/);
+    }
+});
+
+test('Connect requires both private recovery copies and confirmed hook contents', async t => {
+    const { assertRecoveryCopies, assertHookResult } = require('./suite-assertions.cjs');
+    const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(),'airk-connect-recovery-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const originals = [Buffer.from('# config'),Buffer.from('{"hooks":{}}')];
+    const paths = [path.join(root,'config copy.toml'),path.join(root,'hook copy.json')];
+    for (const [i, file] of paths.entries()) await fs.writeFile(file,originals[i]);
+    const notice = file => 'The recovery copy at ' + file + ' holds your earlier settings.';
+    const valid = paths.map(notice);
+    assert.deepEqual(await assertRecoveryCopies(root,[...valid].reverse(),originals),[...paths].reverse());
+    await assert.rejects(assertRecoveryCopies(root,valid.slice(0,1),originals),/one recovery notice/);
+    await assert.rejects(assertRecoveryCopies(root,[...valid.slice(0,1),notice(path.join(root,'..','outside'))],originals),/out-of-case/);
+    await fs.writeFile(paths[1],'wrong bytes');
+    await assert.rejects(assertRecoveryCopies(root,valid,originals),/original settings/);
+    const current = Buffer.from('{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"fixture-airk hook"}]}]}}');
+    const observed = {events:[{event:'SessionStart',installed:true,current:true}]};
+    const message = 'AIRK saved the Codex connection. Recording hooks installed.';
+    assertHookResult(message,originals[1],current,observed);
+    assert.throws(()=>assertHookResult(message,originals[1],originals[1],observed),/did not change/);
+    assert.throws(()=>assertHookResult(message,originals[1],current,{events:[{event:'SessionStart',installed:false,current:false}]}),/did not confirm/);
 });
 
 const currentSchema = 'airk-install-record/2';

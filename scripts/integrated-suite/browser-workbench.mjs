@@ -837,9 +837,13 @@ export const workbenchCases = {
     const second = await c.newPage([],original);
     assert.equal(second.context(),original.context(),'Sign-out needs two tabs in one session');
     await visit(second,c.origin,'/admin/spaces/service/manage/overview');
-    await button(second,'Sign out').click();
-    await second.getByText('An agent that is already working keeps running. Answer its permission questions or stop it before you sign out.',{exact:true}).waitFor();
+    const signOut = button(second,'Sign out');
+    const note = second.locator('#browser-sign-out-note');
+    await note.waitFor();
+    suite.assertSignOutNote(await note.innerText());
+    await signOut.click();
     // No reload, navigation or interaction with the first tab.
+    await original.getByRole('heading',{name:'You signed out',exact:true}).waitFor();
     await result.waitFor({state:'detached'});
     await file.waitFor({state:'detached'});
     assert.equal(await original.getByText(query.path,{exact:false}).count(),0);

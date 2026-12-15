@@ -62,13 +62,51 @@ async function privateAgentTargets(directory, reported) {
 }
 
 function assertProjectNames(display, expected) {
-    assert.deepEqual(display.split(',').map(name=>name.trim()).sort(), [...expected].sort(),
-        'Can read did not name both independently provisioned projects');
+    assert.doesNotMatch(display,/could not (?:name|confirm)/i,'Can read contained an unnamed scope');
+    const actual = display.split(' · ').map(group => {
+        const [project, ...folders] = group.split(': ');
+        return [project, folders.join(': ').split(', ').sort()];
+    }).sort(([left],[right])=>left.localeCompare(right));
+    const organized = expected.map(({project,folders})=>[project,[...folders].sort()])
+        .sort(([left],[right])=>left.localeCompare(right));
+    assert.deepEqual(actual,organized,'Can read did not match each project to its fixture folders');
+}
+
+async function assertRecoveryCopies(directory, notices, originals) {
+    const reported = notices.map(message => /^The recovery copy at (.+?) holds your earlier settings\./.exec(message)?.[1]);
+    assert.equal(reported.length,originals.length,'Connect did not show one recovery notice per file');
+    const copies = await privateAgentTargets(directory,reported);
+    const remaining = [...originals];
+    for (const copy of copies) {
+        const bytes = await fs.readFile(copy);
+        const match = remaining.findIndex(expected=>expected.equals(bytes));
+        assert.ok(match >= 0,'Recovery copy did not hold either original settings file');
+        remaining.splice(match,1);
+    }
+    return copies;
+}
+
+function assertHookResult(message, original, current, status) {
+    assert.ok(message.includes('Recording hooks installed.'),'Connect did not report installing the recording hooks');
+    assert.ok(!current.equals(original),'The hooks file did not change');
+    const {hooks} = JSON.parse(current.toString('utf8'));
+    assert.ok(status.events?.length && status.events.every(event=>event.installed && event.current &&
+        hooks?.[event.event]?.some(entry=>entry.hooks?.some(hook=>hook.type === 'command' && hook.command))),
+        'The hooks file and the independent hook status did not confirm the reported install');
 }
 
 function assertRemovedScope(members, result, surviving) {
     assert.deepEqual([...members].sort(), [surviving], 'Search still admitted the removed folder');
     assert.deepEqual([...result].sort(), [surviving], 'Search returned the removed folder');
+}
+
+const signOutNote = 'Signing out ends access in every AIRK tab in this browser and clears unsent messages. ' +
+    'Run airk open to open AIRK again. An agent that is already working keeps running. ' +
+    'Answer its permission questions or stop it before you sign out.';
+
+function assertSignOutNote(text) {
+    assert.ok(text.replace(/\s+/g,' ').trim().includes(signOutNote),
+        'The signed-in page did not explain what sign-out clears and what the agent keeps doing');
 }
 
 function assertScrubbed(text, protectedText) {
@@ -87,4 +125,5 @@ function assertRecovery(actual, expected) {
     assert.equal(actual.submissions, 0, 'An unsent draft started an agent');
 }
 
-module.exports = { assertPassage, indexedFile, privateAgentTargets, assertProjectNames, assertRemovedScope, assertScrubbed, assertRecovery };
+module.exports = { assertPassage, indexedFile, privateAgentTargets, assertProjectNames, assertRecoveryCopies, assertHookResult,
+    assertRemovedScope, assertScrubbed, assertRecovery, assertSignOutNote };

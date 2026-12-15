@@ -11,7 +11,8 @@ const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, reviewCl
     require('./records-cases.cjs');
 
 const WORKBENCH = 'document.title.includes("Workbench") && document.visibilityState === "visible"';
-const { assertPassage, indexedFile, privateAgentTargets, assertProjectNames } = require('./suite-assertions.cjs');
+const { assertPassage, indexedFile, privateAgentTargets, assertProjectNames, assertRecoveryCopies, assertHookResult } =
+    require('./suite-assertions.cjs');
 const SEARCH = 'form[role="search"]';
 const PAGE_TAB = 'nav[aria-label="Workbench pages"] a';
 const SEARCH_INPUT = SEARCH + ' input[type="search"][aria-label="Search this project"]';
@@ -412,6 +413,23 @@ async function sharedProfileWindows(c, fixture, workspace) {
     }
 }
 
+function connectNotices(saved, defer = false) {
+    const rows = [...document.querySelectorAll('.notification-list-item')].filter(note=>note.getClientRects().length);
+    const button = (row,label) => [...row.querySelectorAll('.monaco-button')].find(button=>button.textContent.trim()===label);
+    const displayed = row => (row.querySelector('.notification-list-item-message')?.innerText ?? row.innerText).trim();
+    const success = rows.find(row=>displayed(row).includes(saved));
+    const dismiss = success && button(success,'Not now');
+    if (defer) {
+        if (!dismiss) return false;
+        dismiss.click();
+        return true;
+    }
+    return {
+        connection:success && {message:displayed(success),defer:Boolean(dismiss)},
+        recoveries:rows.filter(row=>button(row,'Copy recovery path')).map(displayed),
+    };
+}
+
 async function connectPrivateAgent(c) {
     const workspace = path.join(c.directory,'fixture',c.fixtureName);
     expect(/^editor-fixture-[a-f0-9]{32}$/.test(c.fixtureName ?? '') && !samePath(workspace,c.input.munarium),
@@ -420,9 +438,10 @@ async function connectPrivateAgent(c) {
     const locations = inventory.inventory?.locations?.filter(row=>row.kind==='state');
     requireInput(locations?.length === 1 && path.isAbsolute(locations[0].path),'The CLI omitted the bound service runtime');
     const runtime = ['--runtime-dir',locations[0].path];
+    const hooksStatus = () => c.cli(['agents','hooks','status','--client','codex','--development',...runtime],{cwd:workspace});
     const inspect = async () => {
         const manual = await c.cli(['agents','manual','--client','codex','--project-folder',workspace,...runtime],{cwd:workspace});
-        const hooks = await c.cli(['agents','hooks','status','--client','codex','--development',...runtime],{cwd:workspace});
+        const hooks = await hooksStatus();
         return privateAgentTargets(c.directory,[manual.file,hooks.file]);
     };
     const files = await inspect();
@@ -449,34 +468,35 @@ async function connectPrivateAgent(c) {
             '[...box.querySelectorAll(".monaco-button")].some(button=>button.textContent.trim()==="Cancel"))','Connect and Cancel review');
         expect(isDeepStrictEqual(await read(),before),'Settings changed before connection confirmation');
         await click(c,'renderer',dialog+' .monaco-button',choice);
-        if (choice === 'Connect') {
-            let finished = false;
-            void invoked.then(()=>{ finished = true; },()=>{ finished = true; });
-            const notices = '.notification-toast,.notification-list-item';
-            const target = '[...document.querySelectorAll(' + JSON.stringify(notices) + ')]' +
-                '.some(note=>note.getClientRects().length && note.innerText.includes(' +
-                JSON.stringify('is configured for ' + workspace) + ') && ' +
-                '[...note.querySelectorAll(".monaco-button")].some(button=>button.textContent.trim()==="Not now"))';
-            const step = await c.ui.until(async () => {
-                if (finished) return 'finished';
-                return (await c.ui.workbench(target))?.value && 'folder default';
-            }, 'connection finished or offered the folder default', 12000);
-            if (step === 'folder default') {
-                await click(c,'renderer','.notification-toast .monaco-button,.notification-list-item .monaco-button','Not now');
-            }
+        if (choice === 'Cancel') return invoked;
+        const saved = 'AIRK saved the Codex connection for ' + workspace + '. Restart the agent to connect.';
+        const observe = '(' + connectNotices.toString() + ')(' + JSON.stringify(saved) + ')';
+        const recoveries = new Set();
+        let connection;
+        await c.ui.until(async () => {
+            const notices = (await c.ui.workbench(observe))?.value;
+            if (notices?.connection) connection = notices.connection;
+            for (const notice of notices?.recoveries ?? []) recoveries.add(notice);
+            return connection && recoveries.size >= files.length;
+        }, 'saved connection, hooks result and both recovery notices', 12000);
+        if (connection.defer) {
+            await c.ui.dispatch('!!document.querySelector(".monaco-workbench")',observe + '.connection?.defer',
+                '(' + connectNotices.toString() + ')(' + JSON.stringify(saved) + ',true)', 'page');
         }
         await invoked;
+        return {message:connection.message,copies:await assertRecoveryCopies(c.directory,[...recoveries],before)};
     };
     await action('Cancel');
     expect(isDeepStrictEqual(await read(),before),'Cancel changed the private settings file bytes');
-    await action('Connect');
+    const notices = await action('Connect');
     const after = await read();
+    assertHookResult(notices.message,before[1],after[1],await hooksStatus());
     expect(!after[0].equals(before[0]),'Connect did not change the project settings file');
     const listed = await c.cli(['agents','list','--project-folder',workspace,'--no-user',...runtime],{cwd:workspace});
     expect(listed.entries?.some(row=>samePath(row.file,files[0]) && row.serverKey==='airk'),
         'Independent connection check did not report the private project entry');
     const hashes = pair => pair.map(bytes=>createHash('sha256').update(bytes).digest('hex'));
-    await c.record('private-agent-files',{files,before:hashes(before),after:hashes(after),cancelUnchanged:true});
+    await c.record('private-agent-files',{files,before:hashes(before),after:hashes(after),notices,cancelUnchanged:true});
 }
 
 async function projectViews(c, expected) {
@@ -1168,9 +1188,9 @@ const cases = {
                     const value = await readView(c,WORKBENCH,
                         '[...document.querySelectorAll("dl.reviewed dt")].find(node=>node.textContent==="Can read")?.nextElementSibling?.textContent',
                         'the reviewed Can read field');
-                    const names = value.split(',').map(name=>name.trim()).sort();
-                    assertProjectNames(value,[first.name,second.name]);
-                    await c.record('can-read',{names});
+                    const expected = [first,second].map(item=>({project:item.name,folders:item.indexes.map(index=>index.name)}));
+                    assertProjectNames(value,expected);
+                    await c.record('can-read',{shown:value,expected});
                 } finally {
                     await c.close().catch(error=>{ c.fixtureWindowUnverified = true; throw error; });
                 }
