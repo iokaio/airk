@@ -353,13 +353,13 @@ test('editor connection keeps the title and navigation before the host sends sta
       [{ type: 'help' }, { type: 'management.open', screen: 'open' }]);
     await capture('connecting');
     const update = emitter(browser);
-    const state = { ...initialState(), navigation: { destination: 'Evidence desk', sequence: 1 } };
+    const state = { ...initialState(), navigation: { destination: 'Evidence', sequence: 1 } };
     await update(state);
     await browser.observed(current + ' === "Evidence"');
     await browser.evaluate(navLink('Search') + '.click()');
     await update(state);
     await browser.observed(current + ' === "Search"');
-    await update({ ...state, navigation: { destination: 'Local records', sequence: 2 } });
+    await update({ ...state, navigation: { destination: 'Records', sequence: 2 } });
     await browser.observed(current + ' === "Records"');
   } finally { await browser.close(); }
 });
@@ -371,7 +371,7 @@ test('Evidence can read a scoped project folder before any search', { skip: brow
     const folder = indexes[0];
     const state = { ...initialState(), tree: { binding: 'project-fixture', label: 'Harbor', nodes: [] }, project,
       projects: [{ id: project, name: 'Harbor', indexes: [{ id: folder.id, name: 'Harbor sources' }, { id: indexes[1].id, name: 'Harbor notes' }] }],
-      navigation: { destination: 'Evidence desk', sequence: 1 } };
+      navigation: { destination: 'Evidence', sequence: 1 } };
     await emitter(browser)(state);
     const area = 'document.querySelector(\'[aria-label="Project evidence"]\')';
     const picker = area + '?.querySelector(\'[data-help-action="evidence-folder"]\')';

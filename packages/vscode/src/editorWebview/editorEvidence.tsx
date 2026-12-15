@@ -10,6 +10,7 @@ import type { SearchState } from '../workbench/contracts';
 import {
   distinctPassages, evidencePageComponents, evidencePassages, initialEvidenceDraft, searchPassage, type CheckedPassage, type EvidencePassage,
 } from './evidencePage';
+import { useEditorImpact } from './editorImpact';
 import { OTHER_FOLDER, stepCard } from './editorSearch';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
@@ -70,8 +71,13 @@ export function useEditorEvidence({ state, send, shown }: { state: SearchState; 
     : step.id === 'folders' ? { why: 'Choose folders for this window first.', action: <button type="button" class="wk-primary" onClick={() => send({ type: 'setup.folders' })}>Choose folders for this window</button> }
     : { why: card.reason, action: card.actions.length ? <button type="button" onClick={() => send(card.actions[0].message)}>{card.actions[0].label}</button> : undefined };
 
+  const impact = useEditorImpact({ state, send, indexes: project?.indexes ?? [], blocked: blocked ?? (project ? undefined
+    : { why: 'Choose folders for this window to read the impact of your changes.', action: <button type="button" onClick={() => send({ type: 'setup.folders' })}>Choose folders for this window</button> }) });
+  const closeImpact = () => { impact.close(); requestAnimationFrame(() => heading.current?.focus()); };
+
   return {
-    page: (): JSX.Element => <section aria-label="Project evidence">
+    impact: impact.open, closeImpact: impact.close,
+    page: (): JSX.Element => impact.shown ? impact.page(closeImpact) : <section aria-label="Project evidence">
       {stopped ? <div class="coverage" role="status"><span>{step.id === 'start' ? 'AIRK Service is stopped.' : 'AIRK Service is not ready.'}</span>
         <button type="button" class="wk-link" onClick={() => send({ type: 'management.open', screen: 'service' })}>Service and recovery</button></div> : null}
       {EvidencePage({
@@ -96,7 +102,7 @@ export function useEditorEvidence({ state, send, shown }: { state: SearchState; 
         remove: row => send({ type: 'context', id: row.source!.key, on: false }),
         pin: row => send({ type: 'pin', id: row.source!.key, on: !pinned.has(row.source!.key) }),
         openChecked: passage => send({ type: 'open', id: passage.key }),
-        impact: () => send({ type: 'impact.open' }),
+        impact: () => impact.open(),
         details: row => {
           const key = row.source!.key, opened = rows[key]?.opened;
           return <details><summary>Details</summary>{PlaceFacts({ folder: row.folder, path: row.source!.path, version: row.version ?? 'Unavailable',

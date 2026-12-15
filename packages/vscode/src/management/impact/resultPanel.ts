@@ -105,7 +105,7 @@ export class HostResultPanel {
                 const management = Object.entries(resultManagementDestinations).find(([label]) => label === destination)?.[1];
                 const command = location.surface === 'management' ? managementCommand(destination)
                     : destination === 'main' ? 'airk.workbench2.open'
-                    : management ? managementCommand(management)
+                    : management ? 'airk.management2.' + management
                     : resultWorkbenchDestinations.some(page => page === destination) ? 'airk.workbench2.open' : undefined;
                 if (command) void vscode.commands.executeCommand(command, destination).then(() => this.close(),
                     () => vscode.window.showErrorMessage('AIRK could not open the selected page.'));

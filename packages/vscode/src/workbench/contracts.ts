@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ImpactTask, ImpactView } from '../../../ui/src/workbench/impactTypes';
 import type {
     PermissionReview, PermissionLevel, WorkbenchOwnerEvent,
     AgentEvidence, AgentLocation, AgentCoverage, HistoryEntry,
@@ -217,7 +218,7 @@ export interface TreeState {
     readonly problem?: string;
 }
 export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string;problem?:'Refused'|'Failed';files?:string}[];notices:string[]}
-export type WorkbenchResultDestination = 'Search' | 'Evidence desk' | 'Run activity' | 'Local records';
+export type WorkbenchResultDestination = 'Search' | 'Evidence' | 'Context' | 'Activity' | 'Records' | 'Impact';
 
 export interface SearchState {
     readonly navigation?: { destination: WorkbenchResultDestination; sequence: number; review?: RoleReview };
@@ -296,9 +297,29 @@ export interface SearchState {
         readonly followups?: readonly { id: string; label: string }[];
         readonly omittedFollowups?: number;
     };
+    readonly impact?: ImpactState;
     readonly sourceOpen?: { readonly citation: SearchLocation; readonly observation: EvidenceObservation; readonly dirty: boolean;
         readonly verification?: ReturnType<typeof import('../sourceVerification').nativeSavedSourceState> };
 }
+type ImpactAsked = { readonly task: ImpactTask; readonly index: string; readonly folder: string; readonly pasted: boolean };
+export interface ImpactState {
+    readonly busy?: 'read' | 'more';
+    /** The last read that was asked for. `shown` is the one that `view` answers. */
+    readonly asked: ImpactAsked;
+    /** With `paste`, Git could not be read and the person can paste the changes. With `settings`, an agent tool is off. */
+    readonly failure?: { readonly message: string; readonly reason?: string; readonly paste?: boolean; readonly settings?: boolean };
+    /** Its rows carry a handle instead of their place in the index. */
+    readonly view?: ImpactView;
+    readonly shown?: ImpactAsked;
+    readonly more?: boolean;
+    readonly settings?: boolean;
+    /** Whether the last page fits an evidence item, and what came of adding it. */
+    readonly attach?: { readonly ready: boolean; readonly message?: string };
+    readonly rows?: Readonly<Record<string, ResultRowState>>;
+}
+export type ImpactMessage =
+    | { readonly type: 'impact.read'; readonly task: ImpactTask; readonly index: string; readonly input?: { readonly format: 'paths' | 'diff'; readonly text: string } }
+    | { readonly type: 'impact.next' } | { readonly type: 'impact.attach' } | { readonly type: 'impact.export' } | { readonly type: 'impact.open' };
 export type EvidenceMessage =
     | { readonly type: 'evidence.read'; readonly input: EvidenceRequest }
     | { readonly type: 'evidence.check'; readonly source: string; readonly indexId?: string }
@@ -319,7 +340,7 @@ export type WebviewMessage =
     | { readonly type: 'tree.expand'; readonly id: string; readonly more: boolean }
     | { readonly type: 'tree.search'; readonly id: string; readonly query: string }
     | { readonly type: 'turn.activity' }
-    | { readonly type: 'impact.open' }
+    | ImpactMessage
     | { readonly type: 'ready' }
     | { readonly type: 'help' }
     | { readonly type: 'export' }
@@ -429,7 +450,15 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
                 ? { type: row.type, source: row.source, ...(typeof row.indexId === 'string' ? { indexId: row.indexId } : {}) } : undefined;
         case 'evidence.follow':
             return keys.length === 2 && typeof row.id === 'string' && /^[a-f0-9]{32}$/.test(row.id) ? { type: row.type, id: row.id } : undefined;
-        case 'impact.open':
+        case 'impact.read': {
+            const { task, index, input } = row, pasted = input as { format?: unknown; text?: unknown } | undefined;
+            if (task !== 'changes' && task !== 'impact' && task !== 'tests' || typeof index !== 'string' || !/^idx_[a-f0-9]{32}$/.test(index)) return undefined;
+            if (pasted === undefined) return keys.length === 3 ? { type: row.type, task, index } : undefined;
+            const { format, text } = pasted ?? {};
+            return keys.length === 4 && (format === 'paths' || format === 'diff') && typeof text === 'string' && !!text.trim() && utf8(text) <= 48 * 1024
+                ? { type: row.type, task, index, input: { format, text } } : undefined;
+        }
+        case 'impact.open': case 'impact.next': case 'impact.attach': case 'impact.export':
         case 'evidence.next':
             return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.export':

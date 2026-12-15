@@ -3,8 +3,8 @@ import { h, render, type ComponentChild } from 'preact';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { presentResult } from '../../../ui/src/resultPresenter';
 import { readPlanFacts } from '../../../ui/src/workbench/recipes';
-import { WORKBENCH_NAVIGATION } from '../../../ui/src/workbench/shell';
-import { resultManagementDestinations, resultWorkbenchDestinations, type ResultState, type ResultSummary, type ResultTable } from '../management/impact/resultData';
+import { WORKBENCH_DESTINATIONS } from '../../../ui/src/destinations';
+import type { ResultState, ResultSummary, ResultTable } from '../management/impact/resultData';
 
 declare function acquireVsCodeApi(): { postMessage(value: unknown): void };
 declare function initializeAirkAppearance(api: { postMessage(value: unknown): void }): void;
@@ -14,15 +14,8 @@ const ui = presentationComponents((tag, attributes, ...children: ComponentChild[
 initializeAirkAppearance(host);
 const navigation = document.getElementById('result-navigation')!;
 if (navigation.dataset.surface === 'workbench') {
-    const allowed = new Set<string>([...resultWorkbenchDestinations, ...Object.keys(resultManagementDestinations)]);
-    render(<>{WORKBENCH_NAVIGATION.map(([group, items]) => {
-        const routes = items.filter(item => allowed.has(item));
-        return routes.length ? <section key={group}>
-            <span class="wk-eyebrow">{group}</span>
-            {routes.map(item => <button key={item} type="button" data-destination={item}
-                aria-current={item === navigation.dataset.page ? 'page' : undefined}>{item === 'Workbench Help' ? 'Help' : item}</button>)}
-        </section> : null;
-    })}</>, navigation);
+    render(<>{WORKBENCH_DESTINATIONS.map(({ id, label }) => <button key={id} type="button" data-destination={label}
+        aria-current={label === navigation.dataset.page ? 'page' : undefined}>{label}</button>)}</>, navigation);
 }
 document.addEventListener('click', event => {
     const item = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('button[data-destination]') : undefined;

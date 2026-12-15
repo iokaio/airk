@@ -49,7 +49,7 @@ const PAGE_TITLES: Record<WorkbenchDestinationId, string> = {
   search: 'Search', evidence: 'Evidence', context: 'Context', activity: 'Activity', records: 'Records', management: 'Management', help: 'Help',
 };
 const ARRIVALS: Record<WorkbenchResultDestination, WorkbenchDestinationId> = {
-  Search: 'search', 'Evidence desk': 'evidence', 'Run activity': 'activity', 'Local records': 'records',
+  Search: 'search', Evidence: 'evidence', Context: 'context', Activity: 'activity', Records: 'records', Impact: 'evidence',
 };
 /** The instructions that the page offers. The host writes them into the document once. */
 const catalog = (): InstructionCatalog => (globalThis as { AIRK_INSTRUCTIONS?: InstructionCatalog }).AIRK_INSTRUCTIONS ?? { base: '', activities: [] };
@@ -133,7 +133,14 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     setReviewOpen(false);
     setDestination(next);
   }
-  useLayoutEffect(() => { if (state.navigation) go(ARRIVALS[state.navigation.destination]); }, [state.navigation?.sequence]);
+  useLayoutEffect(() => {
+    const arrival = state.navigation?.destination;
+    if (!arrival) return;
+    // Another part of AIRK opens Impact when Git could not be read, so the changes are pasted.
+    if (arrival === 'Impact') evidence.impact(true);
+    else if (arrival === 'Evidence') evidence.closeImpact();
+    go(ARRIVALS[arrival]);
+  }, [state.navigation?.sequence]);
   useLayoutEffect(() => {
     const focus = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;

@@ -33,8 +33,8 @@ test('editor result panel presents loading, empty, success, error and closed tec
                 response.writeHead(200, { 'Content-Type': 'application/javascript' }).end(asset);
             } else {
                 const location = request.url === '/workflow'
-                    ? { surface: 'workbench', page: 'Local records', heading: 'Workflow guide' }
-                    : request.url === '/activity' ? { surface: 'workbench', page: 'Run activity' }
+                    ? { surface: 'workbench', page: 'Records', heading: 'Workflow guide' }
+                    : request.url === '/activity' ? { surface: 'workbench', page: 'Activity' }
                     : request.url === '/agents' ? { surface: 'management', page: 'agents' }
                     : { surface: 'management', page: 'impact' };
                 const html = resultPanelHtml(nonce, '/resultPanelWebview.js', location).replace('</head>', bridge + '</head>');
@@ -133,7 +133,7 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await observed('posts.includes("result.copy")');
             await observed('document.querySelector("#result details [role=status]").textContent.includes("copied")');
             await browser.call('Page.navigate', { url: origin + '/workflow' });
-            await navigation('Local records', 'Back to Workbench');
+            await navigation('Records', 'Back to Workbench');
             await show({ phase: 'success', title: 'Review workflow guide', pending, technical, summary: {
                 status: 'Review the reads below before running this guide.',
                 facts: [{ label: 'Scope', value: 'Coastal Atlas' }, { label: 'Folder filter', value: 'src' }],
@@ -143,7 +143,7 @@ test('editor result panel presents loading, empty, success, error and closed tec
             assert.equal(await browser.evaluate('document.querySelector("#result details").open'), false);
             await capture('editor-workflow-review');
             await browser.call('Page.navigate', { url: origin + '/activity' });
-            await navigation('Run activity', 'Back to Workbench');
+            await navigation('Activity', 'Back to Workbench');
             await show({ phase: 'success', title: 'Recorded session activity', pending, technical, summary: {
                 status: '2 recorded events. 1 event withheld. 1 coverage notice.',
                 tables: [{ label: 'Run activity', columns: ['Observed', 'Client', 'Activity', 'Details'], rows: [

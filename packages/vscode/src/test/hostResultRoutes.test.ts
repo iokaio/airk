@@ -57,13 +57,12 @@ test('result panel routes each destination through its owning command and closes
         ...(['main', 'indexes', 'jobs', 'agents', 'service', 'impact', 'workspace', 'records', 'scoring', 'help'].map(
             page => [{ surface: 'management', page: 'impact' }, page, 'airk.management2.' + (page === 'main' ? 'open' : page)],
         ) as [ResultPage, string, string][]),
-        ...(['main', 'Search', 'Evidence desk', 'Run activity', 'Local records'].map(
-            page => [{ surface: 'workbench', page: 'Run activity' }, page, 'airk.workbench2.open'],
+        ...(['main', 'Search', 'Evidence', 'Context', 'Activity', 'Records'].map(
+            page => [{ surface: 'workbench', page: 'Activity' }, page, 'airk.workbench2.open'],
         ) as [ResultPage, string, string][]),
-        ...(['Indexes:indexes', 'Agents:agents', 'Service:service', 'Jobs and logs:jobs', 'Workspaces:workspace',
-            'Local model:scoring', 'Workbench Help:help'].map(row => {
+        ...(['Management:open', 'Help:help'].map(row => {
             const [page, command] = row.split(':');
-            return [{ surface: 'workbench', page: 'Local records' }, page, 'airk.management2.' + command];
+            return [{ surface: 'workbench', page: 'Records' }, page, 'airk.management2.' + command];
         }) as [ResultPage, string, string][]),
     ];
     for (const [location, destination, command] of cases) {

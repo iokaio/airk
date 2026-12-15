@@ -387,7 +387,6 @@ COPY packages/admin/src/help.css ./packages/admin/src/help.css
 COPY packages/admin/src/helpMarkdownView.tsx ./packages/admin/src/helpMarkdownView.tsx
 COPY packages/admin/src/helpText.tsx ./packages/admin/src/helpText.tsx
 COPY packages/admin/src/impact/BrowserImpact.tsx ./packages/admin/src/impact/BrowserImpact.tsx
-COPY packages/admin/src/impact/impactRows.ts ./packages/admin/src/impact/impactRows.ts
 COPY packages/admin/src/jobsAndLogs.tsx ./packages/admin/src/jobsAndLogs.tsx
 COPY packages/admin/src/localScoring.tsx ./packages/admin/src/localScoring.tsx
 COPY packages/admin/src/logs.tsx ./packages/admin/src/logs.tsx
@@ -452,6 +451,8 @@ COPY packages/ui/src/workbench/editorialReview.ts ./packages/ui/src/workbench/ed
 COPY packages/ui/src/workbench/editorialScreen.ts ./packages/ui/src/workbench/editorialScreen.ts
 COPY packages/ui/src/workbench/instructions.ts ./packages/ui/src/workbench/instructions.ts
 COPY packages/ui/src/workbench/projectTree.ts ./packages/ui/src/workbench/projectTree.ts
+COPY packages/ui/src/workbench/impactResult.ts ./packages/ui/src/workbench/impactResult.ts
+COPY packages/ui/src/workbench/impactTypes.d.ts ./packages/ui/src/workbench/impactTypes.d.ts
 COPY packages/ui/src/workbench/projectTreeTypes.d.ts ./packages/ui/src/workbench/projectTreeTypes.d.ts
 COPY packages/ui/src/workbench/recipes.ts ./packages/ui/src/workbench/recipes.ts
 COPY packages/ui/src/workbench/reviewHost.ts ./packages/ui/src/workbench/reviewHost.ts

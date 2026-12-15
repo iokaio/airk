@@ -2,13 +2,11 @@
 
 export type ResultPage =
     | { surface: 'management'; page: 'impact' | 'service' | 'agents' }
-    | { surface: 'workbench'; page: 'Evidence desk' | 'Run activity' | 'Local records'; heading?: 'Workflow guide' };
+    | { surface: 'workbench'; page: 'Evidence' | 'Activity' | 'Records'; heading?: 'Workflow guide' };
 
-export const resultWorkbenchDestinations = ['Search', 'Evidence desk', 'Run activity', 'Local records'] as const;
-export const resultManagementDestinations = {
-    Indexes: 'indexes', Agents: 'agents', Service: 'service', 'Jobs and logs': 'jobs',
-    Workspaces: 'workspace', 'Local model': 'scoring', 'Workbench Help': 'help',
-} as const;
+/** The pages of the Workbench that another part of AIRK can open. Impact is a part of Evidence. */
+export const resultWorkbenchDestinations = ['Search', 'Evidence', 'Context', 'Activity', 'Records', 'Impact'] as const;
+export const resultManagementDestinations = { Management: 'open', Help: 'help' } as const;
 
 export type ResultTable = {
     label: string;

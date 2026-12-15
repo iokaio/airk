@@ -2,6 +2,9 @@
 // Additional native diagnostics grouped by task. Copy follows the approved Workbench interface proposal, 10 December 2026.
 
 export const additionalDiagnostics: readonly (readonly [codes: string, message: string, nextStep: string])[] = [
+  ['tool_disabled',
+    'This agent tool is off.',
+    'In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.'],
   ['agent_config_edit_refused agent_hook_receipt_unsupported agent_hook_service_image_changed agent_settings_unavailable codex_profiles_unreadable_or_redirected conflicting_inline_mcp_toml conflicting_mcp_toml_field file_unreadable invalid_claude_project',
     'AIRK could not read or apply this setting.',
     'Review the affected client, setting and file before changing existing entries.'],

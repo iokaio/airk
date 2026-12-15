@@ -82,7 +82,7 @@ export function readReply(tool, args) {
 const nothing = { dispose() {} };
 
 /** The parts of VS Code that the Workbench uses. `asked` holds each dialog, and `choose` answers it. */
-function vscodeStub({ folders, trusted, appearance, choose }) {
+function vscodeStub({ folders, trusted, appearance, choose, git }) {
   const commands = new Map(), executed = [], asked = [], opened = [], panels = [];
   const uri = (fsPath, scheme = 'file') => ({ fsPath, scheme, toString: () => scheme + ':' + fsPath.replaceAll('\\', '/'), with: change => uri(fsPath, change.scheme) });
   const path = require('node:path');
@@ -100,6 +100,9 @@ function vscodeStub({ folders, trusted, appearance, choose }) {
   }
   const settings = new EventEmitter();
   const vscode = {
+    // The built-in Git extension. `git` gives its repositories, and without it VS Code has none.
+    extensions: { getExtension: id => id === 'vscode.git' && git ? { isActive: true, exports: { getAPI: () => ({ repositories: git().map(row => ({
+      rootUri: uri(local(row.root)), state: { indexChanges: [], mergeChanges: [], workingTreeChanges: row.changed.map(file => ({ status: 5, uri: uri(path.join(local(row.root), file)) })) } })) }) } } : undefined },
     EventEmitter, FileType: { File: 1, Directory: 2, SymbolicLink: 64 }, ViewColumn: { Active: 1 }, ConfigurationTarget: { Global: 1 },
     Disposable: class { static from(...items) { return { dispose: () => items.forEach(item => item.dispose?.()) }; } },
     Range: class { constructor(startLine, startCharacter, endLine, endCharacter) { Object.assign(this, { startLine, startCharacter, endLine, endCharacter }); } },
@@ -140,7 +143,9 @@ function vscodeStub({ folders, trusted, appearance, choose }) {
 function loadExtension(vscode) {
   const original = Module._load;
   for (const name of Object.keys(require.cache)) if (name.startsWith(out)) delete require.cache[name];
-  Module._load = function (name, ...rest) { return name === 'vscode' ? vscode : original.call(this, name, ...rest); };
+  // The folders of the fixture are only names, so each is its own real path.
+  const files = { ...original.call(Module, 'node:fs/promises'), realpath: async folder => folder };
+  Module._load = function (name, ...rest) { return name === 'vscode' ? vscode : name === 'node:fs/promises' ? files : original.call(this, name, ...rest); };
   try {
     return { ...require('../../out/workbench/index.js'), ...require('../../out/airkctl/features/windowScope.js') };
   } finally { Module._load = original; }
@@ -156,8 +161,8 @@ const ready = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [],
  * agent helper. They can wait before they answer.
  */
 export async function withEditor(exercise, { answer = () => undefined, control = () => undefined, owner, choose, folders = [workspace], trusted = true,
-  searched = true, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
-  const appearance = { mode: 'dark' }, stub = vscodeStub({ folders: folders.map(local), trusted, appearance, choose });
+  git, searched = true, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
+  const appearance = { mode: 'dark' }, stub = vscodeStub({ folders: folders.map(local), trusted, appearance, choose, git });
   const { registerWorkbenchVscode, WindowScope } = loadExtension(stub.vscode);
   const reads = [], requests = [], output = [], events = new stub.vscode.EventEmitter();
   const session = {

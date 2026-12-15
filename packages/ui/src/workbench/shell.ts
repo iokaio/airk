@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared presentation only. Each host supplies its scoped operations and their results.
-export const WORKBENCH_NAVIGATION = [
-  ['Workspace', ['Workflow guide', 'Search', 'Evidence desk', 'Briefs', 'Conflicts']],
-  ['Supervision', ['Run activity', 'Change reports', 'Assignments', 'Query records']],
-  ['Manage', ['Indexes', 'Agents', 'Service', 'Jobs and logs']],
-  ['Settings', ['Conversation', 'Local records', 'Workspaces', 'Local model', 'Policy settings']],
-  ['Help', ['Workbench Help']],
-] as const;
-export type Destination = typeof WORKBENCH_NAVIGATION[number][1][number];
 export type TreeEntry = { id: string; label: string; state?: string; title?: string; children?: readonly TreeEntry[];
   action?: boolean; shortLabel?: string; fullName?: boolean; detail?: string; notice?: string; checkStatus?(): void; expand?(): void; open?(): void };
 type Child<N> = N | string | null;

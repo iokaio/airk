@@ -27,7 +27,7 @@ function fixture(action: string) {
     const state = { selection: selection() as ReturnType<typeof selection> | undefined, workspace: root, git: 0,
         beforeChoices: async () => {}, beforeRead: async () => {}, beforeAttach: async () => {}, rootMatch: true, canonicalPath: root,
         toolResult: (_tool: string, _args: Record<string, unknown>): object | undefined => undefined };
-    const errors: string[] = [], reads: { name: string; arguments: unknown }[] = [], opened: import('../management/impact/resultData').ResultState[] = [], attached: unknown[] = [];
+    const executed: unknown[][] = [], errors: string[] = [], reads: { name: string; arguments: unknown }[] = [], opened: import('../management/impact/resultData').ResultState[] = [], attached: unknown[] = [];
     const prompts: { options: (string | { label: string })[]; selected: string | undefined }[] = [];
     const exports: unknown[] = [], clipboard: string[] = [];
     const choices = [action, 'Component relationships', 'Add current result to outgoing context'];
@@ -71,8 +71,10 @@ function fixture(action: string) {
             showInputBox: async () => answers.shift(),
             showTextDocument: async () => { assert.fail('Impact must not open a JSON text document.'); },
             showErrorMessage: async (value: string) => { errors.push(value); },
+            showWarningMessage: async (value: string, ...actions: string[]) => { errors.push(value); return actions[0]; },
         },
-        commands: { registerCommand: (_name: string, run: () => Promise<void>) => { command = run; return { dispose() {} }; } },
+        commands: { registerCommand: (_name: string, run: () => Promise<void>) => { command = run; return { dispose() {} }; },
+            executeCommand: async (...args: unknown[]) => { executed.push(args); } },
         extensions: { getExtension: () => {
             state.git++;
             const change = { status: 0, uri: { fsPath: path.join(root, 'probe.rs') } };
@@ -87,7 +89,7 @@ function fixture(action: string) {
     } : original.call(loader, name, ...args);
     let register: typeof import('../management/impact/impact').registerImpactManagement;
     try {
-        for (const file of ['../management/impact/impact', '../reviewGitChanges', '../workbench/export']) {
+        for (const file of ['../management/impact/impact', '../management/impact/workingTree', '../reviewGitChanges', '../workbench/export']) {
             delete require.cache[require.resolve(file)];
         }
         ({ registerImpactManagement: register } = require('../management/impact/impact'));
@@ -96,7 +98,7 @@ function fixture(action: string) {
     const scope = { active: true, retryScope: () => state.selection,
         agentDefaultScope: () => { throw Error('The agent default was used.'); },
         loadChoices: () => state.beforeChoices(),
-        searchScopeChoices: () => ({ namespace, revision, indexes: [{ id: first, backing: { root }, tombstone: false }] }),
+        searchScopeChoices: () => ({ namespace, revision, indexes: [{ id: first, name: 'Harbor', backing: { root }, tombstone: false }] }),
         refused: () => {} };
     const airkctl = { state: { kind: 'ready' }, oneShot: async (argv: string[], options: { input: string }) => {
         exports.push({ argv, request: JSON.parse(options.input) });
@@ -120,7 +122,7 @@ function fixture(action: string) {
         },
     } };
     register({ windowScope: scope } as never, airkctl as never, async (...item) => { attached.push(item); });
-    return { command, state, choices, reads, errors, opened, attached, exports, clipboard, prompts, sessionSelections, sessionPrompts };
+    return { command, executed, state, choices, reads, errors, opened, attached, exports, clipboard, prompts, sessionSelections, sessionPrompts };
 }
 
 test('Impact uses the current WindowScope and attaches the exact native read', async t => {
@@ -173,17 +175,19 @@ test('Impact refuses an absent authority and a scope change during catalog loadi
     t.diagnostic(JSON.stringify({ absentScope: absent.errors, changedScope: changed.errors }));
 });
 
-test('Impact checks workspace containment and the granted source before opening Git', async () => {
+test('Impact checks workspace containment and the granted source before opening Git, and offers to paste the changes', async () => {
     const outside = fixture('Changed files');
     outside.state.workspace = path.join(root, 'test');
     await outside.command();
-    assert.match(outside.errors[0], /review the scope/i);
+    assert.deepEqual(outside.errors, ['AIRK could not read Git in Harbor. Paste a diff or the changed paths.']);
     assert.deepEqual(outside.reads, []);
     const foreign = fixture('Changed files');
     foreign.state.rootMatch = false;
     await foreign.command();
-    assert.match(foreign.errors[0], /review the scope/i);
+    assert.deepEqual(foreign.errors, outside.errors);
     assert.equal(outside.state.git + foreign.state.git, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([outside.executed, foreign.executed], [[['airk.workbench2.open', 'Impact']], [['airk.workbench2.open', 'Impact']]], 'the page takes the pasted changes');
     const accepted = fixture('Changed files');
     await accepted.command();
     assert.equal(accepted.state.git, 1);
@@ -304,4 +308,10 @@ test('Impact explains which changed-file evidence read failed and how to retry',
     assert.equal(table?.rows[0][2], 'This item is outside the selected folders.');
     assert.equal(table?.rows[0][3], 'Review the workspace selection, then choose a source inside it.');
     assert.doesNotMatch(JSON.stringify(table), /window_scope_not_granted/);
+});
+
+test('a tool that is off says where it is turned on', () => {
+    const { presentError } = require('../errorCatalog') as typeof import('../errorCatalog');
+    const { message, nextStep } = presentError({ code: 'tool_disabled' }, { action: 'read session map', dispatch: 'read' });
+    assert.deepEqual([message, nextStep], ['This agent tool is off.', 'In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.']);
 });

@@ -281,3 +281,25 @@
 .wk-case-activity article {margin:12px 0 22px}
 .wk-case-activity article:first-child {background:var(--wk-native-card,#f3f1fc);padding:12px;border-radius:8px}
 .wk-case-activity strong {font-size:14px}
+/* The inputs of Impact, in both hosts. */
+.project-impact .project-impact-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--airk-gap);
+  align-items: start;
+}
+.project-impact-fields > label {
+  display: grid;
+  gap: var(--airk-gap);
+}
+.project-impact-fields > label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+}
+.project-impact-fields > :is(p, label:has(textarea)) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.project-impact-fields > button {
+  justify-self: start;
+}

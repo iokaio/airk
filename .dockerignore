@@ -526,7 +526,6 @@ scripts/dev/workbench-probes/**
 !packages/admin/src/helpMarkdownView.tsx
 !packages/admin/src/helpText.tsx
 !packages/admin/src/impact/BrowserImpact.tsx
-!packages/admin/src/impact/impactRows.ts
 !packages/admin/src/jobsAndLogs.tsx
 !packages/admin/src/localScoring.tsx
 !packages/admin/src/logs.tsx
@@ -593,6 +592,8 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/workbench/instructions.ts
 !packages/ui/src/workbench/palette.css
 !packages/ui/src/workbench/projectTree.ts
+!packages/ui/src/workbench/impactResult.ts
+!packages/ui/src/workbench/impactTypes.d.ts
 !packages/ui/src/workbench/projectTreeTypes.d.ts
 !packages/ui/src/workbench/recipes.ts
 !packages/ui/src/workbench/reviewHost.ts

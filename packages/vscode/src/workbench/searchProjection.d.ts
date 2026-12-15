@@ -44,6 +44,13 @@ export function evidenceAnswer(request: EvidenceRequest, payload: EvidenceInput,
 export function evidenceFolderLabel(request: EvidenceRequest, indexes: NamedFolders): string;
 export function evidenceReadFailure(request: EvidenceRequest, folder: string, cause: { code?: string; message?: string; transport?: boolean }): EvidenceFailure;
 
+import type { ImpactTask, ImpactView } from '../../../ui/src/workbench/impactTypes';
+type Diagnostic = import('../errorCatalog').NativeDiagnostic;
+export function diagnosticOf(error: Record<string, unknown>): Diagnostic;
+export function impactRefusal(error: Diagnostic, target: string): string;
+export function impactView(input: { task: ImpactTask; index: string; files: readonly Record<string, unknown>[]; reply: Record<string, unknown>;
+    project: { readonly id: string; readonly members: readonly { readonly id: string; readonly name: string; readonly roots: readonly { readonly id: string }[] }[] } }): ImpactView;
+
 type Searched = { readonly indexId: string; readonly name: string; readonly kind: 'Code' | 'Documents' | 'Scope'; readonly state: import('../generated/i3').AgentCoverage;
     readonly reasons: readonly string[]; readonly summary?: string };
 export function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut' };

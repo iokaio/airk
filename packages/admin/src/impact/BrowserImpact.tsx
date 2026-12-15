@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, type JSX } from 'preact';
 import { presentationComponents } from '../../../ui/src/presentation';
-import { presentError, type NativeDiagnostic } from '../../../ui/src/errorCatalog';
+import { type NativeDiagnostic } from '../../../ui/src/errorCatalog';
 import { AgentTrailSessions } from '../AgentTrailSessions';
 import { Text } from '../render';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -23,7 +23,7 @@ import { CONTEXT_FULL } from '../../../ui/src/workbench/contextList';
 import type { QualifiedOrigin } from '../../../contracts-gen/i3';
 import type { browserWorkbenchSearch } from '../workbenchSearch';
 import { workbenchReadProblem } from '../WorkbenchPresentation';
-import { impactRows, impactSource, impactSummary, relatedSources, type ImpactSource } from './impactRows';
+import { CHANGE_KINDS, diagnosticOf, impactRefusal, impactResultComponents, impactView, relatedSources, type ImpactSource } from '../../../ui/src/workbench/impactResult';
 import { renderTrailPage, trailReadStatus } from '../../../ui/src/workbench/runActivity';
 
 const modes = [
@@ -33,37 +33,13 @@ const modes = [
 type Screen = (typeof modes)[number][0];
 
 const ui = presentationComponents<JSX.Element>(h);
+const { ImpactResult } = impactResultComponents<JSX.Element>(h, value => <Text value={value} />);
 const purposeLabels: Record<RelatedPurpose, string> = {
     change: 'Investigate a change', trace: 'Trace related code',
 };
 const focusLabels: Record<MapFocus, string> = {
     full: 'All observed relationships', components: 'Component relationships', testing: 'Test relationships',
 };
-function reviewReadUnavailable(file: unknown): boolean {
-    return array(fields(file).reads).some(read => {
-        const response = fields(fields(read).response);
-        const status = fields(fields(response.structuredContent).read).status;
-        return response.isError === true || typeof status === 'string' && status !== 'content' && status !== 'not_modified';
-    });
-}
-
-const diagnosticOf = (error: Record<string, unknown>): NativeDiagnostic => ({ code: string(error.code), class: string(error.class), retryable: error.retryable === true,
-    retry_after_ms: typeof error.retry_after_ms === 'number' ? error.retry_after_ms : undefined });
-
-function impactRefusal(error: NativeDiagnostic, target: string): string {
-    if (error.code === 'tool_disabled') {
-        return `Impact checks are off for ${target}. In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.`;
-    }
-    const result = presentError(error, { action: 'reading this evidence', target, area: 'evidence', dispatch: 'read' });
-    return [result.message, result.nextStep, result.retryAfterSeconds ? 'Try again in ' + result.retryAfterSeconds + ' seconds.' : '']
-        .filter(Boolean).join(' ');
-}
-
-const changeNames: Record<string, string> = {
-    modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed',
-    untracked: 'Untracked', conflicted: 'Conflict',
-};
-
 export function BrowserImpact({ project, initialScreen = 'changes', onContext, port, openFile, back }: {
     project: KnownSpace; initialScreen?: Screen; onContext?(item: ContextItem): boolean;
     port: Pick<ReturnType<typeof browserWorkbenchSearch>, 'openCitation'>;
@@ -115,9 +91,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
         })
         : [{ title: selectedMember?.name ?? project.name, index: selected ?? '', payload: lastFact.result, facts: agentFactView(lastFact.request, lastFact.result) }]) : [];
     const files = review ? pages.flatMap(page => array(fields(fields(fields(page.response).result).structuredContent).files).map(fields)) : [];
-    const impact = review && selected ? impactRows(project, selected, files) : undefined;
-    const outside = selected && impact ? project.members.filter(member => member.id !== selected).map(member => member.name) : [];
-    const refusals = [...new Set(impact?.refused.map(({ path, error }) => impactRefusal(diagnosticOf(error), error.code === 'tool_disabled' ? selectedMember!.name : path)))];
+    const view = review && selected ? impactView({ task: screen, project, index: selected, files, reply: observation }) : undefined;
     /** Every press reads the passage again from the version that the row names, and opens nothing if that is refused. */
     async function open(source: ImpactSource, lines: boolean) {
         if (opening && !opening.problem) return;
@@ -137,11 +111,6 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
     }
     const openButton = (source: ImpactSource | undefined, lines = true) => source && <button type="button" class="wk-link" aria-label={'Open file ' + source.path}
         disabled={!!opening && !opening.problem} onClick={() => void open(source, lines)}>{opening?.key === source.key && !opening.problem ? 'Opening file…' : 'Open file'}</button>;
-    const fileSource = (file: Record<string, unknown>) => {
-        const info = array(file.reads).map(fields).find(read => string(fields(read.request).tool).replace(/^airk_/, '') === 'file_info' && fields(fields(read.request).arguments).path === file.path);
-        const payload = fields(fields(fields(info).response).structuredContent);
-        return selected && typeof payload.indexed_lines === 'number' && payload.indexed_lines > 0 ? impactSource(project, selected, payload, { path: file.path }) : undefined;
-    };
     const trailPicker = selected ? {
         project, indexId: selected, selectedSessionId: sessionId || undefined, onSelect: ({ indexId, sessionId }: { indexId: string; sessionId: string }) => {
             if (indexId === selected) setSessionId(sessionId);
@@ -311,7 +280,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
                         <option value="paths">Exact paths, one per line</option><option value="diff">Git unified diff</option>
                     </select></label>
                     {format === 'paths' ? <label>Change kind <select value={changeKind} onChange={event => setChangeKind(event.currentTarget.value)}>
-                        {Object.entries(changeNames).filter(([key]) => key !== 'renamed').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        {CHANGE_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select></label> : null}
                     <label>Review pasted changes <textarea rows={5} value={source} onInput={event => setSource(event.currentTarget.value)} /></label>
                     <p class="muted">To review your working tree directly, open this project in VS Code.</p>
@@ -345,40 +314,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
         {problem ? <p role="alert">{problem}{pages.length ? ' Showing the last available results.' : ''}</p> : null}
         {opening?.problem && <p role="alert">{opening.problem}</p>}
         {pages.length ? <>
-            {impact && screen !== 'changes' && <>
-                <p role="status">{screen === 'impact' ? impactSummary(impact.rows, files.map(file => string(file.path)), outside) : impact.rows.length ? 'Test candidates are listed below. None of them was run.' : 'No test candidates found.'}</p>
-                {impact.rows.length > 0 && ui.CompactTable({
-                    label: screen === 'impact' ? 'Related files' : 'Covering tests',
-                    rows: impact.rows.map((row, key) => ({ ...row, key })),
-                    key: row => String(row.key),
-                    columns: [
-                        { label: screen === 'impact' ? 'Related file' : 'Test file', cell: row => <><Text value={row.location} />{row.title !== row.location && !row.location.startsWith(row.title) ? <> · <Text value={row.title} /></> : null}</> },
-                        { label: 'Why it appears', cell: row => <Text value={row.why} /> },
-                        { label: 'Source', cell: row => openButton(row.source) ?? '' },
-                    ],
-                })}
-                {impact.cuts.length > 0 && <p role="status">Some evidence was omitted or could not be checked. See Details for the limits of this result.</p>}
-            </>}
-            {typeof observation.total === 'number' && <p>
-                Showing {files.length} of {observation.total} supplied files.
-            </p>}
-            {Array.isArray(observation.files) && ui.CompactTable({
-                label: 'Changed files',
-                rows: files,
-                key: file => string(file.path),
-                columns: [
-                    { label: 'File', cell: file => <Text value={string(file.path) || 'Unavailable file'} /> },
-                    { label: 'Change', cell: file => changeNames[string(fields(file.change).change)] ?? 'Change unavailable' },
-                    { label: 'Observation', cell: file => file.test_candidate === true ? 'Test candidate · Not run'
-                        : reviewReadUnavailable(file) ? 'Some checks unavailable'
-                        : 'Indexed evidence read' },
-                    { label: 'Source', cell: file => openButton(fileSource(file), false) ?? '' },
-                ],
-            })}
-            {observation.candidate_basis === 'static_candidates' && <p>Proposed tests are marked Not run.</p>}
-            {(observation.read_errors === true || files.some(reviewReadUnavailable)) && <p role="alert">
-                Some files could not be read in {selectedMember?.name ?? 'the selected folder'}. {refusals.join(' ') || 'Check the paths, then read them again.'}
-            </p>}
+            {view && Array.isArray(observation.files) && ImpactResult({ view, opening: opening && !opening.problem ? opening.key : undefined, open: (source, lines) => void open(source, lines) })}
             {trailOutcome && <>
                 <h3>{trailReadStatus(trailOutcome)}</h3>
                 {'status' in trailOutcome && renderTrailPage<JSX.Element>(h, trailOutcome, {

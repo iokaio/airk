@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
-import { isAbsolute, relative, sep } from 'node:path';
-import { realpath } from 'node:fs/promises';
-import { catalogItems } from '../../indexingCatalog';
 import type { Airkctl } from '../../airkctl';
 import type { AirkctlExplorerHost } from '../../airkctl/features/explorerHost';
 import { AirkctlToolSession, ToolCallError } from '../../airkctl/tools';
@@ -11,8 +8,7 @@ import { errorOf } from '../../airkctl/index';
 import { presentError } from '../../errorCatalog';
 import { HostResultPanel } from './resultPanel';
 import type { ResultPage, ResultState, ResultSummary, ResultTable } from './resultData';
-import { changedPaths } from '../../reviewGitChanges';
-import { caseFold, displayPath } from '../../explorerSource';
+import { GitUnavailable, workingTreeChanges } from './workingTree';
 import { chooseWorkbenchExport } from '../../workbench/export';
 import type { WorkbenchExportPage } from '../../generated/i3';
 import type { ScreenContextOrigin, ScreenOperation } from '../../generated/i2';
@@ -70,18 +66,6 @@ async function factRequest(action: 'map' | 'covering' | 'related') {
         read: 'related', purpose: purpose.value, detail: detail === 'Full location detail',
         ...(kind === 'Described change' ? { change: subject } : { symbol: subject }),
     }) : undefined;
-}
-
-async function editorChanges(root: string) {
-    const result = await changedPaths(root);
-    if (result.git !== 'available') throw Error('The built-in Git extension has no change observation for this index root.');
-    const dirty = new Set(vscode.workspace.textDocuments.filter(document => document.uri.scheme === 'file' && document.isDirty)
-        .map(document => caseFold(document.uri.fsPath)));
-    return { format: 'editor_git', files: result.changes.map(change => ({
-        path: change.path, change: change.change, staged: change.staged, unstaged: change.workingTree ?? false,
-        dirty: dirty.has(caseFold(change.file)),
-        ...(change.originalPath ? { original_path: change.originalPath } : {}),
-    })) };
 }
 
 function body(page: WorkbenchExportPage): Record<string, unknown> {
@@ -378,11 +362,11 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             if (!vscode.workspace.isTrusted || airkctl.state.kind !== 'ready') {
                 throw Error('Impact reads require a trusted workspace and the verified AIRK Service.');
             }
-            const action = await vscode.window.showQuickPick([...actions], { title: 'AIRK Evidence desk and Run activity' });
+            const action = await vscode.window.showQuickPick([...actions], { title: 'Impact and agent facts' });
             if (!action) return;
             title = action.label;
             const location: ResultPage = origin === 'workbench'
-                ? { surface: 'workbench', page: action.id === 'sessions' || action.id === 'trail' ? 'Run activity' : 'Evidence desk' }
+                ? { surface: 'workbench', page: action.id === 'sessions' || action.id === 'trail' ? 'Activity' : 'Evidence' }
                 : { surface: 'management', page: 'impact' };
             const scope = host.windowScope;
             const confirmed = record(scope.retryScope());
@@ -446,56 +430,10 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 } : request.arguments);
             } else {
                 if (selection.index_ids.length !== 1) throw Error('In AIRK Management, open Projects and choose one index for changed-file review.');
-                await scope.loadChoices();
-                requireCurrent();
-                const choices = scope.searchScopeChoices();
-                const index = choices?.indexes.find(row => row.id === selection.index_ids[0]);
-                const root = record(index?.backing).root;
-                if (!index || index.tombstone === true || choices?.namespace !== active.namespace
-                    || choices?.revision !== active.expected_catalog_revision || typeof root !== 'string' || !isAbsolute(root)) {
-                    throw Error('AIRK could not verify a Git folder for this index. In Projects, choose an index for a Git checkout.');
-                }
-                const canonical = await realpath(root);
-                const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file');
-                const inWorkspace = await Promise.all(folders.map(async folder => {
-                    const workspace = await realpath(folder.uri.fsPath).catch(() => undefined);
-                    if (!workspace) return false;
-                    const offset = relative(workspace, canonical);
-                    return offset !== '..' && !offset.startsWith('..' + sep) && !isAbsolute(offset);
-                }));
-                requireCurrent();
-                if (!inWorkspace.some(Boolean)) throw Error('The indexed Git root is outside the current workspace.');
-
-                // Status requires whole-index metadata authority, so a partial membership cannot
-                // authorize enumerating Git changes for an entire registered root.
-                const status = record(await nativeSession().request('tools/call', {
-                    name: 'index_status', arguments: { response_mode: 'full' },
-                }, 30_000));
-                requireCurrent();
-                const observed = record(record(status.structuredContent).scope_observation);
-                const admitted = record(observed.selection);
-                const members = Array.isArray(observed.members) ? observed.members : [];
-                const row = record(members[0]);
-                if (status.isError !== false || admitted.owner !== 'window' || admitted.scope_identity !== readScope
-                    || admitted.catalog_revision !== active.expected_catalog_revision || row.index_id !== index.id
-                    || members.length !== 1 || !Array.isArray(row.source_root_ids)) {
-                    throw Error('The current scope does not grant the Git root.');
-                }
-                const response = await airkctl.session.control({ catalog_page: { request: {
-                    kind: 'sources', index_id: index.id, project_id: null, after: null,
-                    expected_catalog_revision: active.expected_catalog_revision, limit: 32, max_bytes: 48 * 1024,
-                } } });
-                requireCurrent();
-                const page = record(record(response).page);
-                const roots: unknown[] = row.source_root_ids;
-                if (record(response).status !== 'catalog_page' || page.namespace !== active.namespace
-                    || page.revision !== active.expected_catalog_revision
-                    || !catalogItems(record(response)).some(({ kind, value }) => kind === 'source' && value.enabled === true
-                        && value.index_id === index.id && roots.includes(value.id)
-                        && typeof value.canonical_path === 'string' && caseFold(displayPath(value.canonical_path)) === caseFold(displayPath(canonical)))) {
-                    throw Error('The current scope does not grant the Git root.');
-                }
-                const changeInput = await editorChanges(canonical);
+                const changeInput = await workingTreeChanges({ index: selection.index_ids[0], scope, requireCurrent,
+                    grant: { namespace: active.namespace, revision: active.expected_catalog_revision, identity: readScope, projects, indexes },
+                    call: (name, args) => nativeSession().request('tools/call', { name, arguments: args }, 30_000),
+                    control: request => airkctl.session.control(request) });
                 const arguments_ = { input: changeInput, view: action.id };
                 operation = 'review_changes';
                 await read('review_changes', arguments_);
@@ -529,7 +467,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                 choices.push('Add current result to outgoing context');
             }
             choices.push('Copy or save retained results');
-            const choice = await vscode.window.showQuickPick(choices, { title: 'AIRK Evidence desk' });
+            const choice = await vscode.window.showQuickPick(choices, { title });
             if (!current()) return;
             if (choice === 'Add current result to outgoing context' && readScope && operation) {
                 await attach({ operation, read_scope_id: readScope },
@@ -537,7 +475,11 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             }
             if (choice === 'Copy or save retained results') await chooseWorkbenchExport(airkctl, 'evidence', pages, current);
         } catch (error) {
-            if (panel) {
+            if (error instanceof GitUnavailable) {
+                void Promise.resolve(vscode.window.showWarningMessage(error.message, 'Paste changes')).then(choice => {
+                    if (choice) return vscode.commands.executeCommand('airk.workbench2.open', 'Impact');
+                });
+            } else if (panel) {
                 const detail = errorOf(error);
                 panel.show({ phase: 'error', title, pending, dispatch: 'read',
                     diagnostic: { code: detail.code, retryable: detail.retryable } });

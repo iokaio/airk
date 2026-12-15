@@ -10,6 +10,7 @@ import type { EditorPassageProjection, PassageIndex } from '../workbench/searchP
 import type { ContextDraft, CoverageRow, SearchLocation, SearchState } from '../workbench/contracts';
 import * as desk from './evidenceDesk';
 import { contextList } from '../../../ui/src/workbench/contextList';
+export { diagnosticOf, impactRefusal, impactView } from '../../../ui/src/workbench/impactResult';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 
 /** The limits of the evidence list, on the items as the extension host holds them. */

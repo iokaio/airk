@@ -636,8 +636,8 @@ test('the open command shows a project that this window searches and answers tha
         assert.deepEqual(f.asked, []);
         assert.deepEqual(f.granted, [], 'the folders of the window stay as they are');
         assert.equal(await f.open(), undefined);
-        assert.equal(await f.open('Local records'), undefined);
-        assert.equal(f.state().navigation.destination, 'Local records');
+        assert.equal(await f.open('Records'), undefined);
+        assert.equal(f.state().navigation.destination, 'Records');
         assert.equal(f.state().project, f.payments);
     } finally { f.owner.dispose(); }
 });
@@ -1148,7 +1148,7 @@ test('Workbench projects scores onto exact original code rows and leaves its ord
     assert.match(html, /Show scored order/);
 });
 
-test('the Evidence desk relays only the fixed Impact management command', async () => {
+test('Impact relays only the fixed Impact management command', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
     try {
