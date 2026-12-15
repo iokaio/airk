@@ -518,8 +518,8 @@ test('Record settings: a slow read reports progress and leaves the rail usable',
     await browser.call('Page.navigate', { url: fixture.origin + manage + 'records' });
     await see(shows('Reading saved settings…'));
     reply();
-    const recordValues = `[...document.querySelectorAll('main section[aria-label="Record settings"] select')].map(node => node.selectedOptions[0]?.textContent)`;
-    await see(`(${recordValues}).includes('Outline only') && (${recordValues}).includes('90 days')`);
+    const facts = `[...document.querySelectorAll('main section[aria-label="Record settings"] dd')].map(node => node.textContent)`;
+    await see(`(${facts}).includes('Outline only') && (${facts}).includes('90 days')`);
     await see(shows('In VS Code, open AIRK Management, then Record settings'));
     await capture('record-settings-advice');
   }));

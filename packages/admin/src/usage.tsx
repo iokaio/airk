@@ -762,11 +762,12 @@ export function Usage(): JSX.Element {
   const indexes = useIndexes();
   const [report, runReport, reportInput] = useCatalogCall();
   const [policy, runPolicy, policyInput] = useCatalogCall();
-  const [exported, runExport, exportInput] = useCatalogCall();
+  const [exportReply, runExport, exportInput] = useCatalogCall();
+  const [exportRequested, setExportRequested] = useState(false);
+  const exported: CallState = exportRequested ? exportReply : { phase: 'idle' };
   const [binding, setBinding] = useState('');
   const [days, setDays] = useState(7);
   const [format, setFormat] = useState<ExportFormat>('markdown');
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('markdown');
   const [view, setView] = useState<SettingView>('roots');
   const [loaded, setLoaded] = useState<{ binding: string; label: string; days: number }>();
   const prior = useRef<{ value: Obj; state: CallState; request: unknown; label: string; days: number }>();
@@ -794,14 +795,20 @@ export function Usage(): JSX.Element {
       <p>AIRK records counts, timings and response sizes for the selected index.</p>
       <div class="row">
         <label class="field">Index and source folder
-          <select value={binding} onChange={event => setBinding(event.currentTarget.value)}>
+          <select value={binding} onChange={event => {
+            setExportRequested(false);
+            setBinding(event.currentTarget.value);
+          }}>
             <option value="">Choose an index</option>
             {binding && !chosen && <option value={binding}>Selected index unavailable</option>}
             {indexes.list.choices.map(choice => <option value={choice.binding} key={choice.binding}>{choice.label}</option>)}
           </select>
         </label>
         <label class="field narrow">Date range
-          <select value={String(days)} onChange={event => setDays(Number(event.currentTarget.value))}>
+          <select value={String(days)} onChange={event => {
+            setExportRequested(false);
+            setDays(Number(event.currentTarget.value));
+          }}>
             {DAYS.map(day => <option key={day} value={day}>{day === 1 ? 'Today (UTC)' : `Last ${day} days`}</option>)}
           </select>
         </label>
@@ -844,19 +851,22 @@ export function Usage(): JSX.Element {
       <summary>Exports and index settings</summary>
       <div class="row">
         <label class="field">Report format
-          <select value={format} onChange={event => setFormat(event.currentTarget.value === 'csv' ? 'csv' : 'markdown')}>
+          <select value={format} onChange={event => {
+            setExportRequested(false);
+            setFormat(event.currentTarget.value === 'csv' ? 'csv' : 'markdown');
+          }}>
             <option value="markdown">Markdown</option><option value="csv">CSV</option>
           </select>
         </label>
         <button type="button" class="secondary" disabled={exported.phase === 'pending'} onClick={() => {
-          setExportFormat(format);
+          setExportRequested(true);
           void runExport(OPS.usageDocument, read({ report: { days, format } }));
         }}>Prepare export</button>
       </div>
       <Problem state={exported} action="report export" />
       {exportText !== undefined && <div class="actions">
-        <p role="status">{FORMATS[exportFormat]} report ready to export.</p>
-        <ReportExport text={exportText} format={exportFormat} />
+        <p role="status">{FORMATS[format]} report ready to export.</p>
+        <ReportExport text={exportText} format={format} />
       </div>}
       <CatalogObservation state={exported} input={exportInput} label="Report export" />
       <div class="row">

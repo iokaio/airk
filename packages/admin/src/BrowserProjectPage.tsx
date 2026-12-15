@@ -3,7 +3,7 @@ import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pageName, WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
-import { BrowserFeedback } from './BrowserFeedback';
+import { useBrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
@@ -70,8 +70,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [listReload, setListReload] = useState(0);
   const [switchTarget, setSwitchTarget] = useState<KnownProject>();
   const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
-  const [logIndex, setLogIndex] = useState<string>();
-  const [logJob, setLogJob] = useState<string>();
+  const [logBookmark, setLogBookmark] = useState<{ index?: string; job?: string; seq: number }>({ seq: 0 });
   const [help, setHelp] = useState(() => ({ params: managementBookmarkParams('help', window.location.hash), seq: 0 }));
   const [report, setReport] = useState(() => managementBookmarkParams('help', window.location.hash).get('report') === '1');
   const sequence = useRef(0);
@@ -176,8 +175,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (next.area === 'manage' && next.view === 'logs') {
         const params = managementBookmarkParams('logs', window.location.hash);
         const index = params.get('index'), job = params.get('job');
-        setLogIndex(index && isCatalogId('idx_', index) ? index : undefined);
-        setLogJob(job && isDigest(job) ? job : undefined);
+        setLogBookmark(previous => ({
+          index: index && isCatalogId('idx_', index) ? index : undefined,
+          job: job && isDigest(job) ? job : undefined,
+          seq: previous.seq + 1,
+        }));
       }
       if (next.area === 'manage' && next.view === 'help') {
         const params = managementBookmarkParams('help', window.location.hash);
@@ -205,8 +207,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     const logs = next.area === 'manage' && next.view === 'logs';
     const url = logs && nextLogIndex ? managementBookmark(path, { index: nextLogIndex }) : path;
     if (url !== window.location.pathname + window.location.hash) window.history.pushState(null, '', url);
-    setLogIndex(logs ? nextLogIndex : undefined);
-    setLogJob(undefined);
+    if (logs) setLogBookmark(previous => ({ index: nextLogIndex, seq: previous.seq + 1 }));
     setRoute(next);
     setSetup(undefined);
     main.current?.focus();
@@ -317,6 +318,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             window.open(activity + (job ? '#activity?' + new URLSearchParams({ job }) : ''), '_blank', 'noopener');
           }} />
         </section> : undefined;
+  const feedback = useBrowserFeedback(space, project ? lastScope.current : undefined,
+    !setup && route.area === 'manage' && route.view === 'help', report);
   const helpPage = <BrowserServiceHelp params={help.params} seq={help.seq}
     onNavigate={(params, replace) => {
       const next = new URLSearchParams(params);
@@ -332,15 +335,16 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     } } : {
       label: 'Report a problem', instruction: 'Choose a project, then open Help and select Report a problem to prepare a draft.',
     } }}
-    reportPanel={report && project ? <div id="project-help-report" tabIndex={-1}>
-      <BrowserFeedback key={space} project={space} />
+    reportPanel={feedback ? <div id="project-help-report" tabIndex={-1}>
+      {feedback}
     </div> : undefined} />;
   const other = route.area !== 'manage' ? undefined
     : route.view === 'help' ? { title: 'Help', content: helpPage }
     : !project ? undefined
     : route.view === 'logs' ? { title: 'Logs', content: <>
       <p><a href={browserPath({ space, area: 'manage', view: 'overview' })}>Back to {project.name}</a></p>
-      <Logs key={space + ':' + project.namespace + ':' + project.revision} project={project} initialIndexId={logIndex} target={{ job: logJob }} />
+      <Logs key={space + ':' + project.namespace + ':' + project.revision + ':' + logBookmark.seq}
+        project={project} initialIndexId={logBookmark.index} target={{ job: logBookmark.job }} />
     </> }
     : route.view === 'agents' ? { title: 'Agent sessions', content: <AgentTrailSessions project={project} /> }
     : route.view === 'agent-settings' ? { title: 'Policy settings', content: <><AgentProfiles project={space} /><AgentSettings readOnly /></> }

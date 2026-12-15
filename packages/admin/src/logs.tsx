@@ -47,8 +47,9 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
   const session = currentSession();
   const space = project?.id;
   const members = project?.members.filter(item => item.state === 'catalogued') ?? [];
-  const [memberId, setMemberId] = useState(() => initialIndexId && members.some(item => item.id === initialIndexId) ? initialIndexId : '');
+  const [memberId, setMemberId] = useState(initialIndexId ?? '');
   const member = members.find(item => item.id === memberId);
+  const unavailable = !!memberId && !member;
   const memberNames = createNameResolver(members.map(item => ({
     kind: 'index', id: item.id, name: item.name, folder: item.roots.find(root => !root.missing)?.path,
   })));
@@ -80,13 +81,11 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
   };
   const [requestedProject, setRequestedProject] = useState<string>();
   const names = useIndexes();
-  useEffect(() => { setFilter(target); }, [target?.job, target?.project, target?.label]);
-  useEffect(() => {
-    if (initialIndexId && members.some(item => item.id === initialIndexId)) { setLookup(undefined); setMemberId(initialIndexId); }
-  }, [initialIndexId]);
+  // Project bookmarks remount this view with both parts of the selection.
+  useEffect(() => { if (!space) setFilter(target); }, [space, target?.job, target?.project, target?.label]);
   useEffect(() => { if (!space && session) void names.reload(); }, [space, session]);
   const selection = space ? selected?.binding : filter?.project;
-  const showingRequest = requestedProject === selection;
+  const showingRequest = (!space || !!selected?.binding) && requestedProject === selection;
   const result = resultOf(logs) as { page?: { project?: string; records?: unknown; tail_truncated?: boolean; malformed_records?: number } } | null;
   const page = showingRequest && result?.page?.project === requestedProject ? result?.page : undefined;
   const records = Array.isArray(page?.records) ? page.records.filter((entry): entry is LogRecord =>
@@ -111,7 +110,7 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
   }, [catalogIndex, findProjects, session]);
   const linked = projectLinks?.index === catalogIndex ? projectLinks : undefined;
   const needsProject = browserOwner && !!filter?.project;
-  const pending = logs.phase === 'pending';
+  const pending = showingRequest && logs.phase === 'pending';
   const canRead = !pending && !!session && (space ? !!selected?.binding : !filter?.project || isDigest(filter.project) && !browserOwner);
   return <Panel title="Recent service logs">
     <div class="row">
@@ -119,7 +118,12 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
         indexes={names.indexes.filter(index => index.registered && !index.retired)} value={filter?.project ?? ''}
         onChange={project => selectFilter({ project: project || undefined })} />}
       {project && <label class="field">Folder
-        <select value={memberId} onChange={event => { setLookup(undefined); setMemberId(event.currentTarget.value); }}>
+        <select value={member?.id ?? ''} onChange={event => {
+          setLookup(undefined);
+          setRequestedProject(undefined);
+          setMemberId(event.currentTarget.value);
+          selectFilter({});
+        }}>
           <option value="">Choose a folder</option>
           {members.map(item => <option key={item.id} value={item.id}>{memberNames.resolve('index', item.id).label}</option>)}
         </select>
@@ -130,6 +134,7 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
         else void runLogs(OPS.logsRecent, body.logsRecent(32));
       }}> {space || filter?.project ? 'Check folder logs' : 'Check recent service logs'} </button>}
     </div>
+    {project && unavailable && <p role="alert">The folder in this bookmark is unavailable in this project. Choose another folder.</p>}
     {project && member && !selected && ui.LoadingState({ message: 'Checking the selected folder…' })}
     {selected && !selected.binding && <p role="alert">AIRK could not identify this folder. Reload the project and choose it again.</p>}
     {needsProject && <div>

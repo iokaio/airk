@@ -265,10 +265,19 @@ async function overview(browser, output, checks) {
     assert.deepEqual(retainedProgress.output.envelope, progressReply.envelope);
     await browser.evaluate(progressDetail + '.querySelector("summary").click()');
 
-    const workers = '[...document.querySelectorAll(".admin-overview details.panel")].find(node => node.firstElementChild?.textContent === "Check index workers")';
+    const workers = '[...document.querySelectorAll("main details.panel")].find(node => node.firstElementChild?.textContent === "Check index workers")';
+    assert.equal(await browser.evaluate('!!(' + workers + ')'), false);
+    await browser.evaluate(nav('Service and recovery') + '.click()');
+    await browser.observed(workers);
+    const rosterStart = observations.length;
     await browser.evaluate(workers + '.firstElementChild.click()');
-    await browser.evaluate(workers + '.querySelector("input[type=checkbox]").click()');
-    const checkWorkers = action(workers, 'Check workers');
+    const workerLabels = '[...(' + workers + ').querySelectorAll("fieldset label")]';
+    const workerFolder = workerLabels + '.find(label => label.querySelector(".muted")?.textContent === '
+      + JSON.stringify(' · ' + updated.projects[0].registration.root) + ')?.querySelector("input[type=checkbox]")';
+    await browser.observed(workerFolder);
+    await browser.evaluate(workerFolder + '.click()');
+    const checkWorkers = action(workers, 'Check index workers');
+    await browser.observed(checkWorkers);
     const startWorkers = observations.length;
     await browser.evaluate(checkWorkers + '.click()');
     const workerReply = await waitFor('service.workers', startWorkers);
@@ -280,16 +289,28 @@ async function overview(browser, output, checks) {
       assert.equal(await browser.evaluate(workerTable + '.rows[0].cells[0].innerText'), registered[0][0]);
     }
     if (checks) {
+      const nativeRoster = observations.slice(rosterStart).filter(row => row.operation === 'indexes.list')
+        .flatMap(row => successful(row, 'projects').page.projects);
+      const shown = await browser.evaluate(workerLabels + '.map(label => label.querySelector(".muted")?.textContent.slice(3))');
+      const shownBindings = shown.map(root => {
+        const matches = nativeRoster.filter(row => row.registration.root === root);
+        assert.equal(matches.length, 1, 'Each shown worker has a matching native registry entry');
+        return matches[0].registration.binding;
+      });
       await browser.evaluate(action(workers, 'Select all shown') + '.click()');
-      assert.equal(await browser.evaluate(workers + '.querySelectorAll("input:checked").length'), updated.projects.length);
+      assert.equal(await browser.evaluate(workers + '.querySelectorAll("input:checked").length'), shownBindings.length);
       const all = observations.length;
       await browser.evaluate(checkWorkers + '.click()');
       const allWorkers = await waitFor('service.workers', all);
-      assert.deepEqual(allWorkers.input.workers.projects, updated.projects.map(row => row.registration.binding));
-      for (const label of ['Check index workers', 'Select all shown', 'Check workers', 'Status', 'Index']) {
-        checks.push({ scope: 'Overview', label, witness: 'Expanded the worker picker and verified the live request for all named folders and its returned worker rows' });
+      assert.deepEqual([...allWorkers.input.workers.projects].sort(), shownBindings.sort());
+      for (const [label, element] of [['Check index workers', 'summary'], ['Select all shown', 'button'],
+        ['Check index workers', 'button'], ['Status', 'th'], ['Index', 'th']]) {
+        checks.push({ scope: 'Service and recovery', label, element,
+          witness: 'Expanded the worker picker and verified the live request for all named folders and its returned worker rows' });
       }
     }
+    await browser.evaluate(nav('Overview') + '.click()');
+    await browser.observed(check);
   }
 
   if (checks) {

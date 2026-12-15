@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { person } from './person.mjs';
-import { describe, indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, namespace, revision, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { indexLibrary, logBinding, projectBase, projectName, projectRoot, projectsPage, projectShellFixture } from './projectShellFixture.mjs';
@@ -386,7 +386,9 @@ test('Record settings provides read-only policy beside the same scoped project p
       policy.resolve();
       await browser.observed(policyView + '?.innerText.includes("The policy applies to this AIRK installation.")');
       const selects = await browser.evaluate('[...' + policyView + '.querySelectorAll("select")].map(node=>[node.selectedOptions[0].textContent,node.disabled])');
-      assert.deepEqual(selects, [['Conversation records', false], ['Outline only', true], ['90 days', true]]);
+      assert.deepEqual(selects, [['Conversation records', false]]);
+      const facts = await browser.evaluate('[...' + policyView + '.querySelectorAll("dt")].map(node => [node.textContent, node.nextElementSibling.textContent])');
+      assert.deepEqual(facts, [['Capture', 'Outline only'], ['Retention', '90 days']]);
       assert.equal(await browser.evaluate(policyView + '.querySelector(".airk-technical-details").open'), false);
       assert.equal(await browser.evaluate(policyView + '.innerText.includes(' + JSON.stringify(revision) + ')'), false);
       assert.deepEqual(fixture.requests.find(request => request.operation === 'agents.settings')?.body, { agent_settings: { section: '' } });
@@ -880,6 +882,280 @@ test('the report bookmark names its project and ignores a failed form read after
       assert.equal(fixture.requests.filter(frame => frame.operation === 'workbench.feedback').length, 1);
     } finally {
       waiting.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+const mainButton = label => '[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === ' + JSON.stringify(label) + ')';
+const mainShows = text => 'document.querySelector("main")?.innerText.includes(' + JSON.stringify(text) + ')';
+
+async function captureCorrection(t, browser, fixture, scene) {
+  const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+  const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+  if (directory && (!scenes || scenes.includes(scene))) {
+    (await captureFixturePage(browser, { origin: fixture.origin, directory, scene, fullPage: true }))
+      .forEach(path => t.diagnostic(path));
+  }
+}
+
+test('Usage requires a fresh export after the index and range change during a delayed reply',
+  { skip: browserSkip, timeout: 45_000 }, async t => {
+    const release = Promise.withResolvers();
+    const binding = '51'.repeat(32), nextBinding = '52'.repeat(32);
+    const firstCsv = 'day,calls\r\n2026-12-14,11\r\n', nextCsv = 'day,calls\r\n2026-12-13,27\r\n';
+    const firstRead = { project: binding, read: { report: { days: 7, format: 'csv' } } };
+    const nextRead = { project: nextBinding, read: { report: { days: 30, format: 'csv' } } };
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation, body }) => {
+      if (operation === 'catalog.page') return { status: 'catalog_page', page: {
+        namespace, revision, continuation: null, items: indexes.slice(0, 2).map((index, position) => ({
+          kind: 'index', value: {
+            id: index.id, name: index.name, backing: { binding: position ? nextBinding : binding, root: index.root },
+          },
+        })),
+      } };
+      if (operation !== 'usage.document') return undefined;
+      const first = body.usage_document.project === binding;
+      assert.deepEqual(body.usage_document, first ? firstRead : nextRead);
+      if (first) await release.promise;
+      return { status: 'usage_document', document: first ? firstCsv : nextCsv };
+    } });
+    let browser;
+    try {
+      const loaded = new EventEmitter();
+      let firstResponse;
+      browser = await browserHarness((method, params) => {
+        if (method === 'Network.responseReceived' && params.response.url.endsWith('/usage.document')) {
+          firstResponse ??= params.requestId;
+        }
+        if (method === 'Network.loadingFinished' && params.requestId === firstResponse) loaded.emit('export');
+      });
+      await browser.call('Network.enable');
+      const user = person(browser);
+      await browser.call('Page.navigate', { url: fixture.origin + '/admin/spaces/service/manage/usage' });
+      const folder = 'document.querySelector(".admin-usage select")';
+      await user.choose(folder, binding);
+      await user.open('document.querySelector(".admin-usage details.panel")');
+      await user.choose('document.querySelector(".admin-usage details.panel select")', 'csv');
+      await user.press(mainButton('Prepare export'));
+      await user.see(mainButton('Prepare export') + '?.disabled');
+      await user.choose(folder, nextBinding);
+      await user.choose('document.querySelector(".admin-usage label.narrow select")', '30');
+      const delivered = once(loaded, 'export', { signal: AbortSignal.timeout(10_000) });
+      release.resolve();
+      await delivered;
+      await user.see(mainButton('Prepare export') + ' && !' + mainButton('Prepare export') + '.disabled');
+      assert.equal(await browser.evaluate('Boolean(' + mainButton('Copy CSV') + ' || ' + mainButton('Download CSV') + ')'), false);
+      await captureCorrection(t, browser, fixture, 'usage-export-selection-changed');
+
+      await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: async text => { window.copiedExport = text; } } });
+        const objects = new Map();
+        const createURL = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = blob => {
+          const url = createURL(blob);
+          objects.set(url, blob);
+          return url;
+        };
+        HTMLAnchorElement.prototype.click = function () {
+          const filename = this.download;
+          objects.get(this.href).text().then(text => { window.downloadedExport = { filename, text }; });
+        };`);
+      await user.press(mainButton('Prepare export'));
+      await user.see(mainShows('CSV report ready to export.'));
+      await user.press(mainButton('Copy CSV'));
+      await user.see(mainShows('Copied'));
+      assert.equal(await browser.evaluate('window.copiedExport'), nextCsv);
+      await user.press(mainButton('Download CSV'));
+      await user.see('window.downloadedExport');
+      assert.deepEqual(await browser.evaluate('window.downloadedExport'), { filename: 'airk-usage.csv', text: nextCsv });
+      assert.deepEqual(fixture.requests.filter(call => call.operation === 'usage.document').map(call => call.body.usage_document),
+        [firstRead, nextRead]);
+      await captureCorrection(t, browser, fixture, 'usage-export-new-selection');
+    } finally {
+      release.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+const logsPath = projectBase + '/manage/logs';
+const bookmarkedJob = 'a4'.repeat(32);
+const folderSelect = 'document.querySelector("main label.field select")';
+const folderLogs = mainButton('Check folder logs');
+const logReads = fixture => fixture.requests.filter(frame => frame.operation === 'logs.project_recent');
+const logsBookmark = index => logsPath + '#logs?' + new URLSearchParams({ index, job: bookmarkedJob });
+
+test('Opening a job bookmark for the same Logs folder starts a new catalog lookup',
+  { skip: browserSkip, timeout: 30_000 }, async t => {
+    const release = Promise.withResolvers();
+    let lookups = 0;
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation }) => {
+      if (operation === 'catalog.detail' && ++lookups === 2) await release.promise;
+      if (operation !== 'logs.project_recent') return undefined;
+      return { status: 'scoped_logs', page: { project: logBinding, records: [
+        { kind: 'job_failed', project: logBinding, job: bookmarkedJob, observed_unix_ms: 1796659200000 },
+        { kind: 'worker_stopped', project: logBinding, job: 'b5'.repeat(32), observed_unix_ms: 1796659300000 },
+      ] } };
+    } });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      await browser.call('Page.navigate', { url: fixture.origin + logsPath });
+      await user.choose(folderSelect, indexes[0].id);
+      await user.see(folderLogs + ' && !' + folderLogs + '.disabled');
+      assert.equal(lookups, 1);
+      await browser.call('Page.navigate', { url: fixture.origin + logsBookmark(indexes[0].id) });
+      await user.see(mainShows('Selected job') + ' && ' + mainShows('Checking the selected folder'));
+      assert.equal(await browser.evaluate(folderLogs + '.disabled'), true);
+      assert.deepEqual(logReads(fixture), []);
+      release.resolve();
+      await user.press(folderLogs);
+      await user.see(mainShows('1 of 2 loaded entries shown'));
+      assert.equal(lookups, 2);
+      assert.equal(await browser.evaluate(mainShows('An indexing job failed')), true);
+      assert.equal(await browser.evaluate(mainShows('Indexing stopped')), false);
+      assert.deepEqual(logReads(fixture).map(call => call.body), [{ scoped_logs: { request: { project: logBinding, limit: 32 } } }]);
+      await captureCorrection(t, browser, fixture, 'logs-restored-job');
+    } finally {
+      release.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('A Logs bookmark for a folder outside the project cannot read the previous folder',
+  { skip: browserSkip, timeout: 30_000 }, async t => {
+    const fixture = await projectShellFixture(files);
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      await browser.call('Page.navigate', { url: fixture.origin + logsPath });
+      await user.choose(folderSelect, indexes[0].id);
+      await user.see(folderLogs + ' && !' + folderLogs + '.disabled');
+      await browser.call('Page.navigate', { url: fixture.origin + logsBookmark(indexes[1].id) });
+      await user.see(mainShows('The folder in this bookmark is unavailable in this project.'));
+      assert.equal(await browser.evaluate(folderSelect + '.value'), '');
+      assert.equal(await browser.evaluate(folderLogs + '.disabled'), true);
+      assert.deepEqual(logReads(fixture), []);
+      await captureCorrection(t, browser, fixture, 'logs-unavailable-bookmark');
+
+      await user.choose(folderSelect, indexes[0].id);
+      await user.press(folderLogs);
+      await user.see(mainShows('No recent log entries'));
+      assert.equal(await browser.evaluate(mainShows('Selected job')), false);
+      assert.deepEqual(logReads(fixture).map(call => call.body), [{ scoped_logs: { request: { project: logBinding, limit: 32 } } }]);
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+const feedbackCases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/browser_feedback_cases.json', import.meta.url)));
+const feedbackRef = {
+  owner_generation: feedbackCases.prepared.owner_generation,
+  review_id: feedbackCases.prepared.review_id,
+};
+const feedbackPath = projectBase + '/manage/help#help?report=1';
+const feedbackForm = 'document.querySelector("#project-help-report fieldset")';
+const feedbackPreview = 'document.querySelector(\'[aria-label="Final public issue"]\')';
+const unconfirmedFeedback = mainShows('AIRK could not confirm that the request reached the helper');
+
+async function reviewFeedback(fixture, browser, user) {
+  await browser.call('Page.navigate', { url: fixture.origin + feedbackPath });
+  await user.press(mainButton('Open feedback form'));
+  await user.choose(feedbackForm + '?.querySelector("select")', feedbackCases.draft.kind);
+  await user.type(feedbackForm + '.querySelector("input[required]")', feedbackCases.draft.title);
+  for (const [index, value] of feedbackCases.draft.fields.entries()) {
+    if (value) await user.type(feedbackForm + '.querySelectorAll("textarea")[' + index + ']', value);
+  }
+  await user.press(mainButton('Preview issue'));
+  await user.press(mainButton('Request issue confirmation'));
+}
+
+function feedbackFixture(release, status) {
+  return projectShellFixture(files, { exchange: async ({ operation, body }) => {
+    if (operation !== 'workbench.feedback') return undefined;
+    if (body.action === 'form') return { envelope: { result: feedbackCases.form } };
+    if (body.action === 'prepare') {
+      assert.deepEqual(body, feedbackCases.draft);
+      return { envelope: { result: feedbackCases.prepared } };
+    }
+    if (body.action === 'request_review') {
+      assert.deepEqual(body, { action: 'request_review', ...feedbackRef });
+      await release.promise;
+      return { stream: async () => {} };
+    }
+    if (body.action === 'status') {
+      assert.deepEqual(body, { action: 'status', ...feedbackRef });
+      return status;
+    }
+  } });
+}
+
+function feedbackActions(fixture) {
+  return fixture.requests.filter(call => call.operation === 'workbench.feedback').map(call => call.body.action);
+}
+
+async function assertFeedbackPreview(browser) {
+  assert.deepEqual(await browser.evaluate('[...' + feedbackPreview + '.querySelectorAll("pre")].map(node => node.textContent)'),
+    [feedbackCases.prepared.title, feedbackCases.prepared.body]);
+  assert.equal(await browser.evaluate(mainButton('Request issue confirmation') + '.disabled'), true);
+}
+
+test('Leaving and returning to Help preserves the exact unconfirmed issue and its status read',
+  { skip: browserSkip, timeout: 45_000 }, async t => {
+    const release = Promise.withResolvers();
+    const fixture = await feedbackFixture(release, { envelope: { result: { status: 'pending', review_id: feedbackRef.review_id } } });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      await reviewFeedback(fixture, browser, user);
+      await user.see(mainShows('Checking issue submission…'));
+      release.resolve();
+      await user.see(unconfirmedFeedback);
+      await user.key('k', { modifiers: 2 });
+      await user.see('location.pathname.endsWith("/workbench/search") && !' + feedbackPreview);
+      await browser.evaluate('history.back()');
+      await user.see(unconfirmedFeedback + ' && ' + mainButton('Check status'));
+      await assertFeedbackPreview(browser);
+      assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review']);
+      await captureCorrection(t, browser, fixture, 'feedback-after-return');
+      await user.press(mainButton('Check status'));
+      await user.see(mainButton('Check status') + ' && !' + mainButton('Check status') + '.disabled && !(' + unconfirmedFeedback + ')');
+      assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review', 'status']);
+    } finally {
+      release.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('An expired feedback status keeps the reviewed issue and offers one new form',
+  { skip: browserSkip, timeout: 45_000 }, async t => {
+    const release = Promise.withResolvers();
+    const fixture = await feedbackFixture(release, {
+      status: 409, envelope: { ok: false, error: { class: 'refused', code: 'feedback_review_stale', retryable: false } },
+    });
+    let browser;
+    try {
+      browser = await browserHarness();
+      const user = person(browser);
+      await reviewFeedback(fixture, browser, user);
+      await user.see(mainShows('Checking issue submission…'));
+      release.resolve();
+      await user.see(unconfirmedFeedback);
+      await user.press(mainButton('Check status'));
+      await user.see(mainShows('The issue may already have been posted.'));
+      await assertFeedbackPreview(browser);
+      assert.equal(await browser.evaluate('Boolean(' + mainButton('Check status') + ')'), false);
+      assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review', 'status']);
+      await captureCorrection(t, browser, fixture, 'feedback-expired-review');
+
+      await user.press(mainButton('Open a new feedback form'));
+      await user.see(feedbackForm + ' && !' + feedbackForm + '.disabled && !' + feedbackPreview);
+      assert.equal(await browser.evaluate(feedbackForm + '.querySelector("input[required]").value'), '');
+      assert.deepEqual(feedbackActions(fixture), ['form', 'prepare', 'request_review', 'status', 'form']);
+    } finally {
+      release.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
     }
   });

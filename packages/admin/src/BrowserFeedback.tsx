@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { BrowserFeedbackRequest, BrowserFeedbackResult, WorkbenchFeedbackKind } from '../../contracts-gen/i3';
 import { callProject } from './api';
 import { browserResult } from './projectSpace';
 import { isIncarnation } from './operations';
 import { helperCommand } from '../../ui/src/workbench/composeDraft';
 import { CopyButton } from './agents';
+import { currentSession } from './session';
 
 type Form = Extract<BrowserFeedbackResult, { status: 'form' }>;
 type Preview = Extract<BrowserFeedbackResult, { status: 'prepared' }>;
@@ -26,7 +27,8 @@ const messages: Record<string, string> = {
   workbench_helper_unavailable: 'Open the local Workbench for this project to review and post an issue.',
 };
 
-export function BrowserFeedback({ project }: { project: string }) {
+export function useBrowserFeedback(project: string, scope: string | undefined, visible: boolean, showForm: boolean) {
+  const session = currentSession();
   const [form, setForm] = useState<Form>();
   const [kind, setKind] = useState<WorkbenchFeedbackKind>();
   const [title, setTitle] = useState('');
@@ -38,8 +40,8 @@ export function BrowserFeedback({ project }: { project: string }) {
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [expired, setExpired] = useState(false);
   const sequence = useRef(0), inFlight = useRef(false), sent = useRef(false);
-  useEffect(() => () => { sequence.current++; }, [project]);
   const report = form?.report_types.find(item => item.kind === kind);
 
   function clearReview() {
@@ -50,12 +52,32 @@ export function BrowserFeedback({ project }: { project: string }) {
     sent.current = false;
     setSubmitted(false);
     setProblem('');
+    setExpired(false);
     inFlight.current = false;
     setBusy(false);
   }
 
+  function resetForm() {
+    clearReview();
+    setForm(undefined);
+    setTitle('');
+    setDiagnostics(false);
+  }
+
+  // Help can close while the helper is confirming an issue. Keep that review
+  // in the project shell, with the same lifetime as its project and session.
+  useLayoutEffect(() => {
+    resetForm();
+    return () => { sequence.current++; };
+  }, [project, scope, session]);
+  useLayoutEffect(() => {
+    if (!visible && !sent.current) resetForm();
+  }, [visible]);
+
   async function run(request: BrowserFeedbackRequest) {
-    if (inFlight.current || (request.action === 'request_review' && sent.current)) return;
+    if (!scope || !session || currentSession() !== session || !visible || inFlight.current ||
+        (request.action === 'request_review' && sent.current) ||
+        (request.action === 'status' && expired)) return;
     if (request.action === 'request_review') {
       sent.current = true;
       setSubmitted(true);
@@ -66,7 +88,11 @@ export function BrowserFeedback({ project }: { project: string }) {
     setProblem('');
     try {
       const response = await callProject(project, 'workbench.feedback', request);
-      if (sequence.current !== token) return;
+      if (sequence.current !== token || currentSession() !== session) return;
+      if (request.action === 'status' && response.kind === 'failed' && response.envelope.error.code === 'feedback_review_stale') {
+        setExpired(true);
+        return;
+      }
       if (request.action === 'request_review' && response.kind === 'failed'
           && ['feedback_interactive_required', 'feedback_redacted', 'feedback_review_busy', 'feedback_review_stale']
             .includes(response.envelope.error.code)) {
@@ -90,21 +116,21 @@ export function BrowserFeedback({ project }: { project: string }) {
         if (reply.status === 'finished') setReceipt(reply);
       } else throw Error('Unexpected feedback response.');
     } catch (error) {
-      if (sequence.current === token) {
+      if (sequence.current === token && currentSession() === session) {
         setProblem(request.action === 'request_review' && sent.current &&
           !(error instanceof Error && messages[error.message]) ? 'feedback_request_unconfirmed' : error instanceof Error ? error.message : 'Feedback is unavailable.');
       }
     } finally {
-      if (sequence.current === token) { inFlight.current = false; setBusy(false); }
+      if (sequence.current === token && currentSession() === session) { inFlight.current = false; setBusy(false); }
     }
   }
 
   function open() {
     if (inFlight.current) return;
-    clearReview();
-    setForm(undefined); setTitle(''); setDiagnostics(false);
+    resetForm();
     void run({ action: 'form' });
   }
+  if (!visible || !scope || (!showForm && !submitted)) return null;
   const valid = report && !!title.trim() && report.fields.every((field, i) => !field.required || !!values[i]?.trim());
   return <section class="panel" aria-labelledby="feedback-heading">
     <h2 id="feedback-heading">Feedback and issue reporting</h2>
@@ -144,7 +170,7 @@ export function BrowserFeedback({ project }: { project: string }) {
           <ul>{preview.redactions.map(item => <li>{item.field} ({item.rule})</li>)}</ul></div> : null}
         <button type="button" disabled={busy || submitted || preview.redactions.length > 0}
           onClick={() => void run({ action: 'request_review', owner_generation: preview.owner_generation, review_id: preview.review_id })}>Request issue confirmation</button>
-        {submitted && !receipt ? <><p>Check the project helper console. It shows the exact issue and asks for confirmation before posting.</p>
+        {submitted && !receipt && !expired ? <><p>Check the project helper console. It shows the exact issue and asks for confirmation before posting.</p>
           <button type="button" disabled={busy} onClick={() => void run({ action: 'status', owner_generation: preview.owner_generation, review_id: preview.review_id })}>Check status</button></> : null}
         {receipt?.handoff && (receipt.outcome === 'gh_missing' || receipt.outcome === 'gh_signed_out') ? <div>
           <p>Opening a prefilled issue sends the reviewed text to GitHub and may save it in browser history.</p>
@@ -163,9 +189,11 @@ export function BrowserFeedback({ project }: { project: string }) {
         {receipt ? <p role="status">{messages[receipt.outcome] ?? 'Check the issue tracker to confirm the submission outcome.'} {receipt.issue_url?.startsWith(preview.destination + '/issues/') ?
           <a href={receipt.issue_url} target="_blank" rel="noreferrer">View issue</a> : null}</p> : null}
       </section> : null}
-      {(receipt || problem && !submitted) && !busy ? <button type="button" onClick={open}>Open a new feedback form</button> : null}
+      {(receipt || expired || problem && !submitted) && !busy ? <button type="button" onClick={open}>Open a new feedback form</button> : null}
     </>}
     {busy ? <p role="status">{submitted ? 'Checking issue submission…' : form ? 'Preparing your issue…' : 'Opening the feedback form…'}</p> : null}
-    {problem ? <p role="alert">{messages[problem] ?? 'AIRK could not complete this feedback step. Keep your draft and try again.'}</p> : null}
+    {problem || expired ? <p role="alert">{expired
+      ? 'This review expired. The issue may already have been posted. Check the tracker before sending it again.'
+      : messages[problem] ?? 'AIRK could not complete this feedback step. Keep your draft and try again.'}</p> : null}
   </section>;
 }

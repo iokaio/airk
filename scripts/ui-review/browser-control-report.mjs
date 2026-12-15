@@ -143,14 +143,21 @@ function owner({ screen, surface, state, node }) {
     return shell('destinations={{ management: { open:', 'Return from bundled Help to the Management Overview gate', tests.expiry, 'expiredSession');
   }
   if (label === 'Close connection') return shell('onClick={() => void', 'Close the retained native Management session', tests.gate);
+  if (screen === 'Service and recovery' || screen === 'Service') {
+    const worker = (needle, does, qualified) => use(admin + 'service.tsx', needle, does, tests.overview, qualified);
+    if (region === 'Folders to check' && element === 'input') return worker('const checked = event.currentTarget.checked', 'Select an observed folder for the worker check', local);
+    if (label === 'Check index workers') return element === 'summary'
+      ? worker('<summary>Check index workers', 'Expand the worker selector locally', local)
+      : worker('onClick={checkWorkers}', 'Read the selected index workers');
+    if (label === 'Select all shown') return worker('Select all shown', 'Select the currently visible workers locally', local);
+    if (label === 'Index' && element === 'th') return worker("label: 'Index', cell:", 'Display the name of the observed worker’s index');
+    if (label === 'Status' && element === 'th') return worker("{ label: 'Status', cell: workerState }", 'Display observed worker state for each named index');
+  }
   if (screen === 'Overview') {
-    if (region === 'Folders to check' && element === 'input') return overview('const checked = event.currentTarget.checked', 'Select an observed folder for the worker check', local);
-    if (label === 'Index' && element === 'th') return overview("label: 'Index', cell:", 'Display the named index for the actual record', 'overview');
     if (label.startsWith('The service is running')) return overview("title: 'The service is running'", 'Display confirmed health and the observation time', 'overview');
     if (label.startsWith('Service status unavailable')) return overview("title: 'Service status unavailable'", 'Explain the failed health read and retain the last known observation');
     if (label === 'Checking the service…') return overview("pending: 'Checking the service…'", 'Announce the pending health request');
     if (label === 'No job is running or waiting.') return use(admin + 'progress.tsx', 'No job is running or waiting.', 'Show idle indexing after reading the selected folder', tests.overview);
-    if (label === 'Status' && element === 'th') return overview("{ label: 'Status', cell: workerState }", 'Display observed worker state for each named index', 'overview');
     if (['Copy Markdown', 'Export Markdown'].includes(label)) {
       return use(admin + 'CatalogObservation.tsx', label === 'Copy Markdown' ? 'navigator.clipboard.writeText(markdown())' : 'anchor.download = name',
         'Export the retained native overview observation as Markdown', tests.overview, 'overviewMarkdown');
@@ -158,9 +165,6 @@ function owner({ screen, surface, state, node }) {
     const bindings = {
       'Check again': overview('onClick={check}', 'Read service.health again', 'overview'),
       'Check indexes again': overview('onClick={refresh}', 'Read indexes.list and refresh folder names', 'overview'),
-      'Check workers': overview('onClick={checkWorkers}', 'Read the selected index workers', 'overview'),
-      'Check index workers': overview('<summary>Check index workers', 'Expand the worker selector locally', local),
-      'Select all shown': overview('Select all shown', 'Select the currently visible workers locally', local),
       'Load more indexes': overview('onClick={() => load(cursor)}', 'Read the next indexes.list page with the original revision'),
       Index: overview('setProgress(event.currentTarget.value)', 'Select the folder whose indexing progress is observed'),
       'Check progress': use(admin + 'progress.tsx', 'Check progress', 'Read indexes.progress for the selected folder', tests.overview, 'overview'),
@@ -306,8 +310,10 @@ for (const [label, matcher] of [
 }
 
 function matchingJourney({ screen, surface, state, node }, check) {
-  if (check.scope === 'Overview' && check.label === 'Select all shown' && screen === 'Overview') {
-    if (node.element === 'input' && node.region === 'Folders to check') return true;
+  if (check.scope === 'Service and recovery') {
+    if (screen !== 'Service and recovery' && screen !== 'Service') return false;
+    if (check.label === 'Select all shown' && node.element === 'input' && node.region === 'Folders to check') return true;
+    return check.label === node.label && check.element === node.element;
   }
   if (check.scope === 'Export folder tree') {
     return projectSurface(surface) && node.element === 'summary' && node.region === 'Project files';

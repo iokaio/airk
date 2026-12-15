@@ -1240,8 +1240,9 @@ test('Admin Records and Local scoring admit only service reads, and no link on L
   const options = projectBase + '/workbench/search#local-scoring', scoringPage = '/admin/spaces/service/manage/scoring';
   const score = 'document.querySelector(\'main section[aria-label="Local scoring"]\')';
   await browser.observed(score + '?.innerText.includes("Local scoring is ready")');
-  const settings = await browser.evaluate('[...' + score + '.querySelectorAll(\'input[type=checkbox]\')].map(input=>[input.closest("label").innerText.trim(),input.checked,input.disabled])');
-  assert.deepEqual(settings, [['Sort passage search results', true, true], ['Select screen context', true, true]]);
+  assert.equal(await browser.evaluate(score + '.querySelector("input[type=checkbox]") === null'), true);
+  const settings = await browser.evaluate('[...' + score + '.querySelectorAll(".airk-scoring-choice")].map(row => [row.querySelector("span").textContent, row.querySelector("strong").textContent])');
+  assert.deepEqual(settings, [['Sort passage search results', 'On'], ['Select screen context', 'On']]);
   const details = score + '.querySelector(".airk-technical-details")';
   assert.equal(await browser.evaluate(details + '?.open'), false);
   const scoring = await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent).result.scoring');

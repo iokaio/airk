@@ -155,7 +155,9 @@ test('Overview keeps observed states and full public replies in the real Browser
           result = { status: 'usage_document', document };
         }
       } else if (operation === 'service.workers') {
-        result = { status: 'workers', observations: [{ project: binding, identity: null, automatic_start_blocked: false, restarting: false }] };
+        result = { status: 'workers', observations: input.workers.projects.map(project => ({
+          project, identity: null, automatic_start_blocked: false, restarting: false,
+        })) };
       } else {
         return response.writeHead(404).end();
       }
@@ -280,15 +282,23 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.deepEqual(await browser.evaluate('JSON.parse(window.getSelection().toString())'), record);
         await capture('overview-service-technical-details');
       });
-      await t.test('Service and recovery checks the selected indexing worker and keeps its native request', async () => {
+      await t.test('Only Service and recovery offers worker checks and sends the chosen worker bindings', async () => {
+        const disclosure = '[...document.querySelectorAll("main summary")].find(node => node.textContent === "Check index workers")';
+        assert.equal(await browser.evaluate('Boolean(' + disclosure + ')'), false);
+        const reads = () => requests.filter(row => row.operation === 'service.workers').map(row => row.input);
+        assert.deepEqual(reads(), []);
         service = 'healthy';
         await user.press(navigation('Service and recovery'));
-        await user.press('[...document.querySelectorAll("main summary")].find(node => node.textContent === "Check index workers")');
+        await user.press(disclosure);
         const control = label => '[...document.querySelectorAll("main button")].find(node => node.textContent === ' + JSON.stringify(label) + ')';
         await user.press('[...document.querySelectorAll("main label")].find(node => node.textContent.includes("Coastal Atlas") && node.querySelector("input[type=checkbox]"))');
         await user.press(control('Check index workers'));
         await user.see('document.querySelector("main").innerText.includes("No worker observed")');
-        assert.deepEqual(requests.find(row => row.operation === 'service.workers').input, { workers: { projects: [binding] } });
+        assert.deepEqual(reads(), [{ workers: { projects: [binding] } }]);
+        await user.press(control('Select all shown'));
+        await user.press(control('Check index workers'));
+        await user.see('document.querySelectorAll("table[aria-label=\'Observed workers\'] tbody tr").length === 2');
+        assert.deepEqual(reads().map(read => [...read.workers.projects].sort()), [[binding], [binding, nextBinding]]);
         await capture('service-workers');
       });
 

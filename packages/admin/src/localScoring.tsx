@@ -102,10 +102,10 @@ export function LocalScoring({ observation, readOnlyInBrowser, pending, refresh,
         key: setting.id,
         content: <div class="airk-scoring-choice">
           <div>
-            <label>
+            {readOnlyInBrowser ? <span>{setting.label}</span> : <label>
               <input type="checkbox" checked={setting.read(status)} disabled aria-describedby={'scoring-' + setting.id} />
               {setting.label}
-            </label>
+            </label>}
             <p><strong>{setting.read(status) ? 'On' : 'Off'}</strong></p>
             <p id={'scoring-' + setting.id}>{setting.description}</p>
           </div>
