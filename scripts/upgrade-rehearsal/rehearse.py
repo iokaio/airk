@@ -447,13 +447,13 @@ class Journey:
 
     def fixture(self, cli):
         source = self.out / "source"
-        store = self.out / "index"
+        # Use the installed CLI default. A separate store blocks native purge.
+        store = Path(self.report["roots"]["data"])
         source.mkdir()
-        store.mkdir()
         self.commands.run(["git", "init", "--quiet", "--template=", source])
         (source / "witness.md").write_text(f"# Upgrade rehearsal\n\n{WITNESS}\n", encoding="utf-8")
         draft = self.native(cli, "library", "setup", "--name", "AIRK upgrade rehearsal",
-                            "--root", source, "--data-dir", store)
+                            "--root", source)
         request = draft["draft"]["request"]
         require(same_recorded_path(request["registration"]["root"], source)
                 and same_recorded_path(request["registration"]["data_root"], store)

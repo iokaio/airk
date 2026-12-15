@@ -104,6 +104,47 @@ class RehearsalTests(unittest.TestCase):
         self.assertIn(f"/CACHE={self.root / 'cache-home'}", command)
         self.assertNotIn("/ACKNOWLEDGE-RESET=1", command)
 
+    def test_fixture_checks_installed_storage_before_applying_draft(self):
+        # Purge refuses even a run-owned index if its registration is outside
+        # the installation's data root. The source must stay outside that root.
+        for case, relative in (("windows", "data-home/data/indexes"), ("unix", "data"),
+                               ("external", "data"), ("redirected", "data")):
+            with self.subTest(case=case):
+                out = self.root / case
+                data = out / relative
+                data.mkdir(parents=True)
+                source = out / "source"
+                registered = out / "index" if case == "external" else data
+                origin = data if case == "redirected" else source
+                request = {"registration": {"root": str(origin), "data_root": str(registered)},
+                           "sources": [{"canonical_path": str(origin)}]}
+                draft = {"draft": {"request": request}, "request_digest": "reviewed"}
+                calls = []
+
+                def native(cli, *args):
+                    calls.append(args)
+                    if args[:2] == ("library", "setup"):
+                        self.assertNotIn("--data-dir", args)
+                        self.assertEqual(args[args.index("--root") + 1], source)
+                        return draft
+                    if args[:2] == ("library", "setup-apply"):
+                        self.assertEqual(json.loads(args[-1].read_bytes()), draft)
+                        return {"receipt": {"stage": "ready", "request_digest": "reviewed", "index_id": "fixture"}}
+                    self.assertEqual(args, ("index", "watch", "off", "--index", "fixture"))
+
+                journey = SimpleNamespace(out=out, report={"roots": {"data": str(data)}}, native=native,
+                                          commands=SimpleNamespace(run=lambda args: None))
+                with patch("builtins.input", return_value="note"), patch("builtins.print"):
+                    if case in ("external", "redirected"):
+                        with self.assertRaisesRegex(ValueError, "Native draft differs"):
+                            rehearse.Journey.fixture(journey, "airk")
+                        self.assertEqual(len(calls), 1)
+                    else:
+                        self.assertEqual(rehearse.Journey.fixture(journey, "airk"), ("fixture", "note"))
+                        self.assertEqual(len(calls), 3)
+                self.assertFalse((out / "index").exists())
+                self.assertTrue((source / "witness.md").is_file())
+
     def test_preflight_refuses_insufficient_space_and_reused_receipt(self):
         args = self.args
         args.disposable, args.name, args.min_free_bytes = "target", "repeat", 1024
