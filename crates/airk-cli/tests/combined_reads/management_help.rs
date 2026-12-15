@@ -798,7 +798,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 );
                 assert_eq!(
                     format!("{:x}", Sha256::digest(guide.as_bytes())),
-                    "7d8e14f6b4b8ec508aecc8d49c836a2b881f5621abad8216b26bd8940e9d6bdc"
+                    "58bf1c1dc183d9201c27fa8ccd051f203ce274a598c3951af95c36f5055ad1e3"
                 );
             }
         }
