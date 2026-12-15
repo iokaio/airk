@@ -18,12 +18,8 @@ let stopNativeObservation: (() => void) | null = null;
 let browserSignOut: BroadcastChannel | undefined;
 let browserOpenedAt = 0;
 
-function browserClock(): number {
-  return performance.timeOrigin + performance.now();
-}
-
 export function browserSignOutStartedAt(): number {
-  return browserClock();
+  return Date.now();
 }
 
 export function confirmBrowserSignOut(startedAt: number): void {
@@ -61,7 +57,7 @@ function publish(session: Session | null, end?: SessionEnd): void {
 export function adoptBrowserSpace(space: string, serviceInstance: string | null, previousExit?: PreviousServiceExit): void {
   stopNativeObservation?.();
   stopNativeObservation = null;
-  browserOpenedAt = browserClock();
+  browserOpenedAt = Date.now();
   observeBrowserSignOut();
   publish(Object.freeze({ kind: 'browser', space, serviceInstance, ...(previousExit && { previousExit }) }));
 }

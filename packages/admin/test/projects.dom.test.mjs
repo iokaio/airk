@@ -53,7 +53,7 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       const field = ${draft};
       field.value = 'Unsent project message';
       field.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
-      window.oldSignOut = performance.timeOrigin + performance.now();
+      window.oldSignOut = Date.now();
     })()`);
     assert.equal(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'),
       'Signing out ends access in every AIRK tab in this browser and clears unsent messages. Run airk open to open AIRK again. '
@@ -71,6 +71,11 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       if (status === 204) {
         await press(menu('Help'));
         await see('location.pathname.endsWith("/manage/help")');
+        // This tab's monotonic clock stopped during sleep. The newly opened tab's did not.
+        await browser.evaluate(`(() => {
+          const time = performance.now.bind(performance);
+          Object.defineProperty(performance, 'now', { value: () => time() - 600_000 });
+        })()`);
       }
       const arrived = new Promise(resolve => { received = resolve; });
       await press(signOut);
