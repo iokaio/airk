@@ -157,7 +157,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         setChanged(Object.entries(next).some(([id, digest]) => typeof previous[id] === 'string' && previous[id] !== digest));
         localStorage.setItem(key, JSON.stringify(next));
       } catch { /* Current locations remain available when preferences cannot be read. */ }
-    }, error => {
+    }).catch(error => {
       if (live) {
         // A project that is already on view stays, with its search and the message in progress.
         setProblem(workbenchReadProblem(error, 'opening this project'));

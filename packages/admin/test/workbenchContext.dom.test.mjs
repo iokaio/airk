@@ -140,16 +140,21 @@ const DRAWN = text => `[...document.querySelectorAll('main .wk-context-entry, #p
 const HIDDEN = 'Excerpt hidden until AIRK confirms the folders of this project.';
 /** Lets a test hold or fail the next reads of the project. The page reads it again as it does after it was restored. */
 function projectReads(service) {
-  const answer = service.answer, state = { hold: undefined, fail: false, reads: 0 };
+  const answer = service.answer, state = { hold: undefined, fail: false, failFolders: false, refusedFolders: 0, reads: 0 };
   service.answer = async (op, body) => {
     if (op === 'project.describe') { state.reads++; await state.hold?.promise; }
     return answer(op, body);
   };
   const exchange = service.exchange;
+  const unavailable = { status: 503, envelope: { ok: false, error: { code: 'admin_service_unavailable', class: 'unavailable', retryable: true } } };
   service.exchange = async request => {
     if (request.operation === 'project.describe' && state.fail) {
       await state.hold?.promise;
-      return { status: 503, envelope: { ok: false, error: { code: 'admin_service_unavailable', class: 'unavailable', retryable: true } } };
+      return unavailable;
+    }
+    if (state.failFolders && request.operation === 'catalog.page' && request.body?.catalog_page?.request?.kind === 'memberships') {
+      state.refusedFolders++;
+      return unavailable;
     }
     return exchange?.(request);
   };
@@ -237,6 +242,32 @@ test('after a failed read of the project its excerpts stay hidden, Remove works,
     await user.see(`${ENTRY_TEXT(0)} === ${JSON.stringify(second)} && !${MAIN_BUTTON('Check again')}`);
     assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
     await user.see(`!${CHAT('Preview outgoing turn')}.disabled`);
+  });
+});
+
+test('when the project answers and its folders cannot be read, Check again appears and brings the excerpt and the message back', options, async () => {
+  const service = turnService(), reads = projectReads(service);
+  await withTurns(service, async ({ browser, user }) => {
+    await addPassages(user);
+    await user.type(MESSAGE, 'Which row writes the date?');
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`${ENTRY_TEXT(0)} === ${JSON.stringify(exporterText)}`);
+    await browser.evaluate(`window.unhandled = []; addEventListener('unhandledrejection', event => window.unhandled.push(String(event.reason?.message ?? event.reason))); true`);
+    reads.failFolders = true;
+    await reads.again(browser);
+    await user.see(`${MAIN_BUTTON('Check again')} && ${MAIN_HAS('The project folders could not be read. Excerpts are hidden until AIRK confirms the folders of this project.')}`);
+    assert.equal(reads.refusedFolders, 2, 'the project answered, and both reads of its folders failed');
+    assert.equal(await browser.evaluate(MAIN_HAS('Checking the folders of this project…')), false);
+    assert.equal(await browser.evaluate(`(${ENTRIES})[0].innerText.includes(${JSON.stringify(HIDDEN)})`), true);
+    assert.equal(await browser.evaluate(DRAWN(exporterText)), false);
+    assert.equal(await browser.evaluate(`${CHAT('Preview outgoing turn')}.disabled`), true);
+
+    reads.failFolders = false;
+    await user.press(MAIN_BUTTON('Check again'));
+    await user.see(`${ENTRY_TEXT(0)} === ${JSON.stringify(exporterText)} && !${MAIN_BUTTON('Check again')}`);
+    assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
+    await user.see(`!${CHAT('Preview outgoing turn')}.disabled`);
+    assert.deepEqual(await browser.evaluate('window.unhandled'), []);
   });
 });
 
