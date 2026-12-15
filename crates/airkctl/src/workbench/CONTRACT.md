@@ -382,6 +382,10 @@ the terminal uses it and names the change before the next preview. It never
 widens the choice. The earlier preview, Send confirmation and permission answers
 are dropped, and the Full access acknowledgement comes from the fresh policy.
 
+Back from index setup also keeps the draft with its evidence. If the original
+scope no longer matches, the terminal refuses the return, shows the kept draft
+and waits: the person checks again, or types `discard` and the terminal closes.
+
 ### Private AIRK tools during project turns (decision 78)
 
 Each project turn prepares its own evidence connection before launching the

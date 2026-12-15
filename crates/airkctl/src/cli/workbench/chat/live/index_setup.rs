@@ -77,8 +77,23 @@ impl Chat {
             Some((&self.scope, original)),
         )?;
         self.scope.return_selection(original)?;
+        self.resume_in(replacement)
+    }
+
+    /// Continue this conversation's draft in a fresh window. The preview, the Send
+    /// confirmation and the permission answers stay behind.
+    fn resume_in(&mut self, mut replacement: Self) -> Result<(), ErrorLine> {
+        self.restore_local(&mut replacement)?;
         *self = replacement;
         Ok(())
+    }
+
+    fn has_draft(&self) -> bool {
+        !self.draft.prompt.is_empty()
+            || !self.draft.evidence.is_empty()
+            || !self.draft.history.is_empty()
+            || self.draft.skill.is_some()
+            || !self.edits.removed_evidence.is_empty()
     }
 
     fn management_target(&mut self, number: usize) -> Result<IndexDefinition, ErrorLine> {
@@ -114,6 +129,93 @@ pub(super) fn management_screen<'a>(
     screen.disclosures = format!("Management target: {target}\nRetained query: {query}");
     screen.footer = "F2 Confirm typed action  Esc Return to Search  PgUp/PgDn  F10 Exit";
     screen
+}
+
+/// Return to Search in a fresh window. A refused return keeps the draft until the
+/// person checks again successfully or discards it. False leaves Workbench.
+pub(super) fn return_to_search(
+    chat: &mut Chat,
+    mut reacquire: impl FnMut(&mut Chat) -> Result<(), ErrorLine>,
+    mut poll: impl FnMut(&mut Chat, &ErrorLine, &str) -> Result<Option<Input>, ErrorLine>,
+) -> Result<bool, ErrorLine> {
+    loop {
+        let refusal = match reacquire(chat) {
+            Ok(()) => return Ok(true),
+            Err(error) if super::reconnect::interrupted(&error) || !chat.has_draft() => {
+                return Err(error);
+            }
+            Err(error) => error,
+        };
+        let mut input = String::new();
+        loop {
+            let Some(key) = poll(chat, &refusal, &input)? else {
+                continue;
+            };
+            match key {
+                Input::Character(ch) if ch.is_ascii_alphabetic() && input.len() < 8 => {
+                    input.push(ch);
+                }
+                Input::Backspace => {
+                    input.pop();
+                }
+                Input::Quit => return Ok(false),
+                Input::Clear => break,
+                Input::Enter | Input::Command if input == "back" => break,
+                Input::Command if input == "discard" => return Err(refusal),
+                Input::Command => input.clear(),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Show the kept draft with the question, and read one key.
+pub(super) fn ask_about_draft(
+    chat: &mut Chat,
+    terminal: &mut Terminal,
+    refusal: &ErrorLine,
+    input: &str,
+    scroll: &mut usize,
+) -> Result<Option<Input>, ErrorLine> {
+    // A lost service goes to reconnect, which keeps the draft as well.
+    if let Err(error) = chat.renew()
+        && super::reconnect::interrupted(&error)
+    {
+        return Err(error);
+    }
+    let body = kept_draft_text(chat, refusal);
+    let mut screen = Screen::new("Return to Search", &chat.project.name, "Draft kept", &body);
+    screen.footer = "F2 Confirm typed action  Esc Check again  PgUp/PgDn  F10 Exit";
+    let (page, start) = terminal.paint(&screen, input, *scroll)?;
+    *scroll = start;
+    Ok(match terminal.read()? {
+        Some(Input::PageUp) => {
+            *scroll = start.saturating_sub(page);
+            None
+        }
+        Some(Input::PageDown) => {
+            *scroll = start.saturating_add(page);
+            None
+        }
+        key => key,
+    })
+}
+
+fn kept_draft_text(chat: &Chat, refusal: &ErrorLine) -> String {
+    let mut text = format!(
+        "{}\n\nYour draft is still here. It belongs to the earlier selection.\n\nType back to check the project again.\nType discard and press F2 to discard the draft and close Workbench.\n\nMessage\n{}",
+        refusal.message,
+        if chat.draft.prompt.is_empty() {
+            "No message"
+        } else {
+            &chat.draft.prompt
+        }
+    );
+    for (index, item) in chat.edits.evidence(&chat.draft).enumerate() {
+        let origin = super::views::evidence_origin(item);
+        text.push_str(&format!("\n\nEvidence {} · {origin}", index + 1));
+    }
+    text
 }
 
 pub(super) fn open(
@@ -267,6 +369,161 @@ pub(super) fn open(
                 }
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::super::{WorkbenchTurnCursor, tests::console_with_active_turn};
+    use super::*;
+    use crate::workbench::ConsoleEditMode;
+    use airk_core::{
+        identity::Incarnation,
+        workbench_packet::{EvidenceDraft, ScreenOperation},
+    };
+
+    fn chat(root: &Path) -> Chat {
+        let seed = Incarnation::from_bytes([1; 16]);
+        let cursor = WorkbenchTurnCursor {
+            owner_id: seed,
+            conversation_id: seed,
+            click_id: seed,
+            sequence: 0,
+        };
+        let mut chat = console_with_active_turn(root, &cursor, seed);
+        chat.active = None;
+        chat.draft.prompt.clear();
+        chat
+    }
+
+    fn evidence(chat: &Chat, byte: u8, text: &str) -> EvidenceDraft {
+        EvidenceDraft::screen(
+            Incarnation::from_bytes([byte; 16]),
+            ScreenOperation::SessionMap,
+            chat.draft.read_scope_id,
+            text.into(),
+        )
+        .unwrap()
+    }
+
+    fn with_draft(root: &Path) -> Chat {
+        let mut past = chat(root);
+        past.draft.prompt = "Compare the two settlement exports".into();
+        past.draft.evidence = vec![evidence(&past, 45, "The exporter reads the queue.")];
+        past.edits
+            .removed_evidence
+            .push_back(evidence(&past, 46, "A separate fixture."));
+        past.search.query = "settlement date".into();
+        past.confirmation = Some(Incarnation::from_bytes([7; 16]));
+        past
+    }
+
+    #[test]
+    fn back_on_an_unchanged_scope_keeps_the_message_its_evidence_and_no_approval() {
+        let root = tempfile::tempdir().unwrap();
+        let mut past = with_draft(root.path());
+        let returned = return_to_search(
+            &mut past,
+            |chat_before| {
+                let mut fresh = chat(root.path());
+                fresh.mode = chat_before.mode;
+                fresh.conversation = Incarnation::from_bytes([6; 16]);
+                chat_before.resume_in(fresh)
+            },
+            |_, _, _| panic!("an unchanged scope asks nothing"),
+        )
+        .unwrap();
+        assert!(returned);
+        assert_eq!(past.conversation, Incarnation::from_bytes([6; 16]));
+        assert_eq!(past.draft.prompt, "Compare the two settlement exports");
+        assert_eq!(past.draft.evidence.len(), 1);
+        assert_eq!(past.edits.removed_evidence.len(), 1);
+        assert_eq!(past.search.query, "settlement date");
+        assert_eq!(past.mode, Some(ConsoleEditMode::ReadOnly));
+        assert!(past.review.is_none() && past.confirmation.is_none());
+    }
+
+    #[test]
+    fn a_changed_scope_keeps_the_draft_until_the_person_discards_it() {
+        let root = tempfile::tempdir().unwrap();
+        for (keys, checks, outcome) in [
+            // Only the whole word with F2 discards. Enter alone does not.
+            (
+                vec!["no", "\r", "\t", "discard", "\r", "\t"],
+                1,
+                "discarded",
+            ),
+            (vec!["back", "\t"], 2, "returned"),
+            (vec!["\u{1b}"], 2, "returned"),
+            (vec!["quit"], 1, "left"),
+        ] {
+            let mut past = with_draft(root.path());
+            let mut keys = keys
+                .into_iter()
+                .flat_map(|step| match step {
+                    "\r" => vec![Input::Enter],
+                    "\t" => vec![Input::Command],
+                    "\u{1b}" => vec![Input::Clear],
+                    "quit" => vec![Input::Quit],
+                    text => text.chars().map(Input::Character).collect(),
+                })
+                .collect::<Vec<_>>()
+                .into_iter();
+            let mut tried = 0;
+            let result = return_to_search(
+                &mut past,
+                |chat_before| {
+                    tried += 1;
+                    if tried == 1 {
+                        Err(super::super::scope::return_changed())
+                    } else {
+                        chat_before.resume_in(chat(root.path()))
+                    }
+                },
+                |chat, refusal, _| {
+                    let text = kept_draft_text(chat, refusal);
+                    for part in [
+                        refusal.message.as_str(),
+                        "Your draft is still here.",
+                        "Type discard and press F2 to discard the draft and close Workbench.",
+                        "Compare the two settlement exports",
+                        "Evidence 2 · Session map",
+                    ] {
+                        assert!(text.contains(part), "{part} missing from {text}");
+                    }
+                    Ok(Some(keys.next().expect("the question was answered")))
+                },
+            );
+            assert_eq!(tried, checks, "{outcome}");
+            match outcome {
+                "discarded" => assert_eq!(result.unwrap_err().code, "workbench_scope_changed"),
+                "returned" => {
+                    assert!(result.unwrap());
+                    assert_eq!(past.draft.prompt, "Compare the two settlement exports");
+                    assert_eq!(past.draft.evidence.len(), 1);
+                }
+                _ => assert!(!result.unwrap()),
+            }
+        }
+    }
+
+    #[test]
+    fn a_return_without_a_draft_or_with_a_lost_connection_asks_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        for (mut past, error) in [
+            (chat(root.path()), super::super::scope::return_changed()),
+            (
+                with_draft(root.path()),
+                owner_error("service_unavailable", "The service stopped."),
+            ),
+        ] {
+            let result = return_to_search(
+                &mut past,
+                |_| Err(error.clone()),
+                |_, _, _| panic!("there is nothing to ask"),
+            );
+            assert_eq!(result.unwrap_err().code, error.code);
         }
     }
 }

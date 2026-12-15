@@ -1039,9 +1039,35 @@ impl Chat {
                                         0,
                                     )?;
                                     let past = self.edit_mode();
-                                    self.reacquire_after_management(selection)?;
+                                    let mut kept_scroll: usize = 0;
+                                    let mut reported = false;
+                                    if !index_setup::return_to_search(
+                                        self,
+                                        |chat| chat.reacquire_after_management(selection),
+                                        |chat, refusal, text| {
+                                            if cx.output == Output::Json && !reported {
+                                                check_output(json_line(cx, refusal))?;
+                                                reported = true;
+                                            }
+                                            index_setup::ask_about_draft(
+                                                chat,
+                                                terminal,
+                                                refusal,
+                                                text,
+                                                &mut kept_scroll,
+                                            )
+                                        },
+                                    )? {
+                                        return Ok(());
+                                    }
                                     activity.clear();
-                                    observed_binding = Some(self.scope.search_binding()?);
+                                    // Search reports an unread publication. The draft stays.
+                                    observed_binding = match self.scope.search_binding() {
+                                        Err(error) if reconnect::interrupted(&error) => {
+                                            return Err(error);
+                                        }
+                                        current => current.ok(),
+                                    };
                                     self.search.query = query;
                                     if self.edit_mode() != past {
                                         view = "Workbench response";
