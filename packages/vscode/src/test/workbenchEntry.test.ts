@@ -54,6 +54,16 @@ test('the untrusted Command Palette has all 28 reviewed AIRK commands', () => {
     ].sort());
 });
 
+test('AIRK Settings keeps the reviewed groups, scopes and MCP reconnect hint', () => {
+    const { contributes } = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    const groups = contributes.configuration as { title: string; properties: Record<string, { scope: string; markdownDescription?: string }> }[];
+    assert.deepEqual(groups.map(({ title, properties }) => [title, Object.entries(properties).map(([key, value]) => [key, value.scope])]), [
+        ['AIRK', [['airk.runtime.nativeExecution', 'machine'], ['airk.appearance', 'application']]],
+        ['AIRK: Agent connections', [['airk.mcp.responseMode', 'machine'], ['airk.mcp.registrationEnabled', 'machine']]],
+    ]);
+    assert.match(groups[1].properties['airk.mcp.responseMode'].markdownDescription ?? '', /Reload the MCP connection/);
+});
+
 test('the AIRK view is the setup tree and Open Workbench needs no empty-view welcome link', () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     const { viewsContainers, views, walkthroughs, viewsWelcome } = manifest.contributes;

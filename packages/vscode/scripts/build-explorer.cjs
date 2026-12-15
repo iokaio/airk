@@ -159,6 +159,11 @@ async function build() {
         write: false, platform: 'node', format: 'cjs', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     checkInputs('Setup readiness', readiness.metafile, [readinessSource, '../ui/src/workbench/composeDraft.ts']);
     fs.writeFileSync(path.join(root, 'out/setupReadiness.js'), readiness.outputFiles[0].contents);
+    const agentCatalogSource = 'src/generated/i3.agent-catalog.ts';
+    const agentCatalog = await esbuild.build({ ...common, entryPoints: [agentCatalogSource], write: false,
+        platform: 'node', format: 'cjs', target: 'node20' });
+    checkInputs('Agent catalog', agentCatalog.metafile, [agentCatalogSource]);
+    fs.writeFileSync(path.join(root, 'out/agentCatalog.js'), agentCatalog.outputFiles[0].contents);
     const appearanceSource = '../ui/src/appearance.ts';
     const appearance = await esbuild.build({
         ...common, entryPoints: [appearanceSource], write: false, format: 'iife', globalName: 'AirkAppearance',

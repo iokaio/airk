@@ -28,7 +28,7 @@ import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
 import {
     agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
     agentEntries, agentActionErrors, sameAgentEntry, removeAgentEntries, requireEntryRemoval,
-    retiredStdioWithoutIndex, sweepWithoutService, saveReviewedFolderDefault,
+    retiredStdioWithoutIndex, sweepWithoutService, saveReviewedFolderDefault, defaultFor, workspaceDefaults, workspaceDefaultEntries,
     type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { refusalOf } from './airkctl/features/windowAgents';
@@ -42,6 +42,7 @@ import type { CopilotRegistration } from './management/contracts';
 import { HostResultPanel } from './management/impact/resultPanel';
 import type { ResultSummary } from './management/impact/resultData';
 import { presentError } from './errorCatalog';
+import { AGENT_CATALOG } from './agentCatalog';
 
 /** User scope only: a workspace cannot turn native execution back on. */
 function nativeExecutionSetting(): boolean {
@@ -1270,11 +1271,13 @@ export class SplitExtension implements vscode.Disposable {
         );
         if (!picked) return;
         const folder = picked.folder.uri.fsPath;
-        const client = await vscode.window.showQuickPick([
-            { label: 'Claude Code', client: 'claude' as Client },
-            { label: 'Codex', client: 'codex' as Client },
-            { label: 'VS Code / GitHub Copilot Chat', client: 'vscode' as Client },
-            { label: 'Open Agents', description: 'Other agents and manual setup: Grok, Google Antigravity, Cursor, Roo Code and JetBrains Junie need manual MCP setup.' },
+        const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+        const catalog = AGENT_CATALOG[platform];
+        const choices = catalog.flatMap(({ display_name, connect_client }) => connect_client
+            ? [{ label: display_name, client: connect_client }] : []);
+        const client = await vscode.window.showQuickPick<{ label: string; client?: Client; description?: string }>([
+            ...choices,
+            { label: 'Open Agents', description: 'Other agents and manual setup' },
         ], { title: `Connect an agent to ${picked.folder.name}` });
         if (!client) return;
         if (!client.client) {
@@ -1313,6 +1316,23 @@ export class SplitExtension implements vscode.Disposable {
         }
         const reviewed = structuredClone(selection);
         const installation = this.airkctl.installation?.pointer.install_id;
+        try {
+            const entries = workspaceDefaultEntries(await workspaceDefaults(this.airkctl));
+            if (defaultFor(entries, folder)) {
+                this.notify('info', connected, agentActions);
+                return;
+            }
+        } catch (error) {
+            this.output.appendLine('AIRK folder default: ' + errorOf(error).code);
+            this.notify('info', connected + ' Check the folder default in Projects.', scopeActions);
+            return;
+        }
+        if (!vscode.workspace.isTrusted || this.disposed || !this.folders().includes(folder)
+            || this.airkctl.state.kind !== 'ready' || this.airkctl.installation?.pointer.install_id !== installation
+            || !isDeepStrictEqual(reviewed, this.host.windowScope.managementSelection())) {
+            this.notify('warning', 'The folder, installation or window scope changed. Review the default scope in Projects.', scopeActions);
+            return;
+        }
         const accept = 'Save this folder as the default scope';
         const pickedDefault = await vscode.window.showInformationMessage(
             connected + ' Save this window’s search selection for this folder?', accept, 'Not now');

@@ -111,6 +111,9 @@ async function inExtension(state: AirkctlState, verify: (host: {
     denyAtLaunch?: 'trust' | 'native' | 'installed';
     installerRunning?: () => Promise<void>;
     agentInventory?: unknown;
+    chooseAgent?(items: { label?: string; client?: string }[]): unknown;
+    scopeDefaults?: unknown;
+    connectRequests?: string[][];
     agentRead?(): Promise<unknown>;
     clock?: ProgressClock;
     initialSidebarVisible?: boolean;
@@ -240,8 +243,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
                 }
                 return report(...args.map(String));
             },
-            showQuickPick: async (items: { value?: string }[]) =>
-                items.find(item => item.value === 'automatic'),
+            showQuickPick: async (items: { value?: string; label?: string; client?: string }[]) =>
+                options.chooseAgent ? options.chooseAgent(items) : items.find(item => item.value === 'automatic'),
             withProgress: async (_options: unknown, run: (progress: unknown, token: unknown) => unknown) =>
                 run({ report() {} }, { onCancellationRequested: disposable }),
             showErrorMessage: report,
@@ -293,6 +296,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
                         return { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result }) };
                     },
                     json: async (argv: readonly string[]) => {
+                        if (argv[0] === 'scope') return options.scopeDefaults;
+                        if (argv[1] === 'connect') options.connectRequests?.push([...argv]);
                         if (argv[0] !== 'index') {
                             assert.equal(argv[0], 'agents');
                             return options.agentRead ? options.agentRead() : options.agentInventory;
@@ -1248,6 +1253,28 @@ test('palette commands explain workspace trust or disabled native execution with
                 assert.equal(host.discoveryReads(), readers);
                 assert.deepEqual(host.browserOpens, []);
             }, fixture.options);
+        });
+    }
+});
+
+test('Connect Coding Agent uses the catalog and offers a folder default only when none covers the folder', async () => {
+    for (const stored of [false, true]) {
+        const connectRequests: string[][] = [];
+        await inExtension(ready, async host => {
+            await host.registered.get('airk.setupAgent')!();
+            assert.deepEqual(connectRequests, [['agents', 'connect', '--client', 'codex', '--project-folder', atlasSetup.folder]]);
+            assert.equal(host.notifications.some(row => row.includes('Save this folder as the default scope')), !stored);
+        }, {
+            setup: { ...atlasSetup, inScope: true, async status() { return settledReply('ready'); } }, connectRequests, agentInventory: noAgentEntries,
+            scopeDefaults: { schema: 1, entries: stored ? [
+                { folder: atlasSetup.folder, index_ids: [atlasSetup.index], index_set_ids: [], applied_unix_ms: 1 },
+            ] : [] },
+            chooseAgent: items => {
+                assert.deepEqual(items.map(({ label, client }) => [label, client]), [
+                    ['Claude Code', 'claude'], ['GitHub Copilot', 'vscode'], ['Codex', 'codex'], ['Open Agents', undefined],
+                ]);
+                return items.find(item => item.client === 'codex');
+            },
         });
     }
 });
