@@ -35,19 +35,47 @@ Within step 5, run the scenarios in this order, so that early results help later
 
 ## Limits for agent turns
 
-The catalog would need about 85 agent turns. This run uses about 35 ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). Where this table differs from the catalog, follow the table. Claude Code uses the browser, Codex uses VS Code and Copilot uses the terminal, so each approval, refusal and Stop is also tried on every surface.
+The catalog would need about 85 agent turns. This run uses about 35 ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). Where this table differs from the catalog, follow the table. The agents change surfaces between scenarios, as [Agents and surfaces](#agents-and-surfaces) shows.
 
 | Scenarios | Agents | Turns |
 | --- | --- | --- |
-| A-01, done together with M-07 of the first main path | Each of the three, on its own surface | 3 |
+| A-01, done together with M-07 of the first main path | Each of the three | 3 |
 | A-04, A-05 and A-07: approve an edit, refuse an edit, Stop | Each of the three | 9 |
 | A-11: connect, then ask F1 outside AIRK | Each of the three | 3 |
 | A-02, A-03, A-06, A-08, A-10 and A-12 | One agent each, spread over the three | 9 |
 | A-20 and A-21. A-22 is checked during the Codex edit of A-21. | All three | 6 |
 | W-01 and W-04. The first A-04 turn also serves as W-02, and the F4 step of A-21 as W-03. | One agent each | 2 |
-| Final main path | Each of the three, on its own surface | 3 |
+| Final main path | Each of the three | 3 |
 
 A-09 and A-13 are checked for all three agents without a turn. Scenarios that need no agent turn stay as the catalog has them. If a scenario fails with one agent, repeat it with the other two before deciding whose fault it is. The survey confirms the count. Retests come on top.
+
+### Agents and surfaces
+
+With fewer turns, a fault in one combination of agent and surface could be missed, for example Copilot in VS Code. This rotation uses each of the nine combinations at least twice and needs no extra turns. A-01, A-20 and the final main path all ask a first question, so each combination also gets one of those.
+
+| Scenario | Browser | VS Code | Terminal |
+| --- | --- | --- | --- |
+| A-01 with M-07 | Claude Code | Codex | Copilot |
+| A-04, approve an edit | Copilot | Claude Code | Codex |
+| A-05, refuse an edit | Codex | Copilot | Claude Code |
+| A-07, Stop | Claude Code | Codex | Copilot |
+| A-20, all three at once | Codex | Copilot | Claude Code |
+| Final main path | Copilot | Claude Code | Codex |
+
+Run A-01, A-04 and A-05 before the other agent scenarios, so that all nine combinations have been tried early in step 5.
+
+- **Before the candidate.** Page tests with a stand-in agent cover an answer, an approved edit, a refused edit and Stop for each of the nine combinations. They use no agent turns. They show that AIRK handles each agent on each surface, and they do not prove that the real agent behaves the same way.
+- **When a combination fails.** Repeat the scenario with the same agent on the other two surfaces and with the other two agents on the same surface. That shows whether the agent, the surface or only the combination is at fault. The fix needs a page test for that combination.
+- **When something changes.** A later change to the shared agent code, or a new version of an agent CLI, needs one new turn for each combination that it touches. A change to one surface needs one turn for each agent there.
+- **Before the run can finish.** The table below needs a pass in all nine cells on the final candidate, or on an earlier one if no later change touched that combination. An empty or failed cell goes to the owner before release.
+
+| Agent | Browser | VS Code | Terminal |
+| --- | --- | --- | --- |
+| Claude Code | | | |
+| Codex | | | |
+| Copilot | | | |
+
+Each cell names the scenario, the candidate and the verdict.
 
 - Use the owner's signed-in subscriptions. Use the smallest model that can do the task: Haiku 5.5 for Claude Code, and the lowest suitable model that Codex and Copilot offer. The survey records the exact names.
 - Use a larger model only to learn whether a failure came from the small model.
