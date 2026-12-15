@@ -90,7 +90,7 @@ test('every project bookmark opens in the one Workbench page with its entry mark
       ['manage/usage', 'Management', 'Manage this installation'],
       ['manage/search', 'Search', 'Agent conversation', 'workbench/search'],
       ['workbench/search', 'Search', 'Agent conversation'],
-      ['workbench/evidence', 'Evidence', 'Evidence desk'],
+      ['workbench/evidence', 'Evidence', 'Find evidence'],
       ['workbench/context', 'Context', 'No evidence in this draft'],
       ['workbench/activity', 'Activity', 'Run activity'],
       ['workbench/records', 'Records', 'New review'],
@@ -188,7 +188,7 @@ test('Management Review opens the chosen project directly on changed-file eviden
     const task = 'document.querySelector(".project-impact fieldset select")';
     await browser.observed(task + '?.value === "changes"');
     assert.ok(await browser.evaluate(named));
-    assert.equal(await browser.evaluate('document.querySelector(".project-impact fieldset label:nth-of-type(2) option:nth-of-type(2)").textContent'), 'Payout export');
+    assert.equal(await browser.evaluate('document.querySelector(".project-impact fieldset label:nth-of-type(2) select").selectedOptions[0].textContent'), 'Payout export');
     assert.ok(fixture.requests.some(call => call.operation === 'project.describe' && call.path.includes(projectBase.split('/').at(-1))));
     assert.equal(fixture.requests.some(call => call.operation === 'search.call'), false);
     await browser.evaluate(current('Search') + '.click()');
@@ -623,7 +623,7 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await enter('input', sourcePath, 'input');
       relatedRefusal = 'tool_disabled';
       await run();
-      await seen('AIRK reports that this evidence tool is turned off.');
+      await seen('Impact checks are off for Payout export. In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.');
       await capture('impact-disabled', area + '.querySelector("[role=alert]")');
       assert.equal(await browser.evaluate(area + '.innerText.includes("tool_disabled")'), false);
       assert.equal(await browser.evaluate(details + '.open'), false);
@@ -640,7 +640,7 @@ test('the second view of Activity reads agent facts from the chosen index, and R
       await seen('Some checks unavailable');
       const changed = area + '.querySelector(\'[aria-label="Changed files"] tbody tr\')';
       assert.deepEqual(await browser.evaluate('[...(' + changed + ').cells].map(cell => cell.innerText)'),
-        ['missing-review-file.rs', 'Modified', 'Some checks unavailable']);
+        ['missing-review-file.rs', 'Modified', 'Some checks unavailable', '']);
       await seen('Some files could not be read in Payout export.');
       assert.equal(await browser.evaluate(details + '.open'), false);
       await enter('textarea', sourcePath, 'input');

@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { presentationComponents } from '../../../ui/src/presentation';
 import { presentError, type ErrorPresentation } from '../../../ui/src/errorCatalog';
-import { fields, array, indexedVersion, sourceLabel, string } from '../../../ui/src/workbench/search';
+import type { QualifiedOrigin } from '../../../contracts-gen/i3';
+import { fields, array, indexedVersion, nativeReadRefusal, publicationNotice, searchMemberCoverage, sourceLabel, string, type SearchCoverage } from '../../../ui/src/workbench/search';
 import { evidencePayload, EVIDENCE_READS, EVIDENCE_TASKS, type EvidenceTask, type EvidenceInput, type EvidenceRequest, type checkEvidenceCitations } from '../workbench/evidenceReads';
 import { nativeSavedSourceState } from '../sourceVerification';
 
 type Child<N> = N | string | null;
 type View<N> = (tag: string, props: Record<string, unknown> | null, ...children: Child<N>[]) => N;
 export type EvidenceBatch = Awaited<ReturnType<typeof checkEvidenceCitations>>;
-type EvidenceProblem = ErrorPresentation & { retry: boolean };
-export type EvidenceRow = { folder: string; title: string; location: string; text: string;
+/** `retry`: the service said that the same request is safe to repeat. `again`: a person may ask the same question again. */
+type EvidenceProblem = ErrorPresentation & { retry: boolean; again: boolean };
+/** The place in the index that a row stands for. Only a row with one can be opened, checked or added. */
+export type EvidenceSource = { key: string; origin: QualifiedOrigin; path: string; start?: number; end?: number; hash?: string;
+    /** The row holds the text of these lines, and not only a name that AIRK found there. */
+    passage: boolean };
+export type EvidenceRow = { folder: string; title: string; location: string; text: string; source?: EvidenceSource;
     version?: string; readiness?: readonly string[]; coverage?: string; partial?: boolean; problem?: EvidenceProblem };
 type Passage = { key: string; title: string; path: string; start: number; end: number; index: string; revision: string; hash?: string };
 export type EvidenceDraft = { task: EvidenceTask; values: Partial<Record<EvidenceTask, Record<string, string>>>; index: string; report: string; passage: string };
@@ -55,7 +61,7 @@ export function referenceReadResult(value: EvidenceInput): EvidenceInput | undef
 function compactFacts(result: EvidenceInput): EvidenceInput[] {
     const compact = fields(result.minimal ?? (result.representation === 'minimal' ? result : undefined));
     const files = array(compact.files);
-    return array(compact.items).flatMap(value => {
+    return array(compact.items).flatMap((value, at) => {
         const fact = fields(value);
         const position = fact.file ?? (files.length === 1 ? 0 : undefined);
         const [first, last] = array(fact.lines);
@@ -63,7 +69,7 @@ function compactFacts(result: EvidenceInput): EvidenceInput[] {
             || typeof first !== 'number' || !Number.isSafeInteger(first) || first < 1
             || typeof last !== 'number' || !Number.isSafeInteger(last) || last < first) return [];
         const path = string(fields(files[position]).path);
-        return path ? [{ ...fact, citation: { path, start_line: first, end_line: last, location: fact.location } }] : [];
+        return path ? [{ ...fact, at, citation: { path, start_line: first, end_line: last, location: fact.location } }] : [];
     });
 }
 
@@ -81,6 +87,7 @@ function refusal(value: EvidenceInput, retry: EvidenceInput, folder: string, can
         ...presentError({ code, class: string(error.class) || 'refused', retryable,
             ...(typeof delay === 'number' && Number.isSafeInteger(delay) && delay >= 0 && { retry_after_ms: delay }),
         }, { action: 'reading evidence', target: folder || 'the selected folders', area: 'evidence', dispatch: 'read' }),
+        again: retryable,
         retry: canRetry && retryable && error.query_replay_safe !== false && value.query_replay_safe !== false
             && (retry.query_replay_safe === true || error.action === 'repeat_same_request' || value.action === 'repeat_same_request'),
     };
@@ -92,13 +99,61 @@ function partialRow(folder: string, shown: number, nativeTotal: unknown): Eviden
     return { folder, title: 'Partial evidence', location: '', text: progress, partial: true };
 }
 
+/** The origins that the service gave for the rows of each member, by the list and the position of the row. */
+function memberOrigins(input: EvidenceInput) {
+    const vector = array(fields(input.publication_vector).members).map(fields);
+    const origins = new Map<string, QualifiedOrigin>();
+    for (const entry of array(input.ranking).map(fields)) {
+        const origin = fields(entry.origin), index = string(entry.index_id);
+        const place = /^\/members\/(\d+)\/result(?:\/structuredContent)?(?:\/(?:content|evidence|minimal))*(?:\/([a-z_]+)\/(\d+))?$/.exec(string(entry.result_pointer));
+        const publication = Object.keys(fields(origin.publication)).length ? fields(origin.publication)
+            : fields(vector.find(row => row.index_id === index)?.publication);
+        if (!place || !index || origin.index_id !== index || !string(origin.source_root_id) || !string(origin.source_relative_path)
+            || !array(origin.project_ids).every(id => typeof id === 'string') || !string(publication.token)) continue;
+        origins.set([place[1], place[2] ?? '', place[3] ?? ''].join('/'), {
+            index_id: index, source_root_id: string(origin.source_root_id), source_relative_path: string(origin.source_relative_path),
+            project_ids: array(origin.project_ids) as string[], publication: publication as unknown as QualifiedOrigin['publication'],
+        });
+    }
+    return (member: number, list = '', position: number | '' = '') => origins.get([member, list, position].join('/'));
+}
+
+function evidenceSource(origin: QualifiedOrigin | undefined, path: string, lines: { first?: unknown; end?: unknown; hash?: unknown }, passage: boolean): EvidenceSource | undefined {
+    if (!origin || !path) return undefined;
+    const start = typeof lines.first === 'number' ? lines.first : undefined, end = typeof lines.end === 'number' ? lines.end : start;
+    const hash = string(lines.hash) || undefined;
+    return { origin, path, start, end, hash, passage: passage && start !== undefined, key: JSON.stringify([origin.index_id, origin.source_root_id,
+        origin.source_relative_path, origin.publication.token, start ?? null, end ?? null, hash ?? null]) };
+}
+
+/** What a read says about each folder that it was asked for. */
+export function evidenceCoverage(input: EvidenceInput, name: (index: string) => string): { folders: SearchCoverage[]; readiness: string[] } {
+    const vector = array(fields(input.publication_vector).members).map(fields);
+    const ready = new Set<string>();
+    const folders = array(input.members).map(fields).flatMap<SearchCoverage>(member => {
+        const indexId = string(member.index_id);
+        if (!indexId) return [];
+        const packet = evidencePayload(member.result) ?? {};
+        for (const line of readiness(referenceReadResult(packet) ?? packet)) ready.add(line);
+        const notice = publicationNotice(vector.find(row => row.index_id === indexId) ?? {}, indexId), error = fields(packet.error);
+        const more = !!string(packet.cursor) || !!string(input.cursor ?? fields(input.page).cursor);
+        const state = searchMemberCoverage(member, packet, member.outcome === 'unqueried' ? 'unqueried'
+            : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable' : 'complete', more);
+        return [{ indexId, name: name(indexId), kind: 'Scope', state,
+            reasons: [notice ?? '', nativeReadRefusal(error) ?? (string(error.message) || string(error.code)), state === 'unqueried' ? 'member_not_queried' : '',
+                string(member.cutoff)].filter(Boolean) }];
+    });
+    return { folders, readiness: [...ready] };
+}
+
 /** The transport verifies scope and decodes the native envelope before this view. */
 export function projectEvidenceRows(input: EvidenceInput, name: (index: string) => string, origin?: string): EvidenceRow[] {
     const members = array(input.members).map(fields);
     const vector = array(fields(input.publication_vector).members).map(fields);
     const coverageMembers = array(fields(input.agent_evidence).members).map(fields);
     const rows = members.length ? members : [{ result: input, ...(origin && { index_id: origin }) }];
-    const projected = rows.flatMap<EvidenceRow>(member => {
+    const origins = memberOrigins(input);
+    const projected = rows.flatMap<EvidenceRow>((member, position) => {
         const index = string(member.index_id);
         const folder = index ? name(index) : '';
         const native = evidencePayload(member.result) ?? {};
@@ -124,11 +179,14 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
         }
         if (path && typeof result.content_hash === 'string') {
             return [{ ...facts, title: sourceVerificationLabel(nativeSavedSourceState(result, result.content_hash, token)),
-                location: path, text: string(source.root) }];
+                location: path, text: string(source.root), source: evidenceSource(origins(position), path, {}, false) }];
         }
         const compact = compactFacts(result);
         const keys = ['hits', 'results', 'symbols', 'references', 'headings', 'sections', 'outline', 'items', 'facts'];
-        const findings = (compact.length ? compact : keys.flatMap(key => array(result[key]))).flatMap(value => {
+        const listed = compact.length ? compact.map(value => ({ value, list: 'items', at: Number(value.at) }))
+            : keys.flatMap(list => array(result[list]).map((value, at) => ({ value, list, at })));
+        const reference = result !== decoded;
+        const findings = listed.flatMap(({ value, list, at }) => {
             const row = fields(value), citation = fields(row.citation);
             const first = citation.start_line ?? row.start_line ?? row.line;
             const end = citation.end_line ?? row.end_line;
@@ -143,7 +201,8 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
             const locator = string(citation.path) || string(row.path) || path;
             const text = string(row.text) || string(row.signature);
             const title = string(row.title) || string(row.name) || string(row.heading) || locator;
-            return title || text ? [{ ...facts, title: title || 'Indexed passage', location: [locator, label].filter(Boolean).join(' · '), text }] : [];
+            return title || text ? [{ ...facts, title: title || 'Indexed passage', location: [locator, label].filter(Boolean).join(' · '), text,
+                source: evidenceSource(origins(position, list, at), locator, { first, end, hash: citation.content_hash ?? row.content_hash }, list === 'hits' && !reference) }] : [];
         });
         const isPartial = limited(member) || limited(result) || member.outcome === 'exhausted' || coverage === coverageLabels.partial;
         return isPartial ? [...findings, partialRow(folder, findings.length, result.total)] : findings;

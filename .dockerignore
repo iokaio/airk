@@ -527,6 +527,7 @@ scripts/dev/workbench-probes/**
 !packages/admin/src/helpMarkdownView.tsx
 !packages/admin/src/helpText.tsx
 !packages/admin/src/impact/BrowserImpact.tsx
+!packages/admin/src/impact/impactRows.ts
 !packages/admin/src/jobsAndLogs.tsx
 !packages/admin/src/localScoring.tsx
 !packages/admin/src/logs.tsx
@@ -620,6 +621,7 @@ scripts/dev/workbench-probes/**
 !packages/vscode/scripts/catalog-management-journey.mjs
 !packages/vscode/src/agentFacts.ts
 !packages/vscode/src/editorWebview/evidenceDesk.ts
+!packages/vscode/src/editorWebview/evidencePage.ts
 !packages/vscode/src/generated/i3.d.ts
 !packages/vscode/src/management/pageState.ts
 !packages/vscode/src/management/serviceRequestPage.ts

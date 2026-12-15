@@ -290,7 +290,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await captureReview(t, browser, origin, 'guide-source');
 });
 
-test('Evidence drops captures, cursors and late pages when its index or bookmark changes', {
+test('Evidence adds a late page to its own answer, and reads with the current project after a refresh', {
   skip: browserSkip,
 }, async t => {
   const path = projectBase + '/workbench/evidence';
@@ -381,11 +381,10 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await browser.call('Page.navigate', { url: origin + path });
   const button = label => '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(label) + ')';
   const read = button('Find passages');
-  const next = button('Load more evidence');
-  const result = 'document.querySelector(\'[aria-label="Project evidence"] pre\')';
-  const exportControl = 'document.querySelector(\'[aria-label="Project evidence"] .wb-export\')';
-  const select = 'document.querySelector(\'[aria-label="Project evidence"] select\')';
-  const empty = '!' + next + ' && !' + result + ' && !' + exportControl;
+  const next = button('Continue results');
+  const evidence = 'document.querySelector(\'[aria-label="Project evidence"]\')';
+  const shown = evidence + '.querySelectorAll(".wk-evidence-row").length';
+  const select = '[...' + evidence + '.querySelectorAll("select")].find(node=>node.parentElement.firstChild.textContent==="Folder")';
   const chooseIndex = index => browser.evaluate('{const select=' + select + ';select.value=' + JSON.stringify(index.id)
     + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
   const startHeldPage = async () => {
@@ -408,36 +407,31 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
     await browser.evaluate(button('Refresh project') + '.click()');
     await browser.observed(heading + ' === "Evidence revision " + ' + currentRevision);
   };
-  await browser.observed(read + ' && !' + read + '.disabled');
+  await browser.observed(read + '?.disabled && ' + evidence + '.innerText.includes("Enter a search query.")');
   await captureReview(t, browser, origin, 'evidence-fresh');
   await browser.evaluate('window.evidencePagesRead=0; const originalEvidenceFetch=window.fetch; window.fetch=async (...args)=>{'
     + 'const reply=await originalEvidenceFetch(...args);if(String(args[0]).endsWith("search.call")'
     + '&&JSON.parse(args[1].body).method.tools_call.arguments.cursor){await reply.clone().text();window.evidencePagesRead++;}return reply;}');
   const enterQuery = () => browser.evaluate('{const input=document.querySelector("[aria-label=\\"Project evidence\\"] input");input.value="fixture";input.dispatchEvent(new Event("input",{bubbles:true}));}');
   await enterQuery();
+  await browser.observed('!' + read + '.disabled');
   await browser.evaluate(read + '.click()');
-  await browser.observed(next + ' && ' + result + ' && ' + exportControl);
-  const evidenceText = 'document.querySelector(\'[aria-label="Evidence results"]\')?.innerText';
-  await browser.observed(evidenceText + '?.includes("src/csv.rs")');
-  assert.match(await browser.evaluate(evidenceText), /Indexed version \d+[\s\S]*Partly searched[\s\S]*Meaning-based search partly ready[\s\S]*Showing 1 of 4 results/);
+  await browser.observed(next + ' && ' + shown + ' === 2');
+  const evidenceText = evidence + '.innerText';
+  await browser.observed(evidenceText + '.includes("src/csv.rs")');
+  assert.match(await browser.evaluate(evidenceText), /2 matches · 2 of 2 selected folders · Meaning-based search partly ready/);
   await captureReview(t, browser, origin, 'evidence');
-  await chooseIndex(indexes[1]);
-  await browser.observed(empty + ' && !' + read + '.disabled');
-  await browser.evaluate(read + '.click()');
-  await browser.observed(next);
-  assert.deepEqual(reads.at(-1).selection.index_ids, [indexes[1].id]);
-  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
 
+  // Another folder in the form does not touch the answer on view, or the page that is on its way to it.
   const oldIndex = await startHeldPage();
-  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, 'fixture-cursor-2');
+  assert.equal(reads.at(-1).method.tools_call.arguments.cursor, 'fixture-cursor-1');
   await captureReview(t, browser, origin, 'evidence-loading');
-  await chooseIndex(indexes[0]);
-  await browser.observed(empty + ' && !' + read + '.disabled');
+  await chooseIndex(indexes[1]);
   oldIndex.release.resolve();
-  await browser.observed('window.evidencePagesRead === 1 && ' + empty);
+  await browser.observed('window.evidencePagesRead === 1 && ' + shown + ' === 4');
   await browser.evaluate(read + '.click()');
-  await browser.observed(next);
-  assert.deepEqual(reads.at(-1).selection.index_ids, [indexes[0].id]);
+  await browser.observed(shown + ' === 1');
+  assert.deepEqual(reads.at(-1).selection.index_ids, [indexes[1].id]);
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
 
   const oldRevision = await startHeldPage();
@@ -445,22 +439,24 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   refuseCapture = true;
   await refreshProject();
   await visit('Evidence');
-  await browser.observed(empty + ' && ' + read + '.disabled && document.querySelector(\'[aria-label="Project evidence"] [role="alert"]\')?.textContent.includes("checking the project folders")');
   oldRevision.release.resolve();
-  await browser.observed('window.evidencePagesRead === 2 && ' + empty + ' && ' + read + '.disabled');
-  assert.equal(await browser.evaluate(select + '.value'), '');
+  await browser.observed('window.evidencePagesRead === 2');
+  await browser.evaluate(read + '.click()');
+  await browser.observed(evidence + '.querySelector("[role=alert]")?.textContent.includes("AIRK could not read Importer.")');
+  assert.equal(await browser.evaluate(evidence + '.querySelector("input").value'), 'fixture');
   await captureReview(t, browser, origin, 'evidence-error');
   refuseCapture = false;
   await refreshProject();
   await visit('Evidence');
-  await browser.observed('!' + read + '.disabled');
-  await enterQuery();
+  // Another version of the project ends the old answer. The question stays.
+  await browser.observed(shown + ' === 0 && !' + button('Retry') + ' && !' + read + '.disabled');
+  const before = reads.length;
   await browser.evaluate(read + '.click()');
-  await browser.observed(next);
+  await browser.observed(shown + ' === 1');
+  assert.equal(reads.length, before + 1);
   assert.equal(reads.at(-1).selection.expected_catalog_revision, currentRevision);
-  assert.deepEqual(reads.at(-1).selection.index_ids, indexes.slice(0, 2).map(index => index.id));
+  assert.deepEqual(reads.at(-1).selection.index_ids, [indexes[1].id]);
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
-  assert.equal(reads.length, 6);
   const tree = 'document.querySelector(".wk-project-tree")';
   const observeTree = async (stage, condition) => {
     try {
@@ -490,7 +486,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
     cursor: read.method.tools_call.arguments.cursor,
   })), [
     { limit: 32, max_bytes: 32768, cursor: undefined },
-    { limit: 32, max_bytes: 32768, cursor: 'fixture-cursor-7' },
+    { limit: 32, max_bytes: 32768, cursor: 'fixture-cursor-' + (before + 2) },
   ]);
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
   refuseWatch = false;

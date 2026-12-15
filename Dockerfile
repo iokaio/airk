@@ -388,6 +388,7 @@ COPY packages/admin/src/help.css ./packages/admin/src/help.css
 COPY packages/admin/src/helpMarkdownView.tsx ./packages/admin/src/helpMarkdownView.tsx
 COPY packages/admin/src/helpText.tsx ./packages/admin/src/helpText.tsx
 COPY packages/admin/src/impact/BrowserImpact.tsx ./packages/admin/src/impact/BrowserImpact.tsx
+COPY packages/admin/src/impact/impactRows.ts ./packages/admin/src/impact/impactRows.ts
 COPY packages/admin/src/jobsAndLogs.tsx ./packages/admin/src/jobsAndLogs.tsx
 COPY packages/admin/src/localScoring.tsx ./packages/admin/src/localScoring.tsx
 COPY packages/admin/src/logs.tsx ./packages/admin/src/logs.tsx
@@ -478,6 +479,7 @@ COPY packages/vscode/scripts/catalog-export-check.mjs ./packages/vscode/scripts/
 COPY packages/vscode/scripts/catalog-management-journey.mjs ./packages/vscode/scripts/catalog-management-journey.mjs
 COPY packages/vscode/src/agentFacts.ts ./packages/vscode/src/agentFacts.ts
 COPY packages/vscode/src/editorWebview/evidenceDesk.ts ./packages/vscode/src/editorWebview/evidenceDesk.ts
+COPY packages/vscode/src/editorWebview/evidencePage.ts ./packages/vscode/src/editorWebview/evidencePage.ts
 COPY packages/vscode/src/generated/i3.d.ts ./packages/vscode/src/generated/i3.d.ts
 COPY packages/vscode/src/management/pageState.ts ./packages/vscode/src/management/pageState.ts
 COPY packages/vscode/src/management/serviceRequestPage.ts ./packages/vscode/src/management/serviceRequestPage.ts

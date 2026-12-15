@@ -34,15 +34,11 @@ import { browseWorkbenchFolders, browserWorkbenchSearch, LineRangeError, type Fo
 import { workbench } from './graphicalWorkbench';
 import { ProjectRecords } from './ProjectRecords';
 import { ProjectRunActivity } from './ProjectRunActivity';
-import type { EvidenceTask } from '../../vscode/src/workbench/evidenceReads';
 
-const legacyEvidence: Record<string, EvidenceTask> = {
-  '#code/symbols': 'airk_symbols', '#code/references': 'airk_references', '#code/outline': 'airk_outline',
-  '#evidence/inspector': 'airk_file_info',
-};
 const reviewMode = (hash: string): 'impact' | 'tests' | 'changes' => hash === '#review/impact' ? 'impact' : hash === '#review/tests' ? 'tests' : 'changes';
 import type { KnownSpace } from './recordBrowser';
 import { admittedReviewItems } from './recordReads';
+import type { QualifiedOrigin } from '../../contracts-gen/i3';
 
 const pageTitle = (id: WorkbenchDestinationId) => WORKBENCH_DESTINATIONS.find(entry => entry.id === id)!.label;
 
@@ -52,7 +48,7 @@ const reviewKey = (review: OpenReview) => review.kind === 'case' ? review.kind :
 const reviewPage = (review: OpenReview): WorkbenchDestinationId =>
   review.kind === 'editorial' && review.flow === 'architecture' && !review.fromRecords ? 'context' : 'records';
 
-type FilePlace = 'search' | 'evidence' | 'context';
+type FilePlace = 'search' | 'evidence' | 'context' | 'activity';
 type OpenedFileState = {
   /** The page that opened the file. It stays there, and its Back button returns to what was on that page. */
   page: FilePlace;
@@ -157,6 +153,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     current === 'activity' && [WORKBENCH_REVIEW_ANCHOR, '#review/impact', '#review/tests'].includes(window.location.hash));
   const [impactMode, setImpactMode] = useState(() => reviewMode(window.location.hash));
   const [access, setAccess] = useState<WriteAccess>({folder:'',enforced:false,readOnly:false});
+  /** Impact is read inside Evidence. It keeps its inputs while the person is back on the page. */
+  const [evidenceImpact, setEvidenceImpact] = useState<'shown' | 'hidden'>();
   const [filesOpen, openFiles] = useState(false);
   const [findingFolders, setFindingFolders] = useState(false);
   const [unindexed, setUnindexed] = useState<UnindexedState>();
@@ -211,7 +209,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       setFindingFolders(false);
       setOutgoing(undefined);
       showContext(initialContextView);setOverLimit(undefined);
-      setCaseActivity(undefined);setTurnReport(undefined);
+      setCaseActivity(undefined);setTurnReport(undefined);setEvidenceImpact(undefined);
     };
     reset();
     return onSessionChange(() => {
@@ -782,6 +780,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     fileOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void openIndexedFile('', file, page, cited);
   }
+  /** Where the original file is on this computer, if its folder is still in the project. */
+  function originalOf(origin: QualifiedOrigin): string | undefined {
+    const folder = project.members.find(member => member.id === origin.index_id)?.roots.find(root => root.id === origin.source_root_id)?.path;
+    return folder && originalLocation(folder, origin.source_relative_path);
+  }
   const contextPage = workbench.ContextPage({
     items: props.items, view: contextView, show: showContext, attached, attach: setAttached, limit: 4096,
     over: overLimit, closeOver: () => setOverLimit(undefined), source: sourceName,
@@ -804,13 +807,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     find: () => props.navigate('evidence'),
     details: item => {
       const { origin, lines, edit, original_text } = item.evidence;
-      const folder = 'index_id' in origin && project.members.find(member => member.id === origin.index_id)?.roots.find(root => root.id === origin.source_root_id)?.path;
       return <details><summary>Details</summary><dl class="reviewed">
         {'index_id' in origin ? <>
           <dt>Folder</dt><dd>{sourceName(item)}</dd>
           <dt>Source</dt><dd>{[origin.source_relative_path, passageLines(lines)].filter(Boolean).join(' · ')}</dd>
           <dt>Indexed version</dt><dd>{indexedVersion(origin.publication.token)}</dd>
-          <dt>Original location</dt><dd>{folder ? originalLocation(folder, origin.source_relative_path) : 'Unavailable'}</dd>
+          <dt>Original location</dt><dd>{originalOf(origin) ?? 'Unavailable'}</dd>
         </> : <><dt>Origin</dt><dd>{item.title}</dd><dt>Scope</dt><dd>{project.name}</dd></>}
         {edit !== 'original' && <><dt>Original excerpt</dt><dd class="wb-compose-text">{original_text}</dd></>}
       </dl>{workbenchPresentation.TechnicalDetails({ value: { origin, lines, text: evidenceText(item.evidence) }, filename: 'airk-context-item.json', label: 'Item as JSON' })}</details>;
@@ -844,10 +846,17 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
           <p>{source.text}</p>
         </section>, <button type="button" onClick={()=>setSource(undefined)}>Close source</button>)}
       </div>
-      {plain && current === 'evidence' && workbench.Card('Evidence desk',
-        <WorkbenchEvidenceScreen key={window.location.hash} port={port} project={project.id} passages={result?.citations ?? []}
-          initialTask={legacyEvidence[window.location.hash]} documentFacts={window.location.hash === '#docs/facts'}
-          checkCitations={window.location.hash === '#evidence/checker'} showHeading={false}/>)}
+      <div class="wk-work" hidden={!plain || current !== 'evidence'}>
+        {fileView?.page === 'evidence' && fileCard}
+        {evidenceImpact && <div hidden={fileView?.page === 'evidence' || evidenceImpact !== 'shown'}>
+          <BrowserImpact key={props.scopeKey} initialScreen="impact" project={project} port={port} onContext={item => props.onContext(item).outcome !== 'full'}
+            openFile={(file, cited) => openCited('evidence', file, cited)} back={() => setEvidenceImpact('hidden')}/></div>}
+        <div hidden={fileView?.page === 'evidence' || evidenceImpact === 'shown'}>
+          <WorkbenchEvidenceScreen port={port} project={project} scopeKey={props.scopeKey} citations={result?.citations ?? []} items={props.items}
+            bookmark={current === 'evidence' ? window.location.hash : ''} add={addToContext} update={updateItem} notAdded={reportNotAdded}
+            openFile={(file, cited) => openCited('evidence', file, cited)} original={originalOf} impact={() => setEvidenceImpact('shown')}
+            showProgress={() => props.navigate('management')}/></div>
+      </div>
       <div class="wk-work" hidden={!plain || current !== 'context'}>
         {fileView?.page === 'context' && fileCard}
         <div hidden={fileView?.page === 'context'}>{contextPage}</div>
@@ -865,7 +874,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         }}>Saved change reviews</button>
         {' '}<a href={RECORD_SETTINGS} target="_blank" rel="noopener">Record settings</a>
         <div hidden={facts}><ProjectRunActivity project={project} visible={plain && current === 'activity' && !facts}/></div>
-        {plain && current === 'activity' && facts && <BrowserImpact key={props.scopeKey} project={project} onContext={item => props.onContext(item).outcome !== 'full'} showHeading={false} initialScreen={impactMode}/>}
+        {facts && fileView?.page === 'activity' && fileCard}
+        {plain && current === 'activity' && facts && <div hidden={fileView?.page === 'activity'}><BrowserImpact key={props.scopeKey} project={project} port={port} onContext={item => props.onContext(item).outcome !== 'full'}
+          openFile={(file, cited) => openCited('activity', file, cited)} initialScreen={impactMode}/></div>}
       </section>
       <div class="wk-work" hidden={!plain || route.view !== 'records'}>
         <ProjectRecords project={project} typeRequest={recordType}

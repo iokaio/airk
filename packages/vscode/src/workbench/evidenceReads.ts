@@ -39,7 +39,7 @@ export function evidenceTaskRequest(task: EvidenceTask, values: Readonly<Record<
     const args: EvidenceInput = { ...EVIDENCE_READS[task][1] };
     for (const [key, label, required] of EVIDENCE_TASKS[task].fields) {
         const value = (values[key] ?? String(args[key] ?? '')).trim();
-        if (!value && required) throw Error('Enter ' + label.toLowerCase() + '.');
+        if (!value && required) throw Error('Enter ' + (/^[aeiou]/i.test(label) ? 'an ' : 'a ') + label.toLowerCase() + '.');
         if (key === 'start_line' || key === 'end_line') {
             const line = Number(value);
             if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(line) || line < 1) throw Error('Enter a positive whole line number.');
@@ -47,7 +47,7 @@ export function evidenceTaskRequest(task: EvidenceTask, values: Readonly<Record<
         } else if (value) args[key] = value; else delete args[key];
     }
     if (Number(args.end_line) < Number(args.start_line)) throw Error('The last line must be at or after the first line.');
-    if (ORIGIN_READS.includes(task) && !index) throw Error('Choose the folder that indexes this file.');
+    if (ORIGIN_READS.includes(task) && !index) throw Error('Choose the folder that holds this file.');
     return { tool: task, arguments: { ...args, ...(index && { index_ids: [index] }),
         ...(task === 'airk_file_info' && { verification: 'report' }) } };
 }
@@ -169,7 +169,8 @@ export async function checkEvidenceCitations(
                     : absentFromIndex(info) ? 'not_found'
                     : Number.isSafeInteger(info.indexed_lines) && citation.endLine > Number(info.indexed_lines) ? 'line_out_of_range'
                     : typeof hash === 'string' ? nativeSavedSourceState(info, hash, publicationOf(info)) : 'unchecked';
-                return { index_id: member.index_id, outcome: member.outcome, state };
+                const refused = object(info?.error)?.code;
+                return { index_id: member.index_id, outcome: member.outcome, state, code: typeof refused === 'string' ? refused : undefined };
             }),
         };
     });

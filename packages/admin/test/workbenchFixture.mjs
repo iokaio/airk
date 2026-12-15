@@ -38,6 +38,10 @@ export async function withWorkbench(path, exercise, answer = () => undefined, ex
       }
       if (operation === 'catalog.page') return catalogPage(body, described);
       if (operation === 'project.describe') described = undefined;
+      if (operation === 'catalog.detail' && described?.catalog_revision) {
+        const { detail } = respond(operation, body);
+        return { detail: { ...detail, revision: described.catalog_revision } };
+      }
       // The project has two indexes, Exporter and Importer.
       if (['project.describe', 'catalog.detail', 'catalog.page', 'files.browse'].includes(operation)) return respond(operation, body);
       if (operation === 'workbench.capabilities') {
