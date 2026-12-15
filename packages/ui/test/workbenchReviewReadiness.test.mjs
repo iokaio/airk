@@ -76,14 +76,16 @@ test('both editorial drafts show their missing inputs beside a disabled review a
     assert.equal(button.props.disabled, true);
     assert.deepEqual(button.children, ['Review draft']);
     const missing = review.feedback.find(child => child?.props?.['aria-label'] === 'Required inputs');
-    assert.deepEqual(missing.children.flat().map(item => item.children[0].children[0]), [
+    const expected = [
       'Enter the question or section.',
       'Describe the first option or current wording.',
       'Describe the alternative or proposed wording.',
       'Enter the decision owner or evidence summary.',
       'Describe the rationale or scope of the evidence.',
       'Choose a governing source from this project.',
-    ]);
+    ];
+    if (flow === 'wording') expected.push('Choose the edited source from this project.');
+    assert.deepEqual(missing.children.flat().map(item => item.children[0].children[0]), expected);
   }
 });
 

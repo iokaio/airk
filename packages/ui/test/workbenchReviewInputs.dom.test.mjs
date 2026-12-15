@@ -220,6 +220,10 @@ test('an editorial save refused because recording is off links to Record setting
   for (const [name, value] of Object.entries({ subject: 'Retry policy', firstText: 'Old', secondText: 'New',
     owner: 'Quinn', rationale: 'Retained evidence', author: 'Tester' })) await user.type(field(name), value);
   await user.choose(field('source'), 'policy');
+  const editedPassage = inputNotice('Choose the edited source from this project.');
+  await user.press(editedPassage);
+  await focus(field('editedSource'));
+  await user.choose(field('editedSource'), 'candidate');
   assert.equal(await browser.evaluate('!!(' + settingsLink + ')'), false);
   await user.press(button('Accept wording'));
   await user.see('window.requests.length === 1');
