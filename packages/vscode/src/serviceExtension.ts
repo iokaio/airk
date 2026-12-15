@@ -18,7 +18,7 @@ import { targetOf } from './airkctl/bootstrap/release';
 import { Airkctl, AirkctlCommandError, DOWNLOAD_URL, errorOf, type AirkctlState } from './airkctl/index';
 import { systemVerifyHost } from './airkctl/verify';
 import { AirkctlExplorerHost, projectRows } from './airkctl/features/explorerHost';
-import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
+import { AdminOpener, desktopFallback, type AdminTarget } from './airkctl/features/adminOpener';
 import { firstUnmet, setupReadiness, type SetupFacts, type SetupRow } from './setupReadiness';
 import type { ManagementSetupView } from './management/pageState';
 import { observeSetupAgent, observeSetupFolder, observeSetupIndex, setupProjectName, SetupObservationReader } from './setupObservation';
@@ -1427,7 +1427,13 @@ export class SplitExtension implements vscode.Disposable {
             this.notifyUnavailable(state);
             return;
         }
-        await this.admin.open(target);
+        try {
+            await this.admin.open(target);
+        } catch (error) {
+            const fallback = desktopFallback(errorOf(error));
+            if (!fallback) throw error;
+            void vscode.window.showErrorMessage(fallback);
+        }
     }
     async startService(): Promise<boolean> {
         if (this.starting) {

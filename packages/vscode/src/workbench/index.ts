@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
 import type { WorkReadClass, WorkbenchExportPage } from '../generated/i3';
-import { errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
+import { AirkctlCommandError, errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
+import { desktopFallback } from '../airkctl/features/adminOpener';
 import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
 import { roleReviews, type RoleReview } from '../workbenchRecordIntents';
 import { manageWorkbenchRecipes } from '../workbenchRecipes';
@@ -110,12 +111,15 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             newTab, discard, stay);
             if (!latest()) return false;
             if (answer === newTab) {
+                const path = '/admin/spaces/' + id + '/workbench/search';
+                const args = ['--path', path];
                 try {
-                    const result = await airkctl.openAdmin(['--path', '/admin/spaces/' + id + '/workbench/search']);
-                    if (result.class !== 'success') throw Error('The new Workbench tab could not be opened.');
+                    const result = await airkctl.openAdmin(args);
+                    if (result.class !== 'success') throw new AirkctlCommandError(['open', ...args], result);
                     return true;
-                } catch {
-                    if (latest()) void vscode.window.showErrorMessage('AIRK: The new Workbench tab could not be opened. Try again.');
+                } catch (error) {
+                    if (latest()) void vscode.window.showErrorMessage(desktopFallback(errorOf(error), path)
+                        ?? 'AIRK: The new Workbench tab could not be opened. Try again.');
                     return false;
                 }
             }

@@ -123,7 +123,16 @@ test('SCR-05 Stay here and Open in a new tab leave an active editor turn alone',
       assert.deepEqual(owner.of('stop'), []);
       assert.deepEqual(owner.of('close_owner'), []);
     }
-    assert.deepEqual(dispatched, [['--path', '/admin/spaces/' + checkoutProject + '/workbench/search']]);
+    const path = '/admin/spaces/' + checkoutProject + '/workbench/search';
+    assert.deepEqual(dispatched, [['--path', path]]);
+    const address = 'http://127.0.0.1:49152' + path;
+    airkctl.openAdmin = async () => ({ class: 'refused', error: {
+      code: 'admin_open_failed', message: 'Could not open the AIRK page on this desktop.\n' + address,
+    } });
+    assert.equal(await open(checkoutProject), false);
+    assert.ok(asked.at(-1)?.message.includes(address));
+    assert.deepEqual(scope.managementSelection().project_ids, [project]);
+    assert.deepEqual(owner.of('stop'), []);
     assert.equal(await browser.evaluate(PANE_SAYS(msg)), true, 'the original turn remains in the conversation');
   }, { control: checkoutCatalog, choose: dialog => dialog.actions.includes(answer) ? answer : undefined });
 });

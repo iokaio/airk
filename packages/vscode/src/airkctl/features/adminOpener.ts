@@ -34,6 +34,16 @@ export function adminArgs(target: AdminTarget): string[] {
         ...(target.showSet !== undefined ? ['--project', target.showSet] : [])];
 }
 
+/** Recover only the clean local bookmark reported by the verified launcher. */
+export function desktopFallback(error: { code: string; message: string }, expectedPath?: string): string | undefined {
+    if (error.code !== 'admin_open_failed') return undefined;
+    const address = error.message.split('\n')[1];
+    if (!address || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/admin\/spaces\/[a-z0-9_/-]+$/.test(address)) return undefined;
+    const url = URL.parse(address);
+    if (!url || (expectedPath !== undefined && url.pathname !== expectedPath)) return undefined;
+    return 'The desktop could not open AIRK. Open this address in a browser signed in to AIRK: ' + address;
+}
+
 export interface AdminOpenerHost {
     open(args: readonly string[]): Promise<InvokeResult>;
     log(line: string): void;

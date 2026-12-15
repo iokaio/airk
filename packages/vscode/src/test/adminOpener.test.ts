@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { ADMIN_PAGES } from '../explorerContracts';
-import { AdminOpener, adminArgs } from '../airkctl/features/adminOpener';
+import { AdminOpener, adminArgs, desktopFallback } from '../airkctl/features/adminOpener';
 import type { InvokeResult } from '../airkctl/session';
 
 const index = 'idx_' + '12'.repeat(16), set = 'prj_' + '34'.repeat(16);
@@ -31,6 +31,16 @@ test('standalone Admin invokes the browser launcher with the reviewed page', asy
     await opener.open({ page: 'index-library', showIndex: index });
     assert.deepEqual(calls, [['--page', 'index-library', '--show-index', index]]);
     assert.deepEqual(logs, ['AIRK Management (index-library) opened in the browser.']);
+});
+
+test('desktop launch recovery only uses a clean local bookmark on desktop refusal', () => {
+    const path = '/admin/spaces/service/manage/overview';
+    const address = 'http://127.0.0.1:49152' + path;
+    const diagnostic = (value: string, code = 'admin_open_failed') => ({ code, message: 'Desktop refused.\n' + value });
+    assert.match(desktopFallback(diagnostic(address), path) ?? '', /127\.0\.0\.1:49152\/admin\/spaces\/service\/manage\/overview/);
+    assert.equal(desktopFallback(diagnostic(address, 'admin_launch_refused')), undefined);
+    assert.equal(desktopFallback(diagnostic(address + '?l=one-time-secret')), undefined);
+    assert.equal(desktopFallback(diagnostic(address), '/admin/spaces/service/manage/help'), undefined);
 });
 
 test('a failed launcher does not retain its stdout', async () => {

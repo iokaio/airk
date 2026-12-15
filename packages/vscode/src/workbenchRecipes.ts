@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { type Airkctl, errorOf } from './airkctl/index';
 import type { AirkctlExplorerHost } from './airkctl/features/explorerHost';
+import { desktopFallback } from './airkctl/features/adminOpener';
 import { AirkctlToolSession } from './airkctl/tools';
 import { AirkctlCommandError } from './airkctl/session';
 import type { RecipeMutation, ReusableReadPlanInputs, SavedQueryInputs } from './generated/i3';
@@ -115,11 +116,18 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         );
         if (choice !== 'Open browser Workbench') return;
         check();
-        const args = ['--path', `/admin/spaces/${project}/workbench/records`];
+        const path = `/admin/spaces/${project}/workbench/records`;
+        const args = ['--path', path];
         try {
             const result = await airkctl.openAdmin(args);
             if (result.class !== 'success') throw new AirkctlCommandError(args, result);
         } catch (cause) {
+            check();
+            const fallback = desktopFallback(errorOf(cause), path);
+            if (fallback) {
+                void vscode.window.showErrorMessage(fallback);
+                return;
+            }
             throw new RecipeHandoffError('service', 'AIRK couldn’t open the browser Workbench. Check the service connection before trying the import again.', cause);
         }
         return;

@@ -324,7 +324,20 @@ pub(crate) fn open_path(
     endpoint: &EndpointDescriptor,
     path: &str,
 ) -> Result<(), ErrorLine> {
-    open_entry(control, endpoint, path, "").map(|_| ())
+    open_entry(control, endpoint, path, "")
+        .map(|_| ())
+        .map_err(|error| saved_path_feedback(error, || clean_bookmark(endpoint, path, "")))
+}
+
+/// A desktop launch error arrives after the service accepted the path.
+fn saved_path_feedback(mut error: ErrorLine, address: impl FnOnce() -> String) -> ErrorLine {
+    if error.code == "admin_open_failed" {
+        error.message = format!(
+            "Could not open the AIRK page on this desktop.\n{}\nOpen this address in a browser signed in to AIRK.",
+            address()
+        );
+    }
+    error
 }
 
 fn open_entry(
@@ -587,6 +600,21 @@ mod tests {
         assert_eq!(
             open_feedback(address, false, || Err(unavailable.clone())).unwrap_err(),
             unavailable
+        );
+    }
+
+    #[test]
+    fn a_saved_path_launch_failure_prints_the_clean_address_after_admission() {
+        let bookmark = "http://127.0.0.1:49152/admin/spaces/prj_12121212121212121212121212121212/workbench/search";
+        let failure = saved_path_feedback(failed("admin_open_failed", "handler failed"), || {
+            bookmark.into()
+        });
+        assert_eq!(failure.code, "admin_open_failed");
+        assert_eq!(failure.message.lines().nth(1), Some(bookmark));
+        let refused = failed("admin_launch_refused", "path was refused");
+        assert_eq!(
+            saved_path_feedback(refused.clone(), || panic!("refused route was not admitted")),
+            refused
         );
     }
 
