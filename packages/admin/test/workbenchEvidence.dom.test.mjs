@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
+import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { exporterText, indexes, project, respond, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { MAIN_BUTTON, MENU_ENTRY, NAME_OF, passages, withWorkbench } from './workbenchFixture.mjs';
@@ -55,13 +56,16 @@ test('Evidence says what it found, opens a verified passage under its result and
   const api = service();
   await withWorkbench(page, async ({ browser, user }) => {
     await user.see(HAS('Enter a search query.'));
+    await captureScene(browser, 'browser-evidence-empty');
     assert.equal(await browser.evaluate(`${SUBMIT}.disabled`), true, 'nothing can be read without a query');
     await find(user);
     await user.see(HAS('2 matches · 2 of 2 selected folders'));
+    await captureScene(browser, 'browser-evidence');
     assert.equal(await browser.evaluate(LACKS('Partial coverage')), true);
     assert.deepEqual(api.of('airk_search').map(call => call.args.query), ['payout date']);
     await user.press(CARD(0, 'Inspect passage'));
     await user.see(CARD_HAS(0, 'Verified against indexed version 1 · lines 88–89'));
+    await captureScene(browser, 'browser-inspect');
     const read = api.of('airk_read_file')[0];
     assert.deepEqual([read.args.path, read.args.revision, read.args.start_line, read.args.end_line], ['src/csv.rs', exporter.publication.token, 88, 89]);
     assert.equal(await browser.evaluate(`(${CARDS})[0].querySelector('.passage pre').textContent`), exporterText);
@@ -94,8 +98,10 @@ test('a passage pinned while it is being added is read once and kept once, pinne
       await find(user);
       await user.press(CARD(0, '+ Add to context'));
       await user.see(CARD_HAS(0, 'Adding passage to context…'));
+      await captureScene(browser, 'browser-adding');
       await user.press(CARD(0, 'Pin to brief'));
       await user.see(CARD_HAS(0, 'Pinned when added'));
+      await captureScene(browser, 'browser-adding-pinned');
       hold.resolve();
       await user.see(`${CARD_HAS(0, 'Pinned')} && ${COUNT(1)} && !!${CARD(0, '✓ In context · Remove')}`);
       assert.equal(api.of('airk_read_file').length, 1);
@@ -116,7 +122,7 @@ test('an add that ends after another read is kept, and one that failed can be tr
     if (n === 2) return refused(body, { code: 'revision_unavailable', message: 'revision is gone' });
     return undefined;
   } });
-  await withWorkbench(page, async ({ user }) => {
+  await withWorkbench(page, async ({ browser, user }) => {
     try {
       await find(user);
       await user.press(CARD(0, '+ Add to context'));
@@ -127,6 +133,7 @@ test('an add that ends after another read is kept, and one that failed can be tr
       await user.see(COUNT(1));
       await user.press(CARD(1, '+ Add to context'));
       await user.see(CARD_HAS(1, 'AIRK could not read this excerpt from indexed version 2. Search again or retry the read.'));
+      await captureScene(browser, 'browser-add-failed');
       await user.press(CARD(1, 'Retry add'));
       await user.see(COUNT(2));
     } finally { hold.resolve(); }
@@ -141,6 +148,7 @@ test('a failed read keeps the question and the previous result, and Retry asks t
     await user.see(HAS('1 match · 1 of 1 selected folder'));
     await find(user, 'second question');
     await user.see(`${HAS('AIRK could not read Exporter.')} && ${HAS('The previous result is still shown.')} && ${HAS('Previous result')}`);
+    await captureScene(browser, 'browser-evidence-failed');
     assert.equal(await browser.evaluate(`(${FIELD('Search query')}).value`), 'second question');
     assert.equal(await browser.evaluate(HAS('project_capacity_busy')), false);
     await user.press(MAIN_BUTTON('Retry'));
@@ -161,6 +169,7 @@ test('Continue results reads the next page by its cursor, and folders that were 
   await withWorkbench(page, async ({ browser, user }) => {
     await find(user);
     await user.see(HAS('1 of 2 selected folders searched.'));
+    await captureScene(browser, 'browser-partial');
     assert.equal(await browser.evaluate(`document.querySelectorAll('main .coverage').length`), 1);
     await user.press(MAIN_BUTTON('Continue results'));
     await user.see(`(${CARDS}).length === 2 && (${CARDS})[1].innerText.includes('a later passage') && ${HAS('2 matches')}`);
@@ -191,19 +200,24 @@ test('Check citation says whether the passage still holds, and what can be done 
     await find(user);
     await user.press(CARD(0, 'Check citation'));
     await user.see(`document.activeElement?.textContent === 'Check citation' && (${FIELD('Passage to check')}).selectedOptions[0].textContent.includes('lines 88–89')`);
+    await captureScene(browser, 'browser-citation-form');
     await user.press(`document.querySelector('main section[aria-label="Check citation"] button[type=submit]')`);
     await user.see(HAS('The current file differs from the indexed version.'));
+    await captureScene(browser, 'browser-citation-differs');
     assert.equal(await browser.evaluate(`${checked}.querySelector('pre').textContent`), exporterText, 'the indexed passage stays on view');
     await user.press(MAIN_BUTTON('Check citation again'));
     await user.see(`${HAS('This version is no longer available. Search the folder again to obtain a current citation.')} && !!${MAIN_BUTTON('Search the folder')}`);
+    await captureScene(browser, 'browser-citation-failed');
     await user.press(MAIN_BUTTON('Back to Evidence'));
     await user.see(`${HAS('2 matches')} && document.activeElement?.textContent === 'Find evidence'`);
     await user.press(CARD(0, 'Check citation'));
     await user.press(`document.querySelector('main section[aria-label="Check citation"] button[type=submit]')`);
     await user.see(HAS('Citation verified against indexed version 1.'));
+    await captureScene(browser, 'browser-citation-ok');
     assert.deepEqual(api.of('airk_file_info').map(call => [call.args.path, call.args.revision, call.indexes]), Array(3).fill(['src/csv.rs', exporter.publication.token, [exporter.id]]));
     await user.press(MAIN_BUTTON('Open file'));
     await user.see(`document.querySelector('main section[aria-label="Indexed file"]')?.innerText.includes('src/csv.rs')`);
+    await captureScene(browser, 'browser-file');
     await user.press(MAIN_BUTTON('Back to Evidence'));
     await user.see(checked);
   }, api.answer);
@@ -216,6 +230,7 @@ test('a report is checked for every citation in it, in the folder that was chose
     await user.type(FIELD('Report text'), 'See src/csv.rs:88-89 and src/old.rs:4');
     await user.press(`document.querySelector('main section[aria-label="Check citation"] button[type=submit]')`);
     await user.see(`document.querySelectorAll('main section[aria-label="Citation checks"] li').length === 2`);
+    await captureScene(browser, 'browser-citation-report');
     assert.deepEqual(api.of('airk_file_info').map(call => [call.args.path, call.indexes]), [['src/csv.rs', [exporter.id]], ['src/old.rs', [exporter.id]]]);
     const said = await browser.evaluate(`document.querySelector('main section[aria-label="Citation checks"]').innerText`);
     assert.match(said, /src\/csv\.rs:88 · Exporter · /);
@@ -242,6 +257,7 @@ test('a file task asks for its folder before anything is sent, and takes the fil
     await user.choose(FIELD('Task'), 'airk_outline');
     await user.type(FIELD('Indexed file path'), 'src/csv.rs');
     await user.see(HAS('Choose the folder that holds this file.'));
+    await captureScene(browser, 'browser-evidence-picker');
     assert.equal(await browser.evaluate(`${SUBMIT}.disabled`), true);
     await user.choose(FIELD('Task'), 'airk_search');
     await find(user);
@@ -258,10 +274,11 @@ test('a search without matches names the folders that were searched', options, a
     packet.members.forEach(member => { member.result.structuredContent.hits = []; });
     packet.ranking = [];
   }) });
-  await withWorkbench(page, async ({ user }) => {
+  await withWorkbench(page, async ({ browser, user }) => {
     await user.choose(FIELD('Folder'), exporter.id);
     await find(user);
     await user.see(HAS('No passages found Exporter was searched for “payout date”. Change the query or select a different folder.'));
+    await captureScene(browser, 'browser-evidence-no-match');
   }, api.answer);
 });
 
@@ -287,6 +304,7 @@ test('a read that ends after the folders changed shows nothing, and the question
     try {
       await find(user);
       await user.see(HAS('Finding passages in the selected folders…'));
+      await captureScene(browser, 'browser-evidence-loading');
       one = true;
       await user.press(MENU_ENTRY('Management'));
       await user.press(MAIN_BUTTON('Refresh project'));
@@ -323,10 +341,12 @@ test('Impact names the related files and why, opens one from its indexed version
     await user.see(HAS('2 matches'));
     await user.press(MAIN_BUTTON('Impact and agent facts'));
     await user.see(HAS('To review your working tree directly, open this project in VS Code.'));
+    await captureScene(browser, 'browser-impact');
     await user.choose(FIELD('Folder'), exporter.id);
     await user.type(FIELD('Review pasted changes'), 'src/csv.rs');
     await user.press(MAIN_BUTTON('Read impact'));
     await user.see(HAS('2 related files found. Importer was outside this read scope.'));
+    await captureScene(browser, 'browser-impact-result');
     const table = 'document.querySelector("main table[aria-label=\'Related files\']")';
     assert.deepEqual(await browser.evaluate(`[...${table}.tBodies[0].rows].map(row => [row.cells[0].innerText, row.cells[1].innerText, !!row.querySelector('button')])`), [
       ['src/importer.rs:88–89 · import_rows', 'Uses the payout writer', true],
@@ -352,6 +372,7 @@ test('Impact says that its checks are off and where to turn them on, and keeps t
     await user.type(FIELD('Review pasted changes'), 'src/csv.rs');
     await user.press(MAIN_BUTTON('Read impact'));
     await user.see(HAS('Impact checks are off for Exporter. In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.'));
+    await captureScene(browser, 'browser-impact-refused');
     assert.equal(await browser.evaluate(`(${FIELD('Review pasted changes')}).value`), 'src/csv.rs');
     assert.equal(await browser.evaluate(HAS('tool_disabled')), false);
   }, api.answer);

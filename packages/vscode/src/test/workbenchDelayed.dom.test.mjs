@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { captureFixturePage } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { indexes, namespace, passages, project, query, respond, revision, workspace } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import {
@@ -1534,6 +1535,7 @@ test('26e. an excerpt stays hidden until AIRK confirms its folder, and comes bac
       assert.deepEqual(await browser.evaluate(`[...${ENTRY('Exporter')}.querySelectorAll('button')].map(el => el.textContent.trim())`), ['Pin', 'Remove item']);
     };
     await user.see(WORK_SAYS('Checking that this window can still read these items…'));
+    await captureScene(browser, 'editor-excerpts-checking');
     await hiddenNow();
     assert.match(await browser.evaluate(`${ENTRY('Exporter')}.querySelector('h2').textContent`), /Edited/);
     await user.press(PANE_BUTTON('Context (2)'));
@@ -1541,6 +1543,7 @@ test('26e. an excerpt stays hidden until AIRK confirms its folder, and comes bac
 
     gate.resolve(BUSY);
     await user.see(`${WORK_SAYS('AIRK could not confirm that this window can still read these items.')} && !!${WORK_BUTTON('Check again')}`);
+    await captureScene(browser, 'editor-excerpts-unconfirmed');
     await hiddenNow();
     const named = panel.posted.slice(before).filter(row => row.state).map(row => row.state.composer.items.map(item => item.text + item.originalText).join(''));
     assert.deepEqual([...new Set(named)], [''], 'no state between the change and the answer carries an excerpt');

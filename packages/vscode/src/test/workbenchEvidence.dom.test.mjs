@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { exporterText, indexes, namespace, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { ownerChannel, readReply, refused, toolResult, withEditor } from './editorFixture.mjs';
 import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, NAME_OF, searchFor, waitUntil, WORK_BUTTON, WORK_SAYS } from './editorPerson.mjs';
@@ -67,13 +68,16 @@ test('Evidence reads the folders of the project, opens a verified passage under 
   await withEditor(async ({ browser, user, reads, opened, panel }) => {
     await openEvidence(user);
     await user.see(HAS('Enter a search query.'));
+    await captureScene(browser, 'editor-evidence-empty');
     assert.equal(await browser.evaluate(`${SUBMIT}.disabled`), true, 'nothing can be read without a query');
     await find(user);
     await user.see(HAS('3 matches · 3 of 3 selected folders'));
+    await captureScene(browser, 'editor-evidence');
     const [search] = reads.filter(read => read.tool === 'airk_search');
     assert.deepEqual([search.args.query, search.args.project_ids, search.args.index_ids], [query, [project], indexes.map(index => index.id)]);
     await user.press(CARD(0, 'Inspect passage'));
     await user.see(CARD_HAS(0, 'Verified against indexed version 1 · lines 88–89'));
+    await captureScene(browser, 'editor-inspect');
     const passage = reads.find(read => read.tool === 'airk_read_file').args;
     assert.deepEqual([passage.path, passage.revision, passage.start_line, passage.end_line, passage.index_ids], ['src/csv.rs', exporter.publication.token, 88, 89, [exporter.id]]);
     assert.equal(await browser.evaluate(`(${CARDS})[0].querySelector('.passage pre').textContent`), exporterText);
@@ -133,8 +137,10 @@ test('a passage on view in Search and in Evidence is read once and kept once, pi
       await find(user);
       await user.press(CARD(0, '+ Add to context'));
       await user.see(CARD_HAS(0, 'Adding passage to context…'));
+      await captureScene(browser, 'editor-adding');
       await user.press(CARD(0, 'Pin to brief'));
       await user.see(CARD_HAS(0, 'Pinned when added'));
+      await captureScene(browser, 'editor-adding-pinned');
       hold.resolve();
       await user.see(`${CONTEXT_COUNT(1)} && !!${CARD(0, '✓ In context · Remove')} && ${CARD_HAS(0, 'Pinned')}`);
       assert.equal(api.of('airk_read_file').length, 1, 'one read');
@@ -151,11 +157,12 @@ test('a passage on view in Search and in Evidence is read once and kept once, pi
 
 test('an add that failed stays on its row and can be tried again', options, async () => {
   const api = service({ airk_read_file: (args, n) => n === 1 ? refused('revision_unavailable', 'The indexed version is gone.') : undefined });
-  await withEditor(async ({ user }) => {
+  await withEditor(async ({ browser, user }) => {
     await openEvidence(user);
     await find(user);
     await user.press(CARD(1, '+ Add to context'));
     await user.see(`${CARD_HAS(1, 'The indexed version is gone.')} && !!${CARD(1, 'Retry add')}`);
+    await captureScene(browser, 'editor-add-failed');
     await user.press(CARD(1, 'Retry add'));
     await user.see(`${CONTEXT_COUNT(1)} && !!${CARD(1, '✓ In context · Remove')}`);
   }, { answer: api.answer });
@@ -172,6 +179,7 @@ test('a failed read keeps the question and the previous result, and Retry asks t
     await user.see(HAS('1 match · 1 of 1 selected folder'));
     await find(user, 'second question');
     await user.see(`${HAS('AIRK could not read Exporter.')} && ${HAS('The previous result is still shown.')} && ${HAS('Previous result')}`);
+    await captureScene(browser, 'editor-evidence-failed');
     assert.equal(await browser.evaluate(HAS('project_capacity_busy')), false);
     await user.press(WORK_BUTTON('Retry'));
     await waitUntil(() => api.of('airk_search').length === 3, 'the read is tried again');
@@ -200,6 +208,7 @@ test('Continue results reads the next page by its cursor and keeps an open passa
     await openEvidence(user);
     await find(user);
     await user.see(`${HAS('1 of 3 selected folders searched.')} && ${HAS('1 match · 1 of 3 selected folders')}`);
+    await captureScene(browser, 'editor-partial');
     assert.equal(await browser.evaluate(`document.querySelectorAll('main .wk-evidence-page .coverage').length`), 1);
     await user.press(CARD(0, 'Inspect passage'));
     await user.see(CARD_HAS(0, 'Verified passage'));
@@ -221,16 +230,20 @@ test('Check citation says whether the passage still holds, and what can be done 
     await find(user);
     await user.press(CARD(0, 'Check citation'));
     await user.see(`document.activeElement?.textContent === 'Check citation' && (${FIELD('Passage to check')}).selectedOptions[0].textContent.includes('lines 88–89')`);
+    await captureScene(browser, 'editor-citation-form');
     await user.press(CHECK);
     await user.see(HAS('The current file differs from the indexed version.'));
+    await captureScene(browser, 'editor-citation-differs');
     assert.equal(await browser.evaluate(`${checked}.querySelector('pre').textContent`), exporterText, 'the indexed passage stays on view');
     await user.press(WORK_BUTTON('Check citation again'));
     await user.see(`${HAS('This version is no longer available. Search the folder again to obtain a current citation.')} && !!${WORK_BUTTON('Search the folder')}`);
+    await captureScene(browser, 'editor-citation-failed');
     await user.press(WORK_BUTTON('Back to Evidence'));
     await user.see(`${HAS('3 matches')} && document.activeElement?.textContent === 'Find evidence'`);
     await user.press(CARD(0, 'Check citation'));
     await user.press(CHECK);
     await user.see(HAS('Citation verified against indexed version 1.'));
+    await captureScene(browser, 'editor-citation-ok');
     assert.deepEqual(api.of('airk_file_info').map(args => [args.path, args.revision, args.index_ids]), Array(3).fill(['src/csv.rs', exporter.publication.token, [exporter.id]]));
     await user.press(WORK_BUTTON('Open file'));
     await waitUntil(() => opened.length === 1, 'the checked file opens');
@@ -251,6 +264,7 @@ test('a report is checked for every citation in it, and a passage of the last se
     await user.type(FIELD('Report text'), 'See src/csv.rs:88-89 and src/old.rs:4');
     await user.press(CHECK);
     await user.see(`document.querySelectorAll('main section[aria-label="Citation checks"] li').length === 2`);
+    await captureScene(browser, 'editor-citation-report');
     assert.deepEqual(api.of('airk_file_info').map(args => [args.path, args.index_ids]), [['src/csv.rs', [exporter.id]], ['src/old.rs', [exporter.id]]]);
     assert.match(await browser.evaluate(`document.querySelector('main section[aria-label="Citation checks"]').innerText`), /src\/old\.rs:4 · Exporter · .*missing/i);
   }, { answer: api.answer });
@@ -263,10 +277,12 @@ test('a file task takes the file that was used last, and a folder that is not op
     await user.choose(FIELD('Task'), 'airk_outline');
     await user.type(FIELD('Indexed file path'), 'src/csv.rs');
     await user.see(HAS('Choose the folder that holds this file.'));
+    await captureScene(browser, 'editor-evidence-picker');
     assert.equal(await browser.evaluate(`${SUBMIT}.disabled`), true);
     await user.choose(FIELD('Task'), 'airk_search');
     await find(user);
     await user.see(`${CARD_HAS(0, 'This folder is not open in this VS Code window.')} && ${CARD(0, 'Open file')}.disabled`);
+    await captureScene(browser, 'editor-file-not-open');
     await user.press(CARD(1, 'Inspect passage'));
     await user.see(CARD_HAS(1, 'Verified passage'));
     await user.choose(FIELD('Task'), 'airk_read_file');
@@ -282,6 +298,7 @@ test('a read that ends after the folders changed shows nothing, and the question
       await openEvidence(user);
       await find(user);
       await user.see(HAS('Finding passages in the selected folders…'));
+      await captureScene(browser, 'editor-evidence-loading');
       session.scopeSelect = async asked => ({ status: 'scope', scope_identity: '86'.repeat(32), catalog_revision: asked.expected_catalog_revision, expires_at_ms: Date.now() + 3_600_000 });
       await scope.applyManagementSelection({ project_ids: [project], index_ids: [importer.id] }, { namespace, revision });
       await user.see(`!${SUBMIT}.disabled && (${FIELD('Search query')}).value === ${JSON.stringify(query)}`);
@@ -299,11 +316,13 @@ test('without folders or a running service Evidence keeps the question and offer
     await user.press(MENU_ENTRY('Evidence'));
     await user.type(FIELD('Search query'), 'retry limit');
     await user.see(`${HAS('Choose folders for this window first.')} && ${SUBMIT}.disabled`);
+    await captureScene(browser, 'editor-evidence-noscope');
     await user.press(WORK_BUTTON('Choose folders for this window'));
     await waitUntil(() => executed.some(row => row.command === 'airk.management2.workspace'), 'the folder choice opens');
     step.id = 'start';
     for (const run of listeners) run();
     await user.see(`${HAS('AIRK Service is stopped.')} && ${HAS('Start AIRK Service to read evidence.')} && ${SUBMIT}.disabled`);
+    await captureScene(browser, 'editor-evidence-stopped');
     assert.equal(await browser.evaluate(`(${FIELD('Search query')}).value`), 'retry limit');
     await user.press(WORK_BUTTON('Service and recovery'));
     await waitUntil(() => executed.some(row => row.command === 'airk.management2.service'), 'the Service page opens');

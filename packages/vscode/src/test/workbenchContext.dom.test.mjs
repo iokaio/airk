@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { exporterText, indexes, namespace, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { ownerChannel, readReply, refused, toolResult, withEditor, withEditorTurns } from './editorFixture.mjs';
 import {
@@ -40,6 +41,7 @@ test('each excerpt control changes only the draft, and the preview carries exact
     await addPassages(user, query, ['Exporter']);
     await openContext(user);
     await user.see(`${WORK_SAYS('1 in context · 0 removed · 0 pinned')} && ${WORK_SAYS('1 from search')}`);
+    await captureScene(browser, 'editor-context');
     assert.equal(await browser.evaluate(WORK_SAYS('Compare sources')), false);
     const area = `(${ENTRIES})[0].querySelector('textarea')`, passages = () => reads.filter(row => row.tool === 'airk_read_file').length, before = passages();
     await user.press(IN_ENTRY(0, 'Edit excerpt'));
@@ -48,30 +50,38 @@ test('each excerpt control changes only the draft, and the preview carries exact
     assert.equal(await user.see(ENTRY_TEXT(0)), exporterText);
     await user.press(IN_ENTRY(0, 'Edit excerpt'));
     await user.type(area, 'The date comes last.');
+    await captureScene(browser, 'editor-edit');
     await user.press(IN_ENTRY(0, 'Save excerpt'));
     await user.see(`${WORK_SAYS('Excerpt saved in this draft.')} && ${ENTRY_TEXT(0)} === 'The date comes last.'`);
+    await captureScene(browser, 'editor-edited');
     for (const label of ['Restore original excerpt', 'Open file', 'Pin', 'Remove item', 'Trim excerpt', 'Edit excerpt']) {
       assert.equal(await browser.evaluate(`Boolean(${IN_ENTRY(0, label)})`), true, label + ' stays on an edited item');
     }
     await user.press(IN_ENTRY(0, 'Pin'));
     await user.see(WORK_SAYS('Pinned in context.'));
+    await captureScene(browser, 'editor-pinned');
     await user.type(MESSAGE_BOX, 'Check it.');
     await user.press(PREVIEW);
     await user.see(`!!${REVIEW} && ${WORK_SAYS('The date comes last.')}`);
+    await captureScene(browser, 'editor-attachment');
     assert.deepEqual(owner.of('prepare_turn')[0].draft.evidence.map(({ edit, pinned, removed }) => ({ edit, pinned, removed })),
       [{ edit: { replace: 'The date comes last.' }, pinned: true, removed: false }]);
     await user.press(WORK_BUTTON('Edit selection'));
     await user.press(IN_ENTRY(0, 'Restore original excerpt'));
     await user.see(`${WORK_SAYS('Original excerpt restored.')} && ${ENTRY_TEXT(0)} === ${JSON.stringify(exporterText)}`);
+    await captureScene(browser, 'editor-restored-text');
     await user.press(IN_ENTRY(0, 'Trim excerpt'));
     await user.press(IN_ENTRY(0, 'Keep selection'));
     await user.see(WORK_SAYS('Select text in the original excerpt.'));
+    await captureScene(browser, 'editor-trim');
     const first = await selectWord(browser, user, area);
     assert.ok(first && first !== exporterText && exporterText.includes(first), 'a part of the excerpt is selected');
     await user.press(IN_ENTRY(0, 'Keep selection'));
     await user.see(`${WORK_SAYS('Selection kept in this draft.')} && ${ENTRY_TEXT(0)} === ${JSON.stringify(first)}`);
+    await captureScene(browser, 'editor-trimmed');
     await user.press(IN_ENTRY(0, 'Unpin'));
     await user.see(`${WORK_SAYS('Unpinned. The passage is still in context.')} && ${WORK_SAYS('1 in context · 0 removed · 0 pinned')}`);
+    await captureScene(browser, 'editor-unpinned');
     await user.press(PREVIEW);
     await waitUntil(() => owner.of('prepare_turn').length === 2, 'the trimmed excerpt is prepared');
     const [item] = owner.of('prepare_turn')[1].draft.evidence;
@@ -95,6 +105,7 @@ test('Remove, Restore and Forget keep the filter, and only active items go to th
     await user.see(`(${ENTRIES}).length === 1`);
     await user.press(IN_ENTRY(0, 'Remove item'));
     await user.see(`${WORK_SAYS(title + ' removed.')} && ${WORK_SAYS('2 in context · 1 removed · 0 pinned')}`);
+    await captureScene(browser, 'editor-removed');
     assert.equal(await browser.evaluate(`${FILTER('Pinned')}.getAttribute('aria-current')`), 'true', 'the filter stays after Remove');
     await user.type(MESSAGE_BOX, 'Check it.');
     await user.press(PREVIEW);
@@ -108,15 +119,18 @@ test('Remove, Restore and Forget keep the filter, and only active items go to th
     await user.press(FILTER('Removed'));
     await user.press(`document.querySelector('main .wk-context-removed button')`);
     await user.see(`${WORK_SAYS(title + ' restored to context.')} && (${ENTRIES}).length === 3`);
+    await captureScene(browser, 'editor-restored');
     await user.press(IN_ENTRY(2, 'Remove item'));
     await user.press(FILTER('Removed'));
     await user.press(WORK_BUTTON('Forget removed items'));
     await user.see(WORK_SAYS('Forget 1 removed item?'));
+    await captureScene(browser, 'editor-forget');
     await user.press(WORK_BUTTON('Cancel'));
     await user.see(WORK_SAYS('2 in context · 1 removed'));
     await user.press(WORK_BUTTON('Forget removed items'));
     await user.press(WORK_BUTTON('Forget removed items'));
     await user.see(`${WORK_SAYS('Removed items forgotten.')} && ${WORK_SAYS('2 in context · 0 removed · 0 pinned')}`);
+    await captureScene(browser, 'editor-forgot');
   });
 });
 
@@ -143,11 +157,14 @@ test('128 active and 32 removed items: an add and a restore are refused, and one
     await openContext(user);
     await user.press(FILTER('Removed'));
     await user.see(WORK_SAYS('128 in context · 32 removed · 0 pinned'));
+    await captureScene(browser, 'editor-cap');
     assert.equal(await browser.evaluate(`document.querySelectorAll('main .wk-context-removed button:disabled').length`), 32);
     assert.match(await browser.evaluate(`document.querySelector('main .wk-context-removed li').innerText`), /Screen 001/);
     await user.press(WORK_BUTTON('View active items'));
+    await captureScene(browser, 'editor-cap-active');
     await user.press(IN_ENTRY(0, 'Remove item'));
     await user.see(`${WORK_SAYS('The oldest removed item was forgotten.')} && ${WORK_SAYS('127 in context · 32 removed · 0 pinned')}`);
+    await captureScene(browser, 'editor-slot');
     await user.press(FILTER('Removed'));
     assert.equal(await browser.evaluate(`document.querySelector('main .wk-context-removed').innerText.includes('Screen 001')`), false);
     await user.press(`document.querySelector('main .wk-context-removed button')`);
@@ -155,8 +172,10 @@ test('128 active and 32 removed items: an add and a restore are refused, and one
     await user.press(FILTER('Removed'));
     await user.press(WORK_BUTTON('Forget removed items'));
     await user.see(`${WORK_SAYS('Forget 31 removed items?')} && ${WORK_SAYS('Your 128 active items stay attached.')}`);
+    await captureScene(browser, 'editor-forget-cap');
     await user.press(WORK_BUTTON('Forget removed items'));
     await user.see(`${WORK_SAYS('31 removed items forgotten.')} && ${WORK_SAYS('128 in context · 0 removed · 0 pinned')}`);
+    await captureScene(browser, 'editor-forgot-cap');
   });
 });
 
@@ -174,6 +193,7 @@ test('the evidence limit marks its own field when the number is not allowed, and
       await user.type(LIMIT, value);
       await user.key('Tab');
       await user.see(`${LIMIT}.getAttribute('aria-invalid') === 'true' && ${WORK_SAYS('Enter a number from 4 to 32.')}`);
+      await captureScene(browser, 'editor-limit-invalid');
     }
     await user.see(`${PREVIEW}.disabled && ${PANE_SAYS('Correct the evidence attachment limit on the Context page.')}`);
     assert.equal(await browser.evaluate(WORK_SAYS('The Workbench request is invalid or exceeds its byte limit.')), false);
@@ -204,6 +224,7 @@ test('pinned evidence over the limit opens Context with the size of each item, a
     await user.type(MESSAGE_BOX, 'Check it.');
     await user.press(PREVIEW);
     await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('Pinned evidence needs 4,318 bytes. This turn allows 4,096 bytes.')} && ${WORK_SAYS('You can also raise the limit above.')}`);
+    await captureScene(browser, 'editor-over-limit');
     const [evidence] = owner.of('prepare_turn')[0].draft.evidence;
     const size = Buffer.byteLength(JSON.stringify({ origin: evidence.origin, lines: evidence.lines, state: 'original', text: evidence.original_text }));
     await user.see(WORK_SAYS(size.toLocaleString('en-US') + ' bytes in the attachment'));
@@ -233,6 +254,7 @@ test('a turn that is too large for one request to AIRK stays here, says which li
     await user.type(MESSAGE_BOX, 'Check both.');
     await user.press(PREVIEW);
     await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('VS Code can send 192 KB at once.')} && ${PANE_SAYS('VS Code can send 192 KB at once.')}`);
+    await captureScene(browser, 'editor-request-limit');
     const said = await browser.evaluate('document.querySelector("main section[aria-label=\'Outgoing evidence\'] [role=status]").innerText');
     const size = Number(/^This turn needs ([\d.]+) KB to prepare\./.exec(said)?.[1]);
     assert.ok(size > 195 && size < 199, said);
@@ -299,6 +321,7 @@ test('Open file opens the source editor at the cited line of a held item after a
     changed = true;
     await user.press(IN_ENTRY(0, 'Open file'));
     await user.see(`(${ENTRIES})[0].innerText.includes('The service is busy.') && !${IN_ENTRY(0, 'Open file')}.disabled`);
+    await captureScene(browser, 'editor-open-failed');
     assert.equal(opened.length, 1);
     assert.equal(await browser.evaluate(ENTRY_TEXT(0)), exporterText, 'the excerpt stays');
   }, {
@@ -377,6 +400,7 @@ test('earlier messages are offered only after a finished turn, and the kept ones
     await user.see(row('previous answer'));
     await user.check(row('Keep my previous question'));
     await user.see(`document.querySelector('#project-chat .earlier').innerText.includes('Which pages use it?')`);
+    await captureScene(browser, 'editor-curate');
     await user.press(PANE_BUTTON('Done'));
     await user.see(`!document.querySelector('#project-chat .earlier')`);
     await user.type(MESSAGE_BOX, 'And now?');
@@ -427,6 +451,7 @@ test('a change of the window’s folders keeps the message, takes the old items 
     await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled === false`);
     await regrant(scope, session, { project_ids: [project], index_ids: [importer.id] }, '84');
     await user.see(WORK_SAYS("The window's folders changed. Your message was kept; 1 context item from the old folders was removed."));
+    await captureScene(browser, 'editor-scope-changed');
     assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), 'Which row writes the date?');
     assert.equal(await browser.evaluate(`!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled !== false`), true, 'the old preview cannot be sent');
     assert.equal(owner.of('send').length, 0);
@@ -446,6 +471,7 @@ test('an add whose folder leaves the window while it is read never enters Contex
       await waitUntil(() => gates.length === 1, 'the add reads its passage');
       await regrant(scope, session, { project_ids: [project], index_ids: [importer.id] }, '85');
       await user.see(`${WORK_SAYS('Not added to context:')} && ${WORK_SAYS('The folders of this window changed.')}`);
+      await captureScene(browser, 'editor-add-left-window');
       gates[0].resolve();
       await user.press(MENU_ENTRY('Context'));
       await user.see(WORK_SAYS('0 in context · 0 removed · 0 pinned'));

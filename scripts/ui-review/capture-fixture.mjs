@@ -64,3 +64,13 @@ export async function captureFixturePage(browser, { origin, directory, scene, fu
   }
   return paths;
 }
+
+/**
+ * Capture the whole page that a DOM test has brought to a state of the drawing. This does nothing unless
+ * AIRK_WORKBENCH_CAPTURE_DIRECTORY names a checked directory, so an ordinary test run takes no images.
+ */
+export async function captureScene(browser, scene) {
+  const directory = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
+  if (!directory) return [];
+  return await captureFixturePage(browser, { origin: await browser.evaluate('location.origin'), directory, scene, fullPage: true });
+}

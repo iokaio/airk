@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { indexes, project, query, revision, scopeIdentity, workspace } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { readReply, refused, toolResult, withEditor } from './editorFixture.mjs';
 import { CONTEXT_COUNT, MENU_ENTRY, NAME_OF, waitUntil, WORK_BUTTON, WORK_SAYS } from './editorPerson.mjs';
@@ -63,8 +64,10 @@ test('the changed files of Git are read in the chosen folder, and a related file
     await openImpact(user);
     assert.equal(await browser.evaluate(`${WORK_BUTTON('Review working tree')}.disabled`), true, 'a folder comes first');
     await user.choose(FIELD('Folder'), exporter.id);
+    await captureScene(browser, 'editor-impact');
     await user.press(WORK_BUTTON('Review working tree'));
     await user.see(WORK_SAYS('2 related files found. Importer and Payments were outside this read scope.'));
+    await captureScene(browser, 'editor-impact-result');
     assert.deepEqual(api.of('review_changes').map(args => [args.view, args.input]), [['impact', { format: 'editor_git',
       files: [{ path: 'src/csv.rs', change: 'modified', staged: false, unstaged: true, dirty: false }] }]]);
     for (const tool of ['airk_file_info', 'airk_related_code', 'airk_covering_tests']) {
@@ -96,6 +99,7 @@ test('where Git cannot be read, the pasted paths or diff are read instead, and G
     assert.equal(await browser.evaluate(`!!(${FIELD('Changed paths or diff')})`), false);
     await user.press(WORK_BUTTON('Review working tree'));
     await user.see(WORK_SAYS('AIRK could not read Git in Exporter. Paste a diff or the changed paths. The Git extension has no repository for this folder.'));
+    await captureScene(browser, 'editor-impact-git-failed');
     assert.deepEqual(api.of('review_changes'), []);
     assert.equal(await browser.evaluate(`${WORK_BUTTON('Read impact')}.disabled`), true);
     await user.type(FIELD('Changed paths or diff'), 'src/csv.rs');
@@ -123,6 +127,7 @@ test('a tool that is off names the folder and where to turn it on, and Agents op
     await user.choose(FIELD('Folder'), exporter.id);
     await user.press(WORK_BUTTON('Review working tree'));
     await user.see(WORK_SAYS(OFF));
+    await captureScene(browser, 'editor-impact-refused');
     assert.equal(await browser.evaluate(`document.querySelector('main').innerText.split(${JSON.stringify(OFF)}).length - 1`), 1, 'it is said once');
     await user.press(WORK_BUTTON('Open Agents in Management'));
     await waitUntil(() => executed.some(row => row.command === 'airk.management2.agents'), 'Agents opened');
@@ -144,6 +149,7 @@ test('a refused or failed read keeps the earlier result and its inputs, and can 
     state = 'refused';
     await user.press(WORK_BUTTON('Review working tree'));
     await user.see(WORK_SAYS('The earlier result is still shown.'));
+    await captureScene(browser, 'editor-impact-earlier');
     assert.equal(await browser.evaluate(WORK_SAYS('2 related files found.')), true);
     state = 'down';
     await user.press(WORK_BUTTON('Review working tree'));
@@ -151,6 +157,7 @@ test('a refused or failed read keeps the earlier result and its inputs, and can 
     state = 'late';
     await user.press(WORK_BUTTON('Review working tree'));
     await user.see(WORK_SAYS('Reading the changes in Exporter…'));
+    await captureScene(browser, 'editor-impact-loading');
     assert.equal(await browser.evaluate(`${WORK_BUTTON('Review working tree')}.disabled`), true);
     await waitUntil(() => hold, 'the read is held');
     // Evidence is usable meanwhile, and the read goes on.
@@ -164,11 +171,12 @@ test('a refused or failed read keeps the earlier result and its inputs, and can 
 
 test('a working tree without changes says so and reads nothing, and the other agent facts keep their own command', options, async () => {
   const api = impactService();
-  await withEditor(async ({ user, executed }) => {
+  await withEditor(async ({ browser, user, executed }) => {
     await openImpact(user);
     await user.choose(FIELD('Folder'), importer.id);
     await user.press(WORK_BUTTON('Review working tree'));
     await user.see(WORK_SAYS('Git shows no changed files in Importer.'));
+    await captureScene(browser, 'editor-impact-no-changes');
     assert.deepEqual(api.of('review_changes'), []);
     await user.press(WORK_BUTTON('Other agent facts and run activity…'));
     await waitUntil(() => executed.some(row => row.command === 'airk.management2.impact' && row.args[0] === 'workbench'), 'the command opened');
