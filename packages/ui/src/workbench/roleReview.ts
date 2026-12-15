@@ -5,7 +5,7 @@ import type { ScreenOperation } from '../../../contracts-gen/i3';
 import { presentationComponents } from '../presentation';
 import type { ContextItem } from './composeDraft';
 import { fields, indexedVersion, searchCoverageReason, searchFolderStatus, string, type SearchCitation, type SearchCoverage } from './search';
-import { evidenceText } from './composeDraft';
+import { evidenceText, shownExcerpt } from './composeDraft';
 
 const screenNames: Record<ScreenOperation, string> = {
   review_changes: 'Changed-file review', covering_tests: 'Covering tests',
@@ -125,7 +125,7 @@ export function roleReviewComponents<N>(h: View<N>) {
       h('button',{type:'button',key:item.key,class:'wk-context-item',onClick:()=>open(item)},
         h('span',{class:'wk-badge'},'screen_context' in item.evidence.origin?'From screen':'From search'),
         h('strong',null,item.title),h('code',null,root(item)+' · '+indexedSourceLabel(item)),
-        h('span',{class:'wk-context-excerpt'},'screen_context' in item.evidence.origin
+        h('span',{class:'wk-context-excerpt'},item.withheld ? shownExcerpt(item) : 'screen_context' in item.evidence.origin
           ? readableScreenContext(item.evidence.origin.screen_context.operation, evidenceText(item.evidence)).split('\n')[0]
           : item.evidence.edit==='original' && item.excerpt ? item.excerpt : evidenceText(item.evidence)))));
   }

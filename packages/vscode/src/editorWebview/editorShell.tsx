@@ -38,7 +38,7 @@ export function workbenchErrorText(error: string, action: string) {
 }
 
 function asItem(item: ContextDraft): ContextItem {
-  return { key:item.id, title:item.label, sourceHash:item.sourceHash, evidence:{id:item.nativeId, origin:item.origin, lines:item.lines,
+  return { key:item.id, title:item.label, sourceHash:item.sourceHash, withheld:item.withheld, evidence:{id:item.nativeId, origin:item.origin, lines:item.lines,
     original_text:item.originalText, edit:item.edit === 'edited' ? {replace:item.text} : item.edit === 'trimmed'
       ? {trim:{start:item.trimStart!,end:item.trimEnd!}} : 'original', pinned:item.pinned, removed:item.removed} };
 }
@@ -224,7 +224,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     find: () => { go('evidence'); } });
   const screens = included.filter(item => 'screen_context' in item.evidence.origin).length;
   const contextTab = <><h3>Context for the next message</h3>
-    <p>{contextSources(included.length - screens, screens) || 'No evidence is selected'} · {included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0).toLocaleString('en-US')} source bytes</p>
+    <p>{contextSources(included.length - screens, screens) || 'No evidence is selected'}{included.some(item => item.withheld) ? null : ` · ${included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0).toLocaleString('en-US')} source bytes`}</p>
     {ContextItems(items, item => { context.show(item.key); go('context'); }, sourceName)}</>;
   const recordsPage = !showReview && (destination === 'records' || destination === 'activity');
   const work = <>{review ?? (destination === 'search'

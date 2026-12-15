@@ -94,8 +94,9 @@ export function useEditorContext({ state, items, send, shown, open }: { state: S
     page: (from: { source(item: ContextItem): string; scope: string; open(id: string): void; find(): void }): JSX.Element => {
       const file = state.itemFile;
       return <>
-        {c.itemsCheck === 'checking' ? <p role="status">Checking that this window can still read these items…</p>
-          : c.itemsCheck ? <p role="alert">AIRK could not confirm that this window can still read these items. Preview checks them again.</p> : null}
+        {!items.some(item => item.withheld) ? null : c.itemsCheck === 'checking' ? <p role="status">Checking that this window can still read these items…</p>
+          : <div class="coverage"><span role="alert">AIRK could not confirm that this window can still read these items.</span>
+            <button type="button" onClick={() => { send({ type: 'composer.check' }); setFocus({}); }}>Check again</button></div>}
         {context.ContextPage({
           items, view, show, attached: c.contextEnabled, attach: value => send({ type: 'composer.context', enabled: value }),
           limit: { ...limit,

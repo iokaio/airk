@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { dispositionEvidence, evidenceText, type ContextItem } from './composeDraft';
+import { dispositionEvidence, shownExcerpt, type ContextItem } from './composeDraft';
 import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
@@ -175,7 +175,7 @@ export function createEditorialReview<N, Project extends {
                         } }, source?.evidence.pinned ? 'Unpin from brief' : 'Pin to brief')),
                 inspected && h("section", { class: "wk-inspector" },
                     h("code", null, indexedSourceLabel(inspected)),
-                    h("pre", null, evidenceText(inspected.evidence)))), sourceRoot && sourceRoot + ' · indexed'));
+                    h("pre", null, shownExcerpt(inspected)))), sourceRoot && sourceRoot + ' · indexed'));
     }
     return EditorialReview;
 }

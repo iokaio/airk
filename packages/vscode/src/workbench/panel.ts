@@ -134,6 +134,17 @@ const itemLocation = (item: ContextDraft, generation: number): SearchLocation =>
 };
 const notAdded = (row: SearchLocation, reason: string): string => 'Not added to context: ' + row.relative + ', ' + linesOf(row) + '. ' + reason;
 
+/**
+ * What the page may have of the evidence. Until AIRK confirms its folder, an excerpt stays here, with what the person
+ * made of it. So does the evidence of a turn that was sent from earlier folders.
+ */
+function confirmedText(composer: ComposerState): ComposerState {
+    const { itemsCheck, items, earlierScope, submission } = composer, request = submission?.preview.request;
+    return { ...composer,
+        ...(itemsCheck ? { items: items.map(item => 'screen_context' in item.origin ? item : { ...item, text: '', originalText: '', withheld: true }) } : {}),
+        ...(earlierScope && submission && request ? { submission: { ...submission, preview: { ...submission.preview, request: { ...request, attachment_utf8: '' } } } } : {}) };
+}
+
 export interface WorkbenchSearchDependencies {
     readonly session: AirkctlSession;
     readonly recordOwner?: Pick<Airkctl, 'oneShot' | 'oneShotJson'>;
@@ -216,7 +227,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const selection=this.deps.host.windowScope.managementSelection?.();
             const project=this.tree.reviewProjects().find(row=>row.id===projectId);
             if (!vscode.workspace.isTrusted || !this.deps.host.trusted() || !selection || !project) return;
-            return {selection,project,items:this.state.composer.items};
+            return {selection,project,items:this.state.composer.items,unconfirmed:!!this.state.composer.itemsCheck};
         },
         confirm: async (title,detail) => await vscode.window.showWarningMessage(title,{modal:true,detail},'Confirm save')==='Confirm save',
         call: (project,request) => this.deps.session.projectDisposition(project,request),
@@ -459,8 +470,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             composer: { ...draft, items, itemsCheck: undefined, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: false,
                 answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, tooLarge: undefined, problem: undefined, hint: undefined,
                 ...(running ? { turn, submission, sending, unconfirmed, stopping, earlierScope: true } : { turn: undefined, submission: undefined, sending: false }) } };
-        this.send();
+        // The check starts first, so that no excerpt of a folder that may have left goes to the page again.
         this.checkItems();
+        this.send();
     }
     /**
      * A project can stay while its folders change. The catalog says which items the window still covers, and under which
@@ -1485,6 +1497,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'composer.forget') { this.turn(forgetItems(this.state.composer)); return; }
+        if (message.type === 'composer.check') { if (this.state.composer.itemsCheck === 'failed') this.checkItems(); return; }
         if (message.type === 'composer.open') {
             const item = this.state.composer.items.find(row => row.id === message.id);
             if (!item) throw new Error('This item is no longer in context.');
@@ -2190,7 +2203,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects,
             recordScopeGeneration: this.recordScopeGeneration, recordTransferNotice: this.transfers.notice(project), recordImportRecovery: project && this.imports.recovery(project),
             projects: this.tree.projectIndexes(), project, step: this.step(), elsewhere: [...this.state.results, ...[...places, ...this.impactTools.locations()].filter(row => row.root)].filter(row => !this.inWindow(row)).map(row => row.id),
-            composer: { ...this.state.composer, folders, folder: this.folder() },
+            composer: { ...confirmedText(this.state.composer), folders, folder: this.folder() },
             exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void {

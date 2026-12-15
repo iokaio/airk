@@ -40,6 +40,17 @@ test('editor accepts only closed review intents with bounded opaque selectors',(
     }
 });
 
+test('a review saves no citation that AIRK has not confirmed for this window',async()=>{
+    const f=fixture(), asked:string[]=[];
+    f.controls.confirm=async title=>{asked.push(title);return true;};
+    f.replace({...f.context(),unconfirmed:true});
+    await assert.rejects(Promise.resolve().then(()=>f.port.perform(msg(save))),/has not confirmed that this window can still read the selected evidence/);
+    assert.deepEqual([f.writes,asked],[[],[]]);
+    f.replace({...f.context(),unconfirmed:false});
+    await f.port.perform(msg(save));
+    assert.equal(f.writes.length,1);
+});
+
 test('save reconstructs native citations and grant, retains the retry ID, and shows the exact submitted note',async()=>{
     const f=fixture();
     const notices:string[]=[];

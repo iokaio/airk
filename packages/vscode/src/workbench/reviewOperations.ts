@@ -4,7 +4,9 @@ import type { ContextDraft } from './contracts';
 import { confirmedDisposition, dispositionLabels } from './searchProjection';
 import type { CaseInputs, ReviewMessage, ReviewProject } from './reviewIntents';
 
-export interface ReviewContext {project: ReviewProject; selection: WindowSelection; items: readonly ContextDraft[]}
+export interface ReviewContext {project: ReviewProject; selection: WindowSelection; items: readonly ContextDraft[];
+    /** AIRK has not confirmed that this window can still read the items. */
+    unconfirmed?: boolean}
 type NativeAction = ProjectDispositionRequest['request'];
 type Witness = {run:string; index:string; receipt:CaseWitness; qualified?:string};
 
@@ -43,6 +45,7 @@ export class ScopedReviewOperations {
     }
 
     private citation(context:ReviewContext, id:string): DispositionEvidence {
+        if (context.unconfirmed) throw Error('AIRK has not confirmed that this window can still read the selected evidence. Open Context and check again.');
         const items=context.items.filter(item=>item.nativeId===id && !item.removed);
         const item=items[0], origin=item?.origin;
         if (items.length!==1 || !origin || !('index_id' in origin) || !origin.project_ids.includes(context.project.id)

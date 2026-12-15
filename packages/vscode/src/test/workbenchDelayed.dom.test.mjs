@@ -1491,6 +1491,98 @@ test('26b. a passage leaves Context when its project no longer covers its path, 
   }, { control: membershipsOf(() => [[project, exporter, path], [project, importer, path && 'src/csv.rs']]) });
 });
 
+const HIDDEN = 'Excerpt hidden until AIRK confirms that this window can read it.';
+const ENTRY = name => `[...document.querySelectorAll('main .wk-context-entry')].find(el => el.checkVisibility() && el.textContent.includes(${JSON.stringify(name)}))`;
+const IN_ENTRY = (name, label) => `[...(${ENTRY(name)}?.querySelectorAll('button') ?? [])].find(el => el.textContent.trim() === ${JSON.stringify(label)})`;
+const BUSY = { status: 'refused', code: 'catalog_busy' };
+/** A project that keeps its folders, whose source paths AIRK reports when `answer` lets it. */
+const heldMemberships = paths => {
+  const held = { answer: undefined, asked: 0 }, read = membershipsOf(paths);
+  return { held, control: async method => {
+    if (method.catalog_page?.request?.kind === 'memberships' && held.answer) { held.asked++; return await held.answer() ?? read(method); }
+    return read(method);
+  } };
+};
+
+test('26e. an excerpt stays hidden until AIRK confirms its folder, and comes back with the person\'s changes', options, async () => {
+  const { held, control } = heldMemberships(() => [[project, exporter, ''], [project, importer, '']]);
+  let gate = Promise.withResolvers();
+  await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session, panel }) => {
+    const posted = () => panel.posted.at(-1).state.composer;
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await user.type(MESSAGE_BOX, 'Which row writes the date?');
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(IN_ENTRY('Exporter', 'Edit excerpt'));
+    await user.type(`${ENTRY('Exporter')}.querySelector('textarea')`, 'Rewritten by the person');
+    await user.press(IN_ENTRY('Exporter', 'Save excerpt'));
+    await user.see(`${ENTRY('Exporter')}?.querySelector('pre')?.textContent === 'Rewritten by the person'`);
+    const importerText = posted().items.find(item => item.origin.index_id === importer.id).text;
+    await user.press(IN_ENTRY('Importer', 'Edit excerpt'));
+    await user.type(`${ENTRY('Importer')}.querySelector('textarea')`, 'Not saved yet');
+
+    const before = panel.posted.length;
+    await regrant(scope, session, { project_ids: [project] }, '84', () => { held.answer = () => gate.promise; });
+    const hiddenNow = async () => {
+      await user.see(`${ENTRY('Exporter')}?.innerText.includes(${JSON.stringify(HIDDEN)}) && ${ENTRY('Importer')}?.innerText.includes(${JSON.stringify(HIDDEN)})`);
+      const { items, prompt } = posted();
+      assert.deepEqual(items.map(item => [item.text, item.originalText, item.edit, item.removed]), [['', '', 'edited', false], ['', '', 'original', false]]);
+      assert.equal(prompt, 'Which row writes the date?');
+      for (const text of ['Rewritten by the person', 'Not saved yet', importerText]) {
+        assert.equal(await browser.evaluate(`document.body.innerText.includes(${JSON.stringify(text)}) || [...document.querySelectorAll('textarea')].some(el => el.value.includes(${JSON.stringify(text)}))`), false, text + ' is hidden');
+      }
+      assert.deepEqual(await browser.evaluate(`[...${ENTRY('Exporter')}.querySelectorAll('button')].map(el => el.textContent.trim())`), ['Pin', 'Remove item']);
+    };
+    await user.see(WORK_SAYS('Checking that this window can still read these items…'));
+    await hiddenNow();
+    assert.match(await browser.evaluate(`${ENTRY('Exporter')}.querySelector('h2').textContent`), /Edited/);
+    await user.press(PANE_BUTTON('Context (2)'));
+    await user.see(PANE_SAYS(HIDDEN));
+
+    gate.resolve(BUSY);
+    await user.see(`${WORK_SAYS('AIRK could not confirm that this window can still read these items.')} && !!${WORK_BUTTON('Check again')}`);
+    await hiddenNow();
+    const named = panel.posted.slice(before).filter(row => row.state).map(row => row.state.composer.items.map(item => item.text + item.originalText).join(''));
+    assert.deepEqual([...new Set(named)], [''], 'no state between the change and the answer carries an excerpt');
+
+    gate = Promise.withResolvers();
+    const asked = held.asked;
+    await user.press(WORK_BUTTON('Check again'));
+    await user.see(WORK_SAYS('Checking that this window can still read these items…'));
+    await waitUntil(() => held.asked > asked, 'the check runs again');
+    await hiddenNow();
+    gate.resolve();
+    await user.see(`${ENTRY('Exporter')}?.querySelector('pre')?.textContent === 'Rewritten by the person' && ${ENTRY('Importer')}?.querySelector('textarea')?.value === 'Not saved yet'`);
+    assert.equal(await browser.evaluate(`document.body.innerText.includes(${JSON.stringify(HIDDEN)}) || ${WORK_SAYS('could not confirm')}`), false);
+    await user.press(IN_ENTRY('Exporter', 'Restore original excerpt'));
+    await user.see(`${ENTRY('Exporter')}?.querySelector('pre')?.textContent.length > 0 && !${ENTRY('Exporter')}.innerText.includes('Rewritten')`);
+  }, { control });
+});
+
+test('26f. a hidden item can be removed, and one that AIRK no longer covers leaves without showing its excerpt', options, async () => {
+  let path = '';
+  const { held, control } = heldMemberships(() => [[project, exporter, path], [project, importer, '']]);
+  await withEditorTurns(ownerChannel(), async ({ browser, user, scope, session, panel }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter', 'Importer']);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(ENTRY('Importer'));
+    path = 'docs';
+    await regrant(scope, session, { project_ids: [project] }, '84', () => { held.answer = () => BUSY; });
+    await user.see(WORK_BUTTON('Check again'));
+    await user.press(IN_ENTRY('Importer', 'Remove item'));
+    await user.see(`${CONTEXT_COUNT(1)} && !${ENTRY('Importer')}`);
+    const before = panel.posted.length;
+    held.answer = undefined;
+    await user.press(WORK_BUTTON('Check again'));
+    await user.see(`${CONTEXT_COUNT(0)} && ${WORK_SAYS("1 context item was removed because the window no longer includes its file.")}`);
+    assert.equal(panel.posted.slice(before).some(row => row.state?.composer.items.some(item => item.origin.index_id === exporter.id && item.text)), false);
+    await user.press(`[...document.querySelectorAll('main [aria-label="Context filter"] button')].find(el => el.textContent === 'Removed')`);
+    await user.press(WORK_BUTTON('Restore csv.rs'));
+    await user.see(`${ENTRY('Importer')}?.querySelector('pre')?.textContent.length > 0 && !${ENTRY('Importer')}.innerText.includes(${JSON.stringify(HIDDEN)})`);
+  }, { control });
+});
+
 test('26d. a Send that AIRK refuses for changed folders ends the old folders, so the next preview cannot go out with them', options, async () => {
   const refusals = [];
   let granted;
@@ -1545,7 +1637,7 @@ test('26c. Preview waits until AIRK has checked the items in Context, and checks
       // A check that fails keeps the item, says so, and Preview makes it again.
       held = undefined;
       await regrant(scope, session, { project_ids: [project], index_ids: [importer.id] }, '85', () => { refuse = true; });
-      await user.see(`${WORK_SAYS('AIRK could not confirm that this window can still read these items. Preview checks them again.')} && ${CONTEXT_COUNT(1)}`);
+      await user.see(`${WORK_SAYS('AIRK could not confirm that this window can still read these items.')} && ${CONTEXT_COUNT(1)}`);
       refuse = false;
       await user.press(PANE_BUTTON('Preview outgoing turn'));
       await user.see(`!!${REVIEW}`);

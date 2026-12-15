@@ -165,7 +165,7 @@ export function EditorConversation(props: {
     {tab === 'Tool activity' && toolActivity ? talk.Activity(toolActivity, toolActivity.rows?.length
       ? ui.TechnicalDetails({ value: toolActivity.rows, filename: 'airk-turn-activity.json', allowDownload: false }) : null) : null}
   </>;
-  const sourceBytes = included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0);
+  const sourceBytes = included.some(item => item.withheld) ? undefined : included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0);
   const prepared = ready ? textBytes(preview!.request!.attachment_utf8) : undefined;
   const modes = client?.editModes.length ? MODES.filter(mode => client.editModes.includes(mode)) : MODES;
   const levels = c.helpChat ? ['read_only'] as const : c.permission ? LEVELS : modes;

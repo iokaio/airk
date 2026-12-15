@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { dispositionEvidence, type ContextItem } from './composeDraft';
+import { dispositionEvidence, shownExcerpt, type ContextItem } from './composeDraft';
 import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
 import { savedDecisionOutcome } from './dispositionScreen';
@@ -158,7 +158,7 @@ export function createRunEvidenceReview<N, Project extends {
                         indexedSourceLabel(inspected)),
                     inspecting === 'log' && flow === 'worksheet' ? output.map(value => h("div", { key: value.key },
                         h("small", null, indexedSourceLabel(value)),
-                        h("pre", null, value.evidence.original_text))) : h("pre", null, inspected.evidence.original_text))), source && root(source), flow === 'worksheet' ? 'Current source' : labels.source));
+                        h("pre", null, shownExcerpt(value, value.evidence.original_text)))) : h("pre", null, shownExcerpt(inspected, inspected.evidence.original_text)))), source && root(source), flow === 'worksheet' ? 'Current source' : labels.source));
     }
     return RunEvidenceReview;
 }

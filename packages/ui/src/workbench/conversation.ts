@@ -64,7 +64,7 @@ export type ConversationOptions<N> = {
   body: N;
   /** Opens the one list of evidence for the next message. */
   viewEvidence?(): void;
-  evidence?: { attached: boolean; disabled: boolean; sources: readonly { path: string; lines: string }[]; bytes: number; prepared?: number; attach(value: boolean): void };
+  evidence?: { attached: boolean; disabled: boolean; sources: readonly { path: string; lines: string }[]; bytes: number | undefined; prepared?: number; attach(value: boolean): void };
   message?: { value: string; disabled: boolean; problem: string; type(value: string): void };
   options?: N | null;
   notices?: readonly (N | null)[];

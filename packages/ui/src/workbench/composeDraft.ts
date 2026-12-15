@@ -13,6 +13,8 @@ export type ContextItem = {
   sourceHash?: string;
   /** The path that a read of the index takes, where it differs from the path in the source folder. */
   indexedPath?: string;
+  /** The host has not confirmed that its folder can still be read. Its text stays with the host until then. */
+  withheld?: boolean;
 };
 
 export function browserId(): string {
@@ -51,6 +53,10 @@ export function evidenceText(evidence: EvidenceDraft): string {
   if ('replace' in edit) return edit.replace;
   return decoder.decode(encoder.encode(evidence.original_text).subarray(edit.trim.start, edit.trim.end));
 }
+
+export const EXCERPT_WITHHELD = 'Excerpt hidden until AIRK confirms that this window can read it.';
+/** What a page may show of an item: its excerpt, or why that is hidden. */
+export const shownExcerpt = (item: ContextItem, text = evidenceText(item.evidence)): string => item.withheld ? EXCERPT_WITHHELD : text;
 
 /** Keep the selected text and recorded source identity for each saved citation. */
 export function dispositionEvidence(items: readonly ContextItem[], selection: WindowScopeSelection): DispositionEvidence[] {
@@ -115,7 +121,9 @@ const bytes = (count: number): string => count.toLocaleString('en-US') + (count 
  * The size of the selected evidence. `selected` counts its text. `prepared` is the size that the service
  * gives for the evidence of a preview that is still valid: only that one is the size that will be sent.
  */
-export function evidenceBytesLine(selected: number, attached: boolean, prepared?: number): string {
+/** `selected` is missing while an excerpt is hidden. */
+export function evidenceBytesLine(selected: number | undefined, attached: boolean, prepared?: number): string {
+  if (selected === undefined) return EXCERPT_WITHHELD;
   if (!attached) return '0 bytes will be sent' + (selected ? ' · ' + bytes(selected) + ' kept in the draft' : '');
   return prepared === undefined ? bytes(selected) + ' of selected text' : bytes(prepared) + ' will be sent';
 }

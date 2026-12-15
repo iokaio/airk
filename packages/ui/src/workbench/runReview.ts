@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { digestText } from './digestText';
 import type { MissingReviewInput } from './reviewHost';
-import type { ContextItem } from './composeDraft';
+import { shownExcerpt, type ContextItem } from './composeDraft';
 import { nativeRoot, rootKey } from './search';
 
 export type RunFlow = 'patch' | 'worksheet' | 'hold';
@@ -95,7 +95,7 @@ export function runReviewComponents<N>(h:View<N>) {
   function RunReview(options:{flow:RunFlow;draft:RunDraft;report?:TurnReport;log?:ContextItem;output:readonly ContextItem[];candidate?:string;
       ready:boolean;saved:boolean;action:N;settings:N;feedback:N}) {
     const {flow,draft,report,log}=options, labels=runLabels[flow];
-    const text=log?.evidence.original_text ?? '';
+    const text=log ? shownExcerpt(log, log.evidence.original_text) : '';
     const witness=log?logAttribution(log,report):undefined;
     const chip=(label:string,pending=false)=>h('span',{class:'wk-badge '+(label==='Failed'?'wk-case-error':pending?'wk-pending':'wk-review-status')},label);
     const row=(name:string,literal:string,expect:'present'|'absent')=>{

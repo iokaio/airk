@@ -95,6 +95,8 @@ export interface ContextDraft {
     readonly revision: string;
     /** The passage that the item holds. It stays the same when a later search finds the passage again. */
     readonly passage?: string;
+    /** Only in the state that the page receives: the texts are empty until AIRK confirms the folder of this item. */
+    readonly withheld?: boolean;
     /** Where its file is, so that it opens without the list that it was added from. */
     readonly file?: { readonly folder: string; readonly root: string; readonly relative: string };
 }
@@ -377,6 +379,7 @@ export type WebviewMessage =
         /** What the person pressed: Pin or Unpin. Without it the item changes over. */ readonly on?: boolean }
     | { readonly type: 'composer.open'; readonly id: string }
     | { readonly type: 'composer.forget' }
+    | { readonly type: 'composer.check' }
     | { readonly type: 'composer.manageProfiles' }
     | { readonly type: 'composer.clients' }
     | { readonly type: 'composer.preview' }
@@ -524,7 +527,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         }
         case 'composer.open':
             return keys.length === 2 && resultId(row.id) ? { type: row.type, id: row.id } : undefined;
-        case 'composer.forget': case 'composer.manageProfiles': case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
+        case 'composer.forget': case 'composer.check': case 'composer.manageProfiles': case 'composer.clients': case 'composer.preview': case 'composer.propose': case 'composer.useDraft': case 'composer.send': case 'composer.stop':
             return keys.length === 1 ? { type: row.type } as WebviewMessage : undefined;
         case 'feedback.open': case 'feedback.close':
             return keys.length === 1 ? { type: row.type } : undefined;

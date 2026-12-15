@@ -47,4 +47,6 @@ The editor uses the same record list and Activity presentation as the browser. T
 
 The webview sends a closed review intent with context item IDs. The extension reconstructs source locations from its retained indexed evidence and supplies the live Window grant to the native record operation. A trusted confirmation displays the destination, author, note and sources for saves. Accepting a case requires the previously inspected native run and its qualified build, fixture and assertions. Recorded activity uses the native turn's index and session address, and the host checks the turn and grant again after the outline read.
 
+When the folders of a window change and an index stays, the extension asks AIRK which items the window can still read. Until it knows, the state that it posts names each item without its excerpt or the person's edit of it, every page says that the excerpt is hidden, and nothing is prepared, sent or cited from it. The extension keeps the texts, and **Check again** repeats a check that failed.
+
 A new module that the extension loads belongs directly in `src/`, as `workbenchImpact.ts` does. An open window of AIRK 1.9.0 refuses an update that adds a file to `out/workbench/` or `out/management/`.

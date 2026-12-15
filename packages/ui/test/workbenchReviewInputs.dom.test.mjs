@@ -44,11 +44,11 @@ const output = await build({
       window.requests = [];
       const main = document.createElement('main');
       document.body.append(main);
-      window.mount = (view, flow, step) => {
+      window.mount = (view, flow, step, withheld) => {
         render(null, main);
         window.requests = [];
         render(h(({ editorial: Editorial, run: Run, case: Case })[view], {
-          project, items, flow, step, next: noop, search: noop, add: noop,
+          project, items: withheld ? items.map(item => ({ ...item, withheld, evidence: { ...item.evidence, original_text: '' } })) : items, flow, step, next: noop, search: noop, add: noop,
           ...(view === 'case' ? { report: noop } : {}),
           update: noop, ownerChanged: noop,
           witnessedRuns: { session: '11111111111111111111111111111111',
@@ -151,6 +151,22 @@ test('the mounted worksheet focuses its output picker and enables the log action
   await user.see(`!${action}.disabled`);
   assert.deepEqual(await notices(), []);
   assert.equal(await browser.evaluate('window.requests.length'), 0);
+});
+
+test('a review names a source whose excerpt is hidden, and says why its text is not shown', { skip: browserSkip }, async () => {
+  const hidden = 'Excerpt hidden until AIRK confirms that this window can read it.';
+  const mountHidden = (view, flow) => browser.evaluate(`window.mount(${JSON.stringify(view)}, ${JSON.stringify(flow)}, 'draft', true)`);
+  await mountHidden('run', 'worksheet');
+  await user.choose(element('[data-run-field="log"]'), 'log');
+  await user.press(button('Open output log'));
+  await user.see(`${element('.wk-inspector pre')}?.textContent === ${JSON.stringify(hidden)} && ${element('.wk-inspector code')}.textContent.includes('tests/worker.log')`);
+  await mountHidden('run', 'hold');
+  await user.choose(element('[data-run-field="log"]'), 'log');
+  await user.see(`${element('.wk-run-log')}?.textContent === ${JSON.stringify(hidden)}`);
+  await mountHidden('editorial', 'architecture');
+  await user.choose(element('[data-review-field="source"]'), 'policy');
+  await user.press(button('Inspect source →'));
+  await user.see(`[...document.querySelectorAll('main pre')].some(el => el.textContent === ${JSON.stringify(hidden)})`);
 });
 
 test('a case review focuses its witnessed-run fields and links to Record settings when recording is off', { skip: browserSkip }, async () => {

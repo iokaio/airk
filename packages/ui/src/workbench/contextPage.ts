@@ -4,7 +4,7 @@
 import type { EvidenceDraft } from '../../../contracts-gen/i3';
 import { presentationComponents } from '../presentation';
 import { attachedItemBytes, contextItems, contextSources, contextSummary, MAX_ACTIVE_CONTEXT, MAX_REMOVED_CONTEXT, CONTEXT_FULL, type ContextChange } from './contextList';
-import { evidenceText, textBytes, trimSelection, type ContextItem } from './composeDraft';
+import { EXCERPT_WITHHELD, evidenceText, textBytes, trimSelection, type ContextItem } from './composeDraft';
 import { indexedSourceLabel, readableScreenContext } from './roleReview';
 import { indexedVersion } from './search';
 import { passageLines } from './searchPage';
@@ -176,7 +176,8 @@ export function contextPageComponents<N>(h: View<N>) {
 
   function Item(item: ContextItem, options: ContextPageOptions<N>): N {
     const { view } = options, { evidence, title } = item, { origin, edit } = evidence;
-    if (view.editor?.key === item.key) return Editor(item, view.editor, options);
+    const { withheld } = item;
+    if (view.editor?.key === item.key && !withheld) return Editor(item, view.editor, options);
     const screen = 'screen_context' in origin, text = evidenceText(evidence), problem = options.problems?.[item.key];
     const begin = (mode: 'trim' | 'edit') => () => {
       options.show({ ...view, notice: undefined, editor: { key: item.key, mode, text, problem: '' } });
@@ -189,17 +190,18 @@ export function contextPageComponents<N>(h: View<N>) {
         title, edit === 'original' ? null : 'trim' in edit ? ' · Trimmed' : ' · Edited', evidence.pinned ? h('span', { class: 'wk-badge' }, 'Pinned') : null),
       h('p', { class: 'wb-locator' }, where.filter(Boolean).join(' · ')),
       // The original text goes with an edited or trimmed item, so it counts in the request.
-      options.over ? h('p', { class: 'muted' }, options.over.request ? inKB(textBytes(JSON.stringify(evidence))) + ' in the request'
+      options.over && !withheld ? h('p', { class: 'muted' }, options.over.request ? inKB(textBytes(JSON.stringify(evidence))) + ' in the request'
         : number(attachedItemBytes(evidence)) + ' bytes in the attachment') : null,
-      h('pre', { class: 'wb-compose-text' }, screen ? readableScreenContext(origin.screen_context.operation, text) : text),
+      withheld ? h('p', { class: 'muted' }, EXCERPT_WITHHELD)
+        : h('pre', { class: 'wb-compose-text' }, screen ? readableScreenContext(origin.screen_context.operation, text) : text),
       problem ? h('p', { class: 'refused', role: 'alert' }, problem) : null,
-      row(...(edit === 'original' ? [] : [button('Restore original excerpt', () => options.change(item, 'original'), { help: 'restore-item-text' })]),
-        ...(screen ? [] : [button(options.opening === item.key ? 'Opening file…' : 'Open file', () => options.open(item),
+      row(...(edit === 'original' || withheld ? [] : [button('Restore original excerpt', () => options.change(item, 'original'), { help: 'restore-item-text' })]),
+        ...(screen || withheld ? [] : [button(options.opening === item.key ? 'Opening file…' : 'Open file', () => options.open(item),
           { help: 'open-context-file', disabled: options.opening === item.key, busy: options.opening === item.key })]),
         button(evidence.pinned ? 'Unpin' : 'Pin', () => options.pin(item, !evidence.pinned), { help: 'pin-item' }),
         button('Remove item', () => options.remove(item), { help: 'remove-or-restore-item' }),
-        ...(screen ? [] : [button('Trim excerpt', begin('trim'), { help: 'trim-item' }), button('Edit excerpt', begin('edit'), { help: 'edit-item' })])),
-      options.details(item));
+        ...(screen || withheld ? [] : [button('Trim excerpt', begin('trim'), { help: 'trim-item' }), button('Edit excerpt', begin('edit'), { help: 'edit-item' })])),
+      withheld ? null : options.details(item));
   }
 
   function Removed(items: readonly ContextItem[], options: ContextPageOptions<N>): N {
@@ -258,7 +260,7 @@ export function contextPageComponents<N>(h: View<N>) {
   /** The page has a primary action of its own, so the conversation beside it has none. */
   const ownsPrimary = (items: readonly ContextItem[], view: ContextView): boolean => view.filter === 'Removed'
     ? view.forgetting && items.some(item => item.evidence.removed)
-    : !items.some(item => !item.evidence.removed) || items.some(item => !item.evidence.removed && item.key === view.editor?.key);
+    : !items.some(item => !item.evidence.removed) || items.some(item => !item.evidence.removed && !item.withheld && item.key === view.editor?.key);
 
   return { ContextPage, ItemDetails, contextOwnsPrimary: ownsPrimary };
 }
