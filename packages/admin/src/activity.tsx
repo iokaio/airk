@@ -686,6 +686,8 @@ function JobCard(props: {
   const project = str(r?.project) ?? '';
   // JobRecord has no timestamps; the loaded events for this job supply them.
   const seen = (props.timeline?.events ?? []).filter((e) => e.job === props.id).reverse();
+  // Browser folder logs must follow a named project, even if the job detail read failed.
+  const logBinding = currentSession()?.kind === 'browser' ? (project || str(seen.at(-1)?.project) || undefined) : undefined;
   const active = state === 'pending' || state === 'running';
   const retryable = state === 'failed' || state === 'canceled';
   const request = props.action.phase === 'done' && props.action.result.kind === 'ok' ? props.action.result.envelope.request : null;
@@ -701,8 +703,8 @@ function JobCard(props: {
     <div class="job-card">
       <div class="row">
         {r && <h3>{jobKind(r.kind)} · {props.nameOf(project)}</h3>}
-        {r && props.onLogs && <button type="button" class="secondary"
-          onClick={() => props.onLogs?.({ job: props.id, project: project || undefined })}>View job logs</button>}
+        {props.onLogs && <button type="button" class="secondary"
+          onClick={() => props.onLogs?.({ job: props.id, project: logBinding })}>View job logs</button>}
         <button type="button" class="small" disabled={props.state.phase === 'pending'} onClick={props.onReload}>
           Check again
         </button>
