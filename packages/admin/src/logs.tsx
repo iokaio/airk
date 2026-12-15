@@ -5,7 +5,7 @@ import type { LogKind, LogRecord } from '../../contracts-gen/i3';
 import { presentError } from '../../ui/src/errorCatalog';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
-import { Complete, IndexSelect, ProblemLine, useIndexes, type LogTarget } from './activity';
+import { Complete, IndexSelect, ProblemLine, StorageProblem, useIndexes, type LogTarget } from './activity';
 import { call, callProject } from './api';
 import { browserPath, INDEX_LIBRARY } from './browserRoutes';
 import { projectsForIndex, type KnownProject } from './projectSpace';
@@ -163,7 +163,7 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
           { label: 'Folder', cell: entry => entry.project ? member ? memberNames.resolve('index', member.id).label : names.nameOf(entry.project) : 'Local service' },
           { label: 'Details', cell: entry => entry.previous_exit?.last_log_unix_ms
             ? 'Last seen ' + new Date(entry.previous_exit.last_log_unix_ms).toLocaleString()
-            : entry.code ? presentError({ code: entry.code }, { action: 'this service request' }).message : '—' },
+            : entry.code ? StorageProblem({ code: entry.code }) ?? presentError({ code: entry.code }, { action: 'this service request' }).message : '—' },
         ],
       }) : ui.EmptyState({ title: filter?.job ? 'No loaded entries match this job'
         : selectedName ? `No recent log entries for ${selectedName}.` : 'No recent logs' })}

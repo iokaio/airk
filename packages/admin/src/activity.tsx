@@ -23,6 +23,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isUnknownOutcome, preparationOf, type CallResult } from './api';
+import { browserPath } from './browserRoutes';
 import { savedRequestPage } from '../../vscode/src/management/serviceRequestPage';
 import { body, isDigest, OPS } from './operations';
 import { Confirm, Panel, Text, useCall, type CallState } from './render';
@@ -118,6 +119,18 @@ export function ProblemLine({ state }: { state: CallState }): JSX.Element | null
   const problem = presentError({ code, class: error?.class, retryable: error?.retryable,
     retry_after_ms: error?.retry_after_ms ?? undefined }, { action: 'checking this activity', dispatch: 'read' });
   return <p class="error" role="alert">{problem.message} {problem.nextStep}</p>;
+}
+
+export function StorageProblem({ code }: { code: unknown }): JSX.Element | null {
+  if (currentSession()?.kind !== 'browser') return null;
+  const message = code === 'filesystem_storage_full' || code === 'sqlite_storage_full' ? 'The disk used by AIRK is full.'
+    : code === 'storage_quota_root' || code === 'storage_quota_collection' || code === 'storage_quota_reservation'
+      ? 'AIRK reached a storage limit.'
+    : code === 'storage_pressure' || code === 'physical_storage_headroom' ? 'AIRK needs more disk space to continue.'
+    : undefined;
+  return message ? <>{message}{' '}
+    <a href={browserPath({ space: 'service', area: 'manage', view: 'storage' })}>Open Storage cleanup</a>.
+  </> : null;
 }
 
 export function Complete({ state }: { state: CallState; label?: string }): JSX.Element | null {
@@ -728,7 +741,7 @@ function JobCard(props: {
           <dt>Outcome</dt>
           <dd>
             {outcome === null ? 'Waiting for the result' : outcome.state === 'failed'
-              ? presentError({ code: str(outcome.code) ?? undefined }, { action: jobKind(r.kind).toLowerCase(), target: props.nameOf(project) }).message
+              ? StorageProblem({ code: outcome.code }) ?? presentError({ code: str(outcome.code) ?? undefined }, { action: jobKind(r.kind).toLowerCase(), target: props.nameOf(project) }).message
               : outcome.state === 'succeeded' ? (outcome.revision ? 'Published an updated index' : 'Completed') : 'Canceled'}
           </dd>
           <dt>Timeline</dt>

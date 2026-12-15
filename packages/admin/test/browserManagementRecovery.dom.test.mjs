@@ -88,6 +88,41 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
   });
 });
 
+test('a delayed native disk or quota failure in Jobs and logs leads to Storage cleanup', edge, async t => {
+  const requests = new EventEmitter();
+  const release = new EventEmitter();
+  const check = once(requests, 'logs');
+  await withPage(t, 'logs', async operation => {
+    if (operation === 'service.health') return { status: 'health', observation: { instance: '44'.repeat(16) } };
+    if (operation !== 'logs.recent') return {};
+    const ready = once(release, 'reply');
+    requests.emit('logs');
+    await ready;
+    return { status: 'logs', page: { records: [
+      { kind: 'job_failed', code: 'filesystem_storage_full' },
+      { kind: 'job_failed', code: 'storage_quota_collection' },
+      { kind: 'job_failed', code: 'helper_unavailable' },
+    ] } };
+  }, async browser => {
+    const { press, see } = person(browser);
+    try {
+      await press('[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === "Check recent service logs")');
+      await see('document.querySelector("main")?.innerText.includes("Checking recent logs")');
+      await check;
+    } finally { release.emit('reply'); }
+    await see('document.querySelector("main")?.innerText.includes("The disk used by AIRK is full.")');
+    const rows = await browser.evaluate(`[...document.querySelectorAll('table[aria-label="Log entries"] tbody tr')]
+      .map(row => [row.innerText, row.querySelector('a')?.getAttribute('href') ?? null])`);
+    assert.match(rows[0][0], /The disk used by AIRK is full/);
+    assert.match(rows[1][0], /AIRK reached a storage limit/);
+    assert.equal(rows[0][1], '/admin/spaces/service/manage/storage');
+    assert.equal(rows[1][1], rows[0][1]);
+    assert.equal(rows[2][1], null);
+    await press('document.querySelector(\'a[href="/admin/spaces/service/manage/storage"]\')');
+    await see('document.querySelector("main")?.innerText.includes("Clean up the cache")');
+  });
+});
+
 class FixtureEnvelope {
   constructor(status, envelope) { this.status = status; this.envelope = envelope; }
 }
@@ -102,7 +137,7 @@ async function withPage(t, view, answer, exercise, project) {
   const route = '/admin/spaces/service/manage/' + view;
   const calls = [];
   const server = createServer(async (request, response) => {
-    if (request.url === route) {
+    if (request.url === route || request.url === '/admin/spaces/service/manage/storage') {
       response.writeHead(200, { 'Content-Type': 'text/html',
         'Set-Cookie': 'airk_admin=fixture; HttpOnly; SameSite=Strict; Path=/admin' });
       response.end('<!doctype html>' + (auditStyle ? '<link rel="stylesheet" href="/audit-fixture.css">' : '')
