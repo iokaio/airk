@@ -1702,6 +1702,9 @@ impl Chat {
             if !page.coverage_notice.is_empty() {
                 let _ = write!(out, "\n{}", page.coverage_notice);
             }
+            if let Some(notice) = self.search_scoring_off_notice() {
+                let _ = write!(out, "\n{notice}");
+            }
         }
         if (matches!(view, "Outgoing preview" | "Confirm Send") || self.confirmation.is_some())
             && let Some(ready) = &self.review

@@ -93,6 +93,7 @@ static PAGE_TITLES: LazyLock<WorkbenchPageTitles> = LazyLock::new(|| {
 });
 
 const TICK: Duration = Duration::from_millis(125);
+const SEARCH_SCORING_STATUS_BUDGET: Duration = Duration::from_millis(500);
 const INPUT_LIMIT: usize = 65_536;
 const ACTIVITY_LIMIT: usize = 128 * 1024;
 const EVIDENCE_EVICTED: &str = "Removed evidence limit reached. ";
@@ -297,6 +298,7 @@ struct Chat {
     turn_activity: Option<activity::TurnActivity>,
     decision: decisions::DecisionReview,
     search: search::SearchPage,
+    search_scoring_disabled: bool,
     help: help::Help,
     unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     screen: Option<ScreenRead>,
@@ -476,6 +478,7 @@ impl Chat {
             turn_activity: None,
             decision: Default::default(),
             search: search::SearchPage::default(),
+            search_scoring_disabled: false,
             help: help::Help::default(),
             unverified: Default::default(),
             screen: None,
@@ -1715,15 +1718,21 @@ impl Chat {
             "/turn-activity" => self.turn_activity(cx, arg),
             "/trail" => self.trail(cx, arg),
             "/scoring" if matches!(arg, "on" | "off" | "screen on" | "screen off") => {
-                let status = self.scoring_request(ScoringRequest::Status)?;
+                let status = self.scoring_status(None)?;
                 let purpose = if arg.starts_with("screen ") {
                     ScoringUse::ScreenContext
                 } else {
                     ScoringUse::Search
                 };
-                let change = super::super::scoring_setting(&status, purpose, arg.ends_with("on"));
+                let enabled = arg.ends_with("on");
+                let change = super::super::scoring_setting(&status, purpose, enabled);
                 match self.scope.request(change)? {
-                    ControlResponse::AgentSettings { .. } => self.scoring(cx),
+                    ControlResponse::AgentSettings { .. } => {
+                        if purpose == ScoringUse::Search {
+                            self.search_scoring_disabled = !enabled;
+                        }
+                        self.scoring(cx)
+                    }
                     response => Err(crate::service::refusal(&response)),
                 }
             }
@@ -2204,7 +2213,8 @@ impl Chat {
     }
 
     fn scoring(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
-        let status = self.scoring_request(ScoringRequest::Status)?;
+        let status = self.scoring_status(None)?;
+        self.search_scoring_disabled = !status.search_enabled;
         show_value(
             cx,
             &mut self.retained_result,
@@ -2247,15 +2257,23 @@ impl Chat {
         ))
     }
 
-    fn scoring_request(&self, request: ScoringRequest) -> Result<ScoringStatus, ErrorLine> {
+    fn scoring_status(
+        &self,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<ScoringStatus, ErrorLine> {
         use airk_core::service::ControlMethod;
-        match self
-            .scope
-            .request(ControlMethod::WorkbenchScoring { request })?
-        {
-            ControlResponse::WorkbenchScoring { scoring } => Ok(scoring),
-            response => Err(crate::service::refusal(&response)),
-        }
+        let response = self.scope.request_until(
+            ControlMethod::WorkbenchScoring {
+                request: ScoringRequest::Status,
+            },
+            deadline,
+        )?;
+        super::super::scoring_status(response)
+    }
+
+    fn search_scoring_off_notice(&self) -> Option<&'static str> {
+        (self.search_scoring_disabled && self.search.scoring.is_none())
+            .then_some("Showing index order because local scoring is off.")
     }
 
     fn edit(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
@@ -2952,8 +2970,17 @@ impl Chat {
             self.search.query = query;
         }
         self.show_read(cx, "search", response)?;
-        if let Ok(status) = self.scoring_request(ScoringRequest::Status) {
+        if self.search.scoring.is_some() {
+            // An annotation means scoring was enabled when this search ran.
+            self.search_scoring_disabled = false;
+        }
+        let deadline = std::time::Instant::now() + SEARCH_SCORING_STATUS_BUDGET;
+        if let Ok(status) = self.scoring_status(Some(deadline)) {
+            self.search_scoring_disabled = !status.search_enabled;
             super::super::scoring_console_status(cx, &status)?;
+        }
+        if let Some(notice) = self.search_scoring_off_notice() {
+            console_write(writeln!(cx.io.stderr, "{notice}"))?;
         }
         Ok(())
     }

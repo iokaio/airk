@@ -12,7 +12,30 @@ use airk_core::{
 };
 use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+
+struct PublishedSearchOutput {
+    bytes: Vec<u8>,
+    lines: Arc<AtomicUsize>,
+}
+
+impl Write for PublishedSearchOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.bytes.extend_from_slice(bytes);
+        self.lines.fetch_add(
+            bytes.iter().filter(|&&byte| byte == b'\n').count(),
+            Ordering::SeqCst,
+        );
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Change {
@@ -266,8 +289,12 @@ async fn exercise_observing_review(
     let live = head.clone();
     let ordinary_calls = Arc::new(Mutex::new(0));
     let refusal_calls = ordinary_calls.clone();
+    let result_lines = Arc::new(AtomicUsize::new(0));
+    let published = Arc::clone(&result_lines);
     let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
     let serve = async move {
+        let mut status_calls = 0;
+        let mut held_status = None;
         loop {
             let mut stream = tokio::select! {
                 _ = &mut finished => break,
@@ -434,7 +461,23 @@ async fn exercise_observing_review(
                     assert_eq!(arguments["index_ids"], json!([INDEX]));
                     assert_eq!(arguments["member_availability"], "report");
                     if tool == "airk_search" {
+                        if command == "/scoring-off-search" && arguments["query"] == "refused" {
+                            let result = json!({"isError": true, "structuredContent": {"error": {
+                                "code": "read_failed",
+                                "message": "The fixture refused this search."
+                            }}});
+                            write_message(
+                                &mut stream,
+                                &ControlResponse::ToolResult { result },
+                                wait,
+                            )
+                            .await?;
+                            continue;
+                        }
                         assert_eq!(arguments["query"], "settlement");
+                        if command == "/scoring-off-search" && status_calls == 1 {
+                            assert_eq!(arguments["cursor"], "fixture-continuation");
+                        }
                     } else {
                         assert_eq!(tool, "airk_status");
                     }
@@ -511,6 +554,56 @@ async fn exercise_observing_review(
                     .await?;
                     continue;
                 }
+                ControlMethod::WorkbenchScoring {
+                    request: ScoringRequest::Status,
+                } if command == "/scoring-off-search" => {
+                    status_calls += 1;
+                    assert_eq!(
+                        published.load(Ordering::SeqCst),
+                        status_calls,
+                        "Search must publish its native result before the status request"
+                    );
+                    match status_calls {
+                        1 => {}
+                        2 => {
+                            held_status = Some(stream);
+                            continue;
+                        }
+                        3 => {
+                            assert!(held_status.take().is_some());
+                            write_message(
+                                &mut stream,
+                                &ControlResponse::Failure {
+                                    code: "registry_busy".into(),
+                                },
+                                wait,
+                            )
+                            .await?;
+                            continue;
+                        }
+                        _ => panic!("A refused search must not query scoring status"),
+                    }
+                    let scoring = ScoringStatus {
+                        schema: airk_core::workbench_scoring::STATUS_SCHEMA.into(),
+                        configuration_revision: "fixture-settings".into(),
+                        search_enabled: false,
+                        screen_context_enabled: true,
+                        target: None,
+                        model: "Fixture scorer".into(),
+                        model_revision: "fixture".into(),
+                        catalog_sha256: Sha256Digest::from_bytes([0xcd; 32]),
+                        verification: airk_core::workbench_scoring::Verification::Verified,
+                        availability: None,
+                        ordinary_retrieval: true,
+                    };
+                    write_message(
+                        &mut stream,
+                        &ControlResponse::WorkbenchScoring { scoring },
+                        wait,
+                    )
+                    .await?;
+                    continue;
+                }
                 ControlMethod::WorkbenchScoring { .. } | ControlMethod::WindowClose { .. } => {
                     Value::Null
                 }
@@ -544,7 +637,10 @@ async fn exercise_observing_review(
         );
         chat.draft.context_enabled = true;
         chat.draft.attachment_budget_bytes = Some(4096);
-        let mut stdout = Vec::new();
+        let mut stdout = PublishedSearchOutput {
+            bytes: Vec::new(),
+            lines: result_lines,
+        };
         let mut stderr = Vec::new();
         let mut input = io::empty();
         let mut streams = Io {
@@ -579,6 +675,39 @@ async fn exercise_observing_review(
         assert_eq!(chat.search.passages.len(), 1);
         assert!(chat.search.binding.is_some() && chat.search.cursor.is_some());
         assert_eq!(chat.search.query, "settlement");
+        if command == "/scoring-off-search" {
+            let notice = "Showing index order because local scoring is off.";
+            assert_eq!(
+                chat.disclosures("Search", 0, None).matches(notice).count(),
+                1
+            );
+            for line in ["/more", "/search settlement"] {
+                chat.line(&mut cx, line.into(), |_| unreachable!()).unwrap();
+                assert_eq!(
+                    chat.disclosures("Search", 0, None).matches(notice).count(),
+                    1,
+                    "{line}"
+                );
+            }
+            let refusal = chat
+                .line(&mut cx, "/search refused".into(), |_| unreachable!())
+                .unwrap_err();
+            assert_eq!(refusal.code, "read_failed");
+            assert_eq!(refusal.message, "The fixture refused this search.");
+            assert!(chat.search.binding.is_none());
+            let output: Vec<Value> = String::from_utf8_lossy(&stdout.bytes)
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(output.len(), 4);
+            assert_eq!(
+                output[3]["structuredContent"]["error"]["message"],
+                refusal.message
+            );
+            assert!(!String::from_utf8_lossy(&stdout.bytes).contains(notice));
+            assert_eq!(String::from_utf8_lossy(&stderr).matches(notice).count(), 3);
+            return;
+        }
         if command == "/review confirm" {
             chat.line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
                 .unwrap();
@@ -857,7 +986,11 @@ async fn exercise_observing_review(
             assert_eq!(receipt.attachment_budget_bytes, 4096);
             assert!(request.attachment_bytes().len() <= 4096);
             assert_eq!(receipt.included_item_ids, vec![item.id]);
-            assert!(String::from_utf8(stdout).unwrap().contains("ledger.lookup"));
+            assert!(
+                String::from_utf8(stdout.bytes)
+                    .unwrap()
+                    .contains("ledger.lookup")
+            );
         } else {
             let error = chat
                 .line(&mut cx, command.into(), |_| unreachable!())
@@ -934,6 +1067,11 @@ fn a_retained_fixture_survives_a_publication_change_only_inside_the_original_sco
 #[tokio::test]
 async fn single_index_search_reopens_and_attaches_the_returned_passage() -> anyhow::Result<()> {
     exercise(Change::None, "").await
+}
+
+#[tokio::test]
+async fn console_search_explains_disabled_local_scoring_once() -> anyhow::Result<()> {
+    exercise(Change::None, "/scoring-off-search").await
 }
 
 #[tokio::test]

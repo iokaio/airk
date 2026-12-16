@@ -1005,6 +1005,7 @@ pub(super) fn console_with_active_turn(
         turn_activity: None,
         decision: Default::default(),
         search: search::SearchPage::default(),
+        search_scoring_disabled: false,
         help: help::Help::default(),
         unverified: Default::default(),
         screen: None,

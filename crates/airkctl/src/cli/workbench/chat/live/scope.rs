@@ -605,6 +605,14 @@ impl Scope {
     }
 
     pub(super) fn request(&self, method: ControlMethod) -> Result<ControlResponse, ErrorLine> {
+        self.request_until(method, None)
+    }
+
+    pub(super) fn request_until(
+        &self,
+        method: ControlMethod,
+        deadline: Option<Instant>,
+    ) -> Result<ControlResponse, ErrorLine> {
         if matches!(
             method,
             ControlMethod::Pause { .. }
@@ -617,7 +625,13 @@ impl Scope {
                 "Open ordinary index management before changing indexing.",
             ));
         }
-        crate::service::request_fenced(&self.root, method, VERSION, Some(self.instance))
+        crate::service::request_fenced_until(
+            &self.root,
+            method,
+            VERSION,
+            Some(self.instance),
+            deadline,
+        )
     }
 
     pub fn tool(

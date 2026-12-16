@@ -230,6 +230,7 @@ impl Chat {
         fresh.draft.revision = revision;
         fresh.edits = std::mem::take(&mut self.edits);
         fresh.search.query.clone_from(&self.search.query);
+        fresh.search_scoring_disabled = self.search_scoring_disabled;
         Ok(())
     }
 }
