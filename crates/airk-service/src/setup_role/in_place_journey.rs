@@ -3896,6 +3896,16 @@ async fn settled_inno_removal_preserves_an_ambiguous_path_receipt() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn retired_inno_residue_includes_the_original_messages_file() -> Result<()> {
+    for purge in [false, true] {
+        check_retired_uninstaller_starting_state(purge)
+            .await
+            .with_context(|| format!("purge={purge}"))?;
+    }
+    Ok(())
+}
+
 async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
     let journey = ReinstallJourney::new()?;
     journey
@@ -3909,11 +3919,14 @@ async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
         keep
     };
     // Model the stock 1.9.0 wrapper after native completion and before it
-    // removed the confirmed outer EXE, DAT, and Windows registration.
+    // removed the outer EXE, DAT, MSG, and Windows registration.
+    let messages = journey.program().join("unins000.msg");
+    let inno_messages = b"Inno Setup Messages (fixture)\r\n";
+    write(&messages, inno_messages)?;
     for relative in files::list_files(journey.program())? {
         if !matches!(
             relative.as_str(),
-            HANDOFF_FILE | "unins000.exe" | "unins000.dat"
+            HANDOFF_FILE | "unins000.exe" | "unins000.dat" | "unins000.msg"
         ) {
             fs::remove_file(journey.program().join(relative))?;
         }
@@ -3922,6 +3935,17 @@ async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
     let install = journey.operation(123, OperationKind::Install);
     let uninstaller = journey.program().join("unins000.exe");
     let data = journey.program().join("unins000.dat");
+    journey.run(&install, SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, "continue", "verified retired uninstaller")?;
+    write(&messages, b"unrelated file with an Inno name")?;
+    let error = journey
+        .run(&install, SetupMode::Plan)
+        .await
+        .err()
+        .context("foreign MSG was accepted")?;
+    ensure!(format!("{error:#}").contains("unins000.msg"), "{error:#}");
+    assert_eq!(fs::read(&messages)?, b"unrelated file with an Inno name");
+    write(&messages, inno_messages)?;
     let original = fs::read(&data)?;
     write(&data, b"changed uninstall log")?;
     let error = journey
@@ -3940,7 +3964,38 @@ async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
     );
     assert!(uninstaller.is_file() && data.is_file());
     journey.run(&install, SetupMode::Prepare).await?;
-    assert!(!uninstaller.exists() && !data.exists());
+    assert!(!uninstaller.exists() && !data.exists() && !messages.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn wholly_removed_inno_program_still_proves_the_registered_folder() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(124, OperationKind::Install))
+        .await?;
+    let remove = journey.purge(125).await?;
+    journey.legacy_removal_folder(&remove)?;
+    for relative in files::list_files(journey.program())? {
+        fs::remove_file(journey.program().join(relative))?;
+    }
+    let install = journey.operation(126, OperationKind::Install);
+    journey.run(&install, SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, "continue", "")?;
+    assert!(
+        !journey
+            .request
+            .with_file_name("retired-uninstaller.txt")
+            .exists()
+    );
+    assert_eq!(
+        fs::read_to_string(
+            journey
+                .request
+                .with_file_name("retired-registration-program.txt")
+        )?,
+        journey.program().display().to_string()
+    );
     Ok(())
 }
 

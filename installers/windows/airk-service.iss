@@ -147,6 +147,7 @@ var
   UninstallOperationSHA: String;
 
   RetiredUninstaller: String;
+  RetiredRegistrationProgram: String;
   RecoveryOperation: String;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
@@ -483,22 +484,44 @@ begin
   Result := RegKeyExists(HKCU, AppKey);
 end;
 
+procedure ReadRetiredRegistration(const Operation: String);
+var
+  Folder: String;
+begin
+  Folder := ExtractFileDir(Operation);
+  RetiredUninstaller := ReadText(Folder + '\retired-uninstaller.txt');
+  RetiredRegistrationProgram := ReadText(Folder + '\retired-registration-program.txt');
+end;
+
 function RetiredRegistrationMatches: Boolean;
 var
-  ProgramPath, Command, QuietCommand, Expected: String;
+  ProgramPath, Command, QuietCommand, Expected, Image, Name: String;
   Subkeys: TArrayOfString;
 begin
   Result := False;
-  if RetiredUninstaller = '' then Exit;
-  Expected := '"' + RetiredUninstaller + '"';
-  Result := RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', ProgramPath) and
-    (CompareText(RemoveBackslashUnlessRoot(ProgramPath),
-      RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0) and
-    RegQueryStringValue(HKCU, AppKey, 'UninstallString', Command) and
-    (Command = Expected) and
-    RegQueryStringValue(HKCU, AppKey, 'QuietUninstallString', QuietCommand) and
-    (QuietCommand = Expected + ' /SILENT') and
-    RegGetSubkeyNames(HKCU, AppKey, Subkeys) and (GetArrayLength(Subkeys) = 0);
+  if (RetiredRegistrationProgram = '') or
+    (CompareText(RetiredRegistrationProgram, RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0) then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', ProgramPath) or
+    (CompareText(RemoveBackslashUnlessRoot(ProgramPath), RetiredRegistrationProgram) <> 0) then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'UninstallString', Command) or
+    not RegQueryStringValue(HKCU, AppKey, 'QuietUninstallString', QuietCommand) or
+    not RegGetSubkeyNames(HKCU, AppKey, Subkeys) or (GetArrayLength(Subkeys) <> 0) then Exit;
+  if RetiredUninstaller <> '' then begin
+    Expected := '"' + RetiredUninstaller + '"';
+    Result := (Command = Expected) and (QuietCommand = Expected + ' /SILENT');
+    Exit;
+  end;
+  { Native setup proved settlement, but all tracked wrapper files are gone.
+    Accept only the stock, exact commands and a missing uninstaller here. }
+  if (Length(Command) < 3) or (Command[1] <> '"') or
+    (Command[Length(Command)] <> '"') or (QuietCommand <> Command + ' /SILENT') then Exit;
+  Image := Copy(Command, 2, Length(Command) - 2);
+  Name := Lowercase(ExtractFileName(Image));
+  if (Length(Name) <> 12) or (Copy(Name, 1, 5) <> 'unins') or (Copy(Name, 9, 4) <> '.exe') then Exit;
+  if (Pos(Name[6], '0123456789') = 0) or (Pos(Name[7], '0123456789') = 0) or
+    (Pos(Name[8], '0123456789') = 0) then Exit;
+  Result := (CompareText(Image, RetiredRegistrationProgram + '\' + Name) = 0) and
+    not FileExists(Image) and not DirExists(Image);
 end;
 
 function DeleteRetiredRegistration: Boolean;
@@ -540,7 +563,7 @@ begin
     RaiseException(SetupFailure(Operation));
   Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
   Json := ReadText(ExtractFileDir(Operation) + '\plan.json');
-  RetiredUninstaller := ReadText(ExtractFileDir(Operation) + '\retired-uninstaller.txt');
+  ReadRetiredRegistration(Operation);
   PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');
   NeedsAcknowledgement := (PredecessorResetToken <> '') or (Pos('"removed":true', Json) > 0);
   Result := (Pos('"location_problems":[]', Json) > 0) and (Pos('"blockers":[]', Json) > 0);
@@ -1265,7 +1288,10 @@ begin
       { Confirm the settled native proof again under the wrapper lease. }
       if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--plan') <> 0 then
         RaiseException(SetupFailure(SetupOperation));
-      RetiredUninstaller := ReadText(ExtractFileDir(SetupOperation) + '\retired-uninstaller.txt');
+      Text := ReadText(ExtractFileDir(SetupOperation) + '\plan.json');
+      if (Pos('"location_problems":[]', Text) = 0) or (Pos('"blockers":[]', Text) = 0) then
+        RaiseException(ReadText(ExtractFileDir(SetupOperation) + '\plan.txt'));
+      ReadRetiredRegistration(SetupOperation);
       if not RetiredRegistrationMatches then
         RaiseException('The Windows AIRK uninstall entry does not match the verified retired uninstaller.');
       if not DeleteRetiredRegistration then

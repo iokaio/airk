@@ -35,9 +35,11 @@ Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The u
 The 1.9.1 change for decision 148 verifies the launching Inno image and hashes the exclusive DAT through Inno's matching live handle. It still verifies the installed EXE, DAT identity, ownership, access rights, links and streams before Inno's tracked cleanup starts. An unrelated sharing conflict still preserves recovery and stops removal. The change applies to uninstallers built with the 1.9.1 wrapper and native runtime.
 Decision 157 also lets later Windows Setup clear a settled 1.9.0 EXE and DAT
 that match their sealed handoff, along with the matching Installed apps
-entry. The old handoff contains no digest for a separate `.msg` file.
-Setup preserves that file if present and refuses to reuse the folder until
-the remaining entry is accounted for.
+entry. Setup also removes the bounded, private messages file with the name
+derived from that handoff and the Inno messages header. It identifies and
+preserves changed files. If the only remnant is the Installed apps entry,
+setup verifies its saved program folder and missing uninstaller before
+removing the entry.
 
 **Workaround.** Close AIRK. Delete the remaining files in `%LOCALAPPDATA%\AIRK Service`, the AIRK Admin Start-menu shortcut and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1` (otherwise setup exits 7), then install again. Indexes and settings are kept.
 

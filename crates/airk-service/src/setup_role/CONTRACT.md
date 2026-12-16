@@ -445,6 +445,10 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   Cleanup reports the empty tree as a leftover. On the next verified Windows
   Setup that reuses the retired Inno program location, Prepare clears the
   empty owned directories before placement and can reuse the empty root.
+  When the original wrapper files remain, Prepare verifies the EXE and DAT
+  against their handoff. The exact derived MSG name must hold a private,
+  regular, single-linked file of at most 1 MiB with the Inno messages header.
+  Prepare records the observed bytes and verifies them again at removal.
   Prepare or complete checks under the installation lock and refuses an
   answering service at the kept state location.
   Adoption requires the original data, state, cache and logs paths. Setup

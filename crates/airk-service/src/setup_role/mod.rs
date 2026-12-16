@@ -528,7 +528,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         .as_ref()
         .is_some_and(transaction::KeptRemoval::is_active);
     #[cfg(windows)]
-    let retired_program = retired_removal
+    let retired_owner = retired_removal
         .as_ref()
         .or_else(|| {
             kept.as_ref().filter(|kept| {
@@ -540,7 +540,9 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                         airk_core::install_record::setup_recovery::active::Target::Remove { installation }
                             if installation.record.installed_by.installer == Installer::Inno)
             }).map(|kept| &kept.owner)
-        })
+        });
+    #[cfg(windows)]
+    let retired_program = retired_owner
         .map(|owner| inno::reusable_program(&pointer_path, owner))
         .transpose()?
         .flatten();
@@ -736,6 +738,17 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         .map_or_else(Vec::new, |kept| kept.notices.clone());
     retained_notices.extend(folder_notices);
     if read_only {
+        #[cfg(windows)]
+        if let Some(owner) = retired_owner {
+            files::write_owner_file(
+                setup
+                    .operation_path
+                    .parent()
+                    .context("operation folder missing")?,
+                "retired-registration-program.txt",
+                owner.active.operation.locations.program.as_bytes(),
+            )?;
+        }
         #[cfg(windows)]
         if let Some(path) = retired_uninstaller.as_ref() {
             files::write_owner_file(

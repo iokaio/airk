@@ -129,7 +129,11 @@ through the matching open file in that process. Native cleanup also checks
 delete access for the EXE and any messages file. Any native cleanup failure
 aborts the outer uninstall before Inno can signal success. The original EXE
 and DAT and any verified same-base `.msg` stay with Inno until its ordinary
-tracked file and registration cleanup.
+tracked file and registration cleanup. A later setup can clear verified
+settled EXE, DAT and same-base Inno messages residue. Setup verifies native
+settlement again under the wrapper lease before removing the matching
+Windows entry. For a registry-only remnant it requires the exact program
+folder, stock uninstall commands, a missing uninstaller and no subkeys.
 
 Partial failure retains the original request, full native recovery runtime,
 uninstaller files and wrapper diagnostic. Once native removal may have started,

@@ -209,8 +209,12 @@ pub(super) fn reusable_program(
         };
         let sealed = InnoHandoff::decode(&raw, image)
             .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+        let messages = messages_name(&sealed);
         if files.iter().any(|name| {
-            name != HANDOFF_FILE && name != &sealed.uninstaller.path && name != &sealed.data.path
+            name != HANDOFF_FILE
+                && name != &sealed.uninstaller.path
+                && name != &sealed.data.path
+                && name != &messages
         }) {
             return Ok(None);
         }
@@ -228,6 +232,26 @@ pub(super) fn reusable_program(
                 verify_wrapper_digest(hold_wrapper_file(&root, &expected.path)?, &expected)?;
                 wrapper_files.push(expected);
             }
+        }
+        if files.contains(&messages) {
+            use std::io::Read;
+            const MAX_MESSAGES_BYTES: u64 = 1024 * 1024;
+            let mut bytes = Vec::new();
+            hold_wrapper_file(&root, &messages)
+                .with_context(|| format!("could not open retired uninstaller file {messages}"))?
+                .take(MAX_MESSAGES_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("could not read retired uninstaller file {messages}"))?;
+            ensure!(
+                bytes.len() as u64 <= MAX_MESSAGES_BYTES
+                    && bytes.starts_with(b"Inno Setup Messages ("),
+                "retired uninstaller file {messages} does not contain recognized Inno messages"
+            );
+            wrapper_files.push(Executable {
+                path: messages,
+                sha256: files::digest_bytes(&bytes),
+                bytes: bytes.len() as u64,
+            });
         }
         Some(raw)
     };
