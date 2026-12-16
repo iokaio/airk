@@ -25,6 +25,7 @@ pub(crate) mod checkpoint;
 mod configuration;
 mod first_start;
 mod folders;
+pub(crate) use folders::shown as display_path;
 mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 mod i4_fixture;

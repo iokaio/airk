@@ -174,18 +174,18 @@ impl Predecessor {
         format!(
             "AIRK Service {} was uninstalled from {}. Setup will reset its remaining index data ({}), service state ({}), cache ({}) and logs ({}). Source folders are preserved. Indexes must be created again.",
             self.image.record.version,
-            self.locations().program,
-            self.locations().data,
-            self.locations().state,
-            self.locations().cache,
-            self.locations().logs,
+            display_path(Path::new(&self.locations().program)),
+            display_path(Path::new(&self.locations().data)),
+            display_path(Path::new(&self.locations().state)),
+            display_path(Path::new(&self.locations().cache)),
+            display_path(Path::new(&self.locations().logs)),
         )
     }
 
     pub(super) fn require_consent(&self, operation: &SetupOperation) -> Result<()> {
         plan::acknowledged(operation, 1).map_err(|code| anyhow::anyhow!(
             "{code}: confirm cleanup of the local data left by AIRK Service {} after uninstalling from {}. Use the Setup checkbox or pass /ACKNOWLEDGE-RESET=1 to silent Setup.",
-            self.image.record.version, self.locations().program,
+            self.image.record.version, display_path(Path::new(&self.locations().program)),
         ))
     }
 

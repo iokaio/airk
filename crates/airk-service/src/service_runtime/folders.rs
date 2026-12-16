@@ -66,7 +66,7 @@ pub(super) fn key(path: &str) -> String {
 }
 
 /// A path as shown: the verbatim `\\?\` prefix removed.
-pub(super) fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let text = path.to_string_lossy();
     // `\\?\UNC\server\share` is `\\server\share`; `\\?\D:\x` is `D:\x`.
     if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {

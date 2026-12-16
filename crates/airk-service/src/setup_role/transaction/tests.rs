@@ -1926,7 +1926,13 @@ fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<(
     let initial =
         super::super::Setup::validate_purge_locations(locations, Some(&control)).unwrap_err();
     let initial = format!("{initial:#}");
+    assert!(initial.contains("excluded-index-source"), "{initial}");
     assert!(initial.contains("separately-selected-index"), "{initial}");
+    assert!(!initial.contains(r"\\?\"), "{initial}");
+    assert!(
+        initial.contains("When retirement finishes successfully, AIRK deletes the index files it made in that folder. Your source files stay in place."),
+        "{initial}"
+    );
     assert!(initial.contains("Settings > Advanced"), "{initial}");
     assert!(
         initial.contains("Check what will change, then Review retirement"),

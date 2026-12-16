@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Human-facing setup disclosures. The receipt and setup JSON keep their full rows.
 
-use super::{Leftover, files};
+use super::{Leftover, display_path, files};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fmt::Write, path::Path};
 
@@ -79,7 +79,7 @@ fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usi
         let _ = writeln!(
             text,
             "  - {}{restart} — {}",
-            one_line(&leftover.item, ITEM_CHARS),
+            one_line(&display_path(Path::new(&leftover.item)), ITEM_CHARS),
             one_line(&leftover.reason, REASON_CHARS)
         );
     }
@@ -136,7 +136,7 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
             let _ = writeln!(
                 text,
                 "  - {count} {noun} in {} — kept for their original owner and safe to leave.",
-                one_line(&folder.to_string_lossy(), FOLDER_CHARS)
+                one_line(&display_path(folder), FOLDER_CHARS)
             );
         }
         if folders.len() > FOLDER_LIMIT {
@@ -163,9 +163,9 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
 }
 
 fn report_location(report_path: &Path) -> String {
-    let path = report_path.to_string_lossy();
+    let path = display_path(report_path);
     if path.chars().count() <= REPORT_PATH_CHARS && !path.chars().any(is_layout_control) {
-        path.into_owned()
+        path
     } else {
         let name = report_path
             .file_name()
@@ -186,7 +186,12 @@ pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path
     }
     let mut report = String::new();
     for item in leftovers {
-        let _ = writeln!(report, "{}: {}", item.item, item.reason);
+        let _ = writeln!(
+            report,
+            "{}: {}",
+            display_path(Path::new(&item.item)),
+            item.reason
+        );
         let _ = writeln!(
             report,
             "  restarts_old_service: {}",

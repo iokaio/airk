@@ -33,6 +33,7 @@ mod purge_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::service_runtime::display_path;
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     install_record::{
@@ -776,7 +777,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                     item: moved.display().to_string(),
                     reason: format!(
                         "set_aside: the earlier AIRK {role} folder {} belonged to no installation and was renamed here; delete it when it is no longer needed",
-                        path.display()
+                        display_path(&path)
                     ),
                     restarts_old_service: false,
                 });
@@ -957,10 +958,11 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             {
                 eprintln!(
                     "AIRK kept the setup files at {}. {error:#}",
-                    setup
-                        .program()
-                        .join(unix_replacement::stage_name(&setup.operation))
-                        .display()
+                    display_path(
+                        &setup
+                            .program()
+                            .join(unix_replacement::stage_name(&setup.operation))
+                    )
                 );
             }
         }
@@ -1066,7 +1068,7 @@ fn authorize_image(
             ensure!(
                 placed == own_path || prepared_custody,
                 "role_admission_refused: setup must run from {} or its exact prepared owner",
-                placed.display()
+                display_path(&placed)
             );
         }
     }
@@ -1123,7 +1125,8 @@ fn verify_existing(pointer: &Path) -> Result<()> {
 fn uninstall_first(installed: &Installed) -> String {
     format!(
         "clean_break_uninstall_required: AIRK Service {} is installed in {}. Uninstall it first, then run Setup again.",
-        installed.record.version, installed.record.locations.program
+        installed.record.version,
+        display_path(Path::new(&installed.record.locations.program))
     )
 }
 
@@ -1356,7 +1359,7 @@ impl Setup {
                 match &self.existing {
                     Some(installed) if installed.record.locations != *locations => vec![format!(
                         "operation_installation_mismatch: the operation names other locations than the installation at {}",
-                        installed.pointer.program
+                        display_path(Path::new(&installed.pointer.program))
                     )],
                     _ => Vec::new(),
                 },
@@ -1373,7 +1376,7 @@ impl Setup {
                 None => {
                     problems.push(format!(
                         "{role} location {} has no existing folder",
-                        path.display()
+                        display_path(&path)
                     ));
                     continue;
                 }
@@ -1460,7 +1463,7 @@ impl Setup {
             }
             problems.push(format!(
                 "{role} location {} is not empty and is not this installation's; choose an empty folder",
-                path.display()
+                display_path(&path)
             ));
         }
         Ok((problems, set_aside))
@@ -1495,7 +1498,7 @@ impl Setup {
                 airk_ipc::endpoint::prepare_root(&program).with_context(|| {
                     format!(
                         "location_refused: AIRK could not create its program folder {}",
-                        program.display()
+                        display_path(&program)
                     )
                 })?;
             }
@@ -1532,12 +1535,16 @@ impl Setup {
         let mut text = if record.installed_by.installer == Installer::AppFirstLaunch {
             format!(
                 "AIRK Service {} was installed {} in {}. {reason} Your indexes and settings are unchanged.",
-                record.version, installed_as, record.locations.program,
+                record.version,
+                installed_as,
+                display_path(Path::new(&record.locations.program)),
             )
         } else {
             format!(
                 "AIRK Service {} is installed {} in {}. {reason} Your indexes and settings are unchanged.",
-                record.version, installed_as, record.locations.program,
+                record.version,
+                installed_as,
+                display_path(Path::new(&record.locations.program)),
             )
         };
         if verified_open {
@@ -1637,11 +1644,11 @@ impl Setup {
         self.existing.as_ref().map(|installed| format!(
             "clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall before installing again. Review its index and local state removal. For AIRK Service {} in {} the state is {}, the default index storage is {}, the cache is {}, and the logs are {}. A new catalog starts empty and needs explicit indexing.",
             installed.record.version,
-            installed.record.locations.program,
-            installed.record.locations.state,
-            installed.record.locations.data,
-            installed.record.locations.cache,
-            installed.record.locations.logs,
+            display_path(Path::new(&installed.record.locations.program)),
+            display_path(Path::new(&installed.record.locations.state)),
+            display_path(Path::new(&installed.record.locations.data)),
+            display_path(Path::new(&installed.record.locations.cache)),
+            display_path(Path::new(&installed.record.locations.logs)),
         ))
     }
 
@@ -2602,7 +2609,7 @@ impl Setup {
                 Ok(effects::program_files::Removal::Absent) => {}
                 Ok(effects::program_files::Removal::Changed) if keep_portable => bail!(
                     "program_cleanup_incomplete: {} differs from the approved payload and was preserved",
-                    path.display()
+                    display_path(&path)
                 ),
                 Ok(effects::program_files::Removal::Changed) => self.leave(
                     path.display().to_string(),
@@ -2613,7 +2620,7 @@ impl Setup {
                     return Err(error).with_context(|| {
                         format!(
                             "program_cleanup_incomplete: could not remove {}",
-                            path.display()
+                            display_path(&path)
                         )
                     });
                 }
@@ -2758,8 +2765,8 @@ impl Setup {
                 if !registry.is_registered(registration.binding)? {
                     bail!(
                         "purge_refused: AIRK is still cleaning up the index for the project at {}. Its storage is at {}. Wait for cleanup to finish, then try again.",
-                        registration.root,
-                        storage.display()
+                        display_path(Path::new(&registration.root)),
+                        display_path(&storage)
                     );
                 }
                 let index = registry
@@ -2779,9 +2786,9 @@ impl Setup {
                 );
                 let shell = if cfg!(windows) { " in PowerShell" } else { "" };
                 bail!(
-                    "purge_refused: The project at {} has an index stored in {}.\nIn AIRK Management, open the index in Indexes and sources. Under Settings > Advanced, choose Check what will change, then Review retirement.\nYou can also run this command{shell}.\nairk library retire --index {id} --yes --confirm={name}\nLet retirement finish before trying again.",
-                    registration.root,
-                    storage.display()
+                    "purge_refused: The project at {} has an index stored in {}.\nWhen retirement finishes successfully, AIRK deletes the index files it made in that folder. Your source files stay in place.\nIn AIRK Management, open the index in Indexes and sources. Under Settings > Advanced, choose Check what will change, then Review retirement.\nYou can also run this command{shell}.\nairk library retire --index {id} --yes --confirm={name}\nLet retirement finish before trying again.",
+                    display_path(Path::new(&registration.root)),
+                    display_path(&storage)
                 );
             }
             if !external && storage.try_exists()? {
@@ -2795,7 +2802,7 @@ impl Setup {
                         .all(|location| !source.starts_with(location)
                             && !location.starts_with(&source)),
                     "purge_refused: a registered source overlaps an installation location: {}",
-                    source.display()
+                    display_path(&source)
                 );
             }
         }
@@ -2808,7 +2815,7 @@ impl Setup {
                     ensure!(
                         storage_roots.contains(&path),
                         "purge_refused: unproved index storage was preserved: {}",
-                        path.display()
+                        display_path(&path)
                     );
                 }
             }
@@ -3225,12 +3232,13 @@ impl Setup {
             if refused_unix_installer {
                 text.push_str(&format!(
                     "AIRK Service {} is installed in {}. The existing installation and its data remain unchanged.\r\n",
-                    installed.record.version, installed.record.locations.program,
+                    installed.record.version, display_path(Path::new(&installed.record.locations.program)),
                 ));
             } else {
                 text.push_str(&format!(
                     "AIRK Service {} is installed in {}. This setup {action}.\r\n",
-                    installed.record.version, installed.record.locations.program,
+                    installed.record.version,
+                    display_path(Path::new(&installed.record.locations.program)),
                 ));
             }
         }
@@ -3253,7 +3261,7 @@ impl Setup {
         } else {
             text.push_str("Setup will stop and remove these earlier AIRK installations, including their indexes. Indexes must be rebuilt afterwards; no source file is read, changed or deleted; coding agents must be reconnected:\r\n");
             for found in &removed {
-                text.push_str(&format!("  - {}", found.install.display()));
+                text.push_str(&format!("  - {}", display_path(&found.install)));
                 if let Err(error) = &found.plan {
                     text.push_str(&format!(" (cannot be removed automatically: {error})"));
                 }
@@ -3283,7 +3291,7 @@ impl Setup {
         if !set_aside.is_empty() {
             text.push_str("These earlier AIRK folders belong to no installation. They will be renamed to <folder>.previous-<date> and kept; this installation starts with new, empty folders (indexes must be added again):\r\n");
             for (role, path) in &set_aside {
-                text.push_str(&format!("  - {role}: {}\r\n", path.display()));
+                text.push_str(&format!("  - {role}: {}\r\n", display_path(path)));
             }
         }
         if !blockers.is_empty() {

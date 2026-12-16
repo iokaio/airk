@@ -346,15 +346,15 @@ pub(crate) fn location_conflicts(
         {
             problems.push(format!(
                 "{role} location {} must be an absolute folder below a top-level folder",
-                path.display()
+                super::display_path(path)
             ));
         }
         for root in pre_split {
             if related(path, root, fold_case) {
                 problems.push(format!(
                     "{role} location {} overlaps the earlier AIRK location {}",
-                    path.display(),
-                    root.display()
+                    super::display_path(path),
+                    super::display_path(root)
                 ));
             }
         }
@@ -364,8 +364,8 @@ pub(crate) fn location_conflicts(
             if related(path, other_path, fold_case) {
                 problems.push(format!(
                     "{role} location {} and {other} location {} overlap",
-                    path.display(),
-                    other_path.display()
+                    super::display_path(path),
+                    super::display_path(other_path)
                 ));
             }
         }
