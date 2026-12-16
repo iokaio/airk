@@ -210,8 +210,10 @@ function SelectedRecord({ project, record, detail, close, retry, host }: {
   </section>;
 }
 
-export function RecordsPage({ project, bookmark, visible, paused = false, open, typeRequest, reviewLauncher, host, actions, decision, statusNotice, dismissNotice, children }: {
+export function RecordsPage({ project, bookmark, visible, changes = 0, paused = false, open, typeRequest, reviewLauncher, host, actions, decision, statusNotice, dismissNotice, children }: {
   project: KnownSpace; bookmark?: string; visible: boolean; paused?: boolean;
+  /** Rises each time a form beside this list may have written a record. */
+  changes?: number;
   open: (id?: string) => void;
   typeRequest?: { type: WorkReadClass; sequence: number };
   reviewLauncher?: JSX.Element;
@@ -259,6 +261,8 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
   const loaded = useRef('');
   const displayedList = useRef(listIdentity);
   displayedList.current = listIdentity;
+  // Records are also saved from other pages, so the list is old once the person has been away from it.
+  const stale = useRef(false), firstPage = useRef(false), seenChanges = useRef(changes);
 
   async function load(cursor?: string) {
     if (listBusy.current || !canRead || !visible || paused) return;
@@ -272,6 +276,8 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
       if (current()) {
         setPage(next);
         loaded.current = listIdentity;
+        firstPage.current = cursor === undefined;
+        stale.current = false;
       }
     } catch (error) {
       if (current()) setListProblem({ message: (host.problem ?? workbenchReadProblem)(error, 'listing saved records'), cursor });
@@ -282,13 +288,15 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
 
   useLayoutEffect(() => {
     setListing(false);
+    if (!visible || seenChanges.current !== changes) stale.current = true;
+    seenChanges.current = changes;
     if (loaded.current !== listIdentity) {
       setPage(undefined);
       setListProblem(undefined);
       if (visible && (!bookmark || !!kind || !!retention)) void load();
-    }
+    } else if (stale.current && firstPage.current && visible && !bookmark) void load(); // The rows stay on view. A later page keeps its place.
     return () => { listTicket.current++; listBusy.current = false; };
-  }, [listIdentity, visible, bookmark, paused]);
+  }, [listIdentity, visible, bookmark, paused, changes]);
 
   useLayoutEffect(() => {
     const ticket = ++detailTicket.current, session = host.identity?.();
@@ -304,6 +312,7 @@ export function RecordsPage({ project, bookmark, visible, paused = false, open, 
           ? await host.find?.(bookmark, current, first => {
             if (!kind && !retention && displayedList.current === listIdentity && loaded.current !== listIdentity) {
               loaded.current = listIdentity;
+              firstPage.current = true;
               setPage(first);
             }
           }) : undefined;

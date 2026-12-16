@@ -139,7 +139,7 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
     send: Parameters<typeof editorReviewHost>[2]; search():void;
     owner(name:string):void; activity(value:JSX.Element|undefined):void; next():void;
     add(item:ContextItem):boolean; update(item:ContextItem):void; report?:TurnReport;
-    openRecord?(id: string): void; findDecisions?(): void; visible?: boolean; offline?: boolean; witness?: { project: KnownSpace; read: RecordRead };
+    openRecord?(id: string): void; findDecisions?(): void; onSaved?(): void; visible?: boolean; offline?: boolean; witness?: { project: KnownSpace; read: RecordRead };
     reviewWork?: ReviewHost<JSX.Element, ReviewProject>['reviewWork'] }) {
     const items=useRef(props.items); items.current=props.items;
     const selected = useRef(props.project); selected.current = props.project;
@@ -178,5 +178,5 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
             })}
         </>;
     }
-    return h(views.records,{project:props.project,items:props.items,newDecision:true});
+    return h(views.records,{project:props.project,items:props.items,newDecision:true,onSaved:props.onSaved});
 }

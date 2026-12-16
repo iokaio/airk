@@ -38,6 +38,8 @@ export function EditorRecords({ project, destination, items, send, search, showI
     send({ type: 'review.work-state', project: project.id, dirty: work.current.size > 0 });
   }, [project.id]);
   const [reviewOpen, showReview] = useState(false);
+  const [changes, setChanges] = useState(0);
+  const changed = () => setChanges(value => value + 1);
   const [owner, setOwner] = useState('');
   const [recordType, setRecordType] = useState<{ type: 'change_report' | 'decision'; sequence: number }>();
   const helpReview = navigation?.review;
@@ -109,7 +111,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
     return <EditorReview key={reviewKey(view)} reviewWork={reviewWork}
       view={view} project={project} items={draftItems} send={message => send({ ...message })} search={search}
       visible={visible} offline={offline} report={report} witness={{ project: space, read }} owner={setOwner}
-      openRecord={id => { showReview(false); select(id); records(); }} activity={() => {}}
+      onSaved={changed} openRecord={id => { showReview(false); select(id); records(); }} activity={() => {}}
       findDecisions={() => {
         setRecordType(previous => ({ type: 'decision', sequence: (previous?.sequence ?? 0) + 1 }));
         showReview(false);
@@ -134,7 +136,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
   useLayoutEffect(() => { if (importRecovery) showImport(true); }, [importRecovery]);
   async function recipe() {
     setRecipeNotice('');
-    try { await request.call({ type: 'records.recipes' }); }
+    try { await request.call({ type: 'records.recipes' }).finally(changed); }
     catch (error) {
       if (current.current) setRecipeNotice(error instanceof Error ? error.message : 'AIRK could not open the recipe action.');
     }
@@ -172,7 +174,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
     <fieldset class="wk-record-controls" disabled={offline}>
     <div hidden={destination !== 'records' || reviewOpen}>
       {recipeNotice && <p role="alert">{recipeNotice}</p>}
-      <RecordsPage project={space} visible={destination === 'records' && !reviewOpen} paused={offline} bookmark={selected} open={select} host={host} statusNotice={transferNotice}
+      <RecordsPage project={space} changes={changes} visible={destination === 'records' && !reviewOpen} paused={offline} bookmark={selected} open={select} host={host} statusNotice={transferNotice}
         dismissNotice={() => void request.call({ type: 'records.dismiss-transfer' }).catch(() => {})}
         decision={opened => renderReview({ page: 'records' }, opened)}
         actions={<>
@@ -183,7 +185,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
           {reviewChoices.map(([label, view]) => <button key={label} type="button" onClick={() => openReview(view)}>{label}</button>)}
         </div></details>}>
         {(importOpen || importRecovery) && <RecordImport project={space} recovery={importRecovery}
-          call={request.call} close={() => showImport(false)}/>}
+          call={request.call} onWritten={changed} close={() => showImport(false)}/>}
       </RecordsPage>
     </div>
     <div hidden={destination !== 'activity' || reviewOpen}>
@@ -212,7 +214,7 @@ export function EditorRecords({ project, destination, items, send, search, showI
 
 type RecordCall = <T>(payload: Record<string, unknown>) => Promise<T>;
 
-function RecordImport({ project, recovery, call, close }: { project: KnownSpace; recovery?: string; call: RecordCall; close(): void }) {
+function RecordImport({ project, recovery, call, onWritten, close }: { project: KnownSpace; recovery?: string; call: RecordCall; onWritten(): void; close(): void }) {
   const folders = project.members.filter(member => member.roots.length && member.roots.every(root => !root.missing));
   const [index, select] = useState(recovery ?? '');
   const [classes, setClasses] = useState<readonly RecipeImportClass[]>(recipeImportClasses);
@@ -268,7 +270,7 @@ function RecordImport({ project, recovery, call, close }: { project: KnownSpace;
     setPreview(undefined);
     setProblem('');
     try {
-      const reply = await call<{ result: unknown }>({ type: 'records.import.apply', index });
+      const reply = await call<{ result: unknown }>({ type: 'records.import.apply', index }).finally(onWritten);
       if (ticket !== generation.current) return;
       setOutcomes(recipeImportItems(file.bundle, reply.result));
       setPhase(undefined);

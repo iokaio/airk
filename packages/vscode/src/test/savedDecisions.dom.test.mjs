@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { indexes, project } from '../../../ui/test/fixtures/workbenchSearch.mjs';
-import { NAME_OF } from '../../../ui/test/pageControls.mjs';
+import { MENU_ENTRY, NAME_OF } from '../../../ui/test/pageControls.mjs';
 import { readReply, refused, toolResult, withEditor } from './editorFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
@@ -274,6 +274,24 @@ test('a list that arrives after another folder was chosen shows only the selecte
       held.resolve();
       await user.see(only('Accept the importer wording'));
       assert.deepEqual(asked, [{ folders: all, cursor: undefined }]);
+    }, answer);
+  } finally { held.resolve(); }
+});
+
+test('the list is read again when the person comes back to Records, and the rows stay meanwhile', options, async () => {
+  const held = Promise.withResolvers(), rows = [decision(1, 'Keep the payout date', exporter)];
+  const { asked, answer } = airk([rows], { before: async call => { if (call === 2) await held.promise; } });
+  try {
+    await withRecords(async ({ browser, user }) => {
+      await user.see(only('Keep the payout date'));
+      await user.press(MENU_ENTRY('Search'));
+      rows.unshift(decision(2, 'Check the worksheet', exporter));
+      await user.press(MENU_ENTRY('Records'));
+      await user.see(has('Loading project records'));
+      assert.equal(await browser.evaluate(only('Keep the payout date')), true);
+      held.resolve();
+      await user.see(`JSON.stringify(${titles}) === '["Check the worksheet","Keep the payout date"]'`);
+      assert.equal(asked.length, 2);
     }, answer);
   } finally { held.resolve(); }
 });

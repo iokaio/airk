@@ -134,8 +134,10 @@ import { projectEvidenceRows, type EvidenceRow } from '../../vscode/src/editorWe
 
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 
-export function WorkbenchRecipes({ project, query, add, active = true, importRequest = 0, allowTransfer = true }: {
+export function WorkbenchRecipes({ project, query, onWritten, add, active = true, importRequest = 0, allowTransfer = true }: {
   project: KnownSpace; query: string; active?: boolean; importRequest?: number; add?: AddPassage; allowTransfer?: boolean;
+  /** A write was sent. Its reply can be lost, so this does not say that it took effect. */
+  onWritten?(): void;
 }) {
   const members = project.members.filter(member => member.roots.length > 0);
   const [surface, setSurface] = useState(() => ({ session: currentSession(), epoch: 0 }));
@@ -158,13 +160,13 @@ export function WorkbenchRecipes({ project, query, add, active = true, importReq
     </label>
     {visited?.roster === roster && surface.session?.kind === 'browser' && surface.session.space === project.id &&
       visited.ids.filter(id => members.some(row => row.id === id)).map(id => <div key={roster + '/' + id} hidden={index !== id}>
-        <Recipes active={active && index === id} importRequest={importRequest} add={add} project={project} index={id} query={query} allowTransfer={allowTransfer}/>
+        <Recipes active={active && index === id} onWritten={onWritten} importRequest={importRequest} add={add} project={project} index={id} query={query} allowTransfer={allowTransfer}/>
       </div>)}
   </section>;
 }
 
-function Recipes({ project, index, query, allowTransfer, add, active, importRequest }:  {
-  project: KnownSpace; index: string; query: string; allowTransfer: boolean; active: boolean; add?: AddPassage; importRequest: number;
+function Recipes({ project, index, query, allowTransfer, add, active, importRequest, onWritten }:  {
+  project: KnownSpace; index: string; query: string; allowTransfer: boolean; active: boolean; add?: AddPassage; importRequest: number; onWritten?(): void;
 }) {
   const lifetime = useRef({ live: true, session: currentSession() });
   useLayoutEffect(() => {
@@ -279,7 +281,7 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
     else checkReading(readingEpoch);
     const reads = request.operation.startsWith('preview_') || request.operation.startsWith('export_');
     const { selection, reply: result } = await selectionCall(projectSelection(project, [index]), selection =>
-      callProject(project.id, 'workbench.record.recipe', { selection, request }), reads ? 'read' : 'write');
+      callProject(project.id, 'workbench.record.recipe', { selection, request }), reads ? 'read' : 'write').finally(() => { if (!reads) onWritten?.(); });
     const input = { selection, request };
     if (readingEpoch === undefined) check();
     else checkReading(readingEpoch);

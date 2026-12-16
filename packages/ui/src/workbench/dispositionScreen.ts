@@ -95,11 +95,13 @@ export function createProjectDispositions<N, Project extends {
             visible && h("p", null, text),
             visible && notice && h("span", { role: "status" }, notice));
     }
-    function ProjectDispositions({ project, items, list, newDecision }: {
+    function ProjectDispositions({ project, items, list, newDecision, onSaved }: {
         project: Project;
         items: readonly ContextItem[];
         list?(index: string, cursor?: string): Promise<ChoicePage>;
         newDecision?: boolean;
+        /** A save was sent or checked. Its reply can be lost, so this does not say that the record exists. */
+        onSaved?(): void;
     }): N {
         const members = composerIndexes(project), first = members[0]?.id ?? '';
         const [index, setIndex] = useState(first);
@@ -217,6 +219,7 @@ export function createProjectDispositions<N, Project extends {
                     setMessage(problem(error));
             }
             finally {
+                if (action === 'save') onSaved?.();
                 if (ticket === generation.current) {
                     saving.current = false;
                     setBusy(false);

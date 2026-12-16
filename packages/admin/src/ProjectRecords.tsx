@@ -22,6 +22,8 @@ export function ProjectRecords({ project, bookmark, items = [], visible, add, se
   const [importing, setImporting] = useState(false);
   const [visited, visit] = useState(false);
   const [importRequest, setImportRequest] = useState(0);
+  const [changes, setChanges] = useState(0);
+  const changed = () => setChanges(value => value + 1);
   const host: RecordsHost = {
     identity: currentSession, problem: workbenchReadProblem,
     list: (filters, cursor) => browseRecords(project, filters, cursor),
@@ -48,15 +50,15 @@ export function ProjectRecords({ project, bookmark, items = [], visible, add, se
     },
     transfer: record => <WorkbenchRecordTransfer project={project} record={record}/>,
   };
-  return <RecordsPage {...rest} project={project} bookmark={bookmark} visible={visible} host={host}
+  return <RecordsPage {...rest} project={project} bookmark={bookmark} visible={visible} changes={changes} host={host}
       actions={<>
         <button type="button" onClick={() => { visit(true); setImporting(true); setImportRequest(value => value + 1); }}>Import records…</button>
         <button type="button" aria-expanded={importing} onClick={() => { visit(true); setImporting(!importing); }}>
           {importing ? 'Close saved searches and workflow guides' : 'Saved searches and workflow guides…'}
         </button>
       </>}
-      decision={() => <ProjectDispositions project={project} items={admittedReviewItems(project, items)} newDecision list={(index, cursor) => savedDecisions(project, index, cursor)}/>}>
-    {visited && <div hidden={!importing}><WorkbenchRecipes project={project} query={searchQuery}
+      decision={() => <ProjectDispositions onSaved={changed} project={project} items={admittedReviewItems(project, items)} newDecision list={(index, cursor) => savedDecisions(project, index, cursor)}/>}>
+    {visited && <div hidden={!importing}><WorkbenchRecipes onWritten={changed} project={project} query={searchQuery}
       active={visible && !bookmark && importing} importRequest={importRequest} add={add}/></div>}
   </RecordsPage>;
 }
