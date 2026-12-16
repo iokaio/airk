@@ -252,8 +252,11 @@ const coverageReasons: Record<string, string> = {
   worker_start_exhausted: 'the search worker could not start',
   root_unavailable: 'a source folder was unavailable', member_unavailable: 'the folder was unavailable',
   shared_budget_exhausted: 'shared search budget used', member_not_queried: 'the read did not reach this folder',
-  helper_unavailable: 'search helper unavailable', semantic_coverage_incomplete: 'semantic coverage incomplete',
-  semantic_upgrade_pending: 'semantic update pending', 'unverified citation': 'some citations could not be verified',
+  helper_unavailable: 'meaning-based search could not run', semantic_coverage_incomplete: 'its meaning-based search is not finished yet',
+  semantic_failed: 'its meaning-based search could not be built', semantic_upgrade_pending: 'its meaning-based search needs an update',
+  discovery_incomplete: 'some of its files are not indexed yet', 'unverified citation': 'some citations could not be verified',
+  member_failure_or_budget_cutoff: 'an index did not answer, so the list cannot go on',
+  combined_cursor_unavailable: 'the list is too long to go on',
 };
 
 function memberMessage(value: unknown): string {
@@ -262,7 +265,7 @@ function memberMessage(value: unknown): string {
     ? message : '';
 }
 
-function coverageReason(value: unknown): string {
+export function coverageReason(value: unknown): string {
   const key = string(fields(value).reason ?? value);
   const refusal = key.startsWith(WORKER_START_EXHAUSTED + ' — ') && memberMessage(key.slice(WORKER_START_EXHAUSTED.length + 3));
   return refusal || (Object.hasOwn(coverageReasons, key) ? coverageReasons[key] : memberMessage(key));
@@ -271,6 +274,38 @@ function coverageReason(value: unknown): string {
 
 export function searchMemberPacket(member: Fields): Fields {
   return fields(fields(member.result).structuredContent ?? member.result);
+}
+
+/** An index whose last results were on an earlier page answered whole as well. */
+export const memberAnswered = (member: Fields): boolean => (member.outcome === 'complete' || member.outcome === 'exhausted') && member.is_error !== true;
+
+/** The result limit and the size limit end a list. The index itself was searched whole. */
+const LIST_LIMITS = ['count_limit', 'byte_limit'];
+
+/**
+ * Why the list of one index ends before its last match. AIRK also marks a passage search as truncated when it shortened an
+ * excerpt, or ranked more candidates than it lists. Neither leaves a match out of a list that still had room.
+ */
+export function listLimit(member: Fields, packet: Fields): 'count_limit' | 'byte_limit' | undefined {
+  if (packet.truncated !== true) return undefined;
+  const { limit, max_bytes: size } = fields(member.allocation), { hits } = packet;
+  const rows = [hits, packet.facts, packet.items, packet.results, packet.symbols, packet.paths].find(Array.isArray) ?? [];
+  if (positive(limit) && rows.length >= limit) return 'count_limit';
+  if (!Array.isArray(hits)) return 'byte_limit';
+  // The size limit can end inside a character.
+  return positive(size) && hits.reduce((sum, hit) => sum + utf8(string(fields(hit).text)), 0) > size - 4 ? 'byte_limit' : undefined;
+}
+
+/** Why one index was searched only in part, as AIRK gives it. */
+export function packetReasons(member: Fields, packet: Fields): string[] {
+  const { incomplete, incomplete_reason: reason } = fields(packet.execution), stop = packet.stop ?? member.stop ?? member.cutoff;
+  const found = fields(packet.discovery_readiness).state;
+  return [
+    ...(stop && stop !== 'continuation_exhausted' ? [coverageReason(stop) ? string(fields(stop).reason ?? stop) : 'stop reason unavailable'] : []),
+    string(fields(packet.coverage ?? member.coverage).reason),
+    incomplete !== true ? '' : reason === 'semantic_coverage_incomplete' && fields(packet.semantic_readiness).state === 'failed' ? 'semantic_failed' : string(reason),
+    Array.isArray(packet.hits) && typeof found === 'string' && found !== 'ready' ? 'discovery_incomplete' : '',
+  ].filter(Boolean);
 }
 
 type MemberSummaryOptions = {
@@ -282,12 +317,20 @@ type MemberSummaryOptions = {
   total?: number;
 };
 
-export function searchMemberCoverage(member: Fields, packet: Fields, fallback: AgentCoverage, more = false): AgentCoverage {
+/** A list that ends early is not a part of an index that was left out. `pageLimits` says that. */
+export function searchMemberCoverage(member: Fields, packet: Fields, fallback: AgentCoverage): AgentCoverage {
   if (fallback === 'unavailable' || fallback === 'unqueried') return fallback;
   const coverage = fields(packet.coverage ?? member.coverage);
   return coverage.complete === false || ['partial', 'bounded'].includes(string(coverage.state ?? coverage.coverage ?? packet.coverage))
-    || fields(packet.execution).incomplete === true || packet.partial === true || !more && packet.truncated === true
-    || !!member.cutoff || !!packet.stop || fallback === 'partial' ? 'partial' : fallback;
+    || packet.partial === true || packetReasons(member, packet).length > 0 || fallback === 'partial' ? 'partial' : fallback;
+}
+
+/** What one index says about a Code search, without the limits of the list. */
+export function codeMemberCoverage(native: Fields, coverage: AgentCoverage, reasons: readonly string[], notice?: string): { state: AgentCoverage; reasons: string[] } {
+  const own = reasons.filter(reason => !LIST_LIMITS.includes(reason));
+  const state = searchMemberCoverage(native, searchMemberPacket(native),
+    notice && coverage === 'complete' ? 'unavailable' : coverage === 'partial' && reasons.length && !own.length ? 'complete' : coverage);
+  return { state, reasons: union([...(notice ? [notice] : []), ...own], state === 'partial' ? packetReasons(native, searchMemberPacket(native)) : []) };
 }
 
 /** What the pages read so far say about one folder. */
@@ -299,8 +342,8 @@ export type MemberFacts = {
   state: AgentCoverage;
   causes: readonly string[];
   notes: readonly string[];
-  /** Results were left out, and no later page holds them. */
-  cut: boolean;
+  /** Why results were left out that no later page holds. */
+  cut?: string;
   more: boolean;
   noun: 'passages' | 'document results';
   returned?: number;
@@ -326,10 +369,7 @@ function memberFacts(folder: string, member: Fields, packet: Fields, publication
   const indexed = Number.isSafeInteger(version) && Number(version) >= 0
     ? 'Indexed version ' + version : indexedVersion(string(publication.token));
   const freshness = fields(packet.freshness ?? member.freshness);
-  const coverage = fields(packet.coverage ?? member.coverage);
-  const stop = packet.stop ?? member.stop ?? member.cutoff;
-  const causes = [stop, coverage.reason, fields(packet.execution).incomplete_reason, ...reasons].map(coverageReason).filter(Boolean);
-  if (stop && !coverageReason(stop)) causes.unshift('stop reason unavailable');
+  const causes = union([...packetReasons(member, packet), ...reasons].map(coverageReason).filter(Boolean), []);
 
   const completeness = packet.completeness ?? member.completeness;
   const completenessNotes: Record<string, string> = {
@@ -360,7 +400,7 @@ function memberFacts(folder: string, member: Fields, packet: Fields, publication
         : 'Couldn’t confirm whether the index is up to date',
     // While another page is available, what this one leaves out is on that page.
     notes: more ? notes.filter(note => note !== OMITTED) : notes,
-    cut: !more && (packet.truncated === true || member.truncated === true),
+    cut: more ? undefined : listLimit(member, packet),
     verification: receipt == null ? 'not_checked' : savedSourceObservation(receipt).state,
     assessments: text ? [{ key, text }] : [],
     warnings: union(warnings.map(value => memberMessage(fields(value).message ?? value)
@@ -378,7 +418,7 @@ function memberLine(facts: MemberFacts): string {
   const page = [count, facts.more ? 'More ' + noun + ' available' : ''].filter(Boolean).join(' · ');
   const omittedWarning = warnings.some(message => /\b(?:(?:omit|exclud|limit|miss)\w*|cut off|left out|outside (?:this|the) page)\b/i.test(message));
   const unexplained = !page && !omittedWarning;
-  const completeness = [...facts.notes.filter(note => note !== OMITTED || unexplained), ...(facts.cut && unexplained ? [OMITTED] : [])];
+  const completeness = [...facts.notes.filter(note => note !== OMITTED || unexplained), ...(facts.cut && unexplained ? [OMITTED + ' (' + coverageReason(facts.cut) + ')'] : [])];
   const verification = {
     verified: 'Returned text matches the source', incomplete: 'Text verification incomplete',
     unavailable: 'Text verification unavailable', not_checked: 'Text not checked',
@@ -413,7 +453,7 @@ export function joinSearchCoverage(row: SearchCoverage, next: SearchCoverage): S
     freshness: weaker(FRESHNESS, left.freshness, right.freshness),
     causes: union(left.causes.filter(cause => cause !== MORE_DOCUMENTS), right.causes),
     notes: union(left.notes, right.notes),
-    cut: left.cut || right.cut,
+    cut: left.cut ?? right.cut,
     more: right.more,
     returned: left.returned === undefined || right.returned === undefined ? undefined : left.returned + right.returned,
     total: right.total ?? left.total,
@@ -431,18 +471,24 @@ function pageCursor(raw: Fields): string | undefined {
     && new TextEncoder().encode(cursor).length <= 32768 ? cursor : undefined;
 }
 
-/** Whether a list goes on: with a cursor the next page can be read, and without one it was cut short. */
-export function pageLimits(raw: Fields): { cursor?: string; rest?: 'more' | 'cut' } {
+/** Whether a list goes on: with a cursor the next page can be read, and without one `cut` gives each reason that it ends early. */
+export function pageLimits(raw: Fields): { cursor?: string; rest?: 'more' | 'cut'; cut?: string[] } {
   const cursor = pageCursor(raw);
   if (cursor) return { cursor, rest: 'more' };
-  const rows = [raw, ...array(raw.members).flatMap(value => {
-    const member = fields(value);
-    return [member, fields(fields(member.result).structuredContent ?? member.result)];
-  })];
-  const cut = rows.some(row => row.truncated === true || row.cutoff || row.cursor != null
-    || fields(row.page).cursor != null || row.continuation_unavailable);
-  return cut ? { rest: 'cut' } : {};
+  const members = array(raw.members).map(fields), code = array(fields(raw.agent_evidence).members).map(fields);
+  const lost = string(raw.continuation_unavailable), next = (row: Fields) => row.cursor != null || fields(row.page).cursor != null;
+  const cut = union([
+    ...(members.length ? members : [{ outcome: 'complete', result: raw }]).filter(memberAnswered).flatMap((member, at) => {
+      const packet = searchMemberPacket(member);
+      return [listLimit(member, packet) ?? '', ...array(code[at]?.reasons).filter(reason => LIST_LIMITS.includes(reason as string)) as string[],
+        next(member) || next(packet) ? lost || 'combined_cursor_unavailable' : ''];
+    }), lost === 'combined_cursor_unavailable' ? lost : ''].filter(Boolean), []);
+  return cut.length ? { rest: 'cut', cut } : {};
 }
+
+/** The line for a list that ends early. */
+export const cutLine = (reasons: readonly string[]): string =>
+  'Results were cut short' + (reasons.length ? ': ' + union(reasons.map(coverageReason), []).join(', ') : '') + '; narrow the search.';
 
 /** Adds the coverage of the next page of the same search. */
 export function mergeCoverage(previous: readonly SearchCoverage[], page: readonly SearchCoverage[]): SearchCoverage[] {
@@ -586,9 +632,9 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
     const publication = fields(array(fields(body.publication_vector).members)[position]);
     const notice = publicationNotice(publication, index.id);
     const packet = searchMemberPacket(nativeMember);
-    const state = searchMemberCoverage(nativeMember, packet,
-      notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage);
-    const reasons = [...(notice ? [notice] : []), ...codeCoverageReasons(nativeMember, member.reasons.filter(reason => typeof reason === 'string')), ...(invalid ? ['unverified citation'] : [])];
+    const read = codeMemberCoverage(nativeMember, member.coverage, codeCoverageReasons(nativeMember, member.reasons.filter(reason => typeof reason === 'string')), notice);
+    const state = invalid && read.state === 'complete' ? 'partial' : read.state;
+    const reasons = [...read.reasons, ...(invalid ? ['unverified citation'] : [])];
     coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state, reasons,
       ...summarized(index.name, nativeMember, packet, publication.index_id === index.id ? publication : undefined, { state, reasons }) });
     partial ||= invalid || state !== 'complete';
@@ -617,7 +663,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
       const revision = indexedRevision(body, origin.publication_ref, position, index);
       const lines = range({ start: native.start_line, end: native.end_line });
       const hash = /^[a-f0-9]{64}$/.test(string(native.content_hash)) ? String(native.content_hash) : undefined;
-      if (!path || !revision || !lines || !hash || member.outcome !== 'complete' || member.is_error === true) {
+      if (!path || !revision || !lines || !hash || !memberAnswered(member)) {
         invalid = true;
         continue;
       }
@@ -633,20 +679,19 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         outlineName, title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
         sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
-    const error = nativeReadRefusal(nativeBody.error) ?? (memberMessage(fields(nativeBody.error).message) || string(fields(nativeBody.error).code)), cutoff = string(member.cutoff);
+    const error = nativeReadRefusal(nativeBody.error) ?? (memberMessage(fields(nativeBody.error).message) || string(fields(nativeBody.error).code));
     const more = typeof nativeBody.cursor === 'string';
     const publication = fields(array(fields(body.publication_vector).members)[position]);
     const notice = publicationNotice(publication, index.id);
     const incomplete = invalid || (!more && visible.length < array(nativeBody.facts ?? nativeBody.items).length);
     const state = searchMemberCoverage(member, nativeBody, member.outcome === 'unqueried' ? 'unqueried'
-      : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable'
-        : incomplete ? 'partial' : 'complete', more);
-    const reasons = [notice ?? '', error, cutoff, more ? MORE_DOCUMENTS : '', invalid ? 'unverified citation' : ''].filter(Boolean);
+      : !memberAnswered(member) || notice ? 'unavailable' : incomplete ? 'partial' : 'complete');
+    const reasons = [notice ?? '', error, ...packetReasons(member, nativeBody), more ? MORE_DOCUMENTS : '',
+      invalid ? 'unverified citation' : incomplete ? 'some results could not be listed' : ''].filter(Boolean);
     coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state, reasons,
       ...summarized(index.name, member, nativeBody, publication.index_id === index.id ? publication : undefined, { state, reasons, more, resultNoun: 'document results' }) });
   }
-  return { citations, coverage, partial: body.partial === true || body.truncated === true || typeof body.cursor === 'string'
-    || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
+  return { citations, coverage, partial: body.partial === true || pageLimits(body).rest !== undefined || coverage.some(row => row.state !== 'complete') };
 }
 
 /** Preserve the native global passage order, checking every displayed origin
@@ -663,12 +708,12 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
     const notice = publicationNotice(observed ?? {});
     const packet = searchMemberPacket(member);
-    const more = member.outcome === 'complete' && member.is_error !== true && !notice && (
+    const more = memberAnswered(member) && !notice && (
       !!string(packet.cursor) || members.length === 1 && !!string(body.cursor ?? fields(body.page).cursor)
     );
     const state = searchMemberCoverage(member, packet, member.outcome === 'unqueried' ? 'unqueried'
-      : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable' : 'complete', more);
-    const reasons = [notice ?? '', error].filter(Boolean);
+      : !memberAnswered(member) || notice ? 'unavailable' : 'complete');
+    const reasons = [notice ?? '', error, ...packetReasons(member, packet)].filter(Boolean);
     return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons,
       ...summarized(index.name, member, packet, observed, { state, reasons, more,
         returned: ranking.filter(row => row.index_id === id).length, total: positive(packet.total) ? packet.total : undefined }) };
@@ -699,8 +744,7 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
       excerptLine: literal >= 0 && textLines.length === lines.end-lines.start+1 ? lines.start+literal : undefined, });
     return { ...card, key: card.key + ':' + String(order + 1) };
   });
-  return { citations, coverage, partial: body.partial === true || body.truncated === true
-    || typeof body.cursor === 'string' || coverage.some(row => row.state !== 'complete') };
+  return { citations, coverage, partial: body.partial === true || pageLimits(body).rest !== undefined || coverage.some(row => row.state !== 'complete') };
 }
 
 export type OutlineHeading = { title: string; file: string; location: string; index: string };
@@ -753,7 +797,7 @@ export async function enrichPassageOutlines<Receipt>(
     if (!sources.has(key)) sources.set(key, hit);
   }
   const jobs = [...sources].slice(0, MAX_OUTLINE_SOURCES).map(([key, hit]) => ({
-    key, hit, facts: [] as SearchCitation[], note: undefined as string | undefined, receipts: [] as Receipt[],
+    key, hit, last: Math.max(...passages.filter(row => outlineSource(row) === key).map(row => row.range.end)), facts: [] as SearchCitation[], note: undefined as string | undefined, receipts: [] as Receipt[],
   }));
   const factsBySource = new Map(jobs.map(job => [job.key, job]));
   const passageSources = passages.map(hit => factsBySource.get(outlineSource(hit)));
@@ -764,7 +808,9 @@ export async function enrichPassageOutlines<Receipt>(
       try {
         const result = await read(job.hit, receipt => job.receipts.push(receipt));
         job.facts = result.citations;
-        if (result.partial) job.note = 'Partial source outline · ' + job.hit.relative;
+        // A long outline that goes past the last of these passages has every title that they need.
+        const reached = result.citations.reduce((line, fact) => Math.max(line, fact.range.start), 0);
+        if (result.partial && reached < job.last) job.note = 'Partial source outline · ' + job.hit.relative;
       } catch {
         job.note = 'Source outline unavailable · ' + job.hit.relative;
       }
@@ -864,9 +910,9 @@ const outlineFiles = (notes: readonly string[], prefix: string): string[] =>
 
 /** Group repeated source-outline notes with each file listed once, keeping other notes intact. */
 export function searchNoteGroups(notes: readonly string[]): { groups: SearchNoteGroup[]; other: string[] } {
-  const groups = ([['Partial source outlines', PARTIAL_OUTLINE], ['Source outlines unavailable', NO_OUTLINE]] as const)
-    .map(([title, prefix]) => ({ title, files: outlineFiles(notes, prefix) })).filter(group => group.files.length)
-    .map(({ title, files }) => ({ title: title + ' (' + files.length + ')', files }));
+  const groups = ([['Partial source outlines', PARTIAL_OUTLINE, ', longer than AIRK reads for titles'], ['Source outlines unavailable', NO_OUTLINE, '']] as const)
+    .map(([title, prefix, effect]) => ({ title, effect, files: outlineFiles(notes, prefix) })).filter(group => group.files.length)
+    .map(({ title, effect, files }) => ({ title: title + ' (' + files.length + ')' + effect, files }));
   return { groups, other: notes.filter(note => !note.startsWith(PARTIAL_OUTLINE) && !note.startsWith(NO_OUTLINE)) };
 }
 
@@ -908,7 +954,7 @@ export function partialCoverageLine(coverage: readonly SearchCoverage[], indexin
     const reasons = [...new Set((own.length ? own : row.reasons).map(reason =>
       reason === 'unpublished' ? 'it has no published index yet' : coverageReason(reason)).filter(Boolean))].join(', ');
     const verb = row.state === 'partial' ? ' was partly searched' : ' was not searched';
-    sentences.push(row.name + verb + (reasons ? ': ' + reasons.replace(/\.$/, '') : '') + '.');
+    sentences.push(row.name + verb + ': ' + (reasons.replace(/\.$/, '') || 'AIRK gave no reason') + '.');
   }
   return sentences.length ? 'Partial coverage · ' + sentences.join(' ') : '';
 }

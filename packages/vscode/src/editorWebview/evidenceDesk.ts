@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { presentError } from '../../../ui/src/errorCatalog';
 import type { QualifiedOrigin } from '../../../contracts-gen/i3';
-import { fields, array, indexedVersion, mergeCoverage, nativeReadRefusal, publicationNotice, searchMemberCoverage, sourceLabel, string, type SearchCoverage } from '../../../ui/src/workbench/search';
+import { fields, array, coverageReason, indexedVersion, listLimit, memberAnswered, mergeCoverage, nativeReadRefusal, packetReasons, publicationNotice, searchMemberCoverage, sourceLabel, string, type SearchCoverage } from '../../../ui/src/workbench/search';
 import { continuationOf, evidencePayload, type EvidenceInput, type EvidenceRequest, type EvidenceAnswer, type EvidenceFailure, type EvidenceProblem, type EvidenceRow, type EvidenceSource } from '../workbench/evidenceReads';
 export type { EvidenceBatch, EvidenceRow, EvidenceSource } from '../workbench/evidenceReads';
 import { nativeSavedSourceState } from '../sourceVerification';
@@ -20,7 +20,7 @@ export function sourceVerificationLabel(value: string) {
 
 const coverageLabels: Record<string, string> = {
     complete: 'Fully searched', partial: 'Partly searched', unavailable: 'Search unavailable',
-    unqueried: 'Not searched', exhausted: 'Search limit reached',
+    unqueried: 'Not searched',
 };
 
 const readinessLabels: Record<string, string> = {
@@ -59,9 +59,10 @@ function compactFacts(result: EvidenceInput): EvidenceInput[] {
     });
 }
 
-function limited(value: EvidenceInput): boolean {
-    return value.truncated === true || value.partial === true || !!value.cutoff || !!value.continuation_unavailable
-        || fields(value.page).truncated === true;
+/** Of a search that answered whole, `truncated` can mean only that a passage was shortened. `listLimit` says whether its list ended early. */
+function limited(value: EvidenceInput, search = false): boolean {
+    return !search && value.truncated === true || value.partial === true || !!value.cutoff && value.cutoff !== 'continuation_exhausted'
+        || !!value.continuation_unavailable || fields(value.page).truncated === true;
 }
 
 function refusal(value: EvidenceInput, retry: EvidenceInput, folder: string, canRetry: boolean): EvidenceProblem {
@@ -79,9 +80,10 @@ function refusal(value: EvidenceInput, retry: EvidenceInput, folder: string, can
     };
 }
 
-function partialRow(folder: string, shown: number, nativeTotal: unknown): EvidenceRow {
+function partialRow(folder: string, shown: number, nativeTotal: unknown, reasons: readonly string[] = []): EvidenceRow {
+    const why = reasons.map(coverageReason).filter(Boolean).join(', ');
     const progress = typeof nativeTotal === 'number' && Number.isSafeInteger(nativeTotal) && nativeTotal >= shown
-        ? 'Showing ' + shown + ' of ' + nativeTotal + ' results.' : 'Some results could not be shown.';
+        ? 'Showing ' + shown + ' of ' + nativeTotal + ' results.' : 'Some results could not be shown' + (why ? ': ' + why : '') + '.';
     return { folder, title: 'Partial evidence', location: '', text: progress, partial: true };
 }
 
@@ -122,12 +124,11 @@ export function evidenceCoverage(input: EvidenceInput, name: (index: string) => 
         const packet = evidencePayload(member.result) ?? {};
         for (const line of readiness(referenceReadResult(packet) ?? packet)) ready.add(line);
         const notice = publicationNotice(vector.find(row => row.index_id === indexId) ?? {}, indexId), error = fields(packet.error);
-        const more = !!string(packet.cursor) || !!string(input.cursor ?? fields(input.page).cursor);
         const state = searchMemberCoverage(member, packet, member.outcome === 'unqueried' ? 'unqueried'
-            : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable' : 'complete', more);
+            : !memberAnswered(member) || notice ? 'unavailable' : 'complete');
         return [{ indexId, name: name(indexId), kind: 'Scope', state,
             reasons: [notice ?? '', nativeReadRefusal(error) ?? (string(error.message) || string(error.code)), state === 'unqueried' ? 'member_not_queried' : '',
-                string(member.cutoff)].filter(Boolean) }];
+                ...packetReasons(member, packet)].filter(Boolean) }];
     });
     return { folders, readiness: [...ready] };
 }
@@ -152,7 +153,7 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
         const token = string(fields(result.publication).token) || string(fields(fields(result.read).publication).token)
             || string(fields(publication?.publication).token);
         const coverage = coverageLabels[string(coverageMembers.find(entry => entry.index_id === index)?.coverage)
-            || string(result.coverage) || string(fields(result.coverage).state) || string(member.outcome === 'complete' ? '' : member.outcome)];
+            || string(result.coverage) || string(fields(result.coverage).state) || string(memberAnswered(member) ? '' : member.outcome)];
         const facts = { folder, version: token ? indexedVersion(token) : undefined, readiness: readiness(result), coverage };
         if (member.is_error === true || member.outcome === 'failed' || result.error || result.retryable === true) {
             const retry = fields(input.read_retry);
@@ -190,10 +191,14 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
             return title || text ? [{ ...facts, title: title || 'Indexed passage', location: [locator, label].filter(Boolean).join(' · '), text,
                 source: evidenceSource(origins(position, list, at), locator, { first, end, hash: citation.content_hash ?? row.content_hash }, list === 'hits' && !reference) }] : [];
         });
-        const isPartial = limited(member) || limited(result) || member.outcome === 'exhausted' || coverage === coverageLabels.partial;
-        return isPartial ? [...findings, partialRow(folder, findings.length, result.total)] : findings;
+        const passages = Array.isArray(result.hits) && !reference && !result.read, limit = passages ? listLimit(member, result) : undefined;
+        const isPartial = limited(member, true) || !!limit || limited(result, passages) || coverage === coverageLabels.partial
+            || passages && Number(result.total) > findings.length;
+        const reasons = [limit ?? '', ...array(coverageMembers.find(entry => entry.index_id === index)?.reasons).map(string), ...packetReasons(member, result)].filter(Boolean);
+        return isPartial ? [...findings, partialRow(folder, findings.length, result.total, [...new Set(reasons)])] : findings;
     });
-    if (limited(input) && !projected.some(row => row.partial)) {
+    // What AIRK says of the whole answer only repeats what it says of one of its indexes.
+    if (limited(input, members.length > 0) && !projected.some(row => row.partial)) {
         return [...projected, partialRow('', projected.filter(row => !row.problem && row.coverage !== coverageLabels.unqueried).length, input.total)];
     }
     return projected;

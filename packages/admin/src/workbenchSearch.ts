@@ -275,6 +275,8 @@ export type WorkbenchSearchResult = {
   coverage: SearchCoverage[];
   partial: boolean;
   rest?: 'more' | 'cut';
+  /** Why a list without a next page ends early. */
+  cut?: string[];
   notices: string[];
   titleReads?: NativePacket[];
   outlineEntries?: ReturnType<typeof outlineHeadings>;
@@ -642,8 +644,8 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         result.partial = true;
         throw searchFailureError(reason, error instanceof Error ? error.cause : undefined, result);
       }
-      const { cursor, rest } = pageLimits(raw);
-      if (rest) { result.rest = rest; result.partial = true; }
+      const { cursor, rest, cut } = pageLimits(raw);
+      if (rest) Object.assign(result, { rest, cut, partial: true });
       const continuation: SearchContinuation | undefined = cursor
         ? { tool: toolInput.tool, args: toolInput.arguments, selection, indexes: scope.indexes, kind, tree, cursor }
         : undefined;
@@ -712,7 +714,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       const packets: NativePacket[] = [];
       const raw = await read(next.selection, next.tool, { ...next.args, cursor: next.cursor }, check,
         packet => packets.push(packet));
-      const { cursor, rest } = pageLimits(raw);
+      const { cursor, rest, cut } = pageLimits(raw);
       const projected = next.kind === 'passages'
         ? projectPassages(raw, next.indexes, previous.query)
         : next.kind === 'code' ? projectCode(raw, next.indexes) : projectDocuments(raw, next.indexes);
@@ -736,6 +738,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         native: [...previous.native, ...packets],
         partial: previous.partial || projected.partial || rest !== undefined,
         rest,
+        cut,
         continuation: cursor ? { ...next, cursor } : undefined,
       };
     },

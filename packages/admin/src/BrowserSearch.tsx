@@ -6,7 +6,7 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import {
-  currentVersionNote, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string, VERSION_SUPERSEDED,
+  currentVersionNote, cutLine, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string, VERSION_SUPERSEDED,
   type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
@@ -675,7 +675,7 @@ export function BrowserSearch(props: {
       notices.push(workbench.Notice(partialText, links.length ? <>{links}</> : undefined) as JSX.Element);
     }
     if (result.rest === 'cut') {
-      notices.push(workbench.Notice('Results were cut short; narrow the search.') as JSX.Element);
+      notices.push(workbench.Notice(cutLine(result.cut ?? [])) as JSX.Element);
     }
     if (moreError) {
       notices.push(<div key="more-error">{workbench.Problem('Could not load more results.', moreError,

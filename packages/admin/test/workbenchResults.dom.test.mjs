@@ -657,8 +657,10 @@ test('a search that cannot reach AIRK says how to start it, and the same questio
 
 test('the page says when there is more, when results were cut short and when nothing matched', options, async () => {
   const { asked, answer } = service({ search: (request, time) => time === 1 ? passages(request, { count: 30, change: body => { body.cursor = 'page-two'; } })
-    : time === 2 ? passages(request, { from: 31, count: 2, change: body => { body.truncated = true; body.continuation_unavailable = 'member_failure_or_budget_cutoff';
-      body.partial = true; body.members[1].cutoff = true; } })
+    : time === 2 ? passages(request, { from: 31, count: 2, change: body => { body.truncated = true;
+      const [, member] = body.members, read = member.result.structuredContent;
+      member.allocation = { limit: 2, max_bytes: 65536 };
+      Object.assign(read, { truncated: true, semantic_readiness: { state: 'partial' }, execution: { incomplete: true, incomplete_reason: 'semantic_coverage_incomplete' } }); } })
     : passages(request, { count: 0 }) });
   await withWorkbench(searchPage, async page => {
     const { browser, user } = page;
@@ -667,9 +669,9 @@ test('the page says when there is more, when results were cut short and when not
     await user.see(IN_ROW(4, '✓ In context · Remove'));
     await user.press(BUTTON('Load more results'));
     await user.see(SAYS('32 matches shown · cut short · 2 of 2 indexes searched'));
-    await user.see(SAYS('Results were cut short; narrow the search.'));
+    await user.see(SAYS('Results were cut short: result limit reached; narrow the search.'));
     // An index that was searched in part counts as searched, and is named.
-    await user.see(SAYS('Partial coverage · Importer was partly searched.'));
+    await user.see(SAYS('Partial coverage · Importer was partly searched: its meaning-based search is not finished yet.'));
     assert.equal(asked.filter(call => call.tool === 'airk_search')[1].args.cursor, 'page-two');
     assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
     assert.ok(await browser.evaluate(`!!${IN_ROW(4, '✓ In context · Remove')}`), 'the rows on view keep their state');
@@ -679,6 +681,27 @@ test('the page says when there is more, when results were cut short and when not
     await user.see(SAYS('No matches · 2 of 2 indexes searched'));
     await user.see(SAYS('Nothing in Developer fixtures matches “' + question + '”.'));
     await user.see(SAYS('Try fewer words, or change Type to Code to look for an exact name.'));
+  }, answer);
+});
+
+test('a search of finished indexes says nothing of limits, also when AIRK shortened a passage', options, async () => {
+  // The reply that the browser gets for a search with meaning-based search on: each index ranked more than it lists.
+  const { answer } = service({ search: request => passages(request, { count: 24, change: body => {
+    body.truncated = true;
+    for (const member of body.members) {
+      member.allocation = { limit: 32, max_bytes: 65536 };
+      const read = member.result.structuredContent;
+      Object.assign(read, { truncated: true, execution: { incomplete: false, requested_mode: 'default', served_mode: 'hybrid' },
+        semantic_readiness: { state: 'ready' }, discovery_readiness: { state: 'ready' } });
+      read.hits[0].truncated = true;
+    }
+  } }) });
+  await withWorkbench(searchPage, async page => {
+    const { browser } = page;
+    await searched(page, '24 matches · 2 of 2 indexes searched');
+    for (const line of ['cut short', 'Partial coverage', 'partly searched', 'Partial source outline', 'Some results omitted']) {
+      assert.equal(await browser.evaluate(`document.querySelector('main').textContent.includes(${JSON.stringify(line)})`), false, line);
+    }
   }, answer);
 });
 

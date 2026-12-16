@@ -545,10 +545,12 @@ test('a search that never reached the service says so', async () => {
 test('results that stop without a next page are cut short, and say so', async () => {
   const { port } = searching((operation, request) => passages(operation, request, body => {
     body.truncated = true;
-    body.continuation_unavailable = 'member_failure_or_budget_cutoff';
+    const [member] = body.members;
+    member.result.structuredContent.truncated = true;
+    member.allocation = { limit: 1, max_bytes: 65536 };
   }));
   const result = await port.search(query, unchanged, undefined, 'passages');
-  assert.equal(result.rest, 'cut');
+  assert.deepEqual([result.rest, result.cut], ['cut', ['count_limit']]);
   await assert.rejects(port.more(result, unchanged), /no more results/i);
 });
 

@@ -90,7 +90,7 @@ export const built = {
         scored: Array.from({ length: count }, (_, at) => ({ ordinary_rank: at + 1, score: 0.95 - at / 20 })) } } };
     }, steps: async ({ user }) => { await searched(user); }, ready: WORK_SAYS('Locally scored') },
   // Details is open in the drawing, to show what it holds.
-  'cut-short': { answer: changed('airk_search', body => { body.truncated = true; delete body.cursor; }),
+  'cut-short': { answer: changed('airk_search', body => { body.truncated = true; body.continuation_unavailable = 'combined_cursor_unavailable'; delete body.cursor; }),
     steps: async ({ user }) => { await searched(user); await user.press(`document.querySelector('main .wk-work details > summary')`); },
     ready: `${WORK_SAYS('cut short')} && document.querySelector('main .wk-work details')?.open === true` },
   'browse-files': { steps: async ({ user }) => { await user.press(`document.querySelector('aside [data-help-action=browse-files]')`); },

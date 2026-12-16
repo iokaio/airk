@@ -150,7 +150,7 @@ export const built = {
   added: { press: [...asked, 'Retries > + Add to context', 'Message = ' + MESSAGE], ready: '(2 items)' },
   'more-results': { press: drafted, ready: 'Load more results', service: { airk_search: body => search(body, { change: { cursor: 'next-page' } }) } },
   'cut-short': { press: [...drafted, 'Details · 3 indexes · 2 partial source outlines'], ready: 'cut short', service: {
-    airk_search: body => search(body, { scored: true, change: { truncated: true } }),
+    airk_search: body => search(body, { scored: true, change: { truncated: true, continuation_unavailable: 'combined_cursor_unavailable' } }),
     airk_outline: body => { const at = body.method.tools_call.arguments.path; return outline(body, at, [SUBMIT, 'guides/retries.md'].includes(at)); } } },
   'browse-files': { press: [...drafted, ...browse], ready: 'retry_policy.ts' },
   'no-agent': { press: drafted, ready: 'No supported agents were found.', service: agents([]) },

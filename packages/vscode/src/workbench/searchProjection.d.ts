@@ -14,7 +14,8 @@ export const VERSION_SUPERSEDED: string;
 export function workerStartRefusal(error: unknown): string | undefined;
 export function searchCoverageReason(reason: string): string;
 export function searchMemberPacket(member: Record<string, unknown>): Record<string, unknown>;
-export function searchMemberCoverage(member: Record<string, unknown>, packet: Record<string, unknown>, fallback: import('../generated/i3').AgentCoverage): import('../generated/i3').AgentCoverage;
+export function codeMemberCoverage(native: Record<string, unknown>, coverage: import('../generated/i3').AgentCoverage, reasons: readonly string[],
+    notice?: string): { state: import('../generated/i3').AgentCoverage; reasons: string[] };
 export function searchMemberSummary(folder: string, member: Record<string, unknown>, packet: Record<string, unknown>,
     publication: Record<string, unknown> | undefined, options: { state: import('../generated/i3').AgentCoverage; reasons?: readonly string[] }): string;
 export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string;
@@ -59,7 +60,7 @@ export function impactView(input: { task: ImpactTask; index: string; files: read
 
 type Searched = { readonly indexId: string; readonly name: string; readonly kind: 'Code' | 'Documents' | 'Scope'; readonly state: import('../generated/i3').AgentCoverage;
     readonly reasons: readonly string[]; readonly summary?: string };
-export function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut' };
+export function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut'; cut?: string[] };
 export function mergeCoverage(previous: readonly Searched[], page: readonly Searched[]): Searched[];
 export interface PassageIndex extends IndexedRoot {
     readonly collection: string;
@@ -70,7 +71,7 @@ type OutlineReceipt = import('./evidenceReads').EvidenceObservation;
 type ReadOutline = (index: string, projects: readonly string[], path: string, revision: string,
     retain: (receipt: OutlineReceipt) => void) => Promise<Record<string, unknown>>;
 type OutlineProgress = Pick<SearchState, 'outlineEntries' | 'outlineNotes' | 'titleReads'> & { titles: string[] };
-export type EditorPassageProjection = Pick<SearchState, 'results' | 'coverage' | 'partial' | 'searchLimitNote'> & {
+export type EditorPassageProjection = Pick<SearchState, 'results' | 'coverage' | 'partial'> & {
     loadOutlines(read: ReadOutline, current: () => boolean, publish: (progress: OutlineProgress) => void): Promise<void>;
 };
 export function projectEditorPassages(payload: Record<string, unknown>, indexes: readonly PassageIndex[],

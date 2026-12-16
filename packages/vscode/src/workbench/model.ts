@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { nativeContextSelection } from '../scoringPresentation';
-import { codeCoverageReasons, draftItems, nativeCodeLocation, publicationNotice, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from './searchProjection';
+import { codeCoverageReasons, codeMemberCoverage, draftItems, nativeCodeLocation, publicationNotice, searchMemberPacket, searchMemberSummary, workerStartRefusal } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
@@ -176,11 +176,9 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
         const head = vectorMembers[i];
         const notice = publicationNotice(head?.index_id === member.index_id ? head : {});
         const native = Array.isArray(payload.members) ? object(payload.members[i]) : {};
-        const reasons = codeCoverageReasons(native, member.reasons);
-        const state = searchMemberCoverage(native, searchMemberPacket(native),
-            notice && member.coverage === 'complete' ? 'unavailable' : member.coverage);
+        const { state, reasons } = codeMemberCoverage(native, member.coverage, codeCoverageReasons(native, member.reasons), notice);
         return {indexId:member.index_id, name:byId.get(member.index_id)?.name ?? 'Folder unavailable',
-            coverage:state, reasons:notice ? [notice,...reasons] : reasons, summary: ''};
+            coverage:state, reasons, summary: ''};
     });
     const results: SearchLocation[] = [];
     // AIRK lists a definition and its uses one by one.

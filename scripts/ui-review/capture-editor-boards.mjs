@@ -203,8 +203,8 @@ async function run(id) {
       if(id==='09') {
         const policy=result('export-contract.docx');
         assert.equal(await read('('+policy+')?.querySelector(".wk-result-title")?.textContent'),'Block 14');
-        assert.ok(await read('document.querySelector(".wk-task")?.innerText.includes("cut short")'),
-          'The QA search must disclose native truncation');
+        assert.ok(await read('!/cut short;|partly searched\\./.test(document.querySelector(".wk-task")?.innerText ?? "cut short;")'),
+          'The QA search must give a reason for each limit that it names');
         assert.ok(await read('!!document.querySelector(\'ul[aria-label="Search results"] .passage\')'),
           'The selected passage must render inline in the search results');
       }

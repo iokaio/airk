@@ -83,7 +83,7 @@ const blankState = (): SearchState => {
 };
 /** Everything that belongs to one search and to nothing else. */
 const NO_RESULTS = {
-    results: [], coverage: [], partial: false, initialized: false, error: undefined, failure: undefined, rest: undefined, loadingMore: undefined,
+    results: [], coverage: [], partial: false, initialized: false, error: undefined, failure: undefined, rest: undefined, cut: undefined, loadingMore: undefined,
     moreError: undefined, scoredCount: undefined, rows: undefined, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined,
     searchRead: undefined, titleReads: undefined, outlineEntries: undefined, outlineNotes: undefined, searchLimitNote: undefined,
     scoringWithheld: undefined, resultStale: undefined,
@@ -734,10 +734,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     /** The service keeps the place in a long list. The page only asks for what follows. */
-    private keepPages(tool: SearchPages['tool'], args: Record<string, unknown>, scope: AskedScope, payload: Record<string, unknown>, read: SearchPages['read']): Pick<SearchState, 'rest'> {
-        const { cursor, rest } = pageLimits(payload);
+    private keepPages(tool: SearchPages['tool'], args: Record<string, unknown>, scope: AskedScope, payload: Record<string, unknown>, read: SearchPages['read']): Pick<SearchState, 'rest' | 'cut'> {
+        const { cursor, rest, cut } = pageLimits(payload);
         this.pages = cursor ? { tool, arguments: args, scope, cursor, read } : undefined;
-        return { rest };
+        return { rest, cut };
     }
     private async loadMore(): Promise<void> {
         const { pages, generation } = this, owner = this.deps.host.windowScope;

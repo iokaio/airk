@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { absoluteRoot, array, enrichPassageOutlines, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
-export { codeCoverageReasons, currentVersion, currentVersionNote, mergeCoverage, nativeCodeLocation, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, publicationNotice, searchCoverageReason, searchMemberCoverage, searchMemberPacket, searchMemberSummary, VERSION_SUPERSEDED, workerStartRefusal } from '../../../ui/src/workbench/search';
+export { codeCoverageReasons, codeMemberCoverage, currentVersion, currentVersionNote, mergeCoverage, nativeCodeLocation, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, publicationNotice, searchCoverageReason, searchMemberPacket, searchMemberSummary, VERSION_SUPERSEDED, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript, turnSettled, withTurn } from '../../../ui/src/workbench/turnTranscript';
 export { joinTrailPages, turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
@@ -100,11 +100,8 @@ export function projectEditorPassages(payload: Record<string,unknown>, indexes: 
         const pointer=string(fields(array(payload.ranking)[order]).result_pointer);
         return { pointer, row: fields(pointer.slice(1).split('/').reduce<unknown>((value,part)=>Array.isArray(value)?value[Number(part)]:fields(value)[part],payload)) };
     });
-    const inspected=[payload,...array(payload.members).map(fields).flatMap(member=>[member,fields(fields(member.result).structuredContent ?? member.result)])];
-    const cutoff=inspected.some(row=>row.truncated===true || row.cutoff || row.cursor!=null || fields(row.page).cursor!=null || row.continuation_unavailable);
-    const searchLimitNote=cutoff ? (payload.cursor || fields(payload.page).cursor ? 'Truncated · more results available':'Truncated · results are incomplete'):undefined;
     return {
-        results, searchLimitNote, partial: projected.partial || cutoff,
+        results, partial: projected.partial,
         coverage: editorCoverage(projected),
         loadOutlines: (read, current, publish) => enrichPassageOutlines(projected.citations, async (hit, retain) => {
             const outline = await read(hit.indexId, hit.projects, hit.path, hit.revision, retain);

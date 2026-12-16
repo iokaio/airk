@@ -266,6 +266,8 @@ export interface SearchState {
     /** Why the search failed, apart from anything else that went wrong. */
     readonly failure?: { readonly code?: string; readonly message?: string; readonly transport?: boolean };
     readonly rest?: 'more' | 'cut';
+    /** Why a list without a next page ends early. */
+    readonly cut?: readonly string[];
     readonly loadingMore?: boolean;
     readonly moreError?: string;
     /** How many of the results the local model could order. Later pages come after them. */

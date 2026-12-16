@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { exporterLine, importerLine, indexes, packet, project, query, settlement, workspace } from './fixtures/workbenchSearch.mjs';
+import { exporterLine, exporterText, importerLine, indexes, packet, passages, project, query, settlement, workspace } from './fixtures/workbenchSearch.mjs';
 
 const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
 const directory = fileURLToPath(new URL('../src/workbench/', import.meta.url));
@@ -152,6 +152,79 @@ test('rail badges follow the current publication and preserve independent write 
   assert.equal(browserBadge({state:'unavailable',reasons:['unpublished']}).state,'not published');
   assert.equal(browserBadge(undefined,{...mode,readOnly:true}).state,'read-only');
   assert.equal(owner.publicationNotice({index_id:'other',state:'unpublished'},'payments'),'could not verify');
+});
+
+const passagesOf = index => passages('search.call', { selection: { index_ids: [index.id] },
+  method: { tools_call: { tool: 'airk_search', arguments: { index_ids: [index.id] } } } }, true).result.structuredContent;
+/** The first index of a passage search as AIRK answers: `truncated` is set for a shortened excerpt and for a long ranked list. */
+const searched = (changes = {}, { hits = 1, limit = 16 } = {}) => {
+  const raw = passagesOf(indexes[0]), [member] = raw.members, result = member.result.structuredContent;
+  delete result.read;
+  result.hits = Array.from({ length: hits }, () => result.hits[0]);
+  Object.assign(result, { truncated: true, execution: { version: 1, requested_mode: 'default', served_mode: 'hybrid', incomplete: false },
+    semantic_readiness: { state: 'ready' }, discovery_readiness: { state: 'ready' } }, changes);
+  member.allocation = { index_id: member.index_id, limit, max_bytes: 4096 };
+  raw.truncated = true;
+  return raw;
+};
+const said = raw => {
+  const { coverage } = owner.projectPassages(raw, roots.slice(0, 1), query), { rest, cut } = owner.pageLimits(raw);
+  return [owner.partialCoverageLine(coverage, new Set()), rest === 'cut' ? owner.cutLine(cut) : ''];
+};
+
+test('a finished passage search shows no limit, and each real limit gives its reason', () => {
+  assert.deepEqual(said(searched()), ['', ''], 'a shortened excerpt and a long ranking leave nothing out');
+  assert.equal(owner.projectPassages(searched(), roots.slice(0, 1), query).partial, false);
+  assert.deepEqual(said(searched({}, { hits: 16 })), ['', 'Results were cut short: result limit reached; narrow the search.']);
+  const long = searched();
+  long.members[0].allocation.max_bytes = exporterText.length;
+  assert.deepEqual(said(long), ['', 'Results were cut short: response size limit reached; narrow the search.']);
+  const building = { execution: { incomplete: true, incomplete_reason: 'semantic_coverage_incomplete' }, semantic_readiness: { state: 'partial' } };
+  assert.deepEqual(said(searched(building)), ['Partial coverage · Exporter was partly searched: its meaning-based search is not finished yet.', '']);
+  assert.deepEqual(said(searched({ ...building, semantic_readiness: { state: 'failed' } })),
+    ['Partial coverage · Exporter was partly searched: its meaning-based search could not be built.', '']);
+  assert.deepEqual(said(searched({ discovery_readiness: { state: 'partial' } })),
+    ['Partial coverage · Exporter was partly searched: some of its files are not indexed yet.', '']);
+});
+
+test('an index whose last results were on an earlier page is not reported on the next one', () => {
+  const raw = packet('document_facts', [indexes[0], indexes[2]]);
+  raw.ranking = [];
+  raw.members[1].result.structuredContent.facts = [];
+  Object.assign(raw.members[0], { outcome: 'exhausted', cutoff: 'continuation_exhausted' });
+  const { coverage, partial } = owner.projectDocuments(raw, [roots[0], roots[2]]);
+  assert.deepEqual([coverage.map(row => [row.state, row.reasons]), partial, owner.pageLimits(raw)], [[['complete', []], ['complete', []]], false, {}]);
+});
+
+test('a list that AIRK cannot continue says why, and a folder that failed does not cut the list of another', () => {
+  const raw = packet('document_facts', [indexes[0], indexes[2]]);
+  raw.ranking = [];
+  raw.continuation_unavailable = 'member_failure_or_budget_cutoff';
+  assert.deepEqual(owner.pageLimits(raw), {});
+  raw.members[1].result.structuredContent.cursor = 'native-cursor';
+  assert.equal(owner.cutLine(owner.pageLimits(raw).cut), 'Results were cut short: an index did not answer, so the list cannot go on; narrow the search.');
+});
+
+test('the result limit of a Code search is a limit of the list, and not of what was searched', () => {
+  const raw = packet('find_code', [indexes[0]]);
+  Object.assign(raw.agent_evidence.members[0], { coverage: 'partial', reasons: ['count_limit'] });
+  raw.truncated = true;
+  const { coverage } = owner.projectCode(raw, roots.slice(0, 1));
+  assert.deepEqual([coverage[0].state, coverage[0].reasons, owner.pageLimits(raw)], ['complete', [], { rest: 'cut', cut: ['count_limit'] }]);
+  raw.agent_evidence.members[0].reasons = ['count_limit', 'deadline'];
+  assert.equal(owner.partialCoverageLine(owner.projectCode(raw, roots.slice(0, 1)).coverage, new Set()), 'Partial coverage · Exporter was partly searched: time limit reached.');
+});
+
+test('a long source outline is partial only when it ends before the passage that it names', async () => {
+  const [hit] = owner.projectPassages(passagesOf(indexes[0]), roots.slice(0, 1), query).citations;
+  const notes = async start => {
+    let found = [];
+    await owner.enrichPassageOutlines([hit], async () => ({ citations: [{ ...hit, range: { start, end: start } }], partial: true }), () => true,
+      progress => { found = progress.outlineNotes; });
+    return found;
+  };
+  assert.deepEqual(await notes(hit.range.end + 20), []);
+  assert.deepEqual(await notes(hit.range.start - 20), ['Partial source outline · ' + hit.relative]);
 });
 
 test('document coverage rejects missing, extra and repeated scope members', () => {
@@ -313,7 +386,7 @@ test('outline notes form two counted groups with each file once', () => {
     'Source outline unavailable · src/old.ts', 'Source outline unavailable · guides/a · b.md',
     'Some sources were left with their original passage titles.'];
   assert.deepEqual(owner.searchNoteGroups(notes), {
-    groups: [{ title: 'Partial source outlines (25)', files: partial },
+    groups: [{ title: 'Partial source outlines (25), longer than AIRK reads for titles', files: partial },
       { title: 'Source outlines unavailable (2)', files: ['src/old.ts', 'guides/a · b.md'] }],
     other: ['Some sources were left with their original passage titles.'],
   });

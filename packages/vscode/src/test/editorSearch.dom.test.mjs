@@ -239,3 +239,28 @@ test('a name that the search found without its text offers the current version a
     await user.see(`document.querySelector('main .wk-context-entry pre')?.textContent === 'The date comes last.'`);
   }, { answer: republished(CHANGED) });
 });
+
+test('a search of finished folders says nothing of limits, and a list at its limit says why it ends', options, async () => {
+  let limit = 32;
+  await withEditor(async ({ browser, user }) => {
+    const lines = ['cut short', 'Partial coverage', 'partly searched', 'Truncated', 'Partial source outline'];
+    await searchFor(user, query, '3 matches · 3 of 3 indexes searched');
+    for (const line of lines) assert.equal(await browser.evaluate(`document.querySelector('main').textContent.includes(${JSON.stringify(line)})`), false, line);
+    limit = 1;
+    await searchFor(user, query + ' again', 'Results were cut short: result limit reached; narrow the search.');
+    assert.equal(await browser.evaluate(WORK_SAYS('Partial coverage')), false);
+  }, { answer: (tool, args) => {
+    if (tool !== 'airk_search') return undefined;
+    // AIRK marks a reply as truncated when it shortened a passage or ranked more than it lists.
+    const reply = readReply(tool, args), body = reply.structuredContent;
+    body.truncated = true;
+    for (const member of body.members) {
+      member.allocation = { limit, max_bytes: 65536 };
+      const read = member.result.structuredContent;
+      delete read.read;
+      Object.assign(read, { truncated: true, execution: { incomplete: false, requested_mode: 'default', served_mode: 'hybrid' } });
+      read.hits[0].truncated = true;
+    }
+    return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
+  } });
+});

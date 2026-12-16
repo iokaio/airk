@@ -264,7 +264,7 @@ export async function verifyConversationControls(ctx) {
     const reply = await compareRead('Many passages', '"query":"wb_page"', 'workbench-sweep/', passages);
     publicCase('What the service says about a long list of passages', { partial: reply.partial, truncated: reply.truncated, cursor: typeof reply.cursor,
       continuation_unavailable: reply.continuation_unavailable, member: { ...reply.members[0], result: undefined } });
-    // The service pages Documents. Long Passages and Code replies end as cut short, which the page says instead.
+    // The service pages Documents. Long Passages and Code replies end at the result limit, which the page says instead.
     await user.see(SAYS('cut short'));
     await openFar();
     const ORDER = `([...document.querySelectorAll('main button')].find(node => node.checkVisibility() && /^Show (ordinary|scored) order$/.test(node.textContent.trim())))`;

@@ -6,7 +6,7 @@ import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { searchPageComponents, type ResultRow } from '../../../ui/src/workbench/searchPage';
 import {
-  indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchResultOrder, searchStatusLine, type SearchCoverage, type SearchKind,
+  cutLine, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchResultOrder, searchStatusLine, type SearchCoverage, type SearchKind,
 } from '../../../ui/src/workbench/search';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { searchScoreLabel, searchScoringSummary } from '../scoringPresentation';
@@ -184,7 +184,7 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
   const notices: ComponentChildren[] = [];
   const partial = state.initialized && !state.busy ? partialCoverageLine(coverage, new Set()) : '';
   if (partial) notices.push(page.Notice(partial));
-  if (state.rest === 'cut') notices.push(page.Notice('Results were cut short; narrow the search.'));
+  if (state.rest === 'cut') notices.push(page.Notice(cutLine(state.cut ?? [])));
   if (state.moreError) notices.push(<div key="more">{page.Problem('Could not load more results.', state.moreError, [{ label: 'Try again', run: () => send({ type: 'search.more' }) }])}</div>);
   const details = state.initialized && !state.failure ? page.SearchDetails({
     coverage, found: state.results.map(row => row.indexId), indexes: total, searched, indexing: 0,
