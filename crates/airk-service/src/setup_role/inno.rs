@@ -318,6 +318,10 @@ pub(super) fn reusable_program(
             }
         }
         if files.contains(&messages) {
+            ensure!(
+                wrapper_files.len() == 2,
+                "retired uninstaller file {messages} requires the verified EXE and DAT beside it"
+            );
             use std::io::Read;
             const MAX_MESSAGES_BYTES: u64 = 1024 * 1024;
             let mut bytes = Vec::new();
@@ -331,11 +335,15 @@ pub(super) fn reusable_program(
                     && bytes.starts_with(b"Inno Setup Messages ("),
                 "retired uninstaller file {messages} does not contain recognized Inno messages"
             );
-            wrapper_files.push(Executable {
-                path: messages,
-                sha256: files::digest_bytes(&bytes),
-                bytes: bytes.len() as u64,
-            });
+            // A failed cleanup must leave the pair that proves the MSG is ours.
+            wrapper_files.insert(
+                0,
+                Executable {
+                    path: messages,
+                    sha256: files::digest_bytes(&bytes),
+                    bytes: bytes.len() as u64,
+                },
+            );
         }
         Some(raw)
     };

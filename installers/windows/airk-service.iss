@@ -485,6 +485,19 @@ begin
   Result := RegKeyExists(HKCU, AppKey);
 end;
 
+function GetFileAttributesW(Path: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function DefinitelyMissing(const Path: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := False;
+  if GetFileAttributesW(Path) <> $FFFFFFFF then Exit;
+  Code := DLLGetLastError;
+  Result := (Code = 2) or (Code = 3);
+end;
+
 procedure ReadRetiredRegistration(const Operation: String);
 var
   Folder: String;
@@ -522,7 +535,7 @@ begin
   if (Pos(Name[6], '0123456789') = 0) or (Pos(Name[7], '0123456789') = 0) or
     (Pos(Name[8], '0123456789') = 0) then Exit;
   Result := (CompareText(Image, RetiredRegistrationProgram + '\' + Name) = 0) and
-    not FileExists(Image) and not DirExists(Image);
+    DefinitelyMissing(Image);
 end;
 
 function DeleteRetiredRegistration: Boolean;
@@ -1443,10 +1456,10 @@ begin
   Result := ExpandConstant('{param:AIRKRECOVERYIMAGE|}');
   if ExpandConstant('{param:AIRKOPERATION|}') = '' then begin
     Result := ExpandConstant('{app}\service\airksvc.exe');
-    if FileExists(Result) or DirExists(Result) then
-      Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}')
+    if DefinitelyMissing(Result) then
+      Result := FindRetainedUninstallSource
     else
-      Result := FindRetainedUninstallSource;
+      Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
   end;
   if (Result = '') or not MatchesUninstallDigest(Result, '{#AirkBinarySHA}') then
     RaiseException('The exact verified retained removal image is missing or changed; preserve the original recovery folder.');

@@ -4401,6 +4401,16 @@ async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
     ensure!(format!("{error:#}").contains("unins000.msg"), "{error:#}");
     assert_eq!(fs::read(&messages)?, b"unrelated file with an Inno name");
     write(&messages, inno_messages)?;
+    let sealed_exe = fs::read(&uninstaller)?;
+    fs::remove_file(&uninstaller)?;
+    let error = journey
+        .run(&install, SetupMode::Plan)
+        .await
+        .err()
+        .context("MSG was accepted without the sealed EXE")?;
+    assert!(format!("{error:#}").contains("unins000.msg"));
+    assert_eq!(fs::read(&messages)?, inno_messages);
+    write(&uninstaller, &sealed_exe)?;
     let original = fs::read(&data)?;
     write(&data, b"changed uninstall log")?;
     let error = journey

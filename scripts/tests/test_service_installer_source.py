@@ -126,7 +126,7 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         start = text.index("procedure RemoveAgentHooks")
         predicate = text[text.index("function HookRemovalComplete"):start]
-        cleanup = text[start:text.index("function UninstallSourceImage")]
+        cleanup = text[start:text.index("function IsRecoveryFolder")]
         self.assertIn("ExecAndCaptureOutput(InstalledBinary(", cleanup)
         self.assertIn("if not HookRemovalComplete(Code, Output) then", cleanup)
         self.assertIn("(Code <> 0) or Output.Error or (GetArrayLength(Output.StdOut) <> 1)", predicate)
@@ -286,7 +286,7 @@ class ServiceInstallerSource(unittest.TestCase):
         retired = text[text.index("function RetiredRegistrationMatches"):start]
         for value in ("Inno Setup: App Path", "UninstallString", "QuietUninstallString"):
             self.assertIn(value, retired)
-        self.assertIn("GetArrayLength(Subkeys) = 0", retired)
+        self.assertIn("(GetArrayLength(Subkeys) <> 0) then Exit;", retired)
         match = prepare.index("if not RetiredRegistrationMatches")
         self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)", ordinary), match)
         self.assertLess(prepare.index("SetupOperation, '--plan'", ordinary), match)
@@ -651,6 +651,104 @@ end;
             result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
             self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
             self.assertTrue(report.is_file(), "compiled geometry or text check failed")
+            self.assertEqual(report.read_text(encoding="utf-8"), "passed")
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
+                         "requires the pinned Windows fixture compiler")
+    def test_compiled_recovery_scan_and_registry_only_matching(self):
+        import hashlib
+
+        iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
+        self.harness.inno_setup.compiler_identity(iscc)
+        text = SCRIPT.read_text(encoding="utf-8")
+        scan = text[text.index("function IsRecoveryFolder"):text.index("function UninstallSourceImage")]
+        missing = text[text.index("function GetFileAttributesW"):text.index("procedure ReadRetiredRegistration")]
+        registration = text[text.index("function RetiredRegistrationMatches"):text.index("function DeleteRetiredRegistration")]
+        registration = registration.replace("RegQueryStringValue(HKCU, AppKey, ", "ProbeValue(")
+        registration = registration.replace("RegGetSubkeyNames(HKCU, AppKey, Subkeys)", "ProbeSubkeys(Subkeys)")
+        registration = registration.replace("ExpandConstant('{app}')", "FixtureProgram")
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            script = root / "recovery-probe.iss"
+            report = root / "result.txt"
+            program = root / "program"
+            program.mkdir()
+            uninstaller = program / "unins000.exe"
+            outer = root / ("airk-setup-recovery-" + "1" * 32)
+            operation = outer / ("airk-setup-" + "2" * 32)
+            operation.mkdir(parents=True)
+            service = outer / "airk-setup.exe"
+            inventory = operation / "payload-inventory.json"
+            service.write_bytes(b"verified image bytes")
+            inventory.write_bytes(b"verified inventory bytes")
+            scan = scan.replace("ExpandConstant('{localappdata}')", "FixtureRoot")
+            for placeholder, path in (("{#AirkBinarySHA}", service), ("{#AirkInventorySHA}", inventory)):
+                scan = scan.replace(placeholder, hashlib.sha256(path.read_bytes()).hexdigest())
+            script.write_text(f"""
+[Setup]
+AppName=AIRK inert recovery probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=lowest
+OutputDir={root}
+OutputBaseFilename=recovery-probe
+[Code]
+const
+  FixtureRoot = '{root}';
+  FixtureProgram = '{program}';
+var
+  RetiredRegistrationProgram, RetiredUninstaller, RetainedUninstallInventory, Command: String;
+  HasSubkey: Boolean;
+
+function ProbeValue(const Name: String; var Value: String): Boolean;
+begin
+  Result := True;
+  if Name = 'Inno Setup: App Path' then Value := FixtureProgram
+  else if Name = 'UninstallString' then Value := Command
+  else if Name = 'QuietUninstallString' then Value := Command + ' /SILENT'
+  else Result := False;
+end;
+
+function ProbeSubkeys(var Subkeys: TArrayOfString): Boolean;
+begin
+  if HasSubkey then SetArrayLength(Subkeys, 1) else SetArrayLength(Subkeys, 0);
+  Result := True;
+end;
+
+{scan}
+{missing}
+{registration}
+
+function InitializeSetup: Boolean;
+begin
+  Result := False;
+  if FindRetainedUninstallSource <> '{service}' then Exit;
+  if RetainedUninstallInventory <> '{inventory}' then Exit;
+  if not SaveStringToFile('{service}', 'changed', False) then Exit;
+  if FindRetainedUninstallSource <> '' then Exit;
+
+  Command := '"{uninstaller}"';
+  if RetiredRegistrationMatches then Exit;
+  RetiredRegistrationProgram := FixtureProgram;
+  if not RetiredRegistrationMatches then Exit;
+  HasSubkey := True;
+  if RetiredRegistrationMatches then Exit;
+  HasSubkey := False;
+  if not SaveStringToFile('{uninstaller}', 'foreign', False) then Exit;
+  if RetiredRegistrationMatches then Exit;
+  SaveStringToFile('{report}', 'passed', False);
+end;
+""", encoding="utf-8-sig")
+            compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
+            self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
+            image = root / "recovery-probe.exe"
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            command = self.harness.fixture_command(root, image, [])
+            result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
+            self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+            self.assertTrue(report.is_file(), "compiled recovery or registration check failed")
             self.assertEqual(report.read_text(encoding="utf-8"), "passed")
 
     def test_fresh_and_recovery_launches_require_silent_flags_and_refuse_ambient_paths(self):
