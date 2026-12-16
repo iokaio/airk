@@ -410,7 +410,7 @@ Options:
 ```text
 Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110).
 
-An agent never chooses its scope. Its calls read the configured scope, else the workspace default of the folder its client has open (`scope default`).
+An agent never chooses its scope. Its calls read the configured scope, else the workspace default of the folder its client has open (`airk scope default`).
 
 Usage: airk agents connect [OPTIONS] --client <CLIENT>
 
@@ -5242,7 +5242,7 @@ Commands:
   record-error           Record a bounded client error (JSON on stdin) without needing the service to run
   register               Register --root/--data-dir/--collection with the service at --runtime-dir. The data directory must exist
   prepare-registration   Print the canonical registration for --root/--data-dir/--collection, including its binding. Read-only
-  prepare-configuration  Prepare a guarded configuration request for --service-project; submit it with `requests retry`
+  prepare-configuration  Prepare a guarded configuration request for --service-project; submit it with `airk service requests retry`
   prepare-storage        Create reserved index storage for --service-project (owner-only on Unix)
   requests               Saved client requests: list, prepare, retry or forget by nonce
   rpc                    Send one raw management request (ControlMethod JSON) and print the service's answer
@@ -5520,7 +5520,7 @@ Options:
 ## airk service prepare-configuration
 
 ```text
-Prepare a guarded configuration request for --service-project; submit it with `requests retry`
+Prepare a guarded configuration request for --service-project; submit it with `airk service requests retry`
 
 Usage: airk service prepare-configuration [OPTIONS] --runtime-dir <RUNTIME_DIR>
 
@@ -7720,7 +7720,7 @@ Options:
           A registered project binding
 
       --adapter <ADAPTER>
-          Adapter ID from workbench clients. Defaults to the first installed agent with verified permission, or opens Search only
+          Adapter ID from `airk workbench clients`. Defaults to the first installed agent with verified permission, or opens Search only
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix

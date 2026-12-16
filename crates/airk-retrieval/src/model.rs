@@ -480,7 +480,7 @@ fn authenticated_minilm_descriptor(
         }
     }
     anyhow::bail!(
-        "model metadata disagrees with authenticated pipeline; rebuild the index with airk index --full"
+        "model metadata disagrees with authenticated pipeline; rebuild this index in AIRK Management"
     )
 }
 /// Metadata comparison only; opening still requires the strict active catalog.
@@ -791,7 +791,7 @@ pub fn inspect_objects_cache_descriptor(
     };
     ensure!(
         descriptor.identity()? == set.pipeline_digest && identity == set.legacy_identity,
-        "model objects disagree with authenticated pipeline; rebuild the index with airk index --full"
+        "model objects disagree with authenticated pipeline; rebuild this index in AIRK Management"
     );
     Ok(descriptor)
 }
@@ -864,7 +864,7 @@ pub fn descriptor_from_asset_metadata(
     };
     ensure!(
         descriptor.identity()? == set.pipeline_digest && identity == set.legacy_identity,
-        "model metadata disagrees with authenticated pipeline; rebuild the index with airk index --full"
+        "model metadata disagrees with authenticated pipeline; rebuild this index in AIRK Management"
     );
     Ok(descriptor)
 }
@@ -948,7 +948,7 @@ impl EmbeddingModel {
         ensure!(
             model.identity() == set.legacy_identity
                 && model.cache_descriptor()?.identity()? == set.pipeline_digest,
-            "model objects disagree with authenticated pipeline; rebuild the index with airk index --full"
+            "model objects disagree with authenticated pipeline; rebuild this index in AIRK Management"
         );
         Ok(model)
     }

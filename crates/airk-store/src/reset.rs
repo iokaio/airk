@@ -108,7 +108,7 @@ fn intent(directory: &Path) -> Result<Option<Intent>> {
 pub(crate) fn ensure_ready(directory: &Path) -> Result<()> {
     ensure!(
         intent(directory)?.is_none(),
-        "index rebuild required after format reset; run airk index --full"
+        "index rebuild required after format reset; rebuild this index in AIRK Management"
     );
     Ok(())
 }
@@ -437,7 +437,7 @@ fn reader_exclusion(directory: &Path) -> Result<Vec<File>> {
             .write(true)
             .open(entry.path())?;
         file.try_lock().context(
-            "index reset busy: a reader is active; disconnect clients before airk index --full",
+            "index reset busy: a reader is active; disconnect clients before the rebuild",
         )?;
         result.push(file);
     }

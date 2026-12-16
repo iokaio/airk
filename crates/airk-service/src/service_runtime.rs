@@ -1566,7 +1566,7 @@ fn acquire_single_instance(root: &Path) -> Result<airk_store::service::ServiceLe
         });
         if held {
             error.context(
-                "service_already_running: another AIRK service owns this control directory; use the running service (`airk runtime ensure`) instead of starting a second one",
+                "service_already_running: another AIRK service owns this control directory; use the running service (`airk service status`) instead of starting a second one",
             )
         } else {
             error

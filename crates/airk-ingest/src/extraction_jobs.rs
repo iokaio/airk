@@ -231,14 +231,14 @@ where
             .context("extracted corpus byte count overflow")?;
         ensure!(
             self.extracted_bytes <= self.limits.extracted_bytes,
-            "extracted corpus exceeds configured byte limit: {} > {} bytes at {}; previous generation retained. Inspect AIRK ingestion limits or run `airk collections limits describe`",
+            "extracted corpus exceeds configured byte limit: {} > {} bytes at {}; previous generation retained. Run `airk settings project scan_limits` to see the limits",
             self.extracted_bytes,
             self.limits.extracted_bytes,
             input.path
         );
         ensure!(
             self.source_bytes <= self.limits.corpus_bytes,
-            "corpus exceeds configured byte limit: {} > {} eligible source bytes at {}; previous generation retained. Inspect AIRK ingestion limits or run `airk collections limits describe`",
+            "corpus exceeds configured byte limit: {} > {} eligible source bytes at {}; previous generation retained. Run `airk settings project scan_limits` to see the limits",
             self.source_bytes,
             self.limits.corpus_bytes,
             input.path

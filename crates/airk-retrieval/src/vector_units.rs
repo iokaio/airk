@@ -133,7 +133,7 @@ fn validate_coverage(chunks: &[ChunkRef<'_>], boundaries: &[&SemanticBoundary]) 
     while let (Some(c), Some(b)) = (chunk_cursor, boundary_cursor) {
         ensure!(
             c == b,
-            "semantic projection does not cover citation text exactly; rebuild the index with airk index --full"
+            "semantic projection does not cover citation text exactly; rebuild this index in AIRK Management"
         );
         let end = chunks[chunk].1.span.end.min(boundaries[boundary].span.end);
         chunk_cursor = if end == chunks[chunk].1.span.end {
@@ -151,7 +151,7 @@ fn validate_coverage(chunks: &[ChunkRef<'_>], boundaries: &[&SemanticBoundary]) 
     }
     ensure!(
         chunk_cursor.is_none() && boundary_cursor.is_none(),
-        "semantic projection is incomplete; rebuild the index with airk index --full"
+        "semantic projection is incomplete; rebuild this index in AIRK Management"
     );
     Ok(())
 }
@@ -392,7 +392,7 @@ fn plan(
     let started = std::time::Instant::now();
     ensure!(
         payload.semantic_projection.version == 1,
-        "unsupported semantic projection; rebuild the index with airk index --full"
+        "unsupported semantic projection; rebuild this index in AIRK Management"
     );
     ensure!(
         (8..=512).contains(&options.target_tokens) && options.context_tokens <= 128,
@@ -457,7 +457,7 @@ fn plan(
     }
     ensure!(
         regions.keys().eq(boundaries.keys()),
-        "semantic projection regions do not match citation text; rebuild the index with airk index --full"
+        "semantic projection regions do not match citation text; rebuild this index in AIRK Management"
     );
     let mut stats = VectorUnitStats::default();
     let mut visitor_time = std::time::Duration::ZERO;

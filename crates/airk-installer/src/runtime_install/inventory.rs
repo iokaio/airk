@@ -148,13 +148,13 @@ pub fn inventory(root: &Path) -> Result<serde_json::Value> {
                 "install",
                 &paths.install,
                 "not_purgeable",
-                "Runtime payloads; use `airk runtime uninstall`.",
+                "Runtime payloads; use `airk service uninstall`.",
             ),
             (
                 "launcher",
                 &paths.launcher,
                 "not_purgeable",
-                "Agent launcher; retired by `airk runtime uninstall`.",
+                "Agent launcher; retired by `airk service uninstall`.",
             ),
             (
                 "configuration",

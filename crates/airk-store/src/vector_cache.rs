@@ -76,7 +76,7 @@ impl VectorCacheManifest {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 2,
-            "obsolete embedding cache format; run airk index --full"
+            "obsolete embedding cache format; rebuild this index in AIRK Management"
         );
         ensure!(
             (1..=MAX_EMBEDDING_DIMENSIONS as u32).contains(&self.dimensions)
@@ -143,7 +143,7 @@ impl VectorCacheManifest {
         }
         ensure!(
             serde_json::from_slice::<Version>(bytes)?.version == 2,
-            "obsolete embedding cache format; run airk index --full"
+            "obsolete embedding cache format; rebuild this index in AIRK Management"
         );
         let manifest: Self = serde_json::from_slice(bytes)?;
         ensure!(

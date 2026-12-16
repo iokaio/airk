@@ -169,7 +169,7 @@ pub(super) fn console(cx: &mut Context, selection: Selection, launch: ConsoleOpt
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return usage(
             cx,
-            "Workbench needs interactive input and diagnostics. Use workbench search, preview or record for one-shot work.",
+            "Workbench needs interactive input and diagnostics. For one-shot work, use `airk search`, `airk records list` or `airk workbench preview`.",
         );
     }
     if cx.output == super::super::Output::Json && io::stdout().is_terminal() {

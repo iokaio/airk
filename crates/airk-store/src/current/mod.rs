@@ -331,7 +331,7 @@ impl crate::FileStore {
     pub fn current_scope(&self, root: &str, collection: &str) -> Result<Option<CurrentScope>> {
         ensure!(
             !self.directory().join(rebuild::MARKER).try_exists()?,
-            "FTS5 rebuild was interrupted; run airk index --full to resume"
+            "FTS5 rebuild was interrupted; rebuild this index in AIRK Management to resume"
         );
         crate::validate_collection(collection)?;
         ensure!(

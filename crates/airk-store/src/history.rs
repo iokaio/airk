@@ -452,7 +452,7 @@ impl OriginalManifest {
 fn parse_manifest(bytes: &[u8]) -> Result<OriginalManifest> {
     ensure!(
         crate::reset::current_manifest(bytes)?,
-        "obsolete index format; run airk index --full"
+        "obsolete index format; rebuild this index in AIRK Management"
     );
     Ok(serde_json::from_slice(bytes)?)
 }

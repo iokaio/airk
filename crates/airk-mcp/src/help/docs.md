@@ -1509,9 +1509,9 @@ Run `{{client}} workbench --help`. Append --help to the exact command path for r
 
 The command reference supplies its exact path and accepted input fields.
 
-Use `workbench citation open` for retained lines or `workbench citation verify` for a dated saved-source observation. Review the originating index, path and indexed revision before using the result.
+Use `airk citation open` for retained lines or `airk citation verify` for a dated saved-source observation. Review the originating index, path and indexed revision before using the result.
 
-Use `workbench result export catalog` to filter retained browser catalog pages or `workbench result export management` to select retained editor Management observations. Pass the complete UI export on stdin to preserve scope and continuation.
+Use `airk result export catalog` to filter retained browser catalog pages or `airk result export management` to select retained editor Management observations. Pass the complete UI export on stdin to preserve scope and continuation.
 
 ## workbench-terminal-chat
 title: How do I open the terminal Workbench and use its keys?

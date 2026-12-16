@@ -293,7 +293,7 @@ impl Kernel {
                     || report.pending_removals > 0
                     || report.source_configuration_pending;
                 let partial = (!report.scan_complete || report.extraction_failed > 0 || report.capacity_blocked > 0)
-                    .then_some("coverage inventory incomplete or eligible files failed/blocked; inspect airk coverage");
+                    .then_some("coverage inventory incomplete or eligible files failed/blocked; run airk index status");
                 queue.finish_scan(worker, &job, now()?, partial)?;
                 // Pause may have arrived during the scan. Enqueue is harmless,
                 // but leaving policy untouched ensures no automatic write follows.

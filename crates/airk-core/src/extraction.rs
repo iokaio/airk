@@ -569,7 +569,7 @@ impl ExtractionPayload {
         anyhow::ensure!(
             self.semantic_projection.version == 1
                 && self.semantic_projection.boundaries.len() <= MAX_SEMANTIC_BOUNDARIES,
-            "unsupported or excessive semantic projection; rebuild the index with airk index --full"
+            "unsupported or excessive semantic projection; rebuild this index in AIRK Management"
         );
         let mut prior_boundary = None;
         let mut groups = BTreeMap::new();

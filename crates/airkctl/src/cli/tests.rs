@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+mod named_commands;
+
 #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn production_cli_refuses_portable_fixture_selector() {

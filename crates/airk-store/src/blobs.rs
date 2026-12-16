@@ -213,7 +213,7 @@ pub(crate) fn verify_vector_selection(
 fn parse_manifest(bytes: &[u8]) -> Result<ManifestV2> {
     ensure!(
         crate::reset::current_manifest(bytes)?,
-        "obsolete index format; run airk index --full"
+        "obsolete index format; rebuild this index in AIRK Management"
     );
     Ok(serde_json::from_slice(bytes)?)
 }
@@ -1146,24 +1146,24 @@ impl FileStore {
         &self,
         entry: &Artifact,
     ) -> Result<airk_core::RetrievalArtifact> {
-        let reference = entry
-            .retained
-            .as_ref()
-            .context("semantic extraction metadata missing; run airk index --full")?;
+        let reference = entry.retained.as_ref().context(
+            "semantic extraction metadata missing; rebuild this index in AIRK Management",
+        )?;
         let profile = reference
             .profile
             .as_ref()
-            .context("obsolete extraction format; run airk index --full")?;
+            .context("obsolete extraction format; rebuild this index in AIRK Management")?;
         ensure!(
             profile.chunk_version == 3,
-            "obsolete semantic extraction format; run airk index --full"
+            "obsolete semantic extraction format; rebuild this index in AIRK Management"
         );
         let (artifact, payload) = self.decode_retained(entry, MAX_ARTIFACT_BYTES)?;
         Ok(airk_core::RetrievalArtifact {
             artifact,
             profile: profile.clone(),
-            payload: payload
-                .context("semantic extraction payload missing; run airk index --full")?,
+            payload: payload.context(
+                "semantic extraction payload missing; rebuild this index in AIRK Management",
+            )?,
             payload_digest: reference.object.parse()?,
         })
     }
@@ -2224,7 +2224,11 @@ mod tests {
         let error = super::parse_manifest(&serde_json::to_vec(&value)?)
             .err()
             .unwrap();
-        assert!(error.to_string().contains("airk index --full"));
+        assert!(
+            error
+                .to_string()
+                .contains("rebuild this index in AIRK Management")
+        );
         Ok(())
     }
     use super::*;

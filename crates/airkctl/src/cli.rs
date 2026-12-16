@@ -362,7 +362,7 @@ enum AgentsCommand {
     /// credential (U110).
     ///
     /// An agent never chooses its scope. Its calls read the configured scope, else the
-    /// workspace default of the folder its client has open (`scope default`).
+    /// workspace default of the folder its client has open (`airk scope default`).
     Connect {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
         #[arg(long)]
@@ -680,7 +680,7 @@ enum ServiceCommand {
     },
     /// Print the canonical registration for --root/--data-dir/--collection, including its binding. Read-only.
     PrepareRegistration,
-    /// Prepare a guarded configuration request for --service-project; submit it with `requests retry`.
+    /// Prepare a guarded configuration request for --service-project; submit it with `airk service requests retry`.
     PrepareConfiguration {
         #[arg(long)]
         runtime_dir: PathBuf,
@@ -3886,7 +3886,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             action: None,
         } => usage(
             cx,
-            "full rebuilds require a guarded maintenance preview and separate approval; use Service Console or typed service RPC",
+            "A full rebuild needs a review first. In AIRK Management, open this index in Indexes and sources and select Review rebuild.",
         ),
         Command::Index {
             full: false,

@@ -648,7 +648,7 @@ pub(crate) struct ConsoleOptions {
     /// Included catalog index ID (repeatable).
     #[arg(long, conflicts_with = "web")]
     pub index: Vec<airk_core::index_catalog::IndexId>,
-    /// Adapter ID from workbench clients. Defaults to the first installed agent with verified permission, or opens Search only.
+    /// Adapter ID from `airk workbench clients`. Defaults to the first installed agent with verified permission, or opens Search only.
     #[arg(long, conflicts_with = "web")]
     pub adapter: Option<String>,
     /// Override the selected agent's saved or factory permission for this conversation.

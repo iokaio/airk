@@ -27,7 +27,7 @@ impl Kernel {
             &self.scope_bound_cursor_identity(
                 &publication
                     .as_ref()
-                    .context("indexed publication missing; rebuild with airk index --full")?
+                    .context("indexed publication missing; rebuild this index in AIRK Management")?
                     .token
                     .to_string(),
             )?,
