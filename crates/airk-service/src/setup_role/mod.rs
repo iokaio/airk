@@ -27,6 +27,8 @@ mod transaction;
 mod unix_replacement;
 mod wrapper_lease;
 pub use recovery::RecoveryField;
+#[cfg(all(test, windows))]
+mod login_console_tests;
 pub(crate) mod plan;
 #[cfg(test)]
 mod purge_tests;
@@ -3578,11 +3580,20 @@ pub(crate) fn login_uninstall_allowed(running: Option<bool>) -> bool {
     running != Some(true)
 }
 
+#[cfg(windows)]
+fn release_login_console() -> std::io::Result<()> {
+    // A console host or launcher can share the login task's console. Detach
+    // regardless of the client count so a later console close cannot stop AIRK.
+    airk_process::detached::release_console()
+}
+
 /// The `service-login` role (§5.7): the pointer's installation must be
 /// `install_id`, this image must be its record's `airk` (path and digest),
 /// and the login receipt must name this registration. Then the service runs
 /// as `service-detached` does, in automatic mode (a saved Stop is honored).
 pub async fn serve_login(install_id: Incarnation) -> Result<()> {
+    #[cfg(windows)]
+    release_login_console().context("release the login task console")?;
     verify_existing(&files::pointer_path()?)?;
     let installed = files::read_installation()
         .context("role_admission_refused: the installation could not be verified")?

@@ -13,7 +13,9 @@ and remove an AIRK Service installation (U33: no third executable):
 - `airksvc __airk_role setup --operation <absolute path> [--plan | --prepare]`
   consumes one `airk-setup-operation/1` file and runs the §5.6 transaction.
 - `airksvc __airk_role service-login --install-id <32 hex>` is the entry the
-  login registration starts.
+  login registration starts. On Windows the login entry releases its console
+  before serving, including when other processes share that console. Redirected
+  streams are preserved.
 - `airksvc __airk_role setup --operation <original-operation-request.json>
   --seal-inno` seals finalized Inno EXE/DAT custody after native completion and
   wrapper PATH success. This Windows-only mode requires the original successful

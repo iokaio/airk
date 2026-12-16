@@ -733,7 +733,7 @@ fresh installation.
   install` clears it. The record is a new installation-folder file, not an
   `airk-state/1` format. A replacement removes the old installation folder,
   so a replaced installation is registered again.
-- **No idle exit.** The registered entry runs `runtime managed-serve`. In
+- **No idle exit.** The registered entry runs the service's sign-in role. In
   HTTP mode no service exits while idle, whether it is managed or on demand.
   It keeps running after the editor closes and starts at the next sign-in.
 - **One service.** A second `serve`, `managed-serve`, `foreground` or `host`
@@ -746,8 +746,9 @@ fresh installation.
 - **Refusals.** A refused registration (OS policy, or the unqualified macOS
   shared adapter) keeps on-demand operation and is reported. It never fails
   installation. Use **AIRK: Start AIRK Service** in VS Code when a manual start is needed.
-- **Windows console.** The sign-in entry detaches from a console that no other
-  process shares, so Task Scheduler's console window does not remain open.
+- **Windows console.** The sign-in entry releases its console as it starts.
+  A console opened for the task can flash briefly. Closing the console or
+  terminal that launched the task cannot stop the running service.
 
 Replacement removes the replaced installation's owned registration before
 moving its folders; see the next section. The CLI start through the OS manager

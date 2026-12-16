@@ -7,6 +7,34 @@ use std::io;
 
 pub use crate::windows_launch::{windows_argument, without_error_dialogs};
 
+/// Detach this process from its Windows console and preserve redirected streams.
+#[cfg(windows)]
+pub fn release_console() -> io::Result<()> {
+    use windows_sys::Win32::System::Console::{
+        FreeConsole, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE, SetStdHandle,
+    };
+
+    // SAFETY: the standard handle identifiers are valid and GetConsoleMode writes
+    // into a live scalar. FreeConsole affects only the calling process.
+    unsafe {
+        let console_streams =
+            [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|stream| {
+                let mut mode = 0;
+                (stream, GetConsoleMode(GetStdHandle(stream), &mut mode) != 0)
+            });
+        if FreeConsole() == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for (stream, was_console) in console_streams {
+            if was_console && SetStdHandle(stream, std::ptr::null_mut()) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 pub struct DetachedChild {
     handle: std::os::windows::io::OwnedHandle,
