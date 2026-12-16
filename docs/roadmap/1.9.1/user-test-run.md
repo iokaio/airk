@@ -135,11 +135,11 @@ Fill this in during the run.
 | Item | Value |
 | --- | --- |
 | Reviewed commit | `6e21450ff`. Later commits before the review change only records and tests. |
-| Candidate version, source commit and SHA-256 values | |
+| Candidate version, source commit and SHA-256 values | Windows 1.9.3, source `4c0f02960a5810c5f8b4ec76e42c2a0b86cafc81`. Installer `38bee8c489dd2e8dc4a87e0847209d988c8fed83fa342644b0d2e4c5675a8285`, VSIX `e8725959dea13f1fc5c9d50dec6237e15325bd8854048353fad089851670c7e0`. Both hashes and the running service version verified on 16 December. Silent upgrade by the coordinator. |
 | Agent CLI versions and models | [Survey snapshot and unverified Copilot login](user-test-survey.md#agents-and-turn-budget). Recheck at candidate freeze. |
-| Test project commit and starting record | |
+| Test project commit and starting record | `9306838d3c6b50b84d5a0ff15576e4148b140ff0`. SHA-256 of `start.json` is `5a356bb9a08639a6e82b56df61fb66dc1b2058b23e5ffdeaa19ad5644f52833d`. Both edit targets saved in `saved.json` before indexing. |
 | Survey rows, covered and not covered | 1,011 total, 989 mapped, 22 with reasons. No verdicts. |
-| Agent turns used | |
+| Agent turns used | Claude Code 0, Codex 0, Copilot 0. Total 0 of 35. |
 | First run: pass, fail, note, blocked, not run | |
 | Final run: pass, fail, note, blocked, not run | |
 | Project and settings match their starting records | |
@@ -150,8 +150,15 @@ See the [inventory and trial evidence](user-test-survey.md). Verify the trusted 
 
 ### Results
 
+Private evidence for 16 December is under `win193-step5` in the landing worktree. Fable assigns verdicts. The desktop tool needs `node_repl`, unavailable in this driver session. No VS Code profile was opened. Browser checks use headed Playwright Chromium with pictures and coordinate input only. Terminal keyboard checks use a pseudo-terminal. No console window pictures or physical console checks are claimed.
+
 | Scenario | Surface | Agent | Build | Verdict | Issue | Evidence name |
 | --- | --- | --- | --- | --- | --- | --- |
+| Trusted window and all VS Code legs | VS Code | All | 1.9.3 | Blocked | Desktop input unavailable | No trusted-window proof |
+| M-01, I-01 to I-12, final main path | Setup and final run | All | 1.9.3 | Not run, later | Scheduled separately | None |
+| T-02, watched console turns, physical paste, console mouse, manual resize, T-03 window close, A-09 sign-in, U-07, physical network isolation | Owner | All | 1.9.3 | Not run, owner | Requires owner | None |
+| M-02 | Browser | None | 1.9.3 | Observed | Overview led to setup, then file reading. Text available during vector build. Project unchanged. | M02-*, index.txt, after-index.json |
+| M-03 | Browser | None | 1.9.3 | Observed | Four matches including F1. Partial coverage and cut short, no explicit vector progress on results. CLI showed 128 of 1,436 files. | M03-*, index.txt |
 
 ### Issues
 
@@ -164,12 +171,13 @@ The fields, severities and closing rule are in the [procedure](../../development
 | UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Ready to test | `e99770a5f` | |
 | UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Ready to test | `211b386ef` | |
 | UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests now use one fixed profile folder name. | Ready to test | `a20d4bffc` | A full page test run left the table at 158 entries |
-| UT-006 | Major | Test plan | On Windows create a project evidence folder with `project_guard.py`, then run the Windows guard. The parent lacks the required inheritable grant. Blocks A-04, A-05, A-06, A-12, the Codex edit in A-21 and W-02. | Ready to test | `f79a04cfc` | |
+| UT-006 | Major | Test plan | On Windows create a project evidence folder with `project_guard.py`, then run the Windows guard. The parent lacks the required inheritable grant. Blocks A-04, A-05, A-06, A-12, the Codex edit in A-21 and W-02. | Ready to test | `f79a04cfc` | Fresh landing worktree accepted by Windows guard for rehearsal, record, save and compare. |
 | UT-007 | Major | Test environment | Desktop control rejects both private Chromium windows before a click. Try the desktop tool for G-01 Back and reload, G-09 two tabs, R-05 Save and Choose file, U-03 zoom, S-13 clipboard denial, menus and focus. Name each blocked leg as a gap. | Open | Driver to retry each on the desktop | Pending |
 | UT-008 | Blocker | Product | Open a browser M-02 project in terminal Workbench by ID. With readable members but no defaults the console exits. Confirmed in source for Management as well as library setup. Blocks terminal M-03 to M-08 and T-06. | Ready to test | `08246c087`, [decision 154](../../campaigns/workbench-v2/decisions.md) | |
 | UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Ready to test | `33072fe7a` | |
 | UT-010 | Major | Test environment | Desktop control excludes both Windows console hosts. Affects T-01 to T-06, C-01, terminal M-03 to M-08 and eight scheduled turns. | Open | Driver uses visible keyboard input. Owner does physical checks and pictures. | Pending |
 | UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Ready to test | `407e1a7a1`, `5439e67ac` | On installed 1.9.3 the login task leaves no window and the service runs. Pending owner U-07 |
+| UT-012 | Minor | Test plan | Run the `project_guard.py save` example in `scripts/user-scenarios/README.md` with `start.json saved.json`. Exit 2, cannot read or write a record. Reproduced in a disposable project. CLI help specifies `saved.json start.json`, which worked. | Open | Pending | `ut012.txt` |
 
 ### Survey issue evidence
 
