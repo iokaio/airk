@@ -2,6 +2,20 @@
 
 ## Issues in AIRK 1.9.0
 
+### An empty console window stays open after you sign in to Windows
+
+When Windows starts AIRK at sign-in, an empty terminal window can stay open. Its title is the path of an AIRK program. Closing it stops AIRK. Starting AIRK with `airk service start` can show the same window.
+
+**On 1.9.0.** Minimize the window and leave it open. If you closed it, run `airk service start`.
+
+**Status.** Seen with the private 1.9.2 build on 15 December 2026, after a real sign-in. The published 1.9.0 has the same code. The correction is in progress for the 1.9.1 release.
+
+### Agents in AIRK Workbench need Linux 6.5 or newer
+
+On an older Linux kernel, AIRK Workbench cannot start Claude Code, Codex or GitHub Copilot. AIRK needs a kernel feature from Linux 6.5 to prove which program it exchanges evidence with, and it does not accept a weaker proof. The preview says so before anything is sent, and your draft stays. Search, evidence and records work as usual.
+
+Run `uname -r` to see the version. Ubuntu 24.04 has a new enough kernel, unless it runs in an older WSL. On WSL, run `wsl --update` in Windows from an administrator terminal, then `wsl --shutdown`. That stops everything that runs in WSL. Windows and macOS are not affected. [Decision 153](decisions.md).
+
 ### AIRK runs now but will not start at the next Linux login
 
 On Ubuntu 24.04 with systemd 255, the standalone AIRK 1.9.0 installer exits with code 1 and reports `login_startup_failed`. AIRK can still be running, and `airk service status` can say the installation is complete. The login service is disabled. AIRK will not start automatically at the next login.

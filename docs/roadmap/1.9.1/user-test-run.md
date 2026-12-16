@@ -138,8 +138,8 @@ The fields, severities and closing rule are in the [procedure](../../development
 
 | ID | Severity | Type | Summary | Status | Fix | Retest |
 | --- | --- | --- | --- | --- | --- | --- |
-| UT-001 | Minor | Product | The preview of an index retirement says that no index files change, and then 16 are deleted. Source files are safe. [Decision 152](../../campaigns/workbench-v2/decisions.md). | Fixing | | |
-| UT-002 | Minor | Product | In the terminal, `/records` lists evidence beside review notes. `/review reopen` on an evidence row answers only `workbench_records_request_failed`. | Fixing | | |
-| UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Fixing | | |
-| UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Fixing | | |
-| UT-005 | Not set | Test environment or installer | **I accept the agreement** in the Windows installer, and **Remove everything** and **Uninstall** in the uninstaller, do not react to automated clicks or keys. The published 1.9.0 installer does the same. A person must try them with a real mouse. If they fail for a person too, this is a blocker. | Open | | |
+| UT-001 | Minor | Product | The preview of an index retirement says that no index files change, and then 16 are deleted. Source files are safe. [Decision 152](../../campaigns/workbench-v2/decisions.md). | Ready to test | `415b49d13` | |
+| UT-002 | Minor | Product | In the terminal, `/records` lists evidence beside review notes. `/review reopen` on an evidence row answers only `workbench_records_request_failed`. | Ready to test | `e59e167bd` | |
+| UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Ready to test | `e99770a5f` | |
+| UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Ready to test | `211b386ef` | |
+| UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests still have to stop filling it. | Fixing | | |
