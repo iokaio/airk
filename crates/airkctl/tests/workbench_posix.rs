@@ -302,6 +302,31 @@ fn posix_workbench_console_has_a_single_cli_entry() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn posix_workbench_console_receives_owner_greeting() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Keep the private endpoint under the I1 socket path length limit.
+    let runtime = tempfile::Builder::new()
+        .prefix("wb")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let output = Command::new("python3")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .arg("-B")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/workbench_console_posix.py"))
+        .arg(reaper_executable()?)
+        .arg("--owner-only")
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "foreground Workbench failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 #[test]
 fn posix_workbench_inherited_parent_socket_attests() -> Result<()> {
     let (_owner, inherited) = UnixStream::pair()?;

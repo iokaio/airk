@@ -12,6 +12,20 @@ use std::{
 };
 
 #[test]
+fn a_closed_owner_before_hello_does_not_start_the_reconnect_loop() {
+    let failure = link::greeting_error(channel_lost());
+    assert_eq!(failure.code, "workbench_owner_closed");
+    assert!(failure.message.contains("local Workbench process"));
+    assert!(failure.message.contains("airk workbench"));
+    assert!(!reconnect::interrupted(&failure));
+    assert!(reconnect::interrupted(&channel_lost()));
+    assert_eq!(
+        link::greeting_error(invalid_owner_reply()),
+        invalid_owner_reply()
+    );
+}
+
+#[test]
 fn witnessed_run_picker_lists_named_runs_once_and_guides_an_empty_session() {
     let mut review = cases::CaseReview::default();
     let empty = review.run_choices();

@@ -267,7 +267,9 @@ mod tests {
                 "2. Check indexing progress\n",
                 "Enter /help followed by a guide number.\n",
                 "More guides are available. Try a narrower phrase.\n",
-                "AIRK 1.9.0 · Report a problem with /feedback.\n"
+                "AIRK ",
+                env!("CARGO_PKG_VERSION"),
+                " · Report a problem with /feedback.\n"
             )
         );
     }

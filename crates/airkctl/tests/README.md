@@ -11,6 +11,12 @@ The ignored owner fixture runs as a child of the abrupt-owner-loss test.
 The Linux escape case requires `/usr/bin/setsid`. Linux kernels without
 `SO_PEERPIDFD` exercise refusal of socket attestation.
 
+On Linux the Rust suite also runs the Python 3 foreground fixture in
+`--owner-only` mode. The real CLI launches its owner through a private
+socket in a foreground PTY. The test waits for the project screen after
+the owner greeting, then quits and checks that the window closed. It
+does not send a prompt. Only the service responses are simulated.
+
 Run the foreground fixture on Linux or macOS with
 `python3 -B crates/airkctl/tests/workbench_console_posix.py <path-to-airk>`.
 Use a short, absolute `XDG_RUNTIME_DIR` owned by the test user with mode

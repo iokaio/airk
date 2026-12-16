@@ -808,6 +808,8 @@ impl FeedbackReply {
 }
 
 impl Host {
+    const OWNER_ARGS: [&'static str; 2] = ["workbench", "owner-stdio"];
+
     #[cfg(windows)]
     fn launch(kind: WorkbenchOwnerKind) -> io::Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
@@ -818,7 +820,7 @@ impl Host {
             WorkbenchOwnerKind::BrowserPage => return Err(io::ErrorKind::PermissionDenied.into()),
         };
         let child = command
-            .args(["workbench", "owner-stdio"])
+            .args(Self::OWNER_ARGS)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -835,7 +837,7 @@ impl Host {
         let input: OwnedFd = peer.try_clone()?.into();
         let output: OwnedFd = peer.into();
         let child = Command::new(std::env::current_exe()?)
-            .args(["workbench", "open"])
+            .args(Self::OWNER_ARGS)
             .stdin(Stdio::from(input))
             .stdout(Stdio::from(output))
             .stderr(Stdio::null())

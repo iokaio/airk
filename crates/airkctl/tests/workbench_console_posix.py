@@ -14,6 +14,7 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -56,18 +57,19 @@ def response_for(field):
     method = field if isinstance(field, str) else next(iter(field))
     args = {} if isinstance(field, str) else field[method]
     if method == "catalog_detail":
-        assert args["entity"] == {"kind": "project", "id": PROJECT}
+        assert args["entity"] in ({"kind": "project", "id": PROJECT}, {"kind": "index", "id": INDEX})
         project = dict(id=PROJECT, name="Console native fixture", definition_revision=1,
                        scope_revision=1, defaults_revision=1, default_indexes=[INDEX])
         caps = dict(maximum_registry_schema=1, authority_contract=1, policy_contract=1,
                     production_activation_enabled=False)
+        item = dict(kind="project", value=project) if args["entity"]["kind"] == "project" else None
         response = dict(status=method, capabilities=caps, detail=dict(
-            namespace=NAMESPACE, revision=1, item=dict(kind="project", value=project)))
+            namespace=NAMESPACE, revision=1, item=item))
     elif method == "health":
         response = dict(status=method, observation=dict(
             catalog_clock=dict(namespace=NAMESPACE, revision=1),
             logs=dict(available=False, dropped_records=0, write_failures=0),
-            version="1.8.213", protocol=1, instance=INSTANCE, process_id=os.getpid(),
+            version=VERSION, protocol=1, instance=INSTANCE, process_id=os.getpid(),
             executable_sha256="00" * 32, user=str(os.geteuid()), uptime_ms=1,
             policy=dict(service=INSTANCE, accepting=True, projects=1, draining_projects=0,
                         pending_connections=0, allocated=dict(concurrent_queries=0, response_bytes=0),
@@ -87,7 +89,13 @@ def response_for(field):
         scope = dict(owner="window", scope_identity=SCOPE, catalog_revision=1)
         selection = dict(project_ids=[PROJECT], index_ids=[INDEX], selection=scope,
                          member_availability="report", identity="88" * 32)
-        response = dict(status="tool_result", result=dict(structuredContent=dict(selection=selection)))
+        member = dict(index_id=INDEX, state="published", publication=dict(
+            collection="fixture", incarnation="aa" * 16, generation=1, revision="bb" * 32,
+            token="airk-r1:" + "aa" * 16 + ":1:" + "bb" * 32))
+        vector = dict(authority=selection["identity"], observed_from_unix_ms=1,
+                      observed_to_unix_ms=2, members=[member])
+        body = dict(selection=selection, publication_vector=vector)
+        response = dict(status="tool_result", result=dict(structuredContent=body))
     elif method == "window_renew":
         response = dict(status="window_renewed", ttl_ms=30000)
     elif method == "window_close":
@@ -115,7 +123,7 @@ def start_console(binary, root, master, slave, read_json, write_json):
     os.chdir(root)
     env = dict(TERM="xterm-256color", HOME=str(root), PATH=f"{root}:/usr/bin:/bin",
                XDG_RUNTIME_DIR=os.environ["XDG_RUNTIME_DIR"])
-    argv = [binary, "--service-runtime-dir", str(root), "workbench", "--console", "--json",
+    argv = [binary, "--service-runtime-dir", str(root), "workbench", "--console", "--output", "json",
             "--project", PROJECT, "--index", INDEX, "--adapter", "claude"]
     os.execve(binary, argv, env)
 
@@ -142,7 +150,7 @@ def watch_process_exit(pid):
     finally:
         os.close(pidfd)
 
-def exercise(binary, root, listener, expect_gap):
+def exercise(binary, root, listener, expect_gap, owner_only):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("4H", 28, 110, 0, 0))
     saved = termios.tcgetattr(slave)
@@ -211,6 +219,15 @@ def exercise(binary, root, listener, expect_gap):
     try:
         until(lambda: b"Console native fixture" in screen and b"F1" in screen)
         assert not termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ICANON | termios.ISIG)
+        if owner_only:
+            # Chat::connected renders this panel only after Owner::open has
+            # received and verified Hello from the production child process.
+            until(lambda: b"Project and client" in screen or b"reconnecting" in screen)
+            assert b"Project and client" in screen, ("no owner greeting", methods)
+            os.write(master, b"\x11")
+            until(lambda: process_status is not None)
+            assert process_status == 0 and methods[-1] == "window_close"
+            return
         first = send("complete fixture turn")
         until(lambda: settled_after(first, "completed"))
         second = send("stop fixture turn")
@@ -255,7 +272,7 @@ def exercise(binary, root, listener, expect_gap):
             os.close(fd)
 
 
-def main(binary, expect_gap):
+def main(binary, expect_gap, owner_only):
     uid = os.geteuid()
     xdg = Path(os.environ["XDG_RUNTIME_DIR"])
     assert uid and xdg.stat().st_uid == uid and stat.S_IMODE(xdg.stat().st_mode) == 0o700
@@ -276,7 +293,7 @@ def main(binary, expect_gap):
                 identity.write_text(digest)
                 identity.chmod(0o600)
                 listener.listen()
-                exercise(str(Path(binary).resolve()), root, listener, expect_gap)
+                exercise(str(Path(binary).resolve()), root, listener, expect_gap, owner_only)
         finally:
             control.unlink(missing_ok=True)
             identity.unlink(missing_ok=True)
@@ -287,5 +304,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--fake-vendor"]:
         fake_vendor()
     else:
-        assert len(sys.argv) in (2, 3)
-        main(sys.argv[1], sys.argv[2:] == ["--expect-gap"])
+        assert sys.argv[2:] in ([], ["--expect-gap"], ["--owner-only"])
+        VERSION = subprocess.check_output([sys.argv[1], "--version"], text=True).strip().split()[1]
+        main(sys.argv[1], sys.argv[2:] == ["--expect-gap"], sys.argv[2:] == ["--owner-only"])

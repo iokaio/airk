@@ -13,6 +13,16 @@ pub(super) struct Owner {
     pub(super) fixture_exchange: Option<Box<dyn FnMut(Request) -> Outcome + Send>>,
 }
 
+pub(super) fn greeting_error(error: ErrorLine) -> ErrorLine {
+    if error.code == "workbench_terminal_owner_lost" {
+        return owner_error(
+            "workbench_owner_closed",
+            "The local Workbench process closed before it was ready. Run airk workbench in a new terminal. If this happens again, reinstall AIRK.",
+        );
+    }
+    error
+}
+
 impl Owner {
     #[cfg(all(windows, test))]
     pub(super) fn fixture(owner_id: Incarnation) -> Self {
@@ -36,13 +46,15 @@ impl Owner {
             protocol: 1,
             owner_id,
             lease_ms: 30_000,
-        } = owner.exchange(
-            scope,
-            Request::Hello {
-                protocol: 1,
-                owner_kind: WorkbenchOwnerKind::TerminalConsole,
-            },
-        )?
+        } = owner
+            .exchange(
+                scope,
+                Request::Hello {
+                    protocol: 1,
+                    owner_kind: WorkbenchOwnerKind::TerminalConsole,
+                },
+            )
+            .map_err(greeting_error)?
         else {
             return Err(invalid_owner_reply());
         };
