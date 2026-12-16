@@ -142,6 +142,20 @@ fn tools_read_work_with_legacy_binding_names_working_scope_selectors() {
 }
 
 #[test]
+fn full_index_rebuild_guidance_is_conditioned_on_rebuild_required() {
+    let (code, _, message) = run_line(&["index", "--full"]);
+    assert_eq!(code, ExitClass::Usage.code());
+    assert!(
+        message.contains("If the index shows Rebuild required"),
+        "{message}"
+    );
+    assert!(
+        message.contains("run `airk index` for a normal update"),
+        "{message}"
+    );
+}
+
+#[test]
 fn version_answers_locally_in_both_formats() {
     let (code, stdout, stderr) = run_line(&["--version"]);
     assert_eq!(

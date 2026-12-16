@@ -67,4 +67,4 @@ File information reports `vector_selection.eligible`, `vector_selection.excluded
 
 An excluded file remains available to lexical search, exact file reads and structural/document fact retrieval. Hybrid search can still return it through the lexical branch. Its semantic-only search contribution is removed on the next successful index.
 
-The saved enabled setting and exclusions survive `airk index --full`. Obsolete derived indexes require that explicit rebuild; their evidence is not read to configure the replacement. Source files are never rewritten by selection changes or rebuilding.
+The saved enabled setting and exclusions survive a full rebuild. In AIRK Management, open the index in **Indexes and sources** and select **Review rebuild** when it shows **Rebuild required**. Obsolete derived indexes require that explicit rebuild; their evidence is not read to configure the replacement. Source files are never rewritten by selection changes or rebuilding.

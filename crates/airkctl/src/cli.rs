@@ -3956,7 +3956,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             action: None,
         } => usage(
             cx,
-            "A full rebuild needs a review first. In AIRK Management, open this index in Indexes and sources and select Review rebuild.",
+            "In AIRK Management, open the index in Indexes and sources. If the index shows Rebuild required, select Review rebuild. Otherwise, run `airk index` for a normal update.",
         ),
         Command::Index {
             full: false,
