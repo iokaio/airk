@@ -51,6 +51,8 @@ const FOLLOWED: ReadonlySet<string> = new Set(['search.more', 'row.open', 'row.n
     'tree.overview', 'tree.refresh', 'tree.status', 'tree.expand', 'tree.manage', 'index.setup', 'turn.activity', 'review.call', 'review.list',
     'evidence.read', 'evidence.check', 'evidence.follow', 'evidence.next', 'impact.read', 'impact.next', 'impact.attach',
     'records.read', 'records.preview', 'records.save', 'records.import.preview', 'records.import.apply', 'records.import.check']);
+/** The presses that read the contents of folders and need no row or reply of an earlier read. None of them reads folders that the person was not told of. */
+const READS_FOLDERS: ReadonlySet<string> = new Set(['search', 'evidence.read', 'evidence.check', 'impact.read']);
 const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
 const FILE_LEFT = 'You left the page before the file was ready. Open it again.';
 const STOPPED_EARLY = 'Stopped before the message was sent. Preview it again to send it.';
@@ -299,7 +301,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly unsureAnswers = new Set<string>();
     private scopeBusy = false;
     private repeatable = false;
-    private following?: Promise<void>;
+    private following?: Promise<boolean>;
     private scopeTried = false;
 
     private previewGeneration = 0;
@@ -491,13 +493,25 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     /**
      * Before AIRK reads again, the window takes the current revision of the catalog (decision 155). A service that does not
-     * answer soon does not hold back the press: the read then says itself what it met.
+     * answer soon does not hold back the press: the read then says itself what it met. True when the window has other folders now.
      */
-    private async followCatalog(): Promise<void> {
-        const owner = this.deps.host.windowScope;
+    private async followCatalog(): Promise<boolean> { return await this.foldersFound(this.checkCatalog()) === true; }
+    private checkCatalog(): Promise<string | undefined> {
+        return Promise.resolve(this.deps.host.windowScope.follow?.()).catch(() => undefined);
+    }
+    /** Undefined when the check did not answer soon. */
+    private async foldersFound(check: Promise<string | undefined>): Promise<boolean | undefined> {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([Promise.resolve(owner.follow?.()).catch(() => undefined), new Promise(done => { timer = setTimeout(done, FOLLOW_WAIT_MS); })]);
+        const late = new Promise<'late'>(done => { timer = setTimeout(() => done('late'), FOLLOW_WAIT_MS); });
+        const found = await Promise.race([check, late]);
         clearTimeout(timer);
+        return found === 'late' ? undefined : found === 'changed' || found === 'gone';
+    }
+    /** A press that met other folders reads nothing in them. The page says so, and the person presses again. */
+    private endPress(again: string): void {
+        // The notice asks for another press only when it can name what changed.
+        if (!this.departed.changes) this.state = { ...this.state, problem: FOLDERS_CHANGED + ' ' + again };
+        this.send();
     }
     /** Screen items name the read scope that they came from. The same folders have a new one after another project changed. */
     private renewScreens(): void {
@@ -649,9 +663,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = start();
         if (!ensure) return generation;
         const current = () => request === this.searchRequest && !this.disposed && panel === this.panel, waited = this.scopeBusy;
+        let check: Promise<string | undefined> = Promise.resolve(undefined), found: boolean | undefined;
         this.scopeBusy = true;
         try {
-            await this.followCatalog();
+            check = this.checkCatalog();
+            found = await this.foldersFound(check);
             await this.deps.host.ensureWorkspaceScope(source, true);
         } catch (error) {
             if (current()) this.searchFailed(error);
@@ -660,7 +676,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.scopeBusy = waited;
         }
         if (!current()) return undefined;
-        return this.generation === generation ? generation : start();
+        if (this.generation === generation) return generation;
+        // The folders that this press chose by itself, for a window without any or for a file in another one, are no change.
+        found ??= await this.foldersFound(check);
+        if (!current()) return undefined;
+        if (found && this.scope) { this.endPress('Search again.'); return undefined; }
+        return start();
     }
     /**
      * The catalog can change while a search waits for its reply. With the same folders that search goes out once more.
@@ -1382,7 +1403,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.followScope();
         // A later press waits too, so each one still comes after the one before it. Stop and an answer to the agent never wait.
         if (FOLLOWED.has(message.type)) this.following ??= this.followCatalog().finally(() => { this.following = undefined; });
-        if (this.following && !message.type.startsWith('feedback.') && message.type !== 'composer.stop' && message.type !== 'composer.answer') await this.following;
+        if (this.following && !message.type.startsWith('feedback.') && message.type !== 'composer.stop' && message.type !== 'composer.answer') {
+            const found = await this.following;
+            if (this.disposed) return;
+            if (found && this.scope && READS_FOLDERS.has(message.type)) {
+                if (message.type === 'search') this.state = { ...this.state, query: message.query };
+                this.endPress(message.type === 'search' ? 'Search again.' : 'Try again.');
+                return;
+            }
+        }
         if (this.disposed) return;
         if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
             || message.type === 'records.save' || message.type === 'records.recipes'

@@ -1095,6 +1095,30 @@ test('Workbench selection search reads the stored workspace scope without an act
     } finally { panel.dispose(); }
 });
 
+test('a search in a window without folders goes on with the ones that it gets, and the first folders are no change', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub), listeners: (() => void)[] = [], { retryScope, searchScopeSummary } = f.host.windowScope;
+    let granted = false;
+    Object.assign(f.host.windowScope, {
+        follow: async () => granted ? 'unchanged' : 'none',
+        onDidChange: (listener: () => void) => { listeners.push(listener); return { dispose() {} }; },
+        retryScope: () => granted ? retryScope() : undefined,
+        searchScopeSummary: () => granted ? searchScopeSummary() : { active: false },
+        identity: () => granted ? 'granted' : undefined,
+    });
+    f.host.ensureWorkspaceScope = async () => { if (!granted) { granted = true; for (const listener of listeners) listener(); } };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open();
+        granted = false;
+        for (const listener of listeners) listener();
+        const before = f.invocations.filter(argv => argv[2] === 'airk_find_code').length;
+        await panel.search('settlement date');
+        assert.equal(f.invocations.filter(argv => argv[2] === 'airk_find_code').length, before + 1);
+        const { results, error, problem, notices, busy } = panel.snapshot();
+        assert.deepEqual([results.length, error, problem, notices ?? [], busy], [4, undefined, undefined, [], false]);
+    } finally { panel.dispose(); }
+});
+
 test('a passage opens and is added in a window that searches the default of its folder', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub), native = f.session.invoke;
     const scope = { workspace: path.resolve('/workspace'), workspaceDefault: 'stored' };

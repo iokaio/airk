@@ -799,6 +799,6 @@ test('a catalog that changed before the window had read its folders gives them a
     scope.noteFolders();
     assert.equal(await scope.follow(), 'changed');
     assert.notEqual(scope.foldersId(), folders);
-    assert.equal(scope.takeChanges(), '');
+    assert.equal(scope.takeChanges(), 'AIRK could not tell which ones.');
     assert.equal(scope.searchScopeSummary().catalogRevision, 8);
 });

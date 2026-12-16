@@ -6,14 +6,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
-import { indexes, query } from '../../../ui/test/fixtures/workbenchSearch.mjs';
+import { indexes, query, workspace } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { livingWindow, ownerChannel, withEditor, withEditorTurns } from './editorFixture.mjs';
-import { addPassages, CONTEXT_COUNT, IN_ROW, MESSAGE_BOX, PANE_ALERTS, PANE_BUTTON, PANE_SAYS, REVIEW, ROW, ROWS, SEARCH_BOX, searchFor, waitUntil,
-  WORK_ALERTS, WORK_SAYS } from './editorPerson.mjs';
+import { addPassages, CONTEXT_COUNT, IN_ROW, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_ALERTS, PANE_BUTTON, PANE_SAYS, REVIEW, ROW, ROWS, SEARCH_BOX, searchFor,
+  waitUntil, WORK_ALERTS, WORK_BUTTON, WORK_SAYS } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const importer = indexes[1], message = 'Which row writes the date?';
 const FOLDERS_SAID = `document.body.innerText.includes("The window's folders changed") || document.body.innerText.includes('The folders of this window changed')`;
+const FIELD = name => `[...document.querySelectorAll('main :is(input, select, textarea)')].find(el => el.checkVisibility() && ${NAME_OF}(el) === ${JSON.stringify(name)})`;
+const CHECK = `document.querySelector('main section[aria-label="Check citation"] button[type=submit]')`;
 const TITLE = match => `${ROW(match)}.querySelector('.wk-result-title')`;
 const quiet = async browser => {
   assert.equal(await browser.evaluate(FOLDERS_SAID), false, 'the page does not say that the folders of this window changed');
@@ -104,5 +106,119 @@ test('a folder that left the project is named once, and the message, the search 
     await user.press(SEARCH_BOX);
     await user.key('Enter');
     await user.see(`${ROWS}.length === 2`);
+  }, world.options);
+});
+
+/** What was read, without the list of the folders themselves. */
+const contents = reads => reads.map(read => read.tool).filter(tool => tool !== 'airk_query_scope');
+const ADDED = "The window's folders changed. Added: Importer. Search again.";
+/** The window has two folders, and Importer joins the project when a test says so. */
+function joining(options) {
+  const world = livingWindow(options);
+  world.left.add(importer.id);
+  return Object.assign(world, { importerJoins() { world.left.delete(importer.id); world.otherProjectChanges(); } });
+}
+
+test('a search press that finds an added folder names it and searches nothing, and the next press finds results in it', options, async () => {
+  const world = joining();
+  await withEditor(async ({ browser, user, reads }) => {
+    await searchFor(user, query);
+    await user.see(`${ROWS}.length === 2`);
+    const before = contents(reads).length;
+    world.importerJoins();
+    await searchFor(user, query + ' again');
+    await user.see(WORK_SAYS(ADDED));
+    await captureScene(browser, 'editor-search-folder-added');
+    assert.equal(contents(reads).length, before, 'nothing was read in the new folders');
+    assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query + ' again', 'the words stay');
+    assert.equal(await browser.evaluate(`${ROWS}.length === 0 && !${WORK_SAYS('Searching')}`), true, 'nothing is busy');
+    await user.press(SEARCH_BOX);
+    await user.key('Enter');
+    await user.see(`${ROWS}.length === 3 && !!${ROW('Importer')}`);
+    assert.ok(contents(reads).length > before);
+  }, world.options);
+});
+
+test('a search press says that the folders changed when the window did not know the earlier ones', options, async () => {
+  let unread = true;
+  const world = joining({ control: method => unread && method.catalog_detail?.entity.kind === 'source'
+    ? { status: 'failure', code: 'service_unavailable' } : undefined });
+  await withEditor(async ({ browser, user, reads }) => {
+    await user.see(`!!${SEARCH_BOX}`);
+    await searchFor(user, query);
+    await user.see(`${ROWS}.length === 2`);
+    const before = contents(reads).length;
+    unread = false;
+    world.importerJoins();
+    await searchFor(user, query + ' again');
+    await user.see(WORK_SAYS("The window's folders changed. AIRK could not tell which ones. Search again."));
+    assert.equal(contents(reads).length, before);
+    assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query + ' again');
+    await user.press(SEARCH_BOX);
+    await user.key('Enter');
+    await user.see(`${ROWS}.length === 3`);
+  }, world.options);
+});
+
+test('a search press that waits for the check of another press ends with it', options, async () => {
+  const held = Promise.withResolvers();
+  let hold = false;
+  const world = joining({ control: async method => { if (hold && method.catalog_page?.request.kind === 'projects') await held.promise; } });
+  try {
+    await withEditor(async ({ browser, user, reads }) => {
+      await searchFor(user, query);
+      await user.see(`${ROWS}.length === 2`);
+      const before = contents(reads).length;
+      hold = true;
+      world.importerJoins();
+      await user.press(TITLE('Exporter'));
+      await searchFor(user, query + ' again');
+      held.resolve();
+      await user.see(WORK_SAYS(ADDED));
+      assert.deepEqual(contents(reads).slice(before).filter(tool => tool === 'airk_search'), []);
+      assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query + ' again');
+    }, world.options);
+  } finally { held.resolve(); }
+});
+
+for (const [name, button, prepare] of [
+  ['an evidence read', 'Find passages', user => user.type(FIELD('Search query'), query)],
+  ['an impact read', 'Review working tree', async user => {
+    await user.press(WORK_BUTTON('Impact and agent facts'));
+    await user.choose(FIELD('Folder'), indexes[0].id);
+  }],
+]) test(name + ' that finds an added folder names it and reads nothing, and its form can be used again', options, async () => {
+  const world = joining();
+  await withEditor(async ({ browser, user, reads }) => {
+    await user.press(MENU_ENTRY('Evidence'));
+    await prepare(user);
+    const before = contents(reads).length;
+    world.importerJoins();
+    await user.press(WORK_BUTTON(button));
+    await user.see(WORK_SAYS(ADDED));
+    assert.deepEqual(contents(reads).slice(before), [], 'nothing was read in the new folders');
+    await user.see(`${WORK_BUTTON(button)}?.disabled === false`);
+    if (button === 'Find passages') assert.equal(await browser.evaluate(`(${FIELD('Search query')}).value`), query, 'the words stay');
+    await user.press(WORK_BUTTON(button));
+    await waitUntil(() => contents(reads).length > before, 'the next press reads');
+  }, { ...world.options, git: () => [{ root: workspace, changed: ['exporter\\src\\csv.rs'] }] });
+});
+
+test('a citation check that finds an added folder names it and reads nothing', options, async () => {
+  const world = joining();
+  await withEditor(async ({ user, reads }) => {
+    await user.press(MENU_ENTRY('Evidence'));
+    await user.type(FIELD('Search query'), query);
+    await user.press(WORK_BUTTON('Find passages'));
+    await user.see(WORK_SAYS('2 matches'));
+    await user.press(WORK_BUTTON('Check citation'));
+    await user.see(`${CHECK}?.disabled === false`);
+    const before = contents(reads).length;
+    world.importerJoins();
+    await user.press(CHECK);
+    await user.see(WORK_SAYS(ADDED));
+    assert.deepEqual(contents(reads).slice(before), []);
+    await user.press(WORK_BUTTON('Back to Find evidence'));
+    await user.see(`${WORK_BUTTON('Find passages')}?.disabled === false`);
   }, world.options);
 });

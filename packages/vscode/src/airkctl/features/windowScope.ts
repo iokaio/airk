@@ -997,7 +997,8 @@ export class WindowScope {
                 return 'same';
             }
             const listed = (rows: string[]) => rows.map(id => names.get(id) ?? 'an index').join(', ');
-            const changes = !before ? '' : ([['Added', [...after.keys()].filter(id => !before.has(id))], ['Removed', [...before.keys()].filter(id => !after.has(id))],
+            // A change always has a text, so that no press ends without a word.
+            const changes = !before ? 'AIRK could not tell which ones.' : ([['Added', [...after.keys()].filter(id => !before.has(id))], ['Removed', [...before.keys()].filter(id => !after.has(id))],
                 ['Changed', [...after.keys()].filter(id => before.has(id) && before.get(id) !== after.get(id))]] as const)
                 .flatMap(([what, rows]) => rows.length ? [`${what}: ${listed(rows)}.`] : []).join(' ');
             // The folder of an automatic grant is resolved again, and that finds another index when this one left.
