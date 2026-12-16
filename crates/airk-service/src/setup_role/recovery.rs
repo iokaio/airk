@@ -191,12 +191,10 @@ fn completed(setup: &Setup) -> Result<bool> {
     let Some(owner) = &setup.owner else {
         return Ok(false);
     };
-    let pointer = files::pointer_path()?;
-    if owner.active.stage == Stage::Settled {
-        owner.settled_receipt(&pointer)?;
-    } else if owner.login_completion_receipt(&pointer)?.is_none() {
+    if owner.active.stage != Stage::Settled {
         return Ok(false);
     }
+    owner.settled_receipt(&files::pointer_path()?)?;
     if !plan::removes(setup.operation.kind) {
         // The payload inventory binds both executables; the split payload
         // carries no `airk-runtime.json`.

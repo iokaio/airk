@@ -113,7 +113,7 @@ pub(super) fn abandoned_owner(
     );
     let removal = plan::removes(active.operation.kind);
     if active.operation == *operation
-        || matches!(active.stage, Stage::PairPublished | Stage::Settled)
+        || active.stage == Stage::Settled
         || removal && active.stage != Stage::Admitted
     {
         return Ok(None);
@@ -134,16 +134,18 @@ pub(super) fn abandoned_owner(
         Path::new(&active.operation.locations.state),
         &active.operation.operation_id,
     );
-    let failed = receipt
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .is_some_and(|receipt| {
-            receipt.closed
-                && receipt.failure.is_some()
-                && receipt.operation_id == active.operation.operation_id
-                && receipt.operation_sha256 == active.operation_sha256
-        });
+    let observed = receipt.as_ref().ok().and_then(Option::as_ref);
+    if active.stage == Stage::PairPublished
+        && observed.is_some_and(|receipt| active.validate_completion(receipt).is_ok())
+    {
+        return Ok(None);
+    }
+    let failed = observed.is_some_and(|receipt| {
+        receipt.closed
+            && receipt.failure.is_some()
+            && receipt.operation_id == active.operation.operation_id
+            && receipt.operation_sha256 == active.operation_sha256
+    });
     if !failed && now_unix_ms < active.operation.expires_unix_ms {
         return Ok(None);
     }
@@ -353,6 +355,10 @@ pub(super) fn completed_for(pointer: &Path, operation: &SetupOperation) -> Resul
     let bytes = optional(&folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)?
         .context("setup_owner_refused: completed active owner missing")?;
     let active = ActiveSetup::decode(&bytes, operation).map_err(refusal)?;
+    ensure!(
+        active.stage == Stage::Settled,
+        "setup_owner_refused: setup has not settled"
+    );
     let authority = OpenedDirectory::open(folder)?;
     airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
     let mut owner = Owner {
@@ -368,9 +374,13 @@ pub(super) fn completed_for(pointer: &Path, operation: &SetupOperation) -> Resul
         &operation.operation_id,
     )?
     .context("setup_owner_refused: completed receipt missing")?;
+    ensure!(
+        receipt.failure.is_none(),
+        "setup_owner_refused: setup failed"
+    );
     owner
         .active
-        .validate_completion(&receipt)
+        .validate_settlement(&receipt)
         .map_err(refusal)?;
     Ok(owner.active)
 }
@@ -848,7 +858,7 @@ impl Owner {
         let Some(mut owner) = Self::observe(pointer)? else {
             return Ok(None);
         };
-        if owner.active.stage != Stage::Settled
+        if owner.active.operation != *operation
             && let Some(receipt) = owner.login_completion_receipt(pointer)?
         {
             if archive {

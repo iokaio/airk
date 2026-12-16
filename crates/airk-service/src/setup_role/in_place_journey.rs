@@ -33,6 +33,7 @@ struct FixturePlatform {
     starts: Cell<usize>,
     refuse_start: Cell<bool>,
     login_registration: RefCell<Option<(String, bool)>>,
+    mac_login: Cell<Option<airk_installer::service_manager::MacLoginState>>,
     reinstall_time: Cell<u64>,
 }
 
@@ -66,10 +67,19 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             starts: Cell::new(0),
             refuse_start: Cell::new(false),
             login_registration: RefCell::new(None),
+            mac_login: Cell::new(None),
             reinstall_time: Cell::new(clock()),
         });
     });
     FixtureScope
+}
+
+pub(super) fn mac_login() -> Option<airk_installer::service_manager::MacLoginState> {
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .and_then(|fixture| fixture.mac_login.get())
+    })
 }
 
 pub(super) fn pointer() -> Option<PathBuf> {
@@ -1642,6 +1652,91 @@ async fn inno_reinstall_refuses_missing_or_forged_settled_removal_receipts() -> 
     }
     write(&receipt, &original)?;
     journey.run(&install, SetupMode::Plan).await
+}
+
+#[tokio::test]
+async fn login_consent_keeps_the_failure_diagnostic_and_published_owner() -> Result<()> {
+    use airk_installer::service_manager::MacLoginState;
+
+    let journey = ReinstallJourney::new()?;
+    let mut operation = journey.operation(41, OperationKind::Install);
+    operation.options.login_startup = true;
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .unwrap()
+            .mac_login
+            .set(Some(MacLoginState::RequiresApproval));
+    });
+    let Err(error) = journey.install(&operation).await else {
+        panic!("the installer must fail while consent is missing");
+    };
+    assert_eq!(
+        error.root_cause().to_string(),
+        "login_startup_failed: Approve AIRK in System Settings Login Items, then resume the original setup"
+    );
+    let owner = transaction::Owner::observe(&journey.fixture.pointer)?.context("active owner")?;
+    assert_eq!(owner.active.stage, Stage::PairPublished);
+    let receipt = files::read_receipt(
+        Path::new(&operation.locations.state),
+        &operation.operation_id,
+    )?
+    .context("failed receipt missing")?;
+    assert!(receipt.closed && receipt.reached(SetupPhase::Healthy));
+    assert_eq!(
+        receipt.failure.context("expected login failure")?.code,
+        "login_startup_failed"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn login_consent_resume_requires_completion_and_retries_registration() -> Result<()> {
+    use airk_installer::service_manager::MacLoginState;
+
+    let journey = ReinstallJourney::new()?;
+    let fixture = &journey.fixture;
+    let program = journey.program().to_owned();
+    PLATFORM.set(None);
+    let original = old_install_with_failed_login(fixture, VERSION)?;
+    let _scope = scoped_platform(
+        fixture,
+        program.join(&original.record.executables.airk.path),
+    );
+    let inventory = fs::read(program.join(INVENTORY_FILE))?;
+    write(&journey.request.with_file_name(INVENTORY_FILE), &inventory)?;
+    let owner = transaction::Owner::observe(&fixture.pointer)?.context("published owner")?;
+    let operation = owner.active.operation;
+    journey
+        .run(
+            &operation,
+            SetupMode::RecoveryField(RecoveryField::CompletionRequired),
+        )
+        .await?;
+    assert_eq!(
+        fs::read_to_string(
+            journey
+                .request
+                .with_file_name("recovery-completion-required.txt")
+        )?
+        .trim(),
+        "true"
+    );
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .unwrap()
+            .mac_login
+            .set(Some(MacLoginState::Enabled));
+    });
+    journey.run(&operation, SetupMode::Complete).await?;
+    let state = Path::new(&operation.locations.state);
+    let receipt = files::read_receipt(state, &operation.operation_id)?.context("resume receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(receipt.reached(SetupPhase::LoginRegistered));
+    let owner = transaction::Owner::observe(&journey.fixture.pointer)?.context("settled owner")?;
+    assert_eq!(owner.active.stage, Stage::Settled);
+    Ok(())
 }
 
 fn portable_package(journey: &ReinstallJourney, id: u8, start: bool) -> Result<SetupOperation> {

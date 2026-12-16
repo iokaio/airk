@@ -360,7 +360,8 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`, then
   `active-setup.json` is removed. The pointer and record are untouched, so a
   published candidate becomes the existing installation. A settled owner, the
-  same operation and a live owner are unchanged. `--plan` only reports the
+  same operation and a live owner are unchanged. An exact login-only completion
+  follows the completed-installation path in decision 150. `--plan` only reports the
   takeover. The new receipt records a `superseded:` leftover.
   Decision 149 extends this archive to an abandoned removal that is still
   `Admitted`, has no recorded work and can prove the exact original pointer,
@@ -597,14 +598,12 @@ at the same path is never adopted as the original root.
   receipt under `<state>/login/` on Windows): registered without starting.
   macOS uses the exact placed I4 bundle's SMAppService adapter described below;
   approval requirements and refusals are reported. A failure is recorded as
-  `login_failed`. If placement and all other requested work finish, setup
-  settles the installed pair and reports that login startup could not be
-  enabled. The original receipt keeps the failure for diagnosis. Decision 150
-  also recognizes older exact published owners with the same closed receipt.
-  Native setup normalizes and archives such an owner under the installation
-  lock before admission of a new operation. Read-only review leaves the old
-  owner intact. An earlier interruption or any other failure retains its
-  original owner.
+  `login_failed`. Setup returns the native failure, keeps the owner at
+  `pair_published` and lets the original request retry registration. If all
+  other requested work finished, decision 150 recognizes the closed receipt as
+  proof of the installed pair for later operations. Native setup normalizes
+  and archives that proof under the installation lock before a different
+  operation is admitted. Read-only review leaves the original owner intact.
 - `start`: the installed `airk --output json service start` (U94, one
   start implementation). A failure is recorded and reported when the receipt
   closes (`service_not_healthy`, non-zero exit), never hidden.
@@ -800,10 +799,9 @@ selector was removed with the option, local trust plan C). Each
 returns one exact UTF-8 scalar (no BOM/newline/control) on stdout and atomically
 writes fixed owner-private recovery-<selector>.txt beside that same request.
 These derived files grant no independent authority; wrappers read only after
-successful verified helper exit. Completion-required is false only for exact
-original completion and current pair/removal reconciliation. Placing login-only
-completion is allowed under decision 150; removal still requires its settled
-successful receipt;
+successful verified helper exit. Completion-required is false only for an exact
+settled owner with a verified receipt and current pair/removal reconciliation.
+A published login-only failure can be retried with its original request;
 placing success additionally verifies the full payload inventory (every placed
 file, both executables, admin digests) and actual C10. The split payload ships no
 `airk-runtime.json`; its pair identity is the I4 record. Read-only

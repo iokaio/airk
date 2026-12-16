@@ -420,8 +420,15 @@ pub(crate) fn register_login(
             "portable I4 fixture refuses login startup".into(),
         );
     }
-    if host == Host::Macos {
-        return match super::mac_login::apply(airk, install_id, "register", operation) {
+    #[cfg(all(test, windows))]
+    let test_login = super::in_place_journey::mac_login();
+    #[cfg(not(all(test, windows)))]
+    let test_login = None;
+    if host == Host::Macos || test_login.is_some() {
+        let login = test_login
+            .map(Ok)
+            .unwrap_or_else(|| super::mac_login::apply(airk, install_id, "register", operation));
+        return match login {
             Ok(airk_installer::service_manager::MacLoginState::Enabled) => (
                 SetupPhase::LoginRegistered,
                 "registered",

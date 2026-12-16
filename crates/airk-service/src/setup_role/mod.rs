@@ -936,16 +936,13 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 .advance(airk_core::install_record::setup_recovery::active::Stage::Prepared)?;
         }
     }
-    let settled = setup.owner.as_ref().is_some_and(|owner| {
-        owner.active.stage == airk_core::install_record::setup_recovery::active::Stage::Settled
-    });
     if setup.receipt.closed {
         // Kept through placement (`awaiting_placement`); withdrawn once the
         // operation is closed. A failed removal expires on its own.
         let _ = files::remove_replacement_notice();
         // Report publication follows settlement so a diagnostic failure cannot
         // rewrite the completed native transaction as a failed one.
-        if settled {
+        if setup.receipt.failure.is_none() {
             let folder = setup
                 .operation_path
                 .parent()
@@ -971,7 +968,8 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     if unix_outer
         && !inherited
         && request.mode == SetupMode::Complete
-        && settled
+        && setup.receipt.closed
+        && setup.receipt.failure.is_none()
         && setup.readiness.is_none()
     {
         unix_replacement::show_completion(&setup);
@@ -995,7 +993,26 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         })
     );
     match setup.readiness.take() {
-        Some((code, message)) => bail!("{code}: {message}"),
+        Some((code, message)) => {
+            if code == "login_startup_failed"
+                && setup.host == Host::Linux
+                && let Ok((airk, id)) = setup.installed_airk()
+                && let Ok(manager) =
+                    airk_installer::service_manager::ServiceManager::for_installation(
+                        &state,
+                        &airk,
+                        &id.to_string(),
+                    )
+                && manager.owned_registration_exists().is_ok_and(|owned| owned)
+                && let Ok(plan) = manager.plan()
+            {
+                eprintln!(
+                    "To enable login startup once systemd is available, run: systemctl --user enable {}.service",
+                    plan.id
+                );
+            }
+            bail!("{code}: {message}")
+        }
         None => Ok(()),
     }
 }
@@ -3044,10 +3061,7 @@ impl Setup {
             unix_replacement::finish_app(self);
         }
         if !plan::removes(self.operation.kind)
-            && self
-                .readiness
-                .as_ref()
-                .is_none_or(|(code, _)| code == "login_startup_failed")
+            && self.readiness.is_none()
             && self.receipt.failure.is_none()
             && let Err(error) = self.complete_alias()
         {
@@ -3095,21 +3109,13 @@ impl Setup {
         }
         self.receipt.closed = true;
         self.record(SetupPhase::Complete, "closed", "")?;
-        let owner = self.owner.as_mut().context("setup owner missing")?;
-        if self.receipt.failure.is_some()
-            && owner.active.validate_completion(&self.receipt).is_err()
-        {
+        if self.receipt.failure.is_some() {
             return Ok(());
         }
-        owner.settle(&self.receipt)?;
-        if self.readiness.take().is_some() {
-            let guidance = if self.host == Host::Linux {
-                "Run airk service start when you need to start AIRK."
-            } else {
-                "Run airk service login install to enable it when available."
-            };
-            eprintln!("AIRK could not enable login startup. {guidance}");
-        }
+        self.owner
+            .as_mut()
+            .context("setup owner missing")?
+            .settle(&self.receipt)?;
 
         // Consume the ordinary admission filename. Retain the exact backup and
         // raw inventory for outer cleanup reconciliation under the same key.

@@ -518,6 +518,43 @@ class ShellFinish(unittest.TestCase):
                         + f"Next: run {command} open to open AIRK Management.\n",
                     )
 
+    def test_linux_login_failure_preserves_exit_and_reports_installed_service(self):
+        wrapper = "installers/linux/install.sh.in"
+        source = (ROOT / wrapper).read_text(encoding="utf-8")
+        begin = source.index('if [ "$completion_required" = true ]; then\nif ! run_setup "$image"; then')
+        end = source.index('\nshow_completion "$folder"', begin)
+        shell = installer_shell(self, wrapper)
+        for start, installed, diagnostic in (
+            ("true", "installed and running", "Error: login_startup_failed: systemd unavailable\n"),
+            ("false", "installed", '{"message":"login_startup_failed: systemd unavailable"}\n'),
+            ("true", None, "Error: setup_owner_refused: bad file login_startup_failed:\n"),
+        ):
+            with self.subTest(start=start, diagnostic=diagnostic), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "setup.err").write_text(diagnostic, encoding="utf-8", newline="\n")
+                script = (
+                    'set -eu\nwork=$1\nimage=fixture\ncompletion_required=true\nsetup_kind=install\n'
+                    + f"start={start}\n"
+                    + next(line for line in source.splitlines() if line.startswith("fail() {"))
+                    + '\nrun_setup() { return 1; }\nsetup_failure() { cat "$work/setup.err" >&2; }\n'
+                    + source[begin:end]
+                )
+                observed = subprocess.run(
+                    [shell, "-s", "--", root.as_posix()], input=script,
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual((observed.returncode, observed.stdout), (1, ""))
+                if installed is None:
+                    self.assertIn("files are installed, but setup did not complete.", observed.stderr)
+                    self.assertNotIn("does not start at login", observed.stderr)
+                else:
+                    self.assertEqual(
+                        observed.stderr,
+                        diagnostic + f"AIRK installer: AIRK Service is {installed}. "
+                        "AIRK does not start at login. Correct the problem shown above, "
+                        "then resume the original setup.\n",
+                    )
+
     def test_macos_login_consent_keeps_the_same_request(self):
         wrapper = "installers/macos/Install AIRK.command.in"
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
@@ -536,19 +573,28 @@ class ShellFinish(unittest.TestCase):
         request = "/fixture/Dev's recovery/operation-request.json"
         installer = "/Volumes/AIRK 1.9.1"
         script = finish + "\n" + helper + '\ninstaller_dir=$3\nshow_login_consent "$1" "$2"\n'
+        begin = source.index('if [ "$completion_required" = true ]; then\nif ! run_setup "$image"; then')
+        end = source.index('\nshow_completion "$folder"', begin)
+        wrapper_failure = (
+            finish + "\n" + helper
+            + '\nwork=$1; folder=$1; recovery_request=$2; installer_dir=$3; image=fixture\n'
+            + 'completion_required=true; setup_kind=install\n'
+            + 'run_setup() { return 1; }\nsetup_failure() { return 89; }\n'
+            + source[begin:end]
+        )
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "setup.err"
             file.write_text(diagnostic, encoding="utf-8", newline="\n")
             consent = subprocess.run(
-                [shell, "-s", "--", file.as_posix(), request, installer], input=script,
-                capture_output=True, text=True, timeout=10,
+                [shell, "-s", "--", Path(directory).as_posix(), request, installer],
+                input=wrapper_failure, capture_output=True, text=True, timeout=10,
             )
             file.write_text("another failure\n", encoding="utf-8", newline="\n")
             unexpected = subprocess.run(
                 [shell, "-s", "--", file.as_posix(), request, installer], input=script,
                 capture_output=True, text=True, timeout=10,
             )
-        self.assertEqual((consent.returncode, consent.stdout), (0, ""))
+        self.assertEqual((consent.returncode, consent.stdout), (1, ""))
         self.assertEqual(consent.stderr, (
             "AIRK Service files are installed. Setup needs permission to start AIRK at login.\n\n"
             "Open System Settings, choose General, then Login Items, and allow AIRK.\n"

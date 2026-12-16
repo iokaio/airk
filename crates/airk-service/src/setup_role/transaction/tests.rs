@@ -890,8 +890,8 @@ fn pointer_saved_resume_reseals_same_original_missing_custody_and_refuses_foreig
 fn terminal_login_completion_allows_native_takeover() -> Result<()> {
     for (complete, failure) in [
         (true, "login_startup_failed"),
-        (false, "login_startup_failed"),
         (true, "service_not_healthy"),
+        (false, "login_startup_failed"),
     ] {
         let mut f = fixture(false)?;
         f.operation.options.login_startup = true;
@@ -943,8 +943,8 @@ fn terminal_login_completion_allows_native_takeover() -> Result<()> {
         drop(owner);
         let mut next = f.operation.clone();
         next.operation_id = Incarnation::from_bytes([0x57; 16]);
-        assert!(abandoned_owner(&f.pointer, &next, u64::MAX)?.is_none());
         if complete && failure == "login_startup_failed" {
+            assert!(abandoned_owner(&f.pointer, &next, u64::MAX)?.is_none());
             ordinary_management_allowed(&f.pointer)?;
             assert!(!startup_allowed(
                 &f.pointer,
@@ -966,6 +966,31 @@ fn terminal_login_completion_allows_native_takeover() -> Result<()> {
             assert!(ordinary_management_allowed(&f.pointer).is_err());
             assert!(Owner::load(&f.pointer, &next).is_err());
             assert_eq!(fs::read(&active_path)?, active);
+            let takeover = supersede_abandoned(&f.pointer, &next, u64::MAX)?
+                .context("failed or expired published setup can be superseded")?;
+            assert_eq!(takeover.stage, Stage::PairPublished);
+            assert_eq!(takeover.failed, complete);
+            assert!(!active_path.exists());
+            let name = format!(
+                "{}-{}.json",
+                takeover.operation_id,
+                files::digest_bytes(&active)
+            );
+            assert_eq!(
+                fs::read(
+                    f.pointer
+                        .with_file_name("setup-history")
+                        .join("superseded")
+                        .join(name)
+                )?,
+                active
+            );
+            assert_eq!(
+                files::read_installation_at_pointer(&f.pointer, false)?
+                    .context("preserved pair")?
+                    .record,
+                f.candidate.record
+            );
         }
     }
     Ok(())

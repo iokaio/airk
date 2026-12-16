@@ -156,6 +156,7 @@ class Stub {
    else if(field=="requested-by") projected=(string)value["requested_by"];
    else if(field=="inventory-sha256") projected=(string)value["payload_inventory_sha256"];
    else if(field=="kind") projected=(string)value["kind"];
+   else if(field=="start") projected=(bool)((Dictionary<string,object>)value["options"])["start"]?"true":"false";
    else projected=(string)((Dictionary<string,object>)value["locations"])[field];
    File.WriteAllText(Path.Combine(folder,"recovery-"+field+".txt"),projected,new UTF8Encoding(false));
    Console.Write(projected); return 0;

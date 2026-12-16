@@ -441,6 +441,13 @@ fi
 
 if [ "$completion_required" = true ]; then
 if ! run_setup "$image"; then
+    if [ "$setup_kind" = install ] && grep -Eqs '^Error: login_startup_failed:|^\{.*"message":"login_startup_failed:' "$work/setup.err"; then
+        cat -- "$work/setup.err" >&2
+        if [ "$start" = true ]; then
+            fail 'AIRK Service is installed and running. AIRK does not start at login. Correct the problem shown above, then resume the original setup.'
+        fi
+        fail 'AIRK Service is installed. AIRK does not start at login. Correct the problem shown above, then resume the original setup.'
+    fi
     setup_failure
     if [ "$setup_kind" != install ]; then
         fail 'AIRK could not finish the replacement. Keep the reported recovery folder and follow the message above.'
