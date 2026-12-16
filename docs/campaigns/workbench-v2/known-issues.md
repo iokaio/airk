@@ -33,6 +33,11 @@ If STATE is `disabled`, copy the unit name from the first column. If several uni
 Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opened that file to verify it. Inno reopens the DAT without sharing and holds it through `usUninstall`. Seen on 1.8.232 on 11 December 2026 and reproduced with 1.8.234 on 15 December 2026.
 
 The 1.9.1 change for decision 148 verifies the launching Inno image and hashes the exclusive DAT through Inno's matching live handle. It still verifies the installed EXE, DAT identity, ownership, access rights, links and streams before Inno's tracked cleanup starts. An unrelated sharing conflict still preserves recovery and stops removal. The change applies to uninstallers built with the 1.9.1 wrapper and native runtime.
+Decision 157 also lets later Windows Setup clear a settled 1.9.0 EXE and DAT
+that match their sealed handoff, along with the matching Installed apps
+entry. The old handoff contains no digest for a separate `.msg` file.
+Setup preserves that file if present and refuses to reuse the folder until
+the remaining entry is accounted for.
 
 **Workaround.** Close AIRK. Delete the remaining files in `%LOCALAPPDATA%\AIRK Service`, the AIRK Admin Start-menu shortcut and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1` (otherwise setup exits 7), then install again. Indexes and settings are kept.
 

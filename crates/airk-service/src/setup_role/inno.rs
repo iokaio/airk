@@ -125,11 +125,17 @@ pub(super) struct RetiredProgram {
     root: OpenedDirectory,
     path: PathBuf,
     handoff: Option<Vec<u8>>,
+    wrapper_files: Vec<Executable>,
+    uninstaller: Option<String>,
     folders: Vec<(String, airk_process::directory::ObjectIdentity)>,
 }
 
 #[cfg(windows)]
 impl RetiredProgram {
+    pub(super) fn uninstaller(&self) -> Option<&str> {
+        self.uninstaller.as_deref()
+    }
+
     pub(super) fn clear(self) -> Result<()> {
         for (directory, identity) in self.folders {
             if let Err(error) =
@@ -138,6 +144,20 @@ impl RetiredProgram {
             {
                 return Err(error).with_context(|| format!("retired directory {directory}"));
             }
+        }
+        for file in self.wrapper_files {
+            let result = effects::program_files::remove(
+                &self.root,
+                &file.path,
+                file.sha256,
+                Some(file.bytes),
+            )
+            .with_context(|| format!("could not retire original uninstaller file {}", file.path))?;
+            ensure!(
+                result != effects::program_files::Removal::Changed,
+                "retired uninstaller file {} changed",
+                file.path
+            );
         }
         if let Some(raw) = self.handoff {
             remove_handoff(&self.root, &raw)?;
@@ -164,9 +184,42 @@ pub(super) fn reusable_program(
     };
     let path = PathBuf::from(&owner.active.operation.locations.program);
     let (files, folders) = files::list_program(&path)?;
-    if files.iter().any(|name| name != HANDOFF_FILE) || (files.is_empty() && folders.is_empty()) {
+    if files.is_empty() && folders.is_empty() {
         return Ok(None);
     }
+    let mut wrapper_files = Vec::new();
+    let mut uninstaller = None;
+    let handoff = if files.is_empty() {
+        None
+    } else {
+        let image = retired_image(owner)?;
+        let Ok(Some(raw)) = retired_handoff(&root, image) else {
+            return Ok(None);
+        };
+        let sealed = InnoHandoff::decode(&raw, image)
+            .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+        if files.iter().any(|name| {
+            name != HANDOFF_FILE && name != &sealed.uninstaller.path && name != &sealed.data.path
+        }) {
+            return Ok(None);
+        }
+        let exe = path.join(&sealed.uninstaller.path);
+        let exe = exe
+            .to_str()
+            .context("retired uninstaller path is not UTF-8")?;
+        ensure!(
+            !exe.chars().any(char::is_control),
+            "invalid retired uninstaller path"
+        );
+        uninstaller = Some(exe.to_owned());
+        for expected in [sealed.uninstaller, sealed.data] {
+            if files.contains(&expected.path) {
+                verify_wrapper_digest(hold_wrapper_file(&root, &expected.path)?, &expected)?;
+                wrapper_files.push(expected);
+            }
+        }
+        Some(raw)
+    };
     let inventory = (|| -> Result<_> {
         let digest = approved_removal_digest(pointer, owner)?;
         let raw = match owner.removal_inventory(None)? {
@@ -197,14 +250,6 @@ pub(super) fn reusable_program(
             && checked_folders.iter().all(|name| folders.contains(name)),
         "location_refused: the retired program entries changed during verification"
     );
-    let handoff = if files.is_empty() {
-        None
-    } else {
-        let Ok(Some(raw)) = retired_handoff(&root, retired_image(owner)?) else {
-            return Ok(None);
-        };
-        Some(raw)
-    };
     let identities = folders
         .into_iter()
         .zip(pinned.iter().map(OpenedDirectory::identity))
@@ -214,6 +259,8 @@ pub(super) fn reusable_program(
         root,
         path,
         handoff,
+        wrapper_files,
+        uninstaller,
         folders: identities,
     }))
 }

@@ -256,7 +256,15 @@ class ServiceInstallerSource(unittest.TestCase):
         start = text.index("function PlacementRegistrationAllowed")
         registration = text[start:text.index("\nend;", start)]
         self.assertIn("if PlacementKind = 'install' then begin", registration)
-        self.assertIn("Result := not OriginalUninstallRegistrationPresent;", registration)
+        self.assertIn("Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches;", registration)
+        retired = text[text.index("function RetiredRegistrationMatches"):start]
+        for value in ("Inno Setup: App Path", "UninstallString", "QuietUninstallString"):
+            self.assertIn(value, retired)
+        self.assertIn("GetArrayLength(Subkeys) = 0", retired)
+        match = prepare.index("if not RetiredRegistrationMatches")
+        self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)", ordinary), match)
+        self.assertLess(prepare.index("SetupOperation, '--plan'", ordinary), match)
+        self.assertLess(match, prepare.index("RegDeleteKeyIncludingSubkeys(HKCU, AppKey)"))
         self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
         self.assertIn("ExpandConstant('{app}')", registration)
 

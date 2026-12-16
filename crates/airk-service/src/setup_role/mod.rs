@@ -534,6 +534,11 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         (retired_removal.is_some(), retired_program.is_some());
     #[cfg(not(windows))]
     let (has_retired_removal, reusable_program) = (false, false);
+    #[cfg(windows)]
+    let retired_uninstaller = retired_program
+        .as_ref()
+        .and_then(inno::RetiredProgram::uninstaller)
+        .map(str::to_owned);
     if !read_only
         && active_admission.is_none()
         && !plan::removes(operation.kind)
@@ -674,6 +679,22 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         .map_or_else(Vec::new, |kept| kept.notices.clone());
     retained_notices.extend(folder_notices);
     if read_only {
+        #[cfg(windows)]
+        if let Some(path) = retired_uninstaller.as_ref() {
+            files::write_owner_file(
+                setup
+                    .operation_path
+                    .parent()
+                    .context("operation folder missing")?,
+                "retired-uninstaller.txt",
+                path.as_bytes(),
+            )?;
+            retained_notices.push(Leftover {
+                item: path.clone(),
+                reason: "setup will remove the verified retired uninstaller".into(),
+                restarts_old_service: false,
+            });
+        }
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
         }
@@ -772,6 +793,13 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             program
                 .clear()
                 .context("location_refused: the retired program folder could not be cleared")?;
+            if let Some(path) = retired_uninstaller {
+                setup.leave(
+                    path,
+                    "setup removed the verified retired uninstaller",
+                    false,
+                );
+            }
         }
         #[cfg(windows)]
         if let Some(retired) = retired_removal {

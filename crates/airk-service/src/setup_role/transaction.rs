@@ -803,7 +803,18 @@ impl Owner {
             old.contracts.state,
             super::STATE_CONTRACT
         );
-        owner.require_kept_program_clean()?;
+        // On same-location Inno setup, the retired program is checked and
+        // cleared by the native wrapper owner before this Keep is admitted.
+        #[cfg(windows)]
+        let cleanable = operation.requested_by == "inno"
+            && operation.locations.program == owner.active.operation.locations.program
+            && old.installed_by.installer == airk_core::install_record::Installer::Inno
+            && super::inno::reusable_program(pointer, &owner)?.is_some();
+        #[cfg(not(windows))]
+        let cleanable = false;
+        if !cleanable {
+            owner.require_kept_program_clean()?;
+        }
         let notices = super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
         Ok(Some(KeptRemoval {
             owner,

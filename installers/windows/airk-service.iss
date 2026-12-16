@@ -146,6 +146,7 @@ var
   CommandPathAvailable: Boolean;
   UninstallOperationSHA: String;
 
+  RetiredUninstaller: String;
   RecoveryOperation: String;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
@@ -482,12 +483,30 @@ begin
   Result := RegKeyExists(HKCU, AppKey);
 end;
 
+function RetiredRegistrationMatches: Boolean;
+var
+  ProgramPath, Command, QuietCommand, Expected: String;
+  Subkeys: TArrayOfString;
+begin
+  Result := False;
+  if RetiredUninstaller = '' then Exit;
+  Expected := '"' + RetiredUninstaller + '"';
+  Result := RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', ProgramPath) and
+    (CompareText(RemoveBackslashUnlessRoot(ProgramPath),
+      RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0) and
+    RegQueryStringValue(HKCU, AppKey, 'UninstallString', Command) and
+    (Command = Expected) and
+    RegQueryStringValue(HKCU, AppKey, 'QuietUninstallString', QuietCommand) and
+    (QuietCommand = Expected + ' /SILENT') and
+    RegGetSubkeyNames(HKCU, AppKey, Subkeys) and (GetArrayLength(Subkeys) = 0);
+end;
+
 function PlacementRegistrationAllowed: Boolean;
 var
   RegisteredProgram: String;
 begin
   if PlacementKind = 'install' then begin
-    Result := not OriginalUninstallRegistrationPresent;
+    Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches;
     Exit;
   end;
   Result := RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', RegisteredProgram) and
@@ -507,6 +526,7 @@ begin
     RaiseException(SetupFailure(Operation));
   Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
   Json := ReadText(ExtractFileDir(Operation) + '\plan.json');
+  RetiredUninstaller := ReadText(ExtractFileDir(Operation) + '\retired-uninstaller.txt');
   PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');
   NeedsAcknowledgement := (PredecessorResetToken <> '') or (Pos('"removed":true', Json) > 0);
   Result := (Pos('"location_problems":[]', Json) > 0) and (Pos('"blockers":[]', Json) > 0);
@@ -523,6 +543,8 @@ begin
     (Pos('Setup will use the kept indexes and settings without reindexing.', Text) > 0);
   if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then
     RaiseException('A predecessor reset requires a fresh install plan.');
+  if OriginalUninstallRegistrationPresent and RetiredRegistrationMatches then
+    Text := Text + #13#10 + 'Setup will remove the verified retired AIRK entry from Windows Installed apps.';
   if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin
     if PlacementKind = 'install' then
       Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.'
@@ -1215,6 +1237,17 @@ begin
     if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent then begin
       Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
       Exit;
+    end;
+    if FreshInstall and OriginalUninstallRegistrationPresent then begin
+      { Confirm the settled native proof again under the wrapper lease. }
+      if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--plan') <> 0 then
+        RaiseException(SetupFailure(SetupOperation));
+      RetiredUninstaller := ReadText(ExtractFileDir(SetupOperation) + '\retired-uninstaller.txt');
+      if not RetiredRegistrationMatches then
+        RaiseException('The Windows AIRK uninstall entry does not match the verified retired uninstaller.');
+      if not RegDeleteKeyIncludingSubkeys(HKCU, AppKey) then
+        RaiseException('Setup could not remove the verified retired AIRK entry from Windows Installed apps.');
+      Log('Setup removed the verified retired AIRK entry from Windows Installed apps.');
     end;
     { Retirement and the drain run before any file is replaced (section 9.6). }
     AliasArguments := '';

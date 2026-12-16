@@ -77,8 +77,11 @@ Original private setup receipts remain in the state root after uninstall.
 A settled uninstall still allows a new installation after the old folders
 are removed. An existing replacement for an original folder blocks reuse.
 An absent purge receipt can be accepted under the settled private owner when
-the original state folder is absent or contains only the setup records. The original
-uninstall registration must clear before placement.
+the original state folder is absent or contains only the setup records. Before placement, Windows Setup rechecks the native plan under the wrapper
+lease and retires the old Installed apps entry if its program path and both
+uninstall commands point to the uninstaller named by the retained handoff.
+Native setup removes the matching EXE and DAT and reports the cleanup.
+Unrecognized files and registrations still block reuse.
 
 The Windows uninstall confirmation says the next window asks about indexes and
 settings. That window offers **Keep my indexes and settings (recommended)** and

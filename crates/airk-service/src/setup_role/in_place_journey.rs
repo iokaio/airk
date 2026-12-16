@@ -3715,6 +3715,9 @@ async fn setup_starting_state_table() -> Result<()> {
         check_setup_after_removed_roots(purge).await?;
     }
     check_foreign_file_before_removal().await?;
+    for purge in [false, true] {
+        check_retired_uninstaller_starting_state(purge).await?;
+    }
     for (starting_state, disposition, next) in [
         (
             "storage absent",
@@ -3886,6 +3889,54 @@ async fn settled_inno_removal_preserves_an_ambiguous_path_receipt() -> Result<()
     assert_eq!(fs::read(receipt)?, b"interrupted PATH update");
     assert!(!journey.program().join(HANDOFF_FILE).exists());
     assert!(files::read_installation()?.is_none());
+    Ok(())
+}
+
+async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(121, OperationKind::Install))
+        .await?;
+    let remove = if purge {
+        journey.purge(122).await?
+    } else {
+        let keep = journey.operation(122, OperationKind::Uninstall);
+        journey.run(&keep, SetupMode::Complete).await?;
+        keep
+    };
+    // Model the stock 1.9.0 wrapper after native completion and before it
+    // removed the confirmed outer EXE, DAT, and Windows registration.
+    for relative in files::list_files(journey.program())? {
+        if !matches!(
+            relative.as_str(),
+            HANDOFF_FILE | "unins000.exe" | "unins000.dat"
+        ) {
+            fs::remove_file(journey.program().join(relative))?;
+        }
+    }
+    journey.legacy_removal_folder(&remove)?;
+    let install = journey.operation(123, OperationKind::Install);
+    let uninstaller = journey.program().join("unins000.exe");
+    let data = journey.program().join("unins000.dat");
+    let original = fs::read(&data)?;
+    write(&data, b"changed uninstall log")?;
+    let error = journey
+        .run(&install, SetupMode::Plan)
+        .await
+        .err()
+        .context("changed DAT was accepted")?;
+    ensure!(format!("{error:#}").contains("unins000.dat"), "{error:#}");
+    assert_eq!(fs::read(&data)?, b"changed uninstall log");
+    write(&data, &original)?;
+    journey.run(&install, SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, "continue", "verified retired uninstaller")?;
+    assert_eq!(
+        fs::read_to_string(journey.request.with_file_name("retired-uninstaller.txt"))?,
+        uninstaller.display().to_string()
+    );
+    assert!(uninstaller.is_file() && data.is_file());
+    journey.run(&install, SetupMode::Prepare).await?;
+    assert!(!uninstaller.exists() && !data.exists());
     Ok(())
 }
 
