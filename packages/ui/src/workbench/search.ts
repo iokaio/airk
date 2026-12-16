@@ -486,6 +486,12 @@ export function pageLimits(raw: Fields): { cursor?: string; rest?: 'more' | 'cut
   return cut.length ? { rest: 'cut', cut } : {};
 }
 
+/**
+ * One read looks at a limited number of files, so a page can be empty while later ones are not. A search reads on
+ * through this many empty pages before it stops and leaves it to the person.
+ */
+export const EMPTY_PAGES = 16;
+
 /** The line for a list that ends early. */
 export const cutLine = (reasons: readonly string[]): string =>
   'Results were cut short' + (reasons.length ? ': ' + union(reasons.map(coverageReason), []).join(', ') : '') + '; narrow the search.';
@@ -895,7 +901,8 @@ export function searchStatusLine(facts: {
     count.toLocaleString('en-US') + ' ' + (count === 1 ? one : many);
   if (facts.busy) return 'Searching ' + noun(facts.indexes, 'index', 'indexes') + '…';
   const scope = facts.searched.toLocaleString('en-US') + ' of ' + noun(facts.indexes, 'index', 'indexes') + ' searched';
-  if (!facts.matches) return 'No matches · ' + scope;
+  if (!facts.matches) return (facts.rest === 'more' ? 'No matches yet · more to read · '
+    : facts.rest === 'cut' ? 'No matches · cut short · ' : 'No matches · ') + scope;
   const found = noun(facts.matches, 'match', 'matches');
   if (facts.rest === 'more') return found + ' shown · more available · ' + scope;
   if (facts.rest === 'cut') return found + ' shown · cut short · ' + scope;

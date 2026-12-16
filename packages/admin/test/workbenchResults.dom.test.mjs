@@ -591,6 +591,65 @@ test('the next page can be loaded after the project was refreshed, and Details t
   } finally { gate.resolve(); }
 });
 
+/** One read of document facts covers a part of the files. A part without the name is an empty page that goes on. */
+function emptyFacts(request, cursor) {
+  const reply = respond('search.call', request, true), raw = reply.result.structuredContent;
+  for (const member of raw.members) if (member.result?.structuredContent.facts) Object.assign(member.result.structuredContent, { facts: [], cursor });
+  Object.assign(raw, { ranking: [], ...(cursor && { cursor }) });
+  reply.result.content = [{ type: 'text', text: JSON.stringify(raw) }];
+  return reply;
+}
+
+test('a search whose first pages are empty reads on by itself, and claims no more than it read', options, async () => {
+  const cursors = [], gate = Promise.withResolvers();
+  let found = true;
+  const answer = async (operation, body) => {
+    if (operation === 'search.call' && body.method.tools_call.tool === 'airk_document_facts') {
+      const { cursor } = body.method.tools_call.arguments;
+      cursors.push(cursor);
+      const page = Number(cursor?.slice(5) ?? 1);
+      if (found && page === 2) await gate.promise;
+      if (found && page === 4) return respond(operation, body, true);
+      if (!found && page === 40) return emptyFacts(body, undefined);
+      if (found && page > 4) throw Error('nobody asked for this page');
+      return emptyFacts(body, 'part ' + (page + 1));
+    }
+    if (['project.describe', 'catalog.detail', 'catalog.page'].includes(operation)) return respond(operation, body, true);
+    return undefined;
+  };
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.choose(MENU('Type'), 'documents');
+      await user.type(SEARCH_BOX, 'settlement date');
+      await user.key('Enter');
+      await user.see(SAYS('No matches yet · more to read · 3 of 3 indexes searched'));
+      await user.see(`${WORK}.some(node => node.matches('button:disabled') && /Loading/.test(node.innerText))`);
+      assert.equal(await browser.evaluate(SAYS('Nothing in Developer fixtures matches')), false, 'only a part was read');
+      gate.resolve();
+      await user.see(`${ROWS}.length === 1`);
+      assert.deepEqual(cursors, [undefined, 'part 2', 'part 3', 'part 4']);
+      assert.equal(await browser.evaluate(`!!${BUTTON('Load more results')}`), false);
+
+      // A large index without the name: the page stops after a while, says so, and goes on when the person asks.
+      found = false;
+      cursors.length = 0;
+      await user.press(SEARCH_BOX);
+      await user.key('Enter');
+      await user.see(`${SAYS('No matches yet · more to read')} && ${BUTTON('Load more results')}?.disabled === false`);
+      const read = cursors.length;
+      assert.ok(read > 8 && read < 30, 'a limited number of reads: ' + read);
+      await user.see(SAYS('AIRK has read a part of Developer fixtures and nothing there matches “settlement date”. Load more results reads on.'));
+      await user.press(BUTTON('Load more results'));
+      await user.see(`${SAYS('No matches yet · more to read')} && ${BUTTON('Load more results')}?.disabled === false`);
+      await user.press(BUTTON('Load more results'));
+      await user.see(SAYS('No matches · 3 of 3 indexes searched'));
+      await user.see(SAYS('Nothing in Developer fixtures matches “settlement date”.'));
+      assert.equal(cursors.length, 40);
+      assert.equal(await browser.evaluate(`!!${BUTTON('Load more results')}`), false);
+    }, answer);
+  } finally { gate.resolve(); }
+});
+
 test('file outlines that arrive beside the next page leave both pages on view', options, async () => {
   for (const outlinesFirst of [true, false]) {
     const outlines = Promise.withResolvers(), page = Promise.withResolvers();

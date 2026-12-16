@@ -6,7 +6,7 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import {
-  currentVersionNote, cutLine, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string, VERSION_SUPERSEDED,
+  currentVersionNote, cutLine, EMPTY_PAGES, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string, VERSION_SUPERSEDED,
   type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
@@ -169,6 +169,7 @@ export function BrowserSearch(props: {
   const session = useRef(currentSession());
   const serial = useRef(0);
   const rowSerial = useRef(new Map<string, number>());
+  const readOn = useRef(0);
   const progressChecked = useRef(0);
   const resultRef = useRef<WorkbenchSearchResult>();
   resultRef.current = result;
@@ -354,17 +355,29 @@ export function BrowserSearch(props: {
     const check = () => { if (!current(ticket)) throw Error('Search was superseded.'); };
     setLoadingMore(true);
     setMoreError(undefined);
+    let next = active;
+    const show = () => { if (next !== active) setResult(shown => shown && shown !== active ? withOutlines(next, shown) : next); };
     try {
-      const next = await port.more(active, check);
-      if (current(ticket)) setResult(shown => shown && shown !== active ? withOutlines(next, shown) : next);
+      for (let read = 0; read < EMPTY_PAGES && next.rest === 'more' && next.citations.length === active.citations.length; read++) {
+        next = await port.more(next, check);
+      }
+      if (current(ticket)) show();
     } catch (error) {
       if (!current(ticket)) return;
+      show();
       const info = searchFailure(extractFailureCause(error));
       setMoreError(info.message);
     } finally {
       if (current(ticket)) setLoadingMore(false);
     }
   }
+
+  // An empty page that goes on is no answer yet, so the page reads on by itself, once for each search.
+  useEffect(() => {
+    if (!result || busy || result.citations.length || result.rest !== 'more' || readOn.current === serial.current) return;
+    readOn.current = serial.current;
+    void loadMore();
+  }, [result, busy]);
 
   function updateRow(key: string, change: (previous: RowState) => RowState) {
     setRows(previous => ({ ...previous, [key]: change(previous[key] ?? {}) }));
@@ -713,7 +726,7 @@ export function BrowserSearch(props: {
     : null;
 
   const emptyMatches = result && !result.citations.length
-    ? workbench.NoMatches(props.project.name, result.query, treeFilter ? 'passages' : kind) : null;
+    ? workbench.NoMatches(props.project.name, result.query, treeFilter ? 'passages' : kind, result.rest) : null;
 
   const moreButton = result?.rest === 'more' ? <button type="button" data-help-action="load-more-results" disabled={loadingMore} onClick={() => void loadMore()}>
     {loadingMore ? 'Loading more…' : 'Load more results'}

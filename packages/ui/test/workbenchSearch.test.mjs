@@ -373,6 +373,8 @@ test('one line says what a search found and how much it covered', () => {
   assert.equal(line(5, 3, 3), '5 matches · 3 of 3 indexes searched');
   assert.equal(line(1, 1, 1), '1 match · 1 of 1 index searched');
   assert.equal(line(0, 3, 3), 'No matches · 3 of 3 indexes searched');
+  assert.equal(owner.searchStatusLine({ matches: 0, searched: 3, indexes: 3, rest: 'more' }), 'No matches yet · more to read · 3 of 3 indexes searched');
+  assert.equal(owner.searchStatusLine({ matches: 0, searched: 3, indexes: 3, rest: 'cut' }), 'No matches · cut short · 3 of 3 indexes searched');
   assert.equal(line(4, 2, 3), '4 matches · 2 of 3 indexes searched');
   assert.equal(line(1200, 3, 3), '1,200 matches · 3 of 3 indexes searched');
   assert.equal(line(5, 3, 3, { rest: 'more' }), '5 matches shown · more available · 3 of 3 indexes searched');

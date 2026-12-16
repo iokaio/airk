@@ -215,7 +215,7 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
     {!failed && state.initialized && (state.results.length || !state.busy) ? page.Results({
       status: searchStatusLine({ matches: state.results.length, searched, indexes: total, rest: state.rest }),
       order: orderControl, notices, details, rows,
-      empty: page.NoMatches(projectName, asked?.query ?? state.query, within ? 'passages' : asked?.kind ?? kind),
+      empty: page.NoMatches(projectName, asked?.query ?? state.query, within ? 'passages' : asked?.kind ?? kind, state.rest),
       more: state.rest === 'more' ? <button type="button" data-help-action="load-more-results" disabled={state.loadingMore}
         onClick={() => send({ type: 'search.more' })}>{state.loadingMore ? 'Loading more…' : 'Load more results'}</button> : null,
     }) : null}

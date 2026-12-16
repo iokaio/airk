@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { exporterText, indexes, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
-import { readReply, withEditor } from './editorFixture.mjs';
-import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, PANE_SAYS, ROW_TEXT, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
+import { readReply, toolResult, withEditor } from './editorFixture.mjs';
+import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, PANE_SAYS, ROW_TEXT, ROWS, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 
@@ -263,4 +263,50 @@ test('a search of finished folders says nothing of limits, and a list at its lim
     }
     return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
   } });
+});
+
+test('a search whose first pages are empty reads on by itself, and claims no more than it read', options, async () => {
+  const asked = [], gate = Promise.withResolvers();
+  let found = true;
+  // One read covers a part of the files. A part without the name is an empty page that goes on.
+  const answer = async (tool, args) => {
+    if (tool !== 'airk_document_facts') return undefined;
+    const page = Number(args.cursor?.slice(5) ?? 1), reply = readReply(tool, { ...args, cursor: undefined }), body = reply.structuredContent;
+    asked.push(args.cursor);
+    if (found && page === 2) await gate.promise;
+    if (found && page === 4) return reply;
+    const cursor = !found && page === 40 ? undefined : 'part ' + (page + 1);
+    for (const { result } of body.members) if (result?.structuredContent.facts) {
+      Object.assign(result.structuredContent, { facts: [], cursor });
+      result.content = [{ type: 'text', text: JSON.stringify(result.structuredContent) }];
+    }
+    return toolResult({ ...body, ranking: [], cursor });
+  };
+  try {
+    await withEditor(async ({ browser, user }) => {
+      await user.see(`!!${SEARCH_BOX}`);
+      await user.choose(WORK_MENU('Type'), 'documents');
+      await user.type(SEARCH_BOX, 'settlement date');
+      await user.key('Enter');
+      await user.see(WORK_SAYS('No matches yet · more to read'));
+      assert.equal(await browser.evaluate(WORK_SAYS('Nothing in')), false, 'only a part was read');
+      gate.resolve();
+      await user.see(`${ROWS}.length > 0`);
+      assert.deepEqual(asked, [undefined, 'part 2', 'part 3', 'part 4']);
+
+      found = false;
+      asked.length = 0;
+      await user.press(SEARCH_BOX);
+      await user.key('Enter');
+      await user.see(`${WORK_SAYS('No matches yet · more to read')} && ${WORK_BUTTON('Load more results')}?.disabled === false`);
+      assert.ok(asked.length > 8 && asked.length < 30, 'a limited number of reads: ' + asked.length);
+      await user.see(WORK_SAYS('Load more results reads on.'));
+      await user.press(WORK_BUTTON('Load more results'));
+      await user.see(`${WORK_SAYS('No matches yet · more to read')} && ${WORK_BUTTON('Load more results')}?.disabled === false`);
+      await user.press(WORK_BUTTON('Load more results'));
+      await user.see(WORK_SAYS('Nothing in'));
+      assert.equal(asked.length, 40);
+      assert.equal(await browser.evaluate(WORK_SAYS('No matches yet')), false);
+    }, { answer });
+  } finally { gate.resolve(); }
 });

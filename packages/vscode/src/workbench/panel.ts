@@ -15,7 +15,7 @@ import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } fr
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import { WorkbenchImpactController } from '../workbenchImpact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, joinTrailPages, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
+import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, EMPTY_PAGES, joinTrailPages, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -715,7 +715,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const query = queryInput.trim();
         if (!query) { this.error('Enter a search query.'); return; }
         const generation = await this.begin({ query, kind: 'code', ...(index ? { scope: index } : {}) }, source);
-        if (generation !== undefined) await this.findCode(generation, query, index);
+        if (generation !== undefined) { await this.findCode(generation, query, index); await this.readOn(generation); }
     }
     private async findCode(generation: number, query: string, index?: string): Promise<void> {
         const sent = record(this.deps.host.windowScope.retryScope()).scope_identity;
@@ -793,8 +793,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.pages = cursor ? { tool, arguments: args, scope, cursor, read } : undefined;
         return { rest, cut };
     }
+    /** An empty page that goes on is no answer yet, so the search reads on by itself. */
+    private async readOn(generation: number): Promise<void> {
+        if (generation === this.generation && !this.disposed && !this.state.results.length && this.state.rest === 'more') await this.loadMore();
+    }
     private async loadMore(): Promise<void> {
-        const { pages, generation } = this, owner = this.deps.host.windowScope;
+        const { generation } = this, owner = this.deps.host.windowScope, shown = this.state.results.length;
+        let { pages } = this;
         if (!pages || this.state.loadingMore || this.state.busy) return;
         const binding = this.bound();
         const current = () => generation === this.generation && !this.disposed && pages === this.pages;
@@ -804,15 +809,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         try {
             transport = this.evidenceTransport();
             this.activeTransport = transport;
-            const { observation } = await readEditorEvidence(transport, { tool: pages.tool, arguments: { ...pages.arguments, cursor: pages.cursor } }, { ...pages.scope });
-            if (!current()) return;
-            if (!vscode.workspace.isTrusted || binding !== this.bound()) throw new Error(FOLDERS_CHANGED + ' Search again.');
-            const payload = toolBody(observation.response);
-            if (payload.error) throw refusedRead(payload.error);
-            const page = await pages.read(payload, transport);
-            if (!current()) return;
-            this.laterReads.push(observation);
-            this.state = { ...this.state, ...withPage(this.state, page), loadingMore: false, ...this.keepPages(pages.tool, pages.arguments, pages.scope, payload, pages.read) };
+            for (let read = 0; read < EMPTY_PAGES && pages && this.state.results.length === shown; read++) {
+                const { observation } = await readEditorEvidence(transport, { tool: pages.tool, arguments: { ...pages.arguments, cursor: pages.cursor } }, { ...pages.scope });
+                if (!current()) return;
+                if (!vscode.workspace.isTrusted || binding !== this.bound()) throw new Error(FOLDERS_CHANGED + ' Search again.');
+                const payload = toolBody(observation.response);
+                if (payload.error) throw refusedRead(payload.error);
+                const page = await pages.read(payload, transport);
+                if (!current()) return;
+                this.laterReads.push(observation);
+                this.state = { ...this.state, ...withPage(this.state, page), ...this.keepPages(pages.tool, pages.arguments, pages.scope, payload, pages.read) };
+                pages = this.pages;
+            }
+            this.state = { ...this.state, loadingMore: false };
             this.send();
         } catch (error) {
             if (!current()) return;
@@ -860,7 +869,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async searchNode(handle: string | undefined, query: string, kind: 'passages' | 'documents' = 'passages', indexId?: string): Promise<void> {
         const label = () => { try { return handle ? this.tree.selection(handle).label : ''; } catch { return ''; } };
         const generation = await this.begin({ query, kind, ...(indexId ? { scope: indexId } : {}), ...(handle ? { within: { id: handle, label: label() } } : {}) }, undefined, !handle);
-        if (generation !== undefined) await this.findText(generation, handle, query, kind, indexId);
+        if (generation !== undefined) { await this.findText(generation, handle, query, kind, indexId); await this.readOn(generation); }
     }
     private async findText(generation: number, handle: string | undefined, query: string, kind: 'passages' | 'documents', indexId?: string): Promise<void> {
         const find = () => { try { return handle ? this.tree.selection(handle) : undefined; } catch { return undefined; } };

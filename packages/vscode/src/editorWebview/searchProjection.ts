@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { absoluteRoot, array, enrichPassageOutlines, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
-export { codeCoverageReasons, codeMemberCoverage, currentVersion, currentVersionNote, mergeCoverage, nativeCodeLocation, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, publicationNotice, searchCoverageReason, searchMemberPacket, searchMemberSummary, VERSION_SUPERSEDED, workerStartRefusal } from '../../../ui/src/workbench/search';
+export { codeCoverageReasons, codeMemberCoverage, currentVersion, currentVersionNote, EMPTY_PAGES, mergeCoverage, nativeCodeLocation, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, publicationNotice, searchCoverageReason, searchMemberPacket, searchMemberSummary, VERSION_SUPERSEDED, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript, turnSettled, withTurn } from '../../../ui/src/workbench/turnTranscript';
 export { joinTrailPages, turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';

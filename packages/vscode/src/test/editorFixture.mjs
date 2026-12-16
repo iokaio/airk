@@ -60,6 +60,10 @@ export function readReply(tool, args) {
           source_relative_path: member.hits[0].citation.path, publication_ref: { member: position } } };
     });
   }
+  if (tool === 'airk_document_facts') for (const [position, { result }] of structuredContent.members.entries()) {
+    const bound = result?.structuredContent.scope_observation?.members[0];
+    if (bound) Object.assign(bound, { source_root_ids: [indexes.find(index => index.id === asked[position]).rootId], memberships: [{ project_id: project }] });
+  }
   const body = JSON.parse(JSON.stringify(structuredContent).replaceAll('"owner":"admin"', '"owner":"window"'));
   body.selection = windowSelection(asked);
   body.publication_vector.members = body.publication_vector.members.map(member => ({ ...member, state: 'published' }));

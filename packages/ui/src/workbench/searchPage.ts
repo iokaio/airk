@@ -304,8 +304,10 @@ export function searchPageComponents<N>(h: View<N>) {
         failure.code ? h('p', null, 'Code: ', h('code', null, failure.code)) : null, options.raw ?? null) : null) });
   }
 
-  const NoMatches = (project: string, query: string, kind: SearchKind): N => h('div', { class: 'empty' },
-    h('p', null, `Nothing in ${project} matches “${query}”.`),
+  /** `rest` says that a part of the project was not read, so the page claims nothing about that part. */
+  const NoMatches = (project: string, query: string, kind: SearchKind, rest?: 'more' | 'cut'): N => h('div', { class: 'empty' },
+    h('p', null, rest ? `AIRK has read a part of ${project} and nothing there matches “${query}”.` + (rest === 'more' ? ' Load more results reads on.' : '')
+      : `Nothing in ${project} matches “${query}”.`),
     h('p', { class: 'muted' }, kind === 'passages' ? 'Try fewer words, or change Type to Code to look for an exact name.'
       : 'Try fewer words, or change Type to Passages to search by words or meaning.'));
 

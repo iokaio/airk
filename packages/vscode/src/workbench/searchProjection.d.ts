@@ -60,6 +60,7 @@ export function impactView(input: { task: ImpactTask; index: string; files: read
 
 type Searched = { readonly indexId: string; readonly name: string; readonly kind: 'Code' | 'Documents' | 'Scope'; readonly state: import('../generated/i3').AgentCoverage;
     readonly reasons: readonly string[]; readonly summary?: string };
+export const EMPTY_PAGES: number;
 export function pageLimits(raw: Record<string, unknown>): { cursor?: string; rest?: 'more' | 'cut'; cut?: string[] };
 export function mergeCoverage(previous: readonly Searched[], page: readonly Searched[]): Searched[];
 export interface PassageIndex extends IndexedRoot {
