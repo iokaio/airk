@@ -161,4 +161,76 @@ fn only_exact_settled_private_history_and_successful_receipt_prove_full_inventor
         &canonical(&receipt),
     );
     assert!(completed_inventory(&pointer, &image).is_err());
+
+    use airk_core::install_record::{SetupPhase, SetupStep};
+    let mut published = active;
+    published.stage = Stage::PairPublished;
+    published.operation.options.login_startup = true;
+    published.operation.options.start = true;
+    published.operation_sha256 = digest(&canonical(&published.operation));
+    let Target::Place { publication } = &mut published.target else {
+        panic!("placing fixture");
+    };
+    publication.operation_sha256 = published.operation_sha256;
+    receipt.operation_sha256 = published.operation_sha256;
+    receipt.failure.as_mut().unwrap().code = "login_startup_failed".into();
+    let at = receipt.expires_unix_ms;
+    receipt.steps = [
+        (SetupPhase::Placed, "verified"),
+        (SetupPhase::RecordWritten, "written"),
+        (SetupPhase::PointerWritten, "written"),
+        (SetupPhase::LoginFailed, "login_failed"),
+        (SetupPhase::Started, "started"),
+        (SetupPhase::Healthy, "healthy"),
+        (SetupPhase::Complete, "closed"),
+    ]
+    .map(|(phase, outcome)| SetupStep {
+        phase,
+        outcome: outcome.into(),
+        at_unix_ms: at,
+        detail: String::new(),
+    })
+    .to_vec();
+    write(&authority, "active-setup.json", &canonical(&published));
+    crate::private_record::remove_private_at(
+        &history,
+        &format!("{}.json", published.operation.operation_id),
+        &crate::private_record::read_private_at(
+            &history,
+            &format!("{}.json", published.operation.operation_id),
+            MAX_RECOVERY_BYTES,
+        )
+        .unwrap()
+        .unwrap(),
+    )
+    .unwrap();
+    write(
+        &setup,
+        &format!("{}.json", published.operation.operation_id),
+        &canonical(&receipt),
+    );
+    assert_eq!(
+        completed_inventory(&pointer, &image).unwrap(),
+        Some(published.operation.payload_inventory_sha256),
+    );
+    receipt.steps.pop();
+    write(
+        &setup,
+        &format!("{}.json", published.operation.operation_id),
+        &canonical(&receipt),
+    );
+    assert!(completed_inventory(&pointer, &image).is_err());
+    receipt.steps.push(SetupStep {
+        phase: SetupPhase::Complete,
+        outcome: "closed".into(),
+        at_unix_ms: at,
+        detail: String::new(),
+    });
+    receipt.failure.as_mut().unwrap().code = "service_not_healthy".into();
+    write(
+        &setup,
+        &format!("{}.json", published.operation.operation_id),
+        &canonical(&receipt),
+    );
+    assert!(completed_inventory(&pointer, &image).is_err());
 }

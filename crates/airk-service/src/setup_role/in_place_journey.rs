@@ -9,7 +9,7 @@ use airk_core::install_record::{
     payload_inventory::INVENTORY_SCHEMA,
     setup_recovery::{
         InstallationImage,
-        active::{ActiveSetup, Stage},
+        active::{ActiveSetup, Stage, Target},
     },
 };
 use airk_process::signature::{Refusal, Verdict};
@@ -337,6 +337,139 @@ fn seed_installed(
     );
     seeded.close()?;
     Ok(original)
+}
+
+fn old_install_with_failed_login(fixture: &Fixture, version: &str) -> Result<InstallationImage> {
+    let original = seed_installed(fixture, version, &[])?;
+    let mut owner = transaction::Owner::observe(&fixture.pointer)?.context("original owner")?;
+    owner.active.operation.options.start = true;
+    owner.active.operation.options.login_startup = true;
+    owner.active.stage = Stage::PairPublished;
+    owner.active.operation_sha256 = files::digest_bytes(&canonical(&owner.active.operation));
+    let Target::Place { publication } = &mut owner.active.target else {
+        bail!("placing fixture");
+    };
+    publication.operation_sha256 = owner.active.operation_sha256;
+    owner
+        .active
+        .validate()
+        .map_err(|error| anyhow::anyhow!("{}", error.code()))?;
+    write(
+        &fixture.pointer.with_file_name("active-setup.json"),
+        &canonical(&owner.active),
+    )?;
+    let mut receipt = new_receipt(&owner.active.operation);
+    receipt.closed = true;
+    receipt.failure = Some(airk_core::install_record::SetupFailure {
+        code: "login_startup_failed".into(),
+        message: "systemd user startup unavailable".into(),
+        at_unix_ms: clock(),
+    });
+    for (phase, outcome) in [
+        (SetupPhase::Locked, "locked"),
+        (SetupPhase::PredecessorsRetired, "retired"),
+        (SetupPhase::ServiceDrained, "absent"),
+        (SetupPhase::ServiceDrained, "absent"),
+        (SetupPhase::Placed, "verified"),
+        (SetupPhase::RecordWritten, "written"),
+        (SetupPhase::PointerWritten, "written"),
+        (SetupPhase::LoginFailed, "login_failed"),
+        (SetupPhase::LegacyTrustRetired, "absent"),
+        (SetupPhase::Started, "started"),
+        (SetupPhase::Healthy, "healthy"),
+        (SetupPhase::Complete, "closed"),
+    ] {
+        receipt.steps.push(airk_core::install_record::SetupStep {
+            phase,
+            at_unix_ms: clock(),
+            outcome: outcome.into(),
+            detail: String::new(),
+        });
+    }
+    files::write_receipt(
+        &owner.pinned_root("state")?.context("original state root")?,
+        &receipt,
+    )?;
+    Ok(original)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn login_startup_failure_does_not_block_same_package_upgrade() -> Result<()> {
+    replace_after_legacy_login_failure(OperationKind::Upgrade, "1.9.0").await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn login_startup_failure_does_not_block_same_package_repair() -> Result<()> {
+    replace_after_legacy_login_failure(OperationKind::Repair, VERSION).await
+}
+
+async fn replace_after_legacy_login_failure(kind: OperationKind, version: &str) -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = old_install_with_failed_login(&fixture, version)?;
+    let package_dir = fixture.pointer.with_file_name("replacement");
+    let (operation, request) = stage_candidate(
+        &fixture,
+        &original.record,
+        &package_dir,
+        VERSION,
+        fixture.operation.operation_id,
+        kind,
+        &[],
+    )?;
+    let service = &original.record.executables.airk.path;
+    let _scope = scoped_platform(&fixture, package_dir.join(service));
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+    run_unix_request(request, SetupMode::Prepare).await?;
+    let app = Path::new(&original.record.locations.program);
+    let stage = app.join(format!(".airk-replacement-{}", operation.operation_id));
+    let retained = stage.join("payload").join(service);
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().image.replace(retained));
+    run_unix_request(stage.join("operation-request.json"), SetupMode::Complete).await?;
+    let current = files::read_installation()?.context("replacement missing")?;
+    let state = Path::new(&current.record.locations.state);
+    let receipt =
+        files::read_receipt(state, &operation.operation_id)?.context("receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(!receipt.reached(SetupPhase::LoginRegistered));
+    assert!(
+        !registered_fixture(&login_target(state)?.context("installed login target")?)
+            .unwrap_or(false)
+    );
+    assert_eq!(current.record.version, VERSION);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn login_startup_failure_does_not_block_shell_removal() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    fixture.operation.requested_by = "install-sh".into();
+    let original = old_install_with_failed_login(&fixture, VERSION)?;
+    let program = Path::new(&original.record.locations.program);
+    let inventory = fs::read(program.join(INVENTORY_FILE))?;
+    let mut operation = operation_for(&fixture, OperationKind::Uninstall, &inventory);
+    operation.requested_by = "airkctl".into();
+    operation.options.start = false;
+    operation.options.delete_indexes = IndexDeletion::Purge;
+    operation.acknowledgements.index_reset = true;
+    let folder = fixture.pointer.with_file_name("removal");
+    airk_ipc::endpoint::prepare_root(&folder)?;
+    let request = folder.join("operation.json");
+    write(&request, &canonical(&operation))?;
+    let _scope = scoped_platform(
+        &fixture,
+        program.join(&original.record.executables.airk.path),
+    );
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
+    run_unix_request(request, SetupMode::Complete).await?;
+    assert!(files::read_installation()?.is_none());
+    let receipt = files::read_receipt(
+        Path::new(&operation.locations.state),
+        &operation.operation_id,
+    )?
+    .context("removal receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none() && receipt.reached(SetupPhase::DataPurged));
+    Ok(())
 }
 
 struct Journey {

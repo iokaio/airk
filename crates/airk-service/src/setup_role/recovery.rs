@@ -95,19 +95,11 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     if let Some(current) = &owner
         && current.active.operation != preview
     {
-        if current.active.stage != Stage::Settled {
+        if current.active.stage == Stage::Settled {
+            current.settled_receipt(&pointer)?;
+        } else if current.login_completion_receipt(&pointer)?.is_none() {
             return Err(current.unfinished_refusal());
         }
-        let receipt = files::read_receipt(
-            Path::new(&current.active.operation.locations.state),
-            &current.active.operation.operation_id,
-        )?
-        .context("settled owner receipt missing")?;
-        current
-            .active
-            .validate_settlement(&receipt)
-            .map_err(|error| anyhow::anyhow!("{}", error.code()))?;
-        current.existing(&pointer)?;
         owner = None;
     }
     let at = owner
@@ -199,14 +191,12 @@ fn completed(setup: &Setup) -> Result<bool> {
     let Some(owner) = &setup.owner else {
         return Ok(false);
     };
-    if owner.active.stage != Stage::Settled {
+    let pointer = files::pointer_path()?;
+    if owner.active.stage == Stage::Settled {
+        owner.settled_receipt(&pointer)?;
+    } else if owner.login_completion_receipt(&pointer)?.is_none() {
         return Ok(false);
     }
-    owner
-        .active
-        .validate_settlement(&setup.receipt)
-        .map_err(|error| anyhow::anyhow!("original completion unproven: {}", error.code()))?;
-    owner.existing(&files::pointer_path()?)?;
     if !plan::removes(setup.operation.kind) {
         // The payload inventory binds both executables; the split payload
         // carries no `airk-runtime.json`.

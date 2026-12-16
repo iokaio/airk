@@ -886,6 +886,91 @@ fn pointer_saved_resume_reseals_same_original_missing_custody_and_refuses_foreig
     Ok(())
 }
 
+#[test]
+fn terminal_login_completion_allows_native_takeover() -> Result<()> {
+    for (complete, failure) in [
+        (true, "login_startup_failed"),
+        (false, "login_startup_failed"),
+        (true, "service_not_healthy"),
+    ] {
+        let mut f = fixture(false)?;
+        f.operation.options.login_startup = true;
+        f.operation.options.start = true;
+        let mut owner = admit(&f, false)?;
+        owner.ensure_roots()?;
+        owner.advance(Stage::Prepared)?;
+        files::write_record(
+            &owner.pinned_root("program")?.context("program root")?,
+            &f.candidate.record,
+        )?;
+        files::write_pointer(owner.authority(), &f.candidate.pointer)?;
+        owner.advance(Stage::PairPublished)?;
+        let mut receipt = failed_receipt(&f.operation);
+        receipt.failure.as_mut().unwrap().code = failure.into();
+        receipt.closed = complete;
+        let at = f.operation.created_unix_ms;
+        receipt.steps = [
+            (SetupPhase::Placed, "verified"),
+            (SetupPhase::RecordWritten, "written"),
+            (SetupPhase::PointerWritten, "written"),
+            (SetupPhase::LoginFailed, "login_failed"),
+            (SetupPhase::Started, "started"),
+            (SetupPhase::Healthy, "healthy"),
+        ]
+        .map(|(phase, outcome)| SetupStep {
+            phase,
+            outcome: outcome.into(),
+            at_unix_ms: at,
+            detail: String::new(),
+        })
+        .to_vec();
+        if complete {
+            receipt.steps.push(SetupStep {
+                phase: SetupPhase::Complete,
+                outcome: "closed".into(),
+                at_unix_ms: at,
+                detail: String::new(),
+            });
+        } else {
+            receipt.failure = None;
+        }
+        files::write_receipt(
+            &owner.pinned_root("state")?.context("state root")?,
+            &receipt,
+        )?;
+        let active = canonical(&owner.active);
+        let active_path = f.pointer.with_file_name(ACTIVE_FILE);
+        drop(owner);
+        let mut next = f.operation.clone();
+        next.operation_id = Incarnation::from_bytes([0x57; 16]);
+        assert!(abandoned_owner(&f.pointer, &next, u64::MAX)?.is_none());
+        if complete && failure == "login_startup_failed" {
+            ordinary_management_allowed(&f.pointer)?;
+            assert!(!startup_allowed(
+                &f.pointer,
+                Path::new(&f.operation.locations.state)
+            )?);
+            assert_eq!(
+                airk_ipc::install_reader::completed_inventory(&f.pointer, &f.candidate)?,
+                Some(f.operation.payload_inventory_sha256),
+            );
+            assert!(Owner::observe_replacement(&f.pointer, &next)?.is_none());
+            assert_eq!(fs::read(&active_path)?, active);
+            assert!(Owner::load(&f.pointer, &next)?.is_none());
+            assert!(!active_path.exists());
+            assert_eq!(
+                airk_ipc::install_reader::completed_inventory(&f.pointer, &f.candidate)?,
+                Some(f.operation.payload_inventory_sha256),
+            );
+        } else {
+            assert!(ordinary_management_allowed(&f.pointer).is_err());
+            assert!(Owner::load(&f.pointer, &next).is_err());
+            assert_eq!(fs::read(&active_path)?, active);
+        }
+    }
+    Ok(())
+}
+
 fn failed_receipt(operation: &SetupOperation) -> SetupReceipt {
     SetupReceipt {
         schema: SETUP_RECEIPT_SCHEMA.into(),

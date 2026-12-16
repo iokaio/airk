@@ -244,7 +244,8 @@ through this handle; metadata writers retain their final strict policy check.
 
 
 `install_reader::completed_inventory` is a read-only completed-private-setup
-proof adapter. It accepts an exact Core I4 image, reads bounded canonical
+proof adapter. It recognizes the Core login-only placement completion from
+decision 150. No other partial owner provides an inventory proof. It accepts an exact Core I4 image, reads bounded canonical
 settled Active/history and the matching successful original receipt, compares
 the authority's native identity and exact candidate pair, then returns only
 the original raw inventory digest. Fixed settled owner and archived history

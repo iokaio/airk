@@ -509,6 +509,9 @@ pub(super) fn pending(
     ) {
         return Ok(None);
     }
+    if owner.login_completion_receipt(pointer)?.is_some() {
+        return Ok(None);
+    }
     let Target::Place { publication } = &owner.active.target else {
         return Ok(None);
     };
@@ -601,7 +604,11 @@ pub(super) fn recovery_command(stage: &Pending) -> String {
 pub(super) fn unfinished_notice(request: &Path, host: plan::Host) -> Option<String> {
     let operation: SetupOperation =
         serde_json::from_slice(&files::read_operation(request).ok()?).ok()?;
-    let owner = transaction::Owner::observe(&files::pointer_path().ok()?).ok()??;
+    let pointer = files::pointer_path().ok()?;
+    let owner = transaction::Owner::observe(&pointer).ok()??;
+    if owner.login_completion_receipt(&pointer).ok()?.is_some() {
+        return None;
+    }
     let Target::Place { publication } = &owner.active.target else {
         return None;
     };

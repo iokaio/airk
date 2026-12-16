@@ -179,13 +179,13 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "prepared",
             OperationKind::Upgrade,
             "inno",
-            "An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again.",
+            "An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise use the original installer and its /AIRKOPERATION resume option for the request under %LOCALAPPDATA%\\airk-setup-recovery-*.",
         ),
         (
             "prepared",
             OperationKind::Install,
             "install-sh",
-            "An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again.",
+            "An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the original installer with --resume and the original operation-request.json under ~/.airk-setup-recovery.*/operation-*/.",
         ),
         (
             "prepared",

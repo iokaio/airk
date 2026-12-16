@@ -431,9 +431,14 @@ impl ActiveSetup {
                     _ => "installation",
                 },
                 match (kind, requester) {
-                    // Only these packages print a recovery command on a second run.
                     (OperationKind::Repair | OperationKind::Upgrade, "install-sh" | "dmg") => {
                         "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints."
+                    }
+                    (_, "install-sh" | "dmg") => {
+                        "If the installer is still running, wait for it to finish. Otherwise run the original installer with --resume and the original operation-request.json under ~/.airk-setup-recovery.*/operation-*/."
+                    }
+                    (_, "inno") => {
+                        "If the installer is still running, wait for it to finish. Otherwise use the original installer and its /AIRKOPERATION resume option for the request under %LOCALAPPDATA%\\airk-setup-recovery-*."
                     }
                     (_, "airkctl-portable") => {
                         "If setup is still running, wait for it to finish. Otherwise run the same setup command again."
@@ -585,7 +590,14 @@ impl ActiveSetup {
     /// the full current pair/removal and rooted filesystem state before clearing.
     pub fn validate_settlement(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
         self.validate()?;
-        self.check_settlement(receipt)
+        self.check_completion(receipt, false)
+    }
+
+    /// Prior releases left a completed placement at PairPublished when login
+    /// registration was the only failure. This is also valid inventory evidence.
+    pub fn validate_completion(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+        self.validate()?;
+        self.check_completion(receipt, true)
     }
 
     pub fn validate_inno_predecessor_settlement(
@@ -593,18 +605,29 @@ impl ActiveSetup {
         receipt: &SetupReceipt,
     ) -> Result<(), Refusal> {
         self.validate_inno_predecessor()?;
-        self.check_settlement(receipt)
+        self.check_completion(receipt, false)
     }
 
-    fn check_settlement(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+    fn check_completion(
+        &self,
+        receipt: &SetupReceipt,
+        allow_published: bool,
+    ) -> Result<(), Refusal> {
         SetupReceipt::decode(&canonical(receipt))?;
-        if self.stage != Stage::Settled
+        let login_only = matches!(self.target, Target::Place { .. })
+            && receipt
+                .failure
+                .as_ref()
+                .is_some_and(|failure| failure.code == "login_startup_failed");
+        let stage_completed = self.stage == Stage::Settled
+            || allow_published && self.stage == Stage::PairPublished && login_only;
+        if !stage_completed
             || receipt.operation_id != self.operation.operation_id
             || receipt.operation_sha256 != self.operation_sha256
             || receipt.kind != self.operation.kind
             || receipt.expires_unix_ms != self.operation.expires_unix_ms
             || !receipt.closed
-            || receipt.failure.is_some()
+            || receipt.failure.is_some() && !login_only
         {
             return Err(Refusal::Malformed);
         }
@@ -647,6 +670,43 @@ impl ActiveSetup {
             .ok_or(Refusal::Malformed)?;
         if first >= second || second >= complete || complete + 1 != receipt.steps.len() {
             return Err(Refusal::Malformed);
+        }
+        if login_only {
+            let after_publication = &receipt.steps[second + 1..complete];
+            let login = after_publication
+                .iter()
+                .position(|step| step.phase == SetupPhase::LoginFailed)
+                .ok_or(Refusal::Malformed)?;
+            if !receipt.steps[..first]
+                .iter()
+                .any(|step| step.phase == SetupPhase::Placed && step.outcome == "verified")
+                || !matches!(
+                    after_publication[login].outcome.as_str(),
+                    "login_failed" | "login_consent_required"
+                )
+                || receipt.steps.iter().enumerate().any(|(index, step)| {
+                    index != second + 1 + login
+                        && (step.outcome == "failed"
+                            || matches!(
+                                step.phase,
+                                SetupPhase::LoginFailed | SetupPhase::LoginRegistered
+                            ))
+                })
+            {
+                return Err(Refusal::Malformed);
+            }
+            if self.operation.options.start {
+                let started = after_publication[login + 1..]
+                    .iter()
+                    .position(|step| step.phase == SetupPhase::Started && step.outcome == "started")
+                    .ok_or(Refusal::Malformed)?;
+                if !after_publication[login + started + 2..]
+                    .iter()
+                    .any(|step| step.phase == SetupPhase::Healthy && step.outcome == "healthy")
+                {
+                    return Err(Refusal::Malformed);
+                }
+            }
         }
         let purged = receipt
             .steps

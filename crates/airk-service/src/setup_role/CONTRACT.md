@@ -596,8 +596,15 @@ at the same path is never adopted as the original root.
   `ServiceManager::for_installation` (`airk-service-<hash>`, definition and
   receipt under `<state>/login/` on Windows): registered without starting.
   macOS uses the exact placed I4 bundle's SMAppService adapter described below;
-  approval requirements and refusals are reported. A failure is recorded
-  (`login_failed`) and makes completion unsuccessful.
+  approval requirements and refusals are reported. A failure is recorded as
+  `login_failed`. If placement and all other requested work finish, setup
+  settles the installed pair and reports that login startup could not be
+  enabled. The original receipt keeps the failure for diagnosis. Decision 150
+  also recognizes older exact published owners with the same closed receipt.
+  Native setup normalizes and archives such an owner under the installation
+  lock before admission of a new operation. Read-only review leaves the old
+  owner intact. An earlier interruption or any other failure retains its
+  original owner.
 - `start`: the installed `airk --output json service start` (U94, one
   start implementation). A failure is recorded and reported when the receipt
   closes (`service_not_healthy`, non-zero exit), never hidden.
@@ -794,7 +801,9 @@ returns one exact UTF-8 scalar (no BOM/newline/control) on stdout and atomically
 writes fixed owner-private recovery-<selector>.txt beside that same request.
 These derived files grant no independent authority; wrappers read only after
 successful verified helper exit. Completion-required is false only for exact
-settled successful original receipt and current pair/removal reconciliation;
+original completion and current pair/removal reconciliation. Placing login-only
+completion is allowed under decision 150; removal still requires its settled
+successful receipt;
 placing success additionally verifies the full payload inventory (every placed
 file, both executables, admin digests) and actual C10. The split payload ships no
 `airk-runtime.json`; its pair identity is the I4 record. Read-only

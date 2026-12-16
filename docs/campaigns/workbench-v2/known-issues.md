@@ -8,6 +8,8 @@ On Ubuntu 24.04 with systemd 255, the standalone AIRK 1.9.0 installer exits with
 
 **Until 1.9.1.** There is no verified workaround for automatic startup. Keep the recovery folder and original request named by setup. Leave the installation in place for the upgrade.
 
+Decision 150 lets AIRK 1.9.1 upgrade, repair or remove the exact published installation when its closed setup receipt shows that login startup was the only failure. The replacement preserves the login configuration.
+
 ### Windows uninstall stops with file in use
 
 Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opened that file to verify it. Inno reopens the DAT without sharing and holds it through `usUninstall`. Seen on 1.8.232 on 11 December 2026 and reproduced with 1.8.234 on 15 December 2026.

@@ -256,6 +256,13 @@ under its installation lock. The snapshot alone grants no effect authority.
   perform filesystem, ownership or signature checks, verify a payload inventory,
   prove process exit, or authorize a rename, purge or rollback. Adapters must
   establish all those facts and reobserve them at the owning fence boundaries.
+- Decision 150 recognizes a placing owner at `pair_published` or `settled`
+  with the exact closed receipt, verified placement and publication phases, and
+  a final `complete` step where login registration is the only failure. When
+  setup requested service startup, the receipt must also show startup and
+  health after the login failure. This proof is independent of login startup.
+  Other owners still require their original request. The records keep their
+  existing format.
 - Candidate startup is eligible only at `pair_published`, for the exact
   recorded candidate image/install ID when the operation requests start.
   Adapters still check the full pair/inventory, live root continuity, saved Stop

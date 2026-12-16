@@ -211,7 +211,27 @@ pub fn start_refusal(pointer: &Path, control: Option<&Path>) -> Option<String> {
             return None;
         }
     }
+    if active.stage == Stage::PairPublished
+        && authority_identity(&authority).is_ok_and(|identity| identity == active.authority_root)
+        && let Target::Place { publication } = &active.target
+        && super::read_metadata(pointer).ok().flatten().as_ref() == Some(&publication.candidate)
+        && setup_receipt(&active).is_ok_and(|receipt| active.validate_completion(&receipt).is_ok())
+    {
+        return None;
+    }
     active.start_refusal()
+}
+
+fn setup_receipt(active: &ActiveSetup) -> Result<SetupReceipt> {
+    let setup = OpenedDirectory::open(&Path::new(&active.operation.locations.state).join("setup"))?;
+    let raw = crate::private_record::read_private_at(
+        &setup,
+        &format!("{}.json", active.operation.operation_id),
+        MAX_SETUP_RECEIPT_BYTES,
+    )?
+    .context("completed private history receipt missing")?;
+    SetupReceipt::decode(&raw)
+        .map_err(|error| anyhow::anyhow!("original receipt invalid: {}", error.code()))
 }
 
 pub fn completed_inventory(
@@ -236,10 +256,6 @@ pub fn completed_inventory(
         let active = ActiveSetup::decode(&raw, &preview.operation)
             .map_err(|error| anyhow::anyhow!("private setup owner invalid: {}", error.code()))?;
         if active.operation.operation_id == image.record.installed_by.operation_id {
-            ensure!(
-                active.stage == Stage::Settled,
-                "installation_in_progress: original setup has not settled"
-            );
             candidates.push(active);
         }
     }
@@ -266,7 +282,7 @@ pub fn completed_inventory(
     let mut approved = None;
     for active in candidates {
         ensure!(
-            active.stage == Stage::Settled && active.authority_root == identity,
+            active.authority_root == identity,
             "completed private history authority changed"
         );
         let Target::Place { publication } = &active.target else {
@@ -276,19 +292,22 @@ pub fn completed_inventory(
             publication.candidate == *image,
             "completed private history names another I4 image"
         );
-        let setup =
-            OpenedDirectory::open(&Path::new(&active.operation.locations.state).join("setup"))?;
-        let raw = crate::private_record::read_private_at(
-            &setup,
-            &format!("{}.json", active.operation.operation_id),
-            MAX_SETUP_RECEIPT_BYTES,
-        )?
-        .context("completed private history receipt missing")?;
-        let receipt = SetupReceipt::decode(&raw)
-            .map_err(|error| anyhow::anyhow!("original receipt invalid: {}", error.code()))?;
-        active
-            .validate_settlement(&receipt)
-            .map_err(|error| anyhow::anyhow!("original setup incomplete: {}", error.code()))?;
+        let completion = setup_receipt(&active).and_then(|receipt| {
+            active
+                .validate_completion(&receipt)
+                .map_err(|error| anyhow::anyhow!("original setup incomplete: {}", error.code()))
+        });
+        if active.stage == Stage::Settled {
+            completion?;
+        } else {
+            completion.with_context(|| {
+                format!(
+                    "installation_in_progress: operation {} still owns setup. {}",
+                    active.operation.operation_id,
+                    active.unfinished_guidance(),
+                )
+            })?;
+        }
         let digest = active.operation.payload_inventory_sha256;
         ensure!(
             approved.is_none_or(|prior| prior == digest),

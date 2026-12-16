@@ -113,7 +113,7 @@ pub(super) fn abandoned_owner(
     );
     let removal = plan::removes(active.operation.kind);
     if active.operation == *operation
-        || active.stage == Stage::Settled
+        || matches!(active.stage, Stage::PairPublished | Stage::Settled)
         || removal && active.stage != Stage::Admitted
     {
         return Ok(None);
@@ -313,6 +313,9 @@ pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
         owner.existing(pointer)?;
         return Ok(false);
     }
+    if owner.login_completion_receipt(pointer)?.is_some() {
+        return Ok(false);
+    }
     if let Some(refusal) = owner.active.start_refusal() {
         bail!(refusal);
     }
@@ -350,10 +353,6 @@ pub(super) fn completed_for(pointer: &Path, operation: &SetupOperation) -> Resul
     let bytes = optional(&folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)?
         .context("setup_owner_refused: completed active owner missing")?;
     let active = ActiveSetup::decode(&bytes, operation).map_err(refusal)?;
-    ensure!(
-        active.stage == Stage::Settled,
-        "setup_owner_refused: setup has not settled"
-    );
     let authority = OpenedDirectory::open(folder)?;
     airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
     let mut owner = Owner {
@@ -371,7 +370,7 @@ pub(super) fn completed_for(pointer: &Path, operation: &SetupOperation) -> Resul
     .context("setup_owner_refused: completed receipt missing")?;
     owner
         .active
-        .validate_settlement(&receipt)
+        .validate_completion(&receipt)
         .map_err(refusal)?;
     Ok(owner.active)
 }
@@ -846,9 +845,18 @@ impl Owner {
         operation: &SetupOperation,
         archive: bool,
     ) -> Result<Option<Self>> {
-        let Some(owner) = Self::observe(pointer)? else {
+        let Some(mut owner) = Self::observe(pointer)? else {
             return Ok(None);
         };
+        if owner.active.stage != Stage::Settled
+            && let Some(receipt) = owner.login_completion_receipt(pointer)?
+        {
+            if archive {
+                owner.settle(&receipt)?;
+            } else {
+                return Ok(None);
+            }
+        }
         if owner.active.stage == Stage::Settled {
             let bytes = canonical(&owner.active);
             owner.settled_receipt(pointer)?;
@@ -1266,6 +1274,32 @@ impl Owner {
         bail!("setup_owner_refused: retained root is not pinned")
     }
 
+    /// A legacy published placement whose only failure was login registration.
+    /// Reconcile the actual pair before treating the operation as complete.
+    pub(super) fn login_completion_receipt(&self, pointer: &Path) -> Result<Option<SetupReceipt>> {
+        if self.active.stage != Stage::PairPublished {
+            return Ok(None);
+        }
+        let receipt = files::read_receipt(
+            Path::new(&self.active.operation.locations.state),
+            &self.active.operation.operation_id,
+        )?;
+        let Some(receipt) =
+            receipt.filter(|receipt| self.active.validate_completion(receipt).is_ok())
+        else {
+            return Ok(None);
+        };
+        let actual = self
+            .existing(pointer)?
+            .context("completed placement is missing")?;
+        let expected = self.candidate()?;
+        ensure!(
+            actual.record == expected.record && actual.pointer == expected.pointer,
+            "setup_owner_refused: completed placement changed"
+        );
+        Ok(Some(receipt))
+    }
+
     pub fn settled_receipt(&self, pointer: &Path) -> Result<SetupReceipt> {
         let state = &self.active.operation.locations.state;
         let receipt = files::read_receipt(Path::new(state), &self.active.operation.operation_id)
@@ -1588,33 +1622,15 @@ fn prepare_parents(path: &Path) -> Result<()> {
 pub(super) mod tests;
 
 pub(super) fn ordinary_management_allowed(pointer: &Path) -> Result<()> {
-    let folder = pointer.parent().context("pointer parent")?;
-    let Some(bytes) = optional(&folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)? else {
+    let Some(owner) = Owner::observe(pointer)? else {
         return Ok(());
     };
-    let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-    validate_active(&active)?;
-    ensure!(
-        canonical(&active) == bytes && active.stage == Stage::Settled,
-        "installation_in_progress: unsettled setup owns OS management"
-    );
-    let authority = OpenedDirectory::open(folder)?;
-    let mut owner = Owner {
-        active,
-        authority,
-        folder: folder.to_owned(),
-        held: Vec::new(),
-    };
-    owner.revalidate()?;
-    let receipt = files::read_receipt(
-        Path::new(&owner.active.operation.locations.state),
-        &owner.active.operation.operation_id,
-    )?
-    .context("settled setup receipt missing")?;
-    owner
-        .active
-        .validate_settlement(&receipt)
-        .map_err(refusal)?;
-    owner.existing(pointer)?;
-    Ok(())
+    if owner.active.stage == Stage::Settled {
+        owner.settled_receipt(pointer)?;
+        return Ok(());
+    }
+    if owner.login_completion_receipt(pointer)?.is_some() {
+        return Ok(());
+    }
+    Err(owner.unfinished_refusal())
 }
