@@ -1908,30 +1908,37 @@ impl Chat {
             } else if let Some(passage) = self.search.passage(data) {
                 DraftEdits::require_evidence_room(&self.draft)?;
                 let item_id = id()?;
-                let item = if passage.hit.truncated {
-                    let budget = self
-                        .draft
-                        .attachment_budget_bytes
-                        .unwrap_or(airk_core::workbench_packet::DEFAULT_ATTACHMENT_BYTES)
-                        .min(8192);
-                    let complete = self
-                        .scope
-                        .complete_passage(passage, budget)
-                        .map(|complete| complete.evidence(item_id))
-                        .transpose()?
-                        .filter(|item| self.restored_excerpt_fits(item));
-                    if let Some(complete) = complete {
-                        complete
-                    } else {
-                        self.scope.live_read_grant()?;
-                        let fallback = passage.evidence(item_id)?;
-                        cut_notice = fallback
-                            .lines
-                            .and_then(|lines| passage.omitted_edges(lines));
-                        fallback
-                    }
+                // An indexed passage can begin or end inside a line without
+                // being marked as cut, so every one is read again as lines.
+                let budget = self
+                    .draft
+                    .attachment_budget_bytes
+                    .unwrap_or(airk_core::workbench_packet::DEFAULT_ATTACHMENT_BYTES)
+                    .min(8192);
+                let complete = self
+                    .scope
+                    .complete_passage(passage, budget)
+                    .map(|complete| complete.evidence(item_id))
+                    .filter(|item| self.restored_excerpt_fits(item));
+                let item = if let Some(complete) = complete {
+                    complete
                 } else {
-                    passage.evidence(item_id)?
+                    if passage.hit.truncated {
+                        self.scope.live_read_grant()?;
+                    }
+                    match passage.complete_lines(item_id) {
+                        Ok(fallback) => {
+                            cut_notice = fallback
+                                .lines
+                                .and_then(|lines| passage.omitted_edges(lines));
+                            fallback
+                        }
+                        Err(error) if passage.hit.truncated => return Err(error),
+                        Err(_) => {
+                            cut_notice = Some("First and last lines can be cut");
+                            passage.evidence(item_id)
+                        }
+                    }
                 };
                 (item, None)
             } else {

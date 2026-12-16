@@ -400,13 +400,14 @@ async fn exercise_observing_review(
                         assert_eq!(arguments["project_ids"], json!([PROJECT]));
                         assert_eq!(arguments["path"], "api/relationship.ts");
                         assert_eq!(arguments["start_line"], 52);
-                        assert_eq!(arguments["end_line"], 54);
+                        let short = command.ends_with("-short-expired");
+                        assert_eq!(arguments["end_line"], if short { 53 } else { 54 });
                         assert_eq!(
                             arguments["origin_publication"],
                             observation(Change::None)["ranking"][0]["origin"]["publication"]["token"]
                         );
                         assert_eq!(arguments["max_bytes"], 4096);
-                        let result = if command == "/cut-range-expired" {
+                        let result = if command.ends_with("-expired") {
                             json!({"isError":true,"structuredContent":{"error":{"code":"origin_publication_expired"}}})
                         } else {
                             let mut body = observation(Change::None);
@@ -437,6 +438,14 @@ async fn exercise_observing_review(
                             }
                             json!({"isError":false,"structuredContent":body})
                         };
+                        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
+                            .await?;
+                        continue;
+                    }
+                    if tool == "airk_read_file" && arguments.contains_key("origin_publication") {
+                        // Attaching reads the passage again as source lines.
+                        let body = observation(*live.lock().unwrap());
+                        let result = json!({"isError":false,"structuredContent":body});
                         write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
                             .await?;
                         continue;
@@ -519,7 +528,12 @@ async fn exercise_observing_review(
                         hit["citation"]["end_line"] = json!(54);
                         hit["citation"]["location"] = json!({"Lines":{"start":52,"end":54}});
                         hit["text"] = json!("fn settlement() {\n    complete middle\n    part");
-                        hit["truncated"] = json!(true);
+                        hit["truncated"] = json!(!command.contains("-unmarked"));
+                        if command.ends_with("-short-expired") {
+                            hit["citation"]["end_line"] = json!(53);
+                            hit["citation"]["location"] = json!({"Lines":{"start":52,"end":53}});
+                            hit["text"] = json!("settlement() {\n    part");
+                        }
                     }
                     if matches!(command, "/alias" | "/wrong-alias") && tool == "airk_search" {
                         let alias = if command == "/alias" {
@@ -750,7 +764,15 @@ async fn exercise_observing_review(
                 .unwrap();
             let item = &chat.draft.evidence[0];
             let lines = item.lines.unwrap();
-            if command == "/cut-range" {
+            if command.ends_with("-short-expired") {
+                // No line of it is known to be whole, and the source is gone.
+                assert_eq!(item.reviewed_excerpt().unwrap(), "settlement() {\n    part");
+                assert!(
+                    Panels::evidence(&chat).choices[0]
+                        .detail
+                        .contains("First and last lines can be cut")
+                );
+            } else if matches!(command, "/cut-range" | "/cut-range-unmarked") {
                 assert_eq!(
                     item.reviewed_excerpt().unwrap(),
                     "    fn settlement() {\n    complete middle\n    complete last\n"
@@ -2453,6 +2475,15 @@ async fn cut_attachment_restores_the_matching_line_from_the_same_publication() -
     exercise(Change::None, "/cut-range-packet-budget").await
 }
 
+/// An indexed passage can begin or end inside a line, and then no mark says so (UT-045).
+#[tokio::test]
+async fn an_unmarked_passage_is_attached_as_complete_lines_or_says_what_is_missing()
+-> anyhow::Result<()> {
+    exercise(Change::None, "/cut-range-unmarked").await?;
+    exercise(Change::None, "/cut-range-unmarked-expired").await?;
+    exercise(Change::None, "/cut-range-unmarked-short-expired").await
+}
+
 #[test]
 fn cut_passage_attachment_cites_only_its_complete_source_lines() {
     let page = search::SearchPage::read("settlement", &observation(Change::None)).unwrap();
@@ -2461,7 +2492,9 @@ fn cut_passage_attachment_cites_only_its_complete_source_lines() {
     passage.hit.citation.end_line = 55;
     passage.hit.text = "partial first\r\ncomplete one\r\ncomplete two\r\npartial last".into();
     passage.hit.truncated = true;
-    let item = passage.evidence(Incarnation::from_bytes([29; 16])).unwrap();
+    let item = passage
+        .complete_lines(Incarnation::from_bytes([29; 16]))
+        .unwrap();
     let lines = item.lines.as_ref().expect("complete interior source lines");
     assert_eq!((lines.first, lines.last), (53, 54));
     assert_eq!(
@@ -2474,7 +2507,7 @@ fn cut_passage_attachment_cites_only_its_complete_source_lines() {
 
     passage.hit.text = "only part of one line".into();
     assert!(matches!(
-        passage.evidence(Incarnation::from_bytes([29; 16])),
+        passage.complete_lines(Incarnation::from_bytes([29; 16])),
         Err(error) if error.code == "workbench_excerpt_has_no_complete_lines"
     ));
 }

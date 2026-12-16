@@ -84,9 +84,7 @@ fn draft_evidence_shows_trimmed_source_text_and_its_byte_count() {
     let mut chat = console_with_active_turn(root.path(), &cursor, id);
     let observation = super::search_fixture::published_observation(false, 1);
     let page = search::SearchPage::read("settlement", &observation).unwrap();
-    chat.draft
-        .evidence
-        .push(page.passages[0].evidence(id).unwrap());
+    chat.draft.evidence.push(page.passages[0].evidence(id));
     chat.edits
         .change_evidence(&mut chat.draft, id, "trim", "0 6")
         .unwrap();
@@ -127,9 +125,7 @@ fn removing_the_thirty_third_item_names_the_evicted_evidence() {
     let observation = super::search_fixture::published_observation(false, 1);
     let page = search::SearchPage::read("settlement", &observation).unwrap();
     for n in 1..=32 {
-        let mut item = page.passages[0]
-            .evidence(Incarnation::from_bytes([n; 16]))
-            .unwrap();
+        let mut item = page.passages[0].evidence(Incarnation::from_bytes([n; 16]));
         if n == 1
             && let EvidenceOrigin::Source(origin) = &mut item.origin
         {
@@ -137,11 +133,9 @@ fn removing_the_thirty_third_item_names_the_evicted_evidence() {
         }
         chat.edits.keep_removed(item);
     }
-    chat.draft.evidence.push(
-        page.passages[0]
-            .evidence(Incarnation::from_bytes([33; 16]))
-            .unwrap(),
-    );
+    chat.draft
+        .evidence
+        .push(page.passages[0].evidence(Incarnation::from_bytes([33; 16])));
     let (mut stdin, mut stdout, mut stderr) = (std::io::empty(), Vec::new(), Vec::new());
     let mut io = Io {
         stdin: &mut stdin,
