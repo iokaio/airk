@@ -6,11 +6,13 @@
 
 On Ubuntu 24.04 with systemd 255, the standalone AIRK 1.9.0 installer exits with code 1 and reports `login_startup_failed`. AIRK can still be running, and `airk service status` can say the installation is complete. The login service is disabled. AIRK will not start automatically at the next login.
 
-**Until 1.9.1.** There is no verified workaround for automatic startup. Keep the recovery folder and original request named by setup. Leave the installation in place for the upgrade.
+**On 1.9.0.** There is no verified workaround for automatic startup. Keep the recovery folder and original request named by setup. Leave the installation in place for the upgrade.
 
-Decision 150 lets AIRK 1.9.1 upgrade, repair or remove the exact published installation when its closed setup receipt shows that login startup was the only failure. The replacement preserves the login configuration.
+If login startup was the only failure, the corrected installer can upgrade AIRK in place. An upgrade preserves your login setting, so a disabled service stays disabled.
 
-**After upgrading to 1.9.1.** To check login startup, run `systemctl --user list-unit-files 'airk-service-*.service'`. If the AIRK unit says `disabled`, copy its name from the first column. If several units are listed, use `systemctl --user cat UNIT` to find the one that starts AIRK in your installation folder. Run `systemctl --user enable UNIT`, replacing `UNIT` with that name. Repeat the first command and check that the unit now says `enabled`. AIRK will start at your next login.
+**After upgrading.** Run `systemctl --user list-unit-files 'airk-service-*.service'`. Read the **STATE** column. You may see `disabled` under STATE and `enabled` under PRESET on the same line. PRESET is the system default.
+
+If STATE is `disabled`, copy the unit name from the first column. If several units are listed, use `systemctl --user cat UNIT` to find the one that starts AIRK in your installation folder. Run `systemctl --user enable UNIT`, replacing `UNIT` with that name. Repeat the first command and check that STATE now says `enabled`. AIRK will start at your next login.
 
 ### Windows uninstall stops with file in use
 
