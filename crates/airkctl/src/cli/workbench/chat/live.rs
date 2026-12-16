@@ -635,6 +635,14 @@ impl Chat {
                 screen.footer = terminal::COMMAND_FOOTER;
             }
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
+            if raw && view == PAGE_TITLES.search && palette.is_none() {
+                screen.disclosures = screen
+                    .disclosures
+                    .lines()
+                    .filter(|notice| !body.lines().any(|line| line == *notice))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
             if filter.is_some() {
                 let notice = match view {
                     "Reconnected" => Some(detail.as_str()),

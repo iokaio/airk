@@ -274,6 +274,7 @@ pub(super) struct SearchPage {
     pub binding: Option<SearchBinding>,
     pub query: String,
     pub coverage: String,
+    pub coverage_notice: String,
     pub coverage_members: Vec<(std::ops::Range<usize>, airk_core::index_catalog::IndexId)>,
     pub setup_targets: Vec<airk_core::index_catalog::IndexId>,
     pub partial: bool,
@@ -399,6 +400,7 @@ impl SearchPage {
             })
             .collect::<Option<Vec<_>>>()?;
         let mut coverage = String::new();
+        let mut coverage_notices = Vec::new();
         let mut setup_targets = Vec::new();
         let mut coverage_members = Vec::new();
         if body["partial"] == true {
@@ -413,10 +415,23 @@ impl SearchPage {
             let name = binding.name(index);
             let outcome = member["outcome"].as_str().unwrap_or("unknown");
             let result = &member["result"];
-            let refusal = result
-                .get("structuredContent")
-                .unwrap_or(result)
-                .get("error");
+            let result = result.get("structuredContent").unwrap_or(result);
+            let refusal = result.get("error");
+            let mut reasons = Vec::new();
+            if member["is_error"] != true {
+                if let Some(reason) = semantic_coverage_reason(result) {
+                    reasons.push(reason);
+                }
+                if result["discovery_readiness"]["state"]
+                    .as_str()
+                    .is_some_and(|state| state != "ready")
+                {
+                    reasons.push("some of its files are not indexed yet");
+                }
+            }
+            if !reasons.is_empty() {
+                coverage_notices.push(format!("{name}: {}.", reasons.join(" and ")));
+            }
             let error = refusal
                 .and_then(|reason| reason.get("code"))
                 .and_then(Value::as_str);
@@ -435,6 +450,8 @@ impl SearchPage {
                 "unpublished"
             } else if member["is_error"] == true {
                 "unavailable"
+            } else if !reasons.is_empty() && matches!(outcome, "complete" | "exhausted") {
+                "partial"
             } else {
                 outcome
             };
@@ -481,9 +498,11 @@ impl SearchPage {
         }
         Some(Self {
             coverage,
+            coverage_notice: coverage_notices.join(" "),
             setup_targets,
             coverage_members,
             partial: body["partial"] == true
+                || !coverage_notices.is_empty()
                 || materialized["members"]
                     .as_array()?
                     .iter()
@@ -576,6 +595,9 @@ impl SearchPage {
 
     pub fn summary(&self) -> String {
         let mut output = String::new();
+        if !self.coverage_notice.is_empty() {
+            let _ = writeln!(output, "{}", self.coverage_notice);
+        }
         if let Some(scoring) = &self.scoring {
             let _ = writeln!(
                 output,
@@ -611,6 +633,22 @@ impl SearchPage {
             output.push_str("\n/more continues this query using its native cursor.");
         }
         output
+    }
+}
+
+fn semantic_coverage_reason(result: &Value) -> Option<&'static str> {
+    let execution = &result["execution"];
+    let state = result["semantic_readiness"]["state"].as_str();
+    match (execution["incomplete_reason"].as_str(), state) {
+        (_, Some("disabled")) => None,
+        (Some("semantic_upgrade_pending"), _) => Some("its meaning-based search needs an update"),
+        (Some("helper_unavailable"), _) => Some("meaning-based search could not run"),
+        (_, Some("failed")) => Some("its meaning-based search could not be built"),
+        (Some("semantic_coverage_incomplete"), _) | (_, Some("pending" | "partial")) => {
+            Some("its meaning-based search is not finished yet")
+        }
+        _ if execution["incomplete"] == true => Some("its meaning-based search was incomplete"),
+        _ => None,
     }
 }
 

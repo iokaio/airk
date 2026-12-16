@@ -1699,6 +1699,9 @@ impl Chat {
                     out.push_str(" · Excerpt truncated");
                 }
             }
+            if !page.coverage_notice.is_empty() {
+                let _ = write!(out, "\n{}", page.coverage_notice);
+            }
         }
         if (matches!(view, "Outgoing preview" | "Confirm Send") || self.confirmation.is_some())
             && let Some(ready) = &self.review

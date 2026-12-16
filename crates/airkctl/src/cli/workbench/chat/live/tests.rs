@@ -341,6 +341,92 @@ fn console_search_keeps_paging_distinct_from_partial_folder_coverage() {
 }
 
 #[test]
+fn console_search_header_explains_readiness_independently_of_excerpt_limits() {
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    for (semantic, reason, discovery, expected) in [
+        (
+            "partial",
+            Some("semantic_coverage_incomplete"),
+            "ready",
+            Some("its meaning-based search is not finished yet"),
+        ),
+        (
+            "pending",
+            None,
+            "ready",
+            Some("its meaning-based search is not finished yet"),
+        ),
+        (
+            "failed",
+            Some("semantic_coverage_incomplete"),
+            "ready",
+            Some("its meaning-based search could not be built"),
+        ),
+        (
+            "pending",
+            Some("semantic_upgrade_pending"),
+            "ready",
+            Some("its meaning-based search needs an update"),
+        ),
+        (
+            "ready",
+            None,
+            "partial",
+            Some("some of its files are not indexed yet"),
+        ),
+        ("ready", None, "ready", None),
+        ("disabled", None, "ready", None),
+    ] {
+        let mut response = search_fixture::published_observation(false, 1);
+        response["partial"] = json!(false);
+        response["truncated"] = json!(expected.is_none());
+        response["cursor"] = Value::Null;
+        let member = &mut response["members"][0]["result"];
+        let lexical = semantic == "disabled";
+        member["execution"] = json!({
+            "version": 1,
+            "requested_mode": "default",
+            "served_mode": if lexical { "lexical" } else { "hybrid" },
+            "incomplete": reason.is_some(), "incomplete_reason": reason,
+        });
+        member["semantic_readiness"] = json!({
+            "state": semantic,
+            "completed_artifacts": match semantic {
+                "ready" => 1436,
+                "partial" | "failed" => 128,
+                _ => 0,
+            },
+            "selected_artifacts": if lexical { 0 } else { 1436 },
+        });
+        member["discovery_readiness"] = json!({"state": discovery});
+        member["hits"][0]["truncated"] = json!(expected.is_none());
+
+        chat.search = search::SearchPage::read("settlement", &response).unwrap();
+        let shown = chat.disclosures("Search", 0, None);
+        if let Some(reason) = expected {
+            assert!(shown.starts_with("Coverage: partial"), "{shown}");
+            assert_eq!(
+                shown.lines().nth(1),
+                Some(format!("Contracts: {reason}.").as_str())
+            );
+        } else {
+            assert!(shown.starts_with("Coverage: complete"), "{shown}");
+            assert!(shown.contains("Excerpt truncated"), "{shown}");
+            assert_eq!(shown.lines().count(), 1);
+        }
+    }
+}
+
+#[test]
 fn console_records_disclose_continuations_without_printing_cursors() {
     let index = "idx_22222222222222222222222222222222";
     let project = "prj_11111111111111111111111111111111";
