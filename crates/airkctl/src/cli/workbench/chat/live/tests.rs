@@ -12,6 +12,39 @@ use std::{
 };
 
 #[test]
+fn queued_empty_f2_after_send_preserves_the_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let id = Incarnation::from_bytes([5; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: id,
+        conversation_id: id,
+        click_id: id,
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, id);
+    chat.draft.attachment_budget_bytes = None;
+    let before = chat.draft.revision;
+    let (mut stdin, mut stdout, mut stderr) = (std::io::empty(), Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+    chat.line(&mut cx, String::new(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(chat.draft.prompt, "Keep this chat draft");
+    assert_eq!(chat.draft.revision, before);
+    assert!(stderr.is_empty());
+}
+
+#[test]
 fn numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service() {
     use airk_core::workbench_records::reads::WorkReadClass;
 

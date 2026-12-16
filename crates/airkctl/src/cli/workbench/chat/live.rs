@@ -1445,6 +1445,9 @@ impl Chat {
             }
             return console_write(writeln!(cx.io.stderr, "Send cancelled."));
         }
+        if self.active.is_some() && line.is_empty() {
+            return Ok(());
+        }
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
             "/preview" | "/retry" if arg.is_empty() => self.prepare(cx),
