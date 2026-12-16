@@ -268,7 +268,7 @@ class RehearsalTests(unittest.TestCase):
                          patch.object(rehearse, "windows_probe", return_value=dict(self.probe)), \
                          patch.object(rehearse.shutil, "which", return_value="fixture"), \
                          patch.object(rehearse.shutil, "disk_usage", return_value=SimpleNamespace(free=10**8)), \
-                         patch.dict(os.environ, {"LOCALAPPDATA": sandbox}):
+                         patch.dict(os.environ, {"LOCALAPPDATA": sandbox, "TEMP": sandbox}):
                         with self.assertRaisesRegex(ValueError, "Settings baseline"):
                             rehearse.preflight(args)
                 finally:

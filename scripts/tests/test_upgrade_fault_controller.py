@@ -26,7 +26,7 @@ import signal
 import subprocess
 import sys
 
-case, path = sys.argv[1:]
+case, path, version = sys.argv[1:]
 folder = Path(path)
 roots = {name: str(folder / name) for name in ('program', 'state', 'data', 'cache', 'logs')}
 operation = dict(schema='airk-setup-operation/1', kind='upgrade', operation_id='2'*32, locations=roots)
@@ -60,10 +60,10 @@ elif case == 'start-failure':
     assert endpoint.is_dir()
     record_owner()
     record = Path(roots['program']) / 'install-record.json'
-    write(record, {'schema': 'airk-install-record/2', 'locations': roots, 'version':'1.9.1',
+    write(record, {'schema': 'airk-install-record/2', 'locations': roots, 'version':version,
                    'install_id':'3'*32, 'installed_by': {'operation_id':'2'*32}})
     write(folder / 'current.json',
-          dict(program=roots['program'], install_id='3'*32, version='1.9.1', record=record.name,
+          dict(program=roots['program'], install_id='3'*32, version=version, record=record.name,
                record_sha256=hashlib.sha256(record.read_bytes()).hexdigest()))
     write(Path(roots['state']) / 'setup' / ('2'*32 + '.json'),
           dict(schema='airk-setup-receipt/1', operation_id='2'*32, operation_sha256='4'*64,
@@ -80,6 +80,7 @@ class FaultControllerTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=ROOT / "artifacts")
         self.addCleanup(scratch.cleanup)
         self.folder = Path(scratch.name).resolve()
+        self.candidate = json.loads((ROOT / "packages/vscode/package.json").read_text(encoding="utf-8"))["version"]
         self.roots = {role: str(self.folder / role) for role in controller.rehearse.ROLES}
         for path in self.roots.values():
             Path(path).mkdir(mode=0o700)
@@ -94,7 +95,8 @@ class FaultControllerTests(unittest.TestCase):
         (Path(self.roots["state"]) / "setup").mkdir()
 
     def issued(self, case, child_case=None):
-        return {"case": case, "argv": [sys.executable, "-B", "-c", STAND_IN, child_case or case, str(self.folder)],
+        return {"case": case, "argv": [sys.executable, "-B", "-c", STAND_IN, child_case or case,
+                                        str(self.folder), self.candidate],
                 "active_sha256": controller.sha(self.active.read_bytes()),
                 "pointer_sha256": controller.sha(self.pointer.read_bytes())}
 
@@ -126,6 +128,12 @@ class FaultControllerTests(unittest.TestCase):
         self.assertTrue(result["fault"]["restored"])
         self.assertEqual(self.endpoint.read_bytes(), b"preserved generated descriptor")
         self.assertFalse(self.endpoint.with_name("endpoint.json.airk-rehearsal-original").exists())
+
+    def test_another_version_does_not_prove_candidate_start_failure(self):
+        self.candidate = "1.9.0"
+        result = self.run_case("start-failure")
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertTrue(result["fault"]["restored"])
 
     def test_missed_boundary_is_inconclusive(self):
         result = self.run_case("after-record", "miss")

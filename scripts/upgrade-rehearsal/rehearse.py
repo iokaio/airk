@@ -40,6 +40,10 @@ def load_existing(name, file):
 
 mac = load_existing("mac_install", "check-current-macos-install.py")
 require = mac.require
+# release-version.py checks that Admin, the extension and Cargo share one
+# version. Read JSON so this rehearsal still runs with Python 3.9.
+CANDIDATE_VERSION = json.loads((ROOT / "packages/admin/package.json").read_text(encoding="utf-8"))["version"]
+require(mac.version_tuple(CANDIDATE_VERSION) > (1, 9, 0), "Check out the candidate source before rehearsal.")
 sys.path.insert(0, str(ROOT / "scripts" / "user-scenarios"))
 try:
     settings_guard = load_existing("settings_guard", "user-scenarios/settings_guard.py")
@@ -612,7 +616,7 @@ class Journey:
                         and self.snapshot(cli, index, saved) == baseline, "Foreign-file refusal changed the predecessor.")
                 self.commands.retain()
                 return
-        candidate = self.record("1.9.1", program)
+        candidate = self.record(CANDIDATE_VERSION, program)
         require(candidate["install_id"] == original["install_id"] and candidate["locations"] == original["locations"],
                 "Upgrade changed the installation identity or roots.")
         verified_placed_file(program, candidate["executables"]["airkctl"], cli.relative_to(program))

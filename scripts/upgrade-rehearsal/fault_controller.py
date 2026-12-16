@@ -140,7 +140,7 @@ class Boundary:
             return None
         installed = rehearse.read_install(self.pointer)
         original = json.loads(self.original_pointer)
-        if (active and installed["version"] == "1.9.1" and installed["locations"] == self.roots
+        if (active and installed["version"] == rehearse.CANDIDATE_VERSION and installed["locations"] == self.roots
                 and installed["install_id"] == original["install_id"]
                 and installed["installed_by"]["operation_id"] == active["operation_id"]):
             return dict(active, failure_receipt=str(receipt), failure_receipt_sha256=sha(raw))
