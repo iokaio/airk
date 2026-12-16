@@ -19,6 +19,7 @@ pub enum RecoveryField {
     PlacementRequired,
     CompletionRequired,
     MatchingInnoRequest,
+    InnoRemovalRequest,
     RemovalPristine,
     WrapperLockName,
     WrapperLockHandle,
@@ -42,6 +43,7 @@ impl std::str::FromStr for RecoveryField {
             "placement-required" => Self::PlacementRequired,
             "completion-required" => Self::CompletionRequired,
             "matching-inno-request" => Self::MatchingInnoRequest,
+            "inno-removal-request" => Self::InnoRemovalRequest,
             "removal-pristine" => Self::RemovalPristine,
             "wrapper-lock-name" => Self::WrapperLockName,
             "wrapper-lock-handle" => Self::WrapperLockHandle,
@@ -67,6 +69,7 @@ impl RecoveryField {
             Self::PlacementRequired => "placement-required",
             Self::CompletionRequired => "completion-required",
             Self::MatchingInnoRequest => "matching-inno-request",
+            Self::InnoRemovalRequest => "inno-removal-request",
             Self::RemovalPristine => "removal-pristine",
             Self::WrapperLockName => "wrapper-lock-name",
             Self::WrapperLockHandle => "wrapper-lock-handle",
@@ -290,6 +293,50 @@ fn matching_inno_request(request: &SetupRequest, clock: Clock) -> Result<String>
         .into())
 }
 
+#[cfg(windows)]
+fn inno_removal_request(request: &SetupRequest, clock: Clock) -> Result<String> {
+    let incoming = SetupOperation::decode(&files::read_operation(&request.operation)?, clock())
+        .map_err(|error| anyhow::anyhow!("setup_operation_refused: {}", error.code()))?;
+    ensure!(
+        incoming.requested_by == "inno" && plan::removes(incoming.kind),
+        "an Inno uninstall request is required"
+    );
+    let pointer = files::pointer_path()?;
+    let owner =
+        transaction::Owner::observe(&pointer)?.context("no original uninstall owns setup")?;
+    let original = &owner.active.operation;
+    ensure!(
+        original.requested_by == "inno"
+            && plan::removes(original.kind)
+            && original.locations == incoming.locations
+            && original.payload_inventory_sha256 == incoming.payload_inventory_sha256,
+        "the saved Inno uninstall names a different package or folders"
+    );
+    let external = request
+        .operation
+        .parent()
+        .context("operation folder missing")?
+        .join(INVENTORY_FILE);
+    let inventory = files::read_inventory(&external, original.payload_inventory_sha256)?;
+    let (image, digest) = own_image()?;
+    let installed = owner.existing(&pointer)?;
+    authorize_image(
+        original,
+        &inventory,
+        installed.as_ref(),
+        SetupMode::Complete,
+        &image,
+        digest,
+        true,
+    )?;
+    let (original_request, _) = inno::retained_removal_kit(&pointer, &owner)?
+        .context("the verified saved uninstall request, image or inventory is missing")?;
+    Ok(original_request
+        .to_str()
+        .context("non-UTF-8 original request path")?
+        .into())
+}
+
 pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -> Result<()> {
     let _lock = files::lock()?;
     if field == RecoveryField::MatchingInnoRequest {
@@ -303,6 +350,23 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             path.as_bytes(),
         )?;
         return Ok(());
+    }
+    if field == RecoveryField::InnoRemovalRequest {
+        #[cfg(windows)]
+        {
+            let path = inno_removal_request(request, clock)?;
+            files::write_owner_file(
+                request
+                    .operation
+                    .parent()
+                    .context("operation folder missing")?,
+                "recovery-inno-removal-request.txt",
+                path.as_bytes(),
+            )?;
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        bail!("Inno recovery requires Windows");
     }
     let mut setup = review(request, clock)?;
     let folder = airk_process::directory::OpenedDirectory::open(
@@ -341,7 +405,7 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             }
         }
         RecoveryField::CompletionRequired => (!completed(&mut setup)?).to_string(),
-        RecoveryField::MatchingInnoRequest => {
+        RecoveryField::MatchingInnoRequest | RecoveryField::InnoRemovalRequest => {
             unreachable!("resolved before exact-operation review")
         }
         RecoveryField::RemovalPristine => (plan::removes(setup.operation.kind)

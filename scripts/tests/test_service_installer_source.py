@@ -253,6 +253,19 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(prepare.index("SetupOperation := RecoveryOperation;"),
                         prepare.index("SetupOperation := WriteOperation(PlacementKind"))
 
+    def test_missing_service_uses_retained_kit_and_the_original_removal(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        source = text[text.index("function UninstallSourceImage"):text.index("function ReadSetupNotice")]
+        self.assertIn("FindRetainedUninstallSource", source)
+        self.assertIn("RetainedUninstallInventory", source)
+        self.assertIn("{#AirkBinarySHA}", source)
+        self.assertIn("{#AirkInventorySHA}", source)
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        recover = uninstall.index("--recovery-field inno-removal-request")
+        self.assertLess(recover, uninstall.index("AcquireWrapperLease(Image, Operation)"))
+        self.assertLess(recover, uninstall.index("RunSetup(Image, Operation, '')"))
+        self.assertIn("Operation := Saved;", uninstall[recover:])
+
     def test_fresh_setup_waits_for_windows_registration_cleanup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)

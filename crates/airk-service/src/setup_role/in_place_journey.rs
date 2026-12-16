@@ -1094,6 +1094,94 @@ async fn expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custod
 }
 
 #[tokio::test]
+async fn inno_purge_resumes_without_parameters_after_the_service_image_is_absent() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let mut journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(127, OperationKind::Install))
+        .await?;
+    let mut remove = journey.operation(128, OperationKind::Uninstall);
+    remove.options.delete_indexes = IndexDeletion::Purge;
+    remove.acknowledgements.index_reset = true;
+    let original = journey.legacy_removal_folder(&remove)?;
+    let recovery_image = original
+        .parent()
+        .context("recovery root")?
+        .join("airk-setup.exe");
+    let service = journey
+        .program()
+        .join(&installed.record.executables.airk.path);
+    write(&recovery_image, &fs::read(&service)?)?;
+    let obstruction = Path::new(&remove.locations.logs).join("held");
+    write(&obstruction, b"locked during purge")?;
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&obstruction)?;
+    let error = journey
+        .run(&remove, SetupMode::Complete)
+        .await
+        .err()
+        .context("purge should fail with a file denying deletion")?;
+    assert_eq!(
+        transaction::read_active(&journey.fixture.pointer)?
+            .context("removal owner")?
+            .0
+            .stage,
+        Stage::RemovalApplied,
+        "{error:#}"
+    );
+    fs::remove_file(&service)?;
+    let incoming = journey.operation(129, OperationKind::Install);
+    journey.use_wrapper("reinstall-plan")?;
+    let valid_image = fs::read(&recovery_image)?;
+    write(&recovery_image, b"changed image")?;
+    journey.run(&incoming, SetupMode::Plan).await?;
+    let refused = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
+    assert!(!refused.contains("/AIRKRECOVERYIMAGE="));
+    assert_eq!(fs::read(&recovery_image)?, b"changed image");
+    write(&recovery_image, &valid_image)?;
+    journey.run(&incoming, SetupMode::Plan).await?;
+    let plan = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
+    for expected in [
+        "unins000.exe",
+        "/AIRKOPERATION=",
+        "/AIRKRECOVERYIMAGE=",
+        original.join("operation-request.json").to_str().unwrap(),
+        recovery_image.to_str().unwrap(),
+    ] {
+        ensure!(plan.contains(expected), "{expected} missing from {plan}");
+    }
+
+    let mut second = journey.operation(130, OperationKind::Uninstall);
+    second.options.delete_indexes = IndexDeletion::Keep;
+    journey.use_wrapper("second-uninstall")?;
+    let field = "inno-removal-request".parse::<RecoveryField>()?;
+    journey
+        .run(&second, SetupMode::RecoveryField(field))
+        .await?;
+    let request = fs::read_to_string(
+        journey
+            .request
+            .with_file_name("recovery-inno-removal-request.txt"),
+    )?;
+    assert_eq!(Path::new(&request), original.join("operation-request.json"));
+    assert_eq!(fs::read(&request)?, canonical(&remove));
+    drop(held);
+    journey.run(&remove, SetupMode::Complete).await?;
+    assert!(!obstruction.exists());
+    assert_eq!(
+        transaction::read_active(&journey.fixture.pointer)?
+            .context("removal owner")?
+            .0
+            .stage,
+        Stage::Settled
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_keep_uninstall_checkpoints_and_preserves_the_wal_registry() -> Result<()> {
     uninstall_registry_wal(false).await
 }

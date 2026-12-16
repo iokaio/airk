@@ -940,6 +940,31 @@ impl Owner {
     }
 
     pub(super) fn unfinished_refusal(&self) -> anyhow::Error {
+        #[cfg(windows)]
+        if self.active.operation.requested_by == "inno"
+            && plan::removes(self.active.operation.kind)
+            && let Target::Remove { installation } = &self.active.target
+            && let image = plan::program_file(
+                Path::new(&installation.record.locations.program),
+                &installation.record.executables.airk.path,
+            )
+            && std::fs::symlink_metadata(&image)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            let operation = self.active.operation.operation_id;
+            return match super::inno::retained_removal_command(
+                &self.folder.join("current.json"),
+                self,
+            ) {
+                Ok(Some(command)) => anyhow::anyhow!(
+                    "installation_in_progress: AIRK uninstall {operation} is not finished. The installed image is absent. To continue the saved removal, paste this command into PowerShell:\n{command}"
+                ),
+                _ => anyhow::anyhow!(
+                    "installation_in_progress: AIRK uninstall {operation} is not finished. Restore the verified recovery image and inventory for {} and retry from its original recovery folder.",
+                    image.display()
+                ),
+            };
+        }
         let guidance = format!(
             "installation_in_progress: operation {} still owns setup. {}",
             self.active.operation.operation_id,

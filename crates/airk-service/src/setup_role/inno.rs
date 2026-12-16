@@ -77,6 +77,15 @@ pub(super) fn retained_request(
     pointer: &Path,
     operation: &SetupOperation,
 ) -> Result<Option<(PathBuf, OpenedDirectory)>> {
+    retained_request_where(pointer, operation, |_, _, _| true)
+}
+
+#[cfg(windows)]
+fn retained_request_where(
+    pointer: &Path,
+    operation: &SetupOperation,
+    accept: impl Fn(&OpenedDirectory, &OpenedDirectory, &Path) -> bool,
+) -> Result<Option<(PathBuf, OpenedDirectory)>> {
     use airk_core::install_record::MAX_SETUP_OPERATION_BYTES;
     let local = pointer
         .ancestors()
@@ -98,22 +107,97 @@ pub(super) fn retained_request(
         {
             continue;
         }
-        let Ok(folder) = root
-            .open_child(&name)
-            .and_then(|folder| folder.open_child(OsStr::new(&key)))
-        else {
+        let Ok(outer) = root.open_child(&name) else {
             continue;
         };
+        let Ok(folder) = outer.open_child(OsStr::new(&key)) else {
+            continue;
+        };
+        let location = local.join(&name);
+        if !accept(&outer, &folder, &location) {
+            continue;
+        }
         for request in ["operation-request.json", "operation.json"] {
             if private_record::read_private_at(&folder, request, MAX_SETUP_OPERATION_BYTES)?
                 .as_deref()
                 == Some(expected.as_slice())
             {
-                return Ok(Some((local.join(&name).join(&key).join(request), folder)));
+                return Ok(Some((location.join(&key).join(request), folder)));
             }
         }
     }
     Ok(None)
+}
+
+#[cfg(windows)]
+pub(super) fn retained_removal_kit(
+    pointer: &Path,
+    owner: &transaction::Owner,
+) -> Result<Option<(PathBuf, PathBuf)>> {
+    let expected = &retired_image(owner)?.record.executables.airk;
+    let operation = &owner.active.operation;
+    let found = retained_request_where(pointer, operation, |outer, folder, _| {
+        let check = || -> Result<()> {
+            airk_ipc::endpoint::require_private_directory_handle(outer.as_file())?;
+            airk_ipc::endpoint::require_private_directory_handle(folder.as_file())?;
+            verify_wrapper_digest(hold_wrapper_file(outer, "airk-setup.exe")?, expected)?;
+            let inventory = private_record::read_private_at(
+                folder,
+                INVENTORY_FILE,
+                airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+            )?
+            .context("retained inventory missing")?;
+            let _inventory =
+                PayloadInventory::decode(&inventory, operation.payload_inventory_sha256)?;
+            Ok(())
+        };
+        check().is_ok()
+    })?;
+    let Some((request, _)) = found else {
+        return Ok(None);
+    };
+    let image = request
+        .parent()
+        .context("retained request parent missing")?
+        .with_file_name("airk-setup.exe");
+    Ok(Some((request, image)))
+}
+
+#[cfg(windows)]
+pub(super) fn retained_removal_command(
+    pointer: &Path,
+    owner: &transaction::Owner,
+) -> Result<Option<String>> {
+    let Some((request, recovery)) = retained_removal_kit(pointer, owner)? else {
+        return Ok(None);
+    };
+    let Some(program) = owner.pinned_root("program")? else {
+        return Ok(None);
+    };
+    let image = retired_image(owner)?;
+    let Some(raw) = retired_handoff(&program, image)? else {
+        return Ok(None);
+    };
+    let handoff = InnoHandoff::decode(&raw, image)
+        .map_err(|error| anyhow::anyhow!("invalid Inno handoff: {}", error.code()))?;
+    verify_wrapper_pair(&program, &handoff, false)?;
+    let exe = Path::new(&owner.active.operation.locations.program).join(handoff.uninstaller.path);
+    let literal = |path: &Path| -> Result<String> {
+        let path = path
+            .to_str()
+            .context("uninstall recovery path is not UTF-8")?;
+        ensure!(
+            !path.chars().any(char::is_control),
+            "invalid uninstall recovery path"
+        );
+        Ok(path.replace('\'', "''"))
+    };
+    Ok(Some(format!(
+        "& '{}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/AIRKOPERATION={}' '/AIRKRECOVERYIMAGE={}'",
+        literal(&exe)?,
+        literal(&request)?,
+        literal(&recovery)?
+    )))
 }
 
 #[cfg(windows)]

@@ -121,7 +121,15 @@ Standalone Linux and macOS wrappers accept `--resume <absolute original operatio
 
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
-Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. Before Inno starts its tracked cleanup, it calls the retained native runtime
+Windows removal resumes the exact original uninstaller and matching DAT with
+`/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. If the installed service image is
+absent, the current uninstaller scans direct recovery folders for its pinned
+image and inventory digests. It rehashes the staged copy before executing
+native setup. Native recovery verifies the original request, its private
+folders and inventory and the installed image binding. It resumes the saved
+deletion choice. A prior wrapper can use the full PowerShell command from the
+native setup refusal when the verified original uninstaller, request and
+image are available. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. Before Inno starts its tracked cleanup, it calls the retained native runtime
 to remove the exact original payload, empty payload directories and handoff.
 Inno 6.7.1 holds the DAT exclusively during this callback. Native cleanup
 authenticates the launching uninstaller and verifies the full sealed DAT digest

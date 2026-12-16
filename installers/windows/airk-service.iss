@@ -148,6 +148,7 @@ var
 
   RetiredUninstaller: String;
   RetiredRegistrationProgram: String;
+  RetainedUninstallInventory: String;
   RecoveryOperation: String;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
@@ -1354,13 +1355,100 @@ begin
   end;
 end;
 
-function UninstallSourceImage: String;
+function IsRecoveryFolder(const Rec: TFindRec; const Prefix: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Rec.Attributes and $410) <> $10 then Exit;
+  if (Length(Rec.Name) <> Length(Prefix) + 32) or
+    (Copy(Rec.Name, 1, Length(Prefix)) <> Prefix) then Exit;
+  for I := Length(Prefix) + 1 to Length(Rec.Name) do
+    if Pos(Rec.Name[I], '0123456789abcdef') = 0 then Exit;
+  Result := True;
+end;
+
+function MatchesUninstallDigest(const Path, Digest: String): Boolean;
+begin
+  Result := False;
+  if FileExists(Path) then begin
+    try
+      Result := CompareText(GetSHA256OfFile(Path), Digest) = 0;
+    except
+      Log('AIRK could not read a candidate recovery file at ' + Path);
+    end;
+  end;
+end;
+
+function FindRetainedUninstallInventory(const Root: String): String;
+var
+  Child: TFindRec;
+  Inventory: String;
+  Count: Integer;
 begin
   Result := '';
-  if ExpandConstant('{param:AIRKOPERATION|}') <> '' then
-    Result := ExpandConstant('{param:AIRKRECOVERYIMAGE|}');
-  if Result = '' then Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
-  if (not FileExists(Result)) or (CompareText(GetSHA256OfFile(Result), '{#AirkBinarySHA}') <> 0) then
+  Count := 0;
+  if not FindFirst(Root + '\airk-setup-*', Child) then Exit;
+  try
+    repeat
+      Count := Count + 1;
+      if Count > 8192 then Exit;
+      if IsRecoveryFolder(Child, 'airk-setup-') then begin
+        Inventory := Root + '\' + Child.Name + '\payload-inventory.json';
+        if MatchesUninstallDigest(Inventory, '{#AirkInventorySHA}') then begin
+          Result := Inventory;
+          Exit;
+        end;
+      end;
+    until not FindNext(Child);
+  finally
+    FindClose(Child);
+  end;
+end;
+
+function FindRetainedUninstallSource: String;
+var
+  Outer: TFindRec;
+  Local, Root, Image: String;
+  Count: Integer;
+begin
+  Result := '';
+  Local := ExpandConstant('{localappdata}');
+  Count := 0;
+  if not FindFirst(Local + '\airk-setup-recovery-*', Outer) then Exit;
+  try
+    repeat
+      Count := Count + 1;
+      if Count > 8192 then Exit;
+      if IsRecoveryFolder(Outer, 'airk-setup-recovery-') then begin
+        Root := Local + '\' + Outer.Name;
+        Image := Root + '\airk-setup.exe';
+        if MatchesUninstallDigest(Image, '{#AirkBinarySHA}') then begin
+          RetainedUninstallInventory := FindRetainedUninstallInventory(Root);
+          if RetainedUninstallInventory <> '' then begin
+            Result := Image;
+            Exit;
+          end;
+        end;
+      end;
+    until not FindNext(Outer);
+  finally
+    FindClose(Outer);
+  end;
+end;
+
+function UninstallSourceImage: String;
+begin
+  RetainedUninstallInventory := '';
+  Result := ExpandConstant('{param:AIRKRECOVERYIMAGE|}');
+  if ExpandConstant('{param:AIRKOPERATION|}') = '' then begin
+    Result := ExpandConstant('{app}\service\airksvc.exe');
+    if FileExists(Result) or DirExists(Result) then
+      Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}')
+    else
+      Result := FindRetainedUninstallSource;
+  end;
+  if (Result = '') or not MatchesUninstallDigest(Result, '{#AirkBinarySHA}') then
     RaiseException('The exact verified retained removal image is missing or changed; preserve the original recovery folder.');
 end;
 
@@ -1378,7 +1466,8 @@ begin
     RaiseException('The retained uninstall image changed.');
   Inventory := ExtractFileDir(Operation) + '\payload-inventory.json';
   if not FileExists(Inventory) then begin
-    SourceInventory := ExpandConstant('{app}\payload-inventory.json');
+    SourceInventory := RetainedUninstallInventory;
+    if SourceInventory = '' then SourceInventory := ExpandConstant('{app}\payload-inventory.json');
     if (not FileExists(SourceInventory)) or
       (CompareText(GetSHA256OfFile(SourceInventory), '{#AirkInventorySHA}') <> 0) then
       RaiseException('The original uninstall inventory is missing or changed; preserve the original recovery folder.');
@@ -1738,14 +1827,15 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine: String;
-  Handoff, Purge, RemovalMayNeedResume: Boolean;
+  Handoff, Purge, RemovalMayNeedResume, DiscoverRemoval: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
     Operation := ExpandConstant('{param:AIRKOPERATION|}');
     Handoff := Operation <> '';
     Purge := False;
     RemovalMayNeedResume := Handoff;
-    if (not UninstallSilent) and (not Handoff) then
+    DiscoverRemoval := (not Handoff) and (RetainedUninstallInventory <> '');
+    if (not UninstallSilent) and (not Handoff) and (not DiscoverRemoval) then
       if not ChooseUninstallData(Purge) then Abort;
     try
       if UninstallSilent then begin
@@ -1763,7 +1853,18 @@ begin
       end;
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
       Image := RetainedInstalledImage(Operation);
-      if not Handoff then begin
+      if DiscoverRemoval then begin
+        { The matched image and inventory were copied into the new private
+          folder and rehashed. Native setup verifies the original kit and
+          returns the exact admitted request, including its deletion choice. }
+        if RunSetup(Image, Operation, '--recovery-field inno-removal-request') <> 0 then
+          RaiseException(SetupFailure(Operation));
+        Saved := ReadText(ExtractFileDir(Operation) + '\recovery-inno-removal-request.txt');
+        if Saved = '' then RaiseException('AIRK could not locate the saved uninstall request.');
+        Operation := Saved;
+        Handoff := True;
+        RemovalMayNeedResume := True;
+      end else if not Handoff then begin
         if RunSetup(Image, Operation, '--recovery-field matching-inno-request') <> 0 then
           RaiseException(SetupFailure(Operation));
         Saved := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
