@@ -1452,6 +1452,7 @@ mod agent_matrix {
     use std::sync::{Arc, Mutex};
 
     const ANSWER: &str = "Use the settlement date documented in src/csv.rs:12.";
+    const PROGRESS: &str = "Checking the payout.";
     const BEFORE: &str = "date = submitted\n";
     const AFTER: &str = "date = settlement\n";
 
@@ -1612,11 +1613,19 @@ mod agent_matrix {
                     assert_eq!(click_id, owner_cursor.click_id);
                     assert_eq!(
                         cursor.unwrap().sequence,
-                        if state.reads < 2 { 1 } else { 2 }
+                        if state.reads == 0 || (state.reads == 1 && case != Case::Stop) {
+                            1
+                        } else {
+                            2
+                        }
                     );
                     state.reads += 1;
                     let mut events = Vec::new();
-                    if state.reads == 2 {
+                    if state.reads == 1 && case == Case::Stop {
+                        events.push(
+                            json!({"cursor":event_cursor(2),"kind":"output","text":PROGRESS}),
+                        );
+                    } else if state.reads == 2 {
                         match case {
                             Case::Answer => {
                                 events.push(
@@ -1697,7 +1706,9 @@ mod agent_matrix {
 
         let mut stdin = Cursor::new([]);
         let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        let screen = Rc::new(RefCell::new(Vec::new()));
+        let visible = || String::from_utf8(screen.borrow().clone()).unwrap();
+        let mut stderr = SharedOutput(Rc::clone(&screen));
         let mut io = Io {
             read_attempt: None,
             stdin: &mut stdin,
@@ -1707,7 +1718,7 @@ mod agent_matrix {
             window: None,
         };
         let mut cx = Context {
-            output: Output::Json,
+            output: Output::Text,
             io: &mut io,
         };
         let command = |chat: &mut Chat, cx: &mut Context, line: &str| {
@@ -1717,18 +1728,23 @@ mod agent_matrix {
             );
         };
 
-        // Poll once while the stand-in has no reply, then read its release.
+        // Act only once the person can see the running output or the offered choices.
         chat.read_active(&mut cx).unwrap();
         assert!(chat.pending.is_empty());
         assert_eq!(session.lock().unwrap().file, BEFORE);
         if case == Case::Stop {
+            assert!(visible().contains(PROGRESS));
             command(&mut chat, &mut cx, "/stop");
         }
         chat.read_active(&mut cx).unwrap();
         if let Some(choice) = case.choice() {
             assert_eq!(chat.pending.len(), 1);
             assert_eq!(session.lock().unwrap().file, BEFORE);
+            let request = visible();
+            assert!(request.contains(agent.action) && request.contains(&target));
             command(&mut chat, &mut cx, "/permission");
+            let menu = visible();
+            assert!(menu.contains(agent.allow) && menu.contains(agent.deny));
             command(
                 &mut chat,
                 &mut cx,
@@ -1748,12 +1764,11 @@ mod agent_matrix {
         assert_eq!(state.stops, u32::from(case == Case::Stop));
         assert_eq!(state.decision.as_deref(), case.choice());
         assert_eq!(state.file, if case == Case::Allow { AFTER } else { BEFORE });
-        let output = String::from_utf8(stderr).unwrap();
+        let output = visible();
         match case {
             Case::Answer => assert!(output.contains(ANSWER)),
             Case::Allow | Case::Deny => {
-                assert!(output.contains(agent.action) && output.contains(&target));
-                assert!(output.contains(agent.allow) && output.contains(agent.deny));
+                assert!(output.contains("Permission request answered."));
                 let message = if case == Case::Allow {
                     "Changed src/csv.rs"
                 } else {

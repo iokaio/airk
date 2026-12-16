@@ -82,6 +82,23 @@ With fewer turns, a fault in one combination of agent and surface could be misse
 Run A-01, A-04 and A-05 before the other agent scenarios, so that all nine combinations have been tried early in step 5.
 
 - **Before the candidate.** Page tests with a stand-in agent cover an answer, an approved edit, a refused edit and Stop for each of the nine combinations. They use no agent turns. They show that AIRK handles each agent on each surface, and they do not prove that the real agent behaves the same way.
+
+Each cell needs both its surface test and the matching case in [`agent_matrix_native_outcomes`](../../../crates/airkctl/src/workbench/host/tests.rs). For [browser](../../../packages/admin/test/workbenchTurn.dom.test.mjs) and [VS Code](../../../packages/vscode/src/test/workbenchDelayed.dom.test.mjs), prefix the cell text with `Agent matrix: `. Both use Chromium. The [terminal](../../../crates/airkctl/src/cli/workbench/chat/live/tests.rs) and native tests run on Windows.
+
+| Surface | Agent | Answer | Approved edit | Refused edit | Stop |
+| --- | --- | --- | --- | --- | --- |
+| Browser | Claude Code | Claude Code answer | Claude Code approved edit | Claude Code refused edit | Claude Code Stop |
+| Browser | Codex | Codex answer | Codex approved edit | Codex refused edit | Codex Stop |
+| Browser | GitHub Copilot | GitHub Copilot answer | GitHub Copilot approved edit | GitHub Copilot refused edit | GitHub Copilot Stop |
+| VS Code | Claude Code | Claude Code answer | Claude Code approved edit | Claude Code refused edit | Claude Code Stop |
+| VS Code | Codex | Codex answer | Codex approved edit | Codex refused edit | Codex Stop |
+| VS Code | GitHub Copilot | GitHub Copilot answer | GitHub Copilot approved edit | GitHub Copilot refused edit | GitHub Copilot Stop |
+| Terminal | Claude Code | `terminal_claude_answer` | `terminal_claude_approved_edit` | `terminal_claude_refused_edit` | `terminal_claude_stop` |
+| Terminal | Codex | `terminal_codex_answer` | `terminal_codex_approved_edit` | `terminal_codex_refused_edit` | `terminal_codex_stop` |
+| Terminal | GitHub Copilot | `terminal_copilot_answer` | `terminal_copilot_approved_edit` | `terminal_copilot_refused_edit` | `terminal_copilot_stop` |
+
+The surface tests check the displayed reply, the permission labels and decision, or Stop during visible output. The native test separately exercises the same owner requests for all 36 cases through [`Host::request`](../../../crates/airkctl/src/workbench/host.rs). It runs Claude stream, Codex app-server and Copilot ACP stand-ins. `Turn::answer_human` relays the choice and `Turn::stop` cancels active work. Check the actual file after each case (only approval may change it) and the Windows job (live before, empty after). These paired checks leave the real client and live transport to the scored run.
+
 - **When a combination fails.** Repeat the scenario with the same agent on the other two surfaces and with the other two agents on the same surface. That shows whether the agent, the surface or only the combination is at fault. The fix needs a page test for that combination.
 - **When something changes.** A later change to the shared agent code, or a new version of an agent CLI, needs one new turn for each combination that it touches. A change to one surface needs one turn for each agent there.
 - **Before the run can finish.** The table below needs a pass in all nine cells on the final candidate, or on an earlier one if no later change touched that combination. A cell passes only if both scheduled scenarios pass. One failure fails the cell even if the other passes. An incomplete or failed cell goes to the owner before release.

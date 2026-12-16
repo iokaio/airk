@@ -2000,8 +2000,6 @@ for (const [which, earlier] of [['the first message', false], ['a second message
 
 for (const agent of agentMatrix) {
   for (const scenario of matrixCases) {
-    // The existing Codex late-read case already verifies this Stop.
-    if (agent.id === 'codex' && scenario === 'Stop') continue;
     test('Agent matrix: ' + agent.name + ' ' + scenario, options, async () => {
       const isEdit = scenario.endsWith('edit');
       const mode = 'ask_before_editing';
@@ -2043,10 +2041,14 @@ for (const agent of agentMatrix) {
           const address = { conversation_id: sent.conversation_id, click_id: sent.click_id };
 
           if (scenario === 'Stop') {
+            owner.pushEvent(textDelta('Checking the payout.'));
+            await user.see(REPLY + "?.textContent.includes('Checking the payout.')");
             await user.press(PANE_BUTTON('Stop'));
             await user.see(PANE_SAYS('Stopped') + ' && !' + PANE_BUTTON('Stop'));
             assert.deepEqual(owner.of('stop'), [address]);
-            assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '');
+            assert.deepEqual(owner.of('decide_permission'), []);
+            assert.equal(await browser.evaluate(PANE_TEXT + '.includes(' + JSON.stringify(matrixAnswer) + ')'), false);
+            edit.expectOriginal();
             return;
           }
 
@@ -2073,6 +2075,11 @@ for (const agent of agentMatrix) {
             completed(owner);
           }
           await user.see(PANE_SAYS('Completed') + ' && !' + PANE_BUTTON('Stop'));
+          assert.deepEqual(owner.of('stop'), []);
+          if (!isEdit) {
+            assert.deepEqual(owner.of('decide_permission'), []);
+            edit.expectOriginal();
+          }
         });
       } finally { decision.resolve(); }
     });

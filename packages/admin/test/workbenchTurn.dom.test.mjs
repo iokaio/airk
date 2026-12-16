@@ -645,8 +645,6 @@ test('Refresh agents without the permission of the agent keeps Preview and Send 
 
 for (const agent of agentMatrix) {
   for (const scenario of matrixCases) {
-    // The existing Codex history and late-permission Stop journeys already cover these cells.
-    if (agent.id === 'codex' && ['answer', 'Stop'].includes(scenario)) continue;
     test('Agent matrix: ' + agent.name + ' ' + scenario, options, async () => {
       const offered = Promise.withResolvers(), release = Promise.withResolvers(), decision = Promise.withResolvers();
       const finish = Promise.withResolvers();
@@ -658,7 +656,11 @@ for (const agent of agentMatrix) {
         async stream({ event }) {
           offered.resolve();
           await release.promise;
-          if (scenario === 'Stop') { await finish.promise; return; }
+          if (scenario === 'Stop') {
+            event({ kind: 'output', text: 'Checking the payout.' });
+            await finish.promise;
+            return;
+          }
           if (isEdit) {
             event(matrixPermission(agent, permissionId, service.prepared().working_directory));
             const choice = await decision.promise;
@@ -704,15 +706,18 @@ for (const agent of agentMatrix) {
           assert.equal(prepared.edit_mode, mode);
           assert.deepEqual(service.of('workbench.admission.claim'), [{ conversation_id: prepared.conversation_id, click_id }]);
 
+          release.resolve();
           if (scenario === 'Stop') {
+            await user.see(REPLY + "?.textContent.includes('Checking the payout.')");
             await user.press(PANE_BUTTON('Stop'));
             await user.see(PANE_SAYS(agent.name + ' · Stopped'));
             assert.deepEqual(service.of('workbench.turn.stop'), [address]);
-            assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '');
+            assert.deepEqual(service.of('workbench.permission.decide'), []);
+            assert.equal(await browser.evaluate(PANE_TEXT + '.includes(' + JSON.stringify(matrixAnswer) + ')'), false);
+            edit.expectOriginal();
             return;
           }
 
-          release.resolve();
           if (isEdit) {
             await user.see(CHOOSABLE);
             const permissionText = await browser.evaluate(ASK + '.innerText');
@@ -729,7 +734,12 @@ for (const agent of agentMatrix) {
           } else {
             await user.see(REPLY + '?.textContent.includes(' + JSON.stringify(matrixAnswer) + ')');
           }
-          await user.see(PANE_SAYS(agent.name + ' · Completed'));
+          await user.see(PANE_SAYS(agent.name + ' · Completed') + ' && !' + PANE_BUTTON('Stop'));
+          assert.deepEqual(service.of('workbench.turn.stop'), []);
+          if (!isEdit) {
+            assert.deepEqual(service.of('workbench.permission.decide'), []);
+            edit.expectOriginal();
+          }
         });
       } finally { release.resolve(); decision.resolve(); finish.resolve(); }
     });

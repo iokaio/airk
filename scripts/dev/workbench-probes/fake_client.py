@@ -176,6 +176,40 @@ def fake_codex(scenario):
     notify("turn/started", turn=started)
     reply(message, {"turn": started})
 
+    if scenario.startswith("matrix-"):
+        text = "Use the settlement date documented in src/csv.rs:12."
+        if scenario == "matrix-stop":
+            notify("item/agentMessage/delta", turnId=turn, itemId="message", delta="Checking the payout.")
+            interrupt = receive("turn/interrupt")
+            assert interrupt["params"] == {"threadId": thread, "turnId": turn}
+            reply(interrupt, {})
+            notify("turn/completed", turn={"id": turn, "status": "interrupted"})
+            return
+        if scenario == "matrix-edit":
+            path = os.path.join(cwd, "src", "csv.rs")
+            notify("item/started", turnId=turn, item={"type": "fileChange", "id": "edit",
+                   "changes": [{"path": path, "kind": {"type": "update"}, "diff": "-submitted\n+settlement"}]})
+            send({"id": 27, "method": "item/fileChange/requestApproval", "params": {
+                "threadId": thread, "turnId": turn, "itemId": "edit", "grantRoot": None}})
+            outcome = json.loads(sys.stdin.buffer.readline())
+            assert outcome["id"] == 27
+            if outcome["result"] == {"decision": "accept"}:
+                if not os.path.samefile(cwd, os.environ["TMP"]):
+                    raise ValueError("Expected the isolated matrix directory")
+                with open(path, "r+b") as target:
+                    if target.read() != b"date = submitted\n":
+                        raise ValueError("Unexpected fixture file")
+                    target.seek(0)
+                    target.write(b"date = settlement\n")
+                text = "Changed src/csv.rs to use the settlement date."
+            else:
+                assert outcome["result"] == {"decision": "decline"}
+                text = "Edit refused. No files changed."
+            notify("serverRequest/resolved", requestId=27)
+        notify("item/agentMessage/delta", turnId=turn, itemId="message", delta=text)
+        notify("item/completed", turnId=turn, item={"type": "agentMessage", "id": "message", "text": text})
+        notify("turn/completed", turn={"id": turn, "status": "completed"})
+        return
     if scenario == "stop":
         child = launch("--parent", subprocess.PIPE)
         leaf = int(child.stdout.readline())

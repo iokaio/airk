@@ -643,6 +643,170 @@ fn native_members(host: &Host<'_>, click: u8) -> BTreeSet<u32> {
         .collect()
 }
 
+// Same owner requests as the three surface matrices. Only the launched protocol
+// peer may edit the disposable file. An empty observed job proves settlement
+// independently of the terminal event the UI renders.
+const MATRIX_ANSWER: &str = "Use the settlement date documented in src/csv.rs:12.";
+const MATRIX_PROGRESS: &str = "Checking the payout.";
+const MATRIX_BEFORE: &str = "date = submitted\n";
+const MATRIX_AFTER: &str = "date = settlement\n";
+
+fn matrix_edit(allowed: bool) -> &'static str {
+    let file = Path::new("src/csv.rs");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), MATRIX_BEFORE);
+    if allowed {
+        std::fs::write(file, MATRIX_AFTER).unwrap();
+        "Changed src/csv.rs to use the settlement date."
+    } else {
+        "Edit refused. No files changed."
+    }
+}
+
+#[test]
+fn agent_matrix_native_outcomes() {
+    for (kind, surface) in [
+        (OwnerKind::BrowserPage, "browser_page"),
+        (OwnerKind::VscodePanel, "vscode_panel"),
+        (OwnerKind::TerminalConsole, "terminal_console"),
+    ] {
+        for agent in ["claude", "codex", "copilot"] {
+            for action in ["answer", "allow", "deny", "stop"] {
+                eprintln!("{surface} {agent} {action}");
+                matrix_outcome(kind, surface, agent, action);
+            }
+        }
+    }
+}
+
+fn matrix_outcome(kind: OwnerKind, surface: &str, agent: &str, action: &str) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    let file = root.path().join("src/csv.rs");
+    std::fs::write(&file, MATRIX_BEFORE).unwrap();
+    // No edit stand-in knows the expected decision before it receives it.
+    let role = match action {
+        "answer" => "matrix-answer",
+        "stop" => "matrix-stop",
+        _ => "matrix-edit",
+    };
+    let admission = |_: TurnKey| {
+        if agent == "codex" {
+            return Ok(codex::prepare_codex(root.path(), role));
+        }
+        let mut prepared = prepare(root.path(), role);
+        prepared.adapter_version = if agent == "copilot" {
+            prepared.launch.acp = Some(acp::Client::Copilot);
+            prepared
+                .launch
+                .environment
+                .insert(FIXTURE_ROLE.into(), format!("acp-{role}"));
+            acp::ADAPTER_VERSION
+        } else {
+            claude::ADAPTER_VERSION
+        }
+        .into();
+        Ok(prepared)
+    };
+    let mut host = Host::new(kind, &admission).unwrap();
+    hello(&mut host, surface);
+    let mut body = start_body(2);
+    body["send"]["adapter_id"] = json!(agent);
+    let sent = request(&mut host, 9, body).unwrap();
+    assert_eq!(sent["turn"]["receipt"]["adapter_id"], agent, "{sent}");
+    host.tick(Instant::now());
+    let job = turn(&host, 2)
+        .link
+        .as_ref()
+        .unwrap()
+        .job_observer()
+        .upgrade()
+        .unwrap();
+    assert!(!job.member_pids().unwrap().is_empty());
+    let read = || json!({"read":{"conversation_id":identity(1),"click_id":identity(2)}});
+    let expected = match action {
+        "answer" => MATRIX_ANSWER,
+        "stop" => {
+            wait_for_event(&mut host, |h| text_seen(h, 2, MATRIX_PROGRESS));
+            assert_eq!(
+                request(&mut host, 10, stop_body(2)).unwrap()["status"],
+                "turn"
+            );
+            MATRIX_PROGRESS
+        }
+        _ => {
+            wait_for_event(&mut host, |h| turn(h, 2).approval.is_some());
+            let pending = request(&mut host, 10, read()).unwrap();
+            let ask = pending["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["kind"] == "permission_request")
+                .unwrap();
+            let (label, deny, allow) = match agent {
+                "claude" => ("Edit", "Deny", "Allow once"),
+                "codex" => ("Edit file", "Deny", "Allow once"),
+                _ => (
+                    "Edit settlement date",
+                    "Reject this change",
+                    "Approve this change",
+                ),
+            };
+            assert_eq!(ask["action"], label);
+            assert!(Path::new(ask["target_path"].as_str().unwrap()).ends_with("src/csv.rs"));
+            assert_eq!(
+                ask["options"],
+                json!([
+                    {"choice_id":"deny","label":deny}, {"choice_id":"allow","label":allow}
+                ])
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), MATRIX_BEFORE);
+            let decision = json!({"decide_permission":{
+                "conversation_id":identity(1),"click_id":identity(2),
+                "permission_id":ask["permission_id"],"choice_id":action
+            }});
+            assert!(request(&mut host, 11, decision).is_none());
+            if action == "allow" {
+                "Changed src/csv.rs to use the settlement date."
+            } else {
+                "Edit refused. No files changed."
+            }
+        }
+    };
+    wait_for_event(&mut host, |h| h.settled());
+    let result = request(&mut host, 12, read()).unwrap();
+    assert_eq!(
+        result["turn"]["terminal_kind"],
+        if action == "stop" {
+            "cancelled"
+        } else {
+            "completed"
+        },
+        "{result}"
+    );
+    assert_eq!(result["turn"]["stop_status"], "stopped");
+    let events = result["events"].as_array().unwrap();
+    let output: Vec<_> = events
+        .iter()
+        .filter(|e| e["kind"] == "output")
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(output, [expected]);
+    if role == "matrix-edit" {
+        assert!(events.iter().any(|e| e["kind"] == "permission_resolved"
+            && e["resolution"] == "answered"
+            && e["choice_id"] == action));
+    }
+    assert!(job.member_pids().unwrap().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        if action == "allow" {
+            MATRIX_AFTER
+        } else {
+            MATRIX_BEFORE
+        }
+    );
+}
+
 #[test]
 fn two_windows_stop_only_one_native_tree() {
     let temp_a = tempfile::tempdir().unwrap();
@@ -1307,8 +1471,8 @@ fn claude_fixture_subprocess() {
         help_chat_route::fixture(&role, &mut input, send);
         return;
     }
-    if role == "acp-approval" {
-        acp_fixture(&mut input, send);
+    if role == "acp-approval" || role.starts_with("acp-matrix-") {
+        acp_fixture(&mut input, send, &role);
         return;
     }
     let init = fixture_frame(&mut input).unwrap();
@@ -1453,6 +1617,38 @@ fn claude_fixture_subprocess() {
             "type":"content_block_delta","delta":{"type":"text_delta","text":text},
         }})
     };
+    if role.starts_with("matrix-") {
+        let text = match role.as_str() {
+            "matrix-stop" => {
+                send(delta(MATRIX_PROGRESS));
+                let _ = fixture_frame(&mut input);
+                return;
+            }
+            "matrix-answer" => MATRIX_ANSWER,
+            _ => {
+                let edit = json!({"file_path":std::env::current_dir().unwrap().join("src/csv.rs"),
+                    "old_string":"submitted","new_string":"settlement"});
+                send(
+                    json!({"type":"control_request","request_id":"edit","session_id":session,
+                    "request":{"subtype":"can_use_tool","tool_name":"Edit","input":edit}}),
+                );
+                let reply = fixture_frame(&mut input).unwrap();
+                assert_eq!(reply["response"]["request_id"], "edit");
+                let decision = &reply["response"]["response"];
+                match decision["behavior"].as_str().unwrap() {
+                    "allow" => {
+                        assert_eq!(decision["updatedInput"], edit);
+                        matrix_edit(true)
+                    }
+                    "deny" => matrix_edit(false),
+                    _ => panic!("unexpected Claude decision"),
+                }
+            }
+        };
+        send(delta(text));
+        send(json!({"type":"result","session_id":session,"is_error":false}));
+        return;
+    }
     if role == "role-review-child" {
         send(delta(&attachment));
         send(json!({"type":"result","session_id":session,"is_error":false}));
@@ -1864,7 +2060,7 @@ fn acp_transfer_preserves_frozen_attachment_and_denies_only_on_human_answer() {
     );
 }
 
-fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value)) {
+fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str) {
     let init = fixture_frame(input).unwrap();
     assert_eq!(init["method"], "initialize");
     assert_eq!(init["params"]["clientCapabilities"], json!({}));
@@ -1897,6 +2093,42 @@ fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value)) {
             .2
             .attachment_bytes()
     );
+    if role.starts_with("acp-matrix-") {
+        let text = match role {
+            "acp-matrix-answer" => MATRIX_ANSWER,
+            "acp-matrix-stop" => MATRIX_PROGRESS,
+            _ => {
+                send(
+                    json!({"jsonrpc":"2.0","id":37,"method":"session/request_permission","params":{
+                        "sessionId":session,
+                        "toolCall":{"kind":"edit","title":"Edit settlement date","locations":[{"path":root.join("src/csv.rs")}]},
+                        "options":[{"kind":"allow_once","optionId":"fixtureAllow","name":"Approve this change"},
+                            {"kind":"reject_once","optionId":"fixtureDeny","name":"Reject this change"}],
+                    }}),
+                );
+                let answer = fixture_frame(input).unwrap();
+                assert_eq!(answer["id"], 37);
+                let outcome = &answer["result"]["outcome"];
+                assert_eq!(outcome["outcome"], "selected");
+                match outcome["optionId"].as_str().unwrap() {
+                    "fixtureAllow" => matrix_edit(true),
+                    "fixtureDeny" => matrix_edit(false),
+                    _ => panic!("unexpected ACP decision"),
+                }
+            }
+        };
+        send(
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,
+                "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}},
+            }}),
+        );
+        if role == "acp-matrix-stop" {
+            let _ = fixture_frame(input);
+        } else {
+            send(reply(&prompt["id"], json!({"stopReason":"end_turn"})));
+        }
+        return;
+    }
     send(
         json!({"jsonrpc":"2.0","id":37,"method":"session/request_permission","params":{
             "sessionId":session,

@@ -22,7 +22,7 @@ fn fake_script() -> PathBuf {
         .unwrap()
 }
 
-fn prepare_codex(root: &Path, scenario: &str) -> Prepared {
+pub(super) fn prepare_codex(root: &Path, scenario: &str) -> Prepared {
     let script = fake_script();
     let mut prepared = prepare(root, scenario);
     prepared.launch.environment.remove(FIXTURE_ROLE);
