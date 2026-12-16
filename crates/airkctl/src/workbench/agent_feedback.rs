@@ -158,6 +158,14 @@ fn classify(text: &str) -> Reason {
     }
 }
 
+pub(super) fn acknowledgement_timeout() -> Diagnostic {
+    Diagnostic {
+        reason: Reason::AgentError,
+        message: "Workbench stopped the agent because it did not acknowledge the message in time."
+            .into(),
+    }
+}
+
 pub(super) fn without_diagnostic() -> Diagnostic {
     Diagnostic {
         reason: Reason::ExitWithoutDiagnostic,

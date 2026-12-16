@@ -736,7 +736,7 @@ struct PendingWrite {
 pub(super) struct Link {
     child: AtomicJobChild,
     job: std::sync::Arc<ChildJob>,
-    tx: SyncSender<PendingWrite>,
+    tx: Option<SyncSender<PendingWrite>>,
     rx: Receiver<Event>,
     import_wait: std::sync::Arc<AtomicBool>,
     diagnostics_closed: std::sync::Arc<AtomicBool>,
@@ -901,7 +901,7 @@ impl Link {
         Ok(Self {
             child,
             job,
-            tx: writer,
+            tx: Some(writer),
             rx: reader,
             import_wait,
             diagnostics_closed,
@@ -929,10 +929,17 @@ impl Link {
     }
 
     pub fn enqueue(&self, frame: Value, response_id: Option<String>) -> bool {
-        match self.tx.try_send(PendingWrite { frame, response_id }) {
+        let Some(tx) = &self.tx else {
+            return false;
+        };
+        match tx.try_send(PendingWrite { frame, response_id }) {
             Ok(()) => true,
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
         }
+    }
+
+    pub fn close_input(&mut self) {
+        self.tx.take();
     }
 
     pub fn take_events(&self) -> Vec<Event> {

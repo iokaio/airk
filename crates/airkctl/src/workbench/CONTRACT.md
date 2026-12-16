@@ -562,9 +562,12 @@ Antigravity drains the process and returns workbench_antigravity_startup_timeout
 with the suggested CLI check before another Send. The timeout occurs
 before prompt submission. A ready Antigravity session starts the usual
 15-second vendor acknowledgement budget for the prompt. A same-session
-Antigravity tool update with a valid tool call ID can acknowledge a
-submitted prompt. Natural completion still requires the correlated
-session/prompt reply with stopReason end_turn.
+ACP tool notification with a valid tool call ID can acknowledge a
+submitted prompt for Copilot, Grok or Antigravity. Completion still requires
+the correlated session/prompt reply with stopReason end_turn. If Workbench
+stops a submitted prompt at the acknowledgement deadline before the agent
+provides a diagnostic, it reports the missed acknowledgement and how to
+check the agent before another Send.
 
 A correlated ACP authentication-required response from initialization or
 session creation ends the attempted transport before prompt submission. The
@@ -1099,6 +1102,12 @@ Under decision 62, an explicit read of a turn may return recording_address in th
 ### Private parent-process observations (decision 65)
 
 For a user-started turn, successful native process creation supplies the launch witness. Only text that the selected adapter attributes to the acknowledged assistant stream contributes to the output statement. The host reports the OS exit status observed while draining the exact process. Each fact uses the original private recording registration. The host collects at most one bounded statement, after the service acknowledges the launch with its admitted capture level. An unavailable recorder or a full queue cannot resend input to the agent. The browser, console and editor use this same host. [Recording admission and disclosure](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65)
+
+After a successful terminal result, the host closes the agent's input and
+gives it the existing drain budget to exit. The host still confirms that
+the job drains and records the observed OS exit status. If the process
+remains alive at the deadline, the host terminates the job. Explicit Stop
+and owner loss can force termination immediately.
 
 ### Write-folder change witness (decision 88)
 

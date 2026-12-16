@@ -2060,6 +2060,165 @@ fn acp_transfer_preserves_frozen_attachment_and_denies_only_on_human_answer() {
     );
 }
 
+#[test]
+fn copilot_tool_activity_acknowledges_without_completing_the_prompt() {
+    let admitted = Instant::now();
+    let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-tool-only", admitted);
+    let mut outcomes = Vec::new();
+    // Drive the same host input dispatch with an injected clock and queued ACP frames.
+    advance_copilot_fixture(&mut turn, admitted, &mut outcomes, |frame| {
+        frame["params"]["update"]["sessionUpdate"] == "tool_call"
+    });
+    assert!(
+        turn.acknowledged,
+        "same-session tool work acknowledges the prompt"
+    );
+    turn.tick(admitted + ACK_LIMIT, &mut outcomes);
+    assert_eq!(turn.snapshot.phase, Phase::Acknowledged);
+    assert!(turn.snapshot.terminal_kind.is_none());
+    turn.stop(admitted + ACK_LIMIT, false, &mut outcomes);
+    assert!(matches!(
+        turn.snapshot.terminal_kind,
+        Some(Terminal::Cancelled)
+    ));
+}
+
+#[test]
+fn copilot_completed_turn_closes_input_before_terminating_job() {
+    let admitted = Instant::now();
+    let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-eof", admitted);
+    let mut outcomes = Vec::new();
+    advance_copilot_fixture(&mut turn, admitted, &mut outcomes, |frame| {
+        frame["result"]["stopReason"] == "end_turn"
+    });
+    assert!(matches!(
+        turn.snapshot.terminal_kind,
+        Some(Terminal::Completed)
+    ));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exit = None;
+    while turn.drain_deadline.is_some() {
+        turn.poll_drain(admitted, |link| {
+            let drained = link.drain();
+            exit = link.observed_exit().or(exit);
+            drained
+        });
+        assert!(
+            Instant::now() < deadline,
+            "fixture did not exit on stdin EOF"
+        );
+        thread::yield_now();
+    }
+    assert!(
+        matches!(
+            exit,
+            Some(airk_core::agent_assist::receipt::Termination::Exit { code: 0 })
+        ),
+        "expected the stand-in's natural exit status, got {exit:?}"
+    );
+    assert_eq!(turn.snapshot.stop_status, StopStatus::Stopped);
+}
+
+#[test]
+fn copilot_silent_prompt_expires_with_actionable_feedback() {
+    let admitted = Instant::now();
+    let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-silent", admitted);
+    let mut outcomes = Vec::new();
+    advance_copilot_fixture(&mut turn, admitted, &mut outcomes, |frame| {
+        frame["result"]["sessionId"].is_string()
+    });
+    assert!(turn.fenced && !turn.acknowledged);
+    turn.tick(admitted + ACK_LIMIT, &mut outcomes);
+    assert_eq!(turn.snapshot.phase, Phase::Uncertain);
+    assert!(matches!(
+        turn.snapshot.uncertain_reason,
+        Some(Uncertain::VendorAckMissing)
+    ));
+    let failure = turn.snapshot.agent_failure.as_ref().unwrap();
+    assert!(failure.message.contains("did not acknowledge"));
+    assert!(failure.recovery.contains("Run \"copilot\""));
+}
+
+#[test]
+fn copilot_completed_turn_still_terminates_job_at_deadline_or_stop() {
+    for stop in [false, true] {
+        let admitted = Instant::now();
+        let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-stubborn", admitted);
+        let mut outcomes = Vec::new();
+        advance_copilot_fixture(&mut turn, admitted, &mut outcomes, |frame| {
+            frame["result"]["stopReason"] == "end_turn"
+        });
+        let deadline = turn.drain_deadline.unwrap();
+        turn.poll_drain(admitted, |_| {
+            panic!("host terminated before the drain deadline")
+        });
+        assert_eq!(turn.snapshot.stop_status, StopStatus::Stopping);
+        let now = if stop {
+            turn.stop(admitted, false, &mut outcomes);
+            admitted
+        } else {
+            deadline
+        };
+        let wait = Instant::now() + Duration::from_secs(3);
+        while turn.drain_deadline.is_some() {
+            turn.poll_drain(now, Link::drain);
+            assert!(Instant::now() < wait, "fixture job did not drain");
+            thread::yield_now();
+        }
+        assert_eq!(turn.snapshot.stop_status, StopStatus::Stopped);
+        assert!(matches!(
+            turn.snapshot.terminal_kind,
+            Some(Terminal::Completed)
+        ));
+    }
+}
+
+fn copilot_lifecycle_fixture(role: &str, admitted: Instant) -> (tempfile::TempDir, Turn) {
+    let root = tempfile::tempdir().unwrap();
+    let mut prepared = prepare(root.path(), role);
+    prepared.launch.acp = Some(acp::Client::Copilot);
+    prepared.launch.content = claude::turn_content(&prepared.confirmed);
+    let mut body = start_body(2);
+    body["send"]["adapter_id"] = json!("copilot");
+    let input = serde_json::from_value(body["send"].take()).unwrap();
+    let mut turn = Turn::admit(identity(1), input, prepared, admitted).unwrap();
+    turn.tick(admitted, &mut Vec::new());
+    (root, turn)
+}
+
+fn advance_copilot_fixture(
+    turn: &mut Turn,
+    now: Instant,
+    outcomes: &mut Vec<Value>,
+    until: impl Fn(&Value) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        for event in turn.link.as_ref().unwrap().take_events() {
+            if let Event::Frame(frame) = event {
+                turn.vendor_acp(&frame, now, outcomes);
+                if until(&frame) {
+                    return;
+                }
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fixture ACP frame missing in {:?} (last diagnostic: {:?})",
+            turn.snapshot.phase,
+            turn.link
+                .as_ref()
+                .and_then(Link::take_diagnostic)
+                .map(|diagnostic| {
+                    diagnostic
+                        .feedback(&turn.input.adapter_id, &turn.cwd)
+                        .message
+                })
+        );
+        thread::yield_now();
+    }
+}
+
 fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str) {
     let init = fixture_frame(input).unwrap();
     assert_eq!(init["method"], "initialize");
@@ -2093,9 +2252,22 @@ fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str
             .2
             .attachment_bytes()
     );
+    if role == "acp-matrix-silent" {
+        let _ = fixture_frame(input);
+        return;
+    }
+    if role == "acp-matrix-tool-only" {
+        send(
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,
+                "update":{"sessionUpdate":"tool_call","toolCallId":"read-1","status":"in_progress"},
+            }}),
+        );
+        let _ = fixture_frame(input);
+        return;
+    }
     if role.starts_with("acp-matrix-") {
         let text = match role {
-            "acp-matrix-answer" => MATRIX_ANSWER,
+            "acp-matrix-answer" | "acp-matrix-eof" | "acp-matrix-stubborn" => MATRIX_ANSWER,
             "acp-matrix-stop" => MATRIX_PROGRESS,
             _ => {
                 send(
@@ -2126,6 +2298,14 @@ fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str
             let _ = fixture_frame(input);
         } else {
             send(reply(&prompt["id"], json!({"stopReason":"end_turn"})));
+            if role == "acp-matrix-eof" {
+                assert!(fixture_frame(input).is_none());
+            }
+            if role == "acp-matrix-stubborn" {
+                loop {
+                    thread::park();
+                }
+            }
         }
         return;
     }

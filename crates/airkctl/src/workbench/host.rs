@@ -1526,6 +1526,7 @@ struct Turn {
     acknowledged: bool,
     ack_deadline: Instant,
     drain_deadline: Option<Instant>,
+    awaiting_clean_exit: bool,
     events: VecDeque<(usize, Value)>,
     event_bytes: usize,
     sequence: u32,
@@ -1607,6 +1608,7 @@ impl Turn {
             acknowledged: false,
             ack_deadline: now + startup_limit,
             drain_deadline: None,
+            awaiting_clean_exit: false,
             events: VecDeque::new(),
             event_bytes: 0,
             sequence: 0,
@@ -1953,13 +1955,18 @@ impl Turn {
                 && now >= self.ack_deadline
             {
                 self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
-            } else if self.drain_deadline.is_none()
-                && (self
+            } else if self.drain_deadline.is_none() {
+                if self
                     .interrupt_deadline
                     .is_some_and(|deadline| now >= deadline)
-                    || (!self.acknowledged && now >= self.ack_deadline && self.link.is_some()))
-            {
-                self.lost(now, outcomes);
+                {
+                    self.lost(now, outcomes);
+                } else if !self.acknowledged && now >= self.ack_deadline && self.link.is_some() {
+                    if self.fenced {
+                        self.publish_failure_with(agent_feedback::acknowledgement_timeout);
+                    }
+                    self.lost(now, outcomes);
+                }
             }
         }
         self.poll_drain(now, Link::drain);
@@ -1967,6 +1974,17 @@ impl Turn {
 
     fn poll_drain(&mut self, now: Instant, confirm: impl FnOnce(&mut Link) -> bool) {
         if let Some(deadline) = self.drain_deadline {
+            if self.awaiting_clean_exit
+                && now < deadline
+                && let Some(link) = &mut self.link
+            {
+                // Discard shutdown output after the final result so a full
+                // pipe cannot block the child from exiting.
+                drop(link.take_events());
+                if link.observed_exit().is_none() {
+                    return;
+                }
+            }
             // A stdio setup failure can happen after the process joined its job.
             // Keep the independent containment witness until drain is proven.
             let outer_drained = self
@@ -2067,7 +2085,7 @@ impl Turn {
                 {
                     self.snapshot.phase = Phase::Terminal;
                     self.snapshot.terminal_kind = Some(Terminal::Cancelled);
-                    self.begin_drain(now, outcomes);
+                    self.begin_drain(now, outcomes, false);
                 } else {
                     self.lost(now, outcomes);
                 }
@@ -2396,7 +2414,7 @@ impl Turn {
         if !failed && self.child_job.is_some() && self.interrupt_deadline.is_none() {
             self.changed();
         } else {
-            self.begin_drain(now, outcomes);
+            self.begin_drain(now, outcomes, !failed);
         }
     }
 
@@ -2476,7 +2494,7 @@ impl Turn {
         self.snapshot.phase = Phase::Terminal;
         self.snapshot.terminal_kind = Some(Terminal::Refused);
         self.event(json!({"kind":"output","text":format!("{message}\n")}));
-        self.begin_drain(now, outcomes);
+        self.begin_drain(now, outcomes, false);
     }
 
     fn vendor_codex(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) {
@@ -2563,7 +2581,7 @@ impl Turn {
                 }
                 self.snapshot.phase = Phase::Terminal;
                 self.snapshot.terminal_kind = Some(terminal);
-                self.begin_drain(now, outcomes);
+                self.begin_drain(now, outcomes, matches!(terminal, Terminal::Completed));
             }
             codex::Update::Diagnostic(issue) => self.remember_diagnostic(issue),
             codex::Update::Failure(issue) => {
@@ -2771,6 +2789,10 @@ impl Turn {
     }
 
     fn publish_failure(&mut self) {
+        self.publish_failure_with(agent_feedback::without_diagnostic);
+    }
+
+    fn publish_failure_with(&mut self, fallback: fn() -> agent_feedback::Diagnostic) {
         if self.snapshot.agent_failure.is_some() {
             return;
         }
@@ -2780,7 +2802,7 @@ impl Turn {
                 terminal
             }
             (Some(message), _) | (None, Some(message)) => message,
-            (None, None) => agent_feedback::without_diagnostic(),
+            (None, None) => fallback(),
         };
         let failure = diagnostic.feedback(&self.input.adapter_id, &self.cwd);
         self.record_failure(failure);
@@ -2822,7 +2844,7 @@ impl Turn {
                 self.snapshot.terminal_kind = Some(Terminal::Failed);
             }
         }
-        self.begin_drain(now, outcomes);
+        self.begin_drain(now, outcomes, false);
     }
 
     fn revoke_evidence(&mut self) {
@@ -2844,7 +2866,11 @@ impl Turn {
         if let Some(children) = &mut self.children {
             children.stop_all(now, owner_lost, outcomes);
         }
-        if self.drain_deadline.is_some() || (self.interrupt_deadline.is_some() && !owner_lost) {
+        if self.drain_deadline.is_some() {
+            self.awaiting_clean_exit = false;
+            return;
+        }
+        if self.interrupt_deadline.is_some() && !owner_lost {
             return;
         }
         if !owner_lost && !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal) {
@@ -2892,7 +2918,7 @@ impl Turn {
                 self.snapshot.terminal_kind = Some(Terminal::Cancelled);
             }
         }
-        self.begin_drain(now, outcomes);
+        self.begin_drain(now, outcomes, false);
     }
 
     fn retire_permissions(&mut self, outcomes: &mut Vec<Value>) {
@@ -2908,8 +2934,16 @@ impl Turn {
         }
     }
 
-    fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+    fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>, completed: bool) {
         self.revoke_evidence();
+        if completed
+            && self.interrupt_deadline.is_none()
+            && self.drain_deadline.is_none()
+            && let Some(link) = &mut self.link
+        {
+            link.close_input();
+            self.awaiting_clean_exit = true;
+        }
         self.retire_permissions(outcomes);
         self.interrupt_deadline = None;
         self.prepared = None;

@@ -567,13 +567,13 @@ impl Session {
                         }
                     }
                     Some("tool_call" | "tool_call_update")
-                        if self.client == Client::Antigravity
-                            && self.stage == Stage::Prompt
+                        if self.stage == Stage::Prompt
+                            && self.prompt_id >= PROMPT
                             && frame.get("id").is_none()
                             && update["toolCallId"].as_str().is_some_and(valid_id) =>
                     {
-                        // Antigravity can report tool work before any answer text. This
-                        // acknowledges the prompt; its correlated reply still ends it.
+                        // Tool activity can arrive before answer text. Only the
+                        // correlated prompt reply can complete the turn.
                         Update::ToolProgress
                     }
                     Some("current_mode_update") if !self.client.uses_full_access_bypass(mode) => {
