@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run the console while its private I4 owner changes an index and a window grant."""
+"""Check the console across private I4 publication and catalog changes."""
 import json
 import os
 from pathlib import Path
@@ -47,11 +47,14 @@ def exercise(client, control, source, rendezvous):
             env=environment,
         )
     try:
+        def type_text(text, *, prefix=""):
+            type_and_observe(child, 120, text, prefix=prefix, interval=0.1)
+
         def run(line, expected):
             verb = line.split(maxsplit=1)[0]
             assert verb in {"/search", "/draft", "/evidence", "/send", "SEND", "/preview", "/excerpt", "/more"}
             (rendezvous / "driver-step.txt").write_text(verb, encoding="ascii")
-            submit_typed(child, 120, line)
+            submit_typed(child, 120, line, interval=0.1)
             if expected:
                 return wait_for(child, 120, expected, empty_composer=True)
 
@@ -90,7 +93,7 @@ def exercise(client, control, source, rendezvous):
             return "SEND " + challenge[1]
 
         wait_for(child, 120, "Fictional Project")
-        type_and_observe(child, 120, "3")
+        type_text("3")
         key(win32con.VK_RETURN)
         wait_for(child, 120, "Intended write folder")
         run("/search settlement", "Indexed passages")
@@ -101,7 +104,7 @@ def exercise(client, control, source, rendezvous):
         wait_for(child, 120, "> x")
         key(win32con.VK_F1)
         wait_for(child, 120, "Type to filter", heading="Commands")
-        type_and_observe(child, 120, "exc")
+        type_text("exc")
         wait_for_composer(child, "exc")
         # Only terminate the isolated owner under this driver’s own foreground client.
         image = fixture_client_image(client, Path(control).resolve(strict=True).parent)
@@ -120,7 +123,7 @@ def exercise(client, control, source, rendezvous):
             (rendezvous / "reconnect-released").touch()
             frame = wait_for(child, 120, "Press F5 to review the draft.")
             assert "> exc" in frame
-            type_and_observe(child, 120, "e", prefix="exc")
+            type_text("e", prefix="exc")
             key(win32con.VK_BACK)
             wait_for_composer(child, "exc")
             (rendezvous / "reconnected-with-service-held.txt").write_text(frame, encoding="utf-8")
@@ -221,27 +224,59 @@ def exercise(client, control, source, rendezvous):
         def refusals(rows):
             return [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
 
-        # The prefix is already painted when the fixture revokes this grant.
-        (rendezvous / "driver-step.txt").write_text("/excerpt", encoding="ascii")
-        type_and_observe(child, 120, "/exc")
+        expected = ["workbench_preview_required"]
+        (rendezvous / "driver-step.txt").write_text("other-project", encoding="ascii")
+        type_text("/exc")
         wait_for_composer(child, "/exc")
-        observe(child, rendezvous, "scope")
-        expected = ["workbench_preview_required", "scoped_read_unavailable"]
-        await_receipt(lambda rows: refusals(rows) == expected, "Missing idle scope refusal")
-        wait_for(child, 120, "Run /search to refresh this query.")
-        wait_for_composer(child, "/exc")
-        type_and_observe(child, 120, "erpt 1", prefix="/exc")
+        before_other = len(documents())
+        observe(child, rendezvous, "other-project")
+        type_text("erpt 1", prefix="/exc")
+        unchanged = wait_for_composer(child, "/excerpt 1")
+        assert "Indexed passages" in unchanged and "Query: settlement" in unchanged
+        assert "scope changed" not in unchanged and refusals(documents()) == expected
+        key(win32con.VK_F2)
+        kept = await_receipt(
+            lambda rows: next((row for row in rows[before_other:] if "hit" in row and "origin" in row), None),
+            "An unrelated project change prevented the existing passage from opening",
+        )
+        assert kept["origin"]["source_relative_path"] == recorded["origin"]["source_relative_path"]
+        assert not any(row.get("structuredContent", {}).get("ranking") for row in documents()[before_other:])
+        assert refusals(documents()) == expected
+
+        run("/search", "Indexed passages")
+        (rendezvous / "driver-step.txt").write_text("narrowed-project", encoding="ascii")
+        type_text("/excerpt 1")
         wait_for_composer(child, "/excerpt 1")
-        assert refusals(documents()) == expected, "The partial command ran without F2"
+        before_narrowing = len(documents())
+        observe(child, rendezvous, "narrowed-project")
+        key(win32con.VK_F2)
+        notice = wait_for(child, 120, "Evidence items dropped: 2. Draft kept. Run /search again.")
+        assert "Project folders or read scope changed." in notice
+        assert "Added:" in notice and "Removed:" in notice
+        assert composer_echo(notice) == "/excerpt 1"
+        assert not any("hit" in row or row.get("structuredContent", {}).get("ranking")
+                       for row in documents()[before_narrowing:])
+        assert refusals(documents()) == expected
+        (rendezvous / "scope-change.txt").write_text(notice, encoding="utf-8")
+
         key(win32con.VK_F2)
         expected.append("workbench_search_unavailable")
-        await_receipt(lambda rows: refusals(rows) == expected, "The submitted excerpt was not refused once")
+        await_receipt(lambda rows: refusals(rows) == expected, "The removed passage was still selectable")
         run("/more", "Search before selecting a passage")
         expected.append("workbench_search_unavailable")
         await_receipt(lambda rows: refusals(rows) == expected, "Missing continuation refusal")
-        failures = refusals(documents())
-        assert failures == expected, failures
-        (rendezvous / "scope-refusal.txt").write_text(failures[1], encoding="utf-8")
+        assert not any("hit" in row for row in documents()[before_narrowing:])
+
+        before_preview = len(documents())
+        run("/preview", "Outgoing preview")
+        preserved = await_receipt(
+            lambda rows: next((row["result"]["outcome"]["request"] for row in rows[before_preview:]
+                               if row.get("status") == "turn_prepared"
+                               and row["result"]["outcome"]["status"] == "ready"), None),
+            "The draft could not be previewed after narrowing its read scope",
+        )
+        assert preserved["prompt"] == before_drop["prompt"]
+        assert refusals(documents()) == expected, refusals(documents())
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The console failed to close")

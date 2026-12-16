@@ -453,7 +453,7 @@ async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
 }
 
 #[tokio::test]
-async fn console_refuses_stale_passages_after_live_publication_and_catalog_changes() -> Result<()> {
+async fn console_keeps_passages_until_the_project_read_scope_changes() -> Result<()> {
     exercise_console_revision(false).await
 }
 
@@ -466,7 +466,8 @@ async fn console_send_after_delayed_post_claim_observation() -> Result<()> {
 async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
     use crate::common::registry::request;
     use airk_core::{
-        catalog_management::{CatalogOperation, CatalogRequest},
+        catalog_management::{CatalogEntity, CatalogItem, CatalogOperation, CatalogRequest},
+        index_catalog::CatalogRevision,
         service::{JobKind, RequestKey},
     };
     let (install, fixture) = review_fixture(std::env::var_os("AIRK_TEST_I4_CONSOLE"))?;
@@ -558,50 +559,127 @@ async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
     super::management_evidence::publish_job(&fixture, 2, JobKind::Index, [83; 16]).await?;
     fs::write(exchange.join("publication.done"), b"published")?;
 
-    ready(&mut terminal, &exchange, "scope").await?;
-    let ControlResponse::RequestEpoch { namespace, epoch } =
-        request(&fixture.control, ControlMethod::RequestEpoch).await?
-    else {
-        anyhow::bail!("fixture request epoch unavailable")
-    };
-    let mutation = CatalogRequest {
-        caller: Incarnation::from_bytes([84; 16]),
-        key: RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([85; 16]),
-        },
-        expected_catalog_revision: pipe::clock(&fixture.control).await?.revision,
-        operation: CatalogOperation::CreateProject {
-            id: airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes(
-                [86; 16],
-            )),
-            name: "New fixture scope".into(),
-        },
-    };
-    let ControlResponse::CatalogPreview { preview_digest, .. } = request(
+    async fn apply_catalog_change(
+        control: &Path,
+        revision: CatalogRevision,
+        nonce: u8,
+        operation: CatalogOperation,
+    ) -> Result<()> {
+        let ControlResponse::RequestEpoch { namespace, epoch } =
+            request(control, ControlMethod::RequestEpoch).await?
+        else {
+            anyhow::bail!("fixture request epoch unavailable")
+        };
+        let mutation = CatalogRequest {
+            caller: Incarnation::from_bytes([84; 16]),
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([nonce; 16]),
+            },
+            expected_catalog_revision: revision,
+            operation,
+        };
+        let ControlResponse::CatalogPreview { preview_digest, .. } = request(
+            control,
+            ControlMethod::CatalogPreview {
+                request: mutation.clone(),
+            },
+        )
+        .await?
+        else {
+            anyhow::bail!("fixture catalog change did not preview")
+        };
+        let response = request(
+            control,
+            ControlMethod::CatalogApply {
+                request: mutation,
+                preview_digest,
+            },
+        )
+        .await?;
+        ensure!(
+            matches!(response, ControlResponse::CatalogApplied { .. }),
+            "fixture catalog change did not apply: {}",
+            serde_json::to_string(&response)?
+        );
+        Ok(())
+    }
+
+    ready(&mut terminal, &exchange, "other-project").await?;
+    apply_catalog_change(
         &fixture.control,
-        ControlMethod::CatalogPreview {
-            request: mutation.clone(),
-        },
-    )
-    .await?
-    else {
-        anyhow::bail!("catalog scope change did not preview")
-    };
-    let response = request(
-        &fixture.control,
-        ControlMethod::CatalogApply {
-            request: mutation,
-            preview_digest,
+        pipe::clock(&fixture.control).await?.revision,
+        85,
+        CatalogOperation::CreateProject {
+            id: QueryProjectId::from_identity(Incarnation::from_bytes([86; 16])),
+            name: "Unrelated fixture project".into(),
         },
     )
     .await?;
+    fs::write(
+        exchange.join("other-project.done"),
+        b"unrelated project created",
+    )?;
+
+    ready(&mut terminal, &exchange, "narrowed-project").await?;
+    let revision = pipe::clock(&fixture.control).await?.revision;
+    let project_id = fixture.projects[2];
+    let index_id = fixture.indexes[2];
+    let read_catalog = |entity| {
+        request(
+            &fixture.control,
+            ControlMethod::CatalogDetail {
+                entity,
+                expected_catalog_revision: Some(revision),
+            },
+        )
+    };
+    let ControlResponse::CatalogDetail { detail, .. } =
+        read_catalog(CatalogEntity::Project { id: project_id }).await?
+    else {
+        anyhow::bail!("fixture Project did not resolve")
+    };
+    let Some(CatalogItem::Project(project)) = detail.item else {
+        anyhow::bail!("fixture Project is absent")
+    };
+    let ControlResponse::CatalogDetail { detail, .. } = read_catalog(CatalogEntity::Membership {
+        project_id,
+        index_id,
+    })
+    .await?
+    else {
+        anyhow::bail!("fixture membership did not resolve")
+    };
+    let Some(CatalogItem::Membership(mut membership)) = detail.item else {
+        anyhow::bail!("fixture membership is absent")
+    };
+    let [root] = membership.scope.as_mut_slice() else {
+        anyhow::bail!("expected one source root in the original membership")
+    };
     ensure!(
-        matches!(response, ControlResponse::CatalogApplied { .. }),
-        "catalog scope change did not apply"
+        root.path.is_empty(),
+        "expected read access to the whole source root"
     );
-    fs::write(exchange.join("scope.done"), b"catalog advanced")?;
+    // Keep the index readable, but withdraw access to api/relationship.ts.
+    root.path = "impl".into();
+    let previous_membership_revision = membership.revision;
+    membership.revision = previous_membership_revision.next()?;
+    apply_catalog_change(
+        &fixture.control,
+        revision,
+        87,
+        CatalogOperation::SetMembership {
+            expected_membership_revision: Some(previous_membership_revision),
+            expected_scope_revision: project.scope_revision,
+            membership,
+        },
+    )
+    .await?;
+    fs::write(
+        exchange.join("narrowed-project.done"),
+        b"membership narrowed to impl",
+    )?;
     let deadline = Instant::now() + Duration::from_secs(40);
     loop {
         if let Some(status) = terminal.child.try_wait()? {
@@ -615,12 +693,11 @@ async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
         ensure!(Instant::now() < deadline, "terminal verification timed out");
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
-    let scope_refusal = fs::read_to_string(exchange.join("scope-refusal.txt"))?;
+    let scope_change = fs::read_to_string(exchange.join("scope-change.txt"))?;
     ensure!(
-        scope_refusal == "scoped_read_unavailable",
-        "unexpected stale window refusal: {scope_refusal}"
+        scope_change.contains("Draft kept. Run /search again."),
+        "missing scope-change notice: {scope_change}"
     );
-    eprintln!("Console refused the superseded window using {scope_refusal}");
     for entry in fs::read_dir(&exchange)? {
         let entry = entry?;
         if entry

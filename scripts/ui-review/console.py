@@ -151,14 +151,17 @@ def paste_input(text):
     write_input([record for character in text for record in key_records(0, character, 0)])
 
 
-def type_and_observe(child, width, text, *, prefix=""):
+def type_and_observe(child, width, text, *, prefix="", interval=0.0):
     """Type into the displayed composer and wait for each printable edit."""
     for length, letter in enumerate(text, 1):
         key(0, letter)
-        if not letter.isspace():
-            entered = prefix + text[:length]
+        if not letter.isspace() or interval:
+            entered = (prefix + text[:length]).rstrip()
+            next_key_at = time.monotonic() + interval
 
             def visible(frame):
+                if time.monotonic() < next_key_at:
+                    return False
                 composer = composer_echo(frame) or ""
                 if len(entered) <= 32:
                     return composer == entered
@@ -167,8 +170,8 @@ def type_and_observe(child, width, text, *, prefix=""):
             wait_for(child, width, visible)
 
 
-def submit_typed(child, width, text):
-    type_and_observe(child, width, text)
+def submit_typed(child, width, text, *, interval=0.0):
+    type_and_observe(child, width, text, interval=interval)
     key(win32con.VK_RETURN if text.startswith("/") else win32con.VK_F2)
 
 

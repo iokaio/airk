@@ -1267,11 +1267,32 @@ fn current_ctl_routed(
     Ok(command.output()?)
 }
 
+/// The project-bound evidence tools exercised by the parity cases below.
+fn project_evidence_read(tool: &str) -> bool {
+    matches!(
+        tool,
+        "airk_parse"
+            | "airk_search"
+            | "airk_list_files"
+            | "airk_read_file"
+            | "airk_file_info"
+            | "airk_outline"
+            | "airk_symbols"
+            | "airk_imports"
+            | "airk_document_facts"
+            | "airk_code_facts"
+            | "airk_relationships"
+            | "airk_references"
+            | "airk_context"
+    )
+}
+
 fn current_assert_tool(
     expected: (airk_core::service::ControlResponse, u64),
     actual: Output,
     local_help: bool,
     workbench_projection: bool,
+    project_read: bool,
     label: &str,
 ) -> anyhow::Result<bool> {
     use airk_core::service::ControlResponse;
@@ -1279,6 +1300,14 @@ fn current_assert_tool(
     use anyhow::Context;
     let finished = current_unix_ms()?;
     let (expected, started) = expected;
+    let missing_scope = || {
+        ErrorLine::new(
+            ExitClass::Refused,
+            "scoped_read_unavailable",
+            false,
+            "Select the evidence scope with --index, --set or --workspace. A service registration alone does not select indexed evidence.",
+        )
+    };
     let error = match expected {
         ControlResponse::ToolResult { result } => {
             assert_eq!(
@@ -1301,6 +1330,14 @@ fn current_assert_tool(
                 .as_str()
                 .or_else(|| body["code"].as_str());
             if result["isError"] == true
+                && project_read
+                && !workbench_projection
+                && body["error"]["code"] == "scoped_read_unavailable"
+            {
+                let mut line = missing_scope();
+                line.native = Some(body["error"].clone());
+                Some(line)
+            } else if result["isError"] == true
                 && code == Some("scoped_read_unavailable")
                 && (workbench_projection || body["error"]["query_submitted"] == false)
             {
@@ -1344,7 +1381,15 @@ fn current_assert_tool(
                 actual.stdout.is_empty(),
                 "{label}: refusal fabricated stdout"
             );
-            Some(airkctl::service::refusal(&other))
+            Some(
+                if project_read
+                    && matches!(&other, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
+                {
+                    missing_scope()
+                } else {
+                    airkctl::service::refusal(&other)
+                },
+            )
         }
     };
     if let Some(error) = error {
@@ -1975,6 +2020,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
                 current_ctl_routed(&service.control, routed, &flags, &line)?,
                 help,
                 false,
+                name == "project" && project_evidence_read(tool),
                 &format!("{name} {tool}"),
             )?;
             if name != "project" && *tool != "help" {
@@ -2004,6 +2050,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
                 &["tools", "call", "help", "--args", &text],
             )?,
             true,
+            false,
             false,
             "unselected help",
         )?;
@@ -2228,6 +2275,7 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
                 current_ctl_routed(&service.control, routed, &flags, &line)?,
                 help,
                 matches!(line[0], "search" | "find" | "related" | "read-document"),
+                routed.is_none() && project_evidence_read(tool),
                 &format!("{label} {line:?}"),
             )?);
             compared += 1;
@@ -2332,6 +2380,7 @@ fn airkctl_resolves_the_project_its_folder_names() -> anyhow::Result<()> {
             current_ctl(&service.control, &flags, &line)?,
             false,
             false,
+            project_evidence_read(tool),
             &format!("folder resolution {line:?}"),
         )?;
     }
