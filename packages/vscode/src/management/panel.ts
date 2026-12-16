@@ -581,11 +581,13 @@ export class ManagementController implements vscode.Disposable {
 
     private async saveAgentDefault(receipt: string): Promise<void> {
         const review = this.agentDefaultReview;
+        // Only these IDs are saved. A change to another project gives the same choice a newer catalog revision.
+        const chosen = ({ namespace, index_ids, project_ids }: Partial<NonNullable<ReturnType<WindowScope['managementSelection']>>> = {}) => ({ namespace, index_ids, project_ids });
         if (this.disposed || this.state.screen !== 'agents' || !review || review.receipt !== receipt
             || this.state.agentDefaultOffer?.state !== 'available') return;
         if (!this.agentWritesAvailable() || !this.agentFolders().includes(review.folder)
             || review.install !== this.airkctl.installation?.pointer.install_id
-            || !isDeepStrictEqual(review.selection, this.host.windowScope.managementSelection())) {
+            || !isDeepStrictEqual(chosen(review.selection), chosen(this.host.windowScope.managementSelection()))) {
             this.state = { ...this.state, agentDefaultOffer: { receipt, state: 'changed' } };
             this.sendAll();
             return;

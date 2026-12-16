@@ -323,7 +323,7 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
 
 function SourceChange(props: { index: Rec; revision: number; sources: readonly Item[]; policy: Rec | null; resolvedSource?: string;
   /** The exclusion that Remove exclusion… was chosen for. */
-  exclusion?: string; onApplied: (result: Rec) => void; onCancel(): void }): JSX.Element {
+  exclusion?: string; onChanged(): void; onApplied: (result: Rec) => void; onCancel(): void }): JSX.Element {
   const [mode, setMode] = useState<'add_root' | 'remove_root' | 'trim_path' | 'unblock_path'>(props.exclusion ? 'unblock_path' : 'add_root');
   const [picking, setPicking] = useState(false);
   const [alias, setAlias] = useState('');
@@ -423,7 +423,8 @@ function SourceChange(props: { index: Rec; revision: number; sources: readonly I
         disabled={change === null}
         why={mode === 'add_root' ? 'Enter a name and a folder first.' : 'Choose what to change first.'}
         draftOperation={OPS.catalogSourceDraft}
-        makeDraft={() => (change === null ? null : body.sourceDraft(props.revision, indexId, change))}
+        about={[{ kind: 'index', value: props.index }]} revision={props.revision} onChanged={props.onChanged}
+        makeDraft={(at = props.revision) => (change === null ? null : body.sourceDraft(at ?? props.revision, indexId, change))}
         extract={(result) => fromDraft(result)}
         confirm={indexName(props.index)}
         applyLabel="Apply source change"
@@ -503,7 +504,7 @@ function PendingSource(props: { indexId: string; name: string; original?: string
   );
 }
 
-function RetireIndex(props: { index: Rec; revision: number; onApplied: () => void }): JSX.Element {
+function RetireIndex(props: { index: Rec; revision: number; onChanged(): void; onApplied: () => void }): JSX.Element {
   const [evidence, runEvidence] = useCall();
   const indexId = text(props.index.id);
   const read = evidence.phase === 'done' && evidence.result.kind === 'ok';
@@ -538,7 +539,8 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
         why="Check what will change first."
         evidence={read ? historicalReply(evidence) : undefined}
         draftOperation={OPS.catalogSourceDraft}
-        makeDraft={() => body.sourceDraft(props.revision, indexId, { operation: 'retire_index' })}
+        about={[{ kind: 'index', value: props.index }]} revision={props.revision} onChanged={props.onChanged}
+        makeDraft={(at = props.revision) => body.sourceDraft(at ?? props.revision, indexId, { operation: 'retire_index' })}
         extract={(result) => fromDraft(result)}
         confirm={indexName(props.index)}
         applyLabel="Retire index"
@@ -931,7 +933,7 @@ export function IndexDetail(props: {
       </Panel>
       {editing && <Panel title="Edit sources">
         <SourceChange key={editing.exclusion ?? ''} index={index} revision={revision} sources={sources.rows ?? []} policy={policy?.policy ?? null}
-          exclusion={editing.exclusion} resolvedSource={resolvedSource} onCancel={() => setEditing(null)} onApplied={result => {
+          exclusion={editing.exclusion} resolvedSource={resolvedSource} onChanged={props.onChanged} onCancel={() => setEditing(null)} onApplied={result => {
             const id = str(rec(result.receipt)?.operation_id);
             if (id !== null && isIncarnation(id)) setSourceChange(id);
             changing.current = true;
@@ -951,11 +953,12 @@ export function IndexDetail(props: {
           <div class="row"><Field label="New name" value={newName} onInput={setNewName} />
           <ReviewedChange reviewLabel="Review rename" disabled={newName.trim() === ''} why="Enter a new name first."
             draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Rename index" onApplied={props.onChanged}
-            makeDraft={() => previewOf(revision, { operation: 'rename_index', id: props.id,
+            about={[{ kind: 'index', value: index }]} revision={revision} onChanged={props.onChanged}
+            makeDraft={(at = revision) => previewOf(at, { operation: 'rename_index', id: props.id,
               expected_definition_revision: num(index.definition_revision), name: newName.trim() })} /></div>
         </div>
       </Panel>
-      <MoreDetails name="Advanced"><RetireIndex index={index} revision={revision} onApplied={props.onChanged} /></MoreDetails>
+      <MoreDetails name="Advanced"><RetireIndex index={index} revision={revision} onChanged={props.onChanged} onApplied={props.onChanged} /></MoreDetails>
       <MoreDetails><SettingCheck project={binding} name={name} /></MoreDetails>
     </section>
   </>;

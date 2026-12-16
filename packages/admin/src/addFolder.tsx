@@ -10,7 +10,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { browse, FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { Field, Outcome, Panel, useCall, type CallState } from './render';
-import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, noRecord, uncheckable, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, ReviewHint, ReceiptHint } from './catalogChange';
+import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, noRecord, uncheckable, historicalReply, collectionFrom, folderName, parseAdditional, aliasFor, catalogMovedIn, recheckItems, ReviewHint, ReceiptHint } from './catalogChange';
 import { useIndexStatuses, useKeptPages } from './catalogList';
 import { indexActivity } from './indexStatus';
 import { IndexingLine } from './indexPage';
@@ -22,7 +22,7 @@ import { currentSession } from './session';
 /** Readable reasons for definitive setup refusals. */
 const SETUP_FAILURES: Record<string, string> = {
   index_name_conflict: 'An existing index already uses this name. Choose a different name.',
-  catalog_revision_changed: 'Your indexes changed after this review. Review the setup again.',
+  catalog_revision_changed: 'A project or an index was changed after this review, so nothing was added. Run the review again.',
   index_setup_already_registered: 'This storage folder already belongs to an index. Look for it in Indexes and sources.',
   index_setup_path_missing: 'A folder does not exist. Check the folder to index and the index storage folder, or use Browse….',
   index_setup_paths_overlap: 'These source and storage locations overlap. Choose separate locations and review the new paths.',
@@ -191,7 +191,8 @@ export function SetupIndex(props: Ways & {
   const [sentToken, setSentToken] = useState<string>();
   const reviewExpired = props.keepSetupOnReconnect && draftSession.current !== session
     && observedDraft.phase !== 'idle' && !sentToken;
-  const draft: CallState = reviewExpired ? { phase: 'idle' } : observedDraft;
+  const [preparing, setPreparing] = useState(false);
+  const draft: CallState = reviewExpired ? { phase: 'idle' } : preparing ? { phase: 'pending', operation: OPS.catalogIndexSetupDraft } : observedDraft;
   const [cancelled, setCancelled] = useState(false);
   const reviewControl = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (cancelled) reviewControl.current?.focus(); }, [cancelled]);
@@ -273,10 +274,10 @@ export function SetupIndex(props: Ways & {
     if (!sessionCurrent()) return;
     draftSession.current = session;
     setSentToken(undefined);
-    void runDraft(
+    const run = (revision: number) => runDraft(
       OPS.catalogIndexSetupDraft,
       body.indexSetupDraft({
-        expected_catalog_revision: props.revision,
+        expected_catalog_revision: revision,
         name: name.trim(),
         primary_root: primary.trim(),
         data_root: root,
@@ -285,6 +286,13 @@ export function SetupIndex(props: Ways & {
         setup_watch: watch,
       }),
     );
+    setPreparing(true);
+    try {
+      if (!catalogMovedIn(await run(props.revision)) || !sessionCurrent()) return;
+      // The new folder depends on nothing that changed, so its review goes out again at the current revision.
+      const check = await recheckItems([], props.revision);
+      if (check.found === 'same' && sessionCurrent()) await run(check.revision);
+    } finally { setPreparing(false); }
   };
   const result = okResult(draft);
   const draftValue = rec(result?.draft);

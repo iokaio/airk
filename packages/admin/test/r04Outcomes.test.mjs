@@ -338,7 +338,7 @@ test('setup Apply displays definitive refusal reasons', async () => {
     ['index_name_conflict', /An existing index already uses this name/,
       { status: 'catalog_index_name_conflict', code: 'index_name_conflict', index_id: indexId }],
     ['index_setup_already_registered', /storage folder already belongs to an index/],
-    ['catalog_revision_changed', /indexes changed after this review/],
+    ['catalog_revision_changed', /A project or an index was changed after this review, so nothing was added/],
     ['index_setup_storage_occupied', /already holds other files/],
   ]) {
     const f = host();

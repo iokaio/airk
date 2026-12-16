@@ -5,7 +5,7 @@ import { type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
 import { observeBrowserIndexStatus, type CallResult } from './api';
-import { describe, fromPreview, indexName, num, previewOf, ReviewedChange, str, text, ui, type Rec } from './catalogChange';
+import { describe, fromPreview, indexName, num, previewOf, ReviewedChange, type Reviewed, str, text, ui, type Rec } from './catalogChange';
 import { indexedFiles, IndexState, sourceFolder, indexTarget, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
 import { type Item } from './catalogRequests';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
@@ -26,6 +26,8 @@ export function OpenWorkbench({ entry, project }: { entry: WorkbenchEntry; proje
   return 'href' in entry ? <a class="admin-action" href={entry.href(project)}>Open Workbench</a>
     : <button type="button" onClick={() => entry.open(project || undefined)}>Open Workbench</button>;
 }
+
+const asProject = (project: ProjectRow): Reviewed => ({ kind: 'project', value: project.value });
 
 type ProjectRow = { id: string; name: string; value: Rec; indexes: Rec[] };
 
@@ -59,8 +61,8 @@ export function readinessLine(members: readonly { id: string; name: string }[], 
   return [`${ready} of ${plural(members.length)} ${members.length === 1 ? 'is' : 'are'} ready to search.`, ...waiting].join(' ');
 }
 
-function CreateProject({ revision, onCreated, onCancel }: {
-  revision: number | null; onCreated(id: string, name: string): void; onCancel(): void;
+function CreateProject({ revision, onChanged, onCreated, onCancel }: {
+  revision: number | null; onChanged(): void; onCreated(id: string, name: string): void; onCancel(): void;
 }): JSX.Element {
   const [name, setName] = useState('');
   const project = useRef({ id: newProjectId(), name: '' }).current;
@@ -70,17 +72,18 @@ function CreateProject({ revision, onCreated, onCancel }: {
       <p class="muted">You choose its indexes next.</p>
       <ReviewedChange reviewLabel="Review new project" disabled={revision === null || name.trim() === ''} why="Enter a name first."
         draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Create project"
-        makeDraft={() => {
+        about={[]} revision={revision} onChanged={onChanged}
+        makeDraft={(at = revision) => {
           project.name = name.trim();
-          return previewOf(revision, { operation: 'create_project', id: project.id, name: project.name });
+          return previewOf(at, { operation: 'create_project', id: project.id, name: project.name });
         }}
         onApplied={() => onCreated(project.id, project.name)} onCancel={onCancel} />
     </div>
   </Panel>;
 }
 
-function AddIndex({ project, indexes, onAdded, onAddFolder, onCancel }: {
-  project: ProjectRow; indexes: readonly Item[]; onAdded(name: string): void; onAddFolder(): void; onCancel(): void;
+function AddIndex({ project, indexes, onChanged, onAdded, onAddFolder, onCancel }: {
+  project: ProjectRow; indexes: readonly Item[]; onChanged(): void; onAdded(name: string): void; onAddFolder(): void; onCancel(): void;
 }): JSX.Element {
   const [indexId, setIndexId] = useState('');
   const [reload, setReload] = useState(0);
@@ -120,7 +123,9 @@ function AddIndex({ project, indexes, onAdded, onAddFolder, onCancel }: {
       <ReviewedChange key={indexId} reviewLabel="Review adding this index" why={indexId ? undefined : 'Choose an index first.'}
         disabled={scope.length === 0 || scopeRevision === null || revision === null}
         draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Add to project" target={`${name} to ${project.name}`}
-        makeDraft={() => scopeRevision === null ? null : previewOf(revision, {
+        about={[asProject(project), ...index ? [{ kind: 'index' as const, value: index.value }] : []]} revision={revision}
+        onChanged={() => { setReload(value => value + 1); onChanged(); }}
+        makeDraft={(at = revision) => scopeRevision === null ? null : previewOf(at, {
           operation: 'set_membership', membership: { project_id: project.id, index_id: indexId, revision: 1, scope },
           expected_scope_revision: scopeRevision, expected_membership_revision: null,
         })}
@@ -129,9 +134,9 @@ function AddIndex({ project, indexes, onAdded, onAddFolder, onCancel }: {
   </Panel>;
 }
 
-function ProjectSettings({ project, members, revision, onBack, onRenamed, onDeleted }: {
+function ProjectSettings({ project, members, revision, onChanged, onBack, onRenamed, onDeleted }: {
   project: ProjectRow; members: readonly string[]; revision: number | null;
-  onBack(): void; onRenamed(name: string): void; onDeleted(): void;
+  onChanged(): void; onBack(): void; onRenamed(name: string): void; onDeleted(): void;
 }): JSX.Element {
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -144,7 +149,8 @@ function ProjectSettings({ project, members, revision, onBack, onRenamed, onDele
         <div class="row"><Field label="New name" value={name} onInput={setName} />
         <ReviewedChange reviewLabel="Review rename" disabled={name.trim() === ''} why="Enter a new name first."
           draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Rename project"
-          makeDraft={() => previewOf(revision, { operation: 'rename_project', id: project.id, expected_definition_revision: definition, name: name.trim() })}
+          about={[asProject(project)]} revision={revision} onChanged={onChanged}
+          makeDraft={(at = revision) => previewOf(at, { operation: 'rename_project', id: project.id, expected_definition_revision: definition, name: name.trim() })}
           onApplied={() => onRenamed(name.trim())} /></div>
       </div>
     </Panel>
@@ -153,7 +159,8 @@ function ProjectSettings({ project, members, revision, onBack, onRenamed, onDele
       <dl class="summary"><dt>Indexes that stay</dt><dd>{members.length ? members.join(', ') : 'None. This project is empty.'}</dd></dl>
       <ReviewedChange auto reviewLabel="Review deletion" draftOperation={OPS.catalogPreview} extract={fromPreview}
         confirm={project.name} applyLabel="Delete project"
-        makeDraft={() => previewOf(revision, { operation: 'delete_project', id: project.id, expected_definition_revision: definition,
+        about={[asProject(project)]} revision={revision} onChanged={onChanged}
+        makeDraft={(at = revision) => previewOf(at, { operation: 'delete_project', id: project.id, expected_definition_revision: definition,
           expected_scope_revision: num(project.value.scope_revision), expected_defaults_revision: num(project.value.defaults_revision) })}
         onApplied={onDeleted} onCancel={() => setDeleting(false)} />
     </Panel> : <Panel title="Delete">
@@ -182,6 +189,8 @@ export function ProjectsPage(props: {
   const [chosen, setChosen] = useState(props.wanted ?? null);
   const [open, setOpen] = useState<Open>({ view: 'project' });
   const [notice, setNotice] = useState('');
+  /** What the open panel is about. */
+  const [subject, setSubject] = useState<{ id: string; name: string; member?: string }>();
   useEffect(() => { if (props.wanted) { setChosen(props.wanted); setOpen({ view: 'project' }); } }, [props.seq, props.wanted]);
   // Another page may have changed the projects since this one was last open.
   const opened = useRef(props.seq);
@@ -211,7 +220,19 @@ export function ProjectsPage(props: {
     refresh();
     props.onChanged?.();
   };
-  const start = (next: Open): void => { setNotice(''); setOpen(next); };
+  const start = (next: Open): void => {
+    setNotice('');
+    setSubject(project && { id: project.id, name: project.name, member: next.view === 'remove' ? members.find(row => row.id === next.index)?.name : undefined });
+    setOpen(next);
+  };
+  // Somebody else can remove what an open panel is about. The panel closes, and never continues with another project.
+  useLayoutEffect(() => {
+    if (!rows || !subject || open.view === 'project' || open.view === 'create') return;
+    const row = rows.find(value => value.id === subject.id);
+    if (row && (open.view !== 'remove' || row.indexes.some(member => member.index_id === open.index))) return;
+    setOpen({ view: 'project' });
+    setNotice(row ? `${subject.member} is no longer in ${subject.name}. Nothing was changed.` : `${subject.name} is no longer in AIRK. Nothing was changed.`);
+  });
   // A panel opened below the page head takes the keyboard with it.
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -231,7 +252,7 @@ export function ProjectsPage(props: {
     <p role="status">Loading projects…</p>
   </Panel></>;
   if (open.view === 'create') return <>{head}<div ref={panel} class="page-panel" tabIndex={-1}>
-    <CreateProject revision={revision} onCancel={() => start({ view: 'project' })}
+    <CreateProject revision={revision} onChanged={refresh} onCancel={() => start({ view: 'project' })}
       onCreated={(id, name) => { setChosen(id); done(`${name} was created. Add an index so that it has something to search.`); }} /></div></>;
   if (!project) return <>{head}
     {notice && <p role="status">{notice}</p>}
@@ -240,7 +261,7 @@ export function ProjectsPage(props: {
       <div class="actions"><button type="button" onClick={props.onAddFolder}>{TERMS.addFolder}</button>
         <button type="button" class="secondary" onClick={() => start({ view: 'create' })}>Create project</button></div>
     </section></>;
-  if (open.view === 'settings') return <ProjectSettings project={project} members={members.map(row => row.name)} revision={revision}
+  if (open.view === 'settings') return <ProjectSettings key={project.id} project={project} members={members.map(row => row.name)} revision={revision} onChanged={refresh}
     onBack={() => start({ view: 'project' })} onRenamed={name => done(`The project is now named ${name}.`)}
     onDeleted={() => { setChosen(null); done(`${project.name} was deleted. Its indexes and their data stay.`); }} />;
   const removing = open.view === 'remove' ? members.find(row => row.id === open.index) : undefined;
@@ -257,13 +278,14 @@ export function ProjectsPage(props: {
       <p role="status">{notice && <>{notice} </>}{readinessLine(members, statuses)}</p>
     </Panel>
     <div ref={panel} class="page-panel" tabIndex={-1}>
-      {open.view === 'add' && <AddIndex project={project} indexes={indexes.rows ?? []} onAddFolder={props.onAddFolder}
+      {open.view === 'add' && <AddIndex project={project} indexes={indexes.rows ?? []} onChanged={refresh} onAddFolder={props.onAddFolder}
         onAdded={name => done(`${name} was added to ${project.name}.`)} onCancel={() => start({ view: 'project' })} />}
       {removing && <Panel title={`Remove ${removing.name} from ${project.name}`}>
         <p>Searches in {project.name} stop reading this index. The index and its data stay, and other projects can still use it.</p>
         <ReviewedChange key={removing.id} auto reviewLabel="Review removal" draftOperation={OPS.catalogPreview} extract={fromPreview}
           confirm={project.name} applyLabel="Remove index" target={`${removing.name} from ${project.name}`}
-          makeDraft={() => previewOf(revision, { operation: 'remove_membership', project_id: project.id, index_id: removing.id,
+          about={[asProject(project)]} revision={revision} onChanged={refresh}
+          makeDraft={(at = revision) => previewOf(at, { operation: 'remove_membership', project_id: project.id, index_id: removing.id,
             expected_scope_revision: num(project.value.scope_revision), expected_membership_revision: num(removing.membership.revision) })}
           onApplied={() => done(`${removing.name} was removed from ${project.name}. The index and its data stay.`)} onCancel={() => start({ view: 'project' })} />
       </Panel>}

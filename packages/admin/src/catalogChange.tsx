@@ -6,10 +6,10 @@ import { h, type ComponentChildren, type JSX } from 'preact';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { TERMS } from '../../ui/src/terms';
 import { presentationComponents } from '../../ui/src/presentation';
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
-import { bindPreparationScope, isUnconfirmedChange, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { bindPreparationScope, call, isUnconfirmedChange, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
 import { currentSession } from './session';
-import { body, OPS, type CatalogRequestBody, type Operation } from './operations';
+import { body, OPS, type CatalogEntity, type CatalogRequestBody, type Operation } from './operations';
 import { joinPath, readableFolderPath } from './folderPicker';
 import { Confirm, Outcome, resultOf, Text, useCall, type CallState } from './render';
 
@@ -253,6 +253,43 @@ function catalogChangeResult(result: unknown, review: CatalogReview, original: b
   return { title, facts, status: 'AIRK confirmed the catalog change.' };
 }
 
+const CATALOG_MOVED = 'catalog_revision_changed';
+export const catalogMovedIn = (result: CallResult): boolean => result.kind === 'failed' && result.envelope.error.code === CATALOG_MOVED;
+
+/** A project or an index that a change is about, as the page read it. */
+export type Reviewed = { kind: 'project' | 'index'; value: Rec };
+const REVIEWED_PARTS = {
+  project: [['definition_revision', 'its name or description'], ['scope_revision', 'its indexes'], ['defaults_revision', 'its default indexes']],
+  index: [['definition_revision', 'its name or description'], ['source_revision', 'its source folders'], ['policy', 'its excluded paths']],
+} as const;
+type Recheck = { found: 'same'; revision: number } | { found: 'unchanged' | 'unconfirmed' } | { found: 'changed'; what: string };
+
+/**
+ * A request names the revision of the whole catalog, so a change to any other item also refuses it. This reads the
+ * items of the change again, and tells whether one of them is different from what the page showed (decision 155).
+ */
+export async function recheckItems(items: readonly Reviewed[], refused: number | null): Promise<Recheck> {
+  let revision: number | null = null;
+  const changes: string[] = [];
+  for (const { kind, value } of items) {
+    const reply = await call(OPS.catalogDetail, body.catalogDetail({ kind, id: text(value.id) } as CatalogEntity, revision));
+    const detail = reply.kind === 'ok' ? rec(rec(reply.envelope.result)?.detail) : null;
+    revision = num(detail?.revision);
+    if (detail === null || revision === null) return { found: 'unconfirmed' };
+    const now = itemOf(detail.item)?.value, name = text(value.name);
+    if (!now || now.tombstone === true && value.tombstone !== true) { changes.push(`${name} is no longer in AIRK.`); continue; }
+    const parts = REVIEWED_PARTS[kind].filter(([field]) => JSON.stringify(now[field]) !== JSON.stringify(value[field])).map(([, what]) => what);
+    if (parts.length) changes.push(`${name} was changed while this page was open: ${parts.join(', ')}.`);
+  }
+  if (!items.length) {
+    const reply = await call(OPS.catalogPage, body.catalogPage('projects', {}, null, null));
+    revision = reply.kind === 'ok' ? num(rec(rec(reply.envelope.result)?.page)?.revision) : null;
+    if (revision === null) return { found: 'unconfirmed' };
+  }
+  if (changes.length) return { found: 'changed', what: changes.join(' ') };
+  return revision === null || revision === refused ? { found: 'unchanged' } : { found: 'same', revision };
+}
+
 /** A failed reviewed call: what to do next (contracts §4.3b codes). */
 export function ReviewHint(props: { state: CallState; confirm: string | null; onReviewAgain: () => void }): JSX.Element | null {
   const code = failedCode(props.state);
@@ -266,6 +303,10 @@ export function ReviewHint(props: { state: CallState; confirm: string | null; on
       </div>
     );
   }
+  // The refused change was never sent on, so the review can be prepared again and confirmed again.
+  if (code === CATALOG_MOVED) return <div class="actions">
+    <button type="button" onClick={props.onReviewAgain}>Run the review again</button>
+  </div>;
   if (code === 'admin_confirmation_mismatch') {
     return (
       <p class="error">
@@ -514,7 +555,14 @@ export function ReviewedChange(props: {
   /** Why the review is unavailable, shown beside its button. */
   why?: string;
   draftOperation: Operation;
-  makeDraft: () => unknown;
+  /** The review request, at a newer catalog revision than the page has when one is given. */
+  makeDraft: (revision?: number | null) => unknown;
+  /** The catalog revision that the page has. */
+  revision: number | null;
+  /** What the change is about. A change to anything else in AIRK does not stop the review. */
+  about: readonly Reviewed[];
+  /** One of those items is different now: the page reads it again and shows the new values. */
+  onChanged(): void;
   extract: (result: Rec, sent: unknown) => Staged | null;
   confirm: string | null;
   applyLabel: string;
@@ -533,36 +581,59 @@ export function ReviewedChange(props: {
   const [dismissed, setDismissed] = useState(false);
   // A second review would replace the request that still has to be checked.
   const [held, setHeld] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; again: string }>();
+  const open = useRef(true);
+  useLayoutEffect(() => () => { open.current = false; }, []);
   const review = async (): Promise<void> => {
-    const method = props.makeDraft();
-    if (method === null) return;
+    const { makeDraft, about, revision, onChanged, draftOperation, target, resolvedSource } = props;
+    const run = (method: unknown) => {
+      setSent({ method, target, resolvedSource });
+      return runDraft(draftOperation, method, { publicInput: method });
+    };
+    const method = makeDraft();
+    if (method === null || preparing) return;
     setDismissed(false);
-    setSent({ method, target: props.target, resolvedSource: props.resolvedSource });
-    await runDraft(props.draftOperation, method, { publicInput: method });
+    setNotice(undefined);
+    setPreparing(true);
+    try {
+      if (!catalogMovedIn(await run(method)) || !open.current) return;
+      const check = await recheckItems(about, revision);
+      if (!open.current) return;
+      if (check.found === 'same') await run(makeDraft(check.revision));
+      else if (check.found === 'changed') {
+        setNotice({ text: `${check.what} Nothing was prepared. This page now reads the current values. Check them, then review again.`, again: 'Review again' });
+        onChanged();
+      } else if (check.found === 'unconfirmed') {
+        setNotice({ text: 'AIRK changed while this page was open, and the current values could not be read. Nothing was prepared.', again: 'Check again' });
+      }
+    } finally { setPreparing(false); }
   };
   useEffect(() => { if (props.auto) void review(); }, []);
   const token = reviewIn(draft);
   const result = okResult(draft);
   const prepared = result !== null && token !== null && sent ? props.extract(result, sent.method) : null;
-  const staged = dismissed ? null : prepared;
+  const staged = dismissed || preparing ? null : prepared;
+  const shown: CallState = preparing ? { phase: 'pending', operation: props.draftOperation } : draft;
   const summary = staged && catalogReview(staged, props.applyLabel, sent?.target);
   const cancelReview = props.onCancel && <button type="button" class="secondary" onClick={props.onCancel}>Cancel</button>;
   const historical = staged !== null && props.resolvedSource !== undefined && props.resolvedSource !== sent?.resolvedSource;
   return (
     <div class="reviewed">
-      {props.auto ? staged === null && draft.phase === 'done' && <div class="actions">
-        <button type="button" onClick={() => void review()}>Try again</button>
+      {props.auto ? staged === null && shown.phase === 'done' && <div class="actions">
+        <button type="button" onClick={() => void review()}>{notice?.again ?? 'Try again'}</button>
         {cancelReview}
       </div> : <div class="actions">
-        <button type="button" class={staged === null && props.onCancel ? '' : 'secondary'} disabled={(props.disabled ?? false) || held || draft.phase === 'pending'} onClick={() => void review()}>
+        <button type="button" class={staged === null && props.onCancel ? '' : 'secondary'} disabled={(props.disabled ?? false) || held || preparing} onClick={() => void review()}>
           {props.reviewLabel}
         </button>
         {staged === null && cancelReview}
         {props.disabled && props.why && <span class="why">{props.why}</span>}
       </div>}
-      {dismissed || staged !== null && !historical ? null : historical ? ui.TechnicalDetails({ filename: 'airk-source-review-history.json',
+      {notice && !preparing && <p class="error" role="alert">{notice.text}</p>}
+      {dismissed || notice && !preparing || staged !== null && !historical ? null : historical ? ui.TechnicalDetails({ filename: 'airk-source-review-history.json',
         description: 'Earlier source change review.', value: historicalReply(draft) }) :
-        <Outcome state={draft} description={{
+        <Outcome state={shown} description={{
           title: 'Prepare a catalog change', pending: 'Preparing the review…', success: () => ({ title: props.reviewLabel, status: '' }),
         }} />}
       {!historical && !props.auto && summary && <><h3>{summary.title}</h3><p>{summary.impact}</p></>}
@@ -571,10 +642,10 @@ export function ReviewedChange(props: {
         {summary.before && <><dt>Current</dt><dd>{summary.before}</dd></>}
         {summary.after && <><dt>Proposed</dt><dd>{summary.after}</dd></>}
       </dl>}
-      {result !== null && token === null ? (
+      {!preparing && result !== null && token === null ? (
         <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
-      {result !== null && token !== null && prepared === null ? (
+      {!preparing && result !== null && token !== null && prepared === null ? (
         <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
       {staged !== null && token !== null ? (

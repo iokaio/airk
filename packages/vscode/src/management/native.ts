@@ -199,8 +199,7 @@ export class ManagementNative implements vscode.Disposable {
         const owner=this.deps.host.windowScope, selection=owner.managementSelection(), summary=owner.searchScopeSummary();
         const choices=owner.searchScopeChoices();
         if (!this.deps.host.trusted() || !selection || !summary.active || summary.outOfDate || choices?.outOfDate ||
-            summary.scopeIdentity!==target.identity || selection.expected_catalog_revision!==target.revision ||
-            choices?.revision!==target.revision || choices.namespace!==selection.namespace || !selection.index_ids.includes(target.index) || !selection.project_ids.includes(target.project)) return;
+            (summary.scopeIdentity===target.identity ? selection.expected_catalog_revision!==target.revision : !owner.sameFolders?.(target.identity)) || choices?.revision!==selection.expected_catalog_revision || choices.namespace!==selection.namespace || !selection.index_ids.includes(target.index) || !selection.project_ids.includes(target.project)) return;
         const index=choices.indexes.find(row=>row.id===target.index), binding=record(index?.backing)?.binding;
         if (typeof binding==='string' && /^[0-9a-f]{64}$/.test(binding)) return {binding,name:String(index?.name ?? target.index),selection};
     }

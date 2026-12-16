@@ -106,7 +106,7 @@ export const commonDiagnostics: readonly (readonly [codes: string, message: stri
     'Open Indexes and sources to check this folder’s status and jobs.'],
   ['catalog_revision_changed catalog_stale',
     'A project or an index was changed while this page was open.',
-    'Nothing was done. Refresh this page, check what it shows, then try again.'],
+    'Nothing was changed. Try again, or refresh this page if that does not help.'],
   ['status_observation_superseded project_worker_changed embedding_worker_changed',
     'The index or its worker changed while this page was open.',
     'Refresh this item and review its current state.'],
