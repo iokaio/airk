@@ -206,14 +206,14 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
     }
     let original_purge = operation.options.delete_indexes == IndexDeletion::Purge;
     if purge != original_purge {
-        let flag = if original_purge {
-            " --purge-indexes"
+        let command = if original_purge {
+            "airk service uninstall --yes --purge-indexes"
         } else {
-            ""
+            "airk service uninstall --yes"
         };
         return Err(recovery_error(
             failed(format!(
-                "continue the originally authorized removal with airk service uninstall --yes{flag}"
+                "continue the originally authorized removal with {command}"
             )),
             &path,
         ));

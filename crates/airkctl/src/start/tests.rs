@@ -58,7 +58,7 @@ fn a_start_that_an_unfinished_upgrade_refuses_says_what_to_do() {
         assert_eq!(
             refused.message,
             format!(
-                "{ended}. installation_in_progress: setup {} owns placement. An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise use the original installer and its /AIRKOPERATION resume option for the request under %LOCALAPPDATA%\\airk-setup-recovery-*.",
+                "{ended}. installation_in_progress: setup {} owns placement. An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the same Windows installer again for the saved AIRK folders.",
                 active.operation.operation_id
             )
         );
