@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) incorporates the checker’s corrections and is ready to freeze. The trials were unscored. See UT-006 to UT-011 for outstanding checks and faults.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) incorporates the checker’s corrections and is frozen. The trials were unscored. See UT-006 to UT-011 for outstanding checks and faults.
 
 ## Assignments
 
@@ -163,13 +163,13 @@ The fields, severities and closing rule are in the [procedure](../../development
 | UT-002 | Minor | Product | In the terminal, `/records` lists evidence beside review notes. `/review reopen` on an evidence row answers only `workbench_records_request_failed`. | Ready to test | `e59e167bd` | |
 | UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Ready to test | `e99770a5f` | |
 | UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Ready to test | `211b386ef` | |
-| UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests still have to stop filling it. | Fixing | | |
-| UT-006 | Major | Test plan | On Windows create a project evidence folder with `project_guard.py`, then run the Windows guard. The parent lacks the required inheritable grant. Blocks A-04, A-05, A-06, A-12, the Codex edit in A-21 and W-02. | Open | Opus to use the Windows directory mode from `settings_guard.py` | Pending |
+| UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests now use one fixed profile folder name. | Ready to test | `a20d4bffc` | A full page test run left the table at 158 entries |
+| UT-006 | Major | Test plan | On Windows create a project evidence folder with `project_guard.py`, then run the Windows guard. The parent lacks the required inheritable grant. Blocks A-04, A-05, A-06, A-12, the Codex edit in A-21 and W-02. | Ready to test | `f79a04cfc` | |
 | UT-007 | Major | Test environment | Desktop control rejects both private Chromium windows before a click. Try the desktop tool for G-01 Back and reload, G-09 two tabs, R-05 Save and Choose file, U-03 zoom, S-13 clipboard denial, menus and focus. Name each blocked leg as a gap. | Open | Driver to retry each on the desktop | Pending |
-| UT-008 | Blocker | Product | Open a browser M-02 project in terminal Workbench by ID. With readable members but no defaults the console exits. Confirmed in source for Management as well as library setup. Blocks terminal M-03 to M-08 and T-06. | Open | Opus, [decision 154](../../campaigns/workbench-v2/decisions.md) | Pending |
-| UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Open | Pending | Pending |
+| UT-008 | Blocker | Product | Open a browser M-02 project in terminal Workbench by ID. With readable members but no defaults the console exits. Confirmed in source for Management as well as library setup. Blocks terminal M-03 to M-08 and T-06. | Ready to test | `08246c087`, [decision 154](../../campaigns/workbench-v2/decisions.md) | |
+| UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Ready to test | `33072fe7a` | |
 | UT-010 | Major | Test environment | Desktop control excludes both Windows console hosts. Affects T-01 to T-06, C-01, terminal M-03 to M-08 and eight scheduled turns. | Open | Driver uses visible keyboard input. Owner does physical checks and pictures. | Pending |
-| UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Open | Sol | Pending owner U-07 |
+| UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Ready to test | `407e1a7a1`, `5439e67ac` | Pending owner U-07 |
 
 ### Survey issue evidence
 

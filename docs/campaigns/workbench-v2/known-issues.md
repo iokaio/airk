@@ -8,7 +8,7 @@ When Windows starts AIRK at sign-in, an empty terminal window can stay open. Its
 
 **On 1.9.0.** Minimize the window and leave it open. If you closed it, run `airk service start`.
 
-**Status.** Seen with the private 1.9.2 build on 15 December 2026, after a real sign-in. The published 1.9.0 has the same code. The correction is in progress for the 1.9.1 release.
+**Status.** Seen with the private 1.9.2 build on 15 December 2026, after a real sign-in. The published 1.9.0 has the same code. Corrected in the source for the next release. A real sign-in with the corrected build is still to be checked.
 
 ### Agents in AIRK Workbench need Linux 6.5 or newer
 
