@@ -64,7 +64,7 @@ test('release web capture waits for the delivered project region before capturin
   const described = Promise.withResolvers(), release = Promise.withResolvers();
   let edge, context, denied = false, signedIn = false;
   try {
-    edge = await openPrivateEdge({profile:profile.directory, edge:process.env.AIRK_BROWSER});
+    edge = await openPrivateEdge({profile:profile.userDataDir, edge:process.env.AIRK_BROWSER});
     context = await privateContext(edge.browser,origin,{denyTurn:true});
     const page = await context.newPage();
     const deliveredCoverage = page.locator('section[aria-label="Folders in this project"] > h2')

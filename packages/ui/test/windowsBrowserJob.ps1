@@ -486,9 +486,24 @@ if (!$Marker) {
 # a running launcher's handle excludes rename until its entire job has closed.
 $lease = [IO.File]::Open($Marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 try {
-    # Edge can leave component archives in TEMP when its helpers are stopped.
-    # Keep their scratch files under the same lease and removal boundary.
-    $env:TEMP = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
-    $env:TMP = $env:TEMP
-    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $env:TEMP, $false)
+    # Keep scratch files and the fixed profile leaf under the same lease.
+    # Drain checks cover the whole directory, including component archives in TEMP.
+    $scratch = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
+    $profile = [IO.Path]::Combine($scratch, 'profile')
+    foreach ($directory in @($scratch, $profile)) {
+        $item = Get-Item -LiteralPath $directory -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Refusing a replaced browser profile directory'
+        }
+    }
+    $profileArgument = '--user-data-dir=' + $profile
+    foreach ($argument in $arguments) {
+        if ($argument -ceq '--user-data-dir' -or
+            ($argument.StartsWith('--user-data-dir=', [StringComparison]::Ordinal) -and $argument -cne $profileArgument)) {
+            throw 'Browser user-data directory is outside the leased profile leaf'
+        }
+    }
+    $env:TEMP = $scratch
+    $env:TMP = $scratch
+    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $scratch, $false)
 } finally { $lease.Dispose() }

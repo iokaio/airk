@@ -333,7 +333,7 @@ async function launch() {
     ];
     const sizes = [['panel', 1280, 800], ['browser', 1520, 1000]];
     for (const mode of returnTest ? ['dark'] : ['dark', 'light']) {
-        const profile = path.join(directory, mode);
+        const profile = path.join(directory, mode, 'profile');
         const settings = path.join(profile, 'User');
         await fs.mkdir(settings, { recursive: true });
         await fs.writeFile(path.join(settings, 'settings.json'), JSON.stringify({

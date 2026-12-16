@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFile, mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
@@ -34,17 +34,23 @@ export async function browserHarness(onProtocolEvent) {
     profile = await createWindowsProfile();
   }
   const directory = profile?.directory ?? await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
+  // Chromium includes the final user-data directory name in a Windows global atom.
+  const userDataDir = profile?.userDataDir ?? join(directory, 'profile');
+  if (!profile) {
+    try { await mkdir(userDataDir); }
+    catch (error) { await rmdir(directory); throw error; }
+  }
   // These tests load the Admin or editor bundle directly; a browser extension's
   // background store is unrelated to the page and can outlive Browser.close.
   const args = ['--headless', '--no-startup-window', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-component-extensions-with-background-pages',
-    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`];
+    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${userDataDir}`];
   if (process.platform === 'win32' && basename(browserPath).toLowerCase() === 'msedge.exe') {
     // Edge's OneAuth account work can occupy browser workers needed by
     // synchronous system font lookups during layout in these local DOM tests.
     args.push('--disable-features=msOneAuthWAM,msForceOneAuthWAM');
   }
-  const observation = { profile: directory, executable: browserPath,
+  const observation = { profile: directory, user_data_dir: userDataDir, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };
   const startup = step => logBrowserStartup(step, {
@@ -99,7 +105,7 @@ export async function browserHarness(onProtocolEvent) {
       await appendFile(join(profile.root, 'airk-dom-jobs.jsonl'), JSON.stringify(profile.id) + '\n');
     }
     startup('waiting for DevToolsActivePort');
-    const { port, browserEndpoint } = await readBrowserEndpoint(directory, fail => {
+    const { port, browserEndpoint } = await readBrowserEndpoint(userDataDir, fail => {
       if (job) void job.waitForExit().then(() => fail(Error('Browser job exited before its endpoint was ready')), fail);
       else browser.once('error', fail);
     });

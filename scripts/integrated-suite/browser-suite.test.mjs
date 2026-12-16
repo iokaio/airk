@@ -15,17 +15,9 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { BrowserProfileProcessTimeout } from '../../packages/ui/test/windowsBrowserJob.mjs';
+import { createWindowsProfile } from '../../packages/ui/test/browserProfiles.mjs';
 
 import { countLoadFailures, newExportRows, verifyReadWindows } from './combined-load.mjs';
-
-async function launchSuiteChromium() {
-  const executablePath = process.env.AIRK_BROWSER;
-  assert.ok(executablePath && basename(executablePath).toLowerCase() === 'chrome.exe',
-    'Set AIRK_BROWSER to Playwright Chromium for the simulated suite cases');
-  const {chromium} = await import('playwright-core');
-  const browser = await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
-  return {browser,close:()=>browser.close()};
-}
 
 test('load receipts count each failure class and reject a lost interval or an absent reader', () => {
   const codes = ['registry_busy','scoped_read_unavailable','scoped_connection_unavailable','worker_start_exhausted','frame_deadline'];
@@ -291,11 +283,11 @@ for (const parent of ['service','helper']) test('the preview process check refus
 test('the browser runner opens the cited publication and recipe fixture and follows the preview and restart UI',
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
   async () => {
-    const {privateContext} = await import('./browser-edge.mjs');
-    const profile = await mkdtemp(join(tmpdir(),'airk-browser-selector-'));
+    const {openFixtureChromium, privateContext} = await import('./browser-edge.mjs');
+    const profile = await createWindowsProfile();
     let edge;
     try {
-      edge = await launchSuiteChromium();
+      edge = await openFixtureChromium(process.env.AIRK_BROWSER, profile);
       const context = await privateContext(edge.browser,origin);
       try {
         const page = await context.newPage();
@@ -359,7 +351,7 @@ test('the browser runner opens the cited publication and recipe fixture and foll
       } finally { await context.close(); }
     } finally {
       await edge?.close();
-      await rm(profile,{recursive:true,force:true});
+      await profile.remove();
     }
   });
 
@@ -367,12 +359,12 @@ test('5.8 signs in again and checks the replacement instance after either sessio
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
   async t => {
     const step = (name, action, timeout) => browserStep('5.8 fixture ' + name, action, timeout);
-    const [{privateContext}, {createWindowsProfile}] = await step('load browser helpers', () =>
-      Promise.all([import('./browser-edge.mjs'), import('../../packages/ui/test/browserProfiles.mjs')]));
+    const {openFixtureChromium, privateContext} = await step('load browser helpers', () =>
+      import('./browser-edge.mjs'));
     const profile = await step('create the private profile', createWindowsProfile);
     let edge;
     try {
-      edge = await step('launch private Chromium', launchSuiteChromium, 40_000);
+      edge = await step('launch private Chromium', () => openFixtureChromium(process.env.AIRK_BROWSER, profile), 40_000);
       for (const rejectOldSession of [false,true]) {
         const name = rejectOldSession ? 'replacement rejects the original cookie' : 'health reports a new instance';
         await step(name, () => t.test(name, async () => {

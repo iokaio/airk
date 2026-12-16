@@ -65,7 +65,7 @@ const many = css => '[...document.querySelectorAll('+q(css)+')]';
 async function run(id) {
   const board=boards[id], name=board.name, prefix=path.join(batch,name+'-vscode');
   const snapshot = id === '06' && process.env.AIRK_TEST_UI_SNAPSHOT_SYNC;
-  const profile = path.join(batch,'private-'+id);
+  const profile = path.join(batch, 'private-' + id, 'profile');
   await mkdir(path.join(profile,'User'),{recursive:true});
   await writeFile(path.join(profile,'User/settings.json'),JSON.stringify({
     'window.dialogStyle':'custom', 'airk.runtime.nativeExecution':id==='04' || id==='07', 'update.mode':'none','telemetry.telemetryLevel':'off',

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { basename } from 'node:path';
-import { chromium } from 'playwright-core';
+import { createWindowsProfile } from '../../packages/ui/test/browserProfiles.mjs';
+import { openFixtureChromium } from './browser-edge.mjs';
 import { adminBundle } from '../../packages/admin/test/adminBundle.mjs';
 import { projectShellFixture, projectBase } from '../../packages/admin/test/projectShellFixture.mjs';
 import { describe, indexes, project as fixtureProject, respond, query, passages, scopeIdentity } from '../../packages/ui/test/fixtures/workbenchSearch.mjs';
@@ -66,10 +67,11 @@ test('the built browser and editor expose the installed suite search and agent l
       status:'tool_result',result:{isError:true,structuredContent:{error:{code:'not_available',message:'No outline'}},content:[]}};
     if (['project.describe','catalog.page','catalog.detail','search.call','files.browse'].includes(operation)) return respond(operation,body);
   }});
-  let browser;
+  let chromium, profile;
   try {
-    browser = await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
-    const context = await browser.newContext();
+    profile = await createWindowsProfile();
+    chromium = await openFixtureChromium(executablePath, profile);
+    const context = await chromium.browser.newContext();
     context.setDefaultTimeout(7000);
     try {
       const page = await context.newPage();
@@ -178,6 +180,9 @@ test('the built browser and editor expose the installed suite search and agent l
       await context.close();
     }
   } finally {
-    try { await browser?.close(); } finally { await fixture.close(); }
+    try {
+      await chromium?.close();
+      await profile?.remove();
+    } finally { await fixture.close(); }
   }
 });
