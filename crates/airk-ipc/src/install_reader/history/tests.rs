@@ -22,6 +22,90 @@ fn write(root: &OpenedDirectory, name: &str, bytes: &[u8]) {
     crate::private_record::write_private_at(root, name, bytes, MAX_RECOVERY_BYTES, true).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn archived_keep_survives_an_authority_device_number_change() {
+    use airk_core::install_record::{Signing, setup_recovery::RootObservation};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let authority_path = temporary.path().join("authority");
+    crate::endpoint::prepare_root(&authority_path).unwrap();
+    let authority = OpenedDirectory::open(&authority_path).unwrap();
+    let history = crate::endpoint::create_root_at(&authority, OsStr::new(HISTORY)).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let input = fixture["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "remove_settled")
+        .unwrap();
+    let mut active: ActiveSetup = serde_json::from_str(input["text"].as_str().unwrap()).unwrap();
+    let path = |role| temporary.path().join(role).to_str().unwrap().to_owned();
+    active.operation.locations = Locations {
+        program: path("program"),
+        data: path("data"),
+        state: path("state"),
+        cache: path("cache"),
+        logs: path("logs"),
+    };
+    active.operation.requested_by = "airkctl".into();
+    active.operation_sha256 = digest(&canonical(&active.operation));
+    let RootIdentity::Unix { device, inode } = identity(&authority) else {
+        unreachable!()
+    };
+    active.authority_root = RootIdentity::Unix {
+        device: device.wrapping_add(1),
+        inode,
+    };
+    for (number, binding) in [
+        &mut active.selected_roots.program,
+        &mut active.selected_roots.data,
+        &mut active.selected_roots.state,
+        &mut active.selected_roots.cache,
+        &mut active.selected_roots.logs,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        binding.initial = RootObservation::Present {
+            identity: RootIdentity::Unix {
+                device,
+                inode: inode.wrapping_add(number as u64 + 1),
+            },
+        };
+    }
+    let Target::Remove { installation } = &mut active.target else {
+        unreachable!()
+    };
+    installation.record.installed_by.installer = Installer::Portable;
+    installation.record.locations = active.operation.locations.clone();
+    installation.record.signing = Signing::Linux {
+        signed: false,
+        integrity: "record-sha256".into(),
+    };
+    installation.record.executables.airkctl.path = "runtime/airk".into();
+    installation.record.executables.airk.path = "runtime/airksvc".into();
+    installation.pointer.program = active.operation.locations.program.clone();
+    installation.pointer.record_sha256 = digest(&canonical(&installation.record));
+    active.validate().unwrap();
+    let pointer = authority_path.join("current.json");
+    let name = format!("{}.json", active.operation.operation_id);
+    write(&history, &name, &canonical(&active));
+    let keep = matching_keep(&pointer, &active.operation.locations, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(keep.active, active);
+    active.authority_root = RootIdentity::Unix {
+        device,
+        inode: inode.wrapping_add(6),
+    };
+    write(&history, &name, &canonical(&active));
+    assert!(matching_keep(&pointer, &active.operation.locations, None).is_err());
+}
+
 #[test]
 fn only_exact_settled_private_history_and_successful_receipt_prove_full_inventory() {
     let temporary = tempfile::tempdir().unwrap();

@@ -147,7 +147,7 @@ pub fn matching_keep(
             ensure!(
                 active.stage == Stage::Settled
                     && active.operation.operation_id == id
-                    && active.authority_root == authority_id,
+                    && active.authority_root.matches_live(&authority_id),
                 "kept_data_unverified: archived settlement, filename or authority differs"
             );
             if let Some(current) = current.filter(|current| current.operation.operation_id == id) {
