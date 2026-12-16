@@ -55,7 +55,15 @@ pub(super) fn preview_fixture() -> String {
     plain_preview_fixture(false)
 }
 
+pub(super) fn plain_preview_for_working_directory(path: &str) -> String {
+    preview_with_working_directory(false, path)
+}
+
 fn plain_preview_fixture(with_evidence: bool) -> String {
+    preview_with_working_directory(with_evidence, "Coastal Atlas")
+}
+
+fn preview_with_working_directory(with_evidence: bool, working_directory: &str) -> String {
     use airk_core::workbench_packet::{
         EvidenceDraft, HistoryChoice, HistoryDraft, HistoryEntry, HistoryRole, ScreenOperation,
         VisibleSkill,
@@ -112,7 +120,7 @@ fn plain_preview_fixture(with_evidence: bool) -> String {
         adapter_version: "0.0.0-fixture".into(),
         executable: "fixture".into(),
         destination: draft.destination.clone(),
-        working_directory: "Coastal Atlas".into(),
+        working_directory: working_directory.into(),
         intended_write_folder: None,
         history: History::Fresh,
         effective_edit_mode: EditMode::ReadOnly,

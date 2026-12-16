@@ -98,6 +98,22 @@ fn draft_evidence_shows_trimmed_source_text_and_its_byte_count() {
 }
 
 #[test]
+fn outgoing_preview_displays_drive_and_unc_paths_without_windows_io_prefix() {
+    let local = r"\\?\C:\fictional\site";
+    let unc = r"\\?\UNC\server\share\notes";
+    let preview_local = passages::plain_preview_for_working_directory(local);
+    let preview_unc = passages::plain_preview_for_working_directory(unc);
+    assert!(
+        preview_local.contains(r"Working folder: C:\fictional\site"),
+        "{preview_local}"
+    );
+    assert!(
+        preview_unc.contains(r"Working folder: \\server\share\notes"),
+        "{preview_unc}"
+    );
+}
+
+#[test]
 fn numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service() {
     use airk_core::workbench_records::reads::WorkReadClass;
 

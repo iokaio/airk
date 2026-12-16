@@ -1342,6 +1342,7 @@ impl Chat {
         } else {
             path
         };
+        let name = display_working_path(name);
         if self.write_root_enforced {
             format!("Writes to: {name}")
         } else {
@@ -2992,6 +2993,18 @@ fn catalog_write_command(command: &str) -> bool {
     )
 }
 
+fn display_working_path(path: &str) -> String {
+    if cfg!(windows) {
+        if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{share}");
+        }
+        return super::super::super::plain(path.into())
+            .display()
+            .to_string();
+    }
+    path.into()
+}
+
 fn scoped_again(mut error: ErrorLine) -> ErrorLine {
     error.message = "The project scope could not be refreshed. Run /preview to check again, or reopen this project from the Workbench project picker.".into();
     error
@@ -3348,7 +3361,7 @@ fn render_preview(
         output,
         "\nDestination: {}\nWorking folder: {}\nClient: {}\nPermission: {permission}\nBilling: {billing}",
         safe(&binding.destination, false),
-        safe(&binding.working_directory, false),
+        safe(&display_working_path(&binding.working_directory), false),
         safe(agent_name(&binding.adapter_id), false),
     ))?;
     let boundary = chat.write_boundary(
