@@ -3,6 +3,7 @@
 // saved-under chooser filters that page without asking for fewer source folders.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { indexes, project } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { MENU_ENTRY, NAME_OF } from '../../../ui/test/pageControls.mjs';
@@ -305,6 +306,7 @@ test('each row says when its record was saved, so notes of the same type can be 
     await user.see(`${saved}.length === 3`);
     const local = await browser.evaluate(`${JSON.stringify([...times.values()])}.map(value => new Date(value).toLocaleString())`);
     assert.deepEqual(await browser.evaluate(saved), [...local, '—'], 'a record without a time says so, and the others differ');
+    await captureScene(browser, 'editor-records-saved');
   }, async (tool, args) => {
     const reply = await answer(tool, args);
     if (tool !== 'read_work') return reply;

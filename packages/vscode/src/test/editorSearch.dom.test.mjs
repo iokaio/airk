@@ -2,6 +2,7 @@
 // Search in a VS Code window, as a person uses it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { exporterText, indexes, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { readReply, toolResult, withEditor } from './editorFixture.mjs';
@@ -206,6 +207,7 @@ test('a result whose index has a newer version opens and is added, with the text
     await user.press(IN_ROW('Exporter', 'csv.rs'));
     await user.see(`${ROW_TEXT('Exporter')}.includes('May be out of date. This is the text that the search found, and the index has a newer version since.')`);
     assert.equal(await browser.evaluate(`${ROW_TEXT('Exporter')}.includes('The date comes last.')`), false, 'the new text is not shown under the old citation');
+    await captureScene(browser, 'editor-result-newer-version');
     assert.equal(await browser.evaluate(`${WORK_ALERTS}.length`), 0);
     await user.press(IN_ROW('Exporter', '+ Add to context'));
     await user.see(CONTEXT_COUNT(1));
@@ -301,6 +303,7 @@ test('a search whose first pages are empty reads on by itself, and claims no mor
       await user.see(`${WORK_SAYS('No matches yet · more to read')} && ${WORK_BUTTON('Load more results')}?.disabled === false`);
       assert.ok(asked.length > 8 && asked.length < 30, 'a limited number of reads: ' + asked.length);
       await user.see(WORK_SAYS('Load more results reads on.'));
+      await captureScene(browser, 'editor-no-matches-yet');
       await user.press(WORK_BUTTON('Load more results'));
       await user.see(`${WORK_SAYS('No matches yet · more to read')} && ${WORK_BUTTON('Load more results')}?.disabled === false`);
       await user.press(WORK_BUTTON('Load more results'));

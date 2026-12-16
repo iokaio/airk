@@ -3,6 +3,7 @@
 // catalog, so a change to anything refuses it. It stops the person only when their own item is different.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { adminBundle } from './adminBundle.mjs';
 import { catalogControls } from './catalogSetup.mjs';
@@ -112,6 +113,7 @@ test('a deletion review stops when this project changed, says what changed, and 
     state.revision = 14;
     await click('Review deletion');
     await see(shows('Research was changed while this page was open: its default indexes. Nothing was prepared. This page now reads the current values. Check them, then review again.'));
+    await captureScene(browser, 'browser-review-project-changed');
     assert.equal(await browser.evaluate(`!!(${confirm})`), false);
     assert.equal(sent('catalog.preview').length, 1);
     await click('Review again');
@@ -219,7 +221,7 @@ test('adding a folder is reviewed at the current revision, and keeps what was ty
 
 test('an index that had an exclusion says why its source folders stay, and what to do instead', options, () =>
   withLibrary(indexLibrary, async ui => {
-    const { state, sent, see, click, choose, press, said } = ui;
+    const { state, sent, see, click, choose, press, said, browser } = ui;
     state.index = { ...state.index, policy: { epoch: 2, digest } };
     state.more = [{ kind: 'source', value: { id: 'src_' + '19'.repeat(16), index_id: indexId, canonical_path: 'C:\\Projects\\Extra', enabled: true, owner: false, aliases: ['extra'] } }];
     await see(shows('Field Notes'));
@@ -231,6 +233,7 @@ test('an index that had an exclusion says why its source folders stay, and what 
     await choose(select('extra'), 'extra');
     await click('Review source change');
     await see(shows('The source folders of this index can no longer change, because one of its paths was excluded. Nothing was changed.'));
+    await captureScene(browser, 'browser-source-folders-fixed');
     assert.match(await said(), /Retire this index under Settings, Advanced, then add the folder again with the source folders you want\. Your files stay in place\./u);
     assert.doesNotMatch(await said(), /does not accept|not valid/u);
     assert.deepEqual(sent('catalog.source_draft').map(row => row.catalog_source_mutation_draft.selection.change), [{ operation: 'remove_root', alias: 'extra' }]);

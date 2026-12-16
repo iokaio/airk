@@ -4,6 +4,7 @@
 // itself, and when they are not, the page says what changed.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { indexes, query } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { livingWindow, ownerChannel, withEditor, withEditorTurns } from './editorFixture.mjs';
@@ -96,6 +97,7 @@ test('a folder that left the project is named once, and the message, the search 
     const notice = "The window's folders changed. Removed: Importer. Your message was kept; 1 context item from the old folders was removed. Search again.";
     await user.see(WORK_SAYS(notice));
     await user.see(CONTEXT_COUNT(1));
+    await captureScene(browser, 'editor-window-changed');
     assert.equal(await browser.evaluate(`document.body.innerText.split("The window's folders changed").length - 1`), 1, 'one notice');
     assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
     assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query);

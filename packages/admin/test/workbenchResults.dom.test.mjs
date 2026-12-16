@@ -3,6 +3,7 @@
 // and how it is added. A failure is shown on the row that was pressed, and the others are not affected.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { describe, indexes, project, query as fixtureQuery, respond, settlement, worksheet } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
@@ -639,6 +640,7 @@ test('a search whose first pages are empty reads on by itself, and claims no mor
       const read = cursors.length;
       assert.ok(read > 8 && read < 30, 'a limited number of reads: ' + read);
       await user.see(SAYS('AIRK has read a part of Developer fixtures and nothing there matches “settlement date”. Load more results reads on.'));
+      await captureScene(browser, 'browser-no-matches-yet');
       await user.press(BUTTON('Load more results'));
       await user.see(`${SAYS('No matches yet · more to read')} && ${BUTTON('Load more results')}?.disabled === false`);
       await user.press(BUTTON('Load more results'));
@@ -731,6 +733,7 @@ test('the page says when there is more, when results were cut short and when not
     await user.see(SAYS('Results were cut short: result limit reached; narrow the search.'));
     // An index that was searched in part counts as searched, and is named.
     await user.see(SAYS('Partial coverage · Importer was partly searched: its meaning-based search is not finished yet.'));
+    await captureScene(browser, 'browser-vectors-unfinished');
     assert.equal(asked.filter(call => call.tool === 'airk_search')[1].args.cursor, 'page-two');
     assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
     assert.ok(await browser.evaluate(`!!${IN_ROW(4, '✓ In context · Remove')}`), 'the rows on view keep their state');
@@ -809,6 +812,7 @@ test('a search says once that its results are not locally scored, and why', opti
     await once('Showing index order because local scoring is off.');
     await user.press(`${details}.querySelector('summary')`);
     await user.see(SAYS('Showing index order because local scoring is off.'));
+    await captureScene(browser, 'browser-scoring-off');
     await user.press(`${details}.querySelector('summary')`);
     await user.see(`!${details}.open`);
 
@@ -1084,6 +1088,7 @@ test('a result whose index has a newer version still opens and is added, with th
     await user.see(`${IN_ROW(7, '✓ In context · Remove')} && ${COUNTED(1)}`);
     await user.press(IN_ROW(5, '+ Add to context'));
     await user.see(`${IN_ROW(5, '✓ In context · Remove')} && ${COUNTED(2)}`);
+    await captureScene(browser, 'browser-result-newer-version');
     await user.press(MENU_ENTRY('Context'));
     await user.see(SAYS('let payout_date = settlement;'));
     assert.equal(await browser.evaluate(SAYS('today()')), false);
@@ -1121,6 +1126,7 @@ test('a name that the search found without its text offers the current version a
     assert.equal(await browser.evaluate(`${CODE_TEXT}.includes('today()')`), false);
     await user.press(CODE_BUTTON('Open the current version'));
     await user.see(`${CODE_TEXT}.includes('let payout_date = today();')`);
+    await captureScene(browser, 'browser-result-current-version');
     assert.equal(await browser.evaluate(`${CODE_TEXT}.includes('This is the current text of these lines, from indexed version 2. The result named an older version.')`), true);
     // What is on view is what is added, under its own version.
     await user.press(CODE_BUTTON('+ Add to context'));
