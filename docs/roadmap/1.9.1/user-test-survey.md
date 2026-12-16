@@ -1,21 +1,31 @@
 # User-test survey for AIRK 1.9.1
 
-**15 December 2026 · Stage 2 · Ready for checker review.** The private Windows build was 1.9.2. The [catalog](../../development/testing/user-scenarios.md) maps 975 of 1,001 rows to scenarios. The other 26 give a reason. No row has a verdict. See the [run record](user-test-run.md#issues) for faults and the [turn rotation](user-test-run.md#agents-and-surfaces) for release requirements.
+**15 December 2026 · Stage 2 · Revised after checker review.** The private Windows build was 1.9.2. The [catalog](../../development/testing/user-scenarios.md) maps 989 of 1,011 rows to scenarios. The other 22 give a reason. No row has a verdict. See the [run record](user-test-run.md#issues) for faults and the [turn rotation](user-test-run.md#agents-and-surfaces) for release requirements.
 
 ## What the driver tried
 
 | Surface | Input and visible result | Private evidence or remaining check |
 | --- | --- | --- |
-| Browser | From Overview, clicked Open Workbench, selected the Search field, typed `riverglyph` at about 100 ms per key and clicked Search. “Searching 1 index…” became “1 match” in guide.md, lines 1–2. Also visited Evidence, Records, Management, Projects, index settings, Agents, Settings, Service and recovery, and Jobs and logs. | `before.jpg`, `browser.jpg`, `index.jpg` and page pictures. Chromium content only. The owner checks window focus, browser menus and native dialogs. |
-| VS Code | Opened the generated file in an isolated profile. Typed the command name in the palette and clicked Open Workbench. “Trust this workspace first” appeared and Send was disabled. Check for AIRK Service Again also accepted a click. | `palette.jpg` and `code.jpg`. The owner must handle trust prompts and enable the trusted profile before the indexed editor journey. |
-| Terminal | Opened the project with an explicit index. Entered `/search riverglyph` through an interactive pseudo-terminal. It identified pasted text. F2 ran the reviewed search. One selectable passage pointed to guide.md lines 1–2. Two idle Ctrl+C presses exited. | `terminal.txt` and `project.txt`. Text and key input worked. Desktop clicks, human typing cadence, native paste and window pictures are blocked for this driver. |
-| Command line | Followed library and find help. Ran `airk find riverglyph --index BeaconSurvey --output json` and read guide.md in the result. | `cli.txt`. Direct commands only. The owner checks physical input and captures the console window. |
+| Browser | From Overview, clicked Open Workbench, selected the Search field, typed `riverglyph` at about 100 ms per key and clicked Search. “Searching 1 index…” became “1 match” in guide.md, lines 1–2. Also visited Evidence, Records, Management, Projects, index settings, Agents, Settings, Service and recovery, and Jobs and logs. | `before.jpg`, `browser.jpg`, `index.jpg` and page pictures. Chromium content only. See UT-007 for checks outside the page. |
+| VS Code | Opened the generated file in an isolated profile. Typed the command name in the palette and clicked Open Workbench. “Trust this workspace first” appeared and Send was disabled. Check for AIRK Service Again also accepted a click. | `palette.jpg` and `code.jpg`. The trusted editor still needs a typing and reading check. |
+| Terminal | Opened the project with an explicit index. Entered `/search riverglyph` through an interactive pseudo-terminal. It identified pasted text. F2 ran the reviewed search. One selectable passage pointed to guide.md lines 1–2. Two idle Ctrl+C presses exited. | `terminal.txt` and `project.txt`. Text and key input worked. This trial did not demonstrate human typing speed, paste, mouse input or pictures. |
+| Command line | Followed library and find help. Ran `airk find riverglyph --index BeaconSurvey --output json` and read guide.md in the result. | `cli.txt`. Direct commands only. |
 
-The desktop tool refused both Playwright Chromium windows by identity. The agreed fallback used headed Chromium 1217 via `AIRK_BROWSER`, an isolated profile, window pictures and coordinate mouse and keyboard events through the browser input channel. No page script or selector drove the walk. The retained 1.9.0 debug client supplied only the piped one-time Overview handoff to avoid launching the default browser. The installed 1.9.2 service supplied the pages. Native launcher behavior, browser chat with a helper, and trusted VS Code reads remain unproved. The computer-use skill prohibits driving Windows terminal applications. A text transcript cannot qualify either desktop trial.
+The desktop tool refused both Playwright Chromium windows by identity. The agreed fallback used headed Chromium 1217 via `AIRK_BROWSER`, an isolated profile, window pictures and coordinate mouse and keyboard events through the browser input channel. No page script or selector drove the walk. The retained 1.9.0 debug client supplied only the piped one-time Overview handoff to avoid launching the default browser. The installed 1.9.2 service supplied the pages. Native launcher behavior, browser chat with a helper, and trusted VS Code reads remain unproved.
 
 Private evidence is in the coordinator-approved `artifacts/survey-191/`. The VSIX SHA-256 was `e9134f1d472c03b9687023768321157ec7c7fce152d680459e136dacf2b05aa3`. The one-file generated project used manual updates. Its index was retired and its empty project deleted. Both catalog lists were empty at revision 6. No installer, connection, agent turn, agent setting change or performance assessment was part of this survey.
 
-The owner also has the Windows license and uninstaller controls (UT-005), a real login or restart, physical network isolation and the brief Mac browser check. Run the two Windows console paste legs with a person or an approved driver. Keep the installer waiting for the owner.
+### Who can run each check
+
+| Surface | Scored input and limits |
+| --- | --- |
+| Browser | The driver uses pictures of headed private Chromium, visible coordinates, the wheel and individual keys about 100 ms apart. Wait for the result in another picture. No selectors, page queries or scripts. For G-01 Back and reload, G-09 two tabs, R-05 Save and Choose file, U-03 zoom, S-13 clipboard denial, browser menus and window focus, try the desktop tool. Record each inaccessible action as a named UT-007 gap. |
+| VS Code | First in step 5, the driver accepts trust for the test folder in the isolated profile only, types a search and reads the result with the desktop tool. Record proof before scoring further editor work. |
+| Terminal | The driver uses a pseudo-terminal for keyboard legs. Read only the drawn screen, type one key at a time at human speed and act on visible results. The owner handles mouse, paste, manual resize and pictures, runs T-02 and observes one scheduled live turn in each Windows host. The owner closes a console on a stand-in in T-03. |
+| Command line | The driver uses the same visible keyboard method for interactive checks. The owner handles physical input and window pictures. Command output alone cannot prove either. |
+| Agent tools | The driver compares the client log with AIRK records. The owner signs in once for A-09. Use the product or a stand-in for the other states. |
+| Windows setup | After the page tests exhausted the Windows session’s global atom table, buttons stopped responding. After restart the owner completed license, plan, Install and Finish on 1.9.2 and Management opened. Retry desktop input for M-01 in the scored run. If it fails the owner takes over. The owner checks Start and both uninstall windows. |
+| Desktop and Unix | The owner checks Windows sign-in and the whole desktop in U-07 and handles physical network isolation. The driver uses the Unix shell. Include Mac desktop checks in the owner’s brief pass or name each missing leg in step 7. |
 
 ## Agents and turn budget
 
@@ -29,35 +39,43 @@ These are selections for the run. Verify the actual model on each scheduled laun
 
 | Allocation | Turns | Use |
 | --- | ---: | --- |
-| M-07 with A-01 | 3 | Each agent answers F1 and F2 in one turn. |
+| M-07 with A-01 | 3 | Each agent answers F1 and F2 in one turn. Double-press Send for U-05 on all three. |
 | A-04, A-05, A-07 | 9 | Three agents per task. Run Copilot first for W-02. Use Ctrl+C for the terminal stop in T-03. |
 | A-11 | 3 | F1 in each external client after separate connection review. |
 | A-02, A-03, A-06, A-08, A-10, A-12 | 7 | Claude browser follow-up, Codex editor negative search, Claude browser automatic edit, two terminal Copilot delegation trials, Codex editor disposable Full access and one connected Claude edit. |
-| A-20 and A-21 | 6 | Preserve the three simultaneous starts and the three-step handoff. Observe A-22 during the edit and W-03 during the Claude reproduction. |
+| A-20 and A-21 | 6 | Preserve the three simultaneous starts and the three-step handoff. Observe A-22 during the edit and W-03 during the Claude reproduction. A-21 uses browser Claude, VS Code Codex and a fresh browser conversation with Copilot. |
 | W-01 and W-04 | 2 | Codex and Claude respectively. W-02 uses Copilot and W-03 uses Claude. |
 | Final main path | 3 | Rotate as specified, keeping all nine cells. |
 | Reserved | 2 | Within the single-agent group only. |
 | Total | 35 | 33 assigned and 2 spare. No turns spent here. |
 
-Use the [run plan](user-test-run.md#limits-for-agent-turns) for shared receipts and stand-ins. The new scenarios need no additional turns. Use a stand-in for uncertain delivery and any extra live F8 stop. A-08 needs a live recording owner. The one-shot client list cannot demonstrate child admission. Failure isolation, changed combinations and retests cost extra.
+Use the [run plan](user-test-run.md#limits-for-agent-turns) for shared receipts and stand-ins. The added checks need no additional turns. Use a stand-in for uncertain delivery and any extra live F8 stop. A-08 needs a live recording owner. The one-shot client list cannot demonstrate child admission. Failure isolation, changed combinations and retests cost extra. Never send Help chat. Its API use may be billed.
 
 ## How to read the inventory
 
 B means browser and V means VS Code. A shared row applies where the host offers the action, including an explicit handoff on a read-only host. Rows map checks to tasks. An ID alone makes no claim that every variation ran. Exercise the named states and record each missing leg separately. A review or confirmation always includes Cancel where offered. Apply U-04 to waiting and slow loads, G-06 to interrupted reads and recovery, and U-05 to duplicate save or send. For stale scope use S-11 and S-12. Never manufacture these failures in the real project.
 
-The inventory starts with the [1.9.2 Help manifest](../../../packages/ui/generated/help-manifest.json), [Help coverage](../../../fixtures/split/workbench_help/coverage.json), [VS Code contributions](../../../packages/vscode/package.json), [terminal commands](../../../crates/airkctl/src/cli/workbench/chat/live.rs), [draft commands](../../../crates/airkctl/src/cli/workbench/chat/draft.rs), key decoders, live `airk tools list`, the [Windows wizard](../../../installers/windows/airk-service.iss) and Unix wrappers. The CLI rows name command-specific options alongside their command. Shared options have separate rows. Use only the options in that command’s own help. Group entries also cover child discovery.
+The inventory starts with the [1.9.2 Help manifest](../../../packages/ui/generated/help-manifest.json), [Help coverage](../../../fixtures/split/workbench_help/coverage.json), [VS Code contributions](../../../packages/vscode/package.json), [terminal commands](../../../crates/airkctl/src/cli/workbench/chat/live.rs), [draft commands](../../../crates/airkctl/src/cli/workbench/chat/draft.rs), key decoders, live `airk tools list`, the [Windows wizard](../../../installers/windows/airk-service.iss) and Unix wrappers. The CLI rows name command-specific options alongside their command. Shared options have separate rows. Use only the options in that command’s own help. Group entries also cover child discovery. The 26 CLI catalog operations differ from the six tools exposed to a client in [the tool registry](../../../crates/airk-core/src/tool_names.rs).
 
 Expected results come from the [remedies](README.md), [manual checklist](manual-checklist.md), bundled Help and [installer contract](../../../installers/CONTRACT.md). In particular, use the conversation and instruction guides for A-14, impact for S-13, transfer and record settings for R-11, service and permission guidance for G-13 and G-14, the setting descriptions for V-06, project and terminal recovery guidance for T-06, tool Help for C-04 and installer upgrade and shortcut rules for I-11 and I-12. The [facts](../../development/testing/user-scenarios.md#facts-about-the-test-project) were checked against tracked objects at `9306838d3c6b50b84d5a0ff15576e4148b140ff0`. No working files or ignored entries were inventoried there.
+
+## Accepted gaps
+
+- **Real turns (decision 143).** Approval, refusal and Stop each use a real agent in only 3 of 9 cells. The [rotation](user-test-run.md#agents-and-surfaces) identifies them. The other six per action have stand-ins only. Only Claude edits automatically and only Codex uses Full access. The other combinations of permission and agent flags remain unproved. Copilot skips follow-up history, negative search and recorded outside editing. Codex skips A-02, A-06 and A-12. Claude skips A-03 and A-10.
+- **Controls.** U-01 does not verify how the terminal follows its background or `NO_COLOR`. There is no separate 8,192-byte message or 16,384-byte retained-history boundary, or overlong “Paste limited” case. No dedicated VS Code check of automatic, manual or deferred service install, progress and cancellation, extension removal, interface rollback or five other native Save dialogs. Installed cases 12.4–12.7 cover related paths.
+- **Related tasks only.** The service stop button, terminal `/worksheet`, Mac Command+K and silent Windows upgrade have related scenarios but no direct leg. No separate session rotation, ungranted private agent command or child stop. No unexpected service exit followed by command restart, saved Stop across sign-in or Windows sign-in with startup disabled. Installed cases 6.13, 6.14, 13.19 and 13.20 are in scripts but missing from the suite guide.
+- **Installation and other apps.** No default or other browser check (including Safari), console flash, automatic sign-in, address bar or history check on default launches. No downloaded-file SmartScreen, publisher or signature display, first firewall prompt or Installed apps count and metadata after upgrade. No full check of both command names across PowerShell, Command Prompt, Git Bash, VS Code and WSL in new, already open or post-removal shells. No separate Extensions view, Copilot server list, tool picker or server trust check.
+- **Across sessions.** No upgrade with browser and terminal Workbench open, sign-out or shutdown mid-turn, sleep and resume with live service, events and watcher, or survey of leftover temporary files and log or cache growth. Mac Finder launch, Gatekeeper, Login Items approval and background notices remain gaps unless seen during the short owner pass.
 
 ## Coverage by surface
 
 | Surface | Mapped | With reason | Total |
 | --- | ---: | ---: | ---: |
-| [Workbench](#workbench) | 282 | 2 | 284 |
-| [Management](#management) | 227 | 0 | 227 |
+| [Workbench](#workbench) | 283 | 2 | 285 |
+| [Management](#management) | 229 | 0 | 229 |
 | [VS Code](#vs-code) | 90 | 0 | 90 |
-| [Terminal](#terminal) | 123 | 1 | 124 |
-| [Setup](#setup) | 63 | 4 | 67 |
+| [Terminal](#terminal) | 124 | 1 | 125 |
+| [Setup](#setup) | 73 | 0 | 73 |
 | [CLI](#cli) | 151 | 19 | 170 |
 | [Agent tools](#agent-tools) | 39 | 0 | 39 |
 
@@ -191,7 +209,7 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Workbench · B/V | Review instructions | Blank, preparing, ready, stale, refused, refreshed | M-07, A-14 |
 | Workbench · B/V | Recipient and scope | Blank, preparing, ready, stale, refused, refreshed | M-07, A-14 |
 | Workbench · B/V | Send | Blank, preparing, ready, stale, refused, refreshed | M-07, A-14 |
-| Workbench · B/V | Send confirmation | Repeated click, outcome unknown, reconnect without resend | U-05, A-14 |
+| Workbench · B/V | Send confirmation | Quick second click, one process and Activity turn, outcome unknown, reconnect without resend | U-05, A-01, A-14 |
 | Workbench · B/V | Delivery status | Repeated click, outcome unknown, reconnect without resend | U-05, A-14 |
 | Workbench · B/V | Live reply | Waiting, streaming, complete, no supporting evidence | A-01, A-03 |
 | Workbench · B/V | Open answer citation | Waiting, streaming, complete, no supporting evidence | A-01, A-03 |
@@ -199,8 +217,8 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Workbench · B/V | Proposed edit | Question pending, approved or refused, settled | A-04, A-05 |
 | Workbench · B/V | Approve | Question pending, approved or refused, settled | A-04, A-05 |
 | Workbench · B/V | Refuse | Question pending, approved or refused, settled | A-04, A-05 |
-| Workbench · B/V | Stop | Running, stopping, stopped, detached and reopened | A-07, A-20 |
-| Workbench · B/V | Live turn status | Running, stopping, stopped, detached and reopened | A-07, A-20 |
+| Workbench · B/V | Stop | Running, previous project still stoppable after switch, stopping, stopped, detached and reopened | A-07, A-20 |
+| Workbench · B/V | Live turn status | Running, browser identifies previous scope, VS Code asks before switching without a confirmed stop, stopped or reopened | A-07, A-20 |
 | Workbench · B/V | Folder selection | Live versus saved, complete, gaps, older events | R-06, M-08 |
 | Workbench · B/V | Find recorded sessions | Live versus saved, complete, gaps, older events | R-06, M-08 |
 | Workbench · B/V | Recorded sessions | Live versus saved, complete, gaps, older events | R-06, M-08 |
@@ -249,6 +267,7 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Workbench · B/V | Explain a component | New, saved, rerun, stale, removed | R-11 |
 | Workbench · B/V | Review removal | New, saved, rerun, stale, removed | R-11 |
 | Workbench · B/V | Help search | No project, search, no topics, article, follow and return | G-10, G-12 |
+| Workbench · B/V | Help chat | Selected, API billing warning, missing API key or scope refused, preview only | G-10 |
 | Workbench · B/V | Guide selection | No project, search, no topics, article, follow and return | G-10, G-12 |
 | Workbench · B/V | Related guides | No project, search, no topics, article, follow and return | G-10, G-12 |
 | Workbench · B/V | Copy command | No project, search, no topics, article, follow and return | G-10, G-12 |
@@ -266,7 +285,7 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Workbench · B/V | Progress indicators | Loading, slow, service down, restored with draft | U-04, G-06 |
 | Workbench · B/V | Inline errors and recovery | Loading, slow, service down, restored with draft | U-04, G-06 |
 | Workbench · B/V | Offline Send | Local results available, external route down and restored | U-06 |
-| Workbench · B/V | Reopened session | After Windows login, retained selection | U-07 |
+| Workbench · B/V | Reopened session | After sign-in, one service and no AIRK window, console or taskbar button before reopening, retained selection | U-07 |
 | Workbench · B | Copy helper command | No helper, running, disconnected, wrong project, rechecked | C-03, M-06 |
 | Workbench · B | Setup · Check again | No helper, running, disconnected, wrong project, rechecked | C-03, M-06 |
 | Workbench · B | Browser event stream | No helper, running, disconnected, wrong project, rechecked | C-03, M-06 |
@@ -454,12 +473,14 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Management · B/V | Request concurrency | Observed, unavailable, changed, rejected | G-13 |
 | Management · B/V | Review resource settings where enabled | Observed, unavailable, changed, rejected | G-13 |
 | Management · B/V | Check index workers | Observed, unavailable, changed, rejected | G-13 |
-| Management · B/V | Start AIRK when I sign in | Enabled, disabled, unavailable, restored | G-13, U-07 |
+| Management · B/V | Start AIRK when I sign in | Enabled, disabled, unavailable, restored. Owner checks whole desktop, taskbar and one service after sign-in with startup enabled | G-13, U-07 |
 | Management · B/V | Review startup change | Enabled, disabled, unavailable, restored | G-13, U-07 |
 | Management · B/V | Storage | Empty, selected, stale inventory, review cancelled | G-13 |
 | Management · B/V | Storage inventory | Empty, selected, stale inventory, review cancelled | G-13 |
 | Management · B/V | Purge plan | Empty, selected, stale inventory, review cancelled | G-13 |
-| Management · B/V | Removal of managed storage | Destructive confirmation restricted to removal lane | I-03 |
+| Management · B/V | Clean up the cache | Review files and cancel without deletion | G-13 |
+| Management · B/V | Clean up closed logs | Review closed files in isolated installation | G-13 |
+| Management · B/V | Remove reviewed files | Confirm closed logs only, compare folder and active log | G-13 |
 | Management · B/V | Verification | Not checked, planned, loading, partial or finished | G-13 |
 | Management · B/V | Create plan | Not checked, planned, loading, partial or finished | G-13 |
 | Management · B/V | Plan items | Not checked, planned, loading, partial or finished | G-13 |
@@ -681,9 +702,9 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 
 | Surface | Control | State | Scenario ID or reason |
 | --- | --- | --- | --- |
-| Terminal | Project picker | No project, invalid number, one, several, no defaults, explicit index | T-06 |
-| Terminal | Membership and coverage | No project, invalid number, one, several, no defaults, explicit index | T-06 |
-| Terminal | Working folder | No project, invalid number, one, several, no defaults, explicit index | T-06 |
+| Terminal | Project picker | No project, invalid number, one, several, all readable members without defaults, saved defaults, empty project | T-06 |
+| Terminal | Membership and coverage | No project, invalid number, one, several, all readable members without defaults, saved defaults, empty project | T-06 |
+| Terminal | Working folder | No project, invalid number, one, several, all readable members without defaults, saved defaults, empty project | T-06 |
 | Terminal | F1 Actions | Idle, filtered, selected action, invalid selection, back | T-01 |
 | Terminal | All commands | Idle, filtered, selected action, invalid selection, back | T-01 |
 | Terminal | Command filter | Idle, filtered, selected action, invalid selection, back | T-01 |
@@ -705,7 +726,8 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Terminal | /index-setup | New folder, setup failed, published, return with draft | T-01 |
 | Terminal | F5 | Fresh preview, changed, refused, confirmed | M-07 |
 | Terminal | F6 | Fresh preview, changed, refused, confirmed | M-07 |
-| Terminal | F2 confirmation | Fresh preview, changed, refused, confirmed | M-07 |
+| Terminal | F2 confirmation | Fresh preview, changed, refused, confirmed twice with one start and one recorded turn | M-07, A-01, U-05 |
+| Terminal | Close console window | During stand-in output, no session processes left | T-03 |
 | Terminal | /preview | Fresh preview, changed, refused, confirmed | M-07 |
 | Terminal | /send | Fresh preview, changed, refused, confirmed | M-07 |
 | Terminal | /permission | Pending question, selected, accepted or denied | A-04, A-05 |
@@ -818,6 +840,12 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Setup · Windows | Back | Fresh install, accepted or declined, Next disabled or enabled | M-01 |
 | Setup · Windows | Install · Cancel | Fresh install, accepted or declined, Next disabled or enabled | M-01 |
 | Setup · Windows | Program location | New installation, repair or upgrade, existing roots | M-01, I-01 |
+| Setup · Windows | AIRK data locations · index data and service state | Default or custom folder | M-01, I-11 |
+| Setup · Windows | AIRK data locations · cache and logs | Default or custom folder | M-01, I-11 |
+| Setup · Windows | /DATA | Custom index data and service state folder | I-11 |
+| Setup · Windows | /CACHE | Custom cache and log folder | I-11 |
+| Setup · Windows | Checking AIRK data locations | Wait for folder validation | M-01, I-11 |
+| Setup · Windows | Data location refusal | Change folder, update extension or close VS Code and retry | I-11 |
 | Setup · Windows | Review the installation plan | New installation, repair or upgrade, existing roots | M-01, I-01 |
 | Setup · Windows | Ready to install | New installation, repair or upgrade, existing roots | M-01, I-01 |
 | Setup · Windows | Install | New installation, repair or upgrade, existing roots | M-01, I-01 |
@@ -830,16 +858,16 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Setup · Windows | /AUTOCLIALIAS | Automatic, occupied, custom, blank, conflicting options | I-11 |
 | Setup · Windows | Finish | Started, startup failed, guidance, checked or unchecked | M-01, I-01 |
 | Setup · Windows | Open Management | Started, startup failed, guidance, checked or unchecked | M-01, I-01 |
-| Setup · Windows | Start menu Management shortcut | Started, startup failed, guidance, checked or unchecked | M-01, I-01 |
+| Setup · Windows | Start menu Management shortcut | One after install or upgrade, opens Overview and leaves no console, absent after either removal | M-01, I-01, I-02, I-03 |
 | Setup · Windows | PATH advice | Started, startup failed, guidance, checked or unchecked | M-01, I-01 |
 | Setup · Windows | /VERYSILENT | Attended and silent upgrade | I-01 |
 | Setup · Windows | /SUPPRESSMSGBOXES | Attended and silent upgrade | I-01 |
 | Setup · Windows | /NORESTART | Attended and silent upgrade | I-01 |
 | Setup · Windows | /LOG | Attended and silent upgrade | I-01 |
 | Setup · Windows | Downgrade message | Older over newer, refused | I-12 |
-| Setup · Windows | Setup needs recovery | Recovery required, retained request and diagnostic handoff | No interruption in Windows rehearsal |
-| Setup · Windows | /AIRKOPERATION | Recovery required, retained request and diagnostic handoff | No interruption in Windows rehearsal |
-| Setup · Windows | /AIRKRECOVERYIMAGE | Recovery required, retained request and diagnostic handoff | No interruption in Windows rehearsal |
+| Setup · Windows | Setup needs recovery | Interrupted upgrade, retained request and recovery instructions | I-01 |
+| Setup · Windows | /AIRKOPERATION | Resume exact original upgrade or removal, no overrides | I-01, I-02 |
+| Setup · Windows | /AIRKRECOVERYIMAGE | Resume interrupted removal with matching original uninstaller and data file | I-02 |
 | Setup · Windows | Uninstall entry | Installed apps, warning, decline, proceed, cancel | I-02 |
 | Setup · Windows | Initial Yes / No | Installed apps, warning, decline, proceed, cancel | I-02 |
 | Setup · Windows | Keep my indexes and settings | Installed apps, warning, decline, proceed, cancel | I-02 |
@@ -875,7 +903,7 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Setup · Linux/macOS | --no-login-startup | Enabled, disabled, ignored upgrade flag, next login | I-09, I-10 |
 | Setup · Linux/macOS | Login registration | Enabled, disabled, ignored upgrade flag, next login | I-09, I-10 |
 | Setup · Linux/macOS | Post-install directions | First search and browser or terminal entry | I-05 |
-| Setup · Linux/macOS | airk service uninstall --yes --purge-indexes | Keep, purge or interrupted removal | No Unix removal scenario in this rotation |
+| Setup · Linux/macOS | airk service uninstall --yes --purge-indexes | Final removal of disposable installation and indexes, sources retained | I-04 |
 | Setup · Linux/macOS | Linux --help | Recognized or invalid option | I-04 |
 
 ## CLI
@@ -940,7 +968,7 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | CLI | `airk library show` | Fixture catalog, valid and invalid selectors or review · --revision --runtime-dir | C-02 |
 | CLI | `airk map` | Valid and invalid input, reply and error · --focus | C-02 |
 | CLI | `airk model-catalog` | Valid and invalid input, reply and error | C-02 |
-| CLI | `airk open` | Named, prefilled or refused destination · --path --page --for-folder --show-index | G-02 |
+| CLI | `airk open` | Local page, SSH or no display refused with `admin_no_local_desktop` · --path --page --for-folder --show-index | G-02, I-04, I-05 |
 | CLI | `airk outline` | Valid scope, invalid input, no match or limited reply · --verification --verification-max-sources --verification-max-bytes --verification-deadline-ms --cursor --compact --revision --if-evidence --follow-moves --known-hash --artifact-id --limit --max-bytes | C-02, S-01 |
 | CLI | `airk parse` | Valid and invalid input, reply and error · --verification --verification-max-sources --verification-max-bytes --verification-deadline-ms --execute --request --path-prefix | C-02 |
 | CLI | `airk progress` | Valid and invalid input, reply and error | C-02 |
@@ -1087,12 +1115,12 @@ Expected results come from the [remedies](README.md), [manual checklist](manual-
 | Agent tools | Cursor | Terse, full, budget exceeded or stale continuation | C-04 |
 | Agent tools | Scope and revision | Terse, full, budget exceeded or stale continuation | C-04 |
 | Agent tools | Coverage and omissions | Terse, full, budget exceeded or stale continuation | C-04 |
-| Agent tools | Scheduled client tool discovery | Admitted project versus out-of-scope read | A-11, C-04 |
+| Agent tools | Scheduled client tool discovery | Exactly `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document` for an admitted project | A-11, C-04 |
 | Agent tools | Private turn connection | Admitted project versus out-of-scope read | A-11, C-04 |
 | Agent tools | MCP registration | Connected, cancelled, removed, manual entry preserved | V-06, A-11 |
 | Agent tools | Recording hooks | Connected, cancelled, removed, manual entry preserved | A-11, A-13 |
 | Agent tools | External edit event | Recorded, capture gap, observed versus reported | A-12 |
 | Agent tools | Related test event | Recorded, capture gap, observed versus reported | A-12 |
 | Agent tools | airk_help | Available alias or unknown tool, compare with advertised help | C-04 |
-| Agent tools | Tool call details | Observed, refused or missing capture | A-01, R-06 |
+| Agent tools | Tool call details | Match successful call in client log and AIRK record, refused read or missing capture, compare previewed evidence with Activity and log | A-01, M-07, A-11, A-20, R-06 |
 | Agent tools | Approved scope and revisions | Observed, refused or missing capture | A-01, R-06 |

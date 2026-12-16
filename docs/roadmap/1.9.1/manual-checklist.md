@@ -6,9 +6,9 @@ Allow **45–60 minutes** on Windows once the coordinator has set everything up.
 
 ## Before you start
 
-The coordinator prepares the following. You only need to sign in to Claude Code, Codex and GitHub Copilot if they ask.
+The coordinator prepares the test windows and tells you when to do each check.
 
-- A separate Windows test installation, the AIRK 1.9.1 installer and a VS Code window with the AIRK extension. The installer is open on the first page. Use the browser and VS Code windows the coordinator points out.
+- A separate Windows test installation, the AIRK 1.9.1 installer and a VS Code window with the AIRK extension. The driver tries the installer first. Use the browser and VS Code windows the coordinator points out.
 - The indexed `D:\code\github\munarium` project for read-only searches. The coordinator keeps its private ignored files out of search.
 - Two separate test projects named **Harbor** and **Weather Desk**. Their folders are `D:\AIRK-check\Harbor` and `D:\AIRK-check\Weather Desk`. **Harbor** has a passage containing `harbor sample` and enough saved activity to page back.
 - Test agent settings in the separate VS Code window, with one connection to repair and no connections to remove. An agent AIRK can detect and one it cannot find. The coordinator keeps copies of the settings before you change them. They put the earlier connection and recording files in `D:\AIRK-check\Before` for you to compare.
@@ -17,17 +17,19 @@ The coordinator prepares the following. You only need to sign in to Claude Code,
 
 ### 1. Finish setup and open AIRK
 
-1. Read the installation plan in the open AIRK installer.
+1. If the driver cannot use the installer, accept the license, keep the default folders and read the plan. Otherwise skip to step 6.
 2. Select **Install**.
 3. Read the last page.
 4. Leave **Open AIRK Management to add your first folder** selected.
 5. Select **Finish**.
-6. Open **AIRK Management** from the Windows **Start** menu.
+6. Open **AIRK Management** from **Start**. After upgrade, check that there is still just one shortcut and open it again.
 7. Read the first line of the packaged `README.txt` that the coordinator opened.
 
 **You should see**
 
-A first installation skips **Earlier AIRK installations**. **Finish** and the **Start** shortcut both open **Overview** in AIRK Management. **Add a folder** is visible. The last page tells you what to do next and the first line of the README has no garbled characters.
+A first installation skips **Earlier AIRK installations**. **Finish** and the **Start** shortcut both open **Overview** in AIRK Management. **Add a folder** is visible. No console stays open. The last page tells you what to do next and the first line of the README has no garbled characters.
+
+When the coordinator says startup is on, sign out of Windows and sign back in. Wait about a minute without opening AIRK. Check the whole desktop and taskbar. There should be no AIRK window, empty console or taskbar button. Keep a private picture. With the coordinator, list visible windows and check that one AIRK service is running. Reopen AIRK and check your earlier work.
 
 - **Result** ☐ Pass ☐ Fail ☐ Not tried
 - **Note** ________________________________________________________________
@@ -113,6 +115,7 @@ The two reviews describe the changes before they happen. The connection report l
 4. Find the agent marked **Not found** in **Location**.
 5. Read the connection instructions on the same page.
 6. In VS Code, find **AIRK: Connect Coding Agent…** in the **Command Palette**.
+7. Sign in once to the prepared Claude Code or Codex client. Refresh agents in Workbench. Check that it shows the new sign-in without a restart. Leave account names out of notes.
 
 **You should see**
 
@@ -140,6 +143,10 @@ AIRK names the folders it looked in. It marks the missing agent clearly. The bro
 **You should see**
 
 The list explains that your first number has no project and lets you correct it. **Actions** helps you find Search. **Full result** shows readable details. The activity list loads older entries and the selected entry opens. **F10** exits the console.
+
+**In both Windows Terminal and the older console**, try right-click paste and Ctrl+V. Paste several lines including `/send`, then a short line ending in Return. Both should wait for review. Never confirm `/send`. Compare with pasting one to three characters and pressing Enter yourself. Paste a single-line `/search harbor sample` and run only that search with F2 after review.
+
+Watch one planned turn in each window. Resize by hand. Take private pictures of the whole window before and after the action. Check that text stays readable and each key or click acts once. Close a window during output only on the coordinator’s stand-in turn. Check together that its processes exit.
 
 - **Result** ☐ Pass ☐ Fail ☐ Not tried
 - **Note** ________________________________________________________________
@@ -169,7 +176,7 @@ With one project, the browser opens **Harbor**. With two, the terminal lists the
 
 ## Linux and macOS
 
-Do this part only on the computers the coordinator prepared for it.
+Use only prepared computers. On the Mac keep the desktop check brief. Note anything you skip.
 
 ### Unix 1. Read the next step after installation
 
@@ -225,18 +232,18 @@ Repeated discovery does not leave more copies of `ssh-agent` running. Record sep
 1. On Windows, open **Settings → Apps → Installed apps**.
 2. Find **AIRK Service**.
 3. Choose **Uninstall** from its menu.
-4. Under **Uninstall AIRK Service**, select **Keep my indexes and settings (recommended)**.
-5. Select **Uninstall**.
+4. Read the first question. It should say the next window lets you keep or remove your data. Choose **No** and check that nothing changes. Start again and choose **Yes**.
+5. In the second window, check that **Keep my indexes and settings** is selected. Read the **Remove everything** warning and cancel. Repeat with **Keep** and choose **Uninstall**. Only on the separate disposable copy, try **Remove everything** with the coordinator. Check the refusal for external storage and follow the review before trying again.
 6. On a prepared Linux or Mac installation, run `airk service uninstall --yes --purge-indexes` after the coordinator confirms that installation's indexes can be deleted.
 7. Wait for the uninstaller to finish.
-8. Check that the **AIRK Management** shortcut is gone from Windows **Start**.
+8. Check that **AIRK Management** is gone from **Start** after each removal, before reinstalling.
 9. Check that the unrelated shortcut remains.
 10. Check that AIRK is no longer set to start when you sign in.
 11. Check the saved comparison files with the coordinator.
 
 **You should see**
 
-Windows keeps the indexes and settings as chosen. The Linux or Mac command removes the indexes for that test installation. The program and the shortcut created by AIRK are gone. AIRK's entries that record agent activity are removed. Other agent settings, unrelated shortcuts and source files stay. If a file in use prevented removal, record what the uninstaller showed.
+On Windows, Keep preserves indexes and settings. Remove everything deletes the test indexes and settings and leaves the source folders alone. The Linux or Mac command removes the indexes for that test installation. The program and its shortcut are gone after either choice. AIRK's entries that record agent activity are removed. Other agent settings, unrelated shortcuts and source files stay. If a file in use prevented removal, record what the uninstaller showed.
 
 - **Windows result** ☐ Pass ☐ Fail ☐ Not tried
 - **Linux result** ☐ Pass ☐ Fail ☐ Not tried

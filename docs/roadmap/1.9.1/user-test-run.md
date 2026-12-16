@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) is ready for checker review. The trials were unscored. See UT-006 to UT-010 for preparation and input gaps.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) incorporates the checker’s corrections and is ready to freeze. The trials were unscored. See UT-006 to UT-011 for outstanding checks and faults.
 
 ## Assignments
 
@@ -31,15 +31,19 @@ The driver and the checker wrote none of the 1.9.1 code, so they review it witho
 
 Steps 5 to 8 use the same final candidate as the [release gates](impl-plan.md#candidate-gates-before-the-release-pr). Run the long Linux and macOS source checks after step 6, so that fixes do not force them to run twice. This run is an added gate. It replaces none of the others.
 
-Within step 5, run the scenarios in this order, so that early results help later ones: main path; agents one at a time; search, context and records; work by role; all three agents together; Management; VS Code, terminal and command line; appearance and trouble; installer scenarios last, because they remove AIRK.
+Start step 5 in the driver’s private VS Code profile. Accept trust only for the test folder, type a search and capture the visible result before scoring further editor work. Then run the main path, agents one at a time, search, context and records, work by role, all three agents together, Management, VS Code, terminal and command line, then appearance and trouble. Run installer scenarios last. Only here may the candidate replace the PC installation. Interrupt and recover a Windows upgrade (I-01) and removal (I-02) on disposable copies at the end of step 5.
+
+Use the [surface assignments](user-test-survey.md#who-can-run-each-check) and [owner checklist](manual-checklist.md). A pseudo-terminal counts for keyboard checks when the driver reads only the drawn screen, sends individual keys at a person’s pace and acts on visible results. It cannot establish mouse input, physical paste, manual resize or pictures. Record any inaccessible action separately.
+
+Compare the project guard records around indexing in M-02 and each connection, change and removal in A-11 to A-13. Check the three clients’ own startup screens and server lists without prompting after G-06 stops the service and after I-02 removes it. When sessions close in M-08, check that only the service remains. Use an isolated installation for G-13 cleanup.
 
 ## Limits for agent turns
 
-The catalog would need about 85 agent turns. This run uses about 35 ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). Where this table differs from the catalog, follow the table. The agents change surfaces between scenarios, as [Agents and surfaces](#agents-and-surfaces) shows.
+The catalog would need about 85 agent turns. This run schedules 35 turns ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). Where this table differs from the catalog, follow the table. The agents change surfaces between scenarios, as [Agents and surfaces](#agents-and-surfaces) shows.
 
 | Scenarios | Agents | Turns |
 | --- | --- | --- |
-| A-01, done together with M-07 of the first main path | Each of the three | 3 |
+| A-01 with the U-05 double press and M-07 of the first main path | Each of the three | 3 |
 | A-04, A-05 and A-07: approve an edit, refuse an edit, Stop | Each of the three | 9 |
 | A-11: connect, then ask F1 outside AIRK | Each of the three | 3 |
 | A-02 (1), A-03 (1), A-06 (1 for the edit and test), A-08 (2), A-10 (1), A-12 (1), and 2 spare turns within this group. | One agent per scenario, spread over the three; both A-08 trials use terminal Copilot | 9 |
@@ -48,19 +52,19 @@ The catalog would need about 85 agent turns. This run uses about 35 ([decision 1
 | Final main path | Each of the three | 3 |
 | Total planned | All nine agent and surface combinations | 35 |
 
-A-09 and A-13 are checked for all three agents without a turn. Scenarios that need no agent turn stay as the catalog has them. If a scenario fails with one agent, repeat it with the other two before deciding whose fault it is. The survey confirms the count. Retests come on top.
+A-09 and A-13 are checked for all three agents without a turn. For A-09 the owner signs in once to one agent. Use the product or a stand-in for the other states. Never send Help chat because API use may be billed. Scenarios that need no agent turn stay as the catalog has them. If a scenario fails with one agent, repeat it with the other two before deciding whose fault it is. The survey confirms the count. Retests come on top.
 
 | Related scenarios | Reuse and evidence |
 | --- | --- |
-| M-07 and A-01 | Ask F1 and F2 explicitly in the shared turn. Grade each answer and citation separately. |
-| M-08, T-01 to T-04 and R-09 | Reuse scheduled live turns and their recordings. Terminal paste, index-setup return, review forms and saved scope checks need no new paid turn. Execute the Windows paste leg in both console hosts. |
+| M-07, A-01 and U-05 | Ask F1 and F2 explicitly in the shared turn. Press the final confirmation twice quickly on each surface. Require one process start and one turn in Activity per review. Grade each answer and citation separately. |
+| M-08, T-01 to T-04 and R-09 | Reuse scheduled live turns and their recordings. Terminal paste, index-setup return, review forms and saved scope checks need no new paid turn. The owner does T-02 and watches one scheduled turn in each host, A-01 in Windows Terminal and A-04 in the older console. Close the window on a stand-in only for T-03. |
 | V-04 and A-20 | Use the A-20 VS Code turn for the running-turn reload. Check an outstanding read separately. Keep the live Windows upgrade rehearsal in the disposable lane alongside I-01 and installed case 12.6. |
 | S-09, S-11, S-12 and V-02 | Use two disposable indexes and known source text. Installed 6.13 covers a removed browser folder; 13.19 covers two projects before Send. Check interrupted refresh and the VS Code scope-change leg separately. |
 | G-09 and U-06 | Installed 6.14 checks two signed-in tabs with no turn. Use a stand-in for pending questions, live output and network isolation when those checks would require another paid turn. |
 | A-11 and A-13 | Reduced A-11 asks F1 only. Use the saved copies for the owner's explicitly approved settings and disposable settings for refusal controls. Installed 13.20 covers Cancel and confirmed Codex edits in the private home. |
 | R-02, R-03, R-10 and the prepared checks in T-01 | Astra runs the attachment-size limit, interrupted evidence read, witnessed-case mismatch checks, and terminal Add and trim against separate disposable projects. These checks need no agent turn. |
 | R-05 and G-12 | Reuse installed 6.11 and the operator handoff in 13.12. Keep the delayed Windows Save dialog and following Help to five actual controls. |
-| I-04, I-07 to I-10 | Reuse qualifying Linux/macOS rehearsal receipts with the same inputs. Run missing interrupted, login-startup and ignored-option legs separately. These legs need no agent. |
+| I-04, I-07 to I-10 | Reuse qualifying Linux/macOS rehearsal receipts with the same inputs. Run missing interrupted, login-startup and ignored-option legs separately. Use the owner’s short pass for Mac desktop checks or name each gap in step 7. These legs need no agent. |
 
 ### Agents and surfaces
 
@@ -80,15 +84,15 @@ Run A-01, A-04 and A-05 before the other agent scenarios, so that all nine combi
 - **Before the candidate.** Page tests with a stand-in agent cover an answer, an approved edit, a refused edit and Stop for each of the nine combinations. They use no agent turns. They show that AIRK handles each agent on each surface, and they do not prove that the real agent behaves the same way.
 - **When a combination fails.** Repeat the scenario with the same agent on the other two surfaces and with the other two agents on the same surface. That shows whether the agent, the surface or only the combination is at fault. The fix needs a page test for that combination.
 - **When something changes.** A later change to the shared agent code, or a new version of an agent CLI, needs one new turn for each combination that it touches. A change to one surface needs one turn for each agent there.
-- **Before the run can finish.** The table below needs a pass in all nine cells on the final candidate, or on an earlier one if no later change touched that combination. An empty or failed cell goes to the owner before release.
+- **Before the run can finish.** The table below needs a pass in all nine cells on the final candidate, or on an earlier one if no later change touched that combination. A cell passes only if both scheduled scenarios pass. One failure fails the cell even if the other passes. An incomplete or failed cell goes to the owner before release.
 
 | Agent | Browser | VS Code | Terminal |
 | --- | --- | --- | --- |
-| Claude Code | | | |
-| Codex | | | |
-| Copilot | | | |
+| Claude Code | A-01 and A-07 pending | A-04 and final main path pending | A-05 and A-20 pending |
+| Codex | A-05 and A-20 pending | A-01 and A-07 pending | A-04 and final main path pending |
+| Copilot | A-04 and final main path pending | A-05 and A-20 pending | A-01 and A-07 pending |
 
-Each cell names the scenario, the candidate and the verdict.
+Record the candidate and verdict separately for each of the two scenarios in every cell.
 
 - Use the owner's signed-in subscriptions. Use the smallest model that can do the task: Haiku 5.5 for Claude Code, and the lowest suitable model that Codex and Copilot offer. The survey records the exact names.
 - Use a larger model only to learn whether a failure came from the small model.
@@ -117,7 +121,7 @@ Fill this in during the run.
 | Candidate version, source commit and SHA-256 values | |
 | Agent CLI versions and models | [Survey snapshot and unverified Copilot login](user-test-survey.md#agents-and-turn-budget). Recheck at candidate freeze. |
 | Test project commit and starting record | |
-| Survey rows, covered and not covered | 1,001 total, 975 mapped, 26 with reasons. No verdicts. |
+| Survey rows, covered and not covered | 1,011 total, 989 mapped, 22 with reasons. No verdicts. |
 | Agent turns used | |
 | First run: pass, fail, note, blocked, not run | |
 | Final run: pass, fail, note, blocked, not run | |
@@ -143,18 +147,22 @@ The fields, severities and closing rule are in the [procedure](../../development
 | UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Ready to test | `e99770a5f` | |
 | UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Ready to test | `211b386ef` | |
 | UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests still have to stop filling it. | Fixing | | |
-| UT-006 | Major | Test environment | Windows, protection preflight. Check a new run below the existing project evidence parent with the Windows guard. It refuses the parent. A fresh directory created like the project guard reproduces it. | Open | Pending | Pending |
-| UT-007 | Minor | Test environment | Windows browser trial. Target either private Playwright Chromium window with desktop control. Window identity fails before a click. Coordinate input through the browser works. | Open | Pending | Pending |
-| UT-008 | Major | Product | T-06 on Windows 1.9.2. Add one folder with library setup, then open the created project with just its ID. The console exits and suggests adding an index that is already a member. | Open | Pending | Pending |
+| UT-006 | Major | Test plan | On Windows create a project evidence folder with `project_guard.py`, then run the Windows guard. The parent lacks the required inheritable grant. Blocks A-04, A-05, A-06, A-12, the Codex edit in A-21 and W-02. | Open | Opus to use the Windows directory mode from `settings_guard.py` | Pending |
+| UT-007 | Major | Test environment | Desktop control rejects both private Chromium windows before a click. Try the desktop tool for G-01 Back and reload, G-09 two tabs, R-05 Save and Choose file, U-03 zoom, S-13 clipboard denial, menus and focus. Name each blocked leg as a gap. | Open | Driver to retry each on the desktop | Pending |
+| UT-008 | Blocker | Product | Open a browser M-02 project in terminal Workbench by ID. With readable members but no defaults the console exits. Confirmed in source for Management as well as library setup. Blocks terminal M-03 to M-08 and T-06. | Open | Opus, [decision 154](../../campaigns/workbench-v2/decisions.md) | Pending |
 | UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Open | Pending | Pending |
-| UT-010 | Major | Test environment | T-02 and C-01 on Windows. The driver cannot use desktop control on either console host. Arrange a person for clicks, paste and pictures. | Open | Pending | Pending |
+| UT-010 | Major | Test environment | Desktop control excludes both Windows console hosts. Affects T-01 to T-06, C-01, terminal M-03 to M-08 and eight scheduled turns. | Open | Driver uses visible keyboard input. Owner does physical checks and pictures. | Pending |
+| UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Open | Sol | Pending owner U-07 |
 
 ### Survey issue evidence
 
-All five entries come from the 15 December 1.9.2 Windows survey. Evidence names refer to the private survey folder. No fix or retest has run.
+UT-006 to UT-010 come from the 15 December 1.9.2 Windows survey. Evidence names refer to the private survey folder. UT-011 is the owner’s observation.
 
-- **UT-006.** [Checked Windows execution](../../../CONTRIBUTING.md#checked-windows-execution) requires a direct inheritable grant to the human SID. The existing `artifacts/user-scenarios` grants OWNER RIGHTS instead. The guard reported “No explicit human full-control grant covering parent and inherited outputs” there and under a disposable `guard-probe` created with the same Python `mkdir(mode=0o700)` used by `project_guard.py`. Both checks refused. Leave the existing permissions alone. Use a clean worktree and pre-create and audit the evidence and run parents with ordinary inherited access before a disposable rehearsal. A fresh worktree alone can reproduce the refusal. `settings_guard.py` uses `artifacts/agent-settings` instead. That parent passed preflight here. No real baseline was taken.
-- **UT-007.** The [procedure](../../development/testing/user-scenario-testing.md#stage-2-survey-the-product-and-finish-the-scenarios) requires real input and pictures. Desktop control reported “no longer belongs to Chrome; current owner is Chrome” with both Playwright builds 1243 and 1217. The accepted fallback reached the result in `browser.jpg`. Desktop focus, native dialogs and browser chrome still need another driver.
-- **UT-008.** Use `airk library setup --root <fixture> --name BeaconSurvey --watch off --apply`, wait for publication, then run `airk workbench --project <created-project-id>` interactively. Twice the console said “BeaconSurvey has no default indexes. In AIRK Management, open this project in Projects and select Add an index, or select a readable index with --index.” See `project.txt`, `index.jpg` and `browser.jpg`. Management shows the sole searchable member and the browser finds its passage. Adding `--index <member-id>` works (`terminal.txt`). The [project remedy](project-spaces-and-terminology-fix.md) calls for an actionable recovery. Check the instruction for an existing member separately from the missing-default rule.
+- **UT-005.** The page tests filled the Windows global atom table. After restart the owner completed license, plan, Install and Finish in 1.9.2 and Management opened. Retry desktop control for M-01. The owner takes over if needed and checks both uninstall windows.
+
+- **UT-006.** The [Windows guard](../../../CONTRIBUTING.md#checked-windows-execution) refused both `artifacts/user-scenarios` and a disposable probe. `project_guard.py` line 56 creates directories with mode `0o700`. On Windows this leaves OWNER RIGHTS instead of the required inherited human grant. Use the Windows branch of `settings_guard.py` line 288 (`0o777`, inherit access). That parent passed. Leave existing permissions alone. Retest on disposable data with new parents before recording the project baseline.
+- **UT-007.** The [procedure](../../development/testing/user-scenario-testing.md#stage-2-survey-the-product-and-finish-the-scenarios) requires real input and pictures. Desktop control reported “no longer belongs to Chrome; current owner is Chrome” with both Playwright builds 1243 and 1217. The accepted fallback reached the result in `browser.jpg`. This covers page input only. Record a result or a named gap for every desktop action listed above.
+- **UT-008.** Use `airk library setup --root <fixture> --name BeaconSurvey --watch off --apply`, wait for publication, then run `airk workbench --project <created-project-id>` interactively. Twice the console said “BeaconSurvey has no default indexes. In AIRK Management, open this project in Projects and select Add an index, or select a readable index with --index.” See `project.txt`, `index.jpg` and `browser.jpg`. Management shows the sole searchable member and the browser finds its passage. In 1.9.2 `Chat::open` reads saved defaults without falling back to project members. Browser setup does not send `SetProjectDefaults`. Retest the browser-created project without an index override. When no defaults are saved, all readable members must be available.
 - **UT-009.** Run `airk workbench` with redirected diagnostics. Observed once in `default.txt` with the fixture project selected. “Workbench needs interactive input and diagnostics. Use workbench search, preview or record for one-shot work.” The [terminal remedy](terminal-workbench-fix.md) requires a usable next step. Try `airk workbench search --help` and `airk workbench record --help`. Both said “This command is not served by this AIRK Service version.” The shipped help lists `airk search`, `airk records` and `airk workbench preview`.
-- **UT-010.** The [desktop trial](user-test-survey.md#what-the-driver-tried) requires a window picture and physical input check. The computer-use skill excludes terminal applications. This restriction applies to both hosts without a product failure. No desktop action was attempted there. `terminal.txt` and `cli.txt` establish text results only.
+- **UT-010.** The [survey](user-test-survey.md#what-the-driver-tried) transcripts `terminal.txt` and `cli.txt` show text only. The eight terminal turns are A-01, A-04, A-05, A-07, A-20, the final main path and both A-08 trials. Use the keyboard rule in step 5. The owner handles T-02 and one live observation per host, mouse, paste, manual resize and pictures, and closes the stand-in console in T-03.
+- **UT-011.** About one minute after Windows sign-in the owner checks the whole desktop, taskbar, visible windows, process count and service status. Expect one running service and no AIRK window, console or taskbar button. Keep the desktop picture private.
