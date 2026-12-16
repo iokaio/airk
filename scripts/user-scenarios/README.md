@@ -73,3 +73,10 @@ On Linux and macOS omit `--human-sid` and run under the verified human. Use a fr
 Close the agents, editors and any other settings writers before recording, comparing or restoring. Windows uses an exclusive open and refuses a conflicting handle. Unix honors advisory file locks. An ordinary Unix open without a lock is invisible to this guard. Recheck after an interrupted restore. The starting copy remains available even when a filesystem error interrupts restoration across several files.
 
 Run `python -B -m unittest discover -s scripts/tests -p test_user_scenario_settings_guard.py -v`. The tests use generated files, including an actual competing process with an exclusive handle or lock.
+
+## Drive a terminal or a browser page by hand
+
+These two tools hold one session open, so a checker can act, read the result and then decide the next step. They send keys about 100 ms apart and wait for a visible result or a deadline. Keep their output folder private, under `artifacts/user-scenarios/<run>/`.
+
+- `pty_session.py` runs a console program in a Windows pseudo-terminal and prints the drawn screen. It needs `pywinpty` and `pyte` in a private Python environment. `serve SESSION_FILE --cwd FOLDER PROGRAM ...` starts it, and `send SESSION_FILE ACTION [VALUE]` performs one action: `type`, `line`, `key`, `wait`, `screen` or `close`.
+- `browser_session.mjs` runs a private headless Chromium with its own profile. Set `AIRK_BROWSER` to that browser. `start FOLDER` opens it, `enter FOLDER AIRK` signs in with a debug `airk` built with `test-support`, `run FOLDER [TAB]` runs the step from standard input, and `stop FOLDER` closes it. It never prints or saves the sign-in link. The steps run as code, so use only steps you wrote.

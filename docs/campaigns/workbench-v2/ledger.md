@@ -15773,3 +15773,13 @@ S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. T
 - **Start through the sign-in task.** The coordinator ended the service process and started the task. One service process runs. A terminal window was visible for about 0.1 seconds and closed by itself, as with 1.9.3 (UT-011).
 - **Not proven.** An upgrade straight from 1.9.0 with a removed index of this kind, the Unix installers with it, an installation over kept data, and a real Windows sign-in (U-07).
 - **Next.** The one recheck of the correction batch, on this build.
+
+**Recheck of the correction batch on 1.9.5, and one analysis of all setup states (coordinator, 16 December 2026).**
+
+- **Recheck by Fable.** Of 27 issues, 19 are confirmed, two partly (UT-027, UT-035) and one is not (UT-028). Five need an agent turn. No rechecked issue blocks the release. UT-045 and UT-046 are new and minor. The [run record](../../roadmap/1.9.1/user-test-run.md#recheck-of-the-correction-batch-on-195) has the details. Fable's two session tools are in `scripts/user-scenarios/`.
+- **Why the analysis.** Setup kept failing on states that it did not expect, and each was found by accident and corrected alone. The owner asked for a deeper analysis and agreed to one: list every case, decide each, correct the blockers in one batch. No build is made before that batch.
+- **How.** Two agents read the source at `e03c13816` from opposite ends, without seeing each other's work. Sol listed 52 groups of refusals and proposed 13 blockers. Opus listed 69 states that AIRK can leave and proposed 14. The coordinator merged them into seven issues, UT-047 to UT-053, and read the main code paths.
+- **UT-047 is proven.** The release check of the published 1.9.0 extension refuses the published 1.9.0 release. The program names are wrong as well, which none of the four published installer manifests satisfies. Sol had graded it lower because a manual installation works. The coordinator grades it a blocker, because it is the first button that a new VS Code user is offered.
+- **Not proven.** UT-049 to UT-053 come from the source and were not reproduced. UT-048 is a known issue of 1.9.0. Every correction starts with a test that fails.
+- **After 1.9.1.** Keeping data in an uninstall on Linux and macOS, a program folder with more than 8,192 entries or a foreign link, a failed sign-in registration that a retry reports as complete, and about 20 cases where only the wording is poor.
+- **Kept.** Setup still refuses changed files, exchanged data folders, a downgrade and unknown owners.
