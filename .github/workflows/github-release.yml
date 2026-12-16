@@ -605,12 +605,16 @@ jobs:
         with:
           subject-path: artifacts/github-release/*.vsix
           create-storage-record: false
-      - name: Attest the final standalone Linux installer bytes
+      - name: Attest the final standalone installer bytes
         if: ${{ inputs.channel == 'stable' }}
-        id: linux_attestation
+        id: installer_attestation
         uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
         with:
-          subject-path: artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-unknown-linux-gnu-installer.tar.gz
+          subject-path: |
+            artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-pc-windows-msvc-installer.exe
+            artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-aarch64-apple-darwin-installer.dmg
+            artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-apple-darwin-installer.dmg
+            artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-unknown-linux-gnu-installer.tar.gz
           create-storage-record: false
       - name: Attest the final portable archives and manifests
         if: ${{ needs.preflight.outputs.portable == 'true' }}
@@ -625,7 +629,7 @@ jobs:
           name: airk-release-attestations-${{ needs.preflight.outputs.source_commit }}-${{ github.run_id }}
           path: |
             ${{ steps.vsix_attestation.outputs.bundle-path }}
-            ${{ steps.linux_attestation.outputs.bundle-path }}
+            ${{ steps.installer_attestation.outputs.bundle-path }}
             ${{ steps.portable_attestation.outputs.bundle-path }}
           if-no-files-found: error
           retention-days: 90

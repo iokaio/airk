@@ -20,6 +20,8 @@ import { systemVerifyHost } from '../airkctl/verify';
 interface Expected {
     readonly version: string;
     readonly published: readonly string[];
+    /** The published files with a build attestation, as github-release.yml names them. */
+    readonly attested: readonly string[];
     readonly targets: Record<string, {
         readonly installer: string; readonly manifest: string; readonly files: readonly string[];
         readonly images: { readonly airk: string; readonly airkctl: string };
@@ -43,7 +45,7 @@ after(async () => { if (root) await fs.rm(root, { recursive: true, force: true }
 
 /** GitHub's answers for that release, as the extension requests them. */
 async function github(target: string): Promise<{ requester: typeof fetch; requests: string[] }> {
-    const { version, published, targets } = expected, row = targets[target];
+    const { version, published, attested, targets } = expected, row = targets[target];
     const prefix = `https://github.com/iokaio/airk/releases/download/v${version}/`;
     const served = new Map<string, Buffer>();
     for (const name of ['release.json', row.manifest, row.installer]) served.set(name, await fs.readFile(path.join(official, name)));
@@ -60,6 +62,7 @@ async function github(target: string): Promise<{ requester: typeof fetch; reques
         const url = new URL(String(input)); requests.push(url.href);
         if (url.pathname === '/repos/iokaio/airk/releases') return new Response(JSON.stringify(listing));
         if (url.pathname === '/repos/iokaio/airk/attestations/sha256:' + installer) {
+            if (!attested.includes(row.installer)) return new Response('{"message":"Not Found"}', { status: 404 });
             return new Response(JSON.stringify({ attestations: [{ repository_id: 1418150478, bundle: { fixture: true } }] }));
         }
         const bytes = url.href.startsWith(prefix) ? served.get(url.href.slice(prefix.length)) : undefined;
@@ -73,6 +76,11 @@ const platforms = [['win32', 'x64'], ['linux', 'x64'], ['darwin', 'arm64'], ['da
 
 test('the extension accepts the release record that the release scripts accept', async () => {
     validatePublication(JSON.parse(await fs.readFile(path.join(official, 'release.json'), 'utf8')));
+});
+
+test('the release workflow attests every installer that automatic installation offers', () => {
+    const offered = platforms.map(([platform, arch]) => expected.targets[targetOf(platform, arch)!].installer);
+    assert.deepEqual(offered.filter(name => !expected.attested.includes(name)), []);
 });
 
 for (const [platform, arch] of platforms) {

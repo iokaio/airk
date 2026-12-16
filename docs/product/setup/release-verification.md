@@ -67,10 +67,12 @@ own checks. A local preview or an unpublished source manifest is not published H
 
 ## Artifact attestations
 
-GitHub artifact attestations for the standalone Linux installer and GitHub-hosted
-VSIX packages are implemented in the release workflow source. Their generation and
-published-artifact acceptance remain pending for 1.8.14. After an artifact and
-its attestation have actually been published, verify the downloaded bytes:
+The release workflow attests the universal VSIX, the portable archives with their
+manifests, and the installer packages for Windows, macOS (Apple silicon and Intel)
+and Linux. Release 1.9.0 has an attestation for the Linux installer only,
+not for the Windows and macOS installers. An installer manifest has no attestation
+of its own; check it by its digest in `release.json` and `SHA256SUMS`. Verify the
+downloaded package:
 
 ```console
 gh attestation verify <downloaded-artifact> -R iokaio/airk

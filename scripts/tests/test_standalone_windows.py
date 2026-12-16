@@ -273,26 +273,32 @@ class WindowsInstallerContracts(unittest.TestCase):
         names = [step.splitlines()[0] for step in steps]
         verify = names.index("name: Verify complete signed platform set and stage public downloads")
         vsix = names.index("name: Attest the final GitHub-hosted VSIX bytes")
-        linux = names.index("name: Attest the final standalone Linux installer bytes")
+        installers = names.index("name: Attest the final standalone installer bytes")
         portable = names.index("name: Attest the final portable archives and manifests")
         bundles = names.index("name: Retain the verification bundles separately from the immutable release asset set")
         assets = len(steps) - 1
-        self.assertTrue(verify < vsix < linux < portable < bundles < assets)
+        self.assertTrue(verify < vsix < installers < portable < bundles < assets)
 
         attest = "actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26"
         self.assertEqual(workflow.count("uses: actions/attest@"), 3)
         for index, step_id, subject in (
-            (vsix, "vsix_attestation", "artifacts/github-release/*.vsix"),
-            (linux, "linux_attestation",
-             "artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-unknown-linux-gnu-installer.tar.gz"),
-            (portable, "portable_attestation", "artifacts/github-release/*-portable.*"),
+            (vsix, "vsix_attestation", ["          subject-path: artifacts/github-release/*.vsix"]),
+            # The packages only: the extension checks each manifest by its digest in release.json.
+            (installers, "installer_attestation", ["          subject-path: |", *(
+                "            artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-" + name for name in (
+                    "x86_64-pc-windows-msvc-installer.exe",
+                    "aarch64-apple-darwin-installer.dmg",
+                    "x86_64-apple-darwin-installer.dmg",
+                    "x86_64-unknown-linux-gnu-installer.tar.gz",
+                ))]),
+            (portable, "portable_attestation", ["          subject-path: artifacts/github-release/*-portable.*"]),
         ):
             with self.subTest(attestation=step_id):
                 action, inputs = steps[index].split("\n        with:\n", 1)
                 self.assertIn(f"        uses: {attest}", [line.partition(" #")[0] for line in action.splitlines()])
                 self.assertIn(f"        id: {step_id}", action.splitlines())
                 self.assertEqual(inputs.splitlines(), [
-                    f"          subject-path: {subject}",
+                    *subject,
                     "          create-storage-record: false",
                 ])
 
@@ -303,7 +309,7 @@ class WindowsInstallerContracts(unittest.TestCase):
             "          name: airk-release-attestations-${{ needs.preflight.outputs.source_commit }}-${{ github.run_id }}",
             "          path: |",
             "            ${{ steps.vsix_attestation.outputs.bundle-path }}",
-            "            ${{ steps.linux_attestation.outputs.bundle-path }}",
+            "            ${{ steps.installer_attestation.outputs.bundle-path }}",
             "            ${{ steps.portable_attestation.outputs.bundle-path }}",
             "          if-no-files-found: error",
             "          retention-days: 90",

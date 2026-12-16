@@ -61,8 +61,12 @@ Apple. Each signer starts with the archived pair verified by GitHub ID and
 digest and by the native source receipt. Linux packaging preserves its
 unsigned native archive. Stable assembly verifies the four installers, four
 portable bundles, native ZIPs, universal VSIX, screenshots, release notes,
-manifests and checksums. It attests the VSIX, Linux installer and portable
-assets. The GitHub release publisher has its own `github-releases` environment.
+manifests and checksums. It attests the VSIX, the four installer packages and
+the portable assets. **Download and install automatically** in VS Code refuses
+an installer without that attestation, so every installer the extension offers
+must be in the attest step; `installerRelease.test.ts` reads the step and checks
+this. The installer manifests are not attested: the extension checks each one by
+its digest in `release.json`. The GitHub release publisher has its own `github-releases` environment.
 [Native signing](native-signing.md) · [Artifact verification](../product/setup/release-verification.md#artifact-attestations)
 
 On Windows, build each runtime in its final directory, run the probes there

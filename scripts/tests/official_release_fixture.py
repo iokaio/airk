@@ -6,7 +6,8 @@ here writes an asset name, a payload path or a manifest field for the
 extension: the asset list and release.json come from publication-contract.py,
 each installer manifest is accepted by github-release.py `verify_installer`,
 which also compares its payload with the layout of the three packagers, and the
-setup images are read at the program paths each packager declares.
+setup images are read at the program paths each packager declares. Which files
+have a build attestation comes from the attest steps of github-release.yml.
 
     python scripts/tests/official_release_fixture.py OUTPUT [VERSION]
 
@@ -14,9 +15,11 @@ OUTPUT must be a new folder. It receives release.json, each installer, each
 installer manifest and expected.json. The installers hold fictional bytes; no
 signature or installation is claimed.
 """
+from fnmatch import fnmatchcase
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -47,10 +50,27 @@ def images(target, payload):
     return {role: payload["payload/" + path] for role, path in executables.items()}
 
 
+def attested(version, published):
+    """The published files that github-release.yml attests in a stable release."""
+    workflow = (release.ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
+    patterns = []
+    for step in workflow.split("\n      - ")[1:]:
+        if "uses: actions/attest@" not in step:
+            continue
+        block = re.search(r"^          subject-path: (?:\|\n((?:            .+\n?)+)|(.+))", step, re.M)
+        patterns += (block[1] or block[2]).split("\n")
+    folder = "artifacts/github-release/"
+    names = [line.strip().replace("${{ needs.preflight.outputs.version }}", version) for line in patterns if line.strip()]
+    if not names or any(not name.startswith(folder) or "${{" in name for name in names):
+        raise ValueError(f"Attested paths are not understood: {names}")
+    return sorted(name for name in published if any(fnmatchcase(folder + name, pattern) for pattern in names))
+
+
 def write(output, version):
     output.mkdir(parents=True, exist_ok=False)
     digests = {name: hashlib.sha256(name.encode()).hexdigest() for name in publication.release_assets(version, "stable")}
     expected = {"version": version, "published": sorted(set(digests) | publication.record_files(version)), "targets": {}}
+    expected["attested"] = attested(version, expected["published"])
     with tempfile.TemporaryDirectory() as temporary:
         for target in standalone.TARGETS:
             work = Path(temporary) / target
