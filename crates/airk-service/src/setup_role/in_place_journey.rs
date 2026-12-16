@@ -4,7 +4,7 @@
 //! admission and the retained store run through their native owners.
 use super::*;
 use airk_core::install_record::{
-    IndexDeletion, OperationKind,
+    IndexDeletion, OperationKind, REPLACEMENT_NOTICE_FILE,
     inno_handoff::{HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION},
     payload_inventory::INVENTORY_SCHEMA,
     setup_recovery::{
@@ -35,6 +35,13 @@ struct FixturePlatform {
     login_registration: RefCell<Option<(String, bool)>>,
     mac_login: Cell<Option<airk_installer::service_manager::MacLoginState>>,
     reinstall_time: Cell<u64>,
+    session_wait: RefCell<Option<SessionWaitProbe>>,
+}
+
+struct SessionWaitProbe {
+    needs_notice: bool,
+    stuck: bool,
+    calls: Vec<(bool, Stage, usize)>,
 }
 
 thread_local! {
@@ -69,6 +76,7 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             login_registration: RefCell::new(None),
             mac_login: Cell::new(None),
             reinstall_time: Cell::new(clock()),
+            session_wait: RefCell::new(None),
         });
     });
     FixtureScope
@@ -96,6 +104,29 @@ pub(super) fn build_version() -> Option<&'static str> {
 
 pub(super) fn host() -> Option<Host> {
     PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.host.get()))
+}
+
+pub(super) fn session_wait(images: &[PathBuf]) -> Option<Result<String>> {
+    PLATFORM.with_borrow(|platform| {
+        let fixture = platform.as_ref()?;
+        let mut probe = fixture.session_wait.borrow_mut();
+        let probe = probe.as_mut()?;
+        let notice = fixture
+            .pointer
+            .with_file_name(REPLACEMENT_NOTICE_FILE)
+            .exists();
+        let result = (|| -> Result<String> {
+            let (owner, _) =
+                transaction::read_active(&fixture.pointer)?.context("wait has no setup owner")?;
+            probe.calls.push((notice, owner.stage, images.len()));
+            ensure!(
+                !probe.stuck && (!probe.needs_notice || notice),
+                "installation_files_in_use: simulated editor session is still open"
+            );
+            Ok("fixture session closed".into())
+        })();
+        Some(result)
+    })
 }
 
 pub(super) fn own_image() -> Option<PathBuf> {
@@ -3965,6 +3996,93 @@ async fn check_foreign_file_before_removal() -> Result<()> {
             SetupMode::Complete,
         )
         .await
+}
+
+#[tokio::test]
+async fn inno_session_releases_on_notice_before_prepared() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(104, OperationKind::Install))
+        .await?;
+    for stuck in [true, false] {
+        PLATFORM.with_borrow(|platform| {
+            platform
+                .as_ref()
+                .unwrap()
+                .session_wait
+                .replace(Some(SessionWaitProbe {
+                    needs_notice: true,
+                    stuck,
+                    calls: Vec::new(),
+                }));
+        });
+        let remove = journey.operation(105 + u8::from(stuck), OperationKind::Uninstall);
+        let result = journey.run(&remove, SetupMode::Complete).await;
+        let calls = PLATFORM.with_borrow(|platform| {
+            platform
+                .as_ref()
+                .unwrap()
+                .session_wait
+                .take()
+                .unwrap()
+                .calls
+        });
+        assert_eq!(
+            calls.first(),
+            Some(&(true, Stage::Admitted, 1)),
+            "{result:?}"
+        );
+        assert!(
+            !journey
+                .fixture
+                .pointer
+                .with_file_name(REPLACEMENT_NOTICE_FILE)
+                .exists()
+        );
+        if stuck {
+            assert!(format!("{:#}", result.unwrap_err()).contains("removal_not_started"));
+            assert!(files::read_installation()?.is_some());
+        } else {
+            result?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_removal_rechecks_both_installed_images_after_the_drain() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(107, OperationKind::Install))
+        .await?;
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .unwrap()
+            .session_wait
+            .replace(Some(SessionWaitProbe {
+                needs_notice: false,
+                stuck: false,
+                calls: Vec::new(),
+            }));
+    });
+    journey
+        .run(
+            &journey.operation(108, OperationKind::Uninstall),
+            SetupMode::Complete,
+        )
+        .await?;
+    let calls = PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .unwrap()
+            .session_wait
+            .take()
+            .unwrap()
+            .calls
+    });
+    assert_eq!(calls.last(), Some(&(true, Stage::Prepared, 2)), "{calls:?}");
+    Ok(())
 }
 
 #[tokio::test]

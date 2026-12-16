@@ -416,7 +416,15 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     .await;
     match (outcome, removal) {
         (Err(error), Some(operation)) => {
-            // Still under the installation lock. An older Admitted receipt
+            // Still under the installation lock. Withdraw even an Admitted
+            // removal's notice without touching another operation's notice.
+            let error = match files::withdraw_replacement_notice(operation.operation_id) {
+                Ok(()) => error,
+                Err(notice) => {
+                    error.context(format!("could not withdraw the removal notice: {notice:#}"))
+                }
+            };
+            // An older Admitted receipt
             // with Locked may already have attempted drain. Only this run can
             // identify a Locked step it wrote from a pristine owner.
             match transaction::release_refused_removal(
@@ -1040,13 +1048,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             .context("setup owner missing")?
             .revalidate()?;
         if let Err(error) = setup.perform(action).await {
-            // Withdraw the notice only after this removal could have written it.
-            if !removing
-                || setup.owner.as_ref().is_some_and(|owner| {
-                    owner.active.stage
-                        != airk_core::install_record::setup_recovery::active::Stage::Admitted
-                })
-            {
+            if !removing {
                 let _ = files::remove_replacement_notice();
             }
             return setup.fail(error);
@@ -2069,13 +2071,6 @@ impl Setup {
             .existing
             .as_ref()
             .context("original installation is missing")?;
-        let program = Path::new(&installed.record.locations.program);
-        // The CLI that handed off this removal may still be returning its
-        // acceptance message. Give it the existing session deadline to exit.
-        effects::await_sessions(&[plan::program_file(
-            program,
-            &installed.record.executables.airkctl.path,
-        )])?;
         if installed.record.installed_by.installer != Installer::Portable {
             let (airk, install_id) = self.removal_target().context("sign-in owner missing")?;
             if self.host == Host::Macos {
@@ -2128,18 +2123,17 @@ impl Setup {
         paths.dedup();
         let removing = plan::removes(self.operation.kind);
         let replacing = self.mode == Mode::Prepare || unix || removing;
-        if removing {
-            use airk_core::install_record::setup_recovery::active::Stage;
-            let owner = self.owner.as_mut().context("setup owner missing")?;
-            if owner.active.stage == Stage::Admitted {
-                self.check_removal_before_stop()?;
-                // Persist the boundary before any session notice, drain, or
-                // registry checkpoint can change the installed service.
-                self.owner
-                    .as_mut()
-                    .context("setup owner missing")?
-                    .advance(Stage::Prepared)?;
-            }
+        use airk_core::install_record::setup_recovery::active::Stage;
+        let unstarted_removal = removing
+            && self
+                .owner
+                .as_ref()
+                .context("setup owner missing")?
+                .active
+                .stage
+                == Stage::Admitted;
+        if unstarted_removal {
+            self.check_removal_before_stop()?;
         }
         if replacing && paths.iter().any(|path| path.is_file()) {
             // Before the service stops: editor windows end their sessions on
@@ -2159,6 +2153,23 @@ impl Setup {
             })
             .context("replacement_notice_unwritten: open editor windows could not be told to release AIRK")?;
         }
+        if unstarted_removal {
+            let record = &self
+                .existing
+                .as_ref()
+                .context("original installation is missing")?
+                .record;
+            let cli = plan::program_file(
+                Path::new(&record.locations.program),
+                &record.executables.airkctl.path,
+            );
+            effects::await_sessions(&[cli])?;
+            // Only now can drain or the registry checkpoint affect the service.
+            self.owner
+                .as_mut()
+                .context("setup owner missing")?
+                .advance(Stage::Prepared)?;
+        }
         let mut details = Vec::new();
         let mut outcome = "not_running";
         for control in &controls {
@@ -2171,9 +2182,7 @@ impl Setup {
         // Before files are overwritten or removed, every process running an
         // installed image must have exited by itself (§9.6.2).
         if replacing {
-            if !removing {
-                details.push(effects::await_sessions(&paths)?);
-            }
+            details.push(effects::await_sessions(&paths)?);
             // The admitted setup operation fences compliant starts until the
             // replacement or removal has settled. Certify the stopped registry
             // before any directory or program file can be moved or removed.

@@ -587,8 +587,12 @@ at the same path is never adopted as the original root.
   60.25 s with margin; service_runtime CONTRACT.md "Stop and upgrade wait"). First, when installed images
   exist and the step places or removes files, setup writes the I4
   replacement notice (`replacing.json` beside the pointer, ten minutes) so
-  editor windows end their `airk` sessions; the notice stays through
-  placement and is removed when the receipt closes (complete or failed).
+  editor windows end their `airk` sessions. For removal, owner checks precede
+  publication of this notice, and the installed CLI must exit before setup
+  records Prepared and stops the service. A refusal withdraws this
+  operation's notice even before Prepared. After the drain, setup observes
+  both installed images again before it can remove files. The notice stays
+  through placement and is removed when the receipt closes.
   Before placement or removal,
   every process running exactly an installed image (except this one) must
   exit by itself within 15 s (`installation_files_in_use`); nothing is

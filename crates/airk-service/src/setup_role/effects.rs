@@ -344,6 +344,10 @@ pub(super) fn checkpoint_stopped_registry(control: &Path) -> Result<()> {
 /// process) to exit by itself; open `airk` sessions keep `airk.exe`
 /// locked on Windows (§9.6.2). Nothing is terminated.
 pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
+    #[cfg(all(test, windows))]
+    if let Some(result) = super::in_place_journey::session_wait(images) {
+        return result;
+    }
     let own = std::process::id();
     let deadline = Instant::now() + SESSIONS;
     loop {

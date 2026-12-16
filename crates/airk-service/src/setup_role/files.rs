@@ -282,6 +282,25 @@ pub(crate) fn write_replacement_notice(notice: &ReplacementNotice) -> Result<()>
     )
 }
 
+/// Withdraw the exact operation's notice without removing another owner's notice.
+pub(crate) fn withdraw_replacement_notice(
+    operation_id: airk_core::identity::Incarnation,
+) -> Result<()> {
+    let folder = pointer_folder()?;
+    let authority = airk_process::directory::OpenedDirectory::open(&folder)?;
+    if let Some(raw) = private_record::read_private_at(
+        &authority,
+        REPLACEMENT_NOTICE_FILE,
+        MAX_REPLACEMENT_NOTICE_BYTES,
+    )? {
+        let notice: ReplacementNotice = serde_json::from_slice(&raw)?;
+        if notice.operation_id == operation_id {
+            private_record::remove_private_at(&authority, REPLACEMENT_NOTICE_FILE, &raw)?;
+        }
+    }
+    Ok(())
+}
+
 /// Withdraw the notice; `false` when none existed.
 pub(crate) fn remove_replacement_notice() -> Result<bool> {
     let path = pointer_folder()?.join(REPLACEMENT_NOTICE_FILE);
