@@ -103,7 +103,18 @@ class WindowsInstallerContracts(unittest.TestCase):
         self.assertLess(completion, failure)
         self.assertLess(failure, setup.index("AddOwnedUserPath;"))
         uninstall = script[script.index("procedure CurUninstallStepChanged"):]
-        self.assertLess(uninstall.index("SetupFailure(Operation));"), uninstall.index("RemoveOwnedUserPath;"))
+        removal = uninstall.index("(RunSetup(Image, Operation, '') <> 0) then begin")
+        hooks = uninstall.index("RemoveAgentHooks;")
+        failure = uninstall[removal:hooks]
+        self.assertIn("Failure := SetupFailure(Operation);", failure)
+        self.assertEqual(failure.count("RaiseException("), 2)
+        self.assertRegex(
+            failure,
+            r"if Pos\('removal_not_started:', Failure\) = 1 then begin\s+"
+            r"RemovalMayNeedResume := False;\s+RaiseException\([^\n]+\);\s+end;\s+"
+            r"RaiseException\([^\n]+\);\s+end;\s*$",
+        )
+        self.assertLess(hooks, uninstall.index("RemoveOwnedUserPath;"))
         self.assertIn("Abort;", uninstall[uninstall.index("except"):])
 
     def test_user_path_uses_the_user_registry_value_and_exact_ownership(self):
