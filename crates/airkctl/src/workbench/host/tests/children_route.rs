@@ -20,6 +20,10 @@ fn fixture_args(name: &str) -> Vec<String> {
 fn child_launch(binding: &WorkbenchAdmissionBinding) -> Result<Launch, Refusal> {
     let mut launch = prepare(Path::new(&binding.working_directory), "unused").launch;
     launch.fixture_args = Some(fixture_args("child_vendor"));
+    if binding.adapter_id == "copilot" {
+        launch.acp = Some(acp::Client::Copilot);
+        launch.environment.insert(MODE.into(), "copilot".into());
+    }
     Ok(launch)
 }
 
@@ -32,6 +36,10 @@ fn admit_fixture(host: &mut Host<'_>, root: &Path, mode: &str) {
         children::Supervisor::bind(&parent, child_launch, host.permission_context()).unwrap();
     let mut wire = start_body(2);
     wire["send"]["allow_subagents"] = json!(true);
+    if mode == "copilot" {
+        wire["send"]["adapter_id"] = json!("copilot");
+        parent.launch.acp = Some(acp::Client::Copilot);
+    }
     let Request::Send(input) = serde_json::from_value(wire).unwrap() else {
         panic!("expected Send")
     };
@@ -57,6 +65,42 @@ fn begin(output: &mut impl Write, input: &mut impl BufRead) {
 fn line(output: &mut impl Write, value: Value) {
     writeln!(output, "{value}").unwrap();
     output.flush().unwrap();
+}
+
+fn begin_copilot(output: &mut impl Write, input: &mut impl BufRead, session: &str) -> Value {
+    let init = fixture_frame(input).unwrap();
+    assert_eq!(init["method"], "initialize");
+    line(
+        output,
+        json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1}}),
+    );
+    let new = fixture_frame(input).unwrap();
+    assert_eq!(new["method"], "session/new");
+    line(
+        output,
+        json!({"jsonrpc":"2.0","id":new["id"],"result":{
+            "sessionId":session,
+            "modes":{"currentModeId":"https://agentclientprotocol.com/protocol/session-modes#agent"},
+            "models":{"currentModelId":"mai-code-2"},
+            "configOptions":[{"id":"allow_all","currentValue":"off"}]
+        }}),
+    );
+    let prompt = fixture_frame(input).unwrap();
+    assert_eq!(prompt["method"], "session/prompt");
+    prompt
+}
+
+fn copilot_answer(output: &mut impl Write, prompt: &Value, session: &str, text: &str) {
+    line(
+        output,
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}
+        }}),
+    );
+    line(
+        output,
+        json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+    );
 }
 
 fn ack(output: &mut impl Write, prompt: &Value, session: &str) {
@@ -89,6 +133,18 @@ fn child_vendor() {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stderr().lock();
     let session = "child-session";
+    if std::env::var(MODE).as_deref() == Ok("copilot") {
+        let prompt = begin_copilot(&mut output, &mut input, session);
+        assert_eq!(prompt["params"]["prompt"][0]["text"], CHILD_PROMPT);
+        copilot_answer(
+            &mut output,
+            &prompt,
+            session,
+            "child completed its Copilot fixture",
+        );
+        let _ = fixture_frame(&mut input);
+        return;
+    }
     begin(&mut output, &mut input);
     let prompt = fixture_frame(&mut input).unwrap();
     assert_eq!(prompt["message"]["content"][0]["text"], CHILD_PROMPT);
@@ -216,6 +272,41 @@ fn coordinator_vendor() {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stderr().lock();
     let session = "coordinator-session";
+    if mode == "copilot" {
+        let prompt = begin_copilot(&mut output, &mut input, session);
+        let mut mcp = Mcp::start();
+        let child = mcp.tool(
+            "start",
+            json!({
+                "adapter_id":"copilot", "child_request_id":identity(28), "prompt":CHILD_PROMPT
+            }),
+        );
+        assert_eq!(child["status"], "child");
+        let id = &child["child"]["child_id"];
+        let until = Instant::now() + Duration::from_secs(8);
+        loop {
+            let observation = mcp.tool(
+                "wait",
+                json!({"child_id":id,"cursor":null,"deadline_ms":200}),
+            );
+            if observation["child"]["phase"] == "terminal" {
+                assert_eq!(observation["child"]["terminal_kind"], "completed");
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "Copilot fixture child did not complete"
+            );
+        }
+        copilot_answer(
+            &mut output,
+            &prompt,
+            session,
+            "Copilot child start verified",
+        );
+        let _ = fixture_frame(&mut input);
+        return;
+    }
     begin(&mut output, &mut input);
     let prompt = fixture_frame(&mut input).unwrap();
     if mode != "finish-first" {
@@ -382,6 +473,21 @@ fn deny(host: &mut Host<'_>) {
         )
         .is_none()
     );
+}
+
+#[test]
+fn one_valid_copilot_mcp_call_starts_and_drains_an_acp_stand_in_child() {
+    let temp = tempfile::tempdir().unwrap();
+    let policy = |_: TurnKey| panic!("fixture provides its own admitted turn");
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    admit_fixture(&mut host, temp.path(), "copilot");
+    wait_for_event(&mut host, |host| host.settled());
+    assert!(text_seen(&host, 2, "Copilot child start verified"));
+    assert!(matches!(
+        turn(&host, 2).snapshot.terminal_kind,
+        Some(Terminal::Completed)
+    ));
 }
 
 #[test]

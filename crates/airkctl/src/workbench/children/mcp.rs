@@ -15,11 +15,9 @@ use std::{
 };
 
 pub(in crate::workbench) const SERVER: &str = "airk-child";
+const START_ARGUMENTS: &str = "Use adapter_id \"copilot\", a fresh nonzero 32-character hexadecimal child_request_id, and a nonempty prompt. Start is available from an admitted Copilot turn with sub-agents on.";
 pub(in crate::workbench) const TOOLS: [(&str, &str); 6] = [
-    (
-        "start",
-        "Start a child with the supplied prompt. The host freezes the child packet.",
-    ),
+    ("start", START_ARGUMENTS),
     ("send", "Send a message to an idle child in this turn."),
     (
         "read",
@@ -126,7 +124,10 @@ fn response(
         }
         "ping" => Some(json!({})),
         "tools/list" => tools(),
-        "tools/call" => tool_result(request.params, call),
+        "tools/call" => match tool_result(request.params, call) {
+            Ok(result) => Some(result),
+            Err(message) => return Some(error(id, -32602, message)),
+        },
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(match result {
@@ -140,19 +141,48 @@ fn tool_result(
     call: impl FnOnce(
         WorkbenchAgentRequestFrame,
     ) -> anyhow::Result<crate::contract::workbench_agent::WorkbenchAgentReplyFrame>,
-) -> Option<Value> {
+) -> Result<Value, &'static str> {
     use crate::contract::workbench_agent::WorkbenchAgentOutcome;
-    let params: ToolCall = serde_json::from_str(params?.get()).ok()?;
-    let (name, _) = TOOLS.iter().find(|(name, _)| *name == params.name)?;
+    let params: ToolCall =
+        serde_json::from_str(params.ok_or("Supply a tool name and its arguments.")?.get())
+            .map_err(|_| "Supply a tool name and its arguments.")?;
+    let (name, _) = TOOLS
+        .iter()
+        .find(|(name, _)| *name == params.name)
+        .ok_or("Use a child tool from tools/list.")?;
     let args = params.arguments.map_or("{}", RawValue::get);
-    let request = serde_json::from_str(&format!(r#"{{"{name}":{args}}}"#)).ok()?;
-    let reply = call(frame(request).ok()?);
+    let invalid = if *name == "start" {
+        START_ARGUMENTS
+    } else {
+        "Check the arguments against the tool schema in tools/list."
+    };
+    let request = serde_json::from_str(&format!(r#"{{"{name}":{args}}}"#)).map_err(|_| invalid)?;
+    let reply = call(frame(request).map_err(|_| invalid)?);
     let outcome = reply
         .map(|reply| reply.outcome)
         .unwrap_or_else(|_| super::refused("workbench_child_authority_refused"));
     let is_error = matches!(outcome, WorkbenchAgentOutcome::Refused { .. });
-    let text = serde_json::to_string(&outcome).ok()?;
-    Some(json!({"isError":is_error,"content":[{"type":"text","text":text}]}))
+    let text =
+        serde_json::to_string(&outcome).map_err(|_| "Could not encode the child tool response.")?;
+    let mut content = vec![json!({"type":"text","text":text})];
+    if let WorkbenchAgentOutcome::Refused { code, .. } = &outcome
+        && *name == "start"
+    {
+        let reason = match code.as_str() {
+            "workbench_route_unavailable" => START_ARGUMENTS,
+            "workbench_child_request_conflict" => {
+                "Use a fresh child_request_id when changing the prompt."
+            }
+            "workbench_child_limit_reached" => {
+                "This turn has reached its child limit. Use an existing child or complete the work in the parent."
+            }
+            _ => {
+                "Check that the current parent still grants sub-agent access before starting a child."
+            }
+        };
+        content.push(json!({"type":"text","text":reason}));
+    }
+    Ok(json!({"isError":is_error,"content":content}))
 }
 
 pub(super) fn frame(
@@ -236,6 +266,33 @@ mod tests {
                     json!(["start", "send", "read", "wait", "stop", "list"])
                 );
             }
+        }
+    }
+
+    #[test]
+    fn child_start_lists_the_supported_adapter_and_required_arguments() {
+        let list = tools().unwrap();
+        assert!(
+            list["tools"][0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("copilot")
+        );
+    }
+
+    #[test]
+    fn malformed_child_start_explains_how_to_correct_the_call() {
+        let invalid = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"start","arguments":{"prompt":"fixture"}}
+        });
+        let reply = response(invalid.to_string().as_bytes(), |_| {
+            panic!("invalid start dispatched")
+        })
+        .unwrap();
+        assert_eq!(reply["error"]["code"], -32602);
+        let message = reply["error"]["message"].as_str().unwrap();
+        for field in ["adapter_id", "copilot", "child_request_id", "prompt"] {
+            assert!(message.contains(field), "{field} missing from {message}");
         }
     }
 
