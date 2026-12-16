@@ -44,9 +44,7 @@ use airk_core::{
         EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
         WorkbenchEvidenceWarning, WorkbenchSnapshotWarning,
     },
-    workbench_packet::{
-        EvidenceDraft, EvidenceEdit, EvidenceOrigin, TurnRequest, TurnResult, VisibleSkill,
-    },
+    workbench_packet::{EvidenceDraft, EvidenceOrigin, TurnRequest, TurnResult, VisibleSkill},
     workbench_records::{
         SnapshotStatus,
         reads::{
@@ -1791,18 +1789,7 @@ impl Chat {
                 item.id = id()?;
                 (item, Some(read.summary.clone()))
             } else if let Some(passage) = self.search.passage(data) {
-                (
-                    EvidenceDraft {
-                        id: id()?,
-                        origin: passage.origin.clone().into(),
-                        lines: passage.lines(),
-                        original_text: passage.hit.text.clone(),
-                        edit: EvidenceEdit::Original,
-                        pinned: false,
-                        removed: false,
-                    },
-                    None,
-                )
+                (passage.evidence(id()?)?, None)
             } else {
                 let mut item: EvidenceDraft =
                     serde_json::from_str(data).map_err(|_| evidence_usage())?;
@@ -3152,9 +3139,9 @@ fn render_preview(
             .evidence
             .iter()
             .find(|item| item.id == *id)
-            .map(views::evidence_origin);
+            .map(views::attachment_evidence_label);
         match label {
-            Some(label) => console_write(writeln!(output, "{} · Included", safe(label, false)))?,
+            Some(label) => console_write(writeln!(output, "{} · Included", safe(&label, false)))?,
             None => console_write(writeln!(
                 output,
                 "Evidence {} · Included; name unavailable",

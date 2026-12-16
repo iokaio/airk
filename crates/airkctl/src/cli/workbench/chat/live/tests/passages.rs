@@ -2032,6 +2032,32 @@ fn console_context_scoring_labels_ranked_and_ordinary_items_without_ids() {
 }
 
 #[test]
+fn cut_passage_attachment_cites_only_its_complete_source_lines() {
+    let page = search::SearchPage::read("settlement", &observation(Change::None)).unwrap();
+    let mut passage = page.passages.into_iter().next().unwrap();
+    passage.hit.citation.start_line = 52;
+    passage.hit.citation.end_line = 55;
+    passage.hit.text = "partial first\r\ncomplete one\r\ncomplete two\r\npartial last".into();
+    passage.hit.truncated = true;
+    let item = passage.evidence(Incarnation::from_bytes([29; 16])).unwrap();
+    let lines = item.lines.as_ref().expect("complete interior source lines");
+    assert_eq!((lines.first, lines.last), (53, 54));
+    assert_eq!(
+        item.reviewed_excerpt().unwrap(),
+        "complete one\r\ncomplete two\r\n"
+    );
+    let label = views::attachment_evidence_label(&item);
+    assert!(label.contains("Lines 53–54"));
+    assert!(label.contains("Trimmed to 28 bytes"));
+
+    passage.hit.text = "only part of one line".into();
+    assert!(matches!(
+        passage.evidence(Incarnation::from_bytes([29; 16])),
+        Err(error) if error.code == "workbench_excerpt_has_no_complete_lines"
+    ));
+}
+
+#[test]
 fn console_search_numbers_excerpts_in_display_order() {
     let mut source = observation(Change::None);
     let mut other = source["members"][0]["result"]["hits"][0].clone();

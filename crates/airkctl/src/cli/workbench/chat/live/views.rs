@@ -788,6 +788,19 @@ fn retained_location(source: &airk_core::workbench_records::SourceLocator) -> St
     }
 }
 
+pub(super) fn attachment_evidence_label(
+    item: &airk_core::workbench_packet::EvidenceDraft,
+) -> String {
+    let mut label = evidence_origin(item).to_owned();
+    if let Some(lines) = &item.lines {
+        let _ = write!(label, " · Lines {}–{}", lines.first, lines.last);
+    }
+    if let airk_core::workbench_packet::EvidenceEdit::Trim { start, end } = item.edit {
+        let _ = write!(label, " · Trimmed to {} bytes", end - start);
+    }
+    label
+}
+
 pub(super) fn evidence_origin(item: &airk_core::workbench_packet::EvidenceDraft) -> &str {
     use airk_core::workbench_packet::EvidenceOrigin;
     match &item.origin {
@@ -1522,10 +1535,7 @@ impl Panels {
         lines.push(PanelLine::text(header));
         for id in &receipt.included_item_ids {
             if let Some(item) = evidence(*id) {
-                let mut label = evidence_origin(item).to_owned();
-                if let airk_core::workbench_packet::EvidenceEdit::Trim { start, end } = item.edit {
-                    let _ = write!(label, " · Trimmed to {} bytes", end - start);
-                }
+                let label = attachment_evidence_label(item);
                 let notice = review
                     .evidence_warnings
                     .iter()

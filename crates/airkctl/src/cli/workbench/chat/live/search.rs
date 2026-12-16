@@ -284,10 +284,50 @@ pub(super) struct Passage {
 }
 
 impl Passage {
-    pub fn lines(&self) -> Option<ExcerptLines> {
-        let first = u32::try_from(self.hit.citation.start_line).ok()?;
-        let last = u32::try_from(self.hit.citation.end_line).ok()?;
-        (!self.hit.truncated && first > 0 && last >= first).then_some(ExcerptLines { first, last })
+    pub(super) fn evidence(
+        &self,
+        id: airk_core::identity::Incarnation,
+    ) -> Result<airk_core::workbench_packet::EvidenceDraft, super::ErrorLine> {
+        use airk_core::workbench_packet::{EvidenceDraft, EvidenceEdit};
+        let range = || {
+            let first = u32::try_from(self.hit.citation.start_line).ok()?;
+            let last = u32::try_from(self.hit.citation.end_line).ok()?;
+            (first > 0 && last >= first).then_some(ExcerptLines { first, last })
+        };
+        let text = &self.hit.text;
+        let (lines, edit) = if self.hit.truncated {
+            // A native focused snippet can cut either edge. Only the lines
+            // bracketed by newlines are known to be complete.
+            let complete = || {
+                let source = range()?;
+                let start = text.find('\n')? + 1;
+                let end = text.rfind('\n')? + 1;
+                let whole = text.get(start..end)?;
+                let count =
+                    u32::try_from(whole.bytes().filter(|byte| *byte == b'\n').count()).ok()?;
+                let first = source.first.checked_add(1)?;
+                let last = first.checked_add(count.checked_sub(1)?)?;
+                (last <= source.last).then_some((
+                    Some(ExcerptLines { first, last }),
+                    EvidenceEdit::Trim { start, end },
+                ))
+            };
+            complete().ok_or_else(|| super::owner_error(
+                "workbench_excerpt_has_no_complete_lines",
+                "This cut excerpt contains no complete source lines. Open the document and select lines to attach.",
+            ))?
+        } else {
+            (range(), EvidenceEdit::Original)
+        };
+        Ok(EvidenceDraft {
+            id,
+            origin: self.origin.clone().into(),
+            original_text: text.clone(),
+            lines,
+            edit,
+            removed: false,
+            pinned: false,
+        })
     }
 }
 
