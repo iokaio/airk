@@ -532,6 +532,8 @@ impl Chat {
         let mut activity = String::new();
         let mut scroll = 0;
         let mut follow = true;
+        let mut search_replaced = false;
+        let mut stale_passage_input = false;
         loop {
             let refresh = self.scope.renewal_due();
             let (events, observed) = capture(cx, |cx| {
@@ -682,6 +684,9 @@ impl Chat {
             scroll = offset;
             let composer =
                 (filter.is_none() && !*pasted && case_note.is_none()).then_some(&mut *input);
+            // Keys already buffered at a Search replacement were entered against
+            // the previous display. Keep their text, but do not run its numbers.
+            search_replaced = search_replaced && terminal.has_pending_input()?;
             let event = terminal::Event::poll(refresh, composer, || terminal.read())?;
             if event.checks_scope() {
                 let notice = match &event {
@@ -945,13 +950,17 @@ impl Chat {
                 Input::Character(_) | Input::Backspace | Input::Newline => {
                     *limited |= terminal::edit_text(input, &key);
                     *pasted &= !input.is_empty();
+                    stale_passage_input =
+                        (stale_passage_input || search_replaced) && !input.is_empty();
                 }
                 Input::Paste { .. } => {
                     self.confirmation = None;
                     *pasted = true;
                     *limited |= terminal::edit_text(input, &key);
+                    stale_passage_input |= search_replaced;
                 }
                 Input::Clear => {
+                    stale_passage_input = false;
                     input.clear();
                     *pasted = false;
                     *limited = false;
@@ -998,6 +1007,15 @@ impl Chat {
                     let mut command = String::new();
                     if matches!(key, Input::Command) {
                         command = submitted.unwrap_or_else(|| std::mem::take(input));
+                        let stale = std::mem::take(&mut stale_passage_input) || search_replaced;
+                        if let Err(error) = check_numbered_search_command(&command, stale) {
+                            *pasted = false;
+                            *limited = false;
+                            view = "Workbench response";
+                            detail = error.message;
+                            scroll = 0;
+                            continue;
+                        }
                         *pasted = false;
                         *limited = false;
                     } else if matches!(key, Input::Send) && input.is_empty() {
@@ -1171,6 +1189,7 @@ impl Chat {
                                 Some("/scoring") => "Local scoring",
                                 _ => PAGE_TITLES.activity,
                             };
+                            search_replaced |= next == PAGE_TITLES.search;
                             self.line(cx, command, feedback::run)
                         }
                     });
@@ -1451,10 +1470,19 @@ impl Chat {
                 self.read_args(cx, "read_document", arguments)
             }
             "/read-document" if !arg.is_empty() => {
-                let path = if let Some(passage) = self.search.passage(arg) {
-                    let path = passage.origin.source_relative_path.clone();
+                let path = if arg.parse::<usize>().is_ok() {
                     self.check_search_scope()?;
-                    path
+                    self.search
+                        .passage(arg)
+                        .ok_or_else(|| {
+                            owner_error(
+                                "usage",
+                                "Select the number of a passage from the current Search page.",
+                            )
+                        })?
+                        .origin
+                        .source_relative_path
+                        .clone()
                 } else {
                     arg.to_owned()
                 };
@@ -2804,6 +2832,24 @@ fn show_value<T: serde::Serialize>(
     }
     *retained = Some(serde_json::to_value(value).map_err(|_| output_error())?);
     console_write(writeln!(cx.io.stderr, "{}", safe(summary, true)))
+}
+
+fn check_numbered_search_command(input: &str, stale: bool) -> Result<(), ErrorLine> {
+    if stale {
+        let mut words = input.split_whitespace();
+        let number = match words.next() {
+            Some("/excerpt" | "/read-document") => words.next(),
+            Some("/evidence") if words.next() == Some("add") => words.next(),
+            _ => None,
+        };
+        if number.is_some_and(|number| number.parse::<usize>().is_ok()) {
+            return Err(owner_error(
+                "workbench_search_page_changed",
+                "The Search list changed. Check the new passage numbers and enter the command again.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn typed_slash_command(input: &str) -> bool {

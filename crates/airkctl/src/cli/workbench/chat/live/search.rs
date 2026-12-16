@@ -460,11 +460,13 @@ impl SearchPage {
     }
 
     pub fn passage(&self, number: &str) -> Option<&Passage> {
-        number
-            .parse::<usize>()
-            .ok()?
-            .checked_sub(1)
-            .and_then(|offset| self.passages.get(offset))
+        self.displayed_passage(number.parse::<usize>().ok()?.checked_sub(1)?)
+    }
+
+    pub(super) fn displayed_passage(&self, offset: usize) -> Option<&Passage> {
+        self.display_positions()
+            .get(offset)
+            .and_then(|position| self.passages.get(*position))
     }
 
     pub fn with_scoring(mut self, result: &Value) -> Option<Self> {
@@ -522,15 +524,15 @@ impl SearchPage {
             let _ = writeln!(
                 output,
                 "{}",
-                super::super::super::scoring_order_text(scoring)
+                super::super::super::scoring_order_text(scoring, true)
             );
         }
-        for index in self.display_positions() {
+        for (offset, index) in self.display_positions().into_iter().enumerate() {
             let entry = &self.passages[index];
             let _ = writeln!(
                 output,
                 "{}  {}:{}–{}  ·  {}{}",
-                index + 1,
+                offset + 1,
                 entry.origin.source_relative_path,
                 entry.hit.citation.start_line,
                 entry.hit.citation.end_line,

@@ -150,7 +150,7 @@ impl Terminal {
         Ok(Some(key))
     }
 
-    pub(super) fn has_pending_input(&self) -> Result<bool, ErrorLine> {
+    pub(in super::super) fn has_pending_input(&self) -> Result<bool, ErrorLine> {
         if !self.bytes.is_empty() {
             return Ok(true);
         }

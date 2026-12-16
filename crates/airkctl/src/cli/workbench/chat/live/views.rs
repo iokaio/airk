@@ -1331,13 +1331,14 @@ impl Panels {
             let _ = write!(
                 body,
                 "\n{}",
-                super::super::super::scoring_order_text(scoring)
+                super::super::super::scoring_order_text(scoring, true)
             );
         }
         let choices = page
             .display_positions()
             .into_iter()
-            .map(|i| {
+            .enumerate()
+            .map(|(offset, i)| {
                 let passage = &page.passages[i];
                 let hit = &passage.hit;
                 let location = format!(
@@ -1361,7 +1362,7 @@ impl Panels {
                         passage.index_name,
                         hit.text.trim_end()
                     ),
-                    command: format!("/excerpt {}", i + 1),
+                    command: format!("/excerpt {}", offset + 1),
                 }
             })
             .collect();
@@ -1674,7 +1675,7 @@ impl Chat {
             if page.truncated {
                 out.push_str(" · Results truncated");
             }
-            if let Some(item) = page.passages.get(selected) {
+            if let Some(item) = page.displayed_passage(selected) {
                 let _ = write!(
                     out,
                     " · Selected indexed version {}",

@@ -1280,7 +1280,7 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         && let Some(observation) =
             airk_core::workbench_scoring::SearchScoring::from_tool_result(&result)
     {
-        let _ = writeln!(cx.io.stderr, "{}", scoring_order_text(&observation));
+        let _ = writeln!(cx.io.stderr, "{}", scoring_order_text(&observation, false));
     }
     let work = ReadWorkResponse::deserialize(body.as_ref()).ok();
     let project = ProjectWorkListResult::deserialize(body.as_ref()).ok();
@@ -1347,7 +1347,10 @@ fn scoring_fallback(reason: airk_core::workbench_scoring::ReadRefusal) -> String
     format!("was unavailable ({})", reason.as_str().unwrap_or("runtime"))
 }
 
-fn scoring_order_text(observation: &airk_core::workbench_scoring::SearchScoring) -> String {
+fn scoring_order_text(
+    observation: &airk_core::workbench_scoring::SearchScoring,
+    displayed: bool,
+) -> String {
     use airk_core::workbench_scoring::{Availability, SearchScoring};
     match observation {
         SearchScoring::Ordinary { reason, .. } => {
@@ -1370,16 +1373,29 @@ fn scoring_order_text(observation: &airk_core::workbench_scoring::SearchScoring)
                 .collect::<Vec<_>>()
                 .join(", ");
             let mut text = format!(
-                "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. Passage numbers refer to ordinary order.",
+                "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}.",
                 scored.len(),
                 match availability {
                     Availability::Verified => "Verified: matches this build's fingerprints",
                     other => other.label(),
                 },
             );
+            if !displayed {
+                text.push_str(" Passage numbers refer to ordinary order.");
+            }
             let mut shortened: Vec<_> = scored
                 .iter()
-                .filter_map(|row| Some((row.ordinary_rank, row.scored_passage_tokens?)))
+                .enumerate()
+                .filter_map(|(offset, row)| {
+                    Some((
+                        if displayed {
+                            offset + 1
+                        } else {
+                            row.ordinary_rank
+                        },
+                        row.scored_passage_tokens?,
+                    ))
+                })
                 .collect();
             shortened.sort_unstable();
             let shortened: Vec<_> = shortened

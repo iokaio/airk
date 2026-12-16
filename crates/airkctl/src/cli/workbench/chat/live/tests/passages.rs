@@ -2032,7 +2032,7 @@ fn console_context_scoring_labels_ranked_and_ordinary_items_without_ids() {
 }
 
 #[test]
-fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
+fn console_search_numbers_excerpts_in_display_order() {
     let mut source = observation(Change::None);
     let mut other = source["members"][0]["result"]["hits"][0].clone();
     other["text"] = json!("A second excerpt");
@@ -2051,9 +2051,15 @@ fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
     }}});
     let page = load().with_scoring(&result).unwrap();
     assert_eq!(page.display_positions(), vec![1, 0]);
+    assert_eq!(page.passage("1").unwrap().hit.text, "A second excerpt");
+    assert!(page.summary().lines().any(|line| line.starts_with("1  ")));
+    assert_eq!(
+        page.passage("2").unwrap().hit.text,
+        page.passages[0].hit.text
+    );
     assert!(
         page.summary()
-            .contains("Long passages were scored on their first tokens: passage 2 (480 tokens).")
+            .contains("Long passages were scored on their first tokens: passage 1 (480 tokens).")
     );
     // The time limit ended scoring after the first of two eligible passages.
     let mut early = result.clone();
@@ -2068,9 +2074,11 @@ fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
     early["_meta"]["airk.workbench.search-scoring/1"]["eligible_count"] = json!(1);
     assert!(load().with_scoring(&early).is_none());
     let view = views::Panels::search(&page, &Default::default());
-    assert_eq!(view.choices[0].command, "/excerpt 2");
+    assert_eq!(view.choices[0].command, "/excerpt 1");
+    assert_eq!(view.choices[1].command, "/excerpt 2");
     assert!(
-        page.summary()
+        !page
+            .summary()
             .contains("Passage numbers refer to ordinary order")
     );
     result["_meta"]["airk.workbench.search-scoring/1"] = json!({
@@ -2084,6 +2092,26 @@ fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
     );
     result["_meta"]["airk.workbench.search-scoring/1"]["scope"]["catalog_revision"] = json!(999);
     assert!(load().with_scoring(&result).is_none());
+}
+
+#[test]
+fn queued_numbered_passage_commands_require_the_current_search_display() {
+    for command in ["/excerpt 3", "/evidence add 3", "/read-document 3"] {
+        assert!(check_numbered_search_command(command, false).is_ok());
+        assert_eq!(
+            check_numbered_search_command(command, true)
+                .unwrap_err()
+                .code,
+            "workbench_search_page_changed"
+        );
+    }
+    for command in [
+        "/search 3",
+        "/read-document src/main.rs",
+        "/evidence remove 3",
+    ] {
+        assert!(check_numbered_search_command(command, true).is_ok());
+    }
 }
 
 #[test]
