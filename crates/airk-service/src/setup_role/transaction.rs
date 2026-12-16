@@ -1309,11 +1309,8 @@ impl Owner {
             bail!("prior program identity missing")
         };
         let root = self
-            .held
-            .iter()
-            .find(|root| native(root).ok().as_ref() == Some(identity))
-            .context("prior program not pinned")?
-            .clone();
+            .held_root(identity, Path::new(&prior.pointer.program))?
+            .context("prior program not pinned")?;
         Ok(Some((
             Installed {
                 pointer: prior.pointer.clone(),
@@ -1350,11 +1347,6 @@ impl Owner {
         let Some(expected) = expected else {
             return Ok(None);
         };
-        for pin in &self.held {
-            if &native(pin)? == expected {
-                return Ok(Some(pin.clone()));
-            }
-        }
         let path = plan::roles(&self.active.operation.locations)
             .into_iter()
             .find_map(|(name, path)| (name == role).then_some(path))
@@ -1366,9 +1358,24 @@ impl Owner {
         {
             return Ok(None);
         }
+        self.held_root(expected, &path)?
+            .map(Some)
+            .context("setup_owner_refused: retained root is not pinned")
+    }
+
+    fn held_root(&self, expected: &RootIdentity, _path: &Path) -> Result<Option<OpenedDirectory>> {
+        #[cfg(windows)]
+        for pin in &self.held {
+            if &native(pin)? == expected {
+                return Ok(Some(pin.clone()));
+            }
+        }
         #[cfg(unix)]
-        if matches!(expected, RootIdentity::Unix { .. }) {
-            let named = OpenedDirectory::open(&path)?;
+        {
+            // Device numbers may have been reassigned to another mounted
+            // filesystem. Compare the named root first, then use its full
+            // current identity to select the handle pinned during review.
+            let named = OpenedDirectory::open(_path)?;
             airk_ipc::endpoint::require_private_directory_handle(named.as_file())?;
             let identity = named.identity()?;
             if expected.matches_live(&native(&named)?) {
@@ -1379,7 +1386,7 @@ impl Owner {
                 }
             }
         }
-        bail!("setup_owner_refused: retained root is not pinned")
+        Ok(None)
     }
 
     /// Reconcile a terminal receipt whose owner did not reach settlement.

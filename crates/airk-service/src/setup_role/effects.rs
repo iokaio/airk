@@ -381,15 +381,6 @@ fn observe_sessions(images: &[PathBuf], own: u32) -> (Vec<String>, Option<String
     (open, incomplete)
 }
 
-pub(super) fn check_removal_sessions(client: PathBuf) -> Result<()> {
-    let (open, incomplete) = observe_sessions(&[client], std::process::id());
-    match session_wait(&open, incomplete.as_deref(), true) {
-        SessionWait::Done => Ok(()),
-        SessionWait::Refuse(message) => bail!(message),
-        SessionWait::Observe => unreachable!("removal preflight is one observation"),
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum SessionWait {
     Done,

@@ -2053,10 +2053,12 @@ impl Setup {
             .as_ref()
             .context("original installation is missing")?;
         let program = Path::new(&installed.record.locations.program);
-        effects::check_removal_sessions(plan::program_file(
+        // The CLI that handed off this removal may still be returning its
+        // acceptance message. Give it the existing session deadline to exit.
+        effects::await_sessions(&[plan::program_file(
             program,
             &installed.record.executables.airkctl.path,
-        ))?;
+        )])?;
         if installed.record.installed_by.installer != Installer::Portable {
             let (airk, install_id) = self.removal_target().context("sign-in owner missing")?;
             if self.host == Host::Macos {

@@ -204,7 +204,7 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "prepared",
             OperationKind::Install,
             "install-sh",
-            "An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the original installer with --resume and the original operation-request.json under ~/.airk-setup-recovery.*/operation-*/.",
+            "An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the recovery message.",
         ),
         (
             "prepared",
