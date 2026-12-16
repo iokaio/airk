@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private test packages (1.9.2) are built. Their last installation, upgrade and removal rehearsals come first, then step 3. Nothing has been tested as a user yet.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. Step 3 has started. Nothing has been tested as a user yet.
 
 ## Assignments
 
@@ -138,3 +138,8 @@ The fields, severities and closing rule are in the [procedure](../../development
 
 | ID | Severity | Type | Summary | Status | Fix | Retest |
 | --- | --- | --- | --- | --- | --- | --- |
+| UT-001 | Minor | Product | The preview of an index retirement says that no index files change, and then 16 are deleted. Source files are safe. [Decision 152](../../campaigns/workbench-v2/decisions.md). | Fixing | | |
+| UT-002 | Minor | Product | In the terminal, `/records` lists evidence beside review notes. `/review reopen` on an evidence row answers only `workbench_records_request_failed`. | Fixing | | |
+| UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Fixing | | |
+| UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Fixing | | |
+| UT-005 | Not set | Test environment or installer | **I accept the agreement** in the Windows installer, and **Remove everything** and **Uninstall** in the uninstaller, do not react to automated clicks or keys. The published 1.9.0 installer does the same. A person must try them with a real mouse. If they fail for a person too, this is a blocker. | Open | | |
