@@ -238,7 +238,25 @@ pub(super) fn release_refused_removal(
     }
     let owner = Owner::observe_record(pointer, active)?;
     owner.require_unstarted_removal(pointer)?;
-    airk_ipc::private_record::remove_private_at(&owner.authority, ACTIVE_FILE, &bytes)?;
+    let Target::Remove { installation } = &owner.active.target else {
+        bail!("refused owner is not a removal");
+    };
+    let prior = airk_ipc::install_reader::setup_placement(pointer, installation)?
+        .filter(|prior| prior.stage == Stage::Settled);
+    if let Some(prior) = prior {
+        // Restore the exact installed settlement so startup keeps its original
+        // data/state identity guard and its cache/log recovery.
+        let original = Owner::observe_record(pointer, prior)?;
+        airk_ipc::private_record::write_private_at(
+            &owner.authority,
+            ACTIVE_FILE,
+            &canonical(&original.active),
+            MAX_RECOVERY_BYTES,
+            true,
+        )?;
+    } else {
+        airk_ipc::private_record::remove_private_at(&owner.authority, ACTIVE_FILE, &bytes)?;
+    }
     owner.authority.sync_all()?;
     Ok(true)
 }
@@ -690,26 +708,46 @@ impl KeptRemoval {
         self.record.is_active()
     }
 
+    fn require_roots(owner: &Owner, selected: &RetainedRoots) -> Result<()> {
+        let kept = owner
+            .active
+            .kept_installation()
+            .context("keep-data owner missing")?;
+        let paths = &owner.active.operation.locations;
+        for (role, path, expected, observed, expendable) in [
+            ("data", &paths.data, &kept.roots.data, &selected.data, false),
+            (
+                "state",
+                &paths.state,
+                &kept.roots.state,
+                &selected.state,
+                false,
+            ),
+            (
+                "cache",
+                &paths.cache,
+                &kept.roots.cache,
+                &selected.cache,
+                true,
+            ),
+            ("logs", &paths.logs, &kept.roots.logs, &selected.logs, true),
+        ] {
+            ensure!(
+                expected.matches_live(observed)
+                    || (expendable && *observed == RootObservation::Absent),
+                "kept_data_unverified: the original {role} folder at {path} is missing or changed. Restore the original {role} folder at {path} and retry setup"
+            );
+        }
+        Ok(())
+    }
+
     fn verify_for_admission(
         &self,
         pointer: &Path,
         authority: &OpenedDirectory,
         selected: &RootSnapshot,
     ) -> Result<()> {
-        let kept = self
-            .owner
-            .active
-            .kept_installation()
-            .context("keep-data owner missing")?;
-        ensure!(
-            kept.roots.data.matches_live(&selected.retained.data)
-                && kept.roots.state.matches_live(&selected.retained.state)
-                && (selected.retained.cache == RootObservation::Absent
-                    || kept.roots.cache.matches_live(&selected.retained.cache))
-                && (selected.retained.logs == RootObservation::Absent
-                    || kept.roots.logs.matches_live(&selected.retained.logs)),
-            "kept_data_unverified: the original removal or its roots changed before admission"
-        );
+        Self::require_roots(&self.owner, &selected.retained)?;
         self.record.verify(authority)?;
         self.owner.settled_receipt(pointer)?;
         self.owner.require_kept_program_clean()?;
@@ -813,6 +851,7 @@ impl Owner {
         );
         let owner = Self::observe_record(pointer, record.active.clone())
             .context("kept_data_unverified: the settled uninstall or its original roots changed")?;
+        KeptRemoval::require_roots(&owner, &admission_roots(&operation.locations)?.retained)?;
         let kept = owner
             .active
             .kept_installation()
@@ -1129,20 +1168,27 @@ impl Owner {
         let selected = snapshot(&self.active.operation.locations, &mut held)?;
         let settled_removal = self.active.stage == Stage::Settled
             && matches!(self.active.target, Target::Remove { .. });
-        for (role, path, expected, observed) in [
+        for (role, path, binding, observed) in [
             (
                 "data",
                 &self.active.operation.locations.data,
-                &self.active.selected_roots.data.initial,
+                &self.active.selected_roots.data,
                 &selected.retained.data,
             ),
             (
                 "state",
                 &self.active.operation.locations.state,
-                &self.active.selected_roots.state.initial,
+                &self.active.selected_roots.state,
                 &selected.retained.state,
             ),
         ] {
+            let created = binding
+                .created
+                .as_ref()
+                .map(|root| RootObservation::Present {
+                    identity: root.identity.clone(),
+                });
+            let expected = created.as_ref().unwrap_or(&binding.initial);
             if matches!(expected, RootObservation::Present { .. })
                 && !(settled_removal && *observed == RootObservation::Absent)
             {

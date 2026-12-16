@@ -1318,13 +1318,6 @@ impl Setup {
         if !plan::purges(self.operation.kind, &self.operation.options) {
             return Ok(());
         }
-        for notice in transaction::expendable_folder_notices(&files::pointer_path()?, false)? {
-            ensure!(
-                files::absent_or_empty(Path::new(&notice.item))?,
-                "purge_refused: the changed folder {} contains files. Move those files to a safe location or choose Keep my indexes and settings",
-                notice.item
-            );
-        }
         let state = self.state();
         let pin = if state.try_exists()? {
             let pin = airk_process::directory::OpenedDirectory::open(&state)?;
@@ -3055,9 +3048,17 @@ impl Setup {
             "purge_refused: legacy TLS retirement is incomplete; its state was preserved"
         );
         let locations = self.operation.locations.clone();
+        let pointer = files::pointer_path()?;
+        let owner = self.owner.as_ref().context("setup owner missing")?;
+        let airk_core::install_record::setup_recovery::active::Target::Remove { installation } =
+            &owner.active.target
+        else {
+            bail!("purge lacks its original installation");
+        };
+        let placement = airk_ipc::install_reader::setup_placement(&pointer, installation)?;
         let protected = vec![
             self.program(),
-            files::pointer_path()?
+            pointer
                 .parent()
                 .context("install pointer folder")?
                 .to_path_buf(),
@@ -3075,6 +3076,27 @@ impl Setup {
                 .context("setup owner missing")?
                 .pinned_root(role)?
             {
+                if let Some(roots) = placement.as_ref().map(|original| &original.selected_roots) {
+                    let original = match role {
+                        "cache" => Some(&roots.cache),
+                        "logs" => Some(&roots.logs),
+                        _ => None,
+                    };
+                    if let Some(binding) = original {
+                        use airk_core::install_record::setup_recovery::RootObservation;
+                        let expected = match &binding.initial {
+                            RootObservation::Present { identity } => Some(identity),
+                            RootObservation::Absent => {
+                                binding.created.as_ref().map(|created| &created.identity)
+                            }
+                        };
+                        let actual = transaction::native(&held)?;
+                        if !expected.is_some_and(|original| original.matches_live(&actual)) {
+                            self.leave(location.clone(), format!("preserved the changed {role} folder and its contents during removal"), false);
+                            continue;
+                        }
+                    }
+                }
                 let keep = if role == "state" {
                     &["setup"][..]
                 } else {

@@ -4086,6 +4086,120 @@ async fn inno_removal_rechecks_both_installed_images_after_the_drain() -> Result
 }
 
 #[tokio::test]
+async fn inno_purge_preserves_remade_cache_and_logs_with_content() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(109, OperationKind::Install))
+        .await?;
+    for path in [
+        &installed.record.locations.cache,
+        &installed.record.locations.logs,
+    ] {
+        let path = Path::new(path);
+        fs::rename(path, path.with_extension("previous"))?;
+    }
+    {
+        let _start = start_gate(Path::new(&installed.record.locations.state))?;
+        for path in [
+            &installed.record.locations.cache,
+            &installed.record.locations.logs,
+        ] {
+            write(&Path::new(path).join("preserve.txt"), b"new folder content")?;
+        }
+    }
+    let remove = journey.purge(110).await?;
+    let receipt = files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+        .context("purge receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    for path in [&remove.locations.cache, &remove.locations.logs] {
+        assert_eq!(
+            fs::read(Path::new(path).join("preserve.txt"))?,
+            b"new folder content"
+        );
+        assert!(
+            receipt
+                .leftovers
+                .iter()
+                .any(|entry| entry.item == *path && entry.reason.contains("preserved"))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_inno_uninstall_preserves_the_installed_root_guard() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(113, OperationKind::Install))
+        .await?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let original = fs::read(&active)?;
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .unwrap()
+            .session_wait
+            .replace(Some(SessionWaitProbe {
+                needs_notice: false,
+                stuck: true,
+                calls: Vec::new(),
+            }));
+    });
+    let error = journey
+        .run(
+            &journey.operation(114, OperationKind::Uninstall),
+            SetupMode::Complete,
+        )
+        .await
+        .err()
+        .context("session did not stop")?;
+    assert!(format!("{error:#}").contains("removal_not_started"));
+    assert_eq!(fs::read(active)?, original);
+    let data = Path::new(&installed.record.locations.data);
+    fs::rename(data, data.with_extension("previous"))?;
+    let error = start_gate(Path::new(&installed.record.locations.state))
+        .err()
+        .context("startup lost original data guard")?;
+    assert!(
+        format!("{error:#}").contains("original data folder"),
+        "{error:#}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kept_reinstall_names_the_disappeared_data_folder_and_recovery_step() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(115, OperationKind::Install))
+        .await?;
+    let keep = journey.operation(116, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.finish_removal(&keep).await?;
+    let data = Path::new(&keep.locations.data);
+    fs::rename(data, data.with_extension("previous"))?;
+    let install = journey.operation(117, OperationKind::Install);
+    for mode in [SetupMode::Plan, SetupMode::Prepare] {
+        let error = journey
+            .run(&install, mode)
+            .await
+            .err()
+            .context("kept data disappeared")?;
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("data folder")
+                && error.contains("Restore")
+                && error.contains(&keep.locations.data),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn settled_inno_removal_preserves_an_ambiguous_path_receipt() -> Result<()> {
     let journey = ReinstallJourney::new()?;
     journey

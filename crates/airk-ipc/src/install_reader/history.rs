@@ -273,11 +273,19 @@ pub fn completed_inventory(
     image: &InstallationImage,
 ) -> Result<Option<Sha256Digest>> {
     inventory_proof(pointer, image, false)
+        .map(|owner| owner.map(|owner| owner.operation.payload_inventory_sha256))
 }
 
 /// A verified replacement or removal can use the exact inventory of a
 /// published candidate whose startup or finalization failed.
 pub fn setup_inventory(pointer: &Path, image: &InstallationImage) -> Result<Option<Sha256Digest>> {
+    setup_placement(pointer, image)
+        .map(|owner| owner.map(|owner| owner.operation.payload_inventory_sha256))
+}
+
+/// Native setup can recover the exact original root bindings from the same
+/// published-operation and receipt proof used for inventory admission.
+pub fn setup_placement(pointer: &Path, image: &InstallationImage) -> Result<Option<ActiveSetup>> {
     inventory_proof(pointer, image, true)
 }
 
@@ -285,7 +293,7 @@ fn inventory_proof(
     pointer: &Path,
     image: &InstallationImage,
     allow_failed: bool,
-) -> Result<Option<Sha256Digest>> {
+) -> Result<Option<ActiveSetup>> {
     image
         .validate()
         .map_err(|error| anyhow::anyhow!("invalid I4 image: {}", error.code()))?;
@@ -339,7 +347,7 @@ fn inventory_proof(
         Err(error) => return Err(error.into()),
     }
     let identity = authority_identity(&authority)?;
-    let mut approved = None;
+    let mut approved: Option<ActiveSetup> = None;
     for active in candidates {
         ensure!(
             active.authority_root.matches_live(&identity),
@@ -374,12 +382,15 @@ fn inventory_proof(
                 )
             })?;
         }
-        let digest = active.operation.payload_inventory_sha256;
         ensure!(
-            approved.is_none_or(|prior| prior == digest),
-            "conflicting original inventory proofs"
+            approved.as_ref().is_none_or(|prior| {
+                prior.operation.payload_inventory_sha256
+                    == active.operation.payload_inventory_sha256
+                    && prior.selected_roots == active.selected_roots
+            }),
+            "conflicting original setup proofs"
         );
-        approved = Some(digest);
+        approved = Some(active);
     }
     Ok(approved)
 }

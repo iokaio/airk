@@ -452,6 +452,8 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   Prepare or complete checks under the installation lock and refuses an
   answering service at the kept state location.
   Adoption requires the original data, state, cache and logs paths. Setup
+  names a missing original data or state folder and asks for its restoration
+  before either planning adoption or admitting a reinstall. Setup also
   checks the record's state contract and uses the store's read-only service
   registry, catalog and index format checks. Unreadable or incompatible
   formats refuse before admission. Setup rechecks the selected archive's
@@ -580,6 +582,10 @@ at the same path is never adopted as the original root.
   Linux wrappers and portable setup
   display the native summary on the terminal. Structured setup output retains
   all receipt rows, including the original reasons and restart flags.
+A purge compares its cache and logs under pinned handles against the
+original placement's verified bindings. A re-made cache or logs folder is
+reported and left in place while removal continues.
+
 - `drain`: for the operation's and the existing record's control roots, a
   `Health` from this user's service whose reported image SHA-256 is the
   existing record's or the payload's `airk`, then `Shutdown` fenced to its
@@ -590,7 +596,9 @@ at the same path is never adopted as the original root.
   editor windows end their `airk` sessions. For removal, owner checks precede
   publication of this notice, and the installed CLI must exit before setup
   records Prepared and stops the service. A refusal withdraws this
-  operation's notice even before Prepared. After the drain, setup observes
+  operation's notice even before Prepared. A pristine refusal restores the
+  exact archived placement when one exists, including its original root guards.
+  After the drain, setup observes
   both installed images again before it can remove files. The notice stays
   through placement and is removed when the receipt closes.
   Before placement or removal,
