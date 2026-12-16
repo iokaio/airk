@@ -27,6 +27,7 @@ const REMOVED_EVIDENCE_LIMIT: usize = 32;
 pub(super) struct DraftEdits {
     pub(super) source_hashes: BTreeMap<Incarnation, (QualifiedOrigin, Sha256Digest)>,
     pub(super) screen_summaries: BTreeMap<Incarnation, String>,
+    pub(super) cut_excerpt_notices: BTreeMap<Incarnation, &'static str>,
     pub(super) removed_evidence: VecDeque<EvidenceDraft>,
     pub(super) last_evicted: Option<EvidenceDraft>,
     base: bool,
@@ -63,6 +64,7 @@ impl DraftEdits {
     fn discard_metadata(&mut self, key: Incarnation) {
         self.source_hashes.remove(&key);
         self.screen_summaries.remove(&key);
+        self.cut_excerpt_notices.remove(&key);
     }
 
     pub(super) fn keep_removed(&mut self, mut item: EvidenceDraft) {

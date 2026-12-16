@@ -289,22 +289,33 @@ pub(super) struct Passage {
 }
 
 impl Passage {
+    pub(super) fn line_range(&self) -> Option<ExcerptLines> {
+        let first = u32::try_from(self.hit.citation.start_line).ok()?;
+        let last = u32::try_from(self.hit.citation.end_line).ok()?;
+        (first > 0 && last >= first).then_some(ExcerptLines { first, last })
+    }
+
+    pub(super) fn omitted_edges(&self, attached: ExcerptLines) -> Option<&'static str> {
+        let excerpt = self.line_range()?;
+        match (attached.first > excerpt.first, attached.last < excerpt.last) {
+            (true, true) => Some("First and last excerpt lines omitted"),
+            (true, false) => Some("First excerpt line omitted"),
+            (false, true) => Some("Last excerpt line omitted"),
+            (false, false) => None,
+        }
+    }
+
     pub(super) fn evidence(
         &self,
         id: airk_core::identity::Incarnation,
     ) -> Result<airk_core::workbench_packet::EvidenceDraft, super::ErrorLine> {
         use airk_core::workbench_packet::{EvidenceDraft, EvidenceEdit};
-        let range = || {
-            let first = u32::try_from(self.hit.citation.start_line).ok()?;
-            let last = u32::try_from(self.hit.citation.end_line).ok()?;
-            (first > 0 && last >= first).then_some(ExcerptLines { first, last })
-        };
         let text = &self.hit.text;
         let (lines, edit) = if self.hit.truncated {
             // A native focused snippet can cut either edge. Only the lines
             // bracketed by newlines are known to be complete.
             let complete = || {
-                let source = range()?;
+                let source = self.line_range()?;
                 let start = text.find('\n')? + 1;
                 let end = text.rfind('\n')? + 1;
                 let whole = text.get(start..end)?;
@@ -322,7 +333,7 @@ impl Passage {
                 "This cut excerpt contains no complete source lines. Open the document and select lines to attach.",
             ))?
         } else {
-            (range(), EvidenceEdit::Original)
+            (self.line_range(), EvidenceEdit::Original)
         };
         Ok(EvidenceDraft {
             id,

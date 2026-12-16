@@ -668,6 +668,49 @@ impl Scope {
         self.tool("airk_search", arguments)
     }
 
+    pub(super) fn complete_passage(
+        &self,
+        passage: &super::search::Passage,
+        max_bytes: u32,
+    ) -> Option<super::search::Passage> {
+        let lines = passage.line_range()?;
+        let origin = &passage.origin;
+        // Force the existing combined read, including for a single-index window,
+        // so the result proves the originating index, source root and publication.
+        let args = serde_json::json!({
+            "project_ids": origin.project_ids,
+            "index_ids": [origin.index_id],
+            "origin_publication": origin.publication.token,
+            "path": passage.hit.citation.path,
+            "revision": origin.publication.token,
+            "known_hash": passage.hit.citation.content_hash,
+            "follow_moves": false,
+            "start_line": lines.first,
+            "end_line": lines.last,
+            "max_bytes": max_bytes
+        });
+        let response = self
+            .tool("airk_read_file", super::native_arguments(args).ok()?)
+            .ok()?;
+        let ControlResponse::ToolResult { result } = response else {
+            return None;
+        };
+        if result["isError"] == true {
+            return None;
+        }
+        let body = super::super::super::native_body(&result);
+        let page = super::search::SearchPage::read("", &body)?;
+        let [complete]: [_; 1] = page.passages.try_into().ok()?;
+        (complete.origin == *origin
+            && complete.line_range() == Some(lines)
+            && complete.hit.citation.path == passage.hit.citation.path
+            && complete.hit.citation.content_hash == passage.hit.citation.content_hash
+            && !complete.hit.truncated
+            && complete.hit.text.len() <= max_bytes as usize
+            && complete.hit.text.lines().count() == (lines.last - lines.first + 1) as usize)
+            .then_some(complete)
+    }
+
     pub(super) fn return_selection(
         &self,
         original: &SelectedScopeObservation,

@@ -368,6 +368,44 @@ async fn exercise_observing_review(
                             .await?;
                         continue;
                     }
+                    if tool == "airk_read_file" && command.starts_with("/cut-range") {
+                        assert_eq!(arguments["index_ids"], json!([INDEX]));
+                        assert_eq!(arguments["project_ids"], json!([PROJECT]));
+                        assert_eq!(arguments["path"], "api/relationship.ts");
+                        assert_eq!(arguments["start_line"], 52);
+                        assert_eq!(arguments["end_line"], 54);
+                        assert_eq!(
+                            arguments["origin_publication"],
+                            observation(Change::None)["ranking"][0]["origin"]["publication"]["token"]
+                        );
+                        assert_eq!(arguments["max_bytes"], 4096);
+                        let result = if command == "/cut-range-expired" {
+                            json!({"isError":true,"structuredContent":{"error":{"code":"origin_publication_expired"}}})
+                        } else {
+                            let mut body = observation(Change::None);
+                            let hit = &mut body["members"][0]["result"]["hits"][0];
+                            hit["citation"]["start_line"] = json!(52);
+                            hit["citation"]["end_line"] = json!(54);
+                            hit["citation"]["location"] = json!({"Lines":{"start":52,"end":54}});
+                            hit["text"] = json!(
+                                "    fn settlement() {\n    complete middle\n    complete last\n"
+                            );
+                            if command == "/cut-range-over-budget" {
+                                hit["text"] = json!(format!(
+                                    "    fn settlement() {{\n    complete middle\n{}\n",
+                                    "x".repeat(4096)
+                                ));
+                            }
+                            if command == "/cut-range-foreign-root" {
+                                body["ranking"][0]["origin"]["source_root_id"] =
+                                    json!("src_44444444444444444444444444444444");
+                            }
+                            json!({"isError":false,"structuredContent":body})
+                        };
+                        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
+                            .await?;
+                        continue;
+                    }
                     if command.starts_with("/ordinary-")
                         && !matches!(tool.as_str(), "airk_search" | "airk_status")
                     {
@@ -424,6 +462,14 @@ async fn exercise_observing_review(
                         continue;
                     }
                     let mut body = observation(*live.lock().unwrap());
+                    if command.starts_with("/cut-range") && tool == "airk_search" {
+                        let hit = &mut body["members"][0]["result"]["hits"][0];
+                        hit["citation"]["start_line"] = json!(52);
+                        hit["citation"]["end_line"] = json!(54);
+                        hit["citation"]["location"] = json!({"Lines":{"start":52,"end":54}});
+                        hit["text"] = json!("fn settlement() {\n    complete middle\n    part");
+                        hit["truncated"] = json!(true);
+                    }
                     if matches!(command, "/alias" | "/wrong-alias") && tool == "airk_search" {
                         let alias = if command == "/alias" {
                             "shared"
@@ -562,6 +608,29 @@ async fn exercise_observing_review(
             return;
         }
         *head.lock().unwrap() = change;
+        if command.starts_with("/cut-range") {
+            chat.line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
+                .unwrap();
+            let item = &chat.draft.evidence[0];
+            let lines = item.lines.unwrap();
+            if command == "/cut-range" {
+                assert_eq!(
+                    item.reviewed_excerpt().unwrap(),
+                    "    fn settlement() {\n    complete middle\n    complete last\n"
+                );
+                assert_eq!((lines.first, lines.last), (52, 54));
+            } else {
+                assert_eq!(item.reviewed_excerpt().unwrap(), "    complete middle\n");
+                assert_eq!((lines.first, lines.last), (53, 53));
+                let panel = Panels::evidence(&chat);
+                assert!(
+                    panel.choices[0]
+                        .detail
+                        .contains("First and last excerpt lines omitted")
+                );
+            }
+            return;
+        }
         if command.starts_with("/ordinary-") {
             chat.active = None;
             let described = json!({
@@ -2220,6 +2289,15 @@ fn console_context_scoring_labels_ranked_and_ordinary_items_without_ids() {
         context_scoring_text(&selection, &evidence),
         "Using the unscored selection because local scoring reached its time or work limit.\nUnscored selection: Session map."
     );
+}
+
+#[tokio::test]
+async fn cut_attachment_restores_the_matching_line_from_the_same_publication() -> anyhow::Result<()>
+{
+    exercise(Change::None, "/cut-range").await?;
+    exercise(Change::None, "/cut-range-expired").await?;
+    exercise(Change::None, "/cut-range-over-budget").await?;
+    exercise(Change::None, "/cut-range-foreign-root").await
 }
 
 #[test]

@@ -1863,6 +1863,7 @@ impl Chat {
             if data.parse::<usize>().is_ok() {
                 self.check_search_scope()?;
             }
+            let mut cut_notice = None;
             let (item, screen_summary) = if data == "screen" {
                 let read = self.screen.as_ref().ok_or_else(|| {
                     owner_error(
@@ -1885,7 +1886,28 @@ impl Chat {
                 item.id = id()?;
                 (item, Some(read.summary.clone()))
             } else if let Some(passage) = self.search.passage(data) {
-                (passage.evidence(id()?)?, None)
+                DraftEdits::require_evidence_room(&self.draft)?;
+                let item_id = id()?;
+                let item = if passage.hit.truncated {
+                    let budget = self
+                        .draft
+                        .attachment_budget_bytes
+                        .unwrap_or(airk_core::workbench_packet::DEFAULT_ATTACHMENT_BYTES)
+                        .min(8192);
+                    if let Some(complete) = self.scope.complete_passage(passage, budget) {
+                        complete.evidence(item_id)?
+                    } else {
+                        self.scope.live_read_grant()?;
+                        let fallback = passage.evidence(item_id)?;
+                        cut_notice = fallback
+                            .lines
+                            .and_then(|lines| passage.omitted_edges(lines));
+                        fallback
+                    }
+                } else {
+                    passage.evidence(item_id)?
+                };
+                (item, None)
             } else {
                 let mut item: EvidenceDraft =
                     serde_json::from_str(data).map_err(|_| evidence_usage())?;
@@ -1907,6 +1929,9 @@ impl Chat {
             }
             if let Some(summary) = screen_summary {
                 self.edits.screen_summaries.insert(item.id, summary);
+            }
+            if let Some(notice) = cut_notice {
+                self.edits.cut_excerpt_notices.insert(item.id, notice);
             }
             if item.removed {
                 self.edits.keep_removed(item);
@@ -1945,6 +1970,15 @@ impl Chat {
         self.edits
             .change_evidence(&mut self.draft, key, verb, action.trim())?;
         self.edit(cx)
+    }
+
+    fn attachment_label(&self, item: &EvidenceDraft) -> String {
+        let mut label = views::attachment_evidence_label(item);
+        if let Some(notice) = self.edits.cut_excerpt_notices.get(&item.id) {
+            label.push_str(" · ");
+            label.push_str(notice);
+        }
+        label
     }
 
     fn evidence_item(&self, selector: &str) -> Result<&EvidenceDraft, ErrorLine> {
@@ -2684,6 +2718,9 @@ impl Chat {
             self.edits.source_hashes.retain(|key, _| kept.contains(key));
             self.edits
                 .screen_summaries
+                .retain(|key, _| kept.contains(key));
+            self.edits
+                .cut_excerpt_notices
                 .retain(|key, _| kept.contains(key));
             self.draft.revision = id()?;
             self.search.invalidate();
@@ -3442,7 +3479,7 @@ fn render_preview(
             .evidence
             .iter()
             .find(|item| item.id == *id)
-            .map(views::attachment_evidence_label);
+            .map(|item| chat.attachment_label(item));
         match label {
             Some(label) => console_write(writeln!(output, "{} · Included", safe(&label, false)))?,
             None => console_write(writeln!(

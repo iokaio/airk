@@ -1399,7 +1399,7 @@ impl Panels {
                 let origin = evidence_origin(item);
                 let detail = match &item.origin {
                     EvidenceOrigin::Source(_) => {
-                        let description = attachment_evidence_label(item);
+                        let description = chat.attachment_label(item);
                         let text = item.reviewed_excerpt().unwrap_or("The reviewed text is unavailable.");
                         format!("Evidence {} · {description}\n{text}", index + 1)
                     }
@@ -1539,7 +1539,7 @@ impl Panels {
         lines.push(PanelLine::text(header));
         for id in &receipt.included_item_ids {
             if let Some(item) = evidence(*id) {
-                let label = attachment_evidence_label(item);
+                let label = chat.attachment_label(item);
                 let notice = review
                     .evidence_warnings
                     .iter()
