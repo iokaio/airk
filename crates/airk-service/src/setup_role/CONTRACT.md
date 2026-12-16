@@ -331,6 +331,14 @@ transaction fence. Empty Unix program roots/directories are preserved and
 reported because no equally strong identity-bound directory removal has been
 qualified. No pathname-removal fallback invents continuity evidence.
 
+A fresh Linux installer or macOS disk image can reuse the program folder
+after removal. Plan and Prepare check the entire directory tree within
+the 8,192-entry program walk limit. The root and every directory must
+belong to the installing user and forbid group and other writes. A file,
+link, special entry, unreadable tree or directory at a new file destination
+blocks placement. Empty directories outside the new payload may stay.
+This exception does not admit a partial payload as a fresh installation.
+
 Installer::Portable uses native program cleanup on Windows too. It never
 delegates to Inno or consumes PATH, login or trust integration ownership merely
 from portable locations. Its retained external recovery runtime includes the
@@ -471,7 +479,8 @@ at the same path is never adopted as the original root.
   `--prepare` on Windows the program folder is then created owner-only
   (`prepare_root`) before placement, as the I4 readers require it private;
   each chosen folder is absent, empty, the
-  existing installation's, or (program, complete mode) holds only inventory
+  existing installation's, a verified directory-only Unix program tree for
+  fresh installer placement, or (program, complete mode) holds only inventory
   files, the record, the inventory, Inno's `unins###.{exe,dat,msg}` and the
   wrappers' `user-path-owner.txt` or `airkctl-link-owner.txt`.
   Removing kinds: the operation's locations equal the installation's.
@@ -617,7 +626,7 @@ at the same path is never adopted as the original root.
   that still matches its size and SHA-256, then the inventory (matching the
   operation's digest), then the running `airk` last; the link named by
   `airkctl-link-owner.txt` only while it points at this `airk`, then the
-  receipt; then the folders left empty and the program folder. A changed or
+  receipt. Unix preserves empty program directories as described above. A changed or
   foreign file is left and listed as a leftover (`plan::program_removal`,
   `plan::owned_link`, `plan::link_action`). A portable payload deletion
   error, including a sharing violation, fails the native uninstall receipt.

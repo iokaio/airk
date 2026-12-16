@@ -1279,6 +1279,14 @@ impl Setup {
                     }
                     exact
                 }
+                #[cfg(unix)]
+                "program"
+                    if self.operation.kind == airk_core::install_record::OperationKind::Install
+                        && self.existing.is_none()
+                        && in_place::is_unix_installer_request(self.host, &self.operation) =>
+                {
+                    files::reusable_unix_program(&path, &self.inventory)
+                }
                 // Full removal leaves the original setup receipts in the otherwise empty state root.
                 "state" => files::setup_receipts_only(&path)?,
                 _ => files::absent_or_empty(&path)?,

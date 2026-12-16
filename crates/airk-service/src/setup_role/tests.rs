@@ -1187,3 +1187,96 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
     assert!(!pointer.try_exists()?);
     Ok(())
 }
+
+#[cfg(unix)]
+mod unix_reinstall {
+    use super::*;
+    use crate::setup_role::{Setup, effects::program_files, files, plan::Host, system_clock};
+    use airk_process::directory::OpenedDirectory;
+    use anyhow::Result;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::Path,
+    };
+
+    fn install(root: &Path) -> Result<Setup> {
+        let digest = files::digest_bytes(b"old");
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema":"airk-service-payload/1", "version":env!("CARGO_PKG_VERSION"),
+            "channel":"stable", "target":"x86_64-unknown-linux-gnu",
+            "executables":{"airk":"service/airksvc","airkctl":"bin/airk"},
+            "files":{"service/airksvc":{"sha256":digest,"bytes":3},"bin/airk":{"sha256":digest,"bytes":3}},
+            "admin_assets":{"bundle_sha256":digest,"inventory_sha256":digest},
+            "signing":{"platform":"linux","signed":false,"integrity":"record-sha256"}
+        }))?;
+        let mut op = operation(OperationKind::Install);
+        op.requested_by = "install-sh".into();
+        op.locations = locations(root.to_str().unwrap());
+        op.payload_inventory_sha256 = files::digest_bytes(&bytes);
+        Ok(Setup {
+            inventory: files::PayloadInventory::decode(&bytes, op.payload_inventory_sha256)?,
+            operation_path: root.join("operation-request.json"),
+            mode: Mode::Prepare,
+            operation: op,
+            existing: None,
+            receipt: receipt(digest, false),
+            clock: system_clock,
+            host: Host::Linux,
+            readiness: None,
+            owner: None,
+            purge_control: None,
+            takeover: None,
+        })
+    }
+
+    #[test]
+    fn removal_leaves_directories_for_the_next_installation() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let mut setup = install(&temp.path().canonicalize()?)?;
+        let program = PathBuf::from(&setup.operation.locations.program);
+        let old = "notices/earlier/dependency/license";
+        fs::create_dir_all(program.join("notices/earlier/dependency"))?;
+        fs::create_dir_all(program.join("bin"))?;
+        let root = OpenedDirectory::open(&program)?;
+        for name in [old, "bin/airk"] {
+            fs::write(program.join(name), b"old")?;
+            assert_eq!(
+                program_files::remove(&root, name, files::digest_bytes(b"old"), Some(3))?,
+                program_files::Removal::Removed
+            );
+        }
+        assert!(program.join("bin").is_dir());
+        let problems = setup.location_problems()?;
+        assert!(problems.is_empty(), "{problems:?}");
+        setup.host = Host::Macos;
+        setup.operation.requested_by = "dmg".into();
+        assert!(setup.location_problems()?.is_empty());
+        assert!(program.join("notices/earlier/dependency").is_dir());
+        // A previous directory must never receive a candidate file as a child.
+        fs::create_dir(program.join("bin/airk"))?;
+        assert!(!setup.location_problems()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_a_file_link_or_writable_folder_in_a_retained_tree() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let setup = install(&temp.path().canonicalize()?)?;
+        let leaf = Path::new(&setup.operation.locations.program).join("notices/old/deep");
+        fs::create_dir_all(&leaf)?;
+        let entry = leaf.join("entry");
+        let refused = || !setup.location_problems().unwrap().is_empty();
+        fs::write(&entry, b"other")?;
+        assert!(refused());
+        assert_eq!(fs::read(&entry)?, b"other");
+        fs::remove_file(&entry)?;
+        symlink(&leaf, &entry)?;
+        assert!(refused());
+        assert_eq!(fs::read_link(&entry)?, leaf);
+        fs::remove_file(&entry)?;
+        fs::set_permissions(&leaf, fs::Permissions::from_mode(0o720))?;
+        assert!(refused());
+        Ok(())
+    }
+}

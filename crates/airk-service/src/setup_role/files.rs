@@ -438,6 +438,25 @@ pub(crate) fn existing_ancestor(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Fresh Unix placement may reuse the directories left by a purge. The
+/// caller checked the root. Treat an incomplete walk like occupied space.
+#[cfg(unix)]
+pub(super) fn reusable_unix_program(folder: &Path, inventory: &PayloadInventory) -> bool {
+    let Ok((files, directories)) = list_program(folder) else {
+        return false;
+    };
+    files.is_empty()
+        && directories.iter().all(|relative| {
+            // A directory at a file destination would change where mv places it.
+            !inventory.files.contains_key(relative)
+                && !matches!(
+                    relative.as_str(),
+                    super::INVENTORY_FILE | RECORD_FILE | "airkctl-link-owner.txt"
+                )
+                && owned_folder(&folder.join(relative)).is_ok()
+        })
+}
+
 /// Every file below `folder`, relative and `/`-separated; links refused.
 pub(crate) fn list_files(folder: &Path) -> Result<Vec<String>> {
     Ok(list_program(folder)?.0)
