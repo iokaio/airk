@@ -103,6 +103,28 @@ fn run_line(arguments: &[&str]) -> (u8, String, String) {
 }
 
 #[test]
+fn invalid_page_argument_lists_valid_choices_in_text_and_json() {
+    // Named page arguments share Clap's finite-choice parser.
+    let (code, _, text) = run_line(&["open", "--page", "no-such-page"]);
+    assert_eq!(code, ExitClass::Usage.code());
+    assert!(
+        text.contains("no-such-page") && text.contains("Choose one of"),
+        "{text}"
+    );
+    assert!(
+        text.contains("overview") && text.contains("index-library"),
+        "{text}"
+    );
+    let (_, _, json_error) = run_line(&["--output", "json", "open", "--page", "other-invalid"]);
+    let value: serde_json::Value = serde_json::from_str(&json_error).unwrap();
+    let message = value["message"].as_str().unwrap();
+    assert!(
+        message.contains("other-invalid") && message.contains("Choose one of"),
+        "{message}"
+    );
+}
+
+#[test]
 fn version_answers_locally_in_both_formats() {
     let (code, stdout, stderr) = run_line(&["--version"]);
     assert_eq!(

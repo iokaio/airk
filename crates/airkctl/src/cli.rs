@@ -4056,7 +4056,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
     let (cli, root_explicit, collection_explicit) = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
-            use clap::error::ErrorKind;
+            use clap::error::{ContextKind, ContextValue, ErrorKind};
             return match error.kind() {
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
                     let result = write!(cx.io.stdout, "{}", error.render());
@@ -4069,12 +4069,18 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
                 }
                 _ => {
                     let rendered = error.render().to_string();
-                    let message = rendered
+                    let mut message = rendered
                         .lines()
                         .next()
                         .unwrap_or("invalid arguments")
                         .trim_start_matches("error: ")
                         .to_owned();
+                    if let Some(ContextValue::Strings(values)) = error.get(ContextKind::ValidValue)
+                        && !values.is_empty()
+                    {
+                        message.push_str("\nChoose one of: ");
+                        message.push_str(&values.join(", "));
+                    }
                     usage(&mut cx, &message)
                 }
             };
