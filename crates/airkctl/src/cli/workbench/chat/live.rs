@@ -1201,14 +1201,17 @@ impl Chat {
                         Input::Preview => {
                             self.confirmation = None;
                             next = "Outgoing preview";
-                            let prompt = (!input.is_empty()).then(|| std::mem::take(input));
+                            let prompt = terminal::take_preview_edit(
+                                input,
+                                pasted,
+                                limited,
+                                &self.draft.prompt,
+                            );
                             self.run_scoped(cx, true, catalog_refreshed, |chat, cx| {
                                 if let Some(prompt) = &prompt
                                     && &chat.draft.prompt != prompt
                                 {
                                     chat.draft.prompt.clone_from(prompt);
-                                    *pasted = false;
-                                    *limited = false;
                                     chat.edit(cx)
                                 } else {
                                     chat.prepare(cx)

@@ -153,6 +153,50 @@ impl Editor {
     }
 }
 
+pub(super) fn take_preview_edit(
+    input: &mut String,
+    pasted: &mut bool,
+    limited: &mut bool,
+    draft_prompt: &str,
+) -> Option<String> {
+    let prompt = (!input.is_empty()).then(|| std::mem::take(input))?;
+    *pasted = false;
+    *limited = false;
+    (prompt != draft_prompt).then_some(prompt)
+}
+
+#[cfg(test)]
+#[test]
+fn previewing_the_same_paste_clears_flags_so_enter_runs_the_next_command() {
+    let mut editor = Editor {
+        composer: "The same prompt".into(),
+        pasted: true,
+        limited: true,
+        ..Editor::default()
+    };
+    assert_eq!(
+        compose_key(Input::Command, editor.pasted, &editor.composer),
+        Input::Preview
+    );
+    assert_eq!(
+        take_preview_edit(
+            &mut editor.composer,
+            &mut editor.pasted,
+            &mut editor.limited,
+            "The same prompt"
+        ),
+        None
+    );
+    assert!(editor.composer.is_empty());
+    editor.composer = "/find relay".into();
+    let composer = (!editor.pasted).then_some(&mut editor.composer);
+    assert_eq!(
+        Event::poll(false, composer, || Ok(Some(Input::Enter))).unwrap(),
+        Event::Run("/find relay".into())
+    );
+    assert!(!editor.pasted && !editor.limited);
+}
+
 pub(super) fn compose_key(key: Input, pasted: bool, text: &str) -> Input {
     match key {
         Input::Enter => Input::Preview,
