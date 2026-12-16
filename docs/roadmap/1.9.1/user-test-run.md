@@ -105,9 +105,9 @@ The surface tests check the displayed reply, the permission labels and decision,
 
 | Agent | Browser | VS Code | Terminal |
 | --- | --- | --- | --- |
-| Claude Code | A-01 and A-07 pending | A-04 and final main path pending | A-05 and A-20 pending |
-| Codex | A-05 and A-20 pending | A-01 and A-07 pending | A-04 and final main path pending |
-| Copilot | A-04 and final main path pending | A-05 and A-20 pending | A-01 and A-07 pending |
+| Claude Code | A-01 and A-07 blocked (UT-018) | A-04 blocked (desktop), final later | A-05 blocked (UT-019), A-20 blocked |
+| Codex | A-05 and A-20 blocked (UT-018) | A-01 and A-07 blocked (desktop) | A-04 blocked (UT-019), final later |
+| Copilot | A-04 blocked (UT-018), final later | A-05 and A-20 blocked (desktop) | 1.9.3 A-01 stopped, answered on repeat (UT-016, UT-025). A-07 stopped on request. Verdicts pending. |
 
 Record the candidate and verdict separately for each of the two scenarios in every cell.
 
@@ -139,7 +139,7 @@ Fill this in during the run.
 | Agent CLI versions and models | Signed in on 16 December. Claude Code 2.1.346 (`claude-haiku-5-5` planned), Codex 0.177.4 (`gpt-5.6-luna` planned), Copilot 1.0.125 (`/user` checked, `mai-code-2` required by adapter). |
 | Test project commit and starting record | `9306838d3c6b50b84d5a0ff15576e4148b140ff0`. SHA-256 of `start.json` is `5a356bb9a08639a6e82b56df61fb66dc1b2058b23e5ffdeaa19ad5644f52833d`. Both edit targets saved in `saved.json` before indexing. |
 | Survey rows, covered and not covered | 1,011 total, 989 mapped, 22 with reasons. No verdicts. |
-| Agent turns used | Claude Code 0, Codex 0, Copilot 3. Total 3 of 35 including one spare. Subscription, no extra charge reported. |
+| Agent turns used | Claude Code 0, Codex 0, Copilot 10. Total 10 of 35 including both spares. A-01 twice, A-07 once, A-03 once, A-08 three times, A-10 once, W-01 once and W-04 once. Subscription, no extra charge reported. |
 | First run: pass, fail, note, blocked, not run | |
 | Final run: pass, fail, note, blocked, not run | |
 | Project and settings match their starting records | |
@@ -167,8 +167,32 @@ Browser entry used a local build of the same CLI source with test support to del
 | M-06, A-09 | Browser, terminal | All | 1.9.3 | Partial | Helper needed in browser. Console offered five clients, Copilot subscription. Client list reported unverified Copilot sign-in. No signed-out example. | M03-result, M06-clients.txt |
 | M-07, A-01, U-05 | Terminal | Copilot | 1.9.3 | Observed | Read only, F1 attached. Double F2 gave one observed start, no answer. Retry prompt empty. Retyped and repeated once with a spare turn. Stream answered both facts with attachment-relative lines. One Activity session per attempt. Delivery log unavailable. | UT-016, UT-017, A01-starts.txt, A01-terminal.txt, M08-* |
 | M-08 | Browser, terminal | Copilot | 1.9.3 | Partial | Two sessions. Repeated /trail and browser both showed three events in the second session but no retained text. Live answer settled, recorded exit 1. No delivery proof. | M08-*, A01-terminal.txt |
-| A-04, W-02, A-05 | Browser, terminal | All assigned | 1.9.3 | Blocked | No browser helper or approved model selection in terminal. No edit request or refusal sent. | See constraints below |
+| A-04, W-02, A-05 | Browser, terminal | All assigned | 1.9.3 | Blocked | No browser helper or approved model selection in terminal. No edit request or refusal sent. | See constraints above |
 | A-07, T-03 | Terminal | Copilot | 1.9.3 | Observed | Ctrl+C during output showed stopping then stopped. No Copilot remained. The Stop notice ran into the preceding sentence. | A07-terminal.txt, A07-process.txt, after-A07.json |
+| A-02 | Terminal | Copilot | 1.9.3 | Blocked | History list had no selected exchange. No Earlier messages picker. Did not reconstruct the answer by hand. | A03-A14.txt |
+| A-03 | Terminal | Copilot | 1.9.3 | Partial | Requested tracked Git grep only to protect ignored files. Read-only client had no shell and did not claim a match. Independent tracked search and CLI Find returned none. No looser retry. | A03-A14.txt, C02-scope.json |
+| A-06 | Terminal | All | 1.9.3 | Blocked | Copilot offers Ask, no automatic edit. Other clients blocked by UT-019. | M06-clients.txt |
+| A-08 | Terminal | Copilot | 1.9.3 | Inconclusive | Ask in disposable demo. On stopped without diagnostics, then reported delegation unavailable on spare repeat. Off returned the correct line after reopening. One process per send, no observed child. | UT-016, UT-021, A08-*, after-A08-* |
+| A-10 | Terminal | Copilot | 1.9.3 | Partial | Acknowledged Full access in demo only. E1 stopped without diagnostics. Both copies unchanged. Revoked and saw the warning again. | UT-016, A08-off-A10.txt, after-A10.json |
+| A-11, A-12, A-13 | VS Code and external clients | All | 1.9.3 | Blocked | No trusted window. No client connected, no settings intervention, no settings comparison. | Desktop input unavailable |
+| A-14 | Terminal | Copilot | 1.9.3 | Partial | Inspected base plus Search instructions, cleared skill and turned context off. Fresh preview showed no evidence. No uncertain-delivery fixture. | A03-A14.txt |
+| A-20, A-21, A-22, W-03 | All | All | 1.9.3 | Blocked | Cannot run three surfaces, browser reproduction or editor edit. No edited revision to compare. | UT-007, UT-018, UT-019 |
+| S-01, S-02 | Browser, terminal, CLI | None | 1.9.3 | Partial | Code found the definition at 62–73. Scored and ordinary order differed. F8 had no Code or Document facts match, 32 related passages and zero CLI Find hits. F7 returned a document fact. CLI outline, lines, references, reversed and missing reads retained. No full same-revision comparison. | S01-*, C02-scope.json |
+| S-03 | Browser | None | 1.9.3 | Observed | Opened the disposable 117-line script from Browse files. Scrolled both ways and added 51–54. Context rose to six. | S03-* |
+| S-04 | Browser | None | 1.9.3 | Partial | F8 Load more showed Loading then still no document matches. Returned from a single file to Entire project. Switch warned of seven items, confirmed discard and saw empty search. | S04-* |
+| S-05 | Browser, terminal | None | 1.9.3 | Observed | Changed watched demo twice. Browser refused the previous indexed text. Terminal returned old text with no stale warning twice. | UT-014, UT-022, S05-* |
+| S-06 | Browser, CLI | None | 1.9.3 | Partial | Report confirmed the real citation and rejected an out-of-file range. CLI verified the correct hash and refused an altered one. Off and Require reads retained. | S06-typed, S06-outcome, C02-scope.json |
+| S-07, R-09, V-01 to V-06 | VS Code | All | 1.9.3 | Blocked | No desktop input or trusted editor. | UT-007 |
+| S-08 | Browser, terminal | None | 1.9.3 | Partial | Search worked during indexing. Settings showed scoring ready, both switches on, read-only in browser. No private scoring-off host. | M03-*, S08-scoring |
+| S-12 | Browser | None | 1.9.3 | Blocked | No disposable service for interruption. | Installed service left running |
+| S-13 | Browser, CLI | None | 1.9.3 | Partial | Two real paths had Open file, absent path did not. Checks off was explicit. Added result to context. CLI also reported tools disabled. Clipboard and native export untested. | S13-*, C02-reads.json |
+| R-01, R-04 | Browser, terminal | None | 1.9.3 | Partial | Added five, trimmed, removed, restored and reopened two pins after another search. Terminal trim differs from display. One role decision saved and reopened. No conflict or restart check. | R01-*, R04-*, T01.json, W01-*, UT-024 |
+| R-03 | Browser | None | 1.9.3 | Partial | Opened F6 and added lines 34–47 to context. No paired implementation check or disposable service interruption. | R03-* |
+| R-05, R-11, U-05 saves | Browser, terminal | None | 1.9.3 | Partial | Double-click saved one search. Ran search and guide. Cancel kept guide, confirmation removed it alone. Console exported 1,036 bytes, cancelled import, imported one, repeat detected duplicate. Native dialogs unavailable. | R11-*, U05-save, T01-R11.txt, fruit.json, UT-023 |
+| R-06, R-07, R-08 | Browser, terminal | Copilot | 1.9.3 | Partial | Activity listed events and gaps. Browser read-only Capture was Outline only, 90 days. Empty Records offered creation and import. No archive or retention changes. | M08-*, R07-records, R08-page, UT-025 |
+| R-10 | Browser | None | 1.9.3 | Blocked | Only ordinary sessions available in demo. No prepared Manuscript receipt to compare. | R10-* |
+| W-01 | Terminal, browser | Copilot | 1.9.3 | Observed | Recommended rejecting fallback to avoid a wrong checkout, named the maintainer. Double F2 saved one note and one citation. Both hosts reopened the decision. Wrong record type gave guidance. | W01*, after-W01.json |
+| W-04 | Terminal | Copilot | 1.9.3 | Observed | Read only. Requested a draft based on the F6 source. Stopped without a diagnostic before producing text. No spare left. | UT-016, W04.txt, after-W04.json |
 
 ### Issues
 
@@ -177,14 +201,14 @@ The fields, severities and closing rule are in the [procedure](../../development
 | ID | Severity | Type | Summary | Status | Fix | Retest |
 | --- | --- | --- | --- | --- | --- | --- |
 | UT-001 | Minor | Product | The preview of an index retirement says that no index files change, and then 16 are deleted. Source files are safe. [Decision 152](../../campaigns/workbench-v2/decisions.md). | Ready to test | `415b49d13` | |
-| UT-002 | Minor | Product | In the terminal, `/records` lists evidence beside review notes. `/review reopen` on an evidence row answers only `workbench_records_request_failed`. | Ready to test | `e59e167bd` | |
+| UT-002 | Minor | Product | In the terminal, `/records` lists evidence beside review notes. `/review reopen` on an evidence row answers only `workbench_records_request_failed`. | Ready to test | `e59e167bd` | Wrong type now asks for a Review note row. The note reopened. |
 | UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Ready to test | `e99770a5f` | |
 | UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Ready to test | `211b386ef` | |
 | UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests now use one fixed profile folder name. | Ready to test | `a20d4bffc` | A full page test run left the table at 158 entries |
 | UT-006 | Major | Test plan | On Windows create a project evidence folder with `project_guard.py`, then run the Windows guard. The parent lacks the required inheritable grant. Blocks A-04, A-05, A-06, A-12, the Codex edit in A-21 and W-02. | Ready to test | `f79a04cfc` | Fresh landing worktree accepted by Windows guard for rehearsal, record, save and compare. |
 | UT-007 | Major | Test environment | Desktop control rejects both private Chromium windows before a click. Try the desktop tool for G-01 Back and reload, G-09 two tabs, R-05 Save and Choose file, U-03 zoom, S-13 clipboard denial, menus and focus. Name each blocked leg as a gap. | Open | Driver to retry each on the desktop | Pending |
 | UT-008 | Blocker | Product | Open a browser M-02 project in terminal Workbench by ID. With readable members but no defaults the console exits. Confirmed in source for Management as well as library setup. Blocks terminal M-03 to M-08 and T-06. | Ready to test | `08246c087`, [decision 154](../../campaigns/workbench-v2/decisions.md) | ID alone opened the project and text search returned F1. |
-| UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Ready to test | `33072fe7a` | |
+| UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Ready to test | `33072fe7a` | Redirected diagnostic named Search, Records list and Workbench preview. All three have help. |
 | UT-010 | Major | Test environment | Desktop control excludes both Windows console hosts. Affects T-01 to T-06, C-01, terminal M-03 to M-08 and eight scheduled turns. | Open | Driver uses visible keyboard input. Owner does physical checks and pictures. | Pending |
 | UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Ready to test | `407e1a7a1`, `5439e67ac` | On installed 1.9.3 the login task leaves no window and the service runs. Pending owner U-07 |
 | UT-012 | Minor | Test plan | Run the `project_guard.py save` example in `scripts/user-scenarios/README.md` with `start.json saved.json`. Exit 2, cannot read or write a record. Reproduced in a disposable project. CLI help specifies `saved.json start.json`, which worked. | Open | Pending | `ut012.txt` |
@@ -196,6 +220,11 @@ The fields, severities and closing rule are in the [procedure](../../development
 | UT-018 | Major | Test environment | Use a Windows installation where HTTP opens Edge. Installed Workbench uses the system handler even with AIRK_BROWSER set. The private debug launcher can open Overview but cannot register for installed chat. No default-browser launch attempted. | Open | Pending | M03-result, M08-activity |
 | UT-019 | Major | Test plan | Select Claude Code or Codex in Workbench when configured models differ from the scheduled models. Neither production adapter pins the requested model or offers a per-turn choice. No settings change authorised for model selection. | Open | Pending | M06-clients.txt |
 | UT-020 | Minor | Product | Press Ctrl+C as the first Copilot response streams. The Stop notice begins immediately after the last letter or punctuation. No repeat turn reserved for cosmetic checks. | Open | Pending | A07-terminal.txt |
+| UT-021 | Major | Product | Keep a demo console open, add another project in Management, then preview a draft in the original console. Twice it returned only `scoped_read_unavailable`. Reopening demo allowed Preview. | Open | Pending | A08-on.txt, A08-off-A10.txt |
+| UT-022 | Major | Product | Search a watched file in terminal. Change its repeated phrase and wait for publication. Open the older result with `/excerpt 1`. Twice it showed the previous phrase with no stale warning. | Open | Pending | S05-terminal.txt, S05-* |
+| UT-023 | Minor | Product | Save and run Investigate a bug with search words and a symbol from a disposable script. Twice the five-step guide reported “Completed 7 of 5 guide steps”. | Open | Pending | R11-guide-out, R11-counter |
+| UT-024 | Major | Product | In terminal add a repeated phrase and trim by byte range. `/evidence` still shows all original text without identifying the selection. Reproduced with 0–7 and 0–5. Export contained just the five selected bytes of text. | Open | Pending | T01-R11.txt, T01.json |
+| UT-025 | Major | Product | Let Copilot finish a read-only answer, then run `/trail`. The live response said settled, but the saved command ended unsuccessfully. Browser Activity showed exit 1. Also seen after the correct demo file read and W-01. | Open | Pending | M08-session, A08-off-A10.txt, W01.txt |
 
 ### Survey issue evidence
 
