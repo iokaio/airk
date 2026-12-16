@@ -36,6 +36,30 @@ const TARGET_SUFFIX: Readonly<Record<string,string>> = {
     'aarch64-apple-darwin':'dmg','x86_64-apple-darwin':'dmg',
     'x86_64-pc-windows-msvc':'exe','x86_64-unknown-linux-gnu':'tar.gz',
 };
+/** Same rule as scripts/standalone-installer-contract.py `portable_artifact`:
+ * the Linux portable package is a tar.gz since 1.8.213. */
+function portableSuffix(version: string, target: string): string {
+    const [major,minor,patch]=version.split('.').map(BigInt);
+    const current=major>1n || major===1n && (minor>8n || minor===8n && patch>=213n);
+    return target==='x86_64-unknown-linux-gnu' && current ? 'tar.gz' : 'zip';
+}
+/** Where each installer package holds the service and the command-line program.
+ * The packagers declare these paths: scripts/package-standalone-windows.py,
+ * package-standalone-linux.py and package-standalone-macos.py. */
+const PACKAGED_PROGRAMS: Readonly<Record<string,{readonly service:string;readonly cli:string}>> = {
+    'x86_64-pc-windows-msvc':{service:'payload/service/airksvc.exe',cli:'payload/bin/airk.exe'},
+    'x86_64-unknown-linux-gnu':{service:'payload/service/airksvc',cli:'payload/bin/airk'},
+    'aarch64-apple-darwin':{service:'payload/AIRK.app/Contents/MacOS/airksvc',cli:'payload/AIRK.app/Contents/MacOS/airk'},
+    'x86_64-apple-darwin':{service:'payload/AIRK.app/Contents/MacOS/airksvc',cli:'payload/AIRK.app/Contents/MacOS/airk'},
+};
+/** The digests setup must record for the pair in this installer package. */
+export function packagedImages(target: string, payload: unknown): {serviceSha256:string;cliSha256:string} {
+    const programs=PACKAGED_PROGRAMS[target];
+    if (!programs || !payload || typeof payload!=='object' || Array.isArray(payload)) {throw new Error('Installer payload identity is absent.');}
+    const serviceSha256:unknown=Reflect.get(payload,programs.service),cliSha256:unknown=Reflect.get(payload,programs.cli);
+    if (typeof serviceSha256!=='string' || !/^[a-f0-9]{64}$/.test(serviceSha256) || typeof cliSha256!=='string' || !/^[a-f0-9]{64}$/.test(cliSha256)) {throw new Error('Installer pair image identity is absent.');}
+    return {serviceSha256,cliSha256};
+}
 function exactKeys(value: Record<string,unknown>, expected: readonly string[]): boolean {
     return Object.keys(value).sort().join('|') === [...expected].sort().join('|');
 }
@@ -59,7 +83,7 @@ export function validatePublication(value: unknown): void {
     if (!exactKeys(installers,preview?[]:Object.keys(TARGET_SUFFIX))) { throw new Error('Publication installer targets differ.'); }
     for (const [target,suffix] of Object.entries(TARGET_SUFFIX)) {
         expectedAssets.push(`airk-${version}-${target}.zip`,`airk-${version}-${target}.native-manifest.json`,
-            `airk-${version}-${target}-portable.zip`,`airk-${version}-${target}-portable.manifest.json`);
+            `airk-${version}-${target}-portable.${portableSuffix(version,target)}`,`airk-${version}-${target}-portable.manifest.json`);
         if (!preview) {
             const name=`airk-${version}-${target}-installer.${suffix}`,manifest=`airk-${version}-${target}-installer.manifest.json`;
             expectedAssets.push(name,manifest);

@@ -66,6 +66,23 @@ captured bytes. Both release and provenance verification compare exact
 deterministic source compilation and reject executable changes and added imports.
 Installer signature, publisher, and native completion checks still apply.
 
+The release scripts own every name that this code reads. The Linux portable
+package is a tar.gz since 1.8.213 (`portable_artifact` in
+`scripts/standalone-installer-contract.py`). Each packager declares where its
+package holds the service and the command-line program. Discovery reads both
+digests from the installer manifest, so a package without them is refused before
+the review and before a download. The completion check compares the same digests
+with the install record.
+
+`installerRelease.test.ts` runs the whole path, from the release list to the
+launched installer, on the release that `scripts/tests/official_release_fixture.py`
+writes with the release scripts. Change a name there and the extension test
+fails. Do not write a release for this test by hand.
+
+`packages/vscode/scripts/check-published-install.cjs` runs the same path on a
+published release and never starts an installer. Run it after a release is
+published, with `--download` on each platform that can be reached.
+
 ## Proposed Workbench successor bootstrap
 
 WB-4-SCORING proposes a successor bootstrap projection and release record

@@ -214,17 +214,7 @@ class ServicePairReleaseContracts(MainReleaseFixture):
             output, native, receipt = self.standalone_fixture(Path(directory), target, version, split_fixture)
             with self.assertRaisesRegex(ValueError, "reviewed Inno Setup"):
                 release.verify_installer(output, target, COMMIT, version, native)
-            receipt["compiler"] = {
-                "schema": "airk-inno-compiler/1",
-                "version": "6.7.1",
-                "sha256": "eb6f4410c8db367a5f74127e8025ad2ccacc0afabbe783959d237df3050f97fb",
-                "asset_sha256": "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0",
-                "asset_signature_sha256": "09ea9b9931a562cae199fecd76583cab22d0a50506912d211a5cfb2fe4ebf2c5",
-                "roster_sha256": "990eea72a4d84742928c02e59072c4a98f997cea80df14c64a3ea7644cda2ba6",
-                "authenticode_thumbprint": "E0AB19C8D38CBF9C44709925122A7A02F8C70CB7",
-                "file_version": "0.0.0.0",
-                "product_version": "0.0.0.0",
-            }
+            receipt["compiler"] = dict(REVIEWED_COMPILER)
             self.write_installer(output, receipt)
             self.assertEqual(release.verify_installer(output, target, COMMIT, version, native)[0], receipt)
             receipt["compiler"]["roster_sha256"] = "a" * 64
@@ -362,6 +352,18 @@ SPLIT_STABLE_ASSETS = SPLIT_PREVIEW_ASSETS | {
     "airk-1.8.24-aarch64-apple-darwin-installer.dmg", "airk-1.8.24-x86_64-apple-darwin-installer.dmg"}
 SPLIT_ADMIN = {"bundle_sha256": "4" * 64, "inventory_sha256": "3" * 64, "node": "v24.15.0", "npm": "11.6.2",
                "locks": {"packages/admin/package-lock.json": "9" * 64}}
+# The reviewed Inno Setup compiler receipt a current Windows installer must carry.
+REVIEWED_COMPILER = {
+    "schema": "airk-inno-compiler/1",
+    "version": "6.7.1",
+    "sha256": "eb6f4410c8db367a5f74127e8025ad2ccacc0afabbe783959d237df3050f97fb",
+    "asset_sha256": "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0",
+    "asset_signature_sha256": "09ea9b9931a562cae199fecd76583cab22d0a50506912d211a5cfb2fe4ebf2c5",
+    "roster_sha256": "990eea72a4d84742928c02e59072c4a98f997cea80df14c64a3ea7644cda2ba6",
+    "authenticode_thumbprint": "E0AB19C8D38CBF9C44709925122A7A02F8C70CB7",
+    "file_version": "0.0.0.0",
+    "product_version": "0.0.0.0",
+}
 universal = release.module("universal_fixtures", "tests/test_package_extension.py")
 promotion = release.module("split_promote_vsix", "promote-vsix.py")
 

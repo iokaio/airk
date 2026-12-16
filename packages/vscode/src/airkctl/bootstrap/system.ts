@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { Stats } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -8,7 +9,7 @@ import { authenticodeAccepted, systemVerifyHost, windowsOwnerPrivate, type Verif
 import { verifyAirkAttestation, decodeAttestationBundle, type ProvenanceExpectation } from './provenance';
 import { SIGNING_IDENTITY } from '../signingIdentity';
 import type { InstallerOffer, VerifiedInstaller } from './controller';
-import { RELEASE_API, releaseAsset, selectInstaller, selectRelease, approvedRedirect, approvedAttestationBundleUrl, type OfficialRelease } from './release';
+import { RELEASE_API, packagedImages, releaseAsset, selectInstaller, selectRelease, approvedRedirect, approvedAttestationBundleUrl, type OfficialRelease } from './release';
 
 function installerEnvironment():NodeJS.ProcessEnv{
     const env:NodeJS.ProcessEnv={...process.env,LC_ALL:'C'};
@@ -57,13 +58,14 @@ export interface InstallerSystemPorts {
     readonly stagingRoot?:string;
     readonly verifyProvenance?:(value:unknown,expected:ProvenanceExpectation)=>void;
     readonly openFile?:typeof fs.open;
+    readonly lstat?:(file:string)=>Promise<Stats>;
 }
 export class SystemInstaller {
     private readonly verifier:VerifyHost;
     private readonly requester:typeof fetch;
     private readonly spawner:Spawner;
-    private readonly offers = new Map<string, { offer: InstallerOffer; manifest: Record<string, unknown> }>();
-    private readonly staged = new Map<string, { offer: InstallerOffer; file: string; directory: string; manifest: Record<string, unknown> }>();
+    private readonly offers = new Map<string, { offer: InstallerOffer; images: VerifiedInstaller['images'] }>();
+    private readonly staged = new Map<string, { offer: InstallerOffer; file: string; directory: string }>();
     constructor(private readonly version: string, private readonly target: string, private readonly log: (line: string) => void, private readonly stage: (message:string)=>void = ()=>{}, private readonly ports:InstallerSystemPorts={}) {
         this.verifier=ports.verifier??systemVerifyHost(false);this.requester=ports.requester??fetch;this.spawner=ports.spawner??spawnBounded;
     }
@@ -88,9 +90,10 @@ export class SystemInstaller {
         if (sha(manifestRaw) !== hashes[manifestName] || manifestRaw.length !== manifestAsset.bytes || manifestAsset.digest && sha(manifestRaw) !== manifestAsset.digest) { throw new Error('Installer manifest digest differs.'); }
         const manifest = JSON.parse(manifestRaw.toString('utf8')) as Record<string, unknown>;
         if (manifest.schema !== 'airk-standalone-installer/1' || manifest.commit !== record.commit || manifest.version !== offer.version || manifest.target !== offer.target || manifest.artifact !== offer.name || manifest.artifact_sha256 !== offer.sha256) { throw new Error('Installer manifest identity differs.'); }
+        const images = packagedImages(offer.target,manifest.payload);
         this.stage('Verifying official build provenance');
         await this.provenance({name:offer.name,sha256:offer.sha256,commit:String(record.commit),runId:String(record.run_id),attempt:String(record.attempt)},signal);
-        this.offers.set(offer.url,{offer:{...offer,headlessArguments:['--silent']},manifest});
+        this.offers.set(offer.url,{offer:{...offer,headlessArguments:['--silent']},images});
         return offer;
     }
     private async provenance(expected:ProvenanceExpectation,signal:AbortSignal):Promise<void>{
@@ -153,22 +156,16 @@ export class SystemInstaller {
             }
         }
         this.stage('Verifying installer digest and publisher');
-        this.staged.set(directory,{offer:known.offer,file,directory,manifest:known.manifest});
+        this.staged.set(directory,{offer:known.offer,file,directory});
         await this.verify(directory);
-        const payload=known.manifest.payload;
-        const prefix=offer.target.endsWith('apple-darwin')?'payload/AIRK.app/Contents/MacOS/':'payload/';
-        const servicePath=prefix+(offer.target.endsWith('apple-darwin')?'airk':offer.target.endsWith('windows-msvc')?'service/airk.exe':'service/airk');
-        const cliPath=prefix+(offer.target.endsWith('apple-darwin')?'airkctl':offer.target.endsWith('windows-msvc')?'bin/airk.exe':'bin/airk');
-        if (!payload || typeof payload!=='object' || Array.isArray(payload)) {throw new Error('Installer payload identity is absent.');}
-        const serviceSha256=Reflect.get(payload,servicePath),cliSha256=Reflect.get(payload,cliPath);
-        if (typeof serviceSha256!=='string' || !/^[a-f0-9]{64}$/.test(serviceSha256) || typeof cliSha256!=='string' || !/^[a-f0-9]{64}$/.test(cliSha256)) {throw new Error('Installer pair image identity is absent.');}
-        return {offer,token:directory,images:{serviceSha256,cliSha256}};
+        return {offer,token:directory,images:known.images};
     }
     private async verify(token: string): Promise<void> {
         const item = this.staged.get(token);
         if (!item) { throw new Error('Unrecognized private installer.'); }
-        const facts = await fs.lstat(item.file);
-        const parent = await fs.lstat(item.directory);
+        const lstat = this.ports.lstat ?? ((file:string)=>fs.lstat(file));
+        const facts = await lstat(item.file);
+        const parent = await lstat(item.directory);
         if (!parent.isDirectory() || parent.isSymbolicLink() || (this.ports.platform??process.platform) !== 'win32' && ((parent.mode & 0o077) !== 0 || parent.uid !== process.getuid?.())) { throw new Error('Installer directory privacy changed.'); }
         if (!facts.isFile() || facts.isSymbolicLink() || facts.nlink !== 1 || facts.size !== item.offer.bytes || await this.verifier.sha256(item.file) !== item.offer.sha256) { throw new Error('Private installer bytes changed.'); }
         if (item.offer.signature === 'authenticode') {
