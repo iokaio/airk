@@ -144,6 +144,38 @@ pub(super) fn require_replacement_payload(path: &Path) -> Result<()> {
     }
 }
 
+/// The old images can be absent after quarantine. Each image that still exists
+/// has to match the original I4 record before its replacement is authorized.
+fn verify_repairable_executables(program: &Path, record: &InstallRecord) -> Result<()> {
+    let mut present = Vec::new();
+    for executable in [&record.executables.airk, &record.executables.airkctl] {
+        let path = plan::program_file(program, &executable.path);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| path.display().to_string()),
+            Ok(_) => {}
+        }
+        let (digest, bytes) = files::digest_file(&path).with_context(|| {
+            format!(
+                "in_place_payload_unverified: {} could not be verified",
+                executable.path
+            )
+        })?;
+        ensure!(
+            (digest, bytes) == (executable.sha256, executable.bytes),
+            "in_place_payload_unverified: {} changed since installation",
+            executable.path
+        );
+        present.push(path);
+    }
+    if !present.is_empty() {
+        let paths: Vec<_> = present.iter().map(PathBuf::as_path).collect();
+        verify_signature(&record.signing, &paths)
+            .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+    }
+    Ok(())
+}
+
 pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Result<()> {
     let pointer_path = files::pointer_path()?;
     let program = Path::new(&installed.record.locations.program);
@@ -156,12 +188,12 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     if !unix {
         files::list_files(program)?;
     }
-    verify_existing(&pointer_path)?;
+    verify_repairable_executables(program, &installed.record)?;
     let image = InstallationImage {
         pointer: installed.pointer.clone(),
         record: installed.record.clone(),
     };
-    inno::require_start_custody(&image)?;
+    inno::require_repair_custody(&image)?;
     let digest = transaction::approved_inventory(&pointer_path, installed)?
         .context("in_place_payload_unverified: the original package payload inventory has no completed setup proof")?;
     let original = files::read_inventory(&program.join(INVENTORY_FILE), digest)?;

@@ -359,17 +359,36 @@ fn require_wrapper_file(root: &OpenedDirectory, name: &OsStr, held: &std::fs::Fi
 fn verify_wrapper_digest(held: std::fs::File, expected: &Executable) -> Result<()> {
     ensure!(
         files::digest_open_file(held)? == (expected.sha256, expected.bytes),
-        "inno_custody_unverified: finalized uninstaller files changed"
+        "inno_custody_unverified: finalized uninstaller files changed: {}",
+        expected.path
     );
     Ok(())
 }
 
 #[cfg(windows)]
-fn verify_wrapper_pair(root: &OpenedDirectory, handoff: &InnoHandoff) -> Result<()> {
+fn verify_wrapper_pair(
+    root: &OpenedDirectory,
+    handoff: &InnoHandoff,
+    repairing: bool,
+) -> Result<bool> {
+    let mut uninstaller_present = false;
     for expected in [&handoff.uninstaller, &handoff.data] {
-        verify_wrapper_digest(hold_wrapper_file(root, &expected.path)?, expected)?;
+        let held = match hold_wrapper_file(root, &expected.path) {
+            Ok(held) => held,
+            Err(error) if repairing && is_missing(&error) => continue,
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "inno_custody_unverified: could not verify {}",
+                        expected.path
+                    )
+                });
+            }
+        };
+        verify_wrapper_digest(held, expected)?;
+        uninstaller_present |= expected.path == handoff.uninstaller.path;
     }
-    Ok(())
+    Ok(uninstaller_present)
 }
 
 /// Complete native cleanup before Inno commits tracked removal. Inno 6.7.1
@@ -618,15 +637,32 @@ pub(super) fn resume_seal_required(pointer_written: bool, action: Action) -> boo
 }
 
 pub(super) fn require_start_custody(image: &InstallationImage) -> Result<()> {
-    require_start_custody_with(image, |signing, paths| {
+    check_custody(image, false)
+}
+
+pub(super) fn require_repair_custody(image: &InstallationImage) -> Result<()> {
+    check_custody(image, true)
+}
+
+fn check_custody(image: &InstallationImage, repairing: bool) -> Result<()> {
+    require_custody_with(image, repairing, |signing, paths| {
         verify_signature(signing, paths)
             .map(|_| ())
             .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
     })
 }
 
+#[cfg(all(test, windows))]
 fn require_start_custody_with(
     image: &InstallationImage,
+    signature: impl Fn(&Signing, &[&Path]) -> Result<()>,
+) -> Result<()> {
+    require_custody_with(image, false, signature)
+}
+
+fn require_custody_with(
+    image: &InstallationImage,
+    repairing: bool,
     signature: impl Fn(&Signing, &[&Path]) -> Result<()>,
 ) -> Result<()> {
     if image.record.installed_by.installer != Installer::Inno {
@@ -645,18 +681,19 @@ fn require_start_custody_with(
         handoff
             .validate_for(image)
             .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
-        verify_wrapper_pair(&root, &handoff)?;
-        signature(
-            &image.record.signing,
-            &[Path::new(&image.record.locations.program)
-                .join(&handoff.uninstaller.path)
-                .as_path()],
-        )?;
+        if verify_wrapper_pair(&root, &handoff, repairing)? {
+            signature(
+                &image.record.signing,
+                &[Path::new(&image.record.locations.program)
+                    .join(&handoff.uninstaller.path)
+                    .as_path()],
+            )?;
+        }
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = signature;
+        let _ = (signature, repairing);
         bail!("inno_custody_unverified: Windows-only installer identity")
     }
 }

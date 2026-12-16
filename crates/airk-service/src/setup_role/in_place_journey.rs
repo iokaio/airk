@@ -3676,3 +3676,76 @@ async fn in_place_directory_retirement_refuses_a_reparse_point() -> Result<()> {
     fs::remove_dir(&directory)?;
     journey.retained.assert_preserved()
 }
+#[tokio::test]
+async fn setup_starting_state_table() -> Result<()> {
+    for (relative, changed, next) in [
+        (
+            "service/airksvc.exe",
+            false,
+            "place the verified service image",
+        ),
+        ("bin/airk.exe", false, "place the verified CLI image"),
+        ("unins000.exe", false, "place the verified uninstaller"),
+        ("unins000.dat", false, "regenerate the uninstall log"),
+        (
+            "service/airksvc.exe",
+            true,
+            "restore the original service image",
+        ),
+        ("unins000.dat", true, "restore the original uninstall log"),
+    ] {
+        let request = "repair";
+        let result = check_repair_starting_state(relative, changed).await;
+        result.with_context(|| format!("{relative}, changed={changed}, {request}: {next}"))?;
+    }
+    Ok(())
+}
+
+async fn check_repair_starting_state(relative: &str, changed: bool) -> Result<()> {
+    let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
+    let file = Path::new(&journey.operation.locations.program).join(relative);
+    let original = fs::read(&file)?;
+    if changed {
+        write(&file, b"foreign bytes")?;
+    } else {
+        fs::remove_file(&file)?;
+    }
+    journey.run(SetupMode::Plan).await?;
+    if changed {
+        check_starting_state_plan(&journey.request, "refuse", relative)?;
+        let error = journey
+            .run(SetupMode::Prepare)
+            .await
+            .err()
+            .context("repair was admitted")?;
+        ensure!(format!("{error:#}").contains(relative), "{error:#}");
+        assert_eq!(fs::read(&file)?, b"foreign bytes");
+        return Ok(());
+    }
+    check_starting_state_plan(&journey.request, "continue", "")?;
+    journey.run(SetupMode::Prepare).await?;
+    if relative.starts_with("unins") {
+        // Inno places these two files outside native package placement. This
+        // models that boundary before handing the finalized files to SealInno.
+        write(&file, &original)?;
+    }
+    journey.finish().await?;
+    assert!(file.is_file());
+    Ok(())
+}
+
+fn check_starting_state_plan(request: &Path, expected: &str, message: &str) -> Result<()> {
+    let report: Value = serde_json::from_slice(&fs::read(request.with_file_name("plan.json"))?)?;
+    let problems = report["location_problems"]
+        .as_array()
+        .context("location problems")?;
+    let blockers = report["blockers"].as_array().context("blockers")?;
+    match expected {
+        "continue" => ensure!(problems.is_empty() && blockers.is_empty(), "{report}"),
+        "refuse" => ensure!(!problems.is_empty() || !blockers.is_empty(), "{report}"),
+        _ => unreachable!(),
+    }
+    let text = fs::read_to_string(request.with_file_name("plan.txt"))?;
+    ensure!(text.contains(message), "expected {message:?} in {text}");
+    Ok(())
+}

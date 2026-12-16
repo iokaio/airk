@@ -314,6 +314,15 @@ own the installation.
 
 ### Replacement verification and program cleanup
 
+Same-package repair can replace a missing service or CLI executable from the
+verified candidate inventory. The original private install record, inventory
+and location checks still apply, and surviving executables must match their
+recorded bytes and signer. On Windows, repair can also run with a missing EXE
+or DAT from a sealed Inno handoff. A surviving uninstaller file must match the
+handoff, and a surviving EXE must pass the original signer check. Startup
+still requires both original uninstaller files. Inno recreates its own files
+and native setup verifies them when it seals the repaired installation.
+
 The Windows repair and interrupted-upgrade regressions use a private I4
 pointer and an activated catalog with a searchable index. They run native
 plan, prepare, recovery projections, completion, sealing and startup

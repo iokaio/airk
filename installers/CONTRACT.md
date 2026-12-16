@@ -63,7 +63,10 @@ replacement notice, verifies the placed pair, and retires matching
 predecessor-only files and any resulting empty directories the new payload
 does not use. It then starts the service again. Run
 `/VERYSILENT` without `/ACKNOWLEDGE-RESET` for a headless upgrade that keeps the
-indexes. The GUI shows the same plan on its review page.
+indexes. The GUI shows the same plan on its review page. Repair places a missing native
+image from the verified payload and can rebuild missing Inno uninstaller
+files under a sealed handoff. Changed images or uninstaller files are refused
+by filename.
 
 Fresh setup can reuse the original program location after a settled
 current-format Inno uninstall. Native setup clears a verified original
