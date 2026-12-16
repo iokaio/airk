@@ -35,6 +35,8 @@ pub(super) struct Scope {
     last_busy_report: Option<Instant>,
     catalog: Option<ProjectReadScope>,
     explicit_indexes: Option<Vec<IndexId>>,
+    #[cfg(all(test, windows))]
+    fixture_catalog_observation: Option<ProjectReadScope>,
 }
 
 #[derive(serde::Deserialize)]
@@ -234,7 +236,14 @@ impl Scope {
             last_busy_report: None,
             catalog: None,
             explicit_indexes: None,
+            fixture_catalog_observation: None,
         }
+    }
+
+    #[cfg(all(test, windows))]
+    pub(super) fn fixture_catalog(&mut self, current: Value, next: Value) {
+        self.catalog = Some(serde_json::from_value(current).unwrap());
+        self.fixture_catalog_observation = Some(serde_json::from_value(next).unwrap());
     }
 
     #[cfg(all(test, windows))]
@@ -314,6 +323,8 @@ impl Scope {
             last_busy_report: None,
             catalog: None,
             explicit_indexes,
+            #[cfg(all(test, windows))]
+            fixture_catalog_observation: None,
         };
         scope.renewal = Some(LeaseRenewal::window(
             &scope.root,
@@ -451,19 +462,31 @@ impl Scope {
     pub(super) fn refresh_catalog(
         &mut self,
         project: QueryProjectId,
-    ) -> Result<CatalogRefresh, ErrorLine> {
+    ) -> Result<Option<CatalogRefresh>, ErrorLine> {
+        #[cfg(all(test, windows))]
+        if let Some(next) = self.fixture_catalog_observation.take() {
+            return self.adopt_catalog(next);
+        }
         let next = self.project_read_scope(project)?;
         self.adopt_catalog(next)
     }
 
-    fn adopt_catalog(&mut self, next: ProjectReadScope) -> Result<CatalogRefresh, ErrorLine> {
-        let old = self.catalog.as_ref().ok_or_else(scope_unavailable)?;
+    fn adopt_catalog(
+        &mut self,
+        next: ProjectReadScope,
+    ) -> Result<Option<CatalogRefresh>, ErrorLine> {
         let grant = self.grant.as_ref().ok_or_else(scope_unavailable)?;
-        if next.namespace != old.namespace
-            || next.catalog_revision <= grant.selection.expected_catalog_revision
+        if next.namespace != grant.selection.namespace
+            || grant.selection.project_ids.as_slice() != [next.project_id]
+            || next.catalog_revision < grant.selection.expected_catalog_revision
         {
             return Err(return_changed());
         }
+        if next.catalog_revision == grant.selection.expected_catalog_revision {
+            self.live_read_grant().map_err(|_| return_changed())?;
+            return Ok(None);
+        }
+        let old = self.catalog.as_ref().ok_or_else(scope_unavailable)?;
         let response = self.request(ControlMethod::CatalogDetail {
             entity: CatalogEntity::Project {
                 id: next.project_id,
@@ -514,11 +537,11 @@ impl Scope {
             project_ids: vec![next.project_id],
         })?;
         self.catalog = Some(next);
-        Ok(CatalogRefresh {
+        Ok(Some(CatalogRefresh {
             project,
             indexes,
             changed,
-        })
+        }))
     }
 
     pub(super) fn catalog(&self) -> Option<&ProjectReadScope> {
@@ -976,11 +999,15 @@ async fn catalog_refresh_keeps_an_explicit_index_and_never_installs_an_older_rev
         scope.explicit_indexes = Some(vec![index]);
         let equal = scope
             .adopt_catalog(serde_json::from_value(renamed.clone())?)
+            .unwrap()
             .unwrap();
         assert!(equal.changed.is_none());
         assert_eq!(equal.project.name, "New name");
         assert_eq!(equal.indexes, [index]);
-        let changed = scope.adopt_catalog(serde_json::from_value(wider)?).unwrap();
+        let changed = scope
+            .adopt_catalog(serde_json::from_value(wider)?)
+            .unwrap()
+            .unwrap();
         assert!(changed.changed.unwrap().contains("Added: Other notes"));
         assert_eq!(changed.indexes, [index]);
         assert!(

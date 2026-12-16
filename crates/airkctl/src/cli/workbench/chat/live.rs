@@ -262,6 +262,12 @@ struct Active {
     recorded: bool,
 }
 
+enum ScopeRefresh {
+    Current,
+    Renewed,
+    Changed(String),
+}
+
 struct Chat {
     owner: Owner,
     scope: Scope,
@@ -758,15 +764,16 @@ impl Chat {
                         let refreshed = self.refresh_catalog();
                         catalog_refreshed = self.draft.read_scope_id != previous;
                         let notice = match refreshed {
-                            Ok(None) if !confirming_write => {
+                            Ok(ScopeRefresh::Current) => Some(error.message.clone()),
+                            Ok(ScopeRefresh::Renewed) if !confirming_write => {
                                 current = self.scope.search_binding().map_err(scoped_again);
                                 current.as_ref().err().map(|error| error.message.clone())
                             }
-                            Ok(None) if confirming_send => Some(
+                            Ok(ScopeRefresh::Renewed) if confirming_send => Some(
                                 "Nothing was sent. Run /preview and confirm Send again.".into(),
                             ),
-                            Ok(None) => Some("Nothing was saved or changed. Review the action and confirm again.".into()),
-                            Ok(Some(notice)) => Some(notice),
+                            Ok(ScopeRefresh::Renewed) => Some("Nothing was saved or changed. Review the action and confirm again.".into()),
+                            Ok(ScopeRefresh::Changed(notice)) => Some(notice),
                             Err(error) => Some(error.message),
                         };
                         if let Some(notice) = notice {
@@ -2633,8 +2640,8 @@ impl Chat {
         Ok(())
     }
 
-    fn refresh_catalog(&mut self) -> Result<Option<String>, ErrorLine> {
-        let refreshed = self.scope.refresh_catalog(self.project.id).map_err(|error| {
+    fn refresh_catalog(&mut self) -> Result<ScopeRefresh, ErrorLine> {
+        let Some(refreshed) = self.scope.refresh_catalog(self.project.id).map_err(|error| {
             match error.code.as_str() {
                 "workbench_project_not_found" => owner_error(
                     "workbench_project_not_found",
@@ -2647,7 +2654,9 @@ impl Chat {
                     "The project folders could not be confirmed. Run /preview to check again.",
                 ),
             }
-        })?;
+        })? else {
+            return Ok(ScopeRefresh::Current);
+        };
         let new_scope = self
             .scope
             .authority()
@@ -2688,7 +2697,7 @@ impl Chat {
             self.scope_notice = None;
             self.folder_name = self.scope.folder_name(&self.working_directory);
             let dropped = before - kept.len();
-            return Ok(Some(format!(
+            return Ok(ScopeRefresh::Changed(format!(
                 "{changes}\nEvidence items dropped: {dropped}. Draft kept. Run /search again."
             )));
         }
@@ -2710,7 +2719,7 @@ impl Chat {
             let current = self.scope.search_binding().map_err(scoped_again)?;
             old.rebind(&current);
         }
-        Ok(None)
+        Ok(ScopeRefresh::Renewed)
     }
 
     fn run_scoped(
@@ -2726,15 +2735,18 @@ impl Chat {
                     return Err(scoped_again(error));
                 }
                 match self.refresh_catalog()? {
-                    Some(notice) => Err(owner_error("workbench_scope_changed", &notice)),
-                    None if replay_safe => run(self, cx).map_err(|error| {
+                    ScopeRefresh::Current => Err(error),
+                    ScopeRefresh::Changed(notice) => {
+                        Err(owner_error("workbench_scope_changed", &notice))
+                    }
+                    ScopeRefresh::Renewed if replay_safe => run(self, cx).map_err(|error| {
                         if scope::catalog_refusal(&error) {
                             scoped_again(error)
                         } else {
                             error
                         }
                     }),
-                    None => Err(owner_error(
+                    ScopeRefresh::Renewed => Err(owner_error(
                         "workbench_scope_changed",
                         "The project changed before this action was admitted. Your draft was kept. Review the action and confirm again. For Send, run /preview first.",
                     )),

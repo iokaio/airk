@@ -264,6 +264,8 @@ async fn exercise_observing_review(
     let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
     let head = Arc::new(Mutex::new(Change::None));
     let live = head.clone();
+    let ordinary_calls = Arc::new(Mutex::new(0));
+    let refusal_calls = ordinary_calls.clone();
     let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
     let serve = async move {
         loop {
@@ -355,12 +357,29 @@ async fn exercise_observing_review(
                                 | "/outer-status-denied-revoked"
                                 | "/catalog-preview"
                                 | "/catalog-preview-timeout"
+                                | "/ordinary-revoked"
                         ) && matches!(state, Change::Scope)
                         {
                             json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
                         } else {
                             json!({"isError":false,"structuredContent":scope_listing(state, &arguments)})
                         };
+                        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
+                            .await?;
+                        continue;
+                    }
+                    if command.starts_with("/ordinary-")
+                        && !matches!(tool.as_str(), "airk_search" | "airk_status")
+                    {
+                        *refusal_calls.lock().unwrap() += 1;
+                        let code = if command == "/ordinary-unavailable" {
+                            "scoped_read_unavailable"
+                        } else {
+                            "scope_refused"
+                        };
+                        let result = json!({"isError":true,"structuredContent":{"error":{
+                            "code":code, "message":"This read is outside the current scope."
+                        }}});
                         write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
                             .await?;
                         continue;
@@ -543,6 +562,72 @@ async fn exercise_observing_review(
             return;
         }
         *head.lock().unwrap() = change;
+        if command.starts_with("/ordinary-") {
+            chat.active = None;
+            let described = json!({
+                "namespace": Incarnation::from_bytes([9;16]),
+                "catalog_revision": 1, "project_id": PROJECT,
+                "state": "catalogued", "members": [], "members_truncated": false
+            });
+            let mut next = described.clone();
+            if command == "/ordinary-foreign" {
+                next["namespace"] = json!(Incarnation::from_bytes([10; 16]));
+            }
+            if command == "/ordinary-older" {
+                chat.scope.fixture_grant(
+                    WindowScopeSelection {
+                        namespace: Incarnation::from_bytes([9; 16]),
+                        expected_catalog_revision: CatalogRevision::INITIAL.next().unwrap(),
+                        index_ids: vec![INDEX.parse().unwrap()],
+                        project_ids: vec![PROJECT.parse().unwrap()],
+                    },
+                    chat.draft.read_scope_id,
+                );
+            }
+            chat.scope.fixture_catalog(described, next);
+            let line = match command {
+                "/ordinary-document"
+                | "/ordinary-unavailable"
+                | "/ordinary-revoked"
+                | "/ordinary-foreign"
+                | "/ordinary-older" => "/read-document outside.md",
+                "/ordinary-find" => "/find relay",
+                "/ordinary-impact" => "/impact src/main.rs",
+                "/ordinary-related" => "/related relay",
+                "/ordinary-map" => "/map all",
+                "/ordinary-tests" => "/tests src/main.rs",
+                "/ordinary-records" => "/records",
+                "/ordinary-record" => "/record decision 0",
+                _ => unreachable!(),
+            };
+            let error = chat
+                .run_scoped(&mut cx, catalog_read_command(line), false, |chat, cx| {
+                    chat.line(cx, line.into(), |_| unreachable!())
+                })
+                .unwrap_err();
+            if matches!(
+                command,
+                "/ordinary-revoked" | "/ordinary-foreign" | "/ordinary-older"
+            ) {
+                assert!(
+                    error.message.contains("could not be refreshed"),
+                    "{error:?}"
+                );
+            } else {
+                assert_eq!(
+                    error.code,
+                    if command == "/ordinary-unavailable" {
+                        "scoped_read_unavailable"
+                    } else {
+                        "scope_refused"
+                    }
+                );
+                assert_eq!(error.message, "This read is outside the current scope.");
+            }
+            assert_eq!(*ordinary_calls.lock().unwrap(), 1);
+            assert_eq!(chat.search.query, "settlement");
+            return;
+        }
         if command.starts_with("/catalog-preview") {
             chat.active = None;
             chat.adapter = "copilot".into();
@@ -796,6 +881,27 @@ async fn observation_timeout_readmits_only_the_original_live_catalog_grant() -> 
     exercise(Change::Scope, "/outer-revoked").await?;
     exercise(Change::Scope, "/outer-narrowed").await?;
     exercise(Change::Unobserved, "/outer-prepare").await
+}
+
+#[tokio::test]
+async fn ordinary_terminal_refusals_keep_the_native_reason_without_replaying() -> anyhow::Result<()>
+{
+    for command in [
+        "/ordinary-document",
+        "/ordinary-unavailable",
+        "/ordinary-find",
+        "/ordinary-impact",
+        "/ordinary-related",
+        "/ordinary-map",
+        "/ordinary-tests",
+        "/ordinary-records",
+        "/ordinary-record",
+        "/ordinary-foreign",
+        "/ordinary-older",
+    ] {
+        exercise(Change::None, command).await?;
+    }
+    exercise(Change::Scope, "/ordinary-revoked").await
 }
 
 #[tokio::test]
