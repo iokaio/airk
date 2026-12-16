@@ -73,12 +73,14 @@ pub(super) struct Abandoned {
     pub operation_id: Incarnation,
     pub stage: Stage,
     pub failed: bool,
+    pub removal: bool,
 }
 
 impl Abandoned {
     pub fn describe(&self) -> String {
         format!(
-            "earlier setup {} {} at stage {:?}",
+            "earlier {} {} {} at stage {:?}",
+            if self.removal { "removal" } else { "setup" },
             self.operation_id,
             if self.failed {
                 "failed"
@@ -109,9 +111,10 @@ pub(super) fn abandoned_owner(
         canonical(&active) == bytes,
         "setup_owner_refused: noncanonical active owner"
     );
+    let removal = plan::removes(active.operation.kind);
     if active.operation == *operation
         || active.stage == Stage::Settled
-        || plan::removes(active.operation.kind)
+        || removal && active.stage != Stage::Admitted
     {
         return Ok(None);
     }
@@ -127,29 +130,95 @@ pub(super) fn abandoned_owner(
     }
     // The receipt may be unreadable or gone with its state folder; then only
     // expiry can prove abandonment.
-    let failed = files::read_receipt(
+    let receipt = files::read_receipt(
         Path::new(&active.operation.locations.state),
         &active.operation.operation_id,
-    )
-    .ok()
-    .flatten()
-    .is_some_and(|receipt| {
-        receipt.closed
-            && receipt.failure.is_some()
-            && receipt.operation_id == active.operation.operation_id
-            && receipt.operation_sha256 == active.operation_sha256
-    });
+    );
+    let failed = receipt
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .is_some_and(|receipt| {
+            receipt.closed
+                && receipt.failure.is_some()
+                && receipt.operation_id == active.operation.operation_id
+                && receipt.operation_sha256 == active.operation_sha256
+        });
     if !failed && now_unix_ms < active.operation.expires_unix_ms {
         return Ok(None);
+    }
+    if removal {
+        let unchanged = || -> Result<()> {
+            ensure!(
+                removal_receipt_before_effects(&active.operation, receipt?.as_ref(), false),
+                "the previous receipt cannot prove that removal stopped before drain"
+            );
+            Owner::observe_record(pointer, active.clone())?.require_unstarted_removal(pointer)
+        };
+        unchanged().context("removal_ownership_unproven: AIRK cannot verify that the earlier removal left the installation unchanged. Finish that removal using its original request")?;
     }
     Ok(Some((
         Abandoned {
             operation_id: active.operation.operation_id,
             stage: active.stage,
             failed,
+            removal,
         },
         bytes,
     )))
+}
+
+/// Older builds did not advance the stage until after drain. Only an exact
+/// receipt with no work recorded before drain proves they never began it.
+/// The current caller can allow Locked when it acquired that phase itself
+/// after observing a pristine owner, and still holds the installation lock.
+pub(super) fn removal_receipt_before_effects(
+    operation: &SetupOperation,
+    receipt: Option<&SetupReceipt>,
+    allow_locked: bool,
+) -> bool {
+    receipt.is_none_or(|receipt| {
+        receipt.operation_id == operation.operation_id
+            && receipt.operation_sha256 == files::digest_bytes(&canonical(operation))
+            && receipt.kind == operation.kind
+            && receipt.expires_unix_ms == operation.expires_unix_ms
+            && (!receipt.closed || receipt.failure.is_some())
+            && receipt.retired.is_empty()
+            && (allow_locked || receipt.leftovers.is_empty())
+            && receipt.steps.iter().all(|step| {
+                allow_locked && step.phase == airk_core::install_record::SetupPhase::Locked
+            })
+    })
+}
+
+/// Under the installation lock, release only this exact unstarted removal.
+/// If an effect could have been attempted, retain the original authority.
+pub(super) fn release_refused_removal(
+    pointer: &Path,
+    operation: &SetupOperation,
+    allow_locked: bool,
+) -> Result<bool> {
+    let receipt = files::read_receipt(
+        Path::new(&operation.locations.state),
+        &operation.operation_id,
+    )?;
+    if !removal_receipt_before_effects(operation, receipt.as_ref(), allow_locked) {
+        return Ok(false);
+    }
+    let Some((active, bytes)) = read_active(pointer)? else {
+        return Ok(true);
+    };
+    if active.operation != *operation {
+        return Ok(true);
+    }
+    if active.stage != Stage::Admitted {
+        return Ok(false);
+    }
+    let owner = Owner::observe_record(pointer, active)?;
+    owner.require_unstarted_removal(pointer)?;
+    airk_ipc::private_record::remove_private_at(&owner.authority, ACTIVE_FILE, &bytes)?;
+    owner.authority.sync_all()?;
+    Ok(true)
 }
 
 /// Report the original unsettled removal even after its current pointer is gone.
@@ -948,6 +1017,27 @@ impl Owner {
             .validate_live_roots(&native(&self.authority)?, &selected, prior.as_ref(), None)
             .map_err(refusal)?;
         self.held = held;
+        Ok(())
+    }
+
+    fn require_unstarted_removal(&self, pointer: &Path) -> Result<()> {
+        let Target::Remove { installation } = &self.active.target else {
+            bail!("setup_owner_refused: an original removal is required");
+        };
+        // observe_record already verified the current authority and live roots.
+        // Removal never creates replacement roots during admission.
+        let selected = snapshot(&self.active.operation.locations, &mut Vec::new())?;
+        let record = Path::new(&installation.pointer.program).join(RECORD_FILE);
+        ensure!(
+            self.active.stage == Stage::Admitted
+                && self.active.sequence == 1
+                && bindings(&selected) == self.active.selected_roots
+                && optional(pointer, MAX_POINTER_BYTES)?.as_deref()
+                    == Some(canonical(&installation.pointer).as_slice())
+                && optional(&record, MAX_RECORD_BYTES)?.as_deref()
+                    == Some(canonical(&installation.record).as_slice()),
+            "setup_owner_refused: the original installation or its locations changed"
+        );
         Ok(())
     }
 

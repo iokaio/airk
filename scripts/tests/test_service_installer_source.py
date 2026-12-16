@@ -108,7 +108,8 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertNotIn("MaintainClientHookEntries", text)
         removal = text[text.index("procedure CurUninstallStepChanged"):]
         self.assertLess(removal.index("AcquireWrapperLease"), removal.index("RemoveAgentHooks;"))
-        self.assertLess(removal.index("RemoveAgentHooks;"), removal.index("RunSetup(Image, Operation, '')"))
+        self.assertLess(removal.index("RunSetup(Image, Operation, '')"), removal.index("RemoveAgentHooks;"))
+        self.assertLess(removal.index("RemoveAgentHooks;"), removal.index("RemoveOwnedUserPath;"))
 
     def test_hook_cleanup_logs_one_fixed_notice_without_native_output(self):
         text = SCRIPT.read_text(encoding="utf-8")

@@ -175,7 +175,10 @@ if [ -n "$resume" ]; then
             completion_required=$(recovery_field completion-required) || fail 'original removal state could not be reconciled.'
             case $completion_required in true|false) ;; *) fail 'invalid native removal observation.' ;; esac
             if [ "$completion_required" = true ]; then
-                "$image" __airk_role setup --operation "$resume" >"$work/setup.out" 2>"$work/setup.err" || fail 'original removal did not complete; preserve the original request and recovery image.'
+                if ! "$image" __airk_role setup --operation "$resume" >"$work/setup.out" 2>"$work/setup.err"; then
+                    cat "$work/setup.err" >&2
+                    fail 'original removal did not complete; preserve the diagnostic files.'
+                fi
             fi
             show_completion "${resume%/*}" "$completion_required"
             printf '%s\n' 'Original native removal completed; retained diagnostics are preserved.'

@@ -206,6 +206,10 @@ class Stub {
   if ((string)value["kind"]=="uninstall") {
    string backup=Path.Combine(folder,"operation-request.json");
    if (!File.Exists(backup)) File.Copy(op,backup);
+   if (File.Exists(Path.Combine(folder,"refuse-unstarted-removal"))) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"removal_not_started: purge_refused: retire the separately stored project index");
+    return 96;
+   }
    var options=(Dictionary<string,object>)value["options"];
    if ((string)options["delete_indexes"]=="purge") {
     var acknowledgements=(Dictionary<string,object>)value["acknowledgements"];
@@ -858,6 +862,22 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if len(uninstallers)!=1: raise AssertionError("ambiguous fixture uninstaller")
         reject_cleanup = operation.with_name("reject-program-cleanup")
         if name=="uninstall-handoff":
+            refusal = operation.with_name("refuse-unstarted-removal")
+            refusal.write_text("inert purge refusal", encoding="utf-8")
+            log = work / "uninstall-unstarted.log"
+            before_outcomes = set((work / "private").rglob("wrapper-outcome.txt"))
+            rejected = run_installer(work, uninstallers[0], "/AIRKOPERATION=" + str(operation),
+                                     "/LOG=" + str(log))
+            outcome, = set((work / "private").rglob("wrapper-outcome.txt")) - before_outcomes
+            failure = outcome.read_text(encoding="utf-8")
+            if (rejected.returncode == 0 or not uninstallers[0].is_file()
+                    or not (program / "service/airksvc.exe").is_file()
+                    or not failure.startswith("failed\npurge_refused: retire the separately stored project index")
+                    or "Resume with:" in failure
+                    or "Fixture leaves agent configuration untouched" in log.read_text(encoding="utf-8")
+                    or operation.with_name("observed-program-cleanup.json").exists()):
+                raise AssertionError("an unstarted refusal advertised resume or changed the installation")
+            refusal.unlink()
             reject_cleanup.write_text("inert cleanup refusal")
         removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/LOG="+str(work / "uninstall.log"))
         if name=="uninstall-handoff":

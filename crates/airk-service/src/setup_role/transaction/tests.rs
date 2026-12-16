@@ -949,6 +949,62 @@ fn failed_prepared_unix_replacement_refuses_foreign_operation_takeover() -> Resu
 }
 
 #[test]
+fn closed_legacy_removal_is_superseded_only_if_its_receipt_proves_no_drain() -> Result<()> {
+    for locked in [false, true] {
+        let f = fixture(false)?;
+        let mut removal = f.operation.clone();
+        removal.kind = OperationKind::Uninstall;
+        removal.options.start = false;
+        let installed = Installed {
+            pointer: f.original.pointer,
+            record: f.original.record,
+        };
+        let owner = Owner::admit(
+            &f.pointer,
+            &removal,
+            removal.created_unix_ms,
+            Some(&installed),
+            None,
+            None,
+            None,
+        )?;
+        assert_eq!(owner.active.stage, Stage::Admitted);
+        drop(owner);
+        let active_path = f.pointer.parent().unwrap().join(ACTIVE_FILE);
+        let original = fs::read(&active_path)?;
+        let mut receipt = failed_receipt(&removal);
+        receipt.steps.clear();
+        if locked {
+            receipt.steps.push(SetupStep {
+                phase: SetupPhase::Locked,
+                at_unix_ms: removal.created_unix_ms,
+                outcome: "locked".into(),
+                detail: String::new(),
+            });
+        }
+        files::write_receipt(
+            &OpenedDirectory::open(Path::new(&removal.locations.state))?,
+            &receipt,
+        )?;
+        let mut next = f.operation;
+        next.operation_id = Incarnation::from_bytes([0x0f; 16]);
+        let takeover = supersede_abandoned(&f.pointer, &next, removal.created_unix_ms);
+        if locked {
+            let error = format!("{:#}", takeover.unwrap_err());
+            assert!(error.contains(
+                "cannot verify that the earlier removal left the installation unchanged"
+            ));
+            assert_eq!(fs::read(active_path)?, original);
+        } else {
+            let found = takeover?.context("unstarted removal was not superseded")?;
+            assert!(found.removal && found.failed);
+            assert!(!active_path.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_failed_owner_of_another_operation_is_archived_and_released_under_takeover() -> Result<()> {
     // 1.8.202: a failed setup left its owner unsettled; only its own broken
     // image could resume it. Decision 15 Nov 2026: another verified operation
@@ -979,6 +1035,7 @@ fn a_failed_owner_of_another_operation_is_archived_and_released_under_takeover()
             operation_id: f.operation.operation_id,
             stage: Stage::Prepared,
             failed: true,
+            removal: false,
         }
     );
     assert!(!active_path.exists());

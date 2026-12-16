@@ -376,17 +376,106 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     } else {
         Some(files::lock()?)
     };
-    // Recorded decision 15 Nov 2026: an abandoned owner of another operation
-    // (its receipt closed with a failure, or its lifetime expired) no longer
-    // blocks every later installer. Under the lock it is archived and this
-    // verified operation is admitted (setup_role CONTRACT "Abandoned setup
-    // takeover"); Plan only reports it.
-    let takeover = if unix_outer || predecessor.is_some() || plan::removes(operation.kind) {
+    let removal = (!read_only && plan::removes(operation.kind)).then(|| operation.clone());
+    let mut removal_was_pristine = false;
+    let outcome = run_locked(
+        LockedSetup {
+            request,
+            operation,
+            operation_sha256,
+            bytes,
+            mode,
+            active_admission,
+            unix_plan,
+            receipt,
+            inventory,
+            pointer_path: pointer_path.clone(),
+            predecessor,
+            admitted_at,
+            read_only,
+            unix_outer,
+            inherited,
+            host,
+            clock,
+        },
+        &mut removal_was_pristine,
+    )
+    .await;
+    match (outcome, removal) {
+        (Err(error), Some(operation)) => {
+            // Still under the installation lock. An older Admitted receipt
+            // with Locked may already have attempted drain. Only this run can
+            // identify a Locked step it wrote from a pristine owner.
+            match transaction::release_refused_removal(
+                &pointer_path,
+                &operation,
+                removal_was_pristine,
+            ) {
+                Ok(true) => Err(error.context("removal_not_started")),
+                Ok(false) => Err(error),
+                Err(proof) => Err(error.context(format!(
+                    "removal_ownership_unproven: AIRK could not release the earlier removal. {proof:#}"
+                ))),
+            }
+        }
+        (outcome, _) => outcome,
+    }
+}
+
+struct LockedSetup {
+    request: SetupRequest,
+    operation: SetupOperation,
+    operation_sha256: Sha256Digest,
+    bytes: Vec<u8>,
+    mode: Mode,
+    active_admission: Option<u64>,
+    unix_plan: bool,
+    receipt: Option<SetupReceipt>,
+    inventory: PayloadInventory,
+    pointer_path: PathBuf,
+    predecessor: Option<predecessor_reset::Predecessor>,
+    admitted_at: u64,
+    read_only: bool,
+    unix_outer: bool,
+    inherited: bool,
+    host: Host,
+    clock: Clock,
+}
+
+async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Result<()> {
+    let LockedSetup {
+        request,
+        operation,
+        operation_sha256,
+        bytes,
+        mode,
+        active_admission,
+        unix_plan,
+        receipt,
+        inventory,
+        pointer_path,
+        predecessor,
+        admitted_at,
+        read_only,
+        unix_outer,
+        inherited,
+        host,
+        clock,
+    } = setup;
+    let state = PathBuf::from(&operation.locations.state);
+    let removing = plan::removes(operation.kind);
+    // A verified unstarted removal can be superseded by any incoming
+    // wrapper. The existing placement takeover keeps its narrower scope.
+    let abandoned = if predecessor.is_some() {
         None
-    } else if read_only {
-        transaction::abandoned_owner(&pointer_path, &operation, clock())?.map(|(found, _)| found)
     } else {
-        transaction::supersede_abandoned(&pointer_path, &operation, clock())?
+        transaction::abandoned_owner(&pointer_path, &operation, clock())?
+            .filter(|(found, _)| found.removal || !unix_outer && !plan::removes(operation.kind))
+    };
+    let takeover = match abandoned {
+        Some((found, _)) if read_only => Some(found),
+        Some(_) => transaction::supersede_abandoned(&pointer_path, &operation, clock())?,
+        None => None,
     };
     let detached = if predecessor.is_none() {
         transaction::DetachedRemoval::find(&pointer_path, &operation)?
@@ -455,11 +544,19 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     }
     let owner = if read_only || has_retired_removal || adopting_active || detached.is_some() {
         None
-    } else if unix_outer {
+    } else if unix_outer || removing {
+        // Leave a prior settlement current until this removal passes preflight.
         transaction::Owner::observe_replacement(&pointer_path, &operation)?
     } else {
         transaction::Owner::load(&pointer_path, &operation)?
     };
+    if removing {
+        *removal_was_pristine =
+            owner.as_ref().is_none_or(|owner| {
+                owner.active.stage
+                    == airk_core::install_record::setup_recovery::active::Stage::Admitted
+            }) && transaction::removal_receipt_before_effects(&operation, receipt.as_ref(), false);
+    }
     let existing = match &owner {
         Some(owner) => owner.existing(&pointer_path)?,
         None if predecessor.is_some() => None,
@@ -701,7 +798,12 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 "payload_inventory_mismatch: removal inventory differs from the original completed setup"
             );
         }
-        let candidate = if plan::removes(setup.operation.kind) {
+        let candidate = if removing {
+            setup.preflight_removal()?;
+            ensure!(
+                transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
+                "setup_owner_refused: removal owner changed during preflight"
+            );
             None
         } else {
             Some(setup.candidate_image()?)
@@ -810,8 +912,15 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             .context("setup owner missing")?
             .revalidate()?;
         if let Err(error) = setup.perform(action).await {
-            // Editor windows reconnect to whatever the failure left in place.
-            let _ = files::remove_replacement_notice();
+            // Withdraw the notice only after this removal could have written it.
+            if !removing
+                || setup.owner.as_ref().is_some_and(|owner| {
+                    owner.active.stage
+                        != airk_core::install_record::setup_recovery::active::Stage::Admitted
+                })
+            {
+                let _ = files::remove_replacement_notice();
+            }
             return setup.fail(error);
         }
         if action == Action::Drain
@@ -1042,6 +1151,34 @@ impl Setup {
 
     fn state(&self) -> PathBuf {
         PathBuf::from(&self.operation.locations.state)
+    }
+
+    fn preflight_removal(&mut self) -> Result<()> {
+        if !plan::purges(self.operation.kind, &self.operation.options) {
+            return Ok(());
+        }
+        let state = self.state();
+        let pin = if state.try_exists()? {
+            let pin = airk_process::directory::OpenedDirectory::open(&state)?;
+            airk_ipc::endpoint::require_private_directory_handle(pin.as_file())?;
+            self.purge_control = Some(state.canonicalize()?);
+            let canonical = airk_process::directory::OpenedDirectory::open(
+                self.purge_control
+                    .as_deref()
+                    .context("purge control missing")?,
+            )?;
+            ensure!(
+                canonical.identity()? == pin.identity()?,
+                "setup_owner_refused: purge control changed before admission"
+            );
+            Some(pin)
+        } else {
+            None
+        };
+        let result = self.validate_removal_purge_scope();
+        self.purge_control = None;
+        drop(pin);
+        result
     }
 
     fn bind_purge_control(&mut self) -> Result<()> {
@@ -1768,7 +1905,17 @@ impl Setup {
         controls.dedup();
         paths.sort();
         paths.dedup();
-        let replacing = self.mode == Mode::Prepare || unix || plan::removes(self.operation.kind);
+        let removing = plan::removes(self.operation.kind);
+        let replacing = self.mode == Mode::Prepare || unix || removing;
+        if removing {
+            use airk_core::install_record::setup_recovery::active::Stage;
+            let owner = self.owner.as_mut().context("setup owner missing")?;
+            if owner.active.stage == Stage::Admitted {
+                // Persist the boundary before any session notice, drain, or
+                // registry checkpoint can change the installed service.
+                owner.advance(Stage::Prepared)?;
+            }
+        }
         if replacing && paths.iter().any(|path| path.is_file()) {
             // Before the service stops: editor windows end their sessions on
             // the installed images instead of waiting to reconnect (§9.6.2).
@@ -2589,7 +2736,8 @@ impl Setup {
             let storage = canonical_location(Path::new(&registration.data_root))?;
             ensure!(
                 storage.starts_with(&data),
-                "purge_refused: separately selected index storage requires its own retirement review: {}",
+                "purge_refused: The project at {} has an index stored in {}. Open Indexes and sources in AIRK Management and choose Review retirement, or preview the change with airk library retire --index <index>. Apply the retirement and let it finish before trying again.",
+                registration.root,
                 storage.display()
             );
             if storage.try_exists()? {
@@ -2987,6 +3135,7 @@ impl Setup {
         };
         if !plan::removes(self.operation.kind) && reset.is_none() {
             if !separate_from_removal
+                && !self.takeover.as_ref().is_some_and(|found| found.removal)
                 && let Some(removal) = transaction::pending_removal(&files::pointer_path()?)?
             {
                 blockers.push(format!("clean_break_removal_incomplete: resume the original removal {removal} before installing again."));

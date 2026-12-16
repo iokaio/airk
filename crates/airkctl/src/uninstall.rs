@@ -235,8 +235,13 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         None
     };
     let airk = recovery.join(&inventory.executables.airk);
-    admit_removal(&airk, &path, &operation, &image)
-        .map_err(|line| recovery_unknown(line, &path))?;
+    admit_removal(&airk, &path, &operation, &image).map_err(|line| {
+        if line.code == "removal_not_started" {
+            line
+        } else {
+            recovery_unknown(line, &path)
+        }
+    })?;
     let process = if let Some(inno) = inno {
         let launcher = inno.path.clone();
         drop(inno); // Inno opens its finalized DAT for exclusive read/write.
@@ -345,6 +350,19 @@ fn admit_removal(
     let output = airk_process::bounded_command::execute(&invocation)
         .map_err(|error| failed(format!("native admission unproven: {error:#}")))?;
     if !output.success {
+        if let Some(folder) = path.parent()
+            && let Ok(Some(bytes)) =
+                airk_ipc::private_record::read_private(folder, "error.txt", 16 * 1024)
+            && let Ok(message) = std::str::from_utf8(&bytes)
+            && let Some(detail) = message.strip_prefix("removal_not_started: ")
+        {
+            return Err(ErrorLine::new(
+                ExitClass::Refused,
+                "removal_not_started",
+                false,
+                detail.trim_end(),
+            ));
+        }
         return Err(failed(format!("native admission refused: {}", output.text)));
     }
     let pointer = crate::install::pointer_path().map_err(|error| failed(error.to_string()))?;

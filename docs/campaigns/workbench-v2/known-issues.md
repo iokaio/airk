@@ -18,6 +18,12 @@ The 1.9.1 change for decision 148 verifies the launching Inno image and hashes t
 
 **Status.** This remains a known issue in 1.9.0 and earlier affected installers. Decision 148 brings the change into 1.9.1. Review and a real removal of a signed build are required before treating 1.9.1 as qualified.
 
+### A refused purge blocked later removal
+
+In 1.9.1 rehearsal, **Remove everything** refused an index stored in a separately chosen folder. The refusal left the removal as setup owner. Later operations were refused, and retrying the original request repeated the same purge refusal. An admitted owner also fenced ordinary service startup.
+
+Decision 149 checks purge scope before admission, releases a refusal when the original installation has not changed, and can archive a failed or expired admitted removal when native evidence proves it never began. A removal that may have changed anything still requires the original request. Use **Indexes and sources** or `airk library retire` to retire the named index, let AIRK finish removing it, then start a new removal.
+
 ### Storage quotas for new plain indexes
 
 Indexes written by the current plain index writer, all platforms. An index can grow past the configured root or collection quota. In a WSL release check, a collection with a 1,282,387-byte limit published a 9,388,032-byte index. Disk-full protection and the hard maximum index size still apply.

@@ -1602,12 +1602,13 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure: String;
-  Handoff, Purge: Boolean;
+  Handoff, Purge, RemovalMayNeedResume: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
     Operation := ExpandConstant('{param:AIRKOPERATION|}');
     Handoff := Operation <> '';
     Purge := False;
+    RemovalMayNeedResume := True;
     if (not UninstallSilent) and (not Handoff) then
       if not ChooseUninstallData(Purge) then Abort;
     try
@@ -1637,10 +1638,15 @@ begin
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
+      if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then begin
+        Failure := SetupFailure(Operation);
+        if Pos('removal_not_started:', Failure) = 1 then begin
+          RemovalMayNeedResume := False;
+          RaiseException(Trim(Copy(Failure, Length('removal_not_started:') + 1, Length(Failure))));
+        end;
+        RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 + Failure);
+      end;
       RemoveAgentHooks;
-      if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then
-        RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 +
-          SetupFailure(Operation));
       RemoveOwnedUserPath;
       Backup := ExtractFileDir(Operation) + '\operation-request.json';
       { Inno releases the launching uninstaller with exit 0 during tracked
@@ -1651,7 +1657,7 @@ begin
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
       Failure := GetExceptionMessage;
-      if (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
+      if RemovalMayNeedResume and (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
         Failure := Failure + #13#10 + #13#10 + 'Preserve the original uninstaller EXE and DAT. Resume with:' + #13#10 +
           '"' + ExpandConstant('{uninstallexe}') + '" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' +
           RecoveryUninstallRequest(Operation) + '" /AIRKRECOVERYIMAGE="' + Image + '"';

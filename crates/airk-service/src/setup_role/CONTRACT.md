@@ -360,8 +360,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`, then
   `active-setup.json` is removed. The pointer and record are untouched, so a
   published candidate becomes the existing installation. A settled owner, the
-  same operation, an unfinished removal and a live owner are unchanged. `--plan` only reports it
-  (`takeover`). The new receipt records a `superseded:` leftover.
+  same operation and a live owner are unchanged. `--plan` only reports the
+  takeover. The new receipt records a `superseded:` leftover.
+  Decision 149 extends this archive to an abandoned removal that is still
+  `Admitted`, has no recorded work and can prove the exact original pointer,
+  record and all five root identities. An admitted owner with a `Locked` step
+  from an older execution cannot prove that drain never began. A removal with
+  any possible effects keeps its original owner and must finish with that
+  request.
   A Linux shell or macOS disk image replacement keeps its exact admitted
   owner to protect retained staging and allow interrupted placement to resume.
   Expiry and a failed receipt still require the exact original operation,
@@ -803,6 +809,14 @@ cleanup succeeds. A resume using the backup never deletes that backup. Normal
 operation.json remains consumed; no new operation/key or reconstructed inventory
 is created. Recovery projection can therefore reconcile successful removal even
 when the outer uninstaller already removed the program's inventory.
+Removal preflights purge scope before admitting a new owner. Native setup
+persists the existing `Prepared` stage before the first service drain or
+session notice. A refusal before that boundary releases the exact admitted
+owner when its original installation is still verified. The native diagnostic
+begins with `removal_not_started` so the caller can display the reason and avoid
+offering to resume that refusal. Receipts after an effect may have started
+still require the exact original request.
+
 Windows Inno calls `--finish-inno-removal` before committing its tracked
 cleanup. Inno 6.7.1 can release its launching uninstaller with success
 during tracked cleanup. The native role verifies the settled original

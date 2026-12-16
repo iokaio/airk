@@ -772,6 +772,174 @@ async fn upgrade_prepare_checkpoints_committed_wal_before_placement() -> Result<
 }
 
 #[tokio::test]
+async fn refused_purge_leaves_normal_start_and_keep_data_available() -> Result<()> {
+    refused_purge_journey(false, false).await
+}
+
+#[tokio::test]
+async fn refused_purge_can_be_retried_after_retiring_the_external_index() -> Result<()> {
+    refused_purge_journey(true, false).await
+}
+
+#[tokio::test]
+async fn refused_purge_releases_an_already_admitted_owner() -> Result<()> {
+    refused_purge_journey(false, true).await
+}
+
+async fn refused_purge_journey(retire: bool, already_admitted: bool) -> Result<()> {
+    use airk_core::service::ProjectRegistration;
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
+
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(91, OperationKind::Install))
+        .await?;
+    let state = Path::new(&installed.record.locations.state);
+    let area = journey.fixture.pointer.parent().unwrap().parent().unwrap();
+    let source = area.join("uninstall-source");
+    let external = area.join("separately-selected-index");
+    for path in [&source, &external] {
+        airk_ipc::endpoint::prepare_root(path)?;
+    }
+    write(&source.join("source.txt"), b"keep my source")?;
+    let registration = ProjectRegistration::new(
+        source.canonicalize()?.to_string_lossy().into_owned(),
+        external.canonicalize()?.to_string_lossy().into_owned(),
+        "external-project".into(),
+    )?;
+    let control = Incarnation::from_bytes([92; 16]);
+    {
+        let lease = ServiceLease::acquire(state)?;
+        let mut registry = ServiceRegistry::open_for_service(&lease, control)?;
+        registry.register(&registration)?;
+    }
+    let mut purge = journey.operation(93, OperationKind::Uninstall);
+    purge.options.start = false;
+    purge.options.delete_indexes = IndexDeletion::Purge;
+    purge.acknowledgements.index_reset = true;
+    if already_admitted {
+        let pointer = &journey.fixture.pointer;
+        assert!(transaction::Owner::load(pointer, &purge)?.is_none());
+        transaction::Owner::admit(
+            pointer,
+            &purge,
+            purge.created_unix_ms,
+            Some(&installed),
+            None,
+            None,
+            None,
+        )?;
+    }
+    let refusal = journey.run(&purge, SetupMode::Complete).await.unwrap_err();
+    let detail = format!("{refusal:#}");
+    assert!(
+        refusal
+            .chain()
+            .any(|cause| cause.to_string() == "removal_not_started")
+            && refusal
+                .root_cause()
+                .to_string()
+                .starts_with("purge_refused:"),
+        "{detail}"
+    );
+
+    // This is the same start gate used by ordinary service startup. The old
+    // path admitted the purge before refusing it, so this start was fenced.
+    drop(start_gate(state)?);
+    assert_eq!(
+        airk_ipc::install_reader::start_refusal(&journey.fixture.pointer, Some(state)),
+        None
+    );
+    assert_eq!(
+        files::read_installation()?.unwrap().record,
+        installed.record
+    );
+    let message = format!("{refusal:#}");
+    assert!(message.contains("uninstall-source"));
+    assert!(message.contains("separately-selected-index"));
+    assert!(message.contains("Indexes and sources"));
+    assert_eq!(fs::read(source.join("source.txt"))?, b"keep my source");
+
+    if retire {
+        // Exercise the native retirement tail with a confirmed missing-source
+        // observation, preserving the source outside AIRK while it settles.
+        let moved = source.with_extension("offline");
+        fs::rename(&source, &moved)?;
+        {
+            let lease = ServiceLease::acquire(state)?;
+            let mut registry = ServiceRegistry::open_for_service(&lease, control)?;
+            let epoch = registry.get(registration.binding)?.fencing_generation;
+            assert!(registry.retire_missing_source(registration.binding, epoch, 0)?);
+            assert!(registry.purge_removed_project_turn(registration.binding)?);
+        }
+        fs::rename(moved, &source)?;
+        purge.operation_id = Incarnation::from_bytes([94; 16]);
+    } else {
+        purge.operation_id = Incarnation::from_bytes([95; 16]);
+        purge.options.delete_indexes = IndexDeletion::Keep;
+        purge.acknowledgements.index_reset = false;
+    }
+    journey.run(&purge, SetupMode::Complete).await?;
+    let receipt = files::read_receipt(state, &purge.operation_id)?.context("removal receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert_eq!(receipt.reached(SetupPhase::DataPurged), retire);
+    assert_eq!(fs::read(source.join("source.txt"))?, b"keep my source");
+    assert!(external.is_dir());
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custody() -> Result<()> {
+    for interrupted_after_effects in [false, true] {
+        let journey = ReinstallJourney::new()?;
+        let installed = journey
+            .install(&journey.operation(96, OperationKind::Install))
+            .await?;
+        let mut original = journey.operation(97, OperationKind::Uninstall);
+        original.options.start = false;
+        original.expires_unix_ms = original.created_unix_ms + 1;
+        let pointer = &journey.fixture.pointer;
+        assert!(transaction::Owner::load(pointer, &original)?.is_none());
+        let mut owner = transaction::Owner::admit(
+            pointer,
+            &original,
+            original.created_unix_ms,
+            Some(&installed),
+            None,
+            None,
+            None,
+        )?;
+        let state = Path::new(&original.locations.state);
+        let previous_start = start_gate(state)
+            .err()
+            .context("admitted removal fences ordinary startup")?;
+        assert!(format!("{previous_start:#}").contains("installation_in_progress"));
+        if interrupted_after_effects {
+            owner.advance(Stage::Prepared)?;
+            fs::remove_file(pointer)?;
+        }
+        drop(owner);
+        let mut next = journey.operation(98, OperationKind::Uninstall);
+        next.options.start = false;
+        let result = journey.run(&next, SetupMode::Complete).await;
+        if interrupted_after_effects {
+            assert!(format!("{:#}", result.unwrap_err()).contains("installation_in_progress"));
+            journey.run(&original, SetupMode::Complete).await?;
+        } else {
+            result?;
+            let superseded = pointer.parent().unwrap().join("setup-history/superseded");
+            let saved = fs::read_dir(superseded)?
+                .next()
+                .context("missing takeover archive")??;
+            let archived: ActiveSetup = serde_json::from_slice(&fs::read(saved.path())?)?;
+            assert_eq!(archived.operation, original);
+            assert_eq!(archived.stage, Stage::Admitted);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_keep_uninstall_checkpoints_and_preserves_the_wal_registry() -> Result<()> {
     uninstall_registry_wal(false).await
 }
@@ -2217,13 +2385,13 @@ async fn unix_plan_points_to_the_expired_prepared_package_without_its_download()
 async fn unix_prepare_retains_exact_verified_stage_before_drain() -> Result<()> {
     let mut fixture = fixture(false)?;
     fixture.operation.requested_by = "install-sh".into();
-    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let original = seed_installed(&fixture, VERSION, &[])?;
     let package_dir = fixture.pointer.with_file_name("candidate-stage");
     let (operation, request) = stage_candidate(
         &fixture,
         &original.record,
         &package_dir,
-        "1.9.0",
+        VERSION,
         fixture.operation.operation_id,
         OperationKind::Repair,
         &[],
@@ -2319,13 +2487,13 @@ async fn unix_prepare_retains_exact_verified_stage_before_drain() -> Result<()> 
 async fn unix_complete_publishes_the_exact_prepared_stage() -> Result<()> {
     let mut fixture = fixture(false)?;
     fixture.operation.requested_by = "install-sh".into();
-    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let original = seed_installed(&fixture, VERSION, &[])?;
     let package_dir = fixture.pointer.with_file_name("candidate-complete");
     let (operation, request) = stage_candidate(
         &fixture,
         &original.record,
         &package_dir,
-        "1.9.0",
+        VERSION,
         fixture.operation.operation_id,
         OperationKind::Repair,
         &[],
@@ -2345,11 +2513,11 @@ async fn unix_complete_publishes_the_exact_prepared_stage() -> Result<()> {
 
     assert_eq!(
         fs::read(program.join(executable))?,
-        b"replacement service 1.9.0"
+        format!("replacement service {VERSION}").as_bytes()
     );
     let installed = files::read_installation()?.context("replacement installation missing")?;
     assert_eq!(installed.record.install_id, original.record.install_id);
-    assert_eq!(installed.record.version, "1.9.0");
+    assert_eq!(installed.record.version, VERSION);
     Ok(())
 }
 
@@ -2373,13 +2541,13 @@ async fn unix_replacement_preserves_enabled_and_disabled_login_registrations() -
     for registered in [false, true] {
         let mut fixture = fixture(false)?;
         fixture.operation.requested_by = "install-sh".into();
-        let original = seed_installed(&fixture, "1.9.0", &[])?;
+        let original = seed_installed(&fixture, VERSION, &[])?;
         let package_dir = fixture.pointer.with_file_name("candidate-login");
         let (operation, request) = stage_candidate(
             &fixture,
             &original.record,
             &package_dir,
-            "1.9.0",
+            VERSION,
             fixture.operation.operation_id,
             OperationKind::Repair,
             &[],
@@ -2433,13 +2601,13 @@ async fn unix_replacement_preserves_enabled_and_disabled_login_registrations() -
 async fn unix_direct_complete_refuses_wrapper_lock_contention() -> Result<()> {
     let mut fixture = fixture(false)?;
     fixture.operation.requested_by = "install-sh".into();
-    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let original = seed_installed(&fixture, VERSION, &[])?;
     let package_dir = fixture.pointer.with_file_name("locked-complete-package");
     let (operation, request) = stage_candidate(
         &fixture,
         &original.record,
         &package_dir,
-        "1.9.0",
+        VERSION,
         fixture.operation.operation_id,
         OperationKind::Repair,
         &[],
@@ -2472,13 +2640,13 @@ async fn unix_direct_complete_refuses_wrapper_lock_contention() -> Result<()> {
 async fn unix_direct_complete_refuses_an_unbound_image() -> Result<()> {
     let mut fixture = fixture(false)?;
     fixture.operation.requested_by = "install-sh".into();
-    let original = seed_installed(&fixture, "1.9.0", &[])?;
+    let original = seed_installed(&fixture, VERSION, &[])?;
     let package_dir = fixture.pointer.with_file_name("wrong-image-package");
     let (operation, request) = stage_candidate(
         &fixture,
         &original.record,
         &package_dir,
-        "1.9.0",
+        VERSION,
         fixture.operation.operation_id,
         OperationKind::Repair,
         &[],
