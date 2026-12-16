@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
-use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, DETACHED_PROCESS};
 use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -142,9 +142,13 @@ fn run_login_fixture(mut input: impl BufRead, mut output: impl Write) {
 
 #[test]
 fn service_login_releases_new_console_and_survives_host_close() {
-    for shared in [false, true] {
+    for (flags, shared) in [
+        (CREATE_NEW_CONSOLE, false),
+        (CREATE_NEW_CONSOLE, true),
+        (DETACHED_PROCESS, false),
+    ] {
         let mut process = command(FIXTURE);
-        process.creation_flags(CREATE_NEW_CONSOLE);
+        process.creation_flags(flags);
         process.env_remove("AIRK_TEST_SHARED_LOGIN_CONSOLE");
         if shared {
             process.env("AIRK_TEST_SHARED_LOGIN_CONSOLE", "1");
@@ -156,8 +160,13 @@ fn service_login_releases_new_console_and_survives_host_close() {
         assert_eq!(fields.next(), Some("before"));
         let count: u32 = fields.next().unwrap().parse().unwrap();
         let window = fields.next().unwrap().parse::<usize>().unwrap() as HWND;
-        assert!(count >= if shared { 2 } else { 1 });
-        assert!(!window.is_null());
+        if flags == DETACHED_PROCESS {
+            assert_eq!(count, 0);
+            assert!(window.is_null());
+        } else {
+            assert!(count >= if shared { 2 } else { 1 });
+            assert!(!window.is_null());
+        }
         assert_eq!(next(&observations), "after 0 0");
         assert!(fixture.0.try_wait().unwrap().is_none());
 
@@ -166,7 +175,9 @@ fn service_login_releases_new_console_and_survives_host_close() {
             assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
             "host close posted"
         } else {
-            wait_for_window_close(window);
+            if !window.is_null() {
+                wait_for_window_close(window);
+            }
             "check service is alive"
         };
         eprintln!("private console (shared={shared}, initial clients={count}): {request}");

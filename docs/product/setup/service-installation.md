@@ -746,9 +746,10 @@ fresh installation.
 - **Refusals.** A refused registration (OS policy, or the unqualified macOS
   shared adapter) keeps on-demand operation and is reported. It never fails
   installation. Use **AIRK: Start AIRK Service** in VS Code when a manual start is needed.
-- **Windows console.** The sign-in entry releases its console as it starts.
-  A console opened for the task can flash briefly. Closing the console or
-  terminal that launched the task cannot stop the running service.
+- **Windows console.** The sign-in entry tries to release its console as it
+  starts. A console opened for the task can flash briefly. Once AIRK releases
+  the console, closing it no longer stops the service. A console release
+  problem does not stop AIRK from starting.
 
 Replacement removes the replaced installation's owned registration before
 moving its folders; see the next section. The CLI start through the OS manager

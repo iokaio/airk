@@ -3593,7 +3593,8 @@ fn release_login_console() -> std::io::Result<()> {
 /// as `service-detached` does, in automatic mode (a saved Stop is honored).
 pub async fn serve_login(install_id: Incarnation) -> Result<()> {
     #[cfg(windows)]
-    release_login_console().context("release the login task console")?;
+    // Console release is best effort. The service log opens after admission.
+    let _ = release_login_console();
     verify_existing(&files::pointer_path()?)?;
     let installed = files::read_installation()
         .context("role_admission_refused: the installation could not be verified")?

@@ -12,7 +12,8 @@ async fn serve_owned(root: &Path) -> Result<()> {
         "direct task/systemd entry is unavailable on this platform"
     );
     #[cfg(windows)]
-    airk_process::detached::release_console().context("release the managed task console")?;
+    // Console release is best effort. The service log opens in resident_service.
+    let _ = airk_process::detached::release_console();
     managed::require_unmanaged(root)?;
     // Startup may be requested while the installer holds its mutation lease.
     // Authenticate immutable captured metadata without reacquiring that lease;

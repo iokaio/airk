@@ -8,6 +8,7 @@ use std::io;
 pub use crate::windows_launch::{windows_argument, without_error_dialogs};
 
 /// Detach this process from its Windows console and preserve redirected streams.
+/// An already detached process has nothing to release.
 #[cfg(windows)]
 pub fn release_console() -> io::Result<()> {
     use windows_sys::Win32::System::Console::{
@@ -24,15 +25,26 @@ pub fn release_console() -> io::Result<()> {
                 (stream, GetConsoleMode(GetStdHandle(stream), &mut mode) != 0)
             });
         if FreeConsole() == 0 {
-            return Err(io::Error::last_os_error());
+            return free_console_failure(io::Error::last_os_error());
         }
+        let mut first_error = None;
         for (stream, was_console) in console_streams {
             if was_console && SetStdHandle(stream, std::ptr::null_mut()) == 0 {
-                return Err(io::Error::last_os_error());
+                first_error.get_or_insert_with(io::Error::last_os_error);
             }
         }
+        first_error.map_or(Ok(()), Err)
     }
-    Ok(())
+}
+
+#[cfg(windows)]
+fn free_console_failure(error: io::Error) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+
+    if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+        return Ok(());
+    }
+    Err(error)
 }
 
 #[cfg(windows)]
@@ -345,6 +357,24 @@ pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> io::Result<bool>
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod console_release_tests {
+    use super::free_console_failure;
+    use std::io;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
+
+    #[test]
+    fn console_release_accepts_already_detached_and_reports_other_errors() {
+        free_console_failure(io::Error::from_raw_os_error(ERROR_INVALID_PARAMETER as i32)).unwrap();
+        assert_eq!(
+            free_console_failure(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32)
+        );
     }
 }
 
