@@ -124,7 +124,7 @@ test('the built browser and editor expose the installed suite search and agent l
       left = true;
       await nav.getByRole('link',{name:'Management',exact:true}).click();
       await page.getByRole('button',{name:'Refresh project',exact:true}).click();
-      await page.getByText('The folders of this project changed. Your message was kept; 1 context item from the old folders was removed.',{exact:true}).waitFor();
+      await page.getByText('The folders of this project changed. Removed: Exporter. Your message was kept; 1 context item from the old folders was removed. Search again.',{exact:true}).waitFor();
       await nav.getByRole('link',{name:'Evidence',exact:true}).click();
       await answer.waitFor({state:'detached'});
       await nav.getByRole('link',{name:'Search',exact:true}).click();

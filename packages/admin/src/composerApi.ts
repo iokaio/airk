@@ -121,6 +121,10 @@ export class RequestTooLarge extends Error {
 // A read that is no longer wanted when its turn comes does not go out. Its `check` says so by throwing.
 const turnReads = new WeakMap<ComposerCall, Map<string, Promise<unknown>>>();
 
+/** The catalog revision and the read scope that each preview was prepared in. A turn that was sent from it names the same scope. */
+const previewScopes = new WeakMap<BrowserPreview, { revision: number; readScope: string }>();
+export const previewScope = (preview: BrowserPreview) => previewScopes.get(preview);
+
 export function composerApi(project: string, invoke: ComposerCall) {
   const operation = async (op: ComposerOperation, request: Request) => browserResult(await invoke(project, op, request));
   function readTurn(address: BrowserTurnAddress, check: () => void): Promise<unknown> {
@@ -171,7 +175,9 @@ export function composerApi(project: string, invoke: ComposerCall) {
       const draft: TurnDraft = {
         revision, read_scope_id: readScope, destination: client.destination, prompt: input.prompt,
         history: input.history ?? [], skill: input.skill ?? null, attachment_budget_bytes: null,
-        context_enabled: input.context, evidence: input.context ? input.evidence : [],
+        context_enabled: input.context, evidence: input.context ? input.evidence.map(item => 'screen_context' in item.origin
+          // A change of folders removes screen items. So this one was read in the same folders, perhaps at an earlier revision.
+          ? { ...item, origin: { screen_context: { ...item.origin.screen_context, read_scope_id: readScope } } } : item) : [],
       };
       const request: BrowserPrepareTurn = {
         selection, conversation_id: conversation, draft, viewed_revision: revision, adapter_id: client.id,
@@ -187,6 +193,7 @@ export function composerApi(project: string, invoke: ComposerCall) {
       check();
       const observed = await preview(value, request, client, owner);
       check();
+      previewScopes.set(observed, { revision: selection.expected_catalog_revision, readScope });
       return observed;
     },
     async send(address: BrowserTurnAddress, sendAnyway = false): Promise<BrowserTurnConfirmation> {

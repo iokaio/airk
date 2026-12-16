@@ -5,15 +5,18 @@ import type { ProjectDispositionOutcome, ProjectDispositionRequest } from '../..
 import { confirmedDisposition } from '../../ui/src/workbench/disposition';
 import { reviewPresentation, type ReviewHost } from '../../ui/src/workbench/reviewHost';
 import { callProject } from './api';
+import { selectionCall } from './projectScope';
 import { browserResult, composerIndexes, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { recordScope } from './recordReads';
 import { onSessionChange } from './session';
 import { RECORD_SETTINGS } from './browserRoutes';
 
+const writes = (action: string) => action === 'save' || action === 'accept_case';
 export async function projectDisposition(project: string, request: ProjectDispositionRequest, call = callProject) {
-  const reply = browserResult(await call(project, 'workbench.record.disposition', request)) as ProjectDispositionOutcome;
-  return confirmedDisposition(project, request, reply);
+  const { selection, reply } = await selectionCall(request.selection, selection =>
+    call(project, 'workbench.record.disposition', { ...request, selection }), writes(request.request.action) ? 'write' : 'read');
+  return confirmedDisposition(project, { ...request, selection }, browserResult(reply) as ProjectDispositionOutcome);
 }
 
 const unsettled = new Map<object, number>(), watchers = new Set<() => void>();

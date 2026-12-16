@@ -305,11 +305,19 @@ export class WindowProjectTree {
     private readonly sourcePages = new Map<string, EvidenceInput[]>();
     constructor(private readonly deps: {
         scope(): Binding | undefined;
+        /** One name for the folders of the window while they stay the same, also at a newer catalog revision. */
+        folders?(): string | undefined;
+        sameFolders?(identity: unknown): boolean;
         names(): { projects: EvidenceInput[]; indexes: EvidenceInput[]; namespace?: string; revision?: number } | undefined;
         projectName?(id: string): Promise<string | undefined>;
         transport(selection: Binding['window_scope_selection']): AirkctlToolSession;
         changed(): void;
     }) {}
+
+    private key(): string | undefined {
+        const scope = this.deps.scope(), folders = scope && this.deps.folders?.();
+        return folders ? JSON.stringify([folders, scope!.window_scope_selection.project_ids, scope!.window_scope_selection.index_ids]) : JSON.stringify(scope);
+    }
 
     clear() {
         this.binding = undefined;
@@ -323,7 +331,7 @@ export class WindowProjectTree {
     snapshot(): TreeState | undefined {
         const binding = this.deps.scope();
         if (!binding) { this.clear(); return undefined; }
-        const key = JSON.stringify(binding);
+        const key = this.key()!;
         if (key !== this.binding) {
             this.clear();
             this.binding = key;
@@ -357,7 +365,7 @@ export class WindowProjectTree {
                 });
                 return roots.length ? [{id:entry.index,name:child.label,roots}] : [];
             });
-            return [{id:project.project,name:node.label,binding:scope.scope_identity,namespace:grant.namespace,
+            return [{id:project.project,name:node.label,binding:this.deps.folders?.() ?? scope.scope_identity,namespace:grant.namespace,
                 revision:grant.expected_catalog_revision,members}];
         });
     }
@@ -381,8 +389,8 @@ export class WindowProjectTree {
 
     forDisplay(state: SearchState): TreeState | undefined {
         const tree=this.snapshot(), scope=this.deps.scope(), stamp=state.scope?.selection;
-        if (!tree || !scope || !stamp || stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity ||
-            stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision) return tree;
+        if (!tree || !scope || !stamp || stamp.owner!=='window' || !this.deps.sameFolders?.(stamp.scope_identity) && (stamp.scope_identity!==scope.scope_identity ||
+            stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision)) return tree;
         const members=new Map(state.coverage.map(row=>[row.indexId,row]));
         const missing=new Set(state.missing?.map(row=>displayPath(row.root)));
         const nodes=(rows:TreeNode[]):TreeNode[]=>rows.map(node=>{
@@ -457,7 +465,7 @@ export class WindowProjectTree {
     }
 
     private branch(id: string) {
-        if (!this.binding || JSON.stringify(this.deps.scope()) !== this.binding) throw Error(TREE_CHANGED);
+        if (!this.binding || this.key() !== this.binding) throw Error(TREE_CHANGED);
         const branch = this.entries.get(id);
         if (!branch) throw Error('This item is no longer in the project files. Refresh them.');
         return branch;
@@ -561,7 +569,7 @@ export class WindowProjectTree {
     /** Search and tree discovery use the same scoped source identities at the current catalog revision. */
     async passageIndexes(transport: ToolTransport, indexes: readonly string[], projectsByIndex: ReadonlyMap<string, Set<string>>,
         current: () => boolean): Promise<SourceDiscovery> {
-        const bound = this.deps.scope(), choices = this.deps.names(), key = JSON.stringify(bound);
+        const bound = this.deps.scope(), choices = this.deps.names(), key = this.key();
         if (!bound || !current() || choices?.revision !== bound.window_scope_selection.expected_catalog_revision) {
             throw Error('Choose folders for this window, then search again.');
         }
@@ -583,11 +591,11 @@ export class WindowProjectTree {
                     const cursors=new Set<string>();
                     let cursor: string | undefined;
                     do {
-                        if (!current() || JSON.stringify(this.deps.scope())!==key) throw Error("The window's folders changed. Search again.");
+                        if (!current() || this.key()!==key) throw Error("The window's folders changed. Search again.");
                         if (++pages>64) throw Error('These folders hold more sources than one search can list. Choose fewer folders, then search again.');
                         const { payload, problem } = await sourcePage(transport,bound,project,id,cursor);
                         const stamp=object(object(payload.selection).selection);
-                        if (payload.schema!=='airk.query-scope/1' || payload.view!=='sources' || !current() || JSON.stringify(this.deps.scope())!==key || stamp.owner!=='window' || stamp.scope_identity!==bound.scope_identity ||
+                        if (payload.schema!=='airk.query-scope/1' || payload.view!=='sources' || !current() || this.key()!==key || stamp.owner!=='window' || stamp.scope_identity!==bound.scope_identity ||
                             stamp.catalog_revision!==bound.window_scope_selection.expected_catalog_revision || !Array.isArray(payload.items)) {
                             throw Error("The window's folders changed. Search again.");
                         }

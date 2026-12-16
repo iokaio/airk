@@ -18,15 +18,15 @@ export const RECORD_CLASSES = [
   ['reusable_read_plan', 'Reusable read plan'],
 ] as const satisfies readonly (readonly [WorkReadClass, string])[];
 export type KnownSpace = Exclude<ProjectSpace, { state: 'not_found' }>;
-type Admission = Pick<KnownSpace, 'id' | 'namespace' | 'revision'> & { binding?: string; members: readonly {
+type Admission = Pick<KnownSpace, 'id' | 'namespace'> & { binding?: string; members: readonly {
   id: string; state?: string; roots: readonly { id: string; path: string; missing: boolean }[];
 }[] };
 
-/** Retained results may include citations from any folder admitted to the read. */
+/** Retained results may include citations from any folder admitted to the read. A newer catalog with the same folders admits the same. */
 export function recordScope(project: Admission) {
   const members = project.members.map(member => JSON.stringify([member.id, member.state,
     member.roots.map(root => JSON.stringify([root.id, root.path, root.missing])).sort()])).sort();
-  return JSON.stringify([project.id, project.namespace, project.revision, project.binding, members]);
+  return JSON.stringify([project.id, project.namespace, project.binding, members]);
 }
 
 export function admittedReviewItems(project: Admission, items: readonly ContextItem[]) {

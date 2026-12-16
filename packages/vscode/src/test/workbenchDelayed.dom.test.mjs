@@ -1477,6 +1477,9 @@ const regrant = async (scope, session, selection, identity, granted = () => {}) 
   await scope.applyManagementSelection(selection, { namespace, revision });
 };
 
+/** AIRK no longer selects the folders of the window. With the same catalog, only this says that they are gone. */
+const refuseFolders = session => { session.scopeSelect = async () => ({ status: 'refused', code: 'window_scope_index_not_readable' }); };
+
 /** The service names the folders that the window has at that time. */
 const windowsFolders = current => (tool, args) => {
   const granted = current();
@@ -1624,7 +1627,7 @@ const ON_HELD = (place, label) => `[...(${HELD(place)}?.querySelectorAll('button
 for (const [cause, lose] of [
   ['the person clears them', ({ scope }) => scope.clearSearchScope()],
   ['the service stops', ({ scope }) => scope.lost()],
-  ['AIRK says that they are out of date', ({ scope }) => scope.refused('scoped_read_unavailable')],
+  ['AIRK says that they are out of date', ({ scope, session }) => { refuseFolders(session); scope.refused('scoped_read_unavailable'); }],
   ['the workspace is not trusted', ({ vscode, panel }) => { vscode.workspace.isTrusted = false; panel.shown.fire({ webviewPanel: panel }); }],
 ]) test(`26g. an excerpt is hidden when ${cause}, and comes back after AIRK confirms its folder`, options, async () => {
   const { held, control } = heldMemberships(() => indexes.map(index => [project, index, '']));
@@ -1741,6 +1744,7 @@ test('26d. a Send that AIRK refuses for changed folders ends the old folders, so
     await user.type(MESSAGE_BOX, 'Which row writes the date?');
     await user.press(PANE_BUTTON('Preview outgoing turn'));
     await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled === false`);
+    refuseFolders(session);
     await user.press(PANE_BUTTON('Send'));
     await waitUntil(() => scope.searchScopeSummary().outOfDate, 'the window knows that its folders are out of date');
     await user.see(`!${REVIEW} && (!${PANE_BUTTON('Send')} || ${PANE_BUTTON('Send')}.disabled)`);
@@ -1756,6 +1760,29 @@ test('26d. a Send that AIRK refuses for changed folders ends the old folders, so
     assert.deepEqual(owner.of('prepare_turn').at(-1).draft.evidence.map(row => row.origin.index_id), [importer.id]);
   }, { control: membershipsOf(() => indexes.map(index => [project, index, ''])),
     answer: windowsFolders(() => granted) });
+});
+
+test('26j. a Send that AIRK refuses while the folders are the same keeps them, the message and the items, and says so', options, async () => {
+  const refusals = [];
+  const owner = ownerChannel({ override: method => method === 'workbench_admission_claim' && !refusals.length && refusals.push(method)
+    ? { status: 'refused', code: 'workbench_scope_changed', retryable: false } : undefined });
+  await withEditorTurns(owner, async ({ browser, user, scope }) => {
+    await readyChat(user);
+    await addPassages(user, query, ['Exporter']);
+    await user.type(MESSAGE_BOX, 'Which row writes the date?');
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled === false`);
+    await user.press(PANE_BUTTON('Send'));
+    await user.see(`${PANE_BUTTON('Preview outgoing turn')}?.disabled === false`);
+    await user.see(PANE_SAYS('Preview again before you send.'));
+    assert.equal(scope.searchScopeSummary().outOfDate, false);
+    assert.equal(await browser.evaluate(`(${MESSAGE_BOX}).value`), 'Which row writes the date?');
+    assert.equal(owner.of('send').length, 0, 'the agent got nothing, and nothing was sent again');
+    await user.press(PANE_BUTTON('Preview outgoing turn'));
+    await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled === false`);
+    await user.press(PANE_BUTTON('Send'));
+    await waitUntil(() => owner.of('send').length === 1, 'the turn went out');
+  });
 });
 
 test('26c. Preview waits until AIRK has checked the items in Context, and checks again after a failure', options, async () => {

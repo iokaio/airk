@@ -95,9 +95,9 @@ export const removedSource = (item: { title: string }): string => item.title + '
 /** Active items that left with a change of folders: the folder left, only the file did, or the item came from a screen. */
 export type ContextDepartures = { folders: number; paths: number; screens: number };
 
-export function contextScopeNotice(scope: 'window' | 'project', gone: ContextDepartures, messageKept: boolean): string {
+export function contextScopeNotice(scope: 'window' | 'project', gone: ContextDepartures, messageKept: boolean, changes = ''): string {
   const { folders, paths, screens } = gone;
-  if (!folders && !paths && !screens && !messageKept) return '';
+  if (!folders && !paths && !screens && !messageKept && !changes) return '';
   const items = (count: number) => count === 1 ? '1 context item' : count + ' context items';
   const were = (count: number) => count === 1 ? ' was removed' : ' were removed';
   const parts = [
@@ -105,8 +105,8 @@ export function contextScopeNotice(scope: 'window' | 'project', gone: ContextDep
     paths ? `${items(paths)}${were(paths)} because the ${scope} no longer includes ${paths === 1 ? 'its file' : 'their files'}.` : '',
     screens ? `${screens === 1 ? '1 screen item was' : screens + ' screen items were'} removed. Add ${screens === 1 ? 'it again from its page' : 'them again from their pages'}.` : '',
   ].filter(Boolean).join(' ');
-  return (scope === 'window' ? "The window's folders changed." : 'The folders of this project changed.')
-    + (messageKept ? ' Your message was kept' + (parts ? '; ' : '.') : parts ? ' ' : '') + parts;
+  return (scope === 'window' ? "The window's folders changed." : 'The folders of this project changed.') + (changes && ' ' + changes)
+    + (messageKept ? ' Your message was kept' + (parts ? '; ' : '.') : parts ? ' ' : '') + parts + (changes && ' Search again.');
 }
 
 /** The bytes that an item takes in the attachment: its origin, lines, state and text as airk-core encodes them. */

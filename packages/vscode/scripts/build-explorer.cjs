@@ -76,7 +76,7 @@ const EDITOR_INPUTS = {
         'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts'],
     browser: ['src/editorWebview/editorShell.tsx',
         'src/editorWebview/editorRecords.tsx', '../admin/src/RecordsPage.tsx', '../admin/src/RecordedActivity.tsx',
-        '../admin/src/recordReads.ts', '../ui/src/workbench/runActivity.ts', '../ui/src/workbench/records.css', '../ui/src/workbench/recipes.ts', 'src/editorWebview/editorSearch.tsx', 'src/editorWebview/editorConversation.tsx', 'src/editorWebview/editorContext.tsx', 'src/editorWebview/editorEvidence.tsx', 'src/editorWebview/editorImpact.tsx', '../ui/src/workbench/impactResult.ts', 'src/editorWebview/evidencePage.ts', '../admin/src/AgentRecovery.tsx', '../ui/src/workbench/contextList.ts', '../ui/src/workbench/contextPage.ts',
+        '../admin/src/recordReads.ts', '../admin/src/projectScope.ts', '../ui/src/workbench/runActivity.ts', '../ui/src/workbench/records.css', '../ui/src/workbench/recipes.ts', 'src/editorWebview/editorSearch.tsx', 'src/editorWebview/editorConversation.tsx', 'src/editorWebview/editorContext.tsx', 'src/editorWebview/editorEvidence.tsx', 'src/editorWebview/editorImpact.tsx', '../ui/src/workbench/impactResult.ts', 'src/editorWebview/evidencePage.ts', '../admin/src/AgentRecovery.tsx', '../ui/src/workbench/contextList.ts', '../ui/src/workbench/contextPage.ts',
         '../ui/src/workbench/searchPage.ts', '../ui/src/workbench/searchPage.css', '../ui/src/workbench/conversation.ts', '../ui/src/workbench/turnTranscript.ts', '../ui/src/destinations.ts', '../ui/src/workbench-page-titles.json', 'src/scoringPresentation.ts', 'src/agentFacts.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
         'src/editorWebview/evidenceDesk.ts', 'src/workbench/evidenceReads.ts', 'src/explorerContracts.ts', 'src/explorerEvidenceCore.ts',
         'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/savedSourceObservation.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts',
@@ -213,6 +213,7 @@ async function build() {
     checkInputs('Editor Management browser', management.metafile, [
         '../admin/src/AgentProfiles.tsx',
         '../admin/src/projectSpace.ts',
+        '../admin/src/projectScope.ts',
         '../admin/src/WorkbenchPresentation.ts',
         '../admin/src/CatalogObservation.tsx',
         '../admin/src/CatalogProjectSettings.tsx',

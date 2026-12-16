@@ -6,6 +6,7 @@ import { executePrepared, GUIDE_RECIPES, portablePlanInputs, prepareGuide, prepa
 import { array, currentVersionNote, fields, OPEN_CURRENT_VERSION, relativePath, string, VERSION_SUPERSEDED, type SearchCitation } from '../../ui/src/workbench/search';
 import { callProject } from './api';
 import { body } from './operations';
+import { NothingWritten, onCurrentSelection, selectionCall } from './projectScope';
 import { browserResult, projectSelection } from './projectSpace';
 import { readRecordBody, recordAddress, type KnownSpace, type RecordAddress } from './recordBrowser';
 import { searchBody } from './searchScope';
@@ -232,7 +233,10 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
   async function read(tool: string, arguments_: Record<string, unknown>) {
     const epoch = visibility.current;
     check();
-    const selection = projectSelection(project, [index]);
+    return onCurrentSelection(projectSelection(project, [index]), selection => readAt(epoch, selection, tool, arguments_));
+  }
+
+  async function readAt(epoch: number, selection: ReturnType<typeof projectSelection>, tool: string, arguments_: Record<string, unknown>) {
     const admitted = fields(browserResult(await callProject(project.id, 'workbench.scope', selection)));
     checkReading(epoch);
     const authority = fields(admitted.selection);
@@ -273,8 +277,10 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
   async function mutate(request: RecipeMutation, readingEpoch?: number) {
     if (readingEpoch === undefined) check();
     else checkReading(readingEpoch);
-    const input = { selection: projectSelection(project, [index]), request };
-    const result = await callProject(project.id, 'workbench.record.recipe', input);
+    const reads = request.operation.startsWith('preview_') || request.operation.startsWith('export_');
+    const { selection, reply: result } = await selectionCall(projectSelection(project, [index]), selection =>
+      callProject(project.id, 'workbench.record.recipe', { selection, request }), reads ? 'read' : 'write');
+    const input = { selection, request };
     if (readingEpoch === undefined) check();
     else checkReading(readingEpoch);
     const page = { request: input, response: result.kind === 'ok' ? result.envelope : result };
@@ -305,7 +311,8 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
       lastSave.current = undefined;
       setNotice('Saved ' + request.recipe.title.trim() + '.');
       if (active) await list();
-    } catch {
+    } catch (error) {
+      if (error instanceof NothingWritten) throw error;
       if (!current() || !lastSave.current) { if (current()) setNotice('Saved. Reload the saved list to see it.'); return; }
       setUnknownWrite({ name: 'save', async check() {
         const item = await readRecordBody(project, address);
@@ -412,7 +419,11 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
     try {
       result = await mutate({ operation: 'apply_bundle', bundle: review.bundle, review: review.review });
       if (result.status !== 'applied' || !Array.isArray(fields(result.result).items)) throw Error('The import was not confirmed.');
-    } catch {
+    } catch (error) {
+      if (error instanceof NothingWritten) {
+        setTransfer(review);
+        throw error;
+      }
       if (current()) setUnknownWrite({ name: 'import', async check() {
         await reviewBundle(review.bundle, review.filename, review.classes);
         setUnknownWrite(undefined);

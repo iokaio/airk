@@ -662,3 +662,143 @@ test('a stored workspace default resolves at the current catalog revision, and a
     assert.deepEqual(scope.readRoute(), { state: 'workspace', ...resolved }, 'the window now reads the new default');
     assert.equal(await scope.confirmWorkspaceDefault(captured), false, 'the captured default stays unconfirmed');
 });
+
+const settled = async () => { for (let n = 0; n < 200; n++) await Promise.resolve(); };
+/** A catalog in which project 1 holds indexes 1 and 2, with the source folder of each. `change` edits it. */
+function living() {
+    const state = { revision: 7, names: new Map<string, string>(), roots: new Map<string, string>(), paths: new Map<string, string>(), members: [1, 2], deaf: false, refuseSelect: false, reads: 0 };
+    const source = (n: number) => 'src_' + idx(n).slice(4), selects: any[] = [];
+    const fake: ScopeSession = {
+        control: async (method: any) => {
+            state.reads++;
+            if (state.deaf) return { status: 'failure', code: 'service_unavailable' };
+            const detail = method.catalog_detail, request = method.catalog_page?.request, expected = (detail ?? request).expected_catalog_revision;
+            if (expected !== null && expected !== state.revision) return { status: 'failure', code: 'catalog_revision_changed' };
+            if (detail) {
+                const index = 'idx_' + detail.entity.id.slice(4);
+                return { status: 'catalog_detail', detail: { namespace, revision: state.revision, item: { kind: 'source', value: { id: detail.entity.id, index_id: index, enabled: true,
+                    canonical_path: state.roots.get(index) ?? '/src/' + index } } } };
+            }
+            if (request.kind === 'indexes') return page(state.revision, [1, 2, 3].map(n => { const row = index(n); row.value.name = state.names.get(idx(n)) ?? row.value.name; return row; }));
+            if (request.kind === 'projects') return page(state.revision, [project(1), project(2)]);
+            const all = state.members.map(n => membership(1, n, [{ source_root_id: source(n), kind: 'subtree', path: state.paths.get(idx(n)) ?? '' }]));
+            return page(state.revision, all);
+        },
+        scopeSelect: async selection => {
+            selects.push(structuredClone(selection));
+            return !state.refuseSelect && selection.expected_catalog_revision === state.revision
+                ? { status: 'scope', scope_identity: state.revision.toString(16).padStart(2, '0').repeat(32), catalog_revision: state.revision, expires_at_ms: 99 }
+                : { status: 'refused', code: 'scoped_read_unavailable' } as any;
+        },
+        scopeRelease: async () => ({ status: 'scope_released' }),
+    };
+    const store = memento(), scope = new WindowScope(fake, ready, store, base);
+    const choose = async (selection: Record<string, unknown> = { project_ids: [prj(1)] }) => {
+        await scope.readSearchScope();
+        await scope.applyManagementSelection(selection, { namespace, revision: state.revision });
+        scope.noteFolders();
+        // The folders are noted at this revision, before the catalog changes.
+        await settled();
+        assert.equal(await scope.follow(), 'unchanged');
+    };
+    return { state, selects, scope, store, choose };
+}
+
+test('a change to another project gives the window its same folders at the new revision, and nobody is told of a new selection', async () => {
+    const { state, selects, scope, choose } = living();
+    await choose();
+    const folders = scope.foldersId(), identity = scope.identity(), before = scope.searchScopeSummary().scopeIdentity;
+    let selections = 0;
+    scope.onDidChangeSelection(() => { selections++; });
+    state.revision = 8;
+    state.names.set(idx(1), 'Renamed');
+    assert.deepEqual(await Promise.all([scope.follow(), scope.follow()]), ['same', 'same'], 'two reads share one check');
+    assert.deepEqual(selects.map(row => row.expected_catalog_revision), [7, 8]);
+    assert.equal(scope.foldersId(), folders);
+    assert.equal(scope.identity(), identity);
+    assert.equal(scope.searchScopeSummary().catalogRevision, 8);
+    assert.notEqual(scope.searchScopeSummary().scopeIdentity, before);
+    assert.equal(scope.sameFolders(before), true);
+    assert.equal(scope.searchScopeChoices()!.indexes[0].name, 'Renamed', 'a new name is shown');
+    assert.equal(scope.takeChanges(), '');
+    assert.equal(selections, 0);
+});
+
+test('a folder that moved, left, came or covers another path is a change, and the window takes the new folders', async () => {
+    for (const [change, said, indexes] of [
+        [(state: any) => state.roots.set(idx(1), '/elsewhere'), 'Changed: Index 1.', [1, 2]],
+        [(state: any) => state.paths.set(idx(2), 'docs'), 'Changed: Index 2.', [1, 2]],
+        [(state: any) => { state.members = [1]; }, 'Removed: Index 2.', [1]],
+        [(state: any) => { state.members = [1, 2, 3]; }, 'Added: Index 3.', [1, 2, 3]],
+    ] as const) {
+        const { state, scope, choose } = living();
+        await choose();
+        const before = scope.searchScopeSummary().scopeIdentity, folders = scope.foldersId();
+        change(state);
+        state.revision = 8;
+        assert.equal(await scope.follow(), 'changed');
+        assert.deepEqual(scope.managementSelection()!.index_ids, indexes.map(idx));
+        assert.notEqual(scope.foldersId(), folders);
+        assert.equal(scope.sameFolders(before), false);
+        assert.equal(scope.takeChanges(), said);
+        assert.equal(scope.takeChanges(), '', 'it is told once');
+    }
+});
+
+test('a window that searches chosen folders of a project does not gain one that the project gained', async () => {
+    const { state, scope, choose } = living();
+    await choose({ project_ids: [prj(1)], index_ids: [idx(1)] });
+    state.members = [1, 2, 3];
+    state.revision = 8;
+    assert.equal(await scope.follow(), 'same');
+    assert.deepEqual(scope.managementSelection()!.index_ids, [idx(1)]);
+});
+
+test('a refused read asks the catalog before it calls the selection out of date', async () => {
+    const { state, scope, choose } = living();
+    await choose();
+    state.revision = 8;
+    scope.refused('scoped_read_unavailable');
+    assert.equal(await scope.follow(), 'same');
+    await settled();
+    assert.equal(scope.searchScopeSummary().outOfDate, false);
+    // Nothing changed, so the refusal is about what was asked: the window keeps its folders.
+    scope.refused('scoped_read_unavailable');
+    assert.equal(await scope.follow(), 'unchanged');
+    await settled();
+    assert.equal(scope.searchScopeSummary().outOfDate, false);
+    // The same folders can no longer be selected, so the person chooses again.
+    state.refuseSelect = true;
+    scope.refused('scoped_read_unavailable');
+    assert.equal(await scope.follow(), 'unchanged');
+    await settled();
+    assert.equal(scope.searchScopeSummary().outOfDate, true);
+});
+
+test('folders that cannot be confirmed stay as they are, and a project that is gone ends the selection', async () => {
+    const { state, selects, scope, choose } = living();
+    await choose();
+    state.revision = 8;
+    state.deaf = true;
+    assert.equal(await scope.follow(), 'unconfirmed');
+    assert.equal(scope.searchScopeSummary().catalogRevision, 7);
+    assert.equal(scope.searchScopeSummary().outOfDate, false);
+    state.deaf = false;
+    state.members = [];
+    assert.equal(await scope.follow(), 'gone');
+    assert.equal(scope.searchScopeSummary().outOfDate, true);
+    assert.deepEqual(selects.map(row => row.expected_catalog_revision), [7], 'nothing was granted in its place');
+});
+
+test('a catalog that changed before the window had read its folders gives them as new ones, without a claim of what changed', async () => {
+    const { state, scope } = living();
+    await scope.readSearchScope();
+    await scope.applyManagementSelection({ project_ids: [prj(1)] }, { namespace, revision: 7 });
+    state.revision = 8;
+    const folders = scope.foldersId();
+    scope.noteFolders();
+    assert.equal(await scope.follow(), 'changed');
+    assert.notEqual(scope.foldersId(), folders);
+    assert.equal(scope.takeChanges(), '');
+    assert.equal(scope.searchScopeSummary().catalogRevision, 8);
+});

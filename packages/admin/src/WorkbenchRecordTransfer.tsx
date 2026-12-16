@@ -3,6 +3,7 @@ import type { JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { callProject } from './api';
 import { body } from './operations';
+import { onCurrentSelection } from './projectScope';
 import { browserResult, projectSelection } from './projectSpace';
 import { RECORD_CLASSES, type KnownSpace, type RecordDisplay } from './recordBrowser';
 import { currentSession } from './session';
@@ -58,21 +59,28 @@ export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpa
       throw new ExportPreviewLimit('This project has too many records or too much record data of this type to review the export. '
         + 'Open the record in a smaller project that includes the folder it was saved under, or view it here without downloading.');
     }
-    if (typeof code === 'string') throw Error('Review the record again in the current project scope.');
+    if (typeof code === 'string') throw Error('Review the record again in the current project scope.', { cause: { code } });
     if (result.scope_identity !== args.scope_identity) throw Error('The service returned another project scope.');
     return result;
   }
 
+  async function identityOf(selection: TransferSelection) {
+    const grant = fields(browserResult(await callProject(project.id, 'workbench.scope', selection)));
+    const authority = fields(grant.selection), identity = authority.scope_identity;
+    if (authority.owner !== 'admin' || authority.catalog_revision !== selection.expected_catalog_revision
+      || !digest(identity)) throw Error('The current project scope could not be reviewed.');
+    return identity;
+  }
+
   async function review(current: () => boolean) {
     setPreview(undefined);
-    const selection = projectSelection(project, project.members.filter(member => member.roots.length).map(member => member.id));
-    const grant = fields(browserResult(await callProject(project.id, 'workbench.scope', selection)));
+    const reviewed = await onCurrentSelection(projectSelection(project, project.members.filter(member => member.roots.length).map(member => member.id)),
+      async selection => {
+        const identity = await identityOf(selection);
+        return { selection, identity, result: await read(selection, 'workbench_records_preview', { class: className, scope_identity: identity }) };
+      });
     if (!current()) return;
-    const authority = fields(grant.selection);
-    const identity = authority.scope_identity;
-    if (authority.owner !== 'admin' || authority.catalog_revision !== project.revision
-      || !digest(identity)) throw Error('The current project scope could not be reviewed.');
-    const result = await read(selection, 'workbench_records_preview', { class: className, scope_identity: identity });
+    const { selection, identity, result } = reviewed;
     const rows = array(result.items).map(raw => {
       const row = fields(raw);
       const id = row.id, snapshot = row.snapshot, index_id = string(row.index_id), kind = string(row.kind);
@@ -90,9 +98,11 @@ export function WorkbenchRecordTransfer({ project, record }: { project: KnownSpa
   async function download(row: TransferRow, reviewed: Preview, current: () => boolean) {
     setPreview(undefined);
     const { id, index_id, kind, snapshot } = row;
-    const result = await read(reviewed.selection, 'workbench_record_export', {
-      id, index_id, kind, snapshot, class: reviewed.class, scope_identity: reviewed.identity,
-    });
+    // The snapshot names the reviewed content, so the same folders at a newer revision still give the same record.
+    const result = await onCurrentSelection(reviewed.selection, async selection => read(selection, 'workbench_record_export', {
+      id, index_id, kind, snapshot, class: reviewed.class,
+      scope_identity: selection.expected_catalog_revision === reviewed.selection.expected_catalog_revision ? reviewed.identity : await identityOf(selection),
+    }));
     if (result.id !== id || result.class !== reviewed.class || result.snapshot !== snapshot || typeof result.bundle !== 'string') {
       throw Error('The service returned another saved record.');
     }

@@ -125,7 +125,7 @@ test('an item whose part of the folder left the project leaves Context, the mess
     await user.type(MESSAGE, 'Which row writes the date?');
     small = true;
     await refreshNarrowed(user);
-    await user.see(MAIN_HAS('The folders of this project changed. Your message was kept; 1 context item was removed because the project no longer includes its file.'));
+    await user.see(MAIN_HAS('The folders of this project changed. Changed: Exporter. Your message was kept; 1 context item was removed because the project no longer includes its file. Search again.'));
     await captureScene(browser, 'browser-scope-changed');
     await user.press(MENU_ENTRY('Context'));
     await user.see(`(${ENTRIES}).length === 1 && (${ENTRIES})[0].innerText.includes('Importer')`);
@@ -308,23 +308,21 @@ test('a preview or a Send that the service refuses for changed folders reads the
     part = 'docs';
     refuse['workbench.admission.claim'] = 'workbench_scope_changed';
     await user.press(CHAT('Send'));
-    await user.see(MAIN_HAS('The folders of this project changed. Your message was kept; 1 context item was removed because the project no longer includes its file.'));
+    await user.see(MAIN_HAS('The folders of this project changed. Changed: Exporter. Your message was kept; 1 context item was removed because the project no longer includes its file. Search again.'));
     await user.see(`!${CHAT('Send')} || ${CHAT('Send')}.disabled`);
     assert.equal(service.of('workbench.admission.claim').length, 1);
     await user.press(MENU_ENTRY('Context'));
     await user.see(`(${ENTRIES}).length === 1 && (${ENTRIES})[0].innerText.includes('Importer')`);
     assert.equal(await browser.evaluate(`${MESSAGE}.value`), 'Which row writes the date?');
 
-    // The same for a preview, when the folders changed before it.
+    // A preview goes on by itself when only another project changed.
+    const prepared = service.of('workbench.prepare_turn').length;
     asked.length = 0;
     refuse['workbench.prepare_turn'] = () => { delete refuse['workbench.prepare_turn']; revision = 9; return 'catalog_revision_changed'; };
     await user.press(CHAT('Preview outgoing turn'));
-    for (const until = Date.now() + 15_000; !asked.includes('workbench.capabilities') && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50));
-    assert.ok(asked.indexOf('workbench.capabilities') > asked.indexOf('project.describe'), 'the project and its agents were read again');
-    await user.see(`${CHAT('Preview outgoing turn')}?.disabled === false`);
-    await user.see(`document.querySelector('#project-chat').innerText.includes('The folders of this project changed. Preview again before you send.')`, { patience: 3000 });
-    await user.press(CHAT('Preview outgoing turn'));
     await user.see(MAIN_HAS('Included evidence'));
+    assert.equal(asked.filter(op => op === 'project.describe').length, 1, 'the project was read again once');
+    assert.equal(service.of('workbench.prepare_turn').length, prepared + 2, 'the refused preview went out once more');
     const sent = service.of('workbench.prepare_turn').at(-1);
     assert.equal(sent.draft.evidence.length, 1);
     assert.equal(sent.selection.expected_catalog_revision, 9, 'the preview names the folders that the project has now');

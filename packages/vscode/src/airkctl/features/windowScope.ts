@@ -180,7 +180,14 @@ interface Active {
     readonly auto?: { readonly folder: string; readonly index: CoveringScope['index'] };
     /** Scope labels displayed by the Agents view. */
     readonly agent: AgentDefaultScope;
+    /** The projects that were chosen with all their folders, so a folder that they gain is part of the choice. */
+    readonly whole: readonly string[];
+    readonly mode?: Mode;
 }
+/** What one more read of the catalog found about the folders of this window (decision 155). */
+export type FolderCheck = 'none' | 'unchanged' | 'same' | 'changed' | 'gone' | 'unconfirmed';
+/** Per index, everything that decides what may be read of it. */
+type Folders = ReadonlyMap<string, string>;
 export type WorkspaceDefaultChange = (
     { readonly kind: 'apply'; readonly scope: AgentDefaultScope } | { readonly kind: 'clear' }
 ) & { readonly reviewedFolders?: readonly string[] };
@@ -192,7 +199,10 @@ export type ScopeSelectionChange = WorkspaceDefaultChange | { readonly kind: 'tr
 interface Remembered { installId?: string; namespace: string; project_ids: string[]; index_ids: string[]; explicit: boolean; resolved?: boolean; union?: boolean }
 interface GrantOptions { readonly chosenProjectIds: readonly string[]; readonly chosenIndexIds: readonly string[]; readonly label: string;
     readonly remember?: Omit<Remembered, 'namespace'>; readonly auto?: { readonly folder: string; readonly index: CoveringScope['index'] };
-    readonly agent: AgentDefaultScope; readonly kind: GrantKind; readonly check?: () => void; readonly reviewedFolders?: readonly string[] }
+    readonly agent: AgentDefaultScope; readonly kind: GrantKind; readonly check?: () => void; readonly reviewedFolders?: readonly string[];
+    readonly whole?: readonly string[]; readonly mode?: Mode;
+    /** The same choice again, after its folders changed. Nothing is stored or announced as a new choice. */
+    readonly again?: boolean }
 type GrantKind = 'apply' | 'transient' | 'management' | 'automatic' | 'restore';
 type Mode = 'union' | 'exact';
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every(item => right.includes(item));
@@ -240,6 +250,11 @@ export class WindowScope {
     private restoring?: Promise<void>;
     private resuming?: Promise<boolean>;
     private observedSelection?: SelectedScopeObservation;
+    /** The identities that the service gave this grant while its folders stayed the same. The first one names them all. */
+    private identities: string[] = [];
+    private noted?: { readonly held: Active; readonly folders: Promise<Folders | undefined> };
+    private following?: Promise<FolderCheck>;
+    private changes = '';
     private route?: ReadRouteView;
     private resolving?: { folder: string; work: Promise<void> };
     /** The latest automatic resolution; an older one never grants (U103). */
@@ -291,7 +306,19 @@ export class WindowScope {
             this.current.auto.folder === this.routeFolder && this.route?.state === 'scope');
     }
     /** Identity of the granted scope (changes reset evidence); undefined without one. */
-    identity(): string | undefined { return this.active ? JSON.stringify([this.current!.scopeIdentity, this.current!.selection]) : undefined; }
+    identity(): string | undefined {
+        if (!this.active) return undefined;
+        const { namespace, project_ids, index_ids } = this.current!.selection;
+        return JSON.stringify([this.identities[0], namespace, project_ids, index_ids]);
+    }
+    /** The name of these folders for as long as they stay the same, also when another project changes the catalog. */
+    foldersId(): string | undefined { return this.active && !this.stale ? this.identities[0] : undefined; }
+    /** Whether an earlier read of this window had the same folders as the grant has now. */
+    sameFolders(scopeIdentity: unknown): boolean {
+        return this.active && !this.stale && typeof scopeIdentity === 'string' && this.identities.includes(scopeIdentity);
+    }
+    /** What the last change of the folders added and removed. It is told once. */
+    takeChanges(): string { const { changes } = this; this.changes = ''; return changes; }
     /** Exact native combined-read observation captured from a current scoped result. */
     selectedScopeObservation(): SelectedScopeObservation | undefined {
         const current = this.active && !this.stale ? this.current : undefined;
@@ -660,7 +687,7 @@ export class WindowScope {
             if (outcome.status === 'refused') { throw new WindowScopeError(outcome.code, refusalMessage(outcome.code)); }
             if (outcome.status !== 'scope_released') { throw new WindowScopeError('session_invalid_response', 'The AIRK session answered the release unexpectedly.'); }
         }
-        this.current = undefined; this.observedSelection = undefined; this.stale = false;
+        this.current = undefined; this.identities = []; this.noted = undefined; this.observedSelection = undefined; this.stale = false;
     }
 
     /**
@@ -672,7 +699,7 @@ export class WindowScope {
      * read again and the choice granted at its new revision.
      */
     private async grantChoice(namespace: string, revision: number, project_ids: string[], index_ids: string[], mode: Mode,
-        create = false, kind: Exclude<GrantKind, 'automatic'> = 'restore', reviewedFolders?: readonly string[]): Promise<Record<string, unknown>> {
+        create = false, kind: Exclude<GrantKind, 'automatic'> = 'restore', reviewedFolders?: readonly string[], again = false): Promise<Record<string, unknown>> {
         if (mode === 'exact' && project_ids.length) {
             const members = await this.members(project_ids, revision, namespace);
             const granted = index_ids.length ? index_ids : members;
@@ -682,7 +709,8 @@ export class WindowScope {
                 label: index_ids.length ? `${this.names('projects', project_ids)} (${this.names('indexes', index_ids)})` : this.names('projects', project_ids),
                 remember: { project_ids, index_ids: granted, explicit: index_ids.length > 0 },
                 // Stored selectors have a union shape. A narrowed choice names its indexes.
-                agent: index_ids.length ? { index_ids: granted, project_ids: [] } : { index_ids: [], project_ids }, kind, reviewedFolders });
+                agent: index_ids.length ? { index_ids: granted, project_ids: [] } : { index_ids: [], project_ids }, kind, reviewedFolders,
+                whole: index_ids.length ? [] : project_ids, mode, again });
         }
         const members = project_ids.length ? await this.members(project_ids, revision, namespace) : [];
         const extra = index_ids.filter(id => !members.includes(id));
@@ -719,7 +747,8 @@ export class WindowScope {
             : { project_ids: sets, index_ids, explicit: true, resolved: true };
         // A union stores the checked sets and indexes. An exact index pick names only those indexes.
         const agent = mode === 'union' ? { index_ids, project_ids } : { index_ids: granted, project_ids: [] };
-        return this.grant(namespace, revision, sets, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids, label, remember, agent, kind, reviewedFolders });
+        return this.grant(namespace, revision, sets, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids, label, remember, agent, kind, reviewedFolders,
+            whole: project_ids, mode, again });
     }
     /** Display names (else IDs) of loaded choices, bounded for a label. */
     private names(kind: 'indexes' | 'projects', list: readonly string[]): string {
@@ -819,6 +848,13 @@ export class WindowScope {
             }
             const { selection, index } = resolved;
             if (this.route?.state === 'workspace') this.setRoute({ state: 'checking' });
+            if (current?.auto?.folder === folder && this.noted?.held === current && !this.following && current.catalogRevision !== selection.expected_catalog_revision
+                && sameSet(current.selection.index_ids, selection.index_ids) && sameSet(current.selection.project_ids, selection.project_ids)
+                && await this.follow() === 'same') {
+                check();
+                this.setRoute({ state: 'scope', automatic: true, indexId: index.id, indexName: index.name });
+                return;
+            }
             if (current?.auto?.folder === folder && current.catalogRevision === selection.expected_catalog_revision
                 && current.selection.namespace === selection.namespace && sameSet(current.selection.index_ids, selection.index_ids)
                 && sameSet(current.selection.project_ids, selection.project_ids)) {
@@ -878,11 +914,117 @@ export class WindowScope {
     }
     /** A window-scoped read was refused (contracts §3.7 Q4 already re-selected once). */
     refused(code: string): void {
-        if (!WINDOW_SCOPE_REFUSALS.includes(code) || !this.current || this.stale) { return; }
+        const held = this.current;
+        if (!WINDOW_SCOPE_REFUSALS.includes(code) || !held || this.stale) { return; }
+        if (code === 'scoped_read_unavailable' && this.noted?.held === held) {
+            // The catalog may have changed for another project only.
+            void this.follow().then(async found => {
+                // With the catalog as it was, the refusal is about what was asked, unless the grant itself is gone.
+                const granted = found === 'unchanged' && this.current === held && (await this.session.scopeSelect(held.selection)).status === 'scope';
+                if (this.current === held && found !== 'same' && found !== 'unconfirmed' && !granted) this.outOfDate(code);
+            }).catch(() => { if (this.current === held) this.outOfDate(code); });
+            return;
+        }
+        this.outOfDate(code);
+    }
+    private outOfDate(code: string): void {
+        if (!this.current || this.stale) return;
         this.stale = true; this.log(`AIRK: this window's selection is out of date (${code}).`); this.changed();
         // An automatic scope follows the catalog by itself: read it again and grant at its current revision.
         const auto = this.current.auto;
         if (auto && auto.folder === this.routeFolder) { void this.ensureDefault(auto.folder); }
+    }
+    /** Reads what decides the folders of this grant, so that a later revision can be compared with it. */
+    noteFolders(): void {
+        const held = this.active && !this.stale ? this.current : undefined;
+        if (!held || this.noted?.held === held) return;
+        this.noted = { held, folders: this.foldersAt(held, held.catalogRevision).catch(() => undefined) };
+    }
+    private async foldersAt(held: Active, revision: number): Promise<Folders> {
+        const { namespace, project_ids, index_ids } = held.selection, found = new Map<string, string[]>(), sources = new Map<string, Promise<CatalogObject>>();
+        for (const project of project_ids) {
+            for await (const member of this.setMemberships(project, revision, namespace)) {
+                const index = catalogId(member.index_id, 'idx_');
+                if (!hasMembershipReadScope(member.scope) || !index_ids.includes(index) && !held.whole.includes(project)) continue;
+                const parts = found.get(index) ?? [];
+                for (const atom of validateCatalogScope(member.scope)) {
+                    const id = atom.source_root_id;
+                    if (!sources.has(id)) sources.set(id, this.openCatalogDetail({ kind: 'source', id }, revision, namespace));
+                    const source = await sources.get(id)!;
+                    parts.push(JSON.stringify([project, id, atom.kind, atom.path, source.canonical_path, source.enabled]));
+                }
+                found.set(index, parts);
+            }
+        }
+        return new Map([...found].map(([index, parts]) => [index, JSON.stringify(parts.sort())]));
+    }
+    /**
+     * Each read names the revision of the whole catalog, so a change to another project also ends this grant. This reads
+     * the catalog again. When the folders are the same, the same choice is granted at the new revision, and nothing else
+     * changes. When they are not, the grant takes the new folders, and `takeChanges` says what was added and removed.
+     */
+    follow(): Promise<FolderCheck> {
+        if (!this.active || !this.current) return Promise.resolve('none');
+        return this.following ??= this.checkFolders(this.current).finally(() => { this.following = undefined; });
+    }
+    private async checkFolders(held: Active): Promise<FolderCheck> {
+        this.noteFolders();
+        const noted = this.noted?.held === held ? this.noted.folders : undefined, { namespace } = held.selection;
+        try {
+            const observed = catalogObject((await this.page({ kind: 'projects', index_id: null, project_id: null, after: null, expected_catalog_revision: null })).page);
+            const revision = catalogRevision(observed.revision);
+            if (this.current !== held) return 'none';
+            if (catalogHex(observed.namespace) !== namespace) { this.outOfDate('scoped_read_unavailable'); return 'gone'; }
+            if (revision === held.catalogRevision) return 'unchanged';
+            // Without what the folders were, nothing says that they are the same, so they count as new ones.
+            const before = await noted;
+            const after = await this.foldersAt(held, revision);
+            if (this.current !== held) return 'none';
+            const names = new Map(this.choices?.indexes.map(row => [row.id, row.name]));
+            await this.reloadChoices(held);
+            if (this.current !== held) return 'none';
+            for (const row of this.choices?.indexes ?? []) names.set(row.id, row.name);
+            if (before && before.size === after.size && [...before].every(([index, folders]) => after.get(index) === folders)) {
+                const selection = { ...held.selection, expected_catalog_revision: revision }, outcome = await this.session.scopeSelect(selection);
+                if (this.current !== held) return 'none';
+                if (outcome.status !== 'scope') return 'unconfirmed';
+                this.current = { ...held, selection, scopeIdentity: outcome.scope_identity, catalogRevision: outcome.catalog_revision, expiresAtMs: outcome.expires_at_ms };
+                this.noted = { held: this.current, folders: Promise.resolve(after) };
+                this.identities = [...this.identities.filter(id => id !== outcome.scope_identity), outcome.scope_identity].slice(-64);
+                this.observedSelection = undefined;
+                this.stale = false;
+                this.changed();
+                return 'same';
+            }
+            const listed = (rows: string[]) => rows.map(id => names.get(id) ?? 'an index').join(', ');
+            const changes = !before ? '' : ([['Added', [...after.keys()].filter(id => !before.has(id))], ['Removed', [...before.keys()].filter(id => !after.has(id))],
+                ['Changed', [...after.keys()].filter(id => before.has(id) && before.get(id) !== after.get(id))]] as const)
+                .flatMap(([what, rows]) => rows.length ? [`${what}: ${listed(rows)}.`] : []).join(' ');
+            // The folder of an automatic grant is resolved again, and that finds another index when this one left.
+            if (held.auto) { this.changes = changes; await this.ensureDefault(held.auto.folder); return 'changed'; }
+            try {
+                this.changes = changes;
+                await this.grantChoice(namespace, revision, [...held.chosenProjectIds], [...held.chosenIndexIds], held.mode ?? 'union', false, held.kind === 'automatic' ? 'restore' : held.kind, undefined, true);
+                return 'changed';
+            } catch (error) {
+                this.log(`AIRK: this window's folders changed and could not be selected again: ${error instanceof Error ? error.message : String(error)}`);
+                if (this.current !== held) return 'none';
+                this.changes = '';
+                this.outOfDate('scoped_read_unavailable');
+                return 'gone';
+            }
+        } catch (error) {
+            this.log(`AIRK: this window's folders could not be confirmed: ${error instanceof Error ? error.message : String(error)}`);
+            return 'unconfirmed';
+        }
+    }
+    /** The names and places of the folders at the new revision, as far as they were loaded before. */
+    private async reloadChoices(held: Active): Promise<void> {
+        if (!this.choices) return;
+        let choices = await this.readSearchScope();
+        for (const [kind, wanted, next] of [['indexes', held.selection.index_ids, 'indexContinuation'], ['projects', held.selection.project_ids, 'projectContinuation']] as const) {
+            while (choices[next] && !wanted.every(id => choices[kind].some(row => row.id === id))) choices = await this.readSearchScope(kind, true);
+        }
     }
     /** The grant is gone (session ended or service restarted); the remembered choice stays for `restore`. */
     lost(): void {
@@ -891,7 +1033,7 @@ export class WindowScope {
         const observed = !!this.current || this.stale || !!this.resolving || !!this.choices;
         this.choices = undefined;
         this.resolving = undefined; this.routeFolder = undefined;
-        this.current = undefined; this.observedSelection = undefined; this.stale = false;
+        this.current = undefined; this.identities = []; this.noted = undefined; this.observedSelection = undefined; this.stale = false;
         if (observed) { this.route = { state: 'checking' }; this.changed(); }
     }
 
@@ -937,16 +1079,19 @@ export class WindowScope {
         this.current = { selection, scopeIdentity: outcome.scope_identity, catalogRevision: outcome.catalog_revision, expiresAtMs: outcome.expires_at_ms,
             label: options.label, explicit: options.chosenIndexIds.length > 0, kind: options.kind,
             chosenIndexIds: [...options.chosenIndexIds], chosenProjectIds: [...options.chosenProjectIds], ...(options.auto ? { auto: options.auto } : {}),
-            agent: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] } };
+            agent: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] },
+            whole: [...options.whole ?? []], ...(options.mode ? { mode: options.mode } : {}) };
+        this.identities = [outcome.scope_identity];
+        if (!options.again && !options.auto) this.changes = '';
         this.observedSelection = undefined;
         this.stale = false;
-        if (options.kind === 'apply' && options.remember) {
+        if (options.kind === 'apply' && options.remember && !options.again) {
             await this.store.update(WINDOW_SCOPE_KEY, { namespace, ...options.remember, ...(installId === undefined ? {} : { installId }) } satisfies Remembered);
         }
         if (!options.auto && this.route) { this.route = { state: 'scope', automatic: false }; }
         this.changed();
         options.check?.();
-        this.selectionChanged(options.kind === 'apply'
+        if (!options.again) this.selectionChanged(options.kind === 'apply'
             ? { kind: 'apply', scope: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] },
                 ...(options.reviewedFolders && { reviewedFolders: options.reviewedFolders }) }
             : { kind: options.kind });

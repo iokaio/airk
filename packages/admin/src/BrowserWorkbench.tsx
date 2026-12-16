@@ -108,14 +108,14 @@ function notCompared(verification: unknown): string {
     : 'AIRK has not compared the original file with this version.';
 }
 
-export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace; route: BrowserRoute; items: ContextItem[];
+export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
+  /** Changes each time that the person has the project read again. */
+  refreshed: number; route: BrowserRoute; items: ContextItem[];
   conversationChoice: { current: BrowserConversationChoice | undefined };
   onContext(item: ContextItem): ContextChange<ContextItem>; updateItem(item: ContextItem): ContextChange<ContextItem>; forgetRemoved(): number;
   /** Whether the person removed this item after `asked`, a time of `performance.now()`. */
   removedSince(key: string, asked: number): boolean;
   onWaiting?(waiting: { message: boolean; items: number; runningAgent?: string }): void;
-  /** The service has other folders for this project than this page. */
-  onChanged?(): void;
   /** Excerpts stay hidden while the folders of the project are read again, and after that failed. */
   foldersCheck?: 'checking' | 'failed';
   open(route: BrowserRoute, logIndex?: string): void; navigate(id: WorkbenchDestinationId): void;
@@ -177,7 +177,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const [openedIndexes,setOpenedIndexes] = useState<ReadonlySet<string>>(new Set());
   const [watch,setWatch] = useState<Record<string,string>>({});
   const [watchError,setWatchError] = useState('');
-  const treeProject=useRef(project);
+  const treeRead = useRef(props.refreshed);
   const liveProject = useRef(project);
   liveProject.current = project;
   /** What the person asked to add, and could not be added after its place on the page had gone. */
@@ -278,12 +278,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     openSavedRecord();
   }
   useLayoutEffect(()=>{
-    if(treeProject.current===project)return;
-    treeProject.current=project;
+    if(treeRead.current===props.refreshed)return;
+    treeRead.current=props.refreshed;
     serial.current++;sequence.current++;fileTicket.current++;folderTicket.current++;loads.current.clear();
     if(command?.tree)issue({sequence:sequence.current});
     setPages({});setSource(undefined);setFileView(undefined);setUnindexed(undefined);setFindingFolders(false);setWatch({});setWatchError('');setOpenedIndexes(new Set());
-  },[project]);
+  },[props.refreshed]);
   useEffect(()=>{
     if(!openedIndexes.size || props.setup || !currentSession())return;
     const check=currentCheck();
@@ -1003,7 +1003,6 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       }}
       attached={attached} onAttach={setAttached} viewEvidence={() => { showContext(initialContextView); toContext(); }}
       openItem={key => { showContext(initialContextView); toContext(key); }}
-      onProjectChanged={() => props.onChanged?.()}
       onOverLimit={over => { setOverLimit(over); if (over) { showContext(initialContextView); toContext(); } }}
       quiet={plain && current === 'context' && !fileView && workbench.contextOwnsPrimary(props.items, contextView)} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
       reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}

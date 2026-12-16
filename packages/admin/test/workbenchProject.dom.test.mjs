@@ -379,7 +379,7 @@ test('evidence from a folder that left the project is removed, and the page says
     left = true;
     await user.press(MENU_ENTRY('Management'));
     await user.press(MAIN_BUTTON('Refresh project'));
-    await user.see(MAIN_SAYS('The folders of this project changed. Your message was kept; 1 context item from the old folders was removed.'));
+    await user.see(MAIN_SAYS('The folders of this project changed. Removed: Exporter. Your message was kept; 1 context item from the old folders was removed. Search again.'));
     assert.equal(await browser.evaluate(COUNT(1)), true);
     assert.equal(await browser.evaluate(`${MESSAGE_BOX} === undefined || ${MESSAGE_BOX}.value === ${JSON.stringify(message)}`), true);
     await user.press(MENU_ENTRY('Search'));

@@ -810,7 +810,7 @@ export const workbenchCases = {
 
     await exact(workbenchMenu(c.page),'link','Management').click();
     await button(c.page,'Refresh project').click();
-    await c.page.getByText('The folders of this project changed. Your message was kept; 1 context item from the old folders was removed.',{exact:true}).waitFor();
+    await c.page.getByText('The folders of this project changed. Removed: ' + removed.name + '. Your message was kept; 1 context item from the old folders was removed. Search again.',{exact:true}).waitFor();
     await exact(workbenchMenu(c.page),'link','Evidence').click();
     await answer.waitFor({state:'detached'});
     await exact(workbenchMenu(c.page),'link','Context').click();

@@ -330,7 +330,7 @@ test('file lines that are being added arrive after another search and after a re
       await user.see(SIDE_SAYS('1 indexed folder'));
       addGate.resolve();
       await user.see(MAIN_SAYS(`Not added to context: ${filePath}, line 2. Its folder is no longer in this project.`));
-      assert.equal(await browser.evaluate(MAIN_SAYS('The folders of this project changed. 2 context items from the old folders were removed.')), true);
+      assert.equal(await browser.evaluate(MAIN_SAYS('The folders of this project changed. Removed: Exporter. 2 context items from the old folders were removed. Search again.')), true);
     }, async (operation, body) => {
       if (operation === 'project.describe') { described++; if (left) return describe(indexes.slice(1, 2), { catalog_revision: 8 }); }
       return file.answer(operation, body);

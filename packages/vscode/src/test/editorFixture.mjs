@@ -162,7 +162,7 @@ const ready = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [],
  * `connect(load)` gives the session, made with the extension's own modules, and `scope` what the window searches.
  */
 export async function withEditor(exercise, { answer = () => undefined, control = () => undefined, owner, choose, folders = [workspace], trusted = true,
-  git, searched = true, live, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
+  git, searched = true, select, live, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
   const appearance = { mode: 'dark' }, stub = vscodeStub({ folders: folders.map(local), trusted, appearance, choose, git });
   const { registerWorkbenchVscode, WindowScope, libraryCommands } = loadExtension(stub.vscode);
   // The session measures each request before it goes out, so a test meets the same limit as a window does.
@@ -182,7 +182,7 @@ export async function withEditor(exercise, { answer = () => undefined, control =
       for (const { value } of reply.page?.items ?? []) Object.assign(value, REVISIONS);
       return local(detail ? { status: 'catalog_detail', ...reply } : reply);
     },
-    async scopeSelect(selection) { return { status: 'scope', scope_identity: scopeIdentity, catalog_revision: selection.expected_catalog_revision, expires_at_ms: Date.now() + 3_600_000 }; },
+    async scopeSelect(selection) { return select?.(selection) ?? { status: 'scope', scope_identity: scopeIdentity, catalog_revision: selection.expected_catalog_revision, expires_at_ms: Date.now() + 3_600_000 }; },
     async scopeRelease() { return { status: 'scope_released' }; },
     async invoke(argv, { signal } = {}) {
       assert.deepEqual(argv.slice(0, 2), ['tools', 'call'], 'the Workbench makes only tool calls');
@@ -254,6 +254,62 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     for (const panel of stub.panels) panel.deliver = undefined;
     try { await browser?.close(); } finally { if (server) await closeFixtureServer(server); }
   }
+}
+
+/**
+ * A catalog that changes while the window is open, as Management changes it. Each change gives the whole catalog a new
+ * revision, and the session of the window then reads under a new scope identity without saying so. `left` holds the
+ * indexes that are no longer in the project, and `hold` one read that waits.
+ */
+export function livingWindow({ answer: reply = () => undefined, control: own = () => undefined } = {}) {
+  const state = { revision, left: new Set(), roots: new Map(), names: new Map(), hold: undefined, deaf: false, checks: 0, selects: [] };
+  const identity = at => at === revision ? scopeIdentity : digestOf('window scope at ' + at);
+  const current = value => {
+    if (Array.isArray(value)) return value.map(current);
+    if (!value || typeof value !== 'object') return value;
+    const row = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, current(item)]));
+    if (row.scope_identity === scopeIdentity) row.scope_identity = identity(state.revision);
+    if (row.catalog_revision === revision) row.catalog_revision = state.revision;
+    return row;
+  };
+  return Object.assign(state, {
+    identity,
+    /** A change to a project that this window does not search. */
+    otherProjectChanges() { state.revision++; },
+    options: {
+      select(selection) {
+        state.selects.push(selection);
+        return selection.expected_catalog_revision === state.revision
+          ? { status: 'scope', scope_identity: identity(state.revision), catalog_revision: state.revision, expires_at_ms: Date.now() + 3_600_000 }
+          : { status: 'refused', code: 'scoped_read_unavailable' };
+      },
+      async control(method) {
+        if (state.deaf) return { status: 'failure', code: 'service_unavailable' };
+        const special = await own(method);
+        if (special !== undefined) return special;
+        const { catalog_detail: detail, catalog_page: page } = method, expected = (detail ?? page?.request)?.expected_catalog_revision;
+        if (!detail && !page) return undefined;
+        if (page?.request.kind === 'projects' && expected === null) state.checks++;
+        if (expected !== null && expected !== undefined && expected !== state.revision) return { status: 'failure', code: 'catalog_revision_changed' };
+        if (detail?.entity.kind === 'project') return { status: 'catalog_detail', detail: { namespace, revision: state.revision, item: { kind: 'project', value: { id: project, name: 'Developer fixtures' } } } };
+        const answered = respond(detail ? 'catalog.detail' : 'catalog.page', method, true), body = detail ? answered.detail : answered.page;
+        for (const item of body.items ?? [body.item]) {
+          Object.assign(item.value, REVISIONS);
+          if (item.kind === 'source' && state.roots.has(item.value.id)) item.value.canonical_path = state.roots.get(item.value.id);
+          if (item.kind === 'index' && state.names.has(item.value.id)) item.value.name = state.names.get(item.value.id);
+        }
+        if (page?.request.kind === 'memberships') body.items = body.items.filter(item => !state.left.has(item.value.index_id));
+        body.revision = state.revision;
+        return local(detail ? { status: 'catalog_detail', ...answered } : answered);
+      },
+      async answer(tool, args) {
+        const said = await reply(tool, args) ?? readReply(tool, args), held = state.hold;
+        if (held && held.tool === tool) { state.hold = undefined; held.reached?.(); await held.until; }
+        const { structuredContent } = said;
+        return structuredContent && !said.isError ? toolResult(current(structuredContent)) : said;
+      },
+    },
+  });
 }
 
 export const ownerId = '90'.repeat(16);

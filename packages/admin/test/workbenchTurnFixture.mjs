@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Workbench helper with one agent: it prepares the message it is given, takes it once, and reports the turn.
 import { createHash } from 'node:crypto';
-import { exporterText, indexes, project, query, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, exporterText, indexes, namespace, passages, project, query, respond, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { MAIN_BUTTON, MENU_ENTRY, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
 
@@ -35,7 +35,7 @@ export function turnService({ clients = [codex], alter = reply => reply, refuse 
   const of = operation => calls.filter(call => call.operation === operation).map(call => call.body);
   const address = () => ({ conversation_id: prepared.conversation_id, click_id: state.click });
   const turn = () => ({ phase: state.phase, terminal_kind: state.terminal, stop_status: state.stop, agent_failure: state.failure,
-    receipt: { owner_id: owner, adapter_id: prepared.adapter_id, read_scope_id: scopeIdentity, ...address() } });
+    receipt: { owner_id: owner, adapter_id: prepared.adapter_id, read_scope_id: prepared.draft.read_scope_id ?? scopeIdentity, ...address() } });
 
   function answer(operation, body) {
     switch (operation) {
@@ -100,3 +100,68 @@ export async function addPassages(user, names = ['Exporter']) {
   }
 }
 export { exporterText, indexes, MAIN_BUTTON, project, scopeIdentity };
+
+/**
+ * A catalog that other people change. Each request names the revision that the page knows, and AIRK refuses an old one
+ * with the codes of the service, as `observe` and `tools_call` do. A scope identity holds for one revision only.
+ * `state.revision` is the present one; `state.folders` and `state.scope` are what the project admits.
+ */
+export function livingCatalog(service = turnService(), { refuseRead = 'scoped_read_unavailable' } = {}) {
+  const state = { revision: 7, name: 'Developer fixtures', folders: indexes.slice(0, 2), scope: undefined, gone: false, deaf: false, hold: undefined,
+    describes: 0, refused: [], sent: [] };
+  const identityAt = revision => revision === 7 ? scopeIdentity : revision.toString(16).padStart(2, '0').repeat(32);
+  const stamped = value => JSON.parse(JSON.stringify(value).replaceAll('"catalog_revision":7', '"catalog_revision":' + state.revision)
+    .replaceAll(scopeIdentity, identityAt(state.revision)));
+  const failed = (code, status = 409) => ({ status, envelope: { ok: false, error: { class: status === 503 ? 'unavailable' : 'conflict', code, retryable: status === 503 } } });
+  const named = body => body?.selection?.expected_catalog_revision ?? body?.expected_catalog_revision
+    ?? body?.catalog_detail?.expected_catalog_revision ?? body?.catalog_page?.request?.expected_catalog_revision;
+  let preparedAt;
+  const answer = (operation, body) => {
+    const own = service.answer(operation, body);
+    if (own !== undefined) {
+      if (operation === 'workbench.prepare_turn') preparedAt = state.revision;
+      return own;
+    }
+    if (operation === 'project.describe') {
+      return state.gone ? { state: 'not_found', project_id: project } : describe(state.folders, { catalog_revision: state.revision, name: state.name });
+    }
+    if (operation === 'workbench.scope') {
+      return { ...body, identity: '78'.repeat(32), selection: { owner: 'admin', scope_identity: identityAt(state.revision), catalog_revision: state.revision } };
+    }
+    const tool = operation === 'search.call' && body.method.tools_call.tool;
+    if (tool === 'airk_search') return stamped(passages(operation, body));
+    if (['airk_find_code', 'airk_document_facts', 'airk_read_file', 'airk_query_scope'].includes(tool)) return stamped(respond(operation, body));
+    const at = part => ({ ...part, revision: state.revision });
+    if (operation === 'catalog.detail') return { detail: at(respond(operation, body, true).detail) };
+    if (operation === 'catalog.page' && body.catalog_page.request.kind === 'sources') return { status: 'catalog_page', page: at(respond(operation, body, true).page) };
+    if (operation === 'catalog.page' && body.catalog_page.request.kind === 'memberships' && state.scope) {
+      return { status: 'catalog_page', page: { namespace, revision: state.revision, continuation: null, items: state.folders.map(index => ({ kind: 'membership',
+        value: { project_id: project, index_id: index.id, scope: [{ source_root_id: index.rootId, kind: 'subtree', path: state.scope[index.id] ?? '' }] } })) } };
+    }
+    return undefined;
+  };
+  const exchange = async request => {
+    const { operation, body } = request, revision = named(body);
+    if (operation === 'project.describe') {
+      state.describes++;
+      await state.hold?.promise;
+      if (state.deaf) return failed('admin_service_unavailable', 503);
+    }
+    const old = operation === 'workbench.admission.claim' ? preparedAt !== state.revision : revision != null && revision !== state.revision;
+    if (old) {
+      const code = operation.startsWith('catalog.') ? 'catalog_revision_changed' : operation === 'workbench.admission.claim' ? 'workbench_scope_changed'
+        : operation === 'search.call' ? refuseRead : operation.startsWith('workbench.record.') ? 'scoped_read_unavailable' : 'workbench_packet_binding_mismatch';
+      state.refused.push({ operation, code, revision });
+      return failed(code);
+    }
+    if (operation === 'workbench.prepare_turn' && body.draft.read_scope_id !== identityAt(state.revision)) {
+      state.refused.push({ operation, code: 'workbench_packet_binding_mismatch', revision });
+      return failed('workbench_packet_binding_mismatch');
+    }
+    state.sent.push({ operation, tool: body?.method?.tools_call?.tool, body });
+    return service.exchange(request);
+  };
+  return { state, service: { ...service, answer, exchange }, sent: name => state.sent.filter(row => row.operation === name || row.tool === name),
+    /** Someone adds or renames another project in Management. */
+    otherProjectChanges() { state.revision++; } };
+}

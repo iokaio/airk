@@ -43,6 +43,14 @@ const MAX_SELECTION = 32, KEPT_HISTORY = 32, TRAIL_PAGES = 10;
 /** Opening a passage reads more of it than adding it keeps. */
 const OPEN_BYTES = 32768;
 const FOLDERS_CHANGED = 'The folders of this window changed.';
+const PREVIEWED_AGAIN = 'Nothing was sent. The list of projects in AIRK changed after the preview, and the folders of this window are the same. Check the new preview, then press Send.';
+/** A local answer comes sooner than this. After it, the read itself says what is wrong. */
+const FOLLOW_WAIT_MS = 300;
+/** The presses that read or write under the folders of this window. A search and a preview show first that they began. */
+const FOLLOWED: ReadonlySet<string> = new Set(['search.more', 'row.open', 'row.newer', 'open', 'context', 'pin', 'composer.open', 'composer.send',
+    'tree.overview', 'tree.refresh', 'tree.status', 'tree.expand', 'tree.manage', 'index.setup', 'turn.activity', 'review.call', 'review.list',
+    'evidence.read', 'evidence.check', 'evidence.follow', 'evidence.next', 'impact.read', 'impact.next', 'impact.attach',
+    'records.read', 'records.preview', 'records.save', 'records.import.preview', 'records.import.apply', 'records.import.check']);
 const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
 const FILE_LEFT = 'You left the page before the file was ready. Open it again.';
 const STOPPED_EARLY = 'Stopped before the message was sent. Preview it again to send it.';
@@ -225,6 +233,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 selection.expected_catalog_revision !== summary.catalogRevision) return undefined;
             return {scope_identity:summary.scopeIdentity,window_scope_selection:selection};
         },
+        folders: () => this.deps.host.windowScope.foldersId?.(),
+        sameFolders: identity => !!this.deps.host.windowScope.sameFolders?.(identity),
         names: () => this.deps.host.windowScope.searchScopeChoices(),
         projectName: id => this.deps.host.windowScope.projectDisplayName(id),
         transport: selection => new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:selection},{
@@ -272,7 +282,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private itemsRead?: Promise<void>;
     /** The folders that the window had last, and what left the context when they changed. */
     private lastFolders?: string;
-    private departed = { gone: { folders: 0, paths: 0, screens: 0 }, message: false, said: '' };
+    private departed = { gone: { folders: 0, paths: 0, screens: 0 }, message: false, changes: '', said: '' };
     private folderTicket = 0;
     /** Passages that are read to be added. Another search does not end them. */
     private readonly adding = new Map<string, { pinned: boolean; readonly row: SearchLocation; readonly rows: Set<string> }>();
@@ -288,6 +298,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private activityAutoRead?: string;
     private readonly unsureAnswers = new Set<string>();
     private scopeBusy = false;
+    private repeatable = false;
+    private following?: Promise<void>;
     private scopeTried = false;
 
     private previewGeneration = 0;
@@ -397,7 +409,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     async addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void> {
         const current = () => vscode.workspace.isTrusted
-            && record(this.deps.host.windowScope.retryScope()).scope_identity === origin.read_scope_id;
+            && (record(this.deps.host.windowScope.retryScope()).scope_identity === origin.read_scope_id || !!this.deps.host.windowScope.sameFolders?.(origin.read_scope_id));
         if (!current()) throw new Error("The window's folders changed. Read this page again, then add its result.");
         if (Buffer.byteLength(text, 'utf8') > 65536) throw new Error('This result is larger than one context item may be. Narrow the read, then add it.');
         await this.open();
@@ -439,6 +451,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         panel.webview.html = workbenchHtml(freshNonce(), currentAppearance());
         this.panel = panel;
         this.scope = this.currentScope();
+        this.deps.host.windowScope.noteFolders?.();
         this.lastFolders = this.foldersOf();
         const scopeListener = this.deps.host.windowScope.onDidChange?.(() => { this.followScope(); });
         if (scopeListener) this.listeners.push(scopeListener);
@@ -469,12 +482,34 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     /** The folders that this window may read now. Without any, or in a workspace that is not trusted, nothing is read or shown. */
     private currentScope(): string | undefined {
-        return vscode.workspace.isTrusted ? JSON.stringify(this.deps.host.windowScope.retryScope()) : undefined;
+        return vscode.workspace.isTrusted ? this.bound() : undefined;
+    }
+    /** The folders that a read is bound to. A change to another project gives them a new revision, and they stay the same folders. */
+    private bound(): string | undefined {
+        const owner = this.deps.host.windowScope, held = owner.retryScope();
+        return held === undefined ? undefined : owner.foldersId?.() ? owner.identity() : JSON.stringify(held);
+    }
+    /**
+     * Before AIRK reads again, the window takes the current revision of the catalog (decision 155). A service that does not
+     * answer soon does not hold back the press: the read then says itself what it met.
+     */
+    private async followCatalog(): Promise<void> {
+        const owner = this.deps.host.windowScope;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.resolve(owner.follow?.()).catch(() => undefined), new Promise(done => { timer = setTimeout(done, FOLLOW_WAIT_MS); })]);
+        clearTimeout(timer);
+    }
+    /** Screen items name the read scope that they came from. The same folders have a new one after another project changed. */
+    private renewScreens(): void {
+        const identity = record(this.deps.host.windowScope.retryScope()).scope_identity, { items } = this.state.composer;
+        if (typeof identity !== 'string' || !items.some(({ origin }) => 'screen_context' in origin && origin.screen_context.read_scope_id !== identity)) return;
+        this.state = { ...this.state, composer: { ...this.state.composer, items: items.map(item => 'screen_context' in item.origin
+            ? { ...item, revision: identity, origin: { screen_context: { ...item.origin.screen_context, read_scope_id: identity } } } : item) } };
     }
     /** Every state that goes to the page passes here first, so none is sent under folders that the window no longer has. */
     private followScope(): boolean {
         const now = this.currentScope();
-        if (now === this.scope) return false;
+        if (now === this.scope) { if (now) { this.renewScreens(); this.deps.host.windowScope.noteFolders?.(); } return false; }
         this.scope = now;
         this.scopeChanged();
         return true;
@@ -497,14 +532,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         // Without folders nothing is known. The evidence waits for the next ones.
         const identity = record(this.deps.host.windowScope.retryScope()).scope_identity;
         const items = !this.scope ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
-            ? identity === origin.screen_context.read_scope_id : !selection || selection.index_ids.includes(origin.index_id)
+            ? identity === origin.screen_context.read_scope_id || !!this.deps.host.windowScope.sameFolders?.(origin.screen_context.read_scope_id) : !selection || selection.index_ids.includes(origin.index_id)
                 && (!origin.project_ids.length || origin.project_ids.some(id => selection.project_ids.includes(id))));
         const left = composer.items.filter(item => !item.removed && !items.includes(item));
         const screens = left.filter(({ origin }) => 'screen_context' in origin).length, gone = left.length - screens;
         const importDropped = selection && this.imports.selectionChanged(selection);
-        const before = this.lastFolders, now = this.foldersOf();
+        const before = this.lastFolders, now = this.foldersOf(), changes = this.deps.host.windowScope.takeChanges?.() ?? '';
+        this.deps.host.windowScope.noteFolders?.();
         this.lastFolders = now ?? before;
-        this.departed = { gone: { folders: gone, paths: 0, screens }, message: !!now && !!before && now !== before && !!composer.prompt.trim(), said: '' };
+        this.departed = { gone: { folders: gone, paths: 0, screens }, message: !!now && !!before && (now !== before || !!changes) && !!composer.prompt.trim(), changes, said: '' };
         this.state = { ...this.state, notices: [...notices ?? [], ...(importDropped ? [IMPORT_SCOPE_CHANGED] : []), ...[...this.adding.values()].map(({ row }) => notAdded(row, FOLDERS_CHANGED))] };
         this.sayDeparted();
         const said = this.state.notices;
@@ -564,7 +600,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     /** One notice for one change of the folders. What the check of the paths finds later goes into the same one. */
     private sayDeparted(): void {
-        const { gone, message, said } = this.departed, text = contextScopeNotice('window', gone, message);
+        const { gone, message, changes, said } = this.departed, text = contextScopeNotice('window', gone, message, changes);
         if (!text) return;
         this.departed.said = text;
         this.state = { ...this.state, notices: [...(this.state.notices ?? []).filter(row => row !== said), text] };
@@ -601,6 +637,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const request = ++this.searchRequest, panel = this.panel;
         const start = () => {
             this.cancelRead();
+            this.repeatable = true;
             this.pages = undefined;
             this.laterReads = [];
             this.endRows(id => !this.keptPlace(id));
@@ -614,6 +651,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const current = () => request === this.searchRequest && !this.disposed && panel === this.panel, waited = this.scopeBusy;
         this.scopeBusy = true;
         try {
+            await this.followCatalog();
             await this.deps.host.ensureWorkspaceScope(source, true);
         } catch (error) {
             if (current()) this.searchFailed(error);
@@ -623,6 +661,18 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
         if (!current()) return undefined;
         return this.generation === generation ? generation : start();
+    }
+    /**
+     * The catalog can change while a search waits for its reply. With the same folders that search goes out once more.
+     * A second refusal is shown.
+     */
+    private async searchAgain(generation: number, scope: unknown): Promise<boolean> {
+        if (!this.repeatable) return false;
+        this.repeatable = false;
+        const owner = this.deps.host.windowScope;
+        await this.followCatalog();
+        return generation === this.generation && !this.disposed && vscode.workspace.isTrusted
+            && typeof scope === 'string' && record(owner.retryScope()).scope_identity !== scope && !!owner.sameFolders?.(scope);
     }
     private searchFailed(error: unknown, change: Partial<SearchState> = {}): void {
         this.state = { ...this.state, ...change, busy: false, initialized: true, error: messageOf(error), failure: failureOf(error) };
@@ -665,12 +715,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const query = queryInput.trim();
         if (!query) { this.error('Enter a search query.'); return; }
         const generation = await this.begin({ query, kind: 'code', ...(index ? { scope: index } : {}) }, source);
-        if (generation === undefined) return;
+        if (generation !== undefined) await this.findCode(generation, query, index);
+    }
+    private async findCode(generation: number, query: string, index?: string): Promise<void> {
+        const sent = record(this.deps.host.windowScope.retryScope()).scope_identity;
         let transport: AirkctlToolSession | undefined;
         try {
             const owner = this.deps.host.windowScope;
             const route = owner.readRoute(), open = route?.state === 'workspace';
-            const scope = JSON.stringify(owner.retryScope());
+            const scope = this.bound();
             const workspace = await this.workspaceIndexes();
             if (generation !== this.generation || this.disposed) return;
             if (!open && !workspace.indexes.length) {
@@ -693,7 +746,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const request = defaultCodeSearch(query);
             const observed = await readEditorEvidence(transport, request, { ...asked });
             if (generation !== this.generation || this.disposed) return;
-            if (scope !== JSON.stringify(owner.retryScope())) throw new Error(FOLDERS_CHANGED + ' Search again.');
+            if (scope !== this.bound()) throw new Error(FOLDERS_CHANGED + ' Search again.');
             this.state = { ...this.state, searchRead: observed.observation };
             const payload = toolBody(observed.observation.response);
             const refusal = workerStartRefusal(payload.error);
@@ -708,7 +761,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 ? (await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision))
                     .map(index => ({ ...index, root: displayPath(index.root) }))
                 : workspace.indexes;
-            if (generation !== this.generation || this.disposed || scope !== JSON.stringify(owner.retryScope())) return;
+            if (generation !== this.generation || this.disposed || scope !== this.bound()) return;
             const projected = projectSearch(payload, indexes, workspace.missing, this.state);
             if (projected.error) throw new Error(projected.error, { cause: payload.error });
             const order = scoring ? projectScoredCode(payload, projected.results, scoring) : {};
@@ -725,6 +778,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.noteSearched();
             void this.refreshScoring(generation);
         } catch (error) {
+            if (await this.searchAgain(generation, sent)) return this.findCode(generation, query, index);
             if (generation !== this.generation || this.disposed) return;
             this.searchFailed(error);
         } finally {
@@ -742,7 +796,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async loadMore(): Promise<void> {
         const { pages, generation } = this, owner = this.deps.host.windowScope;
         if (!pages || this.state.loadingMore || this.state.busy) return;
-        const binding = JSON.stringify(owner.retryScope());
+        const binding = this.bound();
         const current = () => generation === this.generation && !this.disposed && pages === this.pages;
         this.state = { ...this.state, loadingMore: true, moreError: undefined };
         this.send();
@@ -752,7 +806,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.activeTransport = transport;
             const { observation } = await readEditorEvidence(transport, { tool: pages.tool, arguments: { ...pages.arguments, cursor: pages.cursor } }, { ...pages.scope });
             if (!current()) return;
-            if (!vscode.workspace.isTrusted || binding !== JSON.stringify(owner.retryScope())) throw new Error(FOLDERS_CHANGED + ' Search again.');
+            if (!vscode.workspace.isTrusted || binding !== this.bound()) throw new Error(FOLDERS_CHANGED + ' Search again.');
             const payload = toolBody(observation.response);
             if (payload.error) throw refusedRead(payload.error);
             const page = await pages.read(payload, transport);
@@ -804,13 +858,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async searchNode(handle: string | undefined, query: string, kind: 'passages' | 'documents' = 'passages', indexId?: string): Promise<void> {
+        const label = () => { try { return handle ? this.tree.selection(handle).label : ''; } catch { return ''; } };
+        const generation = await this.begin({ query, kind, ...(indexId ? { scope: indexId } : {}), ...(handle ? { within: { id: handle, label: label() } } : {}) }, undefined, !handle);
+        if (generation !== undefined) await this.findText(generation, handle, query, kind, indexId);
+    }
+    private async findText(generation: number, handle: string | undefined, query: string, kind: 'passages' | 'documents', indexId?: string): Promise<void> {
         const find = () => { try { return handle ? this.tree.selection(handle) : undefined; } catch { return undefined; } };
         const node = find(), GONE = 'This item is no longer in the project tree. Refresh the tree, then search again.';
-        const generation = await this.begin({ query, kind, ...(indexId ? { scope: indexId } : {}), ...(handle ? { within: { id: handle, label: node?.label ?? '' } } : {}) }, undefined, !handle);
-        if (generation === undefined) return;
-        const owner = this.deps.host.windowScope, binding = JSON.stringify(owner.retryScope());
+        const owner = this.deps.host.windowScope, binding = this.bound(), sent = record(owner.retryScope()).scope_identity;
         const current = () => vscode.workspace.isTrusted && !this.disposed && generation === this.generation
-            && binding === JSON.stringify(owner.retryScope());
+            && binding === this.bound();
         let transport: AirkctlToolSession | undefined;
         try {
             if (handle && !node) throw new Error(GONE);
@@ -932,6 +989,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 this.send();
             }).catch(() => { /* Optional presentation cannot report a search failure. */ });
         } catch (error) {
+            if (await this.searchAgain(generation, sent)) return this.findText(generation, handle, query, kind, indexId);
             if (generation !== this.generation || this.disposed) return;
             this.searchFailed(error, error instanceof SourceListError ? { searchLimitNote: error.message, partial: true } : {});
         } finally {
@@ -1268,10 +1326,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async listSavedDecisions(message: ReviewListMessage): Promise<void> {
         const panel = this.panel, owner = this.deps.host.windowScope;
-        const selection = owner.managementSelection(), identity = owner.identity(), binding = JSON.stringify(owner.retryScope());
+        const selection = owner.managementSelection(), identity = owner.identity(), binding = this.bound();
         if (!panel) return;
         const current = () => !!identity && !!selection && !this.disposed && this.panel === panel && panel.visible && vscode.workspace.isTrusted && this.deps.host.trusted()
-            && identity === owner.identity() && binding === JSON.stringify(owner.retryScope())
+            && identity === owner.identity() && binding === this.bound()
             && this.tree.reviewProjects().some(project => project.id === message.project && project.binding === message.scope
                 && project.members.some(member => member.id === message.index));
         const scopeChanged = { error: 'The workspace changed. Choose a folder and find saved decisions again.' };
@@ -1313,6 +1371,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async receive(message: WebviewMessage): Promise<void> {
         this.followScope();
+        // A later press waits too, so each one still comes after the one before it. Stop and an answer to the agent never wait.
+        if (FOLLOWED.has(message.type)) this.following ??= this.followCatalog().finally(() => { this.following = undefined; });
+        if (this.following && !message.type.startsWith('feedback.') && message.type !== 'composer.stop' && message.type !== 'composer.answer') await this.following;
+        if (this.disposed) return;
         if (message.type === 'records.read' || message.type === 'records.copy' || message.type === 'records.preview'
             || message.type === 'records.save' || message.type === 'records.recipes'
             || message.type === 'records.import.preview' || message.type === 'records.import.apply'
@@ -1442,9 +1504,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 : message.target === 'source' ? message.id ? this.state.rows?.[message.id]?.opened : this.state.sourceOpen
                 : this.state.evidence;
             const captured = snapshot(), panel = this.panel, generation = this.generation;
-            const scope = JSON.stringify(this.deps.host.windowScope.retryScope());
+            const scope = this.bound();
             const current = () => !!panel && panel === this.panel && generation === this.generation
-                && scope === JSON.stringify(this.deps.host.windowScope.retryScope())
+                && scope === this.bound()
                 && captured === snapshot() && !this.disposed && vscode.workspace.isTrusted;
             const pages = captured && (captured === this.state.searchRead ? [this.state.searchRead, ...this.laterReads] : 'observation' in captured ? [captured.observation]
                 : 'observations' in captured ? [...captured.observations] : [captured]);
@@ -1459,8 +1521,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (message.type === 'impact.read' || message.type === 'impact.next') { await this.impactTools.run(message); return; }
         if (message.type === 'impact.attach') { await this.impactTools.attach(); return; }
         if (message.type === 'impact.export') {
-            const pages = this.impactTools.observations(), scope = JSON.stringify(this.deps.host.windowScope.retryScope());
-            const current = () => pages === this.impactTools.observations() && scope === JSON.stringify(this.deps.host.windowScope.retryScope()) && !this.disposed && vscode.workspace.isTrusted;
+            const pages = this.impactTools.observations(), scope = this.bound();
+            const current = () => pages === this.impactTools.observations() && scope === this.bound() && !this.disposed && vscode.workspace.isTrusted;
             if (!pages.length || !this.deps.exportEvidence) throw new Error('Read the impact first, then export it.');
             await this.deps.exportEvidence([...pages], current);
             return;
@@ -1774,13 +1836,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         // Without a version, AIRK answers from the one that the index holds now.
         if (current) for (const named of ['revision', 'known_hash', 'origin_publication']) delete input.arguments[named];
         const transport = this.evidenceTransport(open && !projects.length ? result.indexId : undefined);
-        const binding = JSON.stringify(this.deps.host.windowScope.retryScope());
+        const binding = this.bound();
         try {
             const response = await readEditorEvidence(transport, input, {
                 index_ids: [result.indexId], project_ids: projects, member_availability: 'report',
             }, 30_000);
             if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel
-                || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
+                || binding !== this.bound()
                 || !keep && (generation !== this.generation || this.location(result.id)?.origin.publication.token !== listed)) {
                 throw new Error("A newer search replaced this result, or the window's folders changed. Search again.");
             }
@@ -1928,7 +1990,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const now=this.state.composer.turn;
             return version===this.activityGeneration && vscode.workspace.isTrusted && this.panel===panel && scope===owner.identity() && !!now
                 && now.receipt.owner_id===turn.receipt.owner_id && now.receipt.conversation_id===turn.receipt.conversation_id
-                && now.receipt.click_id===click && now.receipt.read_scope_id===owner.searchScopeSummary().scopeIdentity
+                && now.receipt.click_id===click && (now.receipt.read_scope_id===owner.searchScopeSummary().scopeIdentity || !!owner.sameFolders?.(now.receipt.read_scope_id))
                 && now.recording_address?.session_id===address?.session_id && now.recording_address?.index_id===address?.index_id;
         };
         if (!current()) return;
@@ -2146,7 +2208,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async asked<T>(answer: Promise<T>): Promise<T> {
         try { return await answer; }
         catch (error) {
-            if (codeOf(error) === 'workbench_scope_changed') this.deps.host.windowScope.refused?.('scoped_read_unavailable');
+            const owner = this.deps.host.windowScope;
+            if (codeOf(error) === 'workbench_scope_changed' && await owner.follow?.() !== 'same') owner.refused?.('scoped_read_unavailable');
             throw error;
         }
     }
@@ -2162,6 +2225,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         try {
             if (this.state.composer.itemsCheck === 'failed') this.checkItems();
             await this.itemsRead;
+            if (captured !== this.previewGeneration || this.disposed) return;
+            await this.followCatalog();
             if (captured !== this.previewGeneration || this.disposed) return;
             this.requireCheckedItems();
             const { helpChat, permissionUnknown, permission } = this.state.composer;
@@ -2191,6 +2256,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 ? { tooLarge: { required: error.required, allowed: error.allowed } } : { previewError: messageOf(error) }) });
         }
     }
+    /** Nothing went out. The person sees the new preview and decides again. */
+    private async previewAgain(): Promise<void> {
+        await this.preparePreview();
+        if (this.state.composer.preview && !this.state.composer.previewError) this.turn({ problem: PREVIEWED_AGAIN });
+    }
     private async sendTurn(): Promise<void> {
         if (this.state.composer.sending) return;
         if (turnRunning(this.state.composer)) throw new Error('A turn is still running. Stop it, or wait until it ends.');
@@ -2212,6 +2282,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error(PREVIEW_DIFFERS);
         const scope = preview.previewBinding?.scope;
         const live = record(this.deps.host.windowScope.retryScope());
+        if (scope && live.scope_identity !== scope.selection.scope_identity && this.deps.host.windowScope.sameFolders?.(scope.selection.scope_identity)) {
+            await this.previewAgain();
+            return;
+        }
         if (!scope || live.scope_identity !== scope.selection.scope_identity)
             throw new WorkbenchOwnerError('workbench_scope_changed', "The window's folders changed after the preview. Preview again before you send.");
         if (preview.draftRevision !== this.state.composer.revision || preview.clientId !== client.id || preview.askBeforeEditing !== this.state.composer.askBeforeEditing
@@ -2258,6 +2332,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (this.state.composer.earlierScope) {
                 this.closeNative();
                 this.turn({ sending: false, submission: undefined, turn: undefined, transcript: undefined, earlierScope: false, checked: false });
+                return;
+            }
+            const owner = this.deps.host.windowScope, sent = scope.selection.scope_identity;
+            if (codeOf(error) === 'workbench_scope_changed' && owner.sameFolders?.(sent) && record(owner.retryScope()).scope_identity !== sent) {
+                this.turn({ ...earlier, sending: false, submission: undefined });
+                await this.previewAgain();
                 return;
             }
             this.turn({ ...earlier, sending: false, previewError: messageOf(error) });

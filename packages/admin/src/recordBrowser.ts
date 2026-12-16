@@ -3,6 +3,7 @@ import type { RecordDetailsRequest, WorkbenchExportPage } from '../../contracts-
 import type { ReadWork } from '../../contracts-gen/workbench_reads';
 import { callProject } from './api';
 import { body } from './operations';
+import { ProjectRefusal, selectionCall } from './projectScope';
 import { browserResult, composerIndexes, projectSelection } from './projectSpace';
 import { fields, string } from '../../ui/src/workbench/search';
 import { searchBody } from './searchScope';
@@ -12,10 +13,14 @@ export { RECORD_CLASSES, recordAddress } from './recordReads';
 export type { KnownSpace, RecordAddress, RecordBrowsePage, RecordDisplay, RecordRead } from './recordReads';
 
 export const readBrowserRecordTool: RecordRead = async (project, indexes, tool, args) => {
-  const request = { selection: projectSelection(project, indexes), method: body.searchCall(tool, args, 'full') };
-  const answer = await callProject(project.id, 'search.call', request);
-  if (tool === 'read_work' && args.view === 'project_list' && answer.kind === 'failed') throw new ListRefused(answer.envelope.error.code);
-  return { request, response: browserResult(answer) };
+  const method = body.searchCall(tool, args, 'full'), list = tool === 'read_work' && args.view === 'project_list';
+  const { selection, reply } = await selectionCall(projectSelection(project, indexes), selection =>
+    callProject(project.id, 'search.call', { selection, method })).catch(error => {
+    // The same code also refuses a list that covers a folder without whole-folder access.
+    throw list && error instanceof ProjectRefusal && (error.found === 'unchanged' || error.found === 'repeated') && error.code ? new ListRefused(error.code) : error;
+  });
+  if (list && reply.kind === 'failed') throw new ListRefused(reply.envelope.error.code);
+  return { request: { selection, method }, response: browserResult(reply) };
 };
 
 export function browseRecords(project: KnownSpace, filters: RecordFilters, cursor?: string): Promise<RecordBrowsePage> {
@@ -25,9 +30,10 @@ export function browseRecords(project: KnownSpace, filters: RecordFilters, curso
 export async function readRecordSummary(project: KnownSpace, address: RecordAddress): Promise<RecordSummary> {
   const { indexId, ref } = address;
   const input: ReadWork = { ref, view: 'detail' };
-  const selection = projectSelection(project, [indexId]);
   const method = body.searchCall('read_work', input, 'full');
-  const reply = browserResult(await callProject(project.id, 'search.call', { selection, method }));
+  const { selection, reply: answer } = await selectionCall(projectSelection(project, [indexId]), selection =>
+    callProject(project.id, 'search.call', { selection, method }));
+  const reply = browserResult(answer);
   const raw = fields(fields(reply).result);
   if (raw.isError === true) throw Error('The service refused this saved-record read.');
   const page = workPage(searchBody(reply), ref, 'titles_only');

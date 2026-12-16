@@ -17,6 +17,7 @@ import { browserPath } from './browserRoutes';
 import type { TreeSearch } from './browserProjectTree';
 import { workbench } from './graphicalWorkbench';
 import type { KnownSpace } from './recordBrowser';
+import { ProjectRefusal, projectScopeKey } from './projectScope';
 import { currentSession, onSessionChange } from './session';
 import { evidenceExportPages } from './WorkbenchEvidenceScreen';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
@@ -96,6 +97,8 @@ function readError(read: CitedRead): RowError {
 
 function extractFailureCause(error: unknown): { code?: string; message?: string; transport?: boolean } {
   if (!(error instanceof Error)) return {};
+  const refusal = [error, error.cause].find(value => value instanceof ProjectRefusal);
+  if (refusal) return { code: refusal.code, message: refusal.message };
   const cause = fields(error.cause);
   if (cause.transport === true) return { transport: true };
   const code = string(cause.code) || undefined;
@@ -136,10 +139,7 @@ export function BrowserSearch(props: {
     () => props.project.members.filter(member => member.roots.length > 0),
     [props.project.members],
   );
-  const scopeIdentity = JSON.stringify([
-    props.project.id, props.project.namespace, props.project.revision,
-    props.project.state, props.project.members, props.project.truncated,
-  ]);
+  const scopeIdentity = projectScopeKey(props.project);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<SearchKind>('passages');
   const [scope, setScope] = useState('');

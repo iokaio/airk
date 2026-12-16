@@ -10,6 +10,7 @@ import type { ScreenOperation, WorkbenchExportPage } from '../../../contracts-ge
 import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
 import { callProject } from '../api';
 import { body } from '../operations';
+import { catalogMoved, onCurrentSelection, refusalCode } from '../projectScope';
 import { composerIndexes, projectSelection } from '../projectSpace';
 import { composerApi } from '../composerApi';
 import { screenContextItem, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
@@ -157,7 +158,6 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
         try {
             const ids = selected ? [selected] : allMembers ? members.map(member => member.id) : [];
             if (!ids.length) throw Error('Choose a folder.');
-            const selection = projectSelection(project, ids);
             let tool: string;
             let args: Record<string, unknown>;
             let fact: AgentFactRequest | undefined;
@@ -180,20 +180,30 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
                     args = { ...args, project_ids: [project.id], index_ids: ids, member_availability: 'report' };
                 }
             }
-            const request = { selection, method: body.searchCall(tool, args, 'full') };
+            const method = body.searchCall(tool, args, 'full');
             const operation: ScreenOperation | undefined = review ? 'review_changes'
                 : covering ? 'covering_tests' : related ? 'related_code' : screen === 'map' ? 'session_map' : undefined;
             const api = composerApi(project.id, callProject);
-            const readScope = await api.scopeIdentity(selection);
-            if (!current()) return;
             const indexes = composerIndexes(project).map(index => index.id).sort();
-            const scope = operation && onContext && ids.every(id => indexes.includes(id))
-                ? JSON.stringify(indexes) === JSON.stringify(ids) ? readScope
-                    : await api.scopeIdentity(projectSelection(project, indexes)).catch(() => undefined)
-                : undefined;
-            if (!current()) return;
-            const reply = await callProject(project.id, 'search.call', request);
-            if (!current()) return;
+            const answered = await onCurrentSelection(projectSelection(project, ids), async selection => {
+                const readScope = await api.scopeIdentity(selection);
+                if (!current()) return undefined;
+                const scope = operation && onContext && ids.every(id => indexes.includes(id))
+                    ? JSON.stringify(indexes) === JSON.stringify(ids) ? readScope
+                        : await api.scopeIdentity({ ...projectSelection(project, indexes), expected_catalog_revision: selection.expected_catalog_revision }).catch(() => undefined)
+                    : undefined;
+                if (!current()) return undefined;
+                const request = { selection, method };
+                const reply = await callProject(project.id, 'search.call', request), code = refusalCode(reply);
+                if (!current()) return undefined;
+                if (catalogMoved(code)) {
+                    seen = { request, reply };
+                    throw Error(code);
+                }
+                return { selection, readScope, scope, request, reply, after: screen === 'trail' ? await api.scopeIdentity(selection) : readScope };
+            });
+            if (!answered || !current()) return;
+            const { selection, readScope, scope, request, reply } = answered;
             seen = { request, reply };
             if (reply.kind === 'no_session' || reply.kind === 'transport') {
                 throw Error(reply.kind === 'transport' ? reply.message : 'The project session changed.');
@@ -221,7 +231,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
                         ? observedTrail.index_id !== selected || observedTrail.session_id !== sessionId
                             || !Array.isArray(observedTrail.events) || !Array.isArray(observedTrail.gaps)
                         : observedTrail.reason !== 'cursor_expired' && observedTrail.reason !== 'byte_limit')
-                    || await api.scopeIdentity(selection) !== readScope) {
+                    || answered.after !== readScope) {
                     throw Error('AIRK answered for another run or folder than the one you chose. Try again.');
                 }
                 trail = result.result as TrailQueryOutcome;

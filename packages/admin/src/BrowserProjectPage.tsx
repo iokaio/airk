@@ -9,6 +9,7 @@ import { BrowserWorkbench } from './BrowserWorkbench';
 import type { BrowserConversationChoice } from './BrowserComposer';
 import { unsettledSaveLine, waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProjectScope, lastObservedIndexing, listProjects, projectHolds, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
+import { adoptProject, holdProject, PROJECT_UNCONFIRMED, projectChanges, projectScopeKey, type ProjectCheck } from './projectScope';
 import { contextItems, contextScopeNotice, type ContextChange } from '../../ui/src/workbench/contextList';
 import type { KnownSpace } from './recordBrowser';
 import { AgentSettings } from './settings';
@@ -87,12 +88,22 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const sequence = useRef(0);
   const lastScope = useRef<string>();
   const conversationChoice = useRef<BrowserConversationChoice>();
-  const lastProject = useRef<{ id: string; namespace: string }>();
+  /** The project on view. It stays the same object while its folders are the same, and then only its revision and names change. */
+  const held = useRef<KnownSpace>(), release = useRef<() => void>();
+  const [, redraw] = useState(0);
+  /** Counts the times that the person had the project read again. The file tree then starts over. */
+  const [refreshed, setRefreshed] = useState(0);
+  const reads = useRef({ mounted: true, ticket: 0, latestTicket: 0, latest: undefined as Promise<ProjectCheck> | undefined, checking: undefined as Promise<ProjectCheck> | undefined });
+  useLayoutEffect(() => () => {
+    reads.current.mounted = false;
+    reads.current.ticket++;
+    release.current?.();
+  }, []);
   useLayoutEffect(() => onSessionChange((session, end) => {
     if (end === 'logged_out') setSignedOut(true);
     else if (session?.kind === 'browser') setSignedOut(false);
     lastScope.current = undefined;
-    lastProject.current = undefined;
+    held.current = undefined;
     if (!session) conversationChoice.current = undefined;
     setWaiting({ message: false, items: 0 });
     removedAt.current.clear();
@@ -115,64 +126,99 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return () => { live = false; };
   }, [listReload]);
   const [setup, setSetup] = useState<{ params: URLSearchParams; seq: number }>();
-  useEffect(() => {
-    let live = true;
-    setProblem('');
-    setChanged(false);
-    setFoldersCheck('checking');
-    void describeProjectScope(route.space, () => { if (!live) throw Error('Cancelled.'); }).then(async project => {
-      if (!live) return;
-      // Evidence that cannot be checked against the project's folders is neither kept as checked nor thrown away.
-      if (project.state !== 'not_found' && project.revision !== null && project.members.length && !project.scope && itemsRef.current.length) {
-        throw Error('The project folders could not be read.');
-      }
-      const scope = project.state === 'not_found' ? project.id
-        : JSON.stringify([project.id, project.namespace, project.revision, project.state, project.members, project.truncated, project.scope]);
-      if (project.state === 'not_found') {
-        lastScope.current = scope;
-        lastProject.current = undefined;
-        changeItems([]);
-        setRemovedNotice('');
-      } else {
-        const sameProject = lastProject.current?.id === project.id && lastProject.current?.namespace === project.namespace;
-        lastProject.current = { id: project.id, namespace: project.namespace };
-        if (scope !== lastScope.current) {
-          lastScope.current = scope;
-          if (sameProject) {
-            const gone = { folders: 0, paths: 0, screens: 0 };
-            changeItems(itemsRef.current.filter(({ evidence: { origin, removed } }) => {
-              const place = 'index_id' in origin ? projectHolds(project, origin) : undefined;
-              if (place === 'held') return true;
-              if (!removed) gone[place === undefined ? 'screens' : place === 'file_gone' ? 'paths' : 'folders']++;
-              return false;
-            }));
-            setRemovedNotice(gone.folders || gone.paths || gone.screens ? contextScopeNotice('project', gone, waitingRef.current.message) : '');
-          } else {
+  /** The items that the project still admits. The others leave, and the notice says what changed. */
+  function changeScope(before: KnownSpace, project: KnownSpace) {
+    const gone = { folders: 0, paths: 0, screens: 0 };
+    changeItems(itemsRef.current.filter(({ evidence: { origin, removed } }) => {
+      const place = 'index_id' in origin ? projectHolds(project, origin) : undefined;
+      if (place === 'held') return true;
+      if (!removed) gone[place === undefined ? 'screens' : place === 'file_gone' ? 'paths' : 'folders']++;
+      return false;
+    }));
+    setRemovedNotice(contextScopeNotice('project', gone, waitingRef.current.message, projectChanges(before, project)));
+  }
+  /**
+   * Reads the project and takes it into the page. The newest read counts, and an earlier one ends as that one does.
+   * With `afterRefusal` a request found a newer catalog: the page stays as it is until this read says otherwise.
+   */
+  function readProject(space: string, afterRefusal = false): Promise<ProjectCheck> {
+    const ticket = ++reads.current.ticket, session = currentSession();
+    const check = () => { if (!reads.current.mounted || ticket !== reads.current.ticket || session !== currentSession()) throw Error('Cancelled.'); };
+    const work: Promise<ProjectCheck> = (async () => {
+      try {
+        const project = await describeProjectScope(space, check);
+        check();
+        // Evidence that cannot be checked against the project's folders is neither kept as checked nor thrown away.
+        if (project.state !== 'not_found' && project.revision !== null && project.members.length && !project.scope && (afterRefusal || itemsRef.current.length)) {
+          throw Error('The project folders could not be read.');
+        }
+        setProblem('');
+        setFoldersCheck(undefined);
+        if (project.state === 'not_found') {
+          held.current = undefined;
+          lastScope.current = project.id;
+          changeItems([]);
+          setRemovedNotice('');
+          setObservation(project);
+          return 'gone';
+        }
+        const before = held.current?.id === project.id && held.current.namespace === project.namespace ? held.current : undefined;
+        const found = before ? adoptProject(before, project) : 'changed';
+        if (found === 'changed') {
+          if (before) changeScope(before, project);
+          else {
             changeItems([]);
             setRemovedNotice('');
           }
-        }
-      }
-      setObservation(project);
-      setFoldersCheck(undefined);
-      if (project.state === 'not_found') return;
-      rememberProject(project.id);
-      try {
-        const next = await locationStamps(project);
-        if (!live) return;
-        const key = 'airk.browser.locations.' + project.id;
-        const previous = fields(JSON.parse(localStorage.getItem(key) ?? '{}'));
-        setChanged(Object.entries(next).some(([id, digest]) => typeof previous[id] === 'string' && previous[id] !== digest));
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch { /* Current locations remain available when preferences cannot be read. */ }
-    }).catch(error => {
-      if (live) {
+          held.current = project;
+          lastScope.current = projectScopeKey(project);
+          release.current = holdProject(project, () => checkAgain(project));
+          setObservation(project);
+        } else redraw(value => value + 1);
+        if (!afterRefusal) setRefreshed(value => value + 1);
+        rememberProject(project.id);
+        void noteLocations(project, check);
+        return found;
+      } catch (error) {
+        // A newer read took this one's place.
+        if (ticket !== reads.current.ticket && reads.current.latestTicket > ticket) return reads.current.latest!;
+        try { check(); } catch { return 'unconfirmed'; }
         // A project that is already on view stays, with its search and the message in progress.
-        setProblem(workbenchReadProblem(error, 'opening this project'));
+        setProblem(afterRefusal ? PROJECT_UNCONFIRMED : workbenchReadProblem(error, 'opening this project'));
         setFoldersCheck('failed');
+        return 'unconfirmed';
       }
-    });
-    return () => { live = false; };
+    })();
+    Object.assign(reads.current, { latest: work, latestTicket: ticket });
+    return work;
+  }
+  /** One read answers all the requests that fail together. */
+  async function checkAgain(project: KnownSpace): Promise<ProjectCheck> {
+    const { checking } = reads.current;
+    if (checking) {
+      const found = await checking;
+      // That read can be older than the change that refused this request.
+      if (found !== 'unchanged') return found;
+    }
+    if (held.current !== project) return 'changed';
+    return reads.current.checking ??= readProject(project.id, true).finally(() => { reads.current.checking = undefined; });
+  }
+  async function noteLocations(project: KnownSpace, check: () => void) {
+    try {
+      const next = await locationStamps(project);
+      check();
+      const key = 'airk.browser.locations.' + project.id;
+      const previous = fields(JSON.parse(localStorage.getItem(key) ?? '{}'));
+      setChanged(Object.entries(next).some(([id, digest]) => typeof previous[id] === 'string' && previous[id] !== digest));
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch { /* Current locations remain available when preferences cannot be read. */ }
+  }
+  useEffect(() => {
+    setProblem('');
+    setChanged(false);
+    setFoldersCheck('checking');
+    void readProject(route.space);
+    return () => { reads.current.ticket++; };
   }, [route.space, reload]);
 
   useEffect(() => {
@@ -279,11 +325,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (live && currentSession() === session) setIndexing({ project, failed: true });
     });
     return () => { live = false; };
-  }, [project, projectOverview, setup, indexingAttempt]);
+  }, [project, refreshed, projectOverview, setup, indexingAttempt]);
   const lastIndexing = indexing?.project === project ? indexing : undefined;
   const chooseIndex = (root?: string) => setSetup({ params: new URLSearchParams(root ? { root } : {}), seq: ++sequence.current });
   const hidden = items.some(item => !item.evidence.removed);
-  const reloadProject = <button type="button" class="secondary" onClick={readAgain}>{hidden ? 'Check again' : 'Reload project'}</button>;
+  const reloadProject = <button type="button" class="secondary" onClick={readAgain}>{hidden || problem === PROJECT_UNCONFIRMED ? 'Check again' : 'Reload project'}</button>;
   const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
   const waitingText = switchTarget && project ? (
     waiting.runningAgent
@@ -379,7 +425,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     : !project ? undefined
     : route.view === 'logs' ? { title: 'Logs', content: <>
       <p><a href={browserPath({ space, area: 'manage', view: 'overview' })}>Back to {project.name}</a></p>
-      <Logs key={space + ':' + project.namespace + ':' + project.revision + ':' + logBookmark.seq}
+      <Logs key={space + ':' + lastScope.current + ':' + refreshed + ':' + logBookmark.seq}
         project={project} initialIndexId={logBookmark.index} target={{ job: logBookmark.job }} />
     </> }
     : route.view === 'agents' ? { title: 'Agent sessions', content: <AgentTrailSessions project={project} /> }
@@ -442,9 +488,9 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     <p>Run <code>airk open</code> to open AIRK again.</p>
   </main>;
   if (project) {
-    return <BrowserWorkbench key={project.id} conversationChoice={conversationChoice} scopeKey={lastScope.current!} notice={scopeNotice} route={route} project={project} items={items}
+    return <BrowserWorkbench key={project.id} conversationChoice={conversationChoice} scopeKey={lastScope.current!} refreshed={refreshed} notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
-      onWaiting={setWaiting} onChanged={readAgain} foldersCheck={foldersCheck}
+      onWaiting={setWaiting} foldersCheck={foldersCheck}
       onContext={keepExcerpt} updateItem={updateItem} forgetRemoved={forgetRemoved}
       removedSince={(key, asked) => (removedAt.current.get(key) ?? -1) > asked}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {

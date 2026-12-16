@@ -6,6 +6,7 @@ import { body, isCatalogId, isDigest, isIncarnation, OPS } from './operations';
 import { TERMS } from '../../ui/src/terms';
 import { array, absoluteRoot, fields, string } from '../../ui/src/workbench/search';
 import { projectId } from './browserRoutes';
+import { onCurrentProject } from './projectScope';
 
 export type ProjectFolder = { id: string; path: string; missing: boolean };
 export type ProjectMember = { id: string; name: string; state: 'catalogued' | 'unindexed' | 'missing'; roots: ProjectFolder[] };
@@ -194,12 +195,13 @@ export async function lastObservedIndexing(project: Exclude<ProjectSpace, { stat
   const window = 32;
   for (const member of project.members.filter(row => row.state === 'catalogued')) {
     check();
-    const response = await call(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: member.id }, project.revision));
+    const { revision, response } = await onCurrentProject(project.id, project.revision, async revision =>
+      ({ revision, response: browserResult(await call(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: member.id }, revision))) }));
     check();
-    const detail = fields(fields(browserResult(response)).detail);
+    const detail = fields(fields(response).detail);
     const item = fields(detail.item), value = fields(item.value);
     const binding = fields(value.backing).binding;
-    if (detail.namespace !== project.namespace || detail.revision !== project.revision || item.kind !== 'index'
+    if (detail.namespace !== project.namespace || detail.revision !== revision || item.kind !== 'index'
         || value.id !== member.id || typeof binding !== 'string' || !isDigest(binding)) {
       throw Error('The index changed while AIRK checked its recent jobs.');
     }

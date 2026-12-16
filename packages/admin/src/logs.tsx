@@ -8,6 +8,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { Complete, IndexSelect, ProblemLine, StorageProblem, useIndexes, type LogTarget } from './activity';
 import { call, callProject } from './api';
 import { browserPath, INDEX_LIBRARY, managementBookmark } from './browserRoutes';
+import { catalogMoved, onCurrentProject, refusalCode } from './projectScope';
 import { projectsForIndex, type KnownProject } from './projectSpace';
 import { body, isDigest, OPS } from './operations';
 import { Panel, resultOf, useCall } from './render';
@@ -57,14 +58,17 @@ export function Logs({ target, project, initialIndexId, onTargetChange }: { targ
   useEffect(() => {
     if (!member || !project || !session) return;
     let current = true;
-    const input = body.catalogDetail({ kind: 'index', id: member.id }, project.revision);
-    void call(OPS.catalogDetail, input).then(reply => {
+    void onCurrentProject(project.id, project.revision, async revision => {
+      const reply = await call(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: member.id }, revision)), code = refusalCode(reply);
+      if (catalogMoved(code)) throw Error(code);
+      return { revision, reply };
+    }).then(({ revision, reply }) => {
       if (!current || currentSession() !== session) return;
       const result = reply.kind === 'ok' ? reply.envelope.result as {
         detail?: { namespace?: string; revision?: number; item?: { kind?: string; value?: { id?: string; backing?: { binding?: string } } } };
       } : undefined;
       const detail = result?.detail, item = detail?.item;
-      const binding = detail?.namespace === project.namespace && detail?.revision === project.revision
+      const binding = detail?.namespace === project.namespace && detail?.revision === revision
         && item?.kind === 'index' && item.value?.id === member.id ? item.value.backing?.binding : undefined;
       setLookup({ id: member.id, owner: session, binding: typeof binding === 'string' && isDigest(binding) ? binding : undefined });
     }, () => { if (current && currentSession() === session) setLookup({ id: member.id, owner: session }); });

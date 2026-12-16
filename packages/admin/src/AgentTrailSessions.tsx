@@ -7,6 +7,7 @@ import { fields } from '../../ui/src/workbench/search';
 import { callProject } from './api';
 import { recordId } from './browserRoutes';
 import { body } from './operations';
+import { selectionCall } from './projectScope';
 import { browserResult, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { searchBody } from './searchScope';
@@ -48,9 +49,9 @@ export function AgentTrailSessions({ project, indexId, selectedSessionId, onSele
     setLoading(true);
     setProblem(false);
     try {
-      const selection = projectSelection(project, [index]);
       const method = body.searchCall('workbench_trail_sessions', after ? { after } : {}, 'full');
-      const response = await callProject(project.id, 'search.call', { selection, method });
+      const { selection, reply: response } = await selectionCall(projectSelection(project, [index]), selection =>
+        callProject(project.id, 'search.call', { selection, method }));
       if (!active()) return;
       const result = searchBody(browserResult(response));
       if (result.schema !== 'airk.workbench.trail-sessions/1' || result.index_id !== index
@@ -67,10 +68,13 @@ export function AgentTrailSessions({ project, indexId, selectedSessionId, onSele
         let at: number | undefined;
         if (observations.length < 8) {
           const read = body.searchCall('trail_query', { session: id, capture: 'outline', limit: 1 }, 'full');
-          const reply = await callProject(project.id, 'search.call', { selection, method: read });
+          // The time is an extra. A session that this scope cannot open keeps its number.
+          const observed = await selectionCall(selection, selection => callProject(project.id, 'search.call', { selection, method: read }))
+            .catch(error => ({ selection, reply: undefined, refused: error instanceof Error ? error.message : String(error) }));
           if (!active()) return;
-          observations.push({ selection, method: read, reply });
-          if (reply.kind === 'ok') {
+          observations.push({ method: read, ...observed });
+          const { reply } = observed;
+          if (reply?.kind === 'ok') {
             const trail = fields(searchBody(reply.envelope.result).result);
             const event = Array.isArray(trail.events) ? fields(fields(trail.events[0]).row) : {};
             const time = event.observed_at_ms ?? fields(event.event).observed_unix_ms;

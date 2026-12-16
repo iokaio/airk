@@ -18,10 +18,11 @@ import { AGENT_CATALOG } from '../../contracts-gen/i3.agent-catalog';
 import { agentDisplayName } from '../../ui/src/workbench/roleSurface';
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
-import { composerApi, MAX_REQUEST_BYTES, RequestTooLarge, type ComposerClient, type TurnObservation } from './composerApi';
+import { composerApi, previewScope, MAX_REQUEST_BYTES, RequestTooLarge, type ComposerClient, type TurnObservation } from './composerApi';
 import { readableFolderPath } from './folderPicker';
 import { copyCommand as copyText, workbenchPresentation } from './WorkbenchPresentation';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, withTurn, WorkbenchStreamGap, type Transcript } from './composeEvents';
+import { catalogMoved, checkProject, onCurrentSelection, ProjectRefusal, projectScopeKey } from './projectScope';
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotWarningText } from '../../ui/src/workbench/disposition';
 
@@ -64,7 +65,9 @@ function workbenchRefusal(code: string): string {
   }
 }
 
-const projectChanged = (code: string | undefined) => code === 'workbench_scope_changed' || code === 'catalog_revision_changed';
+const FOLDERS_CHANGED = workbenchRefusal('workbench_scope_changed');
+const PREVIEW_AGAIN = 'Nothing was sent. The list of projects in AIRK changed after the preview, and the folders of this project are the same. Check the new preview, then press Send.';
+const SEND_REFUSED = 'Nothing was sent. AIRK refused the preview, although the folders of this project did not change. Preview again before you send.';
 
 /** A refusal that names only its code becomes a sentence. */
 function problemText(error: unknown, fallback: string): string {
@@ -107,8 +110,6 @@ export function BrowserComposer(props: {
   /** Opens the one list of evidence, at its top or at an item. */
   viewEvidence(): void; openItem(key: string): void;
   onOverLimit(over: ContextOverLimit | undefined): void;
-  /** The service refused the turn, because the folders of the project are no longer the ones on this page. */
-  onProjectChanged(): void;
   /** The page beside the conversation has the primary action. */
   quiet?: boolean;
   reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
@@ -130,9 +131,9 @@ export function BrowserComposer(props: {
   /** The agent of each earlier message, in the order of `history`. */
   const historyAgents = useRef<string[]>([]);
   const sentWork = useRef<{click:string;folder:string}>();
-  const sentPacket = useRef<FrozenContext>();
+  const sentPacket = useRef<FrozenContext>(), sentScope = useRef<string>();
   const historyScope = useRef<string>();
-  const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
+  const selectedScope = props.scopeKey ?? projectScopeKey(project);
   const liveScope = useRef(selectedScope);
   // A person who leaves a page and comes back is on another visit, also when the address is the same.
   const livePlace = useRef(props.place), visit = useRef(0);
@@ -251,6 +252,7 @@ export function BrowserComposer(props: {
     setCurating(false);
     historyScope.current = undefined;
     sentPacket.current = undefined;
+    sentScope.current = undefined;
     sentWork.current = undefined;
     sentPrompt.current = '';
     setTranscript(emptyTranscript);
@@ -501,9 +503,11 @@ export function BrowserComposer(props: {
     try { await work(); }
     catch (error) {
       if (!mounted.current) return;
-      const why = problemText(error, 'The helper request failed.');
+      // The page has taken the new folders, and its notice names them. What to do with the draft stays on view with it.
+      const changed = error instanceof ProjectRefusal && error.found === 'changed';
+      const why = changed ? FOLDERS_CHANGED : problemText(error, 'The helper request failed.');
       setProblem(why);
-      if (projectChanged(refusalOf(error))) { rereadFor.current = why; props.onProjectChanged(); }
+      if (changed) rereadFor.current = why;
     }
     finally {
       locked.current = false;
@@ -511,7 +515,8 @@ export function BrowserComposer(props: {
     }
   }
 
-  function prepare() {
+  /** `because` says why the page prepares a message again that the person had sent. */
+  function prepare(because?: string) {
     if (!props.visible || !client || !helper || !readiness.preview || locked.current) return;
     revision.current++;
     setPreview(undefined);
@@ -524,9 +529,8 @@ export function BrowserComposer(props: {
     const draftItems = [...items], from = visit.current;
     void action(async () => {
       try {
-        const selection = projectSelection(project, indexes.map(index => index.id).sort());
-        const next = await api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
-          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat || !context ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check);
+        const next = await onCurrentSelection(projectSelection(project, indexes.map(index => index.id).sort()), selection => api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
+          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat || !context ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check));
         if (next.outcome.status === 'blocked') {
           props.onReview?.(undefined);
           setProblem(blockedPreviewMessage(next.outcome));
@@ -542,6 +546,7 @@ export function BrowserComposer(props: {
           return;
         }
         setPreview(next);
+        if (because) setProblem(because);
         setTab('Conversation');
         props.onReview?.({
           preview: next, prompt: draftPrompt, history: draftHistory, instruction: draftInstruction,
@@ -564,7 +569,7 @@ export function BrowserComposer(props: {
     const exact: BrowserTurnAddress = {
       owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
     };
-    const frozen = freezeContext(preview, exact);
+    const frozen = freezeContext(preview, exact), previewed = previewScope(preview);
     const workingDirectory = preview.binding.working_directory;
     const sendingEpoch = scopeEpoch.current, sendingRevision = revision.current;
     void action(async () => {
@@ -576,17 +581,27 @@ export function BrowserComposer(props: {
         if (sendingRevision === revision.current && sendingEpoch === scopeEpoch.current) setSnapshotWarnings(sent.sources);
         return;
       }
+      const found = sent.status === 'refused' && catalogMoved(sent.code) ? await checkProject(project.id, previewed?.revision ?? project.revision) : undefined;
+      if (!mounted.current) return;
+      if (found === 'same' && sendingRevision === revision.current) {
+        // A refused Send is never repeated. A preview only reads, so the page makes the new one, and the person sends it.
+        invalidate();
+        setPreviewAgain(value => value + 1);
+        return;
+      }
       if (sendingRevision === revision.current) invalidate(true);
       setStale(false);
       if (sent.status === 'refused') {
-        const why = workbenchRefusal(sent.code);
+        const why = found === 'changed' ? FOLDERS_CHANGED : found === 'unconfirmed' ? 'Nothing was sent. ' + new ProjectRefusal(found, undefined).message
+          : found ? SEND_REFUSED : workbenchRefusal(sent.code);
         setProblem(why);
-        if (projectChanged(sent.code)) { rereadFor.current = why; props.onProjectChanged(); }
+        if (found === 'changed') rereadFor.current = why;
         return;
       }
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
       sentPacket.current = sameScope ? frozen : undefined;
+      sentScope.current = sameScope ? previewed?.readScope : undefined;
       sentWork.current = sameScope && !helpChat ? {click:exact.click_id,folder:workingDirectory} : undefined;
       sentPrompt.current = sameScope ? prompt : '';
       sentAgent.current = agentDisplayName(client.id);
@@ -599,6 +614,9 @@ export function BrowserComposer(props: {
       if (sent.status === 'unknown') setHint('Send is unconfirmed. Check the current turn status.');
     });
   }
+
+  const [previewAgain, setPreviewAgain] = useState(0);
+  useEffect(() => { if (previewAgain) prepare(PREVIEW_AGAIN); }, [previewAgain]);
 
   /** What became of an answer or of Stop matters only while the turn goes on. */
   const ended = () => liveTranscript.current.turn?.phase === 'terminal';
@@ -717,7 +735,7 @@ export function BrowserComposer(props: {
   const waitingDraft = waitingMessage || waitingItems > 0, waitingPermission = transcript.permissions.length > 0;
   useLayoutEffect(() => { props.onWaiting?.({ draft: waitingDraft, permission: waitingPermission, message: waitingMessage, items: waitingItems, runningAgent }); }, [waitingDraft, waitingPermission, waitingMessage, waitingItems, runningAgent]);
 
-  const recorded = useTurnActivity({ project, address: address && transcript.turn && sameScope ? address : undefined, packet: () => sentPacket.current,
+  const recorded = useTurnActivity({ project, address: address && transcript.turn && sameScope ? address : undefined, sent: () => ({ packet: sentPacket.current, readScope: sentScope.current }),
     scope: selectedScope, state: observe + '/' + phase, progress: transcript.through, running: inFlight });
   const toolActivity: ConversationActivity | undefined = address && transcript.turn && sameScope ? {
     rows: recorded.page?.rows, more: recorded.more, notices: recorded.page?.notices ?? [], notice: recorded.notice, sent: recorded.sent,
@@ -734,7 +752,7 @@ export function BrowserComposer(props: {
     {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
     {hint ? <p role="status">{hint}</p> : null}
     {failure && sameScope ? workbench.AgentFailure(failure, <AgentRecovery failure={failure} />, phase === 'uncertain',
-      { disabled: busy || !readiness.preview, run: prepare }) : null}
+      { disabled: busy || !readiness.preview, run: () => prepare() }) : null}
   </section>;
 
   const screens = included.filter(item => 'screen_context' in item.evidence.origin).length;
@@ -824,7 +842,7 @@ export function BrowserComposer(props: {
     ],
     problem,
     viewEvidence: reviewingNow ? undefined : props.viewEvidence,
-    send: { readiness, quiet: props.quiet, preparing, busy, changedSources: snapshotWarnings.length > 0, prepare, send },
+    send: { readiness, quiet: props.quiet, preparing, busy, changedSources: snapshotWarnings.length > 0, prepare: () => prepare(), send },
     running: inFlight ? { stop: () => void stop(), check: { checking: checkingTurn, busy, run: () => { setHint(''); setObserve(value => value + 1); } } } : undefined,
   })}</div>;
 }

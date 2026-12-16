@@ -86,6 +86,8 @@ test('a changed scope says what left, why, and whether a message was kept', () =
   assert.equal(contextScopeNotice('window', none, true), "The window's folders changed. Your message was kept.");
   assert.equal(contextScopeNotice('window', { folders: 2, paths: 0, screens: 0 }, true),
     "The window's folders changed. Your message was kept; 2 context items from the old folders were removed.");
+  assert.equal(contextScopeNotice('project', none, true, 'Removed: notes.'),
+    'The folders of this project changed. Removed: notes. Your message was kept. Search again.');
   assert.equal(contextScopeNotice('project', { folders: 0, paths: 1, screens: 0 }, false),
     'The folders of this project changed. 1 context item was removed because the project no longer includes its file.');
   assert.equal(contextScopeNotice('project', { folders: 1, paths: 2, screens: 1 }, true),

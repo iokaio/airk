@@ -332,14 +332,14 @@ test('a passage that is being added arrives after another search, Type or Scope 
       await arrive(2);
       await user.see(COUNTED(4));
 
-      // Another revision of the project that still has the folder takes the passage too.
+      // Another revision of the project with the same folders keeps the results (decision 155) and takes the passage too.
       await user.press(MENU_ENTRY('Search'));
       await user.press(IN_ROW(1, '+ Add to context'));
       await user.see(IN_ROW(1, 'Adding…'));
       revision = 8;
       await refreshProject(user, () => described);
       await user.press(MENU_ENTRY('Search'));
-      await user.see(`${ROWS}.length === 0`);
+      await user.see(`${ROWS}.length === 32 && !!${IN_ROW(1, 'Adding…')}`);
       await arrive(1);
       await user.see(COUNTED(5));
       assert.equal(await browser.evaluate(SAYS('Not added to context')), false);

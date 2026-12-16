@@ -34,7 +34,7 @@ export function confirmedDisposition(project: string, request: ProjectDispositio
 import type { ContextDraft, IndexedRoot, SearchState } from './contracts';
 
 export const CONTEXT_FULL: string;
-export function contextScopeNotice(scope: 'window' | 'project', gone: { folders: number; paths: number; screens: number }, messageKept: boolean): string;
+export function contextScopeNotice(scope: 'window' | 'project', gone: { folders: number; paths: number; screens: number }, messageKept: boolean, changes?: string): string;
 export interface DraftChange { items: ContextDraft[]; outcome: 'added' | 'present' | 'restored' | 'removed' | 'full' | 'missing'; forgotten?: ContextDraft }
 export const draftItems: {
     room(items: readonly ContextDraft[], id: string): boolean;

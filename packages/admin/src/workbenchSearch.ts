@@ -7,6 +7,7 @@ import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type Evidence
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
 import { composerIndexes, projectSelection } from './projectSpace';
+import { catalogMoved, onCurrentProject, onCurrentSelection, ProjectRefusal, refusalCode } from './projectScope';
 import type { KnownSpace } from './recordBrowser';
 import { browse, parentOf } from './folderPicker';
 import { itemOf } from './catalogRequests';
@@ -62,8 +63,15 @@ function resultOf(result: CallResult) {
 
 const itemKinds = { memberships: 'membership', sources: 'source' } as const;
 
-async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchScope> {
-  const { namespace, revision } = project;
+const PROJECT_MOVED = 'The folders of this project changed. Refresh the project, then try again.';
+/** An answer for another revision than the one that was named. The page then reads its project again. */
+const movedCatalog = (message: string) => Error(message, { cause: { code: 'catalog_revision_changed' } });
+
+const catalog = (port: BrowserPort, project: KnownSpace, check: CheckCurrent, selectedIndex?: string) =>
+  onCurrentProject(project.id, project.revision, revision => catalogAt(revision, port, project, check, selectedIndex));
+
+async function catalogAt(revision: number | null, port: BrowserPort, project: KnownSpace, check: CheckCurrent, selectedIndex?: string): Promise<WorkbenchScope> {
+  const { namespace } = project;
   if (revision === null) throw Error('AIRK could not read the folders of this project. Refresh the project.');
   const list = async (kind: keyof typeof itemKinds, indexId?: string) => {
     const rows = [], seen = new Set<string>();
@@ -73,9 +81,7 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
       const reply = await port(OPS.catalogPage, body.catalogPage(kind, kind === 'sources' ? { indexId } : { projectId: project.id }, after, revision));
       check();
       const page = fields(resultOf(reply).page);
-      if (page.namespace !== namespace || page.revision !== revision || !Array.isArray(page.items)) {
-        throw Error('The folders of this project changed. Refresh the project, then try again.');
-      }
+      if (page.namespace !== namespace || page.revision !== revision || !Array.isArray(page.items)) throw movedCatalog(PROJECT_MOVED);
       for (const value of page.items) {
         const item = itemOf(value);
         if (!item || item.kind !== itemKinds[kind]) throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
@@ -113,9 +119,7 @@ async function catalog(port: BrowserPort, project: KnownSpace, check: CheckCurre
     check();
     const detail = fields(resultOf(reply).detail), item = itemOf(detail.item);
     if (detail.namespace !== namespace || detail.revision !== revision || item?.kind !== 'index'
-        || item.value.id !== indexId || item.value.tombstone !== false) {
-      throw Error('The folders of this project changed. Refresh the project, then try again.');
-    }
+        || item.value.id !== indexId || item.value.tombstone !== false) throw movedCatalog(PROJECT_MOVED);
     const value = item.value, name = string(value.name) || member.name, backing = fields(value.backing);
     const primaryRoot = absoluteRoot(backing.root), collection = string(backing.collection);
     if (!primaryRoot || !collection) {
@@ -355,7 +359,16 @@ export function withOutlines(pages: WorkbenchSearchResult, outlined: WorkbenchSe
 export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
   let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
 
+  /** A read that a newer catalog refused goes out again when the folders are the same. Only the last packet is retained. */
   const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
+      check: CheckCurrent, retain: (packet: NativePacket) => void,
+      scoring?: (value: WorkbenchSearchScoring | undefined) => void, materialized = false) => {
+    let last: NativePacket | undefined;
+    try {
+      return await onCurrentSelection(selection, current => readAt(current, tool, args, check, packet => { last = packet; }, scoring, materialized));
+    } finally { if (last) retain(last); }
+  };
+  const readAt = async (selection: Selection, tool: string, args: Record<string, unknown>,
       check: CheckCurrent, retain: (packet: NativePacket) => void,
       scoring?: (value: WorkbenchSearchScoring | undefined) => void, materialized = false) => {
     check();
@@ -385,7 +398,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           || !/^[0-9a-f]{64}$/.test(string(raw.scope_identity)) || !/^[0-9a-f]{64}$/.test(string(selected.identity))
           || !sameIds(selected.project_ids,selection.project_ids,'prj_') || !sameIds(selected.index_ids,selection.index_ids,'idx_')
           || raw.catalog_revision !== selection.expected_catalog_revision || observation.catalog_revision !== selection.expected_catalog_revision) {
-        throw Error('The folders of this project changed. Refresh the project, then search again.');
+        throw movedCatalog('The folders of this project changed. Refresh the project, then search again.');
       }
       retain({ operation: tool, request, response: reply });
       return raw;
@@ -514,37 +527,41 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     };
   }
 
-  return {
-    async treeWatch(check:CheckCurrent) {
-      const ids=composerIndexes(project).map(row=>row.id).sort();
-      const states: Record<string,string>={};
-      if(!ids.length)return states;
-      const selection=projectSelection(project,ids), cursors=new Set<string>();
-      let cursor:string|undefined, identity:string|undefined;
-      for(let n=0;n<128;n++) {
-        const raw=await read(selection,'airk_query_scope',{view:'indexes',project_id:project.id,include_watch:true,
-          limit:32,max_bytes:32768,...(cursor && {cursor})},check,()=>{});
-        const selected=fields(raw.selection);
-        const observed=JSON.stringify([raw.scope_identity,selected.identity,fields(selected.selection).scope_identity]);
-        if(raw.view!=='indexes' || !Array.isArray(raw.items) || (identity && identity!==observed))
-          throw Error('The folders of this project changed while they were checked. Refresh the tree.');
-        identity=observed;
-        for(const value of raw.items) {
-          const row=fields(value), index=string(row.index_id), member=fields(fields(row.membership).membership);
-          const label=watchLabel(row.watch_state);
-          if(!ids.includes(index) || member.index_id!==index || member.project_id!==project.id || Object.hasOwn(states,index) || !label)
-            throw Error('AIRK gave an answer about another folder. Refresh the tree.');
-          states[index]=label;
-        }
-        if(raw.truncated===false && raw.cursor===null) {
-          if(Object.keys(states).length!==ids.length)throw Error('AIRK did not answer about every folder. Refresh the tree.');
-          return states;
-        }
-        cursor=string(raw.cursor);
-        if(!cursor || cursors.has(cursor))throw Error('Watch status is incomplete. Refresh the tree.');
-        cursors.add(cursor);
+  async function treeWatchAt(selection: Selection, ids: string[], check: CheckCurrent) {
+    const states: Record<string,string>={}, cursors=new Set<string>();
+    let cursor:string|undefined, identity:string|undefined;
+    for(let n=0;n<128;n++) {
+      const raw=await readAt(selection,'airk_query_scope',{view:'indexes',project_id:project.id,include_watch:true,
+        limit:32,max_bytes:32768,...(cursor && {cursor})},check,()=>{});
+      const selected=fields(raw.selection);
+      const observed=JSON.stringify([raw.scope_identity,selected.identity,fields(selected.selection).scope_identity]);
+      if(raw.view!=='indexes' || !Array.isArray(raw.items) || (identity && identity!==observed))
+        throw Error('The folders of this project changed while they were checked. Refresh the tree.');
+      identity=observed;
+      for(const value of raw.items) {
+        const row=fields(value), index=string(row.index_id), member=fields(fields(row.membership).membership);
+        const label=watchLabel(row.watch_state);
+        if(!ids.includes(index) || member.index_id!==index || member.project_id!==project.id || Object.hasOwn(states,index) || !label)
+          throw Error('AIRK gave an answer about another folder. Refresh the tree.');
+        states[index]=label;
       }
-      throw Error('This project has more folders than this page can check.');
+      if(raw.truncated===false && raw.cursor===null) {
+        if(Object.keys(states).length!==ids.length)throw Error('AIRK did not answer about every folder. Refresh the tree.');
+        return states;
+      }
+      cursor=string(raw.cursor);
+      if(!cursor || cursors.has(cursor))throw Error('Watch status is incomplete. Refresh the tree.');
+      cursors.add(cursor);
+    }
+    throw Error('This project has more folders than this page can check.');
+  }
+
+  return {
+    async treeWatch(check: CheckCurrent): Promise<Record<string, string>> {
+      const ids=composerIndexes(project).map(row=>row.id).sort();
+      // The pages of one list belong to one revision, so a newer catalog starts the list over.
+      if (!ids.length) return {};
+      return onCurrentSelection(projectSelection(project,ids), selection => treeWatchAt(selection,ids,check));
     },
     async captureEvidence(check: CheckCurrent) {
       const scope = await catalog(port, project, check);
@@ -570,7 +587,11 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     },
 
     async indexingJob(indexId: string, check: CheckCurrent): Promise<string | undefined> {
-      const detailReply = await port(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: indexId }, project.revision));
+      const detailReply = await onCurrentProject(project.id, project.revision, async revision => {
+        const reply = await port(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: indexId }, revision)), code = refusalCode(reply);
+        if (catalogMoved(code)) throw Error(code);
+        return reply;
+      });
       check();
       if (detailReply.kind !== 'ok') return undefined;
       const detail = fields(fields(detailReply.envelope.result).detail);
@@ -642,7 +663,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           indexId: index.id, name: index.name, kind: coverageKind, state: 'unavailable' as const, reasons: [reason],
         })));
         result.partial = true;
-        throw searchFailureError(reason, error instanceof Error ? error.cause : undefined, result);
+        throw searchFailureError(reason, error instanceof ProjectRefusal ? error : error instanceof Error ? error.cause : undefined, result);
       }
       const { cursor, rest, cut } = pageLimits(raw);
       if (rest) Object.assign(result, { rest, cut, partial: true });
