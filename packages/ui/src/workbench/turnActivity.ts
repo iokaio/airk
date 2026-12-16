@@ -11,7 +11,7 @@ export function turnState(turn: WorkbenchTurnSnapshot): string {
     case 'admitted': {
       const adapter = turn.receipt.adapter_id;
       if (turn.vendor_session_id && (adapter === 'copilot' || adapter === 'grok' || adapter === 'agy')) {
-        return 'Waiting for agent · delivery unconfirmed';
+        return 'Waiting for the first reply';
       }
       return adapter === 'agy' ? 'Starting Antigravity...' : 'Starting';
     }

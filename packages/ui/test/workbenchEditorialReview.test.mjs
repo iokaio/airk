@@ -87,7 +87,7 @@ test('ACP turns show unconfirmed delivery after startup and before agent activit
     const turn={phase:'admitted',receipt:{adapter_id},vendor_session_id:null};
     assert.equal(turnState(turn),adapter_id==='agy'?'Starting Antigravity...':'Starting');
     const ready={...turn,vendor_session_id:'ready'};
-    assert.equal(turnState(ready),'Waiting for agent · delivery unconfirmed');
+    assert.equal(turnState(ready),'Waiting for the first reply');
     assert.equal(turnState({...ready,phase:'acknowledged'}),'Message received');
     assert.equal(turnState({...ready,phase:'terminal',terminal_kind:'refused'}),'Refused');
   }

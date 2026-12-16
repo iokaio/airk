@@ -3159,7 +3159,7 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
     let phase = match turn.phase {
         WorkbenchTurnPhase::Admitted if starting_antigravity(turn) => "Starting Antigravity...",
         WorkbenchTurnPhase::Admitted if waiting_for_acp_reply(turn) => {
-            "Waiting for agent · delivery unconfirmed"
+            "Waiting for the first reply"
         }
         WorkbenchTurnPhase::Admitted => "Turn admitted",
         WorkbenchTurnPhase::Acknowledged => "Turn acknowledged",
