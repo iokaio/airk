@@ -23,7 +23,7 @@ The driver and the checker wrote none of the 1.9.1 code, so they review it witho
 | 1 | Code and test plan review | All planned work landed, one frozen commit | Reviewed areas, issues, changes to the test plans |
 | 2 | Fix confirmed release problems | Step 1 | Landed fixes with tests |
 | 3 | Survey, missing scenarios, project protection tool, one trial per surface | Step 2, a private test build | Frozen catalog and survey table |
-| 4 | Build and sign the candidate | Step 3, a version number from the owner | Installer, portable ZIP and VS Code extension |
+| 4 | Build and sign the candidate | Step 3, the next patch number ([decision 151](../../campaigns/workbench-v2/decisions.md)) | Installer, portable ZIP and VS Code extension |
 | 5 | Run the scenarios on Windows | Step 4, the owner's answers below | Verdicts and issues |
 | 6 | Fix issues in groups and retest on a new candidate | Step 5 | Closed issues |
 | 7 | Main path on Linux and macOS | Step 6 | Verdicts, or a named gap |
