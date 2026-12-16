@@ -67,7 +67,7 @@ enum Command {
     },
     /// Installed-runtime lifecycle: location, inspect, ensure, start, login, uninstall, inventory, purge and repair.
     ///
-    /// The VS Code extension uses these; headless experiments can instead run `airk serve` from a local build.
+    /// For headless development, see Running AIRK headless (docs/headless-cli.md in the repository).
     Runtime {
         #[command(subcommand)]
         action: airk_cli::runtime_install::RuntimeCommand,

@@ -80,6 +80,22 @@ fn a_bare_private_role_selector_is_refused() {
 }
 
 #[test]
+fn service_long_help_names_the_actual_foreground_role() {
+    let (_folder, service) = lone_airk();
+    let help = Command::new(service)
+        .args(["__airk_role", "setup-interim", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        text.contains("airksvc __airk_role service-foreground --runtime-dir"),
+        "{text}"
+    );
+    assert!(!text.contains("airk serve --runtime-dir"), "{text}");
+}
+
+#[test]
 fn the_interim_selector_reaches_only_the_pre_split_operations() {
     let (_folder, airk) = lone_airk();
     // U93: runtime/setup/uninstall/host/service legacy remain behind it;
