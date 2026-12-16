@@ -26,7 +26,7 @@ test('the README opens with the Requires AIRK Service section', () => {
 test('the 1.9 listing explains manual VSIX installation and the shared editor views', () => {
     assert.match(README, /Extensions\*\*, then \*\*…\*\* and \*\*Install from VSIX…\*\*/);
     assert.ok(README.includes('code --install-extension airk-1.9.0.vsix'));
-    assert.ok(README.includes('code --install-extension airk-1.9.1.vsix'));
+    assert.ok(README.includes('For a private test build, use the supplied VSIX with the same steps, or run `code --install-extension` with its file name from its folder.'));
     assert.match(README, /applies across Workbench, Management and Help/);
     assert.match(README, /indexes in a selected index set/);
     for (const client of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Antigravity']) {
