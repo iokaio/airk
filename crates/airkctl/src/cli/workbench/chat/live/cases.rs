@@ -10,6 +10,7 @@ use airk_core::{
         AssertionOutcome, CaseAvailability, CaseExpectation, CaseLiteral, CaseRunDeclaration,
         CaseSelection, CaseWitness, DispositionAction as Action, MANUSCRIPT_DOCX,
         ProjectDispositionOutcome as Row, ProjectDispositionRequest, WorkbenchId,
+        reads::WorkReadClass,
         transfer::owner::{DispositionWindow, Request},
     },
 };
@@ -142,6 +143,23 @@ pub(super) fn retention_summary(retention: airk_core::workbench_records::Retenti
 }
 
 impl Chat {
+    pub(super) fn reopen_address(
+        &self,
+        argument: &str,
+        class: WorkReadClass,
+        wrong_class: &str,
+    ) -> Result<(IndexId, WorkbenchId), ErrorLine> {
+        if argument.contains(' ') {
+            return address(argument);
+        }
+        let (index, record) = self.record_choice(argument)?;
+        if record.class != class {
+            return Err(input(wrong_class));
+        }
+        self.scope.live_read_grant()?;
+        Ok((index, record.id))
+    }
+
     pub(super) fn disposition(
         &self,
         index: IndexId,
@@ -284,15 +302,14 @@ impl Chat {
                 )?
             }
             "reopen" => {
+                let (index, id) = self.reopen_address(
+                    arg,
+                    WorkReadClass::Decision,
+                    "That row is not a case decision. Choose a number labeled Decision on the current Records page.",
+                )?;
                 self.cases.opened = None;
                 self.cases.qualified = None;
                 self.cases.saved = None;
-                let (index, id) = if arg.contains(' ') {
-                    address(arg)?
-                } else {
-                    let (index, record) = self.record_choice(arg)?;
-                    (index, record.id)
-                };
                 let result = self.disposition(index, id, Action::ReopenCase)?;
                 if let Row::CaseFound {
                     id: found,

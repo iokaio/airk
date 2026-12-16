@@ -1568,6 +1568,7 @@ impl Chat {
                     serde_json::json!({"class": class, "id": id})
                 } else {
                     let (index, selected) = self.record_choice(arg)?;
+                    self.scope.live_read_grant()?;
                     if self.indexes.as_slice() != [index] {
                         return Err(owner_error(
                             "usage",
@@ -1938,7 +1939,6 @@ impl Chat {
         &self,
         input: &str,
     ) -> Result<(airk_core::index_catalog::IndexId, WorkReadRef), ErrorLine> {
-        self.scope.live_read_grant()?;
         input
             .trim()
             .parse::<usize>()

@@ -8,6 +8,7 @@ use airk_core::{
     workbench_records::{
         Disposition, DispositionAction as Action, DispositionCitation, DispositionEvidence,
         LineRange, ProjectDispositionOutcome as Row, SourceLocator, WorkbenchId,
+        reads::WorkReadClass,
     },
 };
 use std::fmt::Write;
@@ -345,12 +346,11 @@ impl Chat {
                 ..Default::default()
             };
         } else if verb == "reopen" {
-            let (index, id) = if rest.contains(' ') {
-                super::cases::address(rest)?
-            } else {
-                let (index, record) = self.record_choice(rest)?;
-                (index, record.id)
-            };
+            let (index, id) = self.reopen_address(
+                rest,
+                WorkReadClass::ReviewNote,
+                "That row is not a review note. Choose a number labeled Review note on the current Records page.",
+            )?;
             self.decision = Default::default();
             let result = self.disposition(index, id, Action::Reopen)?;
             if !matches!(&result, Row::Found {id:found,..} if *found==id)

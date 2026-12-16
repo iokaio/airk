@@ -12,6 +12,64 @@ use std::{
 };
 
 #[test]
+fn numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service() {
+    use airk_core::workbench_records::reads::WorkReadClass;
+
+    let root = tempfile::tempdir().unwrap();
+    let cursor = WorkbenchTurnCursor {
+        owner_id: Incarnation::from_bytes([1; 16]),
+        conversation_id: Incarnation::from_bytes([2; 16]),
+        click_id: Incarnation::from_bytes([3; 16]),
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
+    let (index, id, _) = witnessed_run_fixture();
+    chat.record_addresses = vec![
+        (
+            index,
+            WorkReadRef {
+                class: WorkReadClass::Decision,
+                id,
+            },
+        ),
+        (
+            index,
+            WorkReadRef {
+                class: WorkReadClass::ReviewNote,
+                id,
+            },
+        ),
+    ];
+    let mut stdin = std::io::empty();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+
+    // The fixture has no live grant or service. A row-kind error must win
+    // before any live scope check or disposition request.
+    let review = chat.decision(&mut cx, "reopen 1").unwrap_err();
+    assert_eq!(
+        review.message,
+        "That row is not a review note. Choose a number labeled Review note on the current Records page."
+    );
+    let case = chat.case_action(&mut cx, "reopen 2").unwrap_err();
+    assert_eq!(
+        case.message,
+        "That row is not a case decision. Choose a number labeled Decision on the current Records page."
+    );
+}
+
+#[test]
 fn a_closed_owner_before_hello_does_not_start_the_reconnect_loop() {
     let failure = link::greeting_error(channel_lost());
     assert_eq!(failure.code, "workbench_owner_closed");
