@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). Step 3 is next and needs the private test build. Nothing has been tested as a user yet.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private test packages (1.9.2) are built. Their last installation, upgrade and removal rehearsals come first, then step 3. Nothing has been tested as a user yet.
 
 ## Assignments
 
