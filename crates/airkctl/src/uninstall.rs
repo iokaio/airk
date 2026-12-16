@@ -380,12 +380,23 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         None
     };
     let airk = recovery.join(&inventory.executables.airk);
-    admit_removal(&airk, &path, &operation, &image).map_err(|line| {
-        if line.code == "removal_not_started" {
-            line
-        } else {
-            recovery_unknown(line, &path)
+    admit_removal(&airk, &path, &operation, &image).map_err(|mut line| {
+        if line.code != "removal_not_started" {
+            return recovery_unknown(line, &path);
         }
+        // The native preflight process has exited. Retry cleanup after any
+        // Windows executable lock it held went away.
+        let reason = match airk_ipc::private_record::prune_removal_copy(&folder, &inventory) {
+            Ok(remaining) if remaining.is_empty() => return line,
+            Ok(remaining) => remaining.join(", "),
+            Err(error) => format!("{error:#}"),
+        };
+        line.message = format!(
+            "{}. AIRK preserved the recovery copy at {}: {reason}",
+            line.message,
+            recovery.display()
+        );
+        line
     })?;
     let runs_inno = inno.is_some();
     let process = if let Some(inno) = inno {

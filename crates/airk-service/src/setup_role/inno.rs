@@ -754,6 +754,15 @@ pub(super) fn finish_removal_with(
                 Path::new(&receipt_path),
             );
         }
+        if cleanup.is_ok()
+            && let Some(notice) = removal_copies::prune(&pointer, &operation)?
+        {
+            predecessor_roster::retain_bounded(
+                &mut receipt.leftovers,
+                notice,
+                Path::new(&receipt_path),
+            );
+        }
         let state = owner
             .pinned_root("state")?
             .context("retired setup state missing")?;

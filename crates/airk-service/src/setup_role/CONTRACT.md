@@ -582,6 +582,14 @@ at the same path is never adopted as the original root.
   Linux wrappers and portable setup
   display the native summary on the terminal. Structured setup output retains
   all receipt rows, including the original reasons and restart flags.
+CLI removal retains the original request and inventory beside an out-of-program
+recovery payload. A native refusal releases only the verified copy. The CLI
+retries cleanup after its admission child exits. Successful native removal
+prunes the copy after settlement and Windows Inno does so at final native
+cleanup. Remaining files are reported by location. Later setup clears
+verified copies of settled operations and can retry a refused copy when
+the exact failure receipt and native refusal prove it never began.
+
 A purge compares its cache and logs under pinned handles against the
 original placement's verified bindings. A re-made cache or logs folder is
 reported and left in place while removal continues.

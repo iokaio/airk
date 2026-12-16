@@ -4086,6 +4086,81 @@ async fn inno_removal_rechecks_both_installed_images_after_the_drain() -> Result
 }
 
 #[tokio::test]
+async fn cli_removal_reclaims_its_refused_and_settled_recovery_payloads() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    for refused in [true, false] {
+        let mut journey = ReinstallJourney::new()?;
+        let installed = journey
+            .install(&journey.operation(131, OperationKind::Install))
+            .await?;
+        let mut remove = journey.operation(132, OperationKind::Uninstall);
+        remove.requested_by = "airkctl".into();
+        let custody = journey
+            .fixture
+            .pointer
+            .with_file_name("removal-operations")
+            .join(format!("airk-setup-{}", remove.operation_id));
+        airk_ipc::endpoint::prepare_root(custody.parent().unwrap())?;
+        airk_ipc::endpoint::prepare_root(&custody)?;
+        let copy = custody.join("recovery-program");
+        let copy_image = copy.join(&installed.record.executables.airk.path);
+        for relative in [
+            &installed.record.executables.airk.path,
+            &installed.record.executables.airkctl.path,
+        ] {
+            let file = copy.join(relative);
+            airk_ipc::endpoint::prepare_root(file.parent().unwrap().parent().unwrap())?;
+            airk_ipc::endpoint::prepare_root(file.parent().unwrap())?;
+            write(&file, &fs::read(journey.program().join(relative))?)?;
+        }
+        write(&custody.join(INVENTORY_FILE), &journey.payload)?;
+        journey.request = custody.join("operation.json");
+        if refused {
+            let foreign = journey.program().join("unrecognized.txt");
+            write(&foreign, b"stop before admission")?;
+            let error = journey
+                .run(&remove, SetupMode::Complete)
+                .await
+                .err()
+                .context("uninstall should refuse")?;
+            assert!(format!("{error:#}").contains("removal_not_started"));
+            assert!(
+                !copy_image.exists(),
+                "refused image copy stayed in {}",
+                copy.display()
+            );
+            assert_eq!(fs::read(&foreign)?, b"stop before admission");
+        } else {
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(&copy_image)?;
+            journey.run(&remove, SetupMode::Complete).await?;
+            journey.finish_removal(&remove).await?;
+            let receipt =
+                files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+                    .context("settled receipt missing")?;
+            assert!(receipt.leftovers.iter().any(
+                |row| row.item.contains("recovery-program") && row.reason.contains("preserved")
+            ));
+            assert!(copy_image.is_file());
+            drop(held);
+            journey.use_wrapper("after-settled-removal")?;
+            journey
+                .install(&journey.operation(133, OperationKind::Install))
+                .await?;
+            assert!(
+                !copy_image.exists(),
+                "settled image copy stayed in {}",
+                copy.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_purge_preserves_remade_cache_and_logs_with_content() -> Result<()> {
     let journey = ReinstallJourney::new()?;
     let installed = journey

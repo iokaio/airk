@@ -22,6 +22,7 @@ pub mod portable_fixture;
 mod predecessor_reset;
 mod predecessor_roster;
 mod recovery;
+mod removal_copies;
 mod shortcuts;
 mod transaction;
 mod unix_replacement;
@@ -432,7 +433,14 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 &operation,
                 removal_was_pristine,
             ) {
-                Ok(true) => Err(error.context("removal_not_started")),
+                Ok(true) => {
+                    let error = match removal_copies::prune(&pointer_path, &operation) {
+                        Ok(Some(notice)) => error.context(format!("{}: {}", notice.item, notice.reason)),
+                        Ok(None) => error,
+                        Err(cleanup) => error.context(format!("could not prune the refused recovery copy: {cleanup:#}")),
+                    };
+                    Err(error.context("removal_not_started"))
+                }
                 Ok(false) => Err(error),
                 Err(proof) => Err(error.context(format!(
                     "removal_ownership_unproven: AIRK could not release the earlier removal. {proof:#}"
@@ -655,6 +663,27 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         purge_control: None,
         takeover,
     };
+    if matches!(
+        request.mode,
+        SetupMode::Prepare | SetupMode::Complete | SetupMode::AdmitRemoval
+    ) && !read_only
+    {
+        match removal_copies::sweep(&pointer_path, setup.operation.operation_id) {
+            Ok(notices) => {
+                for notice in notices {
+                    setup.leave(notice.item, notice.reason, false);
+                }
+            }
+            Err(error) => setup.leave(
+                pointer_path
+                    .with_file_name("removal-operations")
+                    .display()
+                    .to_string(),
+                format!("could not inspect settled CLI recovery copies: {error:#}"),
+                false,
+            ),
+        }
+    }
     if let Some(found) = setup.takeover.as_ref().filter(|_| !read_only) {
         setup.receipt.leftovers.push(Leftover {
             item: format!("setup operation {}", found.operation_id),
@@ -1073,6 +1102,16 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         // Report publication follows settlement so a diagnostic failure cannot
         // rewrite the completed native transaction as a failed one.
         if setup.receipt.failure.is_none() {
+            if removing
+                && setup
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| !removal_copies::requires_inno_finish(&owner.active))
+                && let Some(notice) = removal_copies::prune(&pointer_path, &setup.operation)?
+            {
+                setup.leave(notice.item, notice.reason, false);
+                setup.save_receipt()?;
+            }
             let folder = setup
                 .operation_path
                 .parent()

@@ -8,6 +8,9 @@
 use anyhow::{Context, Result, ensure};
 use std::{fs::File, io, path::Path};
 
+mod removal_copy;
+pub use removal_copy::prune_removal_copy;
+
 /// Refuse anything other than a regular, unlinked file with exactly one name:
 /// symlinks, reparse points (Windows) and hard-link aliases are rejected.
 pub fn require_regular_unlinked(path: &Path) -> Result<()> {
