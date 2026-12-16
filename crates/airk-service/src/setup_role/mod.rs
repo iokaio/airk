@@ -1803,7 +1803,11 @@ impl Setup {
                 let Some(code) = Self::unix_error_code(&error) else {
                     return Err(error);
                 };
-                let detail = error.to_string();
+                let detail = if code == "in_place_state_incompatible" {
+                    format!("{error:#}")
+                } else {
+                    error.to_string()
+                };
                 let reason = Self::unix_error_detail(&detail, &code);
                 let recovery = Self::unix_proof_recovery(installed, &code, reason);
                 bail!(

@@ -160,9 +160,13 @@ The checkpoint capture retains its five-second scope through transaction
 commit. In-place setup uses the same bounded, pinned publication readers to
 check the activated catalog and retained index formats. The check reads
 metadata without capturing history, provisioning storage, or opening source
-files. Active backing storage with an obsolete or unavailable publication
-refuses placement. HTTP and request-context status and grant waiters signal the same flag
-on cancellation, deadline expiry or drop.
+files. A registered binding or a backing with a live catalog index must pass
+the publication check. A refusal names the index, or the collection for a
+registration without a catalog index. An inactive binding with no live index
+has no publication to inspect, even during cleanup. The checkpoint records
+its retained registry metadata and unavailable publication without touching
+its storage. HTTP and request-context status and grant waiters signal the same
+flag on cancellation, deadline expiry or drop.
 Before, every statement got a fixed two-second wait even with time left, and a
 loaded machine could fail a client request with SQLite code 5 before it was
 sent. `ServiceRegistry::saved_namespace_before` returns the namespace the open

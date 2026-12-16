@@ -213,7 +213,10 @@ nonempty directories. Directory opens refuse reparse points.
 
 Native setup checks the recorded `airk-state/1`, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
-publication readers. After the drain and verified image exit, setup uses
+publication readers. The store checks live catalog indexes and registered
+bindings. Retired, unregistered storage may contain cleanup remnants without
+blocking upgrade, repair or adoption of kept data. Refusals for live storage
+include its index or collection name. After the drain and verified image exit, setup uses
 the native service lease to recover and checkpoint a WAL registry before
 replacement or removal. An incomplete file set or an unproven checkpoint
 refuses the operation with the retained files available for diagnosis.

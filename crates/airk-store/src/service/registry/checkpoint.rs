@@ -4,9 +4,9 @@
 use super::{ServiceRegistry, catalog};
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
-    service::{JobRecord, JobState},
+    service::{JobRecord, JobState, ProjectBinding, ProjectRegistration},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -447,7 +447,7 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
         } else {
             Vec::new()
         };
-        let publications = capture_publications(
+        capture_publications(
             registry,
             &bindings,
             &indexes,
@@ -455,21 +455,6 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
             until,
             true,
         )?;
-        for publication in publications {
-            let active = publication.registered
-                || indexes
-                    .iter()
-                    .any(|index| index.binding == publication.binding && !index.retired);
-            ensure!(
-                !active
-                    || !matches!(
-                        publication.publication,
-                        PublicationState::UnavailableStorage | PublicationState::Legacy { .. }
-                    ),
-                "retained index storage is unavailable or uses an obsolete format for {}",
-                publication.binding
-            );
-        }
         tx.commit()?;
         Ok(())
     })
@@ -477,7 +462,7 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
 
 fn capture_indexes(
     connection: &Connection,
-    bindings: &[airk_core::service::ProjectBinding],
+    bindings: &[ProjectBinding],
 ) -> Result<Vec<CatalogIndexCheckpoint>> {
     let mut indexes = Vec::new();
     let mut statement = connection.prepare(
@@ -506,7 +491,7 @@ fn capture_indexes(
 
 fn capture_publications(
     registry: &ServiceRegistry,
-    bindings: &[airk_core::service::ProjectBinding],
+    bindings: &[ProjectBinding],
     indexes: &[CatalogIndexCheckpoint],
     has_setup_pending: bool,
     until: Instant,
@@ -516,84 +501,39 @@ fn capture_publications(
     for binding in bindings {
         super::scope::scope_remaining(Some(until))
             .map_err(|_| CheckpointLimit("publication observation deadline"))?;
-        let saved = registry.retained_project(*binding)?;
-        let registration = saved.registration;
-        let registered = if registry.registration_state {
-            registry.connection.query_row(
-                "SELECT registered FROM projects WHERE binding=?1",
-                [binding.to_string()],
-                |row| row.get::<_, bool>(0),
-            )?
+        let registration = registry.retained_project(*binding)?.registration;
+        let registered = registry.is_registered(*binding)?;
+        let active_index = indexes
+            .iter()
+            .find(|index| index.binding == *binding && !index.retired);
+        let publication = if !registered && active_index.is_none() {
+            // A retired backing can retain its owner and exclusion files even
+            // after the publication is gone. The registry still owns its
+            // metadata, but there is no live publication to inspect.
+            PublicationState::UnavailableStorage
         } else {
-            true
-        };
-        let data = Path::new(&registration.data_root);
-        let logical = data.join("collections-1.4").join(&registration.collection);
-        let pending_adoption =
-            indexes.iter().any(|index| {
-                index.binding == *binding
-                    && !index.retired
-                    && index.source_import_state == "pending_metadata"
-            }) && catalog::setup::uninitialized_legacy_adoption(registry, &registration)?;
-        let publication = if pending_adoption {
-            PublicationState::NotInitialized
-        } else if !data.try_exists()? || !logical.try_exists()? {
-            let setup_pending = if has_setup_pending {
-                registry.project_setup_pending(*binding)?
-            } else {
-                registry.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND kind='model_setup' AND state IN('pending','running'))", [binding.to_string()], |row| row.get::<_, bool>(0))?
-            };
-            if setup_pending {
-                PublicationState::NotInitialized
-            } else {
-                PublicationState::UnavailableStorage
-            }
-        } else {
-            let collection = crate::service::collection::Collection::existing(
-                data,
-                &registration.root,
-                &registration.collection,
-            )?;
-            // Both manifest and object gates already exist. No create/open of
-            // a writable index and no model/source provisioning is permitted.
-            let selected = collection.select_existing_locked()?;
-            let store = &selected.store;
-            let database = store.directory().join(crate::index::DATABASE_FILE);
-            let has_database = database.try_exists()?;
-            if verify_current && !has_database {
-                ensure!(
-                    !store.directory().join("current.sqlite3").try_exists()?,
-                    "retained index uses an obsolete format for {binding}"
-                );
-            }
-            if has_database {
-                ensure!(
-                    !store.directory().join("current.sqlite3").try_exists()?,
-                    "mixed checkpoint publication formats"
-                );
-                store.ensure_index_ready()?;
-                crate::managed_collection::reject_file_aliases(
-                    &database,
-                    &std::fs::symlink_metadata(&database)?,
-                )?;
-            }
-            if has_database && crate::index::is_legacy_database(&database)? {
-                let revision = crate::sqlite::persistent_revision(store.directory())?
-                    .ok_or_else(|| anyhow::anyhow!("legacy checkpoint publication missing"))?;
-                ensure!(
-                    revision.root == registration.root
-                        && revision.collection == registration.collection,
-                    "foreign legacy checkpoint publication"
-                );
-                PublicationState::Legacy { revision }
-            } else if let Some(head) =
-                store.checkpoint_current_head(&registration.root, &registration.collection)?
-            {
-                let token = head.token()?;
-                PublicationState::Current { head, token }
-            } else {
-                PublicationState::Empty
-            }
+            capture_publication(
+                registry,
+                &registration,
+                active_index,
+                has_setup_pending,
+                verify_current,
+            )
+            .with_context(|| {
+                let name = active_index
+                    .and_then(|index| {
+                        registry
+                            .connection
+                            .query_row(
+                                "SELECT name FROM index_definitions WHERE id=?1",
+                                [index.id.to_string()],
+                                |row| row.get::<_, String>(0),
+                            )
+                            .ok()
+                    })
+                    .unwrap_or_else(|| registration.collection.clone());
+                format!("retained index {name:?} ({binding})")
+            })?
         };
         publications.push(PublicationCheckpoint {
             binding: *binding,
@@ -602,6 +542,90 @@ fn capture_publications(
         });
     }
     Ok(publications)
+}
+
+fn capture_publication(
+    registry: &ServiceRegistry,
+    registration: &ProjectRegistration,
+    active_index: Option<&CatalogIndexCheckpoint>,
+    has_setup_pending: bool,
+    verify_current: bool,
+) -> Result<PublicationState> {
+    let binding = registration.binding;
+    let data = Path::new(&registration.data_root);
+    let logical = data.join("collections-1.4").join(&registration.collection);
+    let pending_adoption = active_index
+        .is_some_and(|index| index.source_import_state == "pending_metadata")
+        && catalog::setup::uninitialized_legacy_adoption(registry, registration)?;
+    let publication = if pending_adoption {
+        PublicationState::NotInitialized
+    } else if !data.try_exists()? || !logical.try_exists()? {
+        let setup_pending = if has_setup_pending {
+            registry.project_setup_pending(binding)?
+        } else {
+            registry.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND kind='model_setup' AND state IN('pending','running'))", [binding.to_string()], |row| row.get::<_, bool>(0))?
+        };
+        if setup_pending {
+            PublicationState::NotInitialized
+        } else {
+            PublicationState::UnavailableStorage
+        }
+    } else {
+        let collection = crate::service::collection::Collection::existing(
+            data,
+            &registration.root,
+            &registration.collection,
+        )?;
+        // Both manifest and object gates already exist. No create/open of
+        // a writable index and no model/source provisioning is permitted.
+        let selected = collection.select_existing_locked()?;
+        let store = &selected.store;
+        let database = store.directory().join(crate::index::DATABASE_FILE);
+        let has_database = database.try_exists()?;
+        if verify_current && !has_database {
+            ensure!(
+                !store.directory().join("current.sqlite3").try_exists()?,
+                "storage uses an obsolete publication format"
+            );
+        }
+        if has_database {
+            ensure!(
+                !store.directory().join("current.sqlite3").try_exists()?,
+                "mixed checkpoint publication formats"
+            );
+            store.ensure_index_ready()?;
+            crate::managed_collection::reject_file_aliases(
+                &database,
+                &std::fs::symlink_metadata(&database)?,
+            )?;
+        }
+        if has_database && crate::index::is_legacy_database(&database)? {
+            let revision = crate::sqlite::persistent_revision(store.directory())?
+                .ok_or_else(|| anyhow::anyhow!("legacy checkpoint publication missing"))?;
+            ensure!(
+                revision.root == registration.root
+                    && revision.collection == registration.collection,
+                "foreign legacy checkpoint publication"
+            );
+            PublicationState::Legacy { revision }
+        } else if let Some(head) =
+            store.checkpoint_current_head(&registration.root, &registration.collection)?
+        {
+            let token = head.token()?;
+            PublicationState::Current { head, token }
+        } else {
+            PublicationState::Empty
+        }
+    };
+    ensure!(
+        !verify_current
+            || !matches!(
+                publication,
+                PublicationState::UnavailableStorage | PublicationState::Legacy { .. }
+            ),
+        "storage is unavailable or uses an obsolete publication format"
+    );
+    Ok(publication)
 }
 
 fn table(snapshot: &CheckpointSnapshot, name: &str) -> bool {

@@ -1109,3 +1109,236 @@ fn clean_break_first_index_waits_for_an_explicit_review_without_enabling_watch()
     assert_eq!(std::fs::read(source)?, b"unchanged source");
     Ok(())
 }
+
+fn publication_index() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetupReceipt)> {
+    use crate::service::{collection::Collection, data_scope};
+
+    let (temp, mut registry, mut request) = fixture()?;
+    // Use the shared activated-catalog fixture with the authority-v1 layout.
+    let promotion = registry.connection.unchecked_transaction()?;
+    super::super::apply_authority_v1_layout(&promotion)?;
+    promotion.execute(
+        "UPDATE index_catalog_meta SET authority_contract=1,revision=revision+1 WHERE id=1 AND authority_contract=0",
+        [],
+    )?;
+    promotion.commit()?;
+    request.expected_catalog_revision = registry.catalog_state()?.unwrap().revision;
+
+    let reserved = registry.reserve_index_setup(&request)?;
+    let backing = &reserved.request.registration;
+    data_scope::bind(
+        Path::new(&backing.data_root),
+        &registry.root,
+        request.key.namespace,
+    )?;
+    let incarnation = Incarnation::from_bytes([201; 16]);
+    let collection = Collection::initialize(
+        Path::new(&backing.data_root),
+        &backing.root,
+        &backing.collection,
+        incarnation,
+    )?;
+    let scope = crate::current::CurrentScope {
+        root: backing.root.clone(),
+        collection: backing.collection.clone(),
+        incarnation,
+    };
+    let configuration = crate::current::collection::CollectionConfiguration {
+        retained_profile: None,
+        source_policy_digest: None,
+        roots: Default::default(),
+        extractor_version: "fixture/1".into(),
+        extraction_policy_digest: Sha256Digest::from_bytes([201; 32]),
+        index_detail: airk_core::extraction::IndexDetail::Balanced,
+        vector_selection: Default::default(),
+        model: None,
+    };
+    collection
+        .with_selected_writer(|store, writer| store.plain_create(writer, &scope, &configuration))?;
+    let prepared = registry.record_index_preparation(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    let ready = registry.complete_index_setup(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &completion(&prepared, prepared.catalog_revision),
+    )?;
+    Ok((temp, registry, ready))
+}
+
+#[test]
+fn retained_publications_accept_retired_index_with_exclusion_leftovers() -> Result<()> {
+    use crate::service::registry::checkpoint::{self, PublicationState};
+    use airk_core::{
+        catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+        catalog_management::{CatalogOperation, CatalogRequest},
+        catalog_source_change::IndexRetirementReason,
+        index_catalog::{DenyId, PathScope, ScopeAtom},
+        service_configuration::{ConfigurationRequest, ProjectConfiguration},
+        source_policy::{PolicyChange, SourcePolicy},
+    };
+
+    let (_temp, mut registry, ready) = publication_index()?;
+    let index = ready.index_id;
+    let backing = ready.request.registration;
+    let data = Path::new(&backing.data_root);
+    let directory = data.join("collections-1.4").join(&backing.collection);
+    let source = Path::new(&backing.root).join("private.rs");
+    std::fs::write(&source, "pub struct Private;\n")?;
+    let definition = super::super::operations::index_record(&registry.connection, index)?;
+    let roots = super::super::policy::source_roots(&registry.connection, index)?;
+    let selector = ScopeAtom {
+        source_root_id: roots.iter().find(|root| root.owner).unwrap().id,
+        kind: PathScope::Exact,
+        path: "private.rs".into(),
+    };
+    let rule_id = DenyId::from_identity(Incarnation::from_bytes([202; 16]));
+    let policy = SourcePolicy::initial_trim(&definition, roots, rule_id, selector.clone())?;
+    let caller = ready.request.caller;
+    let request = |registry: &mut ServiceRegistry, nonce, operation| -> Result<CatalogRequest> {
+        let (namespace, epoch) = registry.request_epoch()?;
+        Ok(CatalogRequest {
+            caller,
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([nonce; 16]),
+            },
+            expected_catalog_revision: registry.catalog_state()?.unwrap().revision,
+            operation,
+        })
+    };
+    let apply = |registry: &mut ServiceRegistry, request: &CatalogRequest| -> Result<()> {
+        let digest = registry.catalog_preview(request)?.identity()?;
+        let plan = FencePlan::new(Incarnation::from_bytes([203; 16]), 1, vec![])?
+            .with_worker_obligation(WorkerDrainObligation {
+                index_id: index,
+                backing: backing.binding,
+                workers: vec![],
+                providers: vec![],
+            })?;
+        let FencePreparation::Prepared(intent) =
+            registry.catalog_prepare_fence(request, digest, &plan)?
+        else {
+            anyhow::bail!("fresh fixture fence required");
+        };
+        registry.catalog_record_fence_confirmations(
+            caller,
+            &request.key,
+            intent.prepared_digest,
+            &[],
+        )?;
+        registry.catalog_apply_fenced(request, digest, intent.prepared_digest)?;
+        Ok(())
+    };
+    let (namespace, epoch) = registry.request_epoch()?;
+    let key = RequestKey {
+        namespace,
+        epoch,
+        nonce: Incarnation::from_bytes([204; 16]),
+    };
+    let trim = request(
+        &mut registry,
+        204,
+        CatalogOperation::ChangeIndexPolicy {
+            id: index,
+            expected_source_revision: definition.source_revision,
+            expected_policy_epoch: 0,
+            expected_policy_digest: None,
+            change: PolicyChange::Trim { rule_id, selector },
+            engine_identity: Sha256Digest::from_bytes([205; 32]),
+            configuration: Box::new(ConfigurationRequest {
+                prepare: false,
+                incarnation: namespace,
+                settings: backing.binding,
+                configuration: ProjectConfiguration::ApplySourcePolicy {
+                    policy: Box::new(policy),
+                    operation_id: catalog_operation_id(caller, &key)?,
+                },
+            }),
+        },
+    )?;
+    apply(&mut registry, &trim)?;
+    let definition = super::super::operations::index_record(&registry.connection, index)?;
+    let retirement = request(
+        &mut registry,
+        206,
+        CatalogOperation::RetireIndex {
+            id: index,
+            expected_definition_revision: definition.definition_revision,
+            expected_source_revision: definition.source_revision,
+            reason: IndexRetirementReason::Explicit,
+        },
+    )?;
+    apply(&mut registry, &retirement)?;
+    assert!(!registry.is_registered(backing.binding)?);
+    assert!(!registry.pending_project_removals(None, 1)?.is_empty());
+    assert!(directory.join("active.json").is_file());
+    let unfinished = checkpoint::snapshot(&registry.root);
+    checkpoint::verify_retained_publication_formats(&registry.root)?;
+
+    for _ in 0..16 {
+        if registry.purge_removed_project_turn(backing.binding)? {
+            break;
+        }
+    }
+    assert!(registry.project_removal_complete(backing.binding)?);
+    assert!(!directory.join("active.json").try_exists()?);
+    assert!(!directory.join("manifest.lock").try_exists()?);
+    let files = ["service-owner.json", "source-policy.json"].map(|name| directory.join(name));
+    let before = files.each_ref().map(std::fs::read);
+    assert!(
+        before
+            .iter()
+            .all(|result| result.as_ref().is_ok_and(|bytes| !bytes.is_empty()))
+    );
+
+    let compatible = checkpoint::verify_retained_publication_formats(&registry.root);
+    let finished = checkpoint::snapshot(&registry.root);
+    assert!(
+        compatible.is_ok() && finished.is_ok(),
+        "admission: {compatible:#?}; checkpoint: {finished:#?}"
+    );
+    for state in [unfinished?, finished?] {
+        assert!(state.project_bindings.contains(&backing.binding));
+        let row = state
+            .publications
+            .iter()
+            .find(|row| row.binding == backing.binding)
+            .unwrap();
+        assert!(!row.registered);
+        assert!(matches!(
+            row.publication,
+            PublicationState::UnavailableStorage
+        ));
+    }
+    for (path, bytes) in files.iter().zip(before) {
+        assert_eq!(std::fs::read(path)?, bytes?);
+    }
+    assert_eq!(std::fs::read_to_string(source)?, "pub struct Private;\n");
+    Ok(())
+}
+
+#[test]
+fn retained_publications_refuse_and_name_an_active_index_with_missing_manifest() -> Result<()> {
+    use crate::service::registry::checkpoint;
+
+    let (_temp, registry, ready) = publication_index()?;
+    checkpoint::verify_retained_publication_formats(&registry.root)?;
+    let backing = ready.request.registration;
+    let directory = Path::new(&backing.data_root)
+        .join("collections-1.4")
+        .join(backing.collection);
+    std::fs::remove_file(directory.join("active.json"))?;
+    let error = checkpoint::verify_retained_publication_formats(&registry.root).unwrap_err();
+    assert!(
+        format!("{error:#}").contains(&ready.request.name),
+        "{error:#}"
+    );
+    assert!(!directory.join("active.json").try_exists()?);
+    Ok(())
+}
