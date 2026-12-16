@@ -220,7 +220,8 @@ function catalogReview(staged: Staged, label: string, target?: string): CatalogR
       return { title: excluding ? 'Exclude a path from ' + subject : 'Remove an exclusion from ' + subject,
         folder, pendingEffect: 'policy', before: excluding ? 'This exclusion did not exist' : 'Excluded by this rule',
         after: excluding ? 'Excluded by this rule' : 'This exclusion is removed',
-        impact: excluding ? 'AIRK will exclude ' + scope + ' from this index. Original files stay in place.'
+        impact: excluding ? 'AIRK will exclude ' + scope + ' from this index. Original files stay in place. '
+          + 'An index with an excluded path keeps its source folders: you cannot add or remove one, even after you remove the exclusion.'
           : 'AIRK can index ' + scope + ' if the rest of the source policy allows it.' };
     }
     default:

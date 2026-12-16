@@ -43,7 +43,8 @@ async function withLibrary(page, exercise) {
       // An exclusion binds the folders of its index for good, also after the exclusion itself is removed.
       if (state.index.policy && ['add_root', 'remove_root'].includes(review.change?.operation)) return failed(409, 'source_folders_fixed_by_exclusion');
       if (operation === 'catalog.source_draft') return { envelope: { review: token, result: { status: 'catalog_source_mutation_draft',
-        draft: { request: { operation: review.change }, preview_digest: digest, preview: { before: [], after: [] } } } } };
+        draft: { request: { operation: state.policy?.operation ?? review.change }, preview_digest: digest,
+          preview: { before: [], after: [], ...(state.policy && { source_policy_impact: state.policy.impact }) } } } } };
       return { envelope: { review: token, result: { status: 'catalog_index_setup_draft', draft: { schema: 1, storage_action: 'create_missing_leaf', review_digest: digest,
         request: { name: review.name, setup_watch: review.setup_watch, registration: { root: review.primary_root, data_root: review.data_root, collection: review.collection, binding: 'c7'.repeat(32) },
           sources: [{ canonical_path: review.primary_root, aliases: [], owner: true }] } } } } };
@@ -61,6 +62,7 @@ async function withLibrary(page, exercise) {
       const value = kind === 'project' ? state.projects.find(row => row.id === id) : kind === 'index' ? state.index : undefined;
       return { envelope: { result: { detail: { namespace, revision: state.revision, item: value ? { kind, value } : null } } } };
     }
+    if (operation === 'catalog.policy_status' && state.policyStatus) return { envelope: { result: state.policyStatus } };
     if (operation === 'files.browse') return { envelope: { result: { status: 'folders', listing: { schema: 1, breadcrumb: [], truncated: false, marks_complete: true,
       entries: [{ name: 'Indexes', path: 'C:\\AIRK\\Indexes', kind: 'folder', start: 'airk_location', airk_location: 'data' }] } } } };
   };
@@ -237,5 +239,37 @@ test('an index that had an exclusion says why its source folders stay, and what 
     assert.match(await said(), /Retire this index under Settings, Advanced, then add the folder again with the source folders you want\. Your files stay in place\./u);
     assert.doesNotMatch(await said(), /does not accept|not valid/u);
     assert.deepEqual(sent('catalog.source_draft').map(row => row.catalog_source_mutation_draft.selection.change), [{ operation: 'remove_root', alias: 'extra' }]);
+    assert.equal(sent('catalog.apply').length, 0);
+  }));
+
+test('the review of an exclusion says that the source folders then stay, and the review of its removal does not', options, () =>
+  withLibrary(indexLibrary, async ui => {
+    const { state, sent, see, click, choose, type, press, browser } = ui;
+    const rule = 'deny_' + '5d'.repeat(16), target = { source_root_id: sourceId, kind: 'subtree', path: 'private' };
+    const impact = { target, canonical_root: source };
+    const sentence = 'An index with an excluded path keeps its source folders: you cannot add or remove one, even after you remove the exclusion.';
+    state.policy = { impact, operation: { operation: 'change_index_policy', index_id: indexId, change: { operation: 'trim', rule_id: rule, selector: target } } };
+    state.policyStatus = { status: 'catalog_policy_status', index_id: indexId, snapshot: { operation_id: '06'.repeat(16), application: { state: 'applied' },
+      policy: { roots: [{ id: sourceId, canonical_path: source }], positive_includes: null, denies: [{ rule_id: rule, ...target }] } } };
+    await see(shows('Field Notes'));
+    await click('Field Notes');
+    await press(`[...document.querySelectorAll('main [role=tab], main nav button, main button')].find(node => node.checkVisibility() && node.textContent.trim() === 'Sources')`);
+    await click('Edit sources');
+    const having = value => `[...document.querySelectorAll('main select')].find(node => node.checkVisibility() && [...node.options].some(row => row.value === ${JSON.stringify(value)}))`;
+    await choose(having('trim_path'), 'trim_path');
+    await choose(having(sourceId), sourceId);
+    await type(`[...document.querySelectorAll('main label.field')].find(node => node.checkVisibility() && node.textContent.trim().startsWith('Path inside this folder')).querySelector('input')`, 'private');
+    await click('Review source change');
+    await see(shows('Exclude a path from Field Notes'));
+    await see(shows('AIRK will exclude the folder and its contents from this index. Original files stay in place. ' + sentence));
+    await captureScene(browser, 'browser-exclusion-review');
+    await click('Cancel');
+    state.policy = { impact, operation: { operation: 'change_index_policy', index_id: indexId, change: { operation: 'unblock', rule_id: rule } } };
+    await press(`[...document.querySelectorAll('main button')].find(node => node.checkVisibility() && node.textContent.trim() === 'Remove exclusion…')`);
+    await see(`${having(rule)}?.value === ${JSON.stringify(rule)}`);
+    await click('Review source change');
+    await see(shows('Remove an exclusion from Field Notes'));
+    await see(shows('if the rest of the source policy allows it.'));
+    assert.equal(await browser.evaluate(shows('keeps its source folders')), false);
     assert.equal(sent('catalog.apply').length, 0);
   }));
