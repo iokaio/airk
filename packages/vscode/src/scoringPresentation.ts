@@ -108,12 +108,21 @@ export function scoringCoverageNotes(purpose: 'search' | 'screen_context', score
     return notes;
 }
 
+/**
+ * Why results are in index order, for the closed Details line of a search. A reply says nothing about scoring while
+ * the setting is off, so the setting itself is read then. A search by document name never uses the model.
+ */
+export function unscoredReason(kind: string, scoring: WorkbenchSearchScoring | undefined, status: WorkbenchScoringStatus | undefined): string | undefined {
+    if (!scoring) return kind !== 'documents' && status?.search_enabled === false ? 'local scoring is off' : undefined;
+    if (scoring.state !== 'ordinary') return undefined;
+    return scoring.reason === 'timed_out' ? 'scoring did not finish in time'
+        : scoring.reason === 'insufficient_host_memory' ? 'scoring needs more memory' : 'local scoring was unavailable';
+}
+
+export const unscoredSentence = (reason: string): string => 'Showing index order because ' + reason + '.';
+
 export function searchScoringSummary(scoring: WorkbenchSearchScoring): string {
-    if (scoring.state === 'ordinary') {
-        if (scoring.reason === 'timed_out') return 'Showing index order because scoring did not finish in time.';
-        if (scoring.reason === 'insufficient_host_memory') return 'Showing index order because scoring needs more memory.';
-        return 'Showing index order because local scoring was unavailable.';
-    }
+    if (scoring.state === 'ordinary') return unscoredSentence(unscoredReason('passages', scoring, undefined)!);
     const count = scoring.scored.length;
     return count + ' of ' + scoring.ordinary_count + ' passages scored'
         + (count < scoring.eligible_count ? ' before the time limit.' : '.');

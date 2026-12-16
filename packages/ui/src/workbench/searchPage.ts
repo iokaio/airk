@@ -95,6 +95,8 @@ export type SearchDetailsOptions<N> = {
   notes: readonly string[];
   /** What the local model did with the order, when it scored the results. */
   scoring?: string;
+  /** Why the results were not scored. It also stands on the closed line. */
+  unscored?: string;
   extra?: readonly (N | null)[];
 };
 

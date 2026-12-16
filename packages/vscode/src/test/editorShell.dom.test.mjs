@@ -773,6 +773,16 @@ test('shipped editor cards follow native scores across indexes and restore ordin
       await browser.evaluate(buttonNamed('Open Local scoring settings') + '.click()');
       assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="scoring.settings")'), [{ type: 'scoring.settings' }]);
       await capture('search');
+      for (const [scoring, codeScoring, kind, said] of [
+        [{ search_enabled: false }, undefined, 'passages', 'local scoring is off'], [{ search_enabled: false }, undefined, 'code', 'local scoring is off'],
+        [{ search_enabled: false }, undefined, 'documents', ''], [{ search_enabled: true }, undefined, 'passages', ''],
+        [{ search_enabled: true }, { state: 'ordinary', reason: 'timed_out' }, 'passages', 'scoring did not finish in time'],
+      ]) {
+        await present({ ...state, generation: 4, initialized: true, query: 'combined', asked: { query: 'combined', kind }, results, coverage, codeScoring, scoring, scoringLines: [] });
+        await browser.observed(details + '?.querySelector("summary").textContent === ' + JSON.stringify(said ? 'Details · ' + said : 'Details'));
+        assert.equal(await browser.evaluate(details + '.open'), false);
+        assert.equal((await browser.evaluate(card + '.textContent')).split('Showing index order because ' + said + '.').length, said ? 2 : 1);
+      }
       for (const [scene, disposition, selector, text] of [
         ['search-fresh', {}, '.wk-work .empty', 'Search for a name, a setting or a question'],
         ['search-loading', { busy: true, query: 'high tide' }, '.wk-work [role=status]', 'Searching 2 indexes'],

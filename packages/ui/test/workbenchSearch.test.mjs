@@ -401,6 +401,8 @@ test('the closed Details line counts only what a person may want to open it for'
   assert.equal(closed({ searched: 2 }), 'Details · 2 indexes searched · 1 not searched');
   assert.equal(closed({ notes: ['Partial source outline · a.ts', 'Partial source outline · b.ts'] }), 'Details · 3 indexes · 2 partial source outlines');
   assert.equal(closed({ notes: ['Partial source outline · a.ts', 'Source outline unavailable · b.ts'] }), 'Details · 3 indexes · 1 partial source outline · 1 source outline unavailable');
+  assert.equal(closed({ unscored: 'local scoring is off' }), 'Details · local scoring is off');
+  assert.equal(closed({ searched: 2, unscored: 'local scoring is off' }), 'Details · 2 indexes searched · 1 not searched · local scoring is off');
 });
 
 test('the line for an index that was not searched names it and gives the reason that the service gave', () => {

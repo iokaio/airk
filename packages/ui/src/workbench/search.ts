@@ -922,11 +922,13 @@ export function searchDetailsLabel(facts: {
   searched: number;
   indexing: number;
   notes: readonly string[];
+  unscored?: string;
 }): string {
   const partial = outlineFiles(facts.notes, PARTIAL_OUTLINE).length, unavailable = outlineFiles(facts.notes, NO_OUTLINE).length;
   const missing = Math.max(0, facts.indexes - facts.searched);
   const unsearched = Math.max(0, missing - facts.indexing);
-  if (!missing && !partial && !unavailable) return 'Details';
+  const scoring = facts.unscored ? [facts.unscored] : [];
+  if (!missing && !partial && !unavailable) return ['Details', ...scoring].join(' · ');
   const parts = ['Details'];
   if (missing) {
     parts.push(facts.searched + (facts.searched === 1 ? ' index searched' : ' indexes searched'));
@@ -937,7 +939,7 @@ export function searchDetailsLabel(facts: {
   }
   if (partial) parts.push(partial + (partial === 1 ? ' partial source outline' : ' partial source outlines'));
   if (unavailable) parts.push(unavailable + (unavailable === 1 ? ' source outline unavailable' : ' source outlines unavailable'));
-  return parts.join(' · ');
+  return [...parts, ...scoring].join(' · ');
 }
 
 /** One line naming each index that was not fully searched and the service's reason. */

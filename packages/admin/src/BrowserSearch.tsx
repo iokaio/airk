@@ -10,7 +10,7 @@ import {
   type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
-import { nativeScoringStatus, searchScoreLabel, searchScoringSummary } from '../../vscode/src/scoringPresentation';
+import { nativeScoringStatus, searchScoreLabel, searchScoringSummary, unscoredReason, unscoredSentence } from '../../vscode/src/scoringPresentation';
 import { scoringStatusLines } from '../../vscode/src/explorerSearch';
 import { observeBrowserScoring } from './api';
 import { browserPath } from './browserRoutes';
@@ -291,6 +291,7 @@ export function BrowserSearch(props: {
     setLoadingMore(false);
     setMoreError(undefined);
     setResult(undefined);
+    setScoringStatus(undefined);
     setFailure(undefined);
     setRows({});
     setOrdinaryOrder(false);
@@ -683,10 +684,11 @@ export function BrowserSearch(props: {
     }
   }
 
+  const unscored = result?.citations.length ? unscoredReason(treeFilter ? 'passages' : kind, result.scoring, scoringStatus) : undefined;
   const detailsBlock = result ? workbench.SearchDetails({
     coverage: result.coverage, found: result.citations.map(row => row.indexId), notes: result.notices,
     indexes: totalIndexes, searched: searchedIndexes, indexing: indexingSet.size,
-    scoring: result.scoring && searchScoringSummary(result.scoring),
+    unscored, scoring: result.scoring ? searchScoringSummary(result.scoring) : unscored && unscoredSentence(unscored),
     extra: [<>
     {scoringStatus && <section aria-label="Local scoring">
       {scoringStatusLines(scoringStatus).map(line => <p key={line}>{line}</p>)}

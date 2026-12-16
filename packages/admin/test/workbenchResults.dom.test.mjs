@@ -725,6 +725,51 @@ test('an index that was not searched is named with its reason, and Type repeats 
   }, answer);
 });
 
+test('a search says once that its results are not locally scored, and why', options, async () => {
+  let enabled = false, reason;
+  const status = { schema: 'airk.workbench.scoring-status/3', screen_context_enabled: true, model: 'Alibaba-NLP/gte-reranker-modernbert-base',
+    model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c', catalog_sha256: '84'.repeat(32), configuration_revision: 'absent',
+    target: 'x86_64-pc-windows-msvc', verification: 'verified', availability: 'verified', ordinary_retrieval: true };
+  const answer = async (operation, body) => {
+    if (operation === 'workbench.scoring_status') return { scoring: { ...status, search_enabled: enabled } };
+    if (operation !== 'search.call' || !reason) return undefined;
+    if (body.method.tools_call.tool !== 'airk_search') return undefined;
+    const value = passages(body, { from: 1, count: 2 });
+    value.result._meta = { 'airk.workbench.search-scoring/1':
+      { state: 'ordinary', scope: value.result.structuredContent.selection.selection, reason } };
+    return value;
+  };
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    const details = `document.querySelector('main section.wk-task > details')`, label = `${details}?.querySelector('summary').textContent`;
+    const search = async words => { await user.type(SEARCH_BOX, words); await user.key('Enter'); await user.see(`${ROWS}.length > 0 && !document.querySelector('main [role=status]')?.innerText.includes('Searching')`); };
+    const once = async text => assert.equal((await browser.evaluate(`document.querySelector('main').textContent`)).split(text).length, 2, text);
+    await user.see(SEARCH_BOX);
+    await search(question);
+    await user.see(`${label}?.includes('local scoring is off')`);
+    assert.equal(await browser.evaluate(`${details}.open`), false);
+    await once('Showing index order because local scoring is off.');
+    await user.press(`${details}.querySelector('summary')`);
+    await user.see(SAYS('Showing index order because local scoring is off.'));
+    await user.press(`${details}.querySelector('summary')`);
+    await user.see(`!${details}.open`);
+
+    // A search by document name never uses the model, so nothing is missing from it.
+    await user.choose(MENU('Type'), 'documents');
+    await user.see(`!${label}?.includes('scoring')`);
+    await user.choose(MENU('Type'), 'passages');
+    await user.see(`${label}?.includes('local scoring is off')`);
+
+    // Once it is on again, the next search has no such line. A model that could not help says so in the same place.
+    enabled = true;
+    await search(question);
+    await user.see(`${label} && !${label}.includes('scoring')`);
+    reason = 'timed_out';
+    await search(question);
+    await user.see(`${label}?.includes('scoring did not finish in time')`);
+    await once('Showing index order because scoring did not finish in time.');
+  }, answer);
+});
+
 test('passages appear while outlines are pending, scored order toggles, busy index does not auto-retry, and a superseded search is dropped', options, async () => {
   const index = indexes[0];
   let outlineCalls = 0;

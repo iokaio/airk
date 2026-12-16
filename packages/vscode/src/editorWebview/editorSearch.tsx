@@ -9,7 +9,7 @@ import {
   cutLine, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchResultOrder, searchStatusLine, type SearchCoverage, type SearchKind,
 } from '../../../ui/src/workbench/search';
 import { presentationComponents } from '../../../ui/src/presentation';
-import { searchScoreLabel, searchScoringSummary } from '../scoringPresentation';
+import { searchScoreLabel, searchScoringSummary, unscoredReason, unscoredSentence } from '../scoringPresentation';
 import type { RowProblem, SearchLocation, SearchState, WindowStep } from '../workbench/contracts';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
@@ -186,10 +186,11 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
   if (partial) notices.push(page.Notice(partial));
   if (state.rest === 'cut') notices.push(page.Notice(cutLine(state.cut ?? [])));
   if (state.moreError) notices.push(<div key="more">{page.Problem('Could not load more results.', state.moreError, [{ label: 'Try again', run: () => send({ type: 'search.more' }) }])}</div>);
+  const unscored = state.results.length ? unscoredReason(within ? 'passages' : asked?.kind ?? kind, state.codeScoring, state.scoring) : undefined;
   const details = state.initialized && !state.failure ? page.SearchDetails({
     coverage, found: state.results.map(row => row.indexId), indexes: total, searched, indexing: 0,
     notes: [...state.outlineNotes ?? [], ...state.searchLimitNote ? [state.searchLimitNote] : [], ...state.scoringWithheld ? [state.scoringWithheld] : []],
-    scoring: state.codeScoring && searchScoringSummary(state.codeScoring),
+    unscored, scoring: state.codeScoring ? searchScoringSummary(state.codeScoring) : unscored && unscoredSentence(unscored),
     extra: [<>
       {state.scoring ? <section aria-label="Local scoring">
         {(state as SearchState & { scoringLines?: string[] }).scoringLines?.map(line => <p key={line}>{line}</p>)}
