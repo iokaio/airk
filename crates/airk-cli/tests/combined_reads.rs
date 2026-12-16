@@ -11406,6 +11406,7 @@ mod surface_closure {
             })
         );
         assert_eq!(records[0]["record"]["full_text"], Value::Null);
+        assert!(!page.to_string().contains("saved_at_ms"), "{page}");
         fixture.assert_sources_unchanged()
     }
 
@@ -11422,6 +11423,7 @@ mod surface_closure {
         let repo = bind(&fixture.control)?;
         let id = |n| -> WorkbenchId { Incarnation::from_bytes([n; 16]).try_into().unwrap() };
         let mut located = Vec::new();
+        let mut saved_at_ms = Vec::new();
         // The fixture catalog admits api/ on the first two indexes.
         // Reuse one ID across their storage keys to exercise the cursor tie-break.
         for (slot, index, n, path) in [
@@ -11439,7 +11441,7 @@ mod surface_closure {
                 content_sha256: Some(Sha256Digest::from_bytes([slot + 1; 32])),
                 lines: Some(LineRange { first: 2, last: 2 }),
             };
-            let saved = repo.save_record(
+            let WriteResult::Accepted(saved) = repo.save_record(
                 &RecordScope::new(index, [root]),
                 RecordDraft {
                     id: id(n),
@@ -11451,10 +11453,13 @@ mod surface_closure {
                         witnesses: Vec::new(),
                     },
                 },
-            )?;
-            assert!(matches!(saved, WriteResult::Accepted(_)));
+            )?
+            else {
+                anyhow::bail!("fixture evidence was not saved");
+            };
             if path.starts_with("api/") && index != *unrelated {
                 located.push(locator);
+                saved_at_ms.push(saved.saved_at_ms);
             }
         }
         let first_root = located[0].source_root_id;
@@ -11542,10 +11547,11 @@ mod surface_closure {
             &input,
         )
         .await?;
-        let expected = |index, locator, full_text| {
+        let expected = |index, slot: usize, full_text| {
+            let locator = &located[slot];
             json!({
                 "status":"found","index_id":index,"ref":{"class":"selected_evidence","id":id(7)},
-                "owner":null,"record":{"title":"Selected evidence","decision_owner":null,
+                "owner":null,"saved_at_ms":saved_at_ms[slot],"record":{"title":"Selected evidence","decision_owner":null,
                     "locator":locator,"citations":[],"full_text":full_text}
             })
         };
@@ -11555,11 +11561,7 @@ mod surface_closure {
         assert_eq!(browser["result"]["disclosure"], "titles_only");
         assert_eq!(
             browser["result"]["records"],
-            json!([
-                denied,
-                unverifiable,
-                expected(first, &located[0], Value::Null)
-            ])
+            json!([denied, unverifiable, expected(first, 0, Value::Null)])
         );
         let cursor = |packet: &Value| -> Result<String> {
             Ok(packet["result"]["next_cursor"]
@@ -11582,7 +11584,7 @@ mod surface_closure {
             )
             .await?,
             json!({"schema":"airk.workbench.read-work-list/2","result":{"project_id":project,
-                "disclosure":"titles_only","records":[expected(second, &located[1], Value::Null)],
+                "disclosure":"titles_only","records":[expected(second, 1, Value::Null)],
                 "next_cursor":null}})
         );
         let cli_next = [&argv[..], &["--cursor", cli_cursor.as_str()]].concat();
@@ -11606,6 +11608,10 @@ mod surface_closure {
         );
         let row = &cli["structuredContent"]["result"]["records"][0];
         assert_eq!(row["index_id"], json!(second));
+        assert_eq!(
+            row["saved_at_ms"],
+            row["record"]["full_text"]["saved_at_ms"]
+        );
         assert_eq!(
             row["record"]["full_text"]["body"]["excerpt"],
             "Private fixture excerpt from index 1"

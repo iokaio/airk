@@ -2,7 +2,7 @@
 import type { WorkbenchExportPage, WorkReadClass, WorkReadRef } from '../../contracts-gen/i3';
 import type { ProjectWorkList, ProjectWorkOmission } from '../../contracts-gen/workbench_reads';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
-import { recordId } from '../../ui/src/workbench/disposition';
+import { recordId, savedTime } from '../../ui/src/workbench/disposition';
 import { array, fields, relativePath, string } from '../../ui/src/workbench/search';
 import type { ProjectSpace } from './projectSpace';
 import { searchBody } from '../../ui/src/workbench/search';
@@ -74,11 +74,8 @@ function locator(value: unknown, project: KnownSpace): string | undefined {
   return path + line + ' · ' + revision;
 }
 
-/** When a record was saved. Only a reply with the full text has it. */
-export function savedAt(record: unknown): number | undefined {
-  const value = fields(fields(record).full_text).saved_at_ms;
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15 ? value : undefined;
-}
+/** When an opened record was saved. A row of the project list has its own time. */
+export const savedAt = (record: unknown): number | undefined => savedTime(fields(fields(record).full_text).saved_at_ms);
 
 export function recordDisplay(address: RecordAddress, record: Record<string, unknown>, project: KnownSpace,
   status: RecordDisplay['status'], owner: string): RecordDisplay {
@@ -90,7 +87,7 @@ export function recordDisplay(address: RecordAddress, record: Record<string, unk
       ? [kind.replaceAll('_', ' ') + ' · ' + citation.id + (where ? ' · ' + where : '')] : [];
   });
   return { ...address, status, title: string(record.title) || RECORD_CLASSES.find(([key]) => key === address.ref.class)![1],
-    owner: owner || undefined, location: locator(record.locator, project), citations: citationLocators, savedAt: savedAt(record) };
+    owner: owner || undefined, location: locator(record.locator, project), citations: citationLocators };
 }
 
 export async function readRecordsPage(project: KnownSpace, filters: RecordFilters, cursor: string | undefined,
@@ -121,7 +118,8 @@ export async function readRecordsPage(project: KnownSpace, filters: RecordFilter
     if (item.status !== 'found' || !address || !string(record.title) || (disclosure === 'titles_only' && record.full_text !== null)) {
       throw Error('The service returned an invalid saved-record row.');
     }
-    return { kind: 'record', record: recordDisplay(address, record, project, 'found', string(item.owner)) };
+    return { kind: 'record', record: { ...recordDisplay(address, record, project, 'found', string(item.owner)),
+      savedAt: savedTime(item.saved_at_ms) } };
   });
   return { rows, next: page.next_cursor, retained };
 }

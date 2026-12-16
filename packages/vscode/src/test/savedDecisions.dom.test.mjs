@@ -312,7 +312,9 @@ test('each row says when its record was saved, so notes of the same type can be 
     if (tool !== 'read_work') return reply;
     for (const row of reply.structuredContent.result.records) {
       const at = times.get(row.ref?.id);
-      if (at) row.record.full_text = { saved_at_ms: at, retention: { mode: 'days_90', expires_at_ms: at + 7_776_000_000 }, body: { class: 'review_note', text: 'A note', author: null, disposition: 'open' } };
+      if (at) row.saved_at_ms = at;
+      // The time of the row counts, not the one in the text.
+      if (at) row.record.full_text = { saved_at_ms: 1, retention: { mode: 'days_90', expires_at_ms: at + 7_776_000_000 }, body: { class: 'review_note', text: 'A note', author: null, disposition: 'open' } };
     }
     return toolResult(reply.structuredContent);
   });

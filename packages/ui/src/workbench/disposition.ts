@@ -40,6 +40,9 @@ export function snapshotNotice(status: string | undefined | null): string | unde
   return undefined;
 }
 
+/** A time that a page can show. Anything else shows as no time. */
+export const savedTime = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15 ? value : undefined;
 export const recordId = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && value !== '0'.repeat(32);
 

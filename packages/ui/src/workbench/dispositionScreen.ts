@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
-import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
+import { dispositionLabels, dispositionMessage, recordId, savedTime, snapshotNotice } from './disposition';
 import { checkReviewSave, renderReviewFeedback, reviewMissingInputs, saveProjectReview, useReviewInputFocus, useReviewAdmission, reviewSaveAction, unsettledSaves, useReviewWork, type ReviewFeedback, type ReviewHost, type SaveAttempt } from './reviewHost';
 import { indexedVersion } from './search';
 import { presentationComponents } from '../presentation';
 
-type DecisionChoice = { id: string; title: string };
+type DecisionChoice = { id: string; title: string; savedAt?: number };
 type ChoicePage = { rows: DecisionChoice[]; next: string | null; omitted?: number; limited?: boolean; technical?: unknown };
 type Summary = Extract<ProjectDispositionOutcome, {
     status: 'found';
@@ -19,6 +19,12 @@ type SavedDecision = Extract<ProjectDispositionOutcome, { status: 'saved' }>;
 function citationLocation(path: string, lines: SourceLocator['lines']): string {
     if (!lines) return path;
     return path + (lines.first === lines.last ? ' · line ' + lines.first : ' · lines ' + lines.first + '–' + lines.last);
+}
+
+/** Every review note has the same title, so the time tells them apart. */
+function choiceLabel(row: DecisionChoice): string {
+    const at = savedTime(row.savedAt);
+    return at ? row.title + ' · ' + new Date(at).toLocaleString() : row.title;
 }
 
 export function savedDecisionOutcome<N>(h: ReviewHost<N, { id: string }>['h'], receipt: SavedDecision): N {
@@ -285,7 +291,7 @@ export function createProjectDispositions<N, Project extends {
             choices.length > 0 && h("label", null, "Saved decision",
                 h("select", { value: record, onChange: event => { leave(); setRecord(event.currentTarget.value); } },
                     h("option", { value: "" }, "Choose a saved decision"),
-                    choices.map(row => h("option", { key: row.id, value: row.id }, row.title)))),
+                    choices.map(row => h("option", { key: row.id, value: row.id }, choiceLabel(row))))),
             choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
                 onClick: () => void invoke('reopen') }, "Open saved decision"),
             listPages.some(page => page.limited) && h("p", null, "AIRK could not list every folder of this project. Decisions with sources in other folders may be missing."),

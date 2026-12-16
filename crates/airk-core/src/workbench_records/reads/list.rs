@@ -242,6 +242,9 @@ pub enum ProjectWorkListItem {
         #[serde(deserialize_with = "nullable")]
         #[schemars(required, schema_with = "nullable_schema::<String>")]
         owner: Option<String>,
+        // Decision 156: only this list, which MCP cannot ask for, gives the time without the full text.
+        /// When the record was saved, in Unix milliseconds.
+        saved_at_ms: u64,
         record: Box<SavedWorkRecord>,
     },
     Omitted {

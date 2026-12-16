@@ -184,6 +184,7 @@ function browsePage(reply, project, limit, disclosure = 'titles_only') {
             assert.ok(['outside_scope', 'scope_unverifiable'].includes(row.reason));
         } else {
             assert.equal(row.status, 'found');
+            assert.ok(Number.isSafeInteger(row.saved_at_ms) && row.saved_at_ms > 0, 'a listed record says when it was saved');
             if (disclosure === 'titles_only') assert.equal(row.record.full_text, null);
         }
     }

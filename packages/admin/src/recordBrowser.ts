@@ -75,7 +75,7 @@ export async function savedDecisions(project: KnownSpace, index: string, cursor?
     // AIRK does not say which folder an omitted record has, so each one counts.
     omitted: page.rows.filter(row => row.kind === 'omission').length,
     rows: page.rows.flatMap(row => row.kind === 'record' && row.record.indexId === index
-      ? [{ id: row.record.ref.id, title: row.record.title }] : []),
+      ? [{ id: row.record.ref.id, title: row.record.title, savedAt: row.record.savedAt }] : []),
   };
 }
 

@@ -140,13 +140,15 @@ test('the preview rejects a wrong passage from the same index or an incorrect by
 test('Records browsing refuses a leaked omission, a leaked body and an overfull page', () => {
   const project = 'prj_' + 'a'.repeat(32);
   const withheld = {status:'omitted',reason:'outside_scope'};
-  const found = {status:'found',record:{full_text:null}};
+  const found = {status:'found',saved_at_ms:1797325920000,record:{full_text:null}};
   const page = records => ({schema:'airk.workbench.read-work-list/2',
     result:{project_id:project,disclosure:'titles_only',records,next_cursor:null}});
   assert.deepEqual(records.browsePage(page([withheld]),project,1).records,[withheld]);
   assert.throws(() => records.browsePage(page([{...withheld,ref:{id:'secret'}}]),project,1));
   assert.throws(() => records.browsePage(page([{...found,record:{full_text:'secret'}}]),project,1));
   assert.throws(() => records.browsePage(page([found,found]),project,1));
+  assert.deepEqual(records.browsePage(page([found]),project,1).records,[found]);
+  assert.throws(() => records.browsePage(page([{...found,saved_at_ms:undefined}]),project,1),/when it was saved/);
 });
 const reviewNotes = [
   {index_id:'index-a',ref:{id:'same-id'}},

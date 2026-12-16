@@ -3,6 +3,7 @@
 // and AIRK leaves it out of a list that does not cover all of them.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { describe, indexes, project, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
@@ -39,8 +40,8 @@ function airk(pages, { members = indexes, before = async () => {}, refuse = () =
     if (refuse(folders)) return refused;
     const at = args.cursor ? Number(args.cursor.split(' ')[1]) : 0;
     const rows = pages[at].filter(row => folders.includes(row.folder.id)).map(row => row.cites.every(index => folders.includes(index.id))
-      ? { status: 'found', index_id: row.folder.id, ref: { class: 'review_note', id: row.id }, owner: null,
-        record: { title: row.title, decision_owner: null, citations: [], locator: null, full_text: null } }
+      ? { status: 'found', index_id: row.folder.id, ref: { class: 'review_note', id: row.id }, owner: null, ...(row.savedAt && { saved_at_ms: row.savedAt }),
+        record: { title: row.title, decision_owner: null, ...(row.savedAt && { saved_at_ms: row.savedAt }), citations: [], locator: null, full_text: null } }
       : { status: 'omitted', reason: 'outside_scope' });
     return { status: 'tool_result', result: { isError: false, structuredContent: { schema: 'airk.workbench.read-work-list/2',
       result: { project_id: project, disclosure: 'titles_only', records: rows, next_cursor: at + 1 < pages.length ? 'page ' + (at + 1) : null } } } };
@@ -192,4 +193,29 @@ test('a decision that is being saved still reports, and does not replace what th
       assert.equal(await browser.evaluate('!!(' + settings + ')'), false);
     }, answer);
   } finally { gate?.resolve(); }
+});
+
+test('review notes with the same title show when each was saved, in the list and among the saved decisions', options, async () => {
+  const at = [Date.UTC(2026, 11, 15, 9, 12), Date.UTC(2026, 11, 15, 16, 40)];
+  const note = (number, savedAt) => ({ ...decision(number, 'Review note', exporter), savedAt });
+  const { answer } = airk([[note(1, at[0]), note(2, at[1]), note(3), note(4, 'yesterday')]]);
+  // The list without a filter has the same rows.
+  const all = (operation, request) => {
+    const args = request.method?.tools_call?.arguments;
+    return answer(operation, args?.view !== 'project_list' ? request
+      : { ...request, method: { tools_call: { ...request.method.tools_call, arguments: { ...args, classes: ['review_note'] } } } });
+  };
+  await withWorkbench(records, async ({ browser, user }) => {
+    const saved = `[...document.querySelectorAll('table[aria-label="Saved records"] tbody tr')].map(row => row.lastElementChild.innerText.trim())`;
+    await user.see(`${saved}.length === 4`);
+    const local = await browser.evaluate(`${JSON.stringify(at)}.map(value => new Date(value).toLocaleString())`);
+    assert.notEqual(local[0], local[1]);
+    assert.deepEqual(await browser.evaluate(saved), [...local, '—', '—'], 'a time that is missing or no time shows as none');
+    await captureScene(browser, 'browser-records-saved');
+    await user.press(MAIN_BUTTON('New decision'));
+    await user.press(FIND);
+    await user.see(`${TITLES}.length === 4`);
+    assert.deepEqual(await browser.evaluate(TITLES), [...local.map(time => 'Review note · ' + time), 'Review note', 'Review note']);
+    await captureScene(browser, 'browser-saved-decisions');
+  }, all);
 });

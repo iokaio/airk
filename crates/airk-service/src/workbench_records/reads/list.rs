@@ -210,12 +210,13 @@ pub(super) fn query(
                         RecordBody::ReviewNote { author, .. } => Some(author.clone()),
                         _ => None,
                     };
-                    Ok(WorkListItem {
+                    let found = WorkListItem {
                         reference: WorkReadRef { class, id: row.id },
                         status: ListedStatus::Found,
                         owner,
                         record,
-                    })
+                    };
+                    Ok((found, row.saved_at_ms))
                 }
             };
             page.push(row.index_id, item);
@@ -259,14 +260,16 @@ enum Page {
 }
 
 impl Page {
-    fn push(&mut self, index_id: IndexId, item: Result<WorkListItem, ProjectWorkOmission>) {
+    /// The save time travels beside the item, because only the project list may show it.
+    fn push(&mut self, index_id: IndexId, item: Result<(WorkListItem, u64), ProjectWorkOmission>) {
         match self {
-            Self::Index(page) => page.records.extend(item),
+            Self::Index(page) => page.records.extend(item.map(|(found, _)| found)),
             Self::Project(page) => page.records.push(match item {
-                Ok(found) => ProjectWorkListItem::Found {
+                Ok((found, saved_at_ms)) => ProjectWorkListItem::Found {
                     index_id,
                     reference: found.reference,
                     owner: found.owner,
+                    saved_at_ms,
                     record: Box::new(found.record),
                 },
                 Err(reason) => ProjectWorkListItem::Omitted { reason },

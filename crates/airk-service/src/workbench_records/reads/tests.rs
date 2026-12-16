@@ -50,6 +50,7 @@ fn project_list_cursor_conceals_omitted_keys_and_rechecks_current_revision() -> 
     let omitted: WorkbenchId = "ab1234567890abcdefabcdefabcdefab".parse()?;
     let through: WorkbenchId = "cd1234567890abcdefabcdefabcdefcd".parse()?;
     let mut now = 0;
+    let mut saved_at_ms = 0;
     for (index, id) in [(scope.index, omitted), (second, through)] {
         let WriteResult::Accepted(receipt) = repo.save_record(
             &RecordScope::new(index, [root]),
@@ -69,7 +70,8 @@ fn project_list_cursor_conceals_omitted_keys_and_rechecks_current_revision() -> 
         else {
             anyhow::bail!("failed to save fixture")
         };
-        now = now.max(receipt.saved_at_ms + 1);
+        saved_at_ms = receipt.saved_at_ms;
+        now = now.max(saved_at_ms + 1);
     }
 
     let mut request: WorkList = serde_json::from_value::<ProjectWorkList>(json!({
@@ -118,7 +120,16 @@ fn project_list_cursor_conceals_omitted_keys_and_rechecks_current_revision() -> 
     }
     request.cursor = Some(cursor.clone());
     let next = query(&scope, &request)?;
-    assert_eq!(next["result"]["records"][0]["ref"]["id"], json!(through));
+    // A titles-only row says when its record was saved and gives none of its text.
+    assert_eq!(
+        next["result"]["records"],
+        json!([{
+            "status":"found","index_id":second,"ref":{"class":"decision","id":through},
+            "owner":"Fixture owner","saved_at_ms":saved_at_ms,
+            "record":{"title":"Decision","decision_owner":"Fixture owner","citations":[],
+                "locator":null,"full_text":null}
+        }])
+    );
     assert_eq!(next["result"]["next_cursor"], Value::Null);
     let members = scope.list_project.as_mut().context("project members")?;
     for member in members.values_mut() {
@@ -553,6 +564,7 @@ fn workbench_project_list_titles_filters_and_cursor_fence() -> Result<()> {
     let preview = query(&scope, &request, browser, first_clock)?;
     assert_eq!(preview, fixture["browser_page"]);
     assert!(!preview.to_string().contains("Private decision"));
+    assert!(!preview.to_string().contains("saved_at_ms"));
     let private = query(&scope, &request, WorkAccess::OwnerPrivate, first_clock)?;
     assert_eq!(
         private["result"]["records"][0]["record"]["full_text"]["body"]["text"],

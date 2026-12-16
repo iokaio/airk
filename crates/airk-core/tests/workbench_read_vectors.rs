@@ -621,6 +621,12 @@ fn assert_work_envelopes(fixture: &Value) -> Vec<Value> {
             let actual: Value = serde_json::from_slice(&encoded).unwrap();
             assert_eq!(&actual, expected, "{}", case["name"]);
             assert_eq!(
+                actual.to_string().contains("saved_at_ms"),
+                actual["result"]["record"]["full_text"].is_object(),
+                "only the full text of a record tells when it was saved: {}",
+                case["name"]
+            );
+            assert_eq!(
                 serde_json::from_slice::<ReadWorkResult>(&encoded).unwrap(),
                 result
             );
@@ -797,7 +803,7 @@ fn project_record_browse_semantic_vectors() {
     }});
     let parsed: ProjectWorkListResult = serde_json::from_value(response.clone()).unwrap();
     assert_eq!(serde_json::to_value(parsed).unwrap(), response);
-    for field in ["index_id", "ref", "owner", "record"] {
+    for field in ["index_id", "ref", "owner", "record", "saved_at_ms"] {
         let mut leak = response.clone();
         leak["result"]["records"][0][field] = json!("identifying data");
         assert!(
@@ -805,6 +811,20 @@ fn project_record_browse_semantic_vectors() {
             "{field}"
         );
     }
+
+    // Decision 156: a found row of this list has its save time, and nothing else of the full text.
+    let mut found = response.clone();
+    found["result"]["records"] = json!([{
+        "status":"found","index_id":"idx_0000000000000000000000000000000a",
+        "ref":{"class":"review_note","id":"00000000000000000000000000000014"},
+        "owner":"Release owner","saved_at_ms":1_797_325_920_000_u64,
+        "record":{"title":"Review note","decision_owner":null,"citations":[],"locator":null,"full_text":null}
+    }]);
+    let parsed: ProjectWorkListResult = serde_json::from_value(found.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), found);
+    let row = found["result"]["records"][0].as_object_mut().unwrap();
+    row.remove("saved_at_ms");
+    assert!(serde_json::from_value::<ProjectWorkListResult>(found).is_err());
 }
 
 #[test]
@@ -825,6 +845,15 @@ fn workbench_record_list_semantic_vectors() {
     );
     let page: ReadWorkResponse = serde_json::from_value(fixture["browser_page"].clone()).unwrap();
     assert_eq!(serde_json::to_value(page).unwrap(), fixture["browser_page"]);
+    // The one-index list also answers MCP, so its titles-only rows have no save time (decision 156).
+    for pointer in ["/result/records/0", "/result/records/0/record"] {
+        let mut leak = fixture["browser_page"].clone();
+        leak.pointer_mut(pointer).unwrap()["saved_at_ms"] = json!(1);
+        assert!(
+            serde_json::from_value::<ReadWorkResponse>(leak).is_err(),
+            "{pointer}"
+        );
+    }
     for case in cases(&fixture["invalid"]) {
         if let Ok(ReadWorkRequest::List(parsed)) = serde_json::from_value(case.clone()) {
             assert!(parsed.validate().is_err(), "{case}");

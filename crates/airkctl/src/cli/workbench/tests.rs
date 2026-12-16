@@ -772,3 +772,41 @@ fn scoring_status_text_reports_model_integrity_availability_and_effective_settin
     assert!(text.contains("files differ from this build"));
     assert!(!text.contains("Verified:"));
 }
+
+#[test]
+fn a_listed_record_prints_its_save_time_once() {
+    use super::super::{Context, Output};
+
+    let page = serde_json::from_value(serde_json::json!({
+        "schema":"airk.workbench.read-work-list/2","result":{
+            "project_id":"prj_11111111111111111111111111111111","disclosure":"full_text",
+            "records":[{"status":"found","index_id":"idx_22222222222222222222222222222222",
+                "ref":{"class":"review_note","id":"ab".repeat(16)},"owner":"Maya","saved_at_ms":1_797_325_920_000_u64,
+                "record":{"title":"Review note","decision_owner":null,"citations":[],"locator":null,
+                    "full_text":{"saved_at_ms":1_797_325_920_000_u64,"retention":{"mode":"until_removed","expires_at_ms":null},
+                        "body":{"class":"review_note","text":"Keep the payout date.","author":"Maya","disposition":null}}}}],
+            "next_cursor":null
+        }
+    }))
+    .unwrap();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut streams = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut streams,
+    };
+    assert_eq!(super::record_text::render_project(&mut cx, &page), 0);
+    let printed = String::from_utf8(stdout).unwrap();
+    assert_eq!(printed.matches("1797325920000").count(), 1, "{printed}");
+    assert!(
+        printed.contains("Saved at (Unix ms): 1797325920000"),
+        "{printed}"
+    );
+}

@@ -1131,6 +1131,12 @@
             "ref": {
               "$ref": "#/$defs/WorkReadRef"
             },
+            "saved_at_ms": {
+              "description": "When the record was saved, in Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "status": {
               "const": "found",
               "type": "string"
@@ -1141,6 +1147,7 @@
             "index_id",
             "ref",
             "owner",
+            "saved_at_ms",
             "record"
           ],
           "type": "object"

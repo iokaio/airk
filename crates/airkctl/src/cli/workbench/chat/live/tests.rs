@@ -354,7 +354,7 @@ fn console_records_disclose_continuations_without_printing_cursors() {
     }});
     let projects = serde_json::json!({"schema":"airk.workbench.read-work-list/2","result":{
         "project_id":project,"disclosure":"titles_only",
-        "records":[{"status":"found","index_id":index,"ref":reference,"owner":null,"record":record},
+        "records":[{"status":"found","index_id":index,"ref":reference,"owner":null,"saved_at_ms":1_797_325_920_000_u64,"record":record},
             {"status":"omitted","reason":"scope_unverifiable"}],
         "next_cursor":cursor
     }});
@@ -654,6 +654,7 @@ fn capture_console_read_and_review(terminal: &mut Terminal) {
         records: vec![ProjectWorkListItem::Found {
             index_id: index,
             owner: None,
+            saved_at_ms: 1_797_325_920_000,
             reference: WorkReadRef {
                 class: WorkReadClass::SavedQuery,
                 id: record,

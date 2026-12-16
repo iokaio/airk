@@ -249,6 +249,10 @@ export type ProjectWorkListItem = {
     owner: string | null;
     record: SavedWorkRecord;
     ref: WorkReadRef;
+    /**
+     * When the record was saved, in Unix milliseconds.
+     */
+    saved_at_ms: number;
     status: "found";
 } | {
     reason: ProjectWorkOmission;

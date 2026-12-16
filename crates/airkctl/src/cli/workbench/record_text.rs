@@ -86,6 +86,8 @@ fn render_project_list(out: &mut dyn Write, page: &ProjectWorkListPage) -> io::R
                 reference,
                 owner,
                 record,
+                // The full text, which an owner list always has, prints it.
+                saved_at_ms: _,
             } => {
                 render_list_record(out, *reference, owner.as_deref(), record)?;
                 writeln!(out, "Index: {index_id}")?;

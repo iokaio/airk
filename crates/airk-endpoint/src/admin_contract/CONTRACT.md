@@ -180,7 +180,9 @@ requests with the same facts must produce the same admission result.
 Apply titles-only projection to every browser list, search result and
 ordinary record view. The allowlisted record summary contains existence,
 class, title, status, owner, citations and locators, with their native IDs
-and revisions. Full text, excerpts and text-derived previews are absent.
+and revisions. A found row of the project record list also has its save time,
+`saved_at_ms` (decision 156). A titles-only record
+view does not have it. Full text, excerpts and text-derived previews are absent.
 Derive the caller at ingress. HTTP A2 reads use the Admin web caller,
 and the wire accepts no caller or disclosure override. The MCP setting
 cannot change the browser summary projection.

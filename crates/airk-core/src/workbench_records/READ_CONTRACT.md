@@ -312,8 +312,12 @@ checks the current catalog revision and grant again.
 
 The `airk.workbench.read-work-list/2` result carries `project_id`,
 `disclosure`, `records` and nullable `next_cursor`, or a typed refusal.
-A found row adds its owning `index_id` to the existing found record
-fields. An omitted row carries only `status: "omitted"` and its
+A found row adds its owning `index_id` and the record's save time,
+`saved_at_ms`, to the existing found record fields. Under decision 156
+the time is there at either disclosure, because the records of one class
+have the same title. It is in this row only. The titles-only
+`read-work-list/1` row and record detail, which MCP can read, do not
+have it. An omitted row carries only `status: "omitted"` and its
 `reason`. `outside_scope` reports a locator outside the live grant.
 `scope_unverifiable` reports a row without a qualifying locator in a
 partially covered owning index. These rows count toward the same limits
