@@ -88,6 +88,9 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         claude::CHILDREN_UNAVAILABLE => {
             "Claude Code cannot start Workbench sub-agents in this release. Turn off Allow sub-agents, or use Copilot."
         }
+        "recording_peer_proof_unavailable" => {
+            "Agents cannot start from AIRK Workbench on this computer because its Linux kernel is too old. Linux 6.5 or newer is needed. Search, evidence and records still work. Your draft is kept. On WSL, run wsl --update in Windows."
+        }
         evidence_mcp::UNAVAILABLE => {
             "Could not establish the private AIRK tools connection for this turn."
         }

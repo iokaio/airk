@@ -17,12 +17,29 @@ socket in a foreground PTY. The test waits for the project screen after
 the owner greeting, then quits and checks that the window closed. It
 does not send a prompt. Only the service responses are simulated.
 
-Run the foreground fixture on Linux or macOS with
-`python3 -B crates/airkctl/tests/workbench_console_posix.py <path-to-airk>`.
-Use a short, absolute `XDG_RUNTIME_DIR` owned by the test user with mode
-`0700` so the control socket stays inside that directory. Use `--expect-gap`
-on Linux kernels without `SO_PEERPIDFD`.
+On Linux without `SO_PEERPIDFD`, build the source client with
+`cargo build -p airkctl --bin airk --locked --timings`. Set a short, absolute
+`XDG_RUNTIME_DIR` (at most 20 bytes) owned by the test user with mode `0700`, then run:
 
-The fixture drives a real PTY, a private local I1 control endpoint and a fake
-Claude executable through a completed Send, Ctrl+C on a separate active Send,
-and F10 restoration.
+```sh
+python3 -B crates/airkctl/tests/workbench_console_posix.py target/debug/airk --expect-peer-refusal
+```
+
+That case uses a private local I1 endpoint and proves the console refuses at
+preview, keeps the draft and launches no agent. `--owner-only` runs the
+greeting case against the same simulated endpoint.
+
+For the full Send case on macOS or on Linux with `SO_PEERPIDFD`, use the
+**verified installed client and its running matched service**. On macOS the
+pair must carry the installation's signing identity. Set `AIRK_BIN` to the
+installed client path and select a disposable project and its published index,
+so the test's activity records belong to fixtures:
+
+```sh
+python3 -B crates/airkctl/tests/workbench_console_posix.py "$AIRK_BIN" --project "$AIRK_TEST_PROJECT" --index "$AIRK_TEST_INDEX"
+```
+
+The test uses a real PTY and a fake Claude in Plan mode. It checks the scoped
+MCP tool list, completes a read-only Send, cancels a separate active Send with
+Ctrl+C, and exits with F10. It uses the normal installed recording/evidence
+connection for both turns.

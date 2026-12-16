@@ -692,8 +692,8 @@ fn report_web_error(cx: &mut Context, error: anyhow::Error) -> u8 {
     if error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>() {
         return unavailable(
             cx,
-            "workbench_helper_peer_proof_unavailable",
-            "Run airk workbench in this terminal, or use a Linux host that supports socket peer verification for browser agent chat.",
+            "recording_peer_proof_unavailable",
+            crate::workbench::owner_refusal_message("recording_peer_proof_unavailable"),
         );
     }
     let code = web_error_code(&error);

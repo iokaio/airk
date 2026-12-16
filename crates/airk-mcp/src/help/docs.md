@@ -1402,6 +1402,8 @@ words: agent feedback, folder trust, copilot exit, permission prompts, sign in, 
 
 When a launched agent offers an approval through its protocol, read the request, check its target and choose an available answer. Workbench sends that choice to the agent. When the agent requires an interactive terminal action, Workbench shows the reason, a credential-screened diagnostic when available and what to do in the CLI.
 
+Workbench agents on Linux need kernel 6.5 or newer. Your draft stays, and search, evidence and records still work. On WSL, run `wsl --update` in Windows.
+
 For Copilot folder trust, Workbench shows numbered steps. First, open a terminal and run the command shown. On Windows it is `Set-Location -LiteralPath 'FOLDER'; copilot` for PowerShell. On macOS and Linux it is `cd 'FOLDER' && copilot`. The web Workbench has a Copy button. Then, when Copilot asks "Confirm folder trust", choose "Yes, and remember this folder for future sessions"; plain "Yes" lasts only for that session. Finally, exit Copilot and retry. If startup access could not be verified, sign in if Copilot asks. A folder name that cannot be quoted safely gets a plain instruction instead of a command. Workbench does not pass Copilot's --trust-folder, because it activates the folder's hooks, MCP servers and plugin settings. Trust stays your one-time choice. Follow the corresponding instruction for sign-in, a usage limit or configuration.
 
 Select Retry in the web Workbench or use /retry in the console to prepare a fresh preview. Review and confirm Send as a separate step. If delivery was unconfirmed, check the earlier turn's activity first.

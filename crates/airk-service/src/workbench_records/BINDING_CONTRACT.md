@@ -34,8 +34,10 @@ its existing binding. A conflicting click, process owner, scope or vendor
 identity refuses before any record append. The service accepts updates only
 through the verified host/issuer binding. A hook event cannot allocate
 a session, attach a vendor ID, authorize a resume, or replace a turn. A host
-without recording admission reports unavailable recording. The admitted
-1C turn continues to follow its own Send and result rules.
+without the authenticated recording binding refuses agent launch because it
+cannot establish the per-turn AIRK tools connection. When Linux cannot attest
+the recorder connection, the refusal is `recording_peer_proof_unavailable`.
+Durable activity retention follows its own recording settings.
 
 Apply the existing 1C lease and W4 scope lifetimes. Serialize admission,
 revocation, and final append admission for the binding. Validate the same
@@ -422,7 +424,7 @@ challenge past its deadline is expired.
 | --- | --- |
 | `recording_protocol_unsupported` | Unsupported version or missing private protocol. |
 | `recording_peer_unverified` | Wrong native host, launcher, issuer, connection or service instance. Return this before disclosing challenge state. |
-| `recording_peer_proof_unavailable` | No socket-bound or approved independently retained Linux pidfd for the required process. Report an optional recording gap and allow Send to proceed. |
+| `recording_peer_proof_unavailable` | No socket-bound or approved independently retained Linux pidfd for the required process. Refuse Workbench agent launch when the recorder cannot establish the required evidence connection. |
 | `recording_scope_stale` | No live peer-pinned Window grant, changed generation or scope digest, or no unambiguous admitted index. |
 | `recording_binding_mismatch` | Changed commitment, click, process owner, participant or resume identity, or an invalid native registration. |
 | `recording_challenge_expired` | A deadline elapsed for the original peer and challenge. |

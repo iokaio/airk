@@ -3028,6 +3028,28 @@ fn confirmed_snapshot_with_the_same_packet_depends_on_the_remaining_claim_time()
 }
 
 #[test]
+fn missing_recording_peer_proof_refuses_preview_for_every_owner_kind() {
+    let root = tempfile::tempdir().unwrap();
+    for (kind, wire_kind) in [
+        (OwnerKind::TerminalConsole, "terminal_console"),
+        (OwnerKind::BrowserPage, "browser_page"),
+        (OwnerKind::VscodePanel, "vscode_panel"),
+    ] {
+        let mut host = Host::new(kind, &pending_packet_owner).unwrap();
+        hello(&mut host, wire_kind);
+        host.recording = Err(RecordingRefusal::RecordingPeerProofUnavailable);
+        host.preview_adapter = PreviewAdapter {
+            binding: |_| panic!("peer-proof refusal must precede native preview binding"),
+            launch: |_| panic!("peer-proof refusal must precede launch"),
+        };
+        let response = request(&mut host, 9, composed_draft(root.path())).unwrap();
+        assert_eq!(response["status"], "refused");
+        assert_eq!(response["code"], "recording_peer_proof_unavailable");
+        assert!(host.turns.is_empty());
+    }
+}
+
+#[test]
 fn refused_refresh_invalidates_the_prior_ready_preview() {
     let root = tempfile::tempdir().unwrap();
     let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();

@@ -776,11 +776,12 @@ socket peer must match getppid before and after pidfd_open. The private
 stdio descriptors must identify the same live parent, with the launcher
 image and foreground group checked against the retained pidfd. A missing
 pidfd produces `workbench_owner_peer_proof_unavailable`. The host refuses
-separately accepted peer connections. The children and browser
-helper report `workbench_children_peer_proof_unavailable` and
-`workbench_helper_peer_proof_unavailable`, respectively. Recording
-reports `recording_peer_proof_unavailable` as a gap and the main
-turn proceeds without recording. On Linux, the private children client
+separately accepted peer connections. Workbench agents require Linux 6.5
+or newer with SO_PEERPIDFD. When the kernel cannot attest the recorder
+connection, Workbench reports `recording_peer_proof_unavailable` before
+launching an agent. The draft and read surfaces remain available. The
+per-turn evidence connection requires the authenticated recording binding
+even when durable activity recording is disabled. On Linux, the private children client
 checks the socket-bound host pidfd, the host executable and live ancestry.
 The host independently checks the caller's exact coordinator group.
 

@@ -1084,6 +1084,12 @@ impl<'a> Host<'a> {
     fn preview(&mut self, input: WorkbenchPrepareTurn) -> Result<Value, Refusal> {
         let owner = self.selection_owner()?;
         self.previews.remove(input.conversation_id);
+        if matches!(
+            self.recording,
+            Err(RecordingRefusal::RecordingPeerProofUnavailable)
+        ) {
+            return Err("recording_peer_proof_unavailable");
+        }
         if help_chat::selected(input.draft.skill.as_ref()) {
             help_chat::require(
                 &input.adapter_id,
@@ -1348,7 +1354,16 @@ impl<'a> Host<'a> {
                 {
                     recorder.close(recorded);
                 }
-                return Err(evidence_mcp::UNAVAILABLE);
+                return Err(
+                    if matches!(
+                        self.recording,
+                        Err(RecordingRefusal::RecordingPeerProofUnavailable)
+                    ) {
+                        "recording_peer_proof_unavailable"
+                    } else {
+                        evidence_mcp::UNAVAILABLE
+                    },
+                );
             }
         }
         if turn.snapshot.receipt.allow_subagents {

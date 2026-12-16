@@ -30,6 +30,14 @@ test('each of the 21 native Admin error codes has direct human wording and a nex
     assert.equal((message + nextStep).includes(code), false, code);
   }
 });
+test('Workbench kernel refusal gives the minimum version and keeps read activities available', () => {
+  const result = presentError({ code: 'recording_peer_proof_unavailable' },
+    { action: 'this agent turn', dispatch: 'not-sent' });
+  assert.match(result.message, /Agents cannot start from AIRK Workbench.*Linux 6\.5 or newer/);
+  assert.match(result.nextStep, /Search, evidence and records still work/);
+  assert.match(result.nextStep, /Your draft is kept/);
+  assert.match(result.nextStep, /wsl --update in Windows/);
+});
 test('unknown or scoped diagnostics retain permitted recovery without displaying their codes', () => {
   assert.equal(presentError({ code: 'later_code', class: 'forbidden' }, { target: 'Field Notes' }).message,
     'This connection cannot access Field Notes.');

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the Linux and macOS foreground console with a local I1 fixture and fake Claude."""
+import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -23,23 +24,36 @@ import time
 INSTANCE, NAMESPACE, WINDOW = "11" * 16, "22" * 16, "33" * 16
 SCOPE, LEASE = "44" * 32, "55" * 32
 PROJECT, INDEX = "prj_" + "66" * 16, "idx_" + "77" * 16
-GAP = "recording_peer_proof_unavailable"
+PEER_REFUSAL = "recording_peer_proof_unavailable"
 
 
 def fake_vendor():
     def emit(frame):
         print(json.dumps(frame), flush=True)
 
+    Path("vendor-started").touch()
+    assert sys.argv[sys.argv.index("--permission-mode") + 1] == "plan"
     init = json.loads(sys.stdin.readline())
     assert init["request"]["subtype"] == "initialize"
     emit({"type": "control_response", "response": {
         "request_id": init["request_id"], "subtype": "success",
-        "response": {"current_permission_mode": "acceptEdits",
+        "response": {"current_permission_mode": "plan",
                      "account": {"apiProvider": "firstParty", "apiKeySource": "ANTHROPIC_API_KEY"}},
     }})
-    prompt = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
+    request = json.loads(sys.stdin.readline())
+    prompt = request["message"]["content"][0]["text"]
     assert prompt in ("complete fixture turn", "stop fixture turn")
     session = f"fake-console-{os.getpid()}"
+    # Verify the private SDK transport by listing its scoped tools before reporting it connected.
+    emit(dict(type="control_request", request_id="fixture-list",
+              request=dict(subtype="mcp_message", server_name="airk-workbench",
+                           message=dict(jsonrpc="2.0", id=1, method="tools/list"))))
+    reply = json.loads(sys.stdin.readline())["response"]
+    assert reply["request_id"] == "fixture-list" and reply["subtype"] == "success"
+    assert reply["response"]["mcp_response"]["result"]["tools"]
+    emit(dict(type="system", subtype="init", session_id=session, permissionMode="plan",
+              mcp_servers=[dict(name="airk-workbench", status="connected")]))
+    emit(dict(type="user", isReplay=True, uuid=request["uuid"], session_id=session))
     if prompt == "stop fixture turn":
         Path("vendor.pid").write_text(str(os.getpid()))
     emit({"type": "stream_event", "session_id": session, "event": {
@@ -49,8 +63,11 @@ def fake_vendor():
     if prompt == "complete fixture turn":
         emit({"type": "result", "session_id": session, "is_error": False})
     else:
-        while sys.stdin.readline():
-            pass
+        interrupt = json.loads(sys.stdin.readline())
+        assert interrupt["request"]["subtype"] == "interrupt"
+        emit(dict(type="control_response",
+                  response=dict(request_id=interrupt["request_id"], subtype="success")))
+        sys.stdin.read()
 
 
 def response_for(field):
@@ -83,18 +100,27 @@ def response_for(field):
         response = dict(status="window_scope_granted", scope_identity=SCOPE,
                         catalog_revision=1, expires_at_ms=30000)
     elif method == "tools_call":
-        assert args["tool"] == "airk_status"
-        assert args["arguments"]["project_ids"] == [PROJECT]
-        assert args["arguments"]["index_ids"] == [INDEX]
         scope = dict(owner="window", scope_identity=SCOPE, catalog_revision=1)
         selection = dict(project_ids=[PROJECT], index_ids=[INDEX], selection=scope,
                          member_availability="report", identity="88" * 32)
+        if args["tool"] == "airk_query_scope":
+            assert args["arguments"] == dict(view="indexes", project_id=PROJECT,
+                                             limit=32, include_watch=True)
+            body = dict(schema="airk.query-scope/1", view="indexes",
+                        selection=selection, scope_identity=selection["identity"], items=[])
+            return method, dict(status="tool_result", result=dict(structuredContent=body))
+        assert args["tool"] in ("airk_status", "airk_list_files"), args
+        assert args["arguments"]["project_ids"] == [PROJECT]
+        assert args["arguments"]["index_ids"] == [INDEX]
+        if args["tool"] == "airk_list_files":
+            assert args["arguments"]["limit_per_index"] == 1
+            assert args["arguments"]["member_availability"] == "report"
         member = dict(index_id=INDEX, state="published", publication=dict(
             collection="fixture", incarnation="aa" * 16, generation=1, revision="bb" * 32,
             token="airk-r1:" + "aa" * 16 + ":1:" + "bb" * 32))
         vector = dict(authority=selection["identity"], observed_from_unix_ms=1,
                       observed_to_unix_ms=2, members=[member])
-        body = dict(selection=selection, publication_vector=vector)
+        body = dict(selection=selection, publication_vector=vector, partial=False, error=None)
         response = dict(status="tool_result", result=dict(structuredContent=body))
     elif method == "window_renew":
         response = dict(status="window_renewed", ttl_ms=30000)
@@ -105,7 +131,7 @@ def response_for(field):
     return method, response
 
 
-def start_console(binary, root, master, slave, read_json, write_json):
+def start_console(binary, root, master, slave, read_json, write_json, project, index):
     child = os.fork()
     if child:
         os.close(write_json)
@@ -121,10 +147,16 @@ def start_console(binary, root, master, slave, read_json, write_json):
     os.close(slave)
     os.close(write_json)
     os.chdir(root)
-    env = dict(TERM="xterm-256color", HOME=str(root), PATH=f"{root}:/usr/bin:/bin",
-               XDG_RUNTIME_DIR=os.environ["XDG_RUNTIME_DIR"])
-    argv = [binary, "--service-runtime-dir", str(root), "workbench", "--console", "--output", "json",
-            "--project", PROJECT, "--index", INDEX, "--adapter", "claude"]
+    env = dict(TERM="xterm-256color", HOME=str(root), TMPDIR=str(root),
+               PATH=f"{root / 'bin'}:/usr/bin:/bin")
+    if "XDG_RUNTIME_DIR" in os.environ:
+        env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
+    # Read only applies to this conversation and does not require a saved edit preference.
+    argv = [binary, "workbench", "--console", "--output", "json",
+            "--project", project or PROJECT, "--index", index or INDEX,
+            "--adapter", "claude", "--edit-mode", "read-only"]
+    if project is None:
+        argv[1:1] = ["--service-runtime-dir", str(root)]
     os.execve(binary, argv, env)
 
 
@@ -150,12 +182,12 @@ def watch_process_exit(pid):
     finally:
         os.close(pidfd)
 
-def exercise(binary, root, listener, expect_gap, owner_only):
+def exercise(binary, root, listener, expect_peer_refusal, owner_only, project=None, index=None):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("4H", 28, 110, 0, 0))
     saved = termios.tcgetattr(slave)
     read_json, write_json = os.pipe()
-    child = start_console(binary, root, master, slave, read_json, write_json)
+    child = start_console(binary, root, master, slave, read_json, write_json, project, index)
     screen, partial = bytearray(), bytearray()
     events, methods = [], []
     process_status = None
@@ -168,7 +200,9 @@ def exercise(binary, root, listener, expect_gap, owner_only):
             remaining = deadline - time.monotonic()
             assert remaining > 0 and process_status is None, (
                 methods, events[-6:], bytes(screen)[-3000:])
-            channels = [listener, master] + ([read_json] if json_open else [])
+            channels = [master] + ([listener] if listener is not None else [])
+            if json_open:
+                channels.append(read_json)
             ready = select.select(channels, [], [], min(remaining, 0.25))[0]
             if master in ready:
                 screen.extend(os.read(master, 65536))
@@ -206,10 +240,9 @@ def exercise(binary, root, listener, expect_gap, owner_only):
         os.write(master, prompt.encode() + b"\r")
         prepared = until(lambda: next((e for e in events[event_start:]
                                         if e.get("status") == "turn_prepared"), None))
-        assert Path(prepared["binding"]["executable"]) == root / "claude"
+        assert Path(prepared["binding"]["executable"]) == root / "bin" / "claude"
+        assert prepared["binding"]["effective_edit_mode"] == "read_only"
         confirm(screen_start)
-        if expect_gap:
-            until(lambda: dict(status="recording_gap", code=GAP) in events[event_start:])
         return event_start
 
     def settled_after(offset, terminal_kind):
@@ -217,7 +250,7 @@ def exercise(binary, root, listener, expect_gap, owner_only):
                    and event["turn"]["stop_status"] == "stopped" for event in events[offset:])
 
     try:
-        until(lambda: b"Console native fixture" in screen and b"F1" in screen)
+        until(lambda: b"Project and client" in screen and b"F1" in screen)
         assert not termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ICANON | termios.ISIG)
         if owner_only:
             # Chat::connected renders this panel only after Owner::open has
@@ -227,6 +260,25 @@ def exercise(binary, root, listener, expect_gap, owner_only):
             os.write(master, b"\x11")
             until(lambda: process_status is not None)
             assert process_status == 0 and methods[-1] == "window_close"
+            return
+        if expect_peer_refusal:
+            prompt = "keep this fixture draft"
+            event_start = len(events)
+            os.write(master, prompt.encode() + b"\r")
+            reply = until(lambda: next((event for event in events[event_start:]
+                                        if event.get("airkctl_error") or
+                                        event.get("status") == "turn_prepared"), None))
+            assert reply.get("code") == PEER_REFUSAL, reply
+            assert "Linux 6.5 or newer" in reply["message"], reply
+            assert "draft is kept" in reply["message"], reply
+            os.write(master, b"/draft show\x1bOQ")
+            until(lambda: any(event.get("prompt") == prompt for event in events[event_start:]))
+            assert not (root / "vendor-started").exists()
+            os.write(master, b"\x11")
+            until(lambda: process_status is not None)
+            assert process_status == 0 and methods[-1] == "window_close"
+            assert not (root / "vendor-started").exists()
+            print("The console refused at preview, kept the draft and launched no vendor.")
             return
         first = send("complete fixture turn")
         until(lambda: settled_after(first, "completed"))
@@ -238,15 +290,6 @@ def exercise(binary, root, listener, expect_gap, owner_only):
             os.write(master, b"\x03")
             until(lambda: settled_after(second, "cancelled"))
             assert select.select([exit_fd], [], [], 0)[0]
-        if expect_gap:
-            event_start, screen_start = len(events), len(screen)
-            os.write(master, b"/subagents on\x1bOQ")
-            until(lambda: any(event.get("status") == "turn_prepared"
-                              for event in events[event_start:]))
-            confirm(screen_start)
-            until(lambda: any(event.get("code") == "workbench_children_peer_proof_unavailable"
-                              for event in events[event_start:]))
-            assert int((root / "vendor.pid").read_text()) == active_pid
         os.write(master, b"\x1b[21~")
         until(lambda: process_status is not None)
         while select.select([master], [], [], 0)[0]:
@@ -258,12 +301,10 @@ def exercise(binary, root, listener, expect_gap, owner_only):
         mode_fd = master if sys.platform == "darwin" else slave
         assert process_status == 0 and termios.tcgetattr(mode_fd) == saved
         assert b"\x1b[?1049h" in screen and b"\x1b[?1049l" in screen
-        assert methods[-1] == "window_close"
+        if listener is not None:
+            assert methods[-1] == "window_close"
         print(f"Completed fake turn; Ctrl+C cancelled and drained vendor PID {active_pid}.")
-        if expect_gap:
-            print("Both Sends proceeded with a typed recording_peer_proof_unavailable gap.")
-            print("A separate Send requesting children returned typed peer-proof unavailability.")
-        print("F10 restored the original terminal modes and closed the scoped window.")
+        print("F10 restored the original terminal modes and exited the console.")
     finally:
         if process_status is None:
             os.kill(child, signal.SIGKILL)
@@ -272,16 +313,26 @@ def exercise(binary, root, listener, expect_gap, owner_only):
             os.close(fd)
 
 
-def main(binary, expect_gap, owner_only):
+def main(binary, expect_peer_refusal, owner_only, project, index):
     uid = os.geteuid()
-    xdg = Path(os.environ["XDG_RUNTIME_DIR"])
-    assert uid and xdg.stat().st_uid == uid and stat.S_IMODE(xdg.stat().st_mode) == 0o700
+    assert uid
+    xdg = None
+    if project is None:
+        xdg = Path(os.environ["XDG_RUNTIME_DIR"]).resolve()
+        assert xdg.stat().st_uid == uid and stat.S_IMODE(xdg.stat().st_mode) == 0o700
+        assert len(os.fsencode(xdg / ("ak-" + "0" * 16))) <= 40, "use a shorter XDG_RUNTIME_DIR"
     with tempfile.TemporaryDirectory(prefix="airk-console-", dir=xdg) as directory:
         root = Path(directory).resolve()
-        vendor = root / "claude"
+        # Agent discovery excludes the working directory from PATH searches.
+        vendor = root / "bin" / "claude"
+        vendor.parent.mkdir(mode=0o700)
         fixture = shlex.quote(str(Path(__file__).resolve()))
-        vendor.write_text(f"#!/bin/sh\nexec /usr/bin/python3 -B {fixture} --fake-vendor\n")
+        python = shlex.quote(sys.executable)
+        vendor.write_text(f'#!/bin/sh\nexec {python} -B {fixture} --fake-vendor "$@"\n')
         vendor.chmod(0o700)
+        if xdg is None:
+            exercise(binary, root, None, False, False, project, index)
+            return
         digest = hashlib.sha256(str(uid).encode() + b"\0" + os.fsencode(root)).hexdigest()
         endpoint = xdg / ("ak-" + digest[:16])
         endpoint.mkdir(mode=0o700)
@@ -293,7 +344,7 @@ def main(binary, expect_gap, owner_only):
                 identity.write_text(digest)
                 identity.chmod(0o600)
                 listener.listen()
-                exercise(str(Path(binary).resolve()), root, listener, expect_gap, owner_only)
+                exercise(binary, root, listener, expect_peer_refusal, owner_only)
         finally:
             control.unlink(missing_ok=True)
             identity.unlink(missing_ok=True)
@@ -301,9 +352,23 @@ def main(binary, expect_gap, owner_only):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--fake-vendor"]:
+    if sys.argv[1:2] == ["--fake-vendor"]:
         fake_vendor()
     else:
-        assert sys.argv[2:] in ([], ["--expect-gap"], ["--owner-only"])
-        VERSION = subprocess.check_output([sys.argv[1], "--version"], text=True).strip().split()[1]
-        main(sys.argv[1], sys.argv[2:] == ["--expect-gap"], sys.argv[2:] == ["--owner-only"])
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("binary", type=Path)
+        modes = parser.add_mutually_exclusive_group()
+        modes.add_argument("--expect-peer-refusal", action="store_true")
+        modes.add_argument("--owner-only", action="store_true")
+        parser.add_argument("--project", help="Verified installation's disposable test project ID")
+        parser.add_argument("--index", help="Published index ID in the disposable test project")
+        options = parser.parse_args()
+        simulated = options.expect_peer_refusal or options.owner_only
+        if simulated and (options.project or options.index):
+            parser.error("the simulated cases supply their own project and index")
+        if not simulated and not (options.project and options.index):
+            parser.error("full Sends require the verified installed client and a test --project and --index")
+        binary = str(options.binary.resolve(strict=True))
+        if simulated:
+            VERSION = subprocess.check_output([binary, "--version"], text=True).strip().split()[1]
+        main(binary, options.expect_peer_refusal, options.owner_only, options.project, options.index)

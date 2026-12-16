@@ -226,7 +226,20 @@ pub(super) fn admin_handler(
                 BrowserWorkbenchCall::DecidePermission(_) => PERMISSION_STALE,
                 _ => NO_HELPER,
             };
-            let helper = state.browser_workbench.lookup(project).ok_or(unavailable)?;
+            let Some(helper) = state.browser_workbench.lookup(project) else {
+                #[cfg(target_os = "linux")]
+                if matches!(
+                    &request,
+                    BrowserWorkbenchCall::Capabilities
+                        | BrowserWorkbenchCall::Prepare(_)
+                        | BrowserWorkbenchCall::Confirm(_)
+                ) && airk_process::unix_peer::require_socket_peer_proof().is_err_and(|error| {
+                    error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>()
+                }) {
+                    return Err("recording_peer_proof_unavailable");
+                }
+                return Err(unavailable);
+            };
             helper.call(&state, project, request).await
         })
     })
