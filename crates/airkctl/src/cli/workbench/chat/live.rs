@@ -1213,10 +1213,7 @@ impl Chat {
                         )),
                         _ => {
                             if matches!(key, Input::Stop) && self.active.is_some() {
-                                console_write(writeln!(
-                                    cx.io.stderr,
-                                    "Stop requested. Ctrl+C requests Stop while a turn is active. After it settles, press Ctrl+C twice to exit."
-                                ))?;
+                                write_stop_notice(cx, &activity)?;
                             }
                             next = match command.split_whitespace().next() {
                                 Some("/send") => "Confirm Send",
@@ -3192,6 +3189,16 @@ fn capture<R>(cx: &mut Context, action: impl FnOnce(&mut Context) -> R) -> (Stri
     });
     diagnostics.extend_from_slice(&data);
     (String::from_utf8_lossy(&diagnostics).into_owned(), result)
+}
+
+fn write_stop_notice(cx: &mut Context, activity: &str) -> Result<(), ErrorLine> {
+    if !activity.is_empty() && !activity.ends_with('\n') {
+        console_write(writeln!(cx.io.stderr))?;
+    }
+    console_write(writeln!(
+        cx.io.stderr,
+        "Stop requested. Ctrl+C requests Stop while a turn is active. After it settles, press Ctrl+C twice to exit."
+    ))
 }
 
 fn append_activity(activity: &mut String, text: &str) {

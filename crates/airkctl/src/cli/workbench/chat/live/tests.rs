@@ -45,6 +45,33 @@ fn queued_empty_f2_after_send_preserves_the_prompt() {
 }
 
 #[test]
+fn stop_notice_begins_on_its_own_line_after_streamed_output() {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut stdin = std::io::empty();
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+    let mut activity = "The streamed answer ended here.".to_owned();
+    let (notice, result) = capture(&mut cx, |cx| write_stop_notice(cx, &activity));
+    result.unwrap();
+    append_activity(&mut activity, &notice);
+    assert!(
+        activity.starts_with("The streamed answer ended here.\nStop requested."),
+        "{activity}"
+    );
+}
+
+#[test]
 fn numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service() {
     use airk_core::workbench_records::reads::WorkReadClass;
 
