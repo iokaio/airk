@@ -3,15 +3,19 @@
 Use this tool before and after an edit scenario in a local Git worktree. Read [Protect the test project](../../docs/development/testing/user-scenario-testing.md#protect-the-test-project) before running a scenario. Use Python 3.13 or newer and Git on PATH. Run the commands from the AIRK checkout and set `$project` to the separate test checkout's root.
 
 ```powershell
-python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 start.json
-python scripts/user-scenarios/project_guard.py save --project "$project" --run setup-01 start.json saved.json --file 'docs/Example café.md' --file 'docs/New example.md'
+python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --human-sid $verifiedHumanSid start.json
+python scripts/user-scenarios/project_guard.py save --project "$project" --run setup-01 --human-sid $verifiedHumanSid start.json saved.json --file 'docs/Example café.md' --file 'docs/New example.md'
 # Run the edit scenario and stop its writers.
-python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --baseline start.json end.json
+python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --human-sid $verifiedHumanSid --baseline start.json end.json
 python scripts/user-scenarios/project_guard.py compare --run setup-01 start.json end.json --allow 'docs/Example café.md' --allow 'docs/New example.md'
 python scripts/user-scenarios/project_guard.py restore --project "$project" --run setup-01 start.json end.json saved.json
-python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --baseline start.json restored.json
+python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --human-sid $verifiedHumanSid --baseline start.json restored.json
 python scripts/user-scenarios/project_guard.py compare --run setup-01 start.json restored.json
 ```
+
+On Windows, `--human-sid` is the SID that the [checked Windows procedure](../../CONTRIBUTING.md#checked-windows-execution) verified. `record` and `save` need it when they create an evidence folder. They check the folder before and after they create it, and the folder inherits the access of its parent. On Linux and macOS omit `--human-sid`. New folders there get mode `0700`.
+
+The tool never changes the access of a folder that exists. Versions before this check created `artifacts/user-scenarios` on Windows with access that the checked procedure refuses. If `record` reports that the output policy could not be verified, use a checkout without that folder.
 
 Use a fresh run name for each scenario and a new record name for each observation. Names passed to `--file` and `--allow` are exact project-relative files with `/` separators. Name the files a scenario may create before it runs. `--allow` permits only worktree changes. Staging a named file still fails the comparison. With no `--allow`, any recorded difference fails it. Exit status `0` means the command completed and there were no unexpected differences. Status `1` means a comparison found unexpected differences and `2` means the tool could not establish or safely act on the evidence.
 

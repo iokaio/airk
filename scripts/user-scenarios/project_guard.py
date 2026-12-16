@@ -10,6 +10,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import stat
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -17,6 +18,7 @@ from project_guard_git import (  # noqa: E402
     GitProject, GuardError, digest, directory, linked, optional_info,
     read_regular, regular, same_handle, stamp,
 )
+from settings_guard import Refused, check_output  # noqa: E402
 
 
 VERSION = 3
@@ -48,12 +50,16 @@ def file_name(name):
     return name
 
 
-def evidence_file(run, name, create=False):
+def evidence_file(run, name, sid=None, create=False):
     if not SAFE_NAME.fullmatch(run) or not name.endswith(".json") or not SAFE_NAME.fullmatch(name[:-5]):
         raise GuardError("Use a simple run name and a simple .json record name.")
+    checkout = EVIDENCE.parent.parent
     for folder in (EVIDENCE.parent, EVIDENCE, EVIDENCE / run):
-        if create:
-            folder.mkdir(mode=0o700, exist_ok=True)
+        if create and optional_info(folder) is None:
+            check_output(folder, checkout, sid)
+            # On Windows, Python's 0o700 replaces the access that the folder would inherit.
+            folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+            check_output(folder, checkout, sid, created=True)
         directory(folder)
     return EVIDENCE / run / name
 
@@ -70,8 +76,8 @@ def read_evidence(path, kind):
     return data
 
 
-def write_evidence(run, name, kind, project, data):
-    path = evidence_file(run, name, create=True)
+def write_evidence(args, name, kind, project, data):
+    path = evidence_file(args.run, name, args.human_sid, create=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         json.dump({"version": VERSION, "kind": kind, "project": project.identity, "data": data},
@@ -363,6 +369,8 @@ def arguments():
         sub.add_argument("--run", required=True)
         if verb != "compare":
             sub.add_argument("--project", required=True, type=Path)
+        if verb in ("record", "save"):
+            sub.add_argument("--human-sid")
         if verb == "record":
             sub.add_argument("record")
             sub.add_argument("--baseline")
@@ -427,7 +435,7 @@ def run(args):
         same_project(project.identity, baseline["project"])
     if args.command == "record":
         state = capture(project, baseline["data"] if baseline else None)
-        output = write_evidence(args.run, args.record, "record", project, state)
+        output = write_evidence(args, args.record, "record", project, state)
         counts = ", ".join(f"{len(state[kind])} {kind}"
                            for kind in ("tracked files", "untracked files", IGNORED, NESTED))
         print(f"Recorded {counts} in {output.relative_to(EVIDENCE.parent.parent).as_posix()}")
@@ -438,7 +446,7 @@ def run(args):
         if list(differences(baseline["data"], state, set())):
             raise GuardError("The project changed after the starting record. Stop the scenario.")
         backups = save(project, state, args.file)
-        output = write_evidence(args.run, args.backup, "backup", project, backups)
+        output = write_evidence(args, args.backup, "backup", project, backups)
         print(f"Saved {len(backups)} named files in {output.relative_to(EVIDENCE.parent.parent).as_posix()}")
     else:
         result, backups = evidence(args.result), evidence(args.backup, "backup")
@@ -452,9 +460,9 @@ def run(args):
 def main():
     try:
         return run(arguments().parse_args())
-    except GuardError as error:
+    except (GuardError, Refused) as error:
         print(f"Project protection stopped: {error}", file=sys.stderr)
-    except (OSError, KeyError, ValueError, TypeError, binascii.Error):
+    except (OSError, KeyError, ValueError, TypeError, binascii.Error, subprocess.SubprocessError):
         # Exception messages can contain private source paths, command output, or
         # contents of malformed evidence. Keep them out of the terminal transcript.
         print("Project protection stopped: an item or record could not be read or written.",

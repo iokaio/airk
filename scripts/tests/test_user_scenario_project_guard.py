@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(TOOLS))
 import project_guard as guard
 import project_guard_git as git_reader
+import settings_guard
 
 
 def checkout_git(project, *args):
@@ -52,10 +53,11 @@ class ProjectProtectionTests(unittest.TestCase):
         self.project = Path(self.temp.name).resolve() / "project"
         self.project.mkdir()
         self.evidence = self.project.parent / "artifacts" / "user-scenarios"
-        self.evidence.parent.mkdir()
+        self.evidence.parent.mkdir(mode=0o755)
         self.patch = patch.object(guard, "EVIDENCE", self.evidence)
         self.patch.start()
         self.addCleanup(self.patch.stop)
+        self.check_output = self.enterContext(patch.object(guard, "check_output"))
         self.git("init", "-q", "--initial-branch=main")
         self.git("config", "user.name", "Scenario Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -98,6 +100,49 @@ class ProjectProtectionTests(unittest.TestCase):
     def compare(self, *allow):
         return self.cli("compare", "--run", "fixture", "start.json", "end.json", *allow)
 
+
+    @unittest.skipUnless(os.name == "nt", "Windows access policy")
+    def test_windows_evidence_folders_inherit_access(self):
+        self.record("start.json")
+        for folder in (self.evidence, self.evidence / "fixture"):
+            # Python's 0o700 replaces the inherited access, which the checked procedure refuses.
+            seen = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                 "(Get-Acl -LiteralPath $env:AIRK_TEST_FOLDER).AreAccessRulesProtected"],
+                env=dict(os.environ, AIRK_TEST_FOLDER=str(folder)), capture_output=True, text=True, check=True)
+            self.assertEqual(seen.stdout.strip(), "False", folder.name)
+
+    @unittest.skipIf(os.name == "nt", "Unix folder modes")
+    def test_unix_evidence_folders_are_private(self):
+        self.record("start.json")
+        for folder in (self.evidence, self.evidence / "fixture"):
+            self.assertEqual(stat.S_IMODE(folder.lstat().st_mode), 0o700)
+
+    def test_only_new_evidence_folders_are_checked_before_and_after_creation(self):
+        seen = []
+
+        def check(path, root, sid, created=False):
+            self.assertEqual((root, sid), (self.evidence.parent.parent, "S-1-5-21-1"))
+            seen.append((path, created, path.exists()))
+
+        self.check_output.side_effect = check
+        scope = ("--run", "fixture", "--project", str(self.project), "--human-sid", "S-1-5-21-1")
+        self.assertEqual(self.cli("record", *scope, "start.json")[0], 0)
+        run = self.evidence / "fixture"
+        self.assertEqual(seen, [(self.evidence, False, False), (self.evidence, True, True),
+                                (run, False, False), (run, True, True)])
+        mode = self.evidence.lstat().st_mode
+        status, output = self.cli("save", *scope, "saved.json", "start.json", "--file", "untouched.txt")
+        self.assertEqual(status, 0, output)
+        self.assertEqual((len(seen), self.evidence.lstat().st_mode), (4, mode))
+
+    @unittest.skipUnless(os.name == "nt", "Windows identity argument")
+    def test_windows_creates_no_evidence_folder_without_the_verified_sid(self):
+        self.check_output.side_effect = settings_guard.check_output
+        status, output = self.cli("record", "--run", "fixture", "--project", str(self.project), "start.json")
+        self.assertEqual(status, 2)
+        self.assertIn("Provide the verified Windows human SID.", output)
+        self.assertFalse(self.evidence.exists())
 
     @unittest.skipUnless(os.name == "nt", "Windows path and handle modes")
     def test_windows_executable_files_record_save_edit_and_restore(self):
