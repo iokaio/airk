@@ -72,6 +72,32 @@ fn stop_notice_begins_on_its_own_line_after_streamed_output() {
 }
 
 #[test]
+fn draft_evidence_shows_trimmed_source_text_and_its_byte_count() {
+    let root = tempfile::tempdir().unwrap();
+    let id = Incarnation::from_bytes([5; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: id,
+        conversation_id: id,
+        click_id: id,
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, id);
+    let observation = super::search_fixture::published_observation(false, 1);
+    let page = search::SearchPage::read("settlement", &observation).unwrap();
+    chat.draft
+        .evidence
+        .push(page.passages[0].evidence(id).unwrap());
+    chat.edits
+        .change_evidence(&mut chat.draft, id, "trim", "0 6")
+        .unwrap();
+    let panel = Panels::evidence(&chat);
+    let shown = &panel.choices[0].detail;
+    assert!(shown.contains("Trimmed to 6 bytes"), "{shown}");
+    assert!(shown.ends_with("\nledger"), "{shown}");
+    assert!(!shown.contains("lookup"), "{shown}");
+}
+
+#[test]
 fn numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service() {
     use airk_core::workbench_records::reads::WorkReadClass;
 

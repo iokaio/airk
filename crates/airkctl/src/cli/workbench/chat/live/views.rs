@@ -1398,7 +1398,11 @@ impl Panels {
             .map(|(index, item)| {
                 let origin = evidence_origin(item);
                 let detail = match &item.origin {
-                    EvidenceOrigin::Source(_) => format!("Evidence {}\n{}", index + 1, item.original_text),
+                    EvidenceOrigin::Source(_) => {
+                        let description = attachment_evidence_label(item);
+                        let text = item.reviewed_excerpt().unwrap_or("The reviewed text is unavailable.");
+                        format!("Evidence {} · {description}\n{text}", index + 1)
+                    }
                     EvidenceOrigin::Screen(_) => {
                         use airk_core::workbench_packet::EvidenceEdit;
                         let size = item.reviewed_excerpt().map_or_else(
