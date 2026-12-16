@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) incorporates the checker’s corrections and is frozen. The trials were unscored. See UT-006 to UT-011 for outstanding checks and faults.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) incorporates the checker’s corrections and is frozen. The trials were unscored. The private 1.9.3 packages hold the corrections for UT-001 to UT-006, UT-008, UT-009 and UT-011. 1.9.3 is installed on the Windows PC, and step 5 starts with it.
 
 ## Assignments
 
@@ -169,7 +169,7 @@ The fields, severities and closing rule are in the [procedure](../../development
 | UT-008 | Blocker | Product | Open a browser M-02 project in terminal Workbench by ID. With readable members but no defaults the console exits. Confirmed in source for Management as well as library setup. Blocks terminal M-03 to M-08 and T-06. | Ready to test | `08246c087`, [decision 154](../../campaigns/workbench-v2/decisions.md) | |
 | UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Ready to test | `33072fe7a` | |
 | UT-010 | Major | Test environment | Desktop control excludes both Windows console hosts. Affects T-01 to T-06, C-01, terminal M-03 to M-08 and eight scheduled turns. | Open | Driver uses visible keyboard input. Owner does physical checks and pictures. | Pending |
-| UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Ready to test | `407e1a7a1`, `5439e67ac` | Pending owner U-07 |
+| UT-011 | Blocker | Product | Enable AIRK at Windows sign-in and sign in. An empty console stays open. Closing it stops AIRK. The owner saw this twice on 1.9.2. | Ready to test | `407e1a7a1`, `5439e67ac` | On installed 1.9.3 the login task leaves no window and the service runs. Pending owner U-07 |
 
 ### Survey issue evidence
 
