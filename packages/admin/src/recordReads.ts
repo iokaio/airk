@@ -38,7 +38,7 @@ export function admittedReviewItems(project: Admission, items: readonly ContextI
 
 export type RecordAddress = { indexId: string; ref: WorkReadRef };
 export type RecordDisplay = RecordAddress & { title: string; owner?: string; status: 'found' | 'expired' | 'not_found';
-  location?: string; citations: string[] };
+  location?: string; citations: string[]; savedAt?: number };
 export type RecordSummary = RecordDisplay & { retained: WorkbenchExportPage };
 type ListedRecord = { kind: 'record'; record: RecordDisplay } | { kind: 'omission'; reason: ProjectWorkOmission };
 export type RecordFilters = Pick<ProjectWorkList, 'classes' | 'retention'>;
@@ -74,6 +74,12 @@ function locator(value: unknown, project: KnownSpace): string | undefined {
   return path + line + ' · ' + revision;
 }
 
+/** When a record was saved. Only a reply with the full text has it. */
+export function savedAt(record: unknown): number | undefined {
+  const value = fields(fields(record).full_text).saved_at_ms;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15 ? value : undefined;
+}
+
 export function recordDisplay(address: RecordAddress, record: Record<string, unknown>, project: KnownSpace,
   status: RecordDisplay['status'], owner: string): RecordDisplay {
   const citationLocators = array(record.citations).flatMap(rawCitation => {
@@ -84,7 +90,7 @@ export function recordDisplay(address: RecordAddress, record: Record<string, unk
       ? [kind.replaceAll('_', ' ') + ' · ' + citation.id + (where ? ' · ' + where : '')] : [];
   });
   return { ...address, status, title: string(record.title) || RECORD_CLASSES.find(([key]) => key === address.ref.class)![1],
-    owner: owner || undefined, location: locator(record.locator, project), citations: citationLocators };
+    owner: owner || undefined, location: locator(record.locator, project), citations: citationLocators, savedAt: savedAt(record) };
 }
 
 export async function readRecordsPage(project: KnownSpace, filters: RecordFilters, cursor: string | undefined,

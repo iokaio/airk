@@ -11,7 +11,7 @@ import { array, fields, string } from '../../ui/src/workbench/search';
 import { readPlanFacts, withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
 import { caseReason } from '../../ui/src/workbench/caseReview';
 import { dispositionLabels } from '../../ui/src/workbench/disposition';
-import { RECORD_CLASSES, recordScope, type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordReads';
+import { RECORD_CLASSES, recordScope, savedAt, type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay } from './recordReads';
 
 export const recordPresentation = presentationComponents<ComponentChildren>((tag, attributes, ...children) => h(tag, attributes, ...children));
 
@@ -323,10 +323,7 @@ export function RecordsPage({ project, bookmark, visible, changes = 0, paused = 
         const saved = await host.detail(target, value => { retained = value; });
         if (!current()) return;
         if (!saved) { setDetail({ problem: 'This record is no longer available. It may have expired or been removed.' }); return; }
-        const timestamp = fields(fields(fields(searchBody(retained?.response).result).record).full_text).saved_at_ms;
-        const savedAt = typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= 8.64e15
-          ? timestamp : undefined;
-        setDetail({ saved, retained, savedAt });
+        setDetail({ saved, retained, savedAt: savedAt(fields(searchBody(retained?.response).result).record) });
       } catch (error) {
         if (current()) {
           const message = (host.problem ?? workbenchReadProblem)(error, 'opening a saved record');
@@ -420,8 +417,10 @@ export function RecordsPage({ project, bookmark, visible, changes = 0, paused = 
         }}>{item.title}</a> },
       { label: 'Type', cell: ({ record: item }) => className(item) },
       { label: 'Folder', cell: ({ record: item }) => folderName(project, item) ?? '' },
-      { label: 'Saved', cell: ({ record: item }) => record && keyOf(record) === keyOf(item) && detail?.savedAt
-        ? dateLabel(detail.savedAt) : <span title="Date is available when the record opens">—</span> },
+      { label: 'Saved', cell: ({ record: item }) => {
+        const at = item.savedAt ?? (record && keyOf(record) === keyOf(item) ? detail?.savedAt : undefined);
+        return at ? dateLabel(at) : <span title="Date is available when the record opens">—</span>;
+      } },
     ] }) : !listing && page && <p>{title || folder ? 'No records match these filters on this page.' : 'No saved records on this page.'}</p>}
     {page && <div class="wb-actions">
       {page.next && <button type="button" disabled={listing} onClick={() => void load(page.next ?? undefined)}>Load more records</button>}

@@ -296,6 +296,26 @@ test('the list is read again when the person comes back to Records, and the rows
   } finally { held.resolve(); }
 });
 
+test('each row says when its record was saved, so notes of the same type can be told apart', options, async () => {
+  const rows = [decision(1, 'Review note', exporter), decision(2, 'Review note', exporter), decision(3, 'Review note', importer)];
+  const times = new Map([[rows[0].id, Date.UTC(2026, 11, 15, 9, 12)], [rows[1].id, Date.UTC(2026, 11, 15, 16, 40)]]);
+  const { answer } = airk([rows]);
+  await withRecords(async ({ browser, user }) => {
+    const saved = `[...document.querySelectorAll('table[aria-label="Saved records"] tbody tr')].map(row => row.lastElementChild.innerText.trim())`;
+    await user.see(`${saved}.length === 3`);
+    const local = await browser.evaluate(`${JSON.stringify([...times.values()])}.map(value => new Date(value).toLocaleString())`);
+    assert.deepEqual(await browser.evaluate(saved), [...local, '—'], 'a record without a time says so, and the others differ');
+  }, async (tool, args) => {
+    const reply = await answer(tool, args);
+    if (tool !== 'read_work') return reply;
+    for (const row of reply.structuredContent.result.records) {
+      const at = times.get(row.ref?.id);
+      if (at) row.record.full_text = { saved_at_ms: at, retention: { mode: 'days_90', expires_at_ms: at + 7_776_000_000 }, body: { class: 'review_note', text: 'A note', author: null, disposition: 'open' } };
+    }
+    return toolResult(reply.structuredContent);
+  });
+});
+
 test('a page that holds only decisions of other folders is not the end of the list', options, async () => {
   const { asked, answer } = airk([[decision(1, 'Accept the importer wording', importer)],
     [decision(2, 'Keep the payout date', exporter)], [decision(3, 'Hold the importer', importer)]]);
