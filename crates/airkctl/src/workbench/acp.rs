@@ -857,6 +857,7 @@ fn picker_client(
             None => "Sign-in and billing route unverified".into(),
         }),
         None if executable.is_none() => Some("Client executable unavailable".into()),
+        None if id == "copilot" => Some("Sign-in unverified. Ask before editing".into()),
         None => reason.map(str::to_owned),
     };
     WorkbenchClientCapability {
@@ -1216,6 +1217,20 @@ mod tests {
             .available,
             cfg!(windows)
         );
+    }
+
+    #[test]
+    fn passive_copilot_picker_displays_unverified_sign_in() {
+        // This is the same passive picker the terminal uses. A known executable
+        // says nothing about the current vendor sign-in.
+        let entry = picker_client("copilot", Some("C:/fixture/copilot.exe".into()), None);
+        assert!(entry.available);
+        let detail = entry.status_label.unwrap();
+        assert!(
+            detail.contains("Sign-in unverified"),
+            "Available · {detail}"
+        );
+        assert!(detail.contains("Ask before editing"));
     }
 
     #[test]
