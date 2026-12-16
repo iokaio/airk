@@ -3728,36 +3728,8 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                     "installer-managed removal requires --yes --purge-indexes",
                 );
             };
-            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            if airk_ipc::portable_fixture::selected().is_some() {
-                return match crate::uninstall::launch(&verified, deletion) {
-                    Ok(value) => json_line(cx, &value),
-                    Err(line) => fail(cx, &line),
-                };
-            }
-            // AIRK's hook entries in every client go with the installation (decision A7); a refusal
-            // to edit is reported and does not stop the uninstall.
-            let control = PathBuf::from(&verified.record.locations.state);
-            let hooks = this_airkctl().and_then(|airkctl| {
-                crate::agents::manage::hooks(
-                    &crate::agents::manage::Inputs {
-                        control: &control,
-                        version: VERSION,
-                        airkctl: &airkctl,
-                        projects: Vec::new(),
-                        user: true,
-                    },
-                    "remove",
-                    false,
-                    None,
-                )
-            });
             return match crate::uninstall::launch(&verified, deletion) {
-                Ok(mut value) => {
-                    value["hooks"] =
-                        hooks.unwrap_or_else(|line| serde_json::json!({"skipped": line.message}));
-                    json_line(cx, &value)
-                }
+                Ok(value) => json_line(cx, &value),
                 Err(line) => fail(cx, &line),
             };
         }

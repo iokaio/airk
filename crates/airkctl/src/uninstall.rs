@@ -242,6 +242,7 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
             recovery_unknown(line, &path)
         }
     })?;
+    let runs_inno = inno.is_some();
     let process = if let Some(inno) = inno {
         let launcher = inno.path.clone();
         drop(inno); // Inno opens its finalized DAT for exclusive read/write.
@@ -253,7 +254,21 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
     let receipt = PathBuf::from(&verified.record.locations.state)
         .join("setup")
         .join(format!("{operation_id}.json"));
-    Ok(pending(&operation, &path, &recovery, process, &receipt))
+    let mut result = pending(&operation, &path, &recovery, process, &receipt);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return Ok(result);
+    }
+    // Inno runs this step after native completion. Other launchers use the
+    // retained CLI after handoff so removing the installed executable never
+    // waits for agent configuration I/O.
+    if !runs_inno
+        && let Err(line) =
+            recovery_child::launch_hook_cleanup(&recovery.join(&inventory.executables.airkctl))
+    {
+        result["hooks"] = serde_json::json!({"skipped": line.message});
+    }
+    Ok(result)
 }
 
 fn uses_inno(installer: airk_core::install_record::Installer, windows: bool) -> bool {

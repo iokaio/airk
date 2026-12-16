@@ -95,10 +95,9 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     if let Some(current) = &owner
         && current.active.operation != preview
     {
-        ensure!(
-            current.active.stage == Stage::Settled,
-            "installation_in_progress: another operation owns setup"
-        );
+        if current.active.stage != Stage::Settled {
+            return Err(current.unfinished_refusal());
+        }
         let receipt = files::read_receipt(
             Path::new(&current.active.operation.locations.state),
             &current.active.operation.operation_id,

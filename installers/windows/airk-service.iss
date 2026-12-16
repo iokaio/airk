@@ -1608,7 +1608,7 @@ begin
     Operation := ExpandConstant('{param:AIRKOPERATION|}');
     Handoff := Operation <> '';
     Purge := False;
-    RemovalMayNeedResume := True;
+    RemovalMayNeedResume := Handoff;
     if (not UninstallSilent) and (not Handoff) then
       if not ChooseUninstallData(Purge) then Abort;
     try
@@ -1638,6 +1638,7 @@ begin
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
+      RemovalMayNeedResume := True;
       if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then begin
         Failure := SetupFailure(Operation);
         if Pos('removal_not_started:', Failure) = 1 then begin

@@ -815,7 +815,11 @@ session notice. A refusal before that boundary releases the exact admitted
 owner when its original installation is still verified. The native diagnostic
 begins with `removal_not_started` so the caller can display the reason and avoid
 offering to resume that refusal. Receipts after an effect may have started
-still require the exact original request.
+still require the exact original request. Windows wrapper recovery projection
+reports the earlier operation's guidance without suggesting a resume of the
+new request. External index storage blocks purge until native retirement has
+finished and its guard is clear. A retained policy registration remains in the
+complete storage census and all source overlap checks.
 
 Windows Inno calls `--finish-inno-removal` before committing its tracked
 cleanup. Inno 6.7.1 can release its launching uninstaller with success

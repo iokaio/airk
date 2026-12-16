@@ -857,13 +857,29 @@ impl Owner {
             }
             return Ok(None);
         }
-        owner.active.admit_same_operation(operation).map_err(|_| {
-            anyhow::anyhow!(
-                "installation_in_progress: operation {} still owns setup",
-                owner.active.operation.operation_id
-            )
-        })?;
+        owner
+            .active
+            .admit_same_operation(operation)
+            .map_err(|_| owner.unfinished_refusal())?;
         Ok(Some(owner))
+    }
+
+    pub(super) fn unfinished_refusal(&self) -> anyhow::Error {
+        let guidance = format!(
+            "installation_in_progress: operation {} still owns setup. {}",
+            self.active.operation.operation_id,
+            self.active.unfinished_guidance(),
+        );
+        if let Target::Remove { installation } = &self.active.target
+            && installation.record.installed_by.installer
+                == airk_core::install_record::Installer::Inno
+        {
+            anyhow::anyhow!(
+                "{guidance} Look for the original resume command in wrapper-outcome.txt in the earlier airk-setup-recovery-* folder under %LOCALAPPDATA%."
+            )
+        } else {
+            anyhow::anyhow!("{guidance}")
+        }
     }
 
     pub fn admit(

@@ -143,7 +143,13 @@ class Stub {
    string field=args[Array.IndexOf(args,"--recovery-field")+1];
    string authority=AuthorityFolder(value,folder);
    string projected;
-   if(field=="wrapper-lock-handle") projected=Lease();
+   if(field=="wrapper-lock-handle") {
+    if ((string)value["kind"]=="uninstall" && File.Exists(Path.Combine(FIXTURE_ROOT,"reject-wrapper-lock"))) {
+     File.WriteAllText(Path.Combine(folder,"error.txt"),"installation_in_progress: An AIRK uninstall is not finished. The original resume command is in wrapper-outcome.txt in the earlier airk-setup-recovery-* folder.");
+     return 96;
+    }
+    projected=Lease();
+   }
    else if(field=="completion-required") projected=File.Exists(Path.Combine(authority,"native-completed"))?"false":"true";
    else if(field=="placement-required") projected=(File.Exists(Path.Combine(authority,"native-completed")) || File.Exists(Path.Combine(authority,"native-placed")))?"false":"true";
    else if(field=="operation-id") projected=(string)value["operation_id"];
@@ -898,6 +904,19 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             )
             if wrapper != uninstallers[0] or saved_request.read_bytes() != raw:
                 raise AssertionError("printed recovery command changed uninstall authority")
+            rejected_lock = work / "private/reject-wrapper-lock"
+            rejected_lock.write_text("inert prior removal owner", encoding="utf-8")
+            before_outcomes = set((work / "private").rglob("wrapper-outcome.txt"))
+            again = run_installer(work, wrapper, "/LOG=" + str(work / "uninstall-again.log"))
+            second, = set((work / "private").rglob("wrapper-outcome.txt")) - before_outcomes
+            second_failure = second.read_text(encoding="utf-8")
+            if (again.returncode == 0 or not wrapper.is_file()
+                    or "installation_in_progress: An AIRK uninstall is not finished" not in second_failure
+                    or "wrapper-outcome.txt in the earlier airk-setup-recovery-*" not in second_failure):
+                raise AssertionError("the second uninstall did not disclose the earlier removal")
+            if "Resume with:" in second_failure or "/AIRKOPERATION=" in second_failure:
+                raise AssertionError("the second uninstall offered to resume a request it never admitted")
+            rejected_lock.unlink()
             reject_cleanup.unlink()
             removed = run_installer(work, wrapper, "/AIRKOPERATION=" + str(saved_request),
                                     "/AIRKRECOVERYIMAGE=" + str(retained_image), "/LOG=" + str(work / "uninstall-retry.log"))

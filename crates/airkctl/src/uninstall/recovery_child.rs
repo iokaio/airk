@@ -71,13 +71,33 @@ pub(crate) fn launch(airk: &Path, operation: &Path) -> Result<RecoveryChild, Err
     } else {
         arguments
     };
+    spawn_private(airk, &arguments, None)
+}
+
+pub(super) fn launch_hook_cleanup(airkctl: &Path) -> Result<(), ErrorLine> {
+    let directory = airkctl
+        .parent()
+        .ok_or_else(|| failed("retained CLI folder missing"))?;
+    let arguments =
+        ["agents", "hooks", "remove-all", "--output", "json"].map(std::ffi::OsString::from);
+    spawn_private(airkctl, &arguments, Some(directory)).map(drop)
+}
+
+fn spawn_private(
+    image: &Path,
+    arguments: &[std::ffi::OsString],
+    directory: Option<&Path>,
+) -> Result<RecoveryChild, ErrorLine> {
     #[cfg(windows)]
-    let child = airk_process::detached::spawn_detached(airk, &arguments);
+    let child = airk_process::detached::spawn_detached_at(image, arguments, directory);
     #[cfg(unix)]
     let child = {
-        let mut command = std::process::Command::new(airk);
+        let mut command = std::process::Command::new(image);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
         command
-            .args(&arguments)
+            .args(arguments)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -87,5 +107,5 @@ pub(crate) fn launch(airk: &Path, operation: &Path) -> Result<RecoveryChild, Err
     };
     child
         .map(|child| RecoveryChild { child })
-        .map_err(|error| failed(format!("{}: {error}", airk.display())))
+        .map_err(|error| failed(format!("{}: {error}", image.display())))
 }

@@ -160,13 +160,12 @@ STARTS = {
         "external: detached C10-verified Inno uninstaller with matching finalized "
         "EXE/DAT custody, exact admitted original operation and retained native "
         "recovery image; returns pending, wrapper owns tracked cleanup and lease",
-    ("crates/airkctl/src/uninstall/recovery_child.rs", "launch"):
-        "one-shot: detached verified airksvc private setup Complete for original "
-        "portable/removal requests; surviving owner replaces uninstall.spawn_setup "
-        "process primitive; exact child observation never kills admitted effects "
-        "on timeout, original custody/receipt remains authoritative (I2/R10)",
-    ("crates/airk-process/src/detached.rs", "spawn_detached"):
-        "primitive: detached Windows service start that inherits no handles",
+    ("crates/airkctl/src/uninstall/recovery_child.rs", "spawn_private"):
+        "one-shot: verified airksvc setup Complete for the original request, or "
+        "verified retained airk CLI hook cleanup after removal admission and handoff; "
+        "setup observation never kills admitted effects on timeout (I2/R10)",
+    ("crates/airk-process/src/detached.rs", "spawn_detached_at"):
+        "primitive: detached Windows process start that inherits no handles",
     ("crates/airk-process/src/detached.rs", "spawn_detached_fixture"):
         "fixture only: Windows debug replacement service with stderr captured "
         "in its authenticated disposable installation root",

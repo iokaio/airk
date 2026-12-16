@@ -79,6 +79,15 @@ pub fn spawn_detached(
     executable: &std::path::Path,
     args: &[std::ffi::OsString],
 ) -> io::Result<DetachedChild> {
+    spawn_detached_at(executable, args, None)
+}
+
+#[cfg(windows)]
+pub fn spawn_detached_at(
+    executable: &std::path::Path,
+    args: &[std::ffi::OsString],
+    current_dir: Option<&std::path::Path>,
+) -> io::Result<DetachedChild> {
     use std::os::windows::{
         ffi::OsStrExt,
         io::{FromRawHandle, OwnedHandle},
@@ -98,14 +107,20 @@ pub fn spawn_detached(
         line.push_str(&windows_argument(&arg.to_string_lossy()));
     }
     let mut line: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
+    let directory = current_dir.map(|path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>()
+    });
     // SAFETY: zero initialization gives valid defaults; cb is set before the call.
     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
     startup.cb = std::mem::size_of_val(&startup) as u32;
     // SAFETY: the native function fully initializes this output on success.
     let mut information: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     without_error_dialogs(|| {
-        // SAFETY: all buffers remain live, paths are terminated, environment/cwd are
-        // inherited by OS convention, and bInheritHandles=FALSE forbids handle leakage.
+        // SAFETY: all buffers remain live and paths are terminated. A null
+        // directory inherits the caller's cwd. bInheritHandles=FALSE forbids handle leakage.
         if unsafe {
             CreateProcessW(
                 application.as_ptr(),
@@ -115,7 +130,9 @@ pub fn spawn_detached(
                 0,
                 CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
                 std::ptr::null(),
-                std::ptr::null(),
+                directory
+                    .as_ref()
+                    .map_or(std::ptr::null(), |path| path.as_ptr()),
                 &startup,
                 &mut information,
             )

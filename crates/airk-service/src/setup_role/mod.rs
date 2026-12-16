@@ -2734,13 +2734,38 @@ impl Setup {
         let mut storage_roots = std::collections::BTreeSet::new();
         for registration in &registrations {
             let storage = canonical_location(Path::new(&registration.data_root))?;
-            ensure!(
-                storage.starts_with(&data),
-                "purge_refused: The project at {} has an index stored in {}. Open Indexes and sources in AIRK Management and choose Review retirement, or preview the change with airk library retire --index <index>. Apply the retirement and let it finish before trying again.",
-                registration.root,
-                storage.display()
-            );
-            if storage.try_exists()? {
+            let external = !storage.starts_with(&data);
+            if external && !registry.project_removal_complete(registration.binding)? {
+                if !registry.is_registered(registration.binding)? {
+                    bail!(
+                        "purge_refused: AIRK is still cleaning up the index for the project at {}. Its storage is at {}. Wait for cleanup to finish, then try again.",
+                        registration.root,
+                        storage.display()
+                    );
+                }
+                let index = registry
+                    .catalog_index_for_binding(registration.binding)
+                    .ok()
+                    .flatten();
+                let (id, name) = index.map_or_else(
+                    || ("<index-id>".into(), "'<index name>'".into()),
+                    |index| {
+                        let name = if cfg!(windows) {
+                            format!("'{}'", index.name.replace('\'', "''"))
+                        } else {
+                            Self::posix_quote(&index.name)
+                        };
+                        (index.id.to_string(), name)
+                    },
+                );
+                let shell = if cfg!(windows) { " in PowerShell" } else { "" };
+                bail!(
+                    "purge_refused: The project at {} has an index stored in {}.\nIn AIRK Management, open the index in Indexes and sources. Under Settings > Advanced, choose Check what will change, then Review retirement.\nYou can also run this command{shell}.\nairk library retire --index {id} --yes --confirm={name}\nLet retirement finish before trying again.",
+                    registration.root,
+                    storage.display()
+                );
+            }
+            if !external && storage.try_exists()? {
                 storage_roots.insert(storage);
             }
             for source in registry.retained_source_roots(registration.binding)? {

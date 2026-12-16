@@ -296,7 +296,10 @@ schema changes; only rows and dead files are deleted.
   description and the retained registration go with it; a registration that
   anything else still refers to keeps both (the foreign-key refusal rolls that
   one back). The removal history stays. Afterwards its retirement evidence
-  answers none, and its fence is ordinary prunable history. Test:
+  answers none, and its fence is ordinary prunable history. For uninstall
+  storage checks, `project_removal_complete` recognizes an inactive
+  registration with a cleared cleanup guard and an exact removal receipt.
+  Readers still use the retained registration for source overlap checks. Test:
   `source_change::tests::retirement_evidence::acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence`.
 - **`index-catalog-upgrade.json`** no longer refuses startup. With no owner
   fence nothing admitted it and nothing reads it, so the read-write open and

@@ -24,6 +24,8 @@ In 1.9.1 rehearsal, **Remove everything** refused an index stored in a separatel
 
 Decision 149 checks purge scope before admission, releases a refusal when the original installation has not changed, and can archive a failed or expired admitted removal when native evidence proves it never began. A removal that may have changed anything still requires the original request. Use **Indexes and sources** or `airk library retire` to retire the named index, let AIRK finish removing it, then start a new removal.
 
+After a crash before AIRK records the original resume command, an interrupted uninstall can still require that request without showing how to find it. Startup can also ask to resume an unstarted removal even though a new verified operation can take it over once the original request expires.
+
 ### Storage quotas for new plain indexes
 
 Indexes written by the current plain index writer, all platforms. An index can grow past the configured root or collection quota. In a WSL release check, a collection with a 1,282,387-byte limit published a 9,388,032-byte index. Disk-full protection and the hard maximum index size still apply.

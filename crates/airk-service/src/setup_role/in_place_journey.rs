@@ -924,6 +924,17 @@ async fn expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custod
         let result = journey.run(&next, SetupMode::Complete).await;
         if interrupted_after_effects {
             assert!(format!("{:#}", result.unwrap_err()).contains("installation_in_progress"));
+            let blocked = journey
+                .run(
+                    &next,
+                    SetupMode::RecoveryField(super::recovery::RecoveryField::WrapperLockHandle),
+                )
+                .await
+                .unwrap_err();
+            let guidance = format!("{blocked:#}");
+            assert!(guidance.contains("An AIRK uninstall is not finished"));
+            assert!(guidance.contains(&original.operation_id.to_string()));
+            assert!(guidance.contains("wrapper-outcome.txt"));
             journey.run(&original, SetupMode::Complete).await?;
         } else {
             result?;

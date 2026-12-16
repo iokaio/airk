@@ -115,7 +115,11 @@ the detached handoff. Windows Installer::Inno selects one signed uninstaller
 whose actual EXE and finalized DAT match Core's private original-operation
 handoff receipt. Missing legacy evidence or ambiguity refuses automation.
 Portable ownership always uses native removal and owns no Inno/PATH/login
-integration. Native receipt closure alone does not prove wrapper removal;
+integration. After a native removal handoff, AIRK starts the retained CLI to
+remove agent hooks from outside the installation and does not wait for it.
+If that launch fails, the pending response includes `hooks.skipped`. For Inno,
+the uninstaller owns hook removal after native completion. Native receipt
+closure alone does not prove wrapper removal;
 the wrapper owns its separate completion observation.
 
 Usage/Help pilot projections are retained in the Rust-emitted

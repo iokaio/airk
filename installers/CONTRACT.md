@@ -114,7 +114,9 @@ the uninstaller prints the command to resume the original inputs. A native
 The CLI admission path reports that refusal without claiming an unknown result.
 The shell and disk image wrappers show the native removal diagnostic on
 failure. Inno removes agent hooks only after native removal succeeds. Recovery
-projection and file names alone grant no removal authority.
+projection and file names alone grant no removal authority. If the first
+recovery projection for a fresh uninstall refuses, the wrapper shows the
+native reason without offering to resume the fresh request.
 
 
 A native-owned producer lease spans preparation, file placement, native completion and outer wrapper cleanup. Unix wrappers use `--wrapper-lease-script <absolute current script>` to re-execute the verified wrapper with the exact original request, forwarding `--wrapper-silent` when needed. An inherited descriptor is accepted only through native exact-file/actual-lock proof (`wrapper-lease-held`), never an environment boolean; copying descendants retain it until their actual exit. Windows receives a native duplicated mutex handle for the protected current-user Global kernel object, not a caller PID or handwritten ACL. Inno acquires it with WaitForSingleObject(0), retains it through PATH/seal or tracked uninstaller cleanup and releases/closes it on deinitialization. Native validates the actual launching process ancestry/birth before transfer. Concurrent producers refuse rather than copying over each other; process death does not manufacture successful setup.

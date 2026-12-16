@@ -1637,6 +1637,256 @@ impl airk_store::service::registry::catalog::genesis::activation::AuthorityV1Rea
     }
 }
 
+#[test]
+fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<()> {
+    use airk_core::{
+        catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+        catalog_management::{CatalogOperation, CatalogRequest, catalog_operation_id},
+        catalog_source_change::IndexRetirementReason,
+        index_catalog::{DenyId, IndexId, PathScope, ScopeAtom, SourceRootId},
+        service::{ProjectRegistration, RequestKey},
+        service_configuration::{ConfigurationRequest, ProjectConfiguration},
+        source_policy::{PolicyChange, SourcePolicy, SourceRoot},
+    };
+    use airk_store::service::{
+        ServiceLease,
+        collection::Collection,
+        data_scope,
+        registry::{ServiceRegistry, catalog::genesis::CatalogGenesis},
+    };
+
+    let f = fixture(false)?;
+    let locations = &f.original.record.locations;
+    let control = Path::new(&locations.state).canonicalize()?;
+    let root = f.pointer.parent().unwrap().parent().unwrap();
+    let source = root.join("excluded-index-source");
+    let external = root.join("separately-selected-index");
+    let owned_source = root.join("owned-index-source");
+    for path in [&source, &owned_source] {
+        airk_ipc::endpoint::prepare_root(path)?;
+    }
+    write(&source.join("private.txt"), b"preserve excluded source")?;
+    let registration = ProjectRegistration::new(
+        source.canonicalize()?.to_string_lossy().into_owned(),
+        airk_host::user_paths::canonical_location(&external)?
+            .to_string_lossy()
+            .into_owned(),
+        "external-fixture".into(),
+    )?;
+    let internal = ProjectRegistration::new(
+        owned_source.canonicalize()?.to_string_lossy().into_owned(),
+        Path::new(&locations.data)
+            .canonicalize()?
+            .to_string_lossy()
+            .into_owned(),
+        "internal-fixture".into(),
+    )?;
+    let mut genesis = CatalogGenesis::begin(
+        ServiceLease::acquire(&control)?,
+        Sha256Digest::from_bytes([0x71; 32]),
+        Incarnation::from_bytes([0x72; 16]),
+    )?;
+    genesis.backup()?;
+    genesis.migrate()?;
+    genesis.promote_authority_v1()?;
+    genesis
+        .record_authority_v1_readiness(Incarnation::from_bytes([0x73; 16]), &MetadataReadiness)?;
+    let namespace = genesis.settle_authority_v1()?.namespace;
+    drop(genesis);
+
+    let index = IndexId::from_identity(Incarnation::from_bytes([0x74; 16]));
+    let source_id = SourceRootId::from_identity(Incarnation::from_bytes([0x75; 16]));
+    {
+        // Seed legacy-backed indexes into the activated catalog. The policy
+        // change and retirement below go through their real fenced APIs.
+        let mut db = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+        let tx = db.transaction()?;
+        for (row, id, source, name) in [
+            (&registration, index, source_id, "External review fixture"),
+            (
+                &internal,
+                IndexId::from_identity(Incarnation::from_bytes([0x7c; 16])),
+                SourceRootId::from_identity(Incarnation::from_bytes([0x7d; 16])),
+                "Internal review fixture",
+            ),
+        ] {
+            tx.execute(
+                "INSERT INTO projects(binding,payload,epoch,paused,registered) VALUES(?1,?2,1,0,1)",
+                rusqlite::params![row.binding.to_string(), serde_json::to_vec(row)?],
+            )?;
+            tx.execute(
+                "INSERT INTO index_definitions(id,legacy_binding,active_registration,backing_root,data_root,namespace,collection,name,definition_revision,source_revision,tombstone,policy_epoch,source_import_state) VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,?6,1,1,0,0,'complete')",
+                rusqlite::params![id.to_string(), row.binding.to_string(), row.root, row.data_root, row.collection, name],
+            )?;
+            tx.execute(
+                "INSERT INTO index_sources(id,index_id,canonical_path,owner,enabled) VALUES(?1,?2,?3,1,1)",
+                rusqlite::params![source.to_string(), id.to_string(), row.root],
+            )?;
+        }
+        tx.commit()?;
+    }
+    let owned_data = Path::new(&internal.data_root);
+    data_scope::bind(owned_data, &control, namespace)?;
+    drop(Collection::initialize(
+        owned_data,
+        &internal.root,
+        &internal.collection,
+        Incarnation::from_bytes([0x76; 16]),
+    )?);
+    let lease = ServiceLease::acquire(&control)?;
+    let mut registry = ServiceRegistry::open_for_service(&lease, namespace)?;
+    let definition = registry
+        .catalog_index_for_binding(registration.binding)?
+        .context("external catalog index")?;
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let key = RequestKey {
+        namespace,
+        epoch,
+        nonce: Incarnation::from_bytes([0x77; 16]),
+    };
+    let caller = Incarnation::from_bytes([0x78; 16]);
+    let selector = ScopeAtom {
+        source_root_id: source_id,
+        kind: PathScope::Exact,
+        path: "private.txt".into(),
+    };
+    let rule_id = DenyId::from_identity(Incarnation::from_bytes([0x79; 16]));
+    let policy = SourcePolicy::initial_trim(
+        &definition,
+        vec![SourceRoot {
+            id: source_id,
+            canonical_path: registration.root.clone(),
+            aliases: vec![],
+            owner: true,
+        }],
+        rule_id,
+        selector.clone(),
+    )?;
+    let operation_id = catalog_operation_id(caller, &key)?;
+    let mut request = CatalogRequest {
+        caller,
+        key,
+        expected_catalog_revision: registry
+            .catalog_state()?
+            .context("fixture catalog")?
+            .revision,
+        operation: CatalogOperation::ChangeIndexPolicy {
+            id: index,
+            expected_source_revision: definition.source_revision,
+            expected_policy_epoch: 0,
+            expected_policy_digest: None,
+            change: PolicyChange::Trim { rule_id, selector },
+            engine_identity: Sha256Digest::from_bytes([0x7a; 32]),
+            configuration: Box::new(ConfigurationRequest {
+                prepare: false,
+                incarnation: namespace,
+                settings: registration.binding,
+                configuration: ProjectConfiguration::ApplySourcePolicy {
+                    policy: Box::new(policy),
+                    operation_id,
+                },
+            }),
+        },
+    };
+    let apply = |registry: &mut ServiceRegistry, request: &CatalogRequest| -> Result<()> {
+        let preview = registry.catalog_preview(request)?.identity()?;
+        let plan = FencePlan::new(request.key.nonce, 1, vec![])?.with_worker_obligation(
+            WorkerDrainObligation {
+                index_id: index,
+                backing: registration.binding,
+                workers: vec![],
+                providers: vec![],
+            },
+        )?;
+        let FencePreparation::Prepared(intent) =
+            registry.catalog_prepare_fence(request, preview, &plan)?
+        else {
+            bail!("fresh retirement fixture fence required");
+        };
+        registry.catalog_record_fence_confirmations(
+            request.caller,
+            &request.key,
+            intent.prepared_digest,
+            &[],
+        )?;
+        registry.catalog_apply_fenced(request, preview, intent.prepared_digest)?;
+        Ok(())
+    };
+    apply(&mut registry, &request)?;
+    let initial =
+        super::super::Setup::validate_purge_locations(locations, Some(&control)).unwrap_err();
+    let initial = format!("{initial:#}");
+    assert!(initial.contains("separately-selected-index"), "{initial}");
+    assert!(initial.contains("Settings > Advanced"), "{initial}");
+    assert!(
+        initial.contains("Check what will change, then Review retirement"),
+        "{initial}"
+    );
+    assert!(
+        initial.contains(&format!(
+            "airk library retire --index {index} --yes --confirm='External review fixture'",
+        )),
+        "{initial}"
+    );
+
+    let definition = registry
+        .catalog_index_for_binding(registration.binding)?
+        .context("excluded index")?;
+    request.key.nonce = Incarnation::from_bytes([0x7b; 16]);
+    request.expected_catalog_revision = registry
+        .catalog_state()?
+        .context("fixture catalog")?
+        .revision;
+    request.operation = CatalogOperation::RetireIndex {
+        id: index,
+        expected_definition_revision: definition.definition_revision,
+        expected_source_revision: definition.source_revision,
+        reason: IndexRetirementReason::Explicit,
+    };
+    apply(&mut registry, &request)?;
+    assert!(!registry.is_registered(registration.binding)?);
+    assert!(!registry.project_was_removed(registration.binding)?);
+    let unfinished =
+        super::super::Setup::validate_purge_locations(locations, Some(&control)).unwrap_err();
+    let unfinished = format!("{unfinished:#}");
+    assert!(
+        unfinished.contains("AIRK is still cleaning up"),
+        "{unfinished}"
+    );
+    assert!(
+        unfinished.contains("separately-selected-index"),
+        "{unfinished}"
+    );
+
+    assert!(registry.purge_removed_project_turn(registration.binding)?);
+    assert!(registry.project_was_removed(registration.binding)?);
+    assert!(registry.catalog_source_policy(index)?.is_some());
+    assert_eq!(
+        registry
+            .retained_project(registration.binding)?
+            .registration,
+        registration
+    );
+    data_scope::validate_clean_break_storage(
+        owned_data,
+        &control,
+        namespace,
+        &[registration.clone(), internal.clone()],
+    )?;
+    super::super::Setup::validate_purge_locations(locations, Some(&control))
+        .context("fully retired external index still refused the purge")?;
+    let mut overlaps_source = locations.clone();
+    overlaps_source.logs = registration.root.clone();
+    let refused = super::super::Setup::validate_purge_locations(&overlaps_source, Some(&control))
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("source overlaps an installation location"));
+    assert_eq!(
+        fs::read(source.join("private.txt"))?,
+        b"preserve excluded source"
+    );
+    Ok(())
+}
+
 fn set_versions(f: &mut Fixture, old: &str, new: &str) -> Result<()> {
     for (image, version) in [(&mut f.original, old), (&mut f.candidate, new)] {
         image.record.version = version.into();

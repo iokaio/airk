@@ -69,6 +69,19 @@ impl ServiceRegistry {
             |row| row.get(0),
         )?)
     }
+    /// The inactive registration is retained as evidence after its storage
+    /// cleanup completes. Its former storage no longer belongs to the project.
+    pub fn project_removal_complete(&self, project: ProjectBinding) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM projects p JOIN service_removed_projects r ON r.binding=p.binding
+                WHERE p.binding=?1 AND p.registered=0 AND p.cleanup_guard IS NULL
+            )",
+            [project.to_string()],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn pending_project_removals(
         &self,
         after: Option<ProjectBinding>,
