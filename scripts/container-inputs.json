@@ -270,6 +270,7 @@
     "packages/admin/src/preparedActions.tsx",
     "packages/admin/src/preparedMutations.ts",
     "packages/admin/src/progress.tsx",
+    "packages/admin/src/projectScope.ts",
     "packages/admin/src/projectSpace.ts",
     "packages/admin/src/projectsPage.tsx",
     "packages/admin/src/recordBrowser.ts",

@@ -398,6 +398,7 @@ COPY packages/admin/src/ProjectRecords.tsx ./packages/admin/src/ProjectRecords.t
 COPY packages/admin/src/ProjectRunActivity.tsx ./packages/admin/src/ProjectRunActivity.tsx
 COPY packages/admin/src/RecordedActivity.tsx ./packages/admin/src/RecordedActivity.tsx
 COPY packages/admin/src/RecordsPage.tsx ./packages/admin/src/RecordsPage.tsx
+COPY packages/admin/src/projectScope.ts ./packages/admin/src/projectScope.ts
 COPY packages/admin/src/projectSpace.ts ./packages/admin/src/projectSpace.ts
 COPY packages/admin/src/recordBrowser.ts ./packages/admin/src/recordBrowser.ts
 COPY packages/admin/src/recordReads.ts ./packages/admin/src/recordReads.ts

@@ -537,6 +537,7 @@ scripts/dev/workbench-probes/**
 !packages/admin/src/ProjectRunActivity.tsx
 !packages/admin/src/RecordedActivity.tsx
 !packages/admin/src/RecordsPage.tsx
+!packages/admin/src/projectScope.ts
 !packages/admin/src/projectSpace.ts
 !packages/admin/src/recordBrowser.ts
 !packages/admin/src/recordReads.ts
