@@ -114,6 +114,56 @@ fn outgoing_preview_displays_drive_and_unc_paths_without_windows_io_prefix() {
 }
 
 #[test]
+fn removing_the_thirty_third_item_names_the_evicted_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    let id = Incarnation::from_bytes([5; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: id,
+        conversation_id: id,
+        click_id: id,
+        sequence: 1,
+    };
+    let mut chat = console_with_active_turn(root.path(), &cursor, id);
+    let observation = super::search_fixture::published_observation(false, 1);
+    let page = search::SearchPage::read("settlement", &observation).unwrap();
+    for n in 1..=32 {
+        let mut item = page.passages[0]
+            .evidence(Incarnation::from_bytes([n; 16]))
+            .unwrap();
+        if n == 1
+            && let EvidenceOrigin::Source(origin) = &mut item.origin
+        {
+            origin.source_relative_path = "oldest-fixture-note.md".into();
+        }
+        chat.edits.keep_removed(item);
+    }
+    chat.draft.evidence.push(
+        page.passages[0]
+            .evidence(Incarnation::from_bytes([33; 16]))
+            .unwrap(),
+    );
+    let (mut stdin, mut stdout, mut stderr) = (std::io::empty(), Vec::new(), Vec::new());
+    let mut io = Io {
+        stdin: &mut stdin,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        read_attempt: None,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        io: &mut io,
+    };
+    chat.line(&mut cx, "/evidence remove 1".into(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(chat.edits.removed_evidence.len(), 32);
+    let display = String::from_utf8(stderr).unwrap();
+    assert!(display.contains("oldest-fixture-note.md"), "{display}");
+    assert!(display.contains("can no longer be restored"), "{display}");
+}
+
+#[test]
 fn numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service() {
     use airk_core::workbench_records::reads::WorkReadClass;
 

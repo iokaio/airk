@@ -28,6 +28,7 @@ pub(super) struct DraftEdits {
     pub(super) source_hashes: BTreeMap<Incarnation, (QualifiedOrigin, Sha256Digest)>,
     pub(super) screen_summaries: BTreeMap<Incarnation, String>,
     pub(super) removed_evidence: VecDeque<EvidenceDraft>,
+    pub(super) last_evicted: Option<EvidenceDraft>,
     base: bool,
     activity: Option<String>,
     previous_history: BTreeMap<usize, HistoryChoice>,
@@ -70,6 +71,7 @@ impl DraftEdits {
             && let Some(oldest) = self.removed_evidence.pop_front()
         {
             self.discard_metadata(oldest.id);
+            self.last_evicted = Some(oldest);
         }
         self.removed_evidence.push_back(item);
     }

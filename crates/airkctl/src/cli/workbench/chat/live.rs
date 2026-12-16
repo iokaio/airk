@@ -95,6 +95,7 @@ static PAGE_TITLES: LazyLock<WorkbenchPageTitles> = LazyLock::new(|| {
 const TICK: Duration = Duration::from_millis(125);
 const INPUT_LIMIT: usize = 65_536;
 const ACTIVITY_LIMIT: usize = 128 * 1024;
+const EVIDENCE_EVICTED: &str = "Removed evidence limit reached. ";
 const COMMANDS: &str = concat!(
     "Enter runs a typed /command or previews text. F2 also runs typed commands.\n",
     "/search <query>      Search indexed passages\n",
@@ -1285,20 +1286,20 @@ impl Chat {
                             }
                             "Outgoing preview" if terminal::color_mode() => {
                                 let mut preview = Panels::preview(self);
-                                if let Some(notice) = text
-                                    .lines()
-                                    .next()
-                                    .filter(|line| line.starts_with("Evidence added (item "))
-                                {
-                                    if preview.label.is_empty() {
-                                        Panels::default()
-                                    } else {
-                                        preview.body.insert_str(0, &format!("{notice}\n"));
-                                        preview
+                                if !preview.label.is_empty() {
+                                    let notices = text
+                                        .lines()
+                                        .take_while(|line| {
+                                            line.starts_with("Evidence added (item ")
+                                                || line.starts_with(EVIDENCE_EVICTED)
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                    if !notices.is_empty() {
+                                        preview.body.insert_str(0, &format!("{notices}\n"));
                                     }
-                                } else {
-                                    preview
                                 }
+                                preview
                             }
                             "Turn activity" => self
                                 .turn_activity
@@ -2188,6 +2189,13 @@ impl Chat {
     }
 
     fn draft_edited(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
+        if let Some(item) = self.edits.last_evicted.take() {
+            console_write(writeln!(
+                cx.io.stderr,
+                "{EVIDENCE_EVICTED}{} can no longer be restored.",
+                safe(&views::attachment_evidence_label(&item), false)
+            ))?;
+        }
         self.cases = Default::default();
         self.decision = Default::default();
         self.review = None;
