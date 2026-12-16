@@ -1897,8 +1897,14 @@ impl Chat {
                         .attachment_budget_bytes
                         .unwrap_or(airk_core::workbench_packet::DEFAULT_ATTACHMENT_BYTES)
                         .min(8192);
-                    if let Some(complete) = self.scope.complete_passage(passage, budget) {
-                        complete.evidence(item_id)?
+                    let complete = self
+                        .scope
+                        .complete_passage(passage, budget)
+                        .map(|complete| complete.evidence(item_id))
+                        .transpose()?
+                        .filter(|item| self.restored_excerpt_fits(item));
+                    if let Some(complete) = complete {
+                        complete
                     } else {
                         self.scope.live_read_grant()?;
                         let fallback = passage.evidence(item_id)?;
@@ -1973,6 +1979,23 @@ impl Chat {
         self.edits
             .change_evidence(&mut self.draft, key, verb, action.trim())?;
         self.edit(cx)
+    }
+
+    fn restored_excerpt_fits(&self, item: &EvidenceDraft) -> bool {
+        use airk_core::workbench_packet::{OmissionReason, freeze_turn};
+
+        // The source read counts text bytes. The attachment also counts the
+        // serialized origin, range, and escaped text with the other evidence.
+        let mut draft = self.draft.clone();
+        draft.context_enabled = true;
+        draft.evidence.push(item.clone());
+        !matches!(
+            freeze_turn(&draft, draft.revision, item.id).outcome,
+            TurnOutcome::Ready { receipt, .. }
+                if receipt.omissions.iter().any(|omission|
+                    omission.item_id == item.id && omission.reason == OmissionReason::Budget
+                )
+        )
     }
 
     fn attachment_label(&self, item: &EvidenceDraft) -> String {

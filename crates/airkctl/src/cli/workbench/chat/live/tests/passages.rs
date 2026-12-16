@@ -396,6 +396,14 @@ async fn exercise_observing_review(
                                     "x".repeat(4096)
                                 ));
                             }
+                            if command == "/cut-range-packet-budget" {
+                                // The line text fits the read limit but takes more space
+                                // with the native attachment envelope and provenance.
+                                hit["text"] = json!(format!(
+                                    "    fn settlement() {{\n    complete middle\n{}\n",
+                                    "x".repeat(3980)
+                                ));
+                            }
                             if command == "/cut-range-foreign-root" {
                                 body["ranking"][0]["origin"]["source_root_id"] =
                                     json!("src_44444444444444444444444444444444");
@@ -629,6 +637,12 @@ async fn exercise_observing_review(
                         .contains("First and last excerpt lines omitted")
                 );
             }
+            let prepared = freeze_turn(&chat.draft, chat.draft.revision, item.id);
+            let TurnOutcome::Ready { receipt, .. } = prepared.outcome else {
+                panic!("the cut attachment must prepare");
+            };
+            assert_eq!(receipt.included_item_ids, [item.id]);
+            assert!(receipt.attachment_bytes <= 4096);
             return;
         }
         if command.starts_with("/ordinary-") {
@@ -2297,7 +2311,8 @@ async fn cut_attachment_restores_the_matching_line_from_the_same_publication() -
     exercise(Change::None, "/cut-range").await?;
     exercise(Change::None, "/cut-range-expired").await?;
     exercise(Change::None, "/cut-range-over-budget").await?;
-    exercise(Change::None, "/cut-range-foreign-root").await
+    exercise(Change::None, "/cut-range-foreign-root").await?;
+    exercise(Change::None, "/cut-range-packet-budget").await
 }
 
 #[test]
