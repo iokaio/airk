@@ -142,6 +142,16 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await observed('document.querySelector("#result tbody")?.innerText.includes("Find references · Queue")');
             assert.equal(await browser.evaluate('document.querySelector("#result details").open'), false);
             await capture('editor-workflow-review');
+            // The middle step read three places, so the service reports it three times.
+            await show({ phase: 'success', title: 'Workflow run', pending, technical, summary: {
+                status: 'The service ran the reviewed guide.',
+                workflow: { plan: { steps: [{ id: 'find', tool: 'search', args: { query: 'tide' } }, { id: 'lines', tool: 'read_file', args: {} }, { id: 'refs', tool: 'references', args: { name: 'Tide' } }] },
+                    reports: [['find', 'complete'], ['lines', 'complete'], ['lines', 'complete'], ['lines', 'failed'], ['refs', 'skipped']].map(([id, status]) => ({ id, status })) },
+            } });
+            await observed('document.querySelectorAll("#result tbody tr").length === 3');
+            assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("#result tbody tr")].map(row => row.lastElementChild.innerText.trim())'),
+                ['Completed', 'Completed 2 of 3 reads', 'Did not run']);
+            await capture('editor-workflow-run');
             await browser.call('Page.navigate', { url: origin + '/activity' });
             await navigation('Activity', 'Back to Workbench');
             await show({ phase: 'success', title: 'Recorded session activity', pending, technical, summary: {

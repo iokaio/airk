@@ -41,6 +41,22 @@ test('the guide shows actual outcomes and locations while keeping internal selec
   assert.doesNotMatch(output, /internal_|native_fixture_secret/);
 });
 
+test('a step that reads several places is one step, and shows every place it read', () => {
+  const read = (path, line, words) => ({ id: 'lines', status: 'complete', result: { hits: [{ title: path, text: words, citation: { path, start_line: line } }] } });
+  const plan = { steps: [{ id: 'check', tool: 'status', args: {} }, { id: 'lines', tool: 'read_file', args: {} }, { id: 'later', tool: 'outline', args: {} }] };
+  const output = lines => text(WorkbenchGuideOutcome({ plan, folder: 'Harbor', result: { executed: true, steps: [
+    { id: 'check', status: 'complete', result: { files: 4 } }, ...lines, { id: 'later', status: 'skipped' }] } })).replace(/\s+/g, ' ');
+  const places = [read('tide.md', 3, 'High water'), read('crane.md', 8, 'Lift limits'), read('pilot.md', 5, 'Call sign')];
+  const whole = output(places);
+  assert.match(whole, /Completed 2 of 3 guide steps\./);
+  for (const place of ['tide.md · line 3', 'High water', 'crane.md · line 8', 'Lift limits', 'pilot.md · line 5', 'Call sign']) assert.ok(whole.includes(place), place);
+  const part = output([...places.slice(0, 2), { id: 'lines', status: 'failed', error: 'native_fixture_secret' }]);
+  assert.match(part, /Completed 1 of 3 guide steps\./);
+  assert.match(part, /Read indexed lines Completed 2 of 3 reads/);
+  assert.ok(part.includes('Lift limits'));
+  assert.doesNotMatch(part, /native_fixture_secret/);
+});
+
 test('the guide shows completion alone when a step supplies no result rows', () => {
   const plan = { steps: [{ id: 'check', tool: 'capabilities', args: {} }] };
   assert.match(text(WorkbenchGuideOutcome({ plan, folder: 'Harbor', result: { executed: true,

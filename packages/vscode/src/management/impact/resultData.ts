@@ -18,7 +18,7 @@ export type ResultSummary = {
     status: string;
     facts?: readonly { label: string; value: string | number }[];
     tables?: readonly ResultTable[];
-    workflow?: { plan: Record<string, unknown>; results?: readonly string[] };
+    workflow?: { plan: Record<string, unknown>; reports?: readonly { id: string; status: string }[] };
 };
 
 export type ResultState = {

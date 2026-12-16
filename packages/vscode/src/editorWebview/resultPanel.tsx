@@ -2,7 +2,7 @@
 import { h, render, type ComponentChild } from 'preact';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { presentResult } from '../../../ui/src/resultPresenter';
-import { readPlanFacts } from '../../../ui/src/workbench/recipes';
+import { guideStepOutcomes, readPlanFacts } from '../../../ui/src/workbench/recipes';
 import { WORKBENCH_DESTINATIONS } from '../../../ui/src/destinations';
 import type { ResultState, ResultSummary, ResultTable } from '../management/impact/resultData';
 
@@ -54,15 +54,12 @@ function draw(state: ResultState): void {
     );
     const tables: ResultTable[] = state.phase === 'success' ? [...(state.summary.tables ?? [])] : [];
     if (state.phase === 'success' && state.summary.workflow) {
-        const { plan, results } = state.summary.workflow;
-        const facts = readPlanFacts(plan);
-        const statuses: Readonly<Record<string, string>> = {
-            completed: 'Completed', ok: 'Completed', failed: 'Could not finish', refused: 'Could not finish', skipped: 'Skipped',
-        };
+        const { plan, reports } = state.summary.workflow;
+        const facts = readPlanFacts(plan), outcomes = reports && guideStepOutcomes(plan, reports);
         tables.push({
-            label: 'Workflow steps', columns: ['Step', 'Read', ...(results ? ['Outcome'] : [])],
+            label: 'Workflow steps', columns: ['Step', 'Read', ...(outcomes ? ['Outcome'] : [])],
             rows: facts.steps.map((step, index) => [
-                index + 1, step, ...(results ? [statuses[results[index]] ?? 'Outcome unavailable'] : []),
+                index + 1, step, ...(outcomes ? [outcomes[index].said] : []),
             ]),
         });
     }
@@ -117,7 +114,7 @@ function resultState(value: unknown): value is ResultState {
         table => object(table) && typeof table.label === 'string' && strings(table.columns)
             && Array.isArray(table.rows) && table.rows.every(row => Array.isArray(row) && row.every(scalar)),
     ))) && (workflow === undefined || (object(workflow) && object(workflow.plan)
-        && (workflow.results === undefined || strings(workflow.results))));
+        && (workflow.reports === undefined || (Array.isArray(workflow.reports) && workflow.reports.every(object)))));
 }
 
 window.addEventListener('message', ({ data }) => {

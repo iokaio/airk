@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { array, fields, relativePath, string } from '../../ui/src/workbench/search';
-import { readPlanFacts } from '../../ui/src/workbench/recipes';
+import { guideStepOutcomes, readPlanFacts } from '../../ui/src/workbench/recipes';
 import { evidenceRows } from '../../vscode/src/evidenceRows';
 import { evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { projectEvidenceRows, referenceReadResult } from '../../vscode/src/editorWebview/evidenceDesk';
@@ -41,10 +41,9 @@ function scopedCounts(responses: Record<string, unknown>[]): string[] {
 }
 
 export function WorkbenchGuideOutcome({ plan, result, folder, sources }: GuideOutcome & { folder: string; sources?: (data: Record<string, unknown>) => JSX.Element[] }): JSX.Element {
-  const reports = array(result.steps).map(fields);
-  const completed = reports.filter(report => report.status === 'complete').length;
+  const ordered = guideStepOutcomes(plan, array(result.steps).map(fields));
+  const completed = ordered.filter(step => step.complete).length;
   const labels = readPlanFacts(plan).steps;
-  const ordered = array(plan.steps).map(fields);
   const summary = result.executed === true && ordered.length
     ? `Completed ${completed} of ${ordered.length} guide ${ordered.length === 1 ? 'step' : 'steps'}.`
     : 'No guide steps ran. Check the selected folder and preview the guide again.';
@@ -52,15 +51,16 @@ export function WorkbenchGuideOutcome({ plan, result, folder, sources }: GuideOu
   return <section class="wb-guide-outcome" aria-label="Workflow guide outcome">
     <p role="status">{summary}{result.truncated === true ? ' Only part of the results could be returned.' : ''}</p>
     <ol>{ordered.map((step, position) => {
-      const report = reports.find(candidate => candidate.id === step.id);
-      const data = evidencePayload(report?.result) ?? {};
-      const findings = projectEvidenceRows(data, () => folder);
-      const locations = findings.length ? [] : evidenceRows(data).flatMap(row => {
+      const reads = step.reports.map(report => evidencePayload(report.result) ?? {});
+      const findings = reads.flatMap(data => projectEvidenceRows(data, () => folder));
+      const locations = findings.length ? [] : reads.flatMap(evidenceRows).flatMap(row => {
         const location = string(fields(row.origin).source_relative_path) || string(fields(row.citation).path) || string(row.path);
         return location ? [location] : [];
       });
-      const members = array(data.members).map(fields);
-      const responses = members.length ? members.map(member => evidencePayload(member.result) ?? {}) : [data];
+      const responses = reads.flatMap(data => {
+        const members = array(data.members).map(fields);
+        return members.length ? members.map(member => evidencePayload(member.result) ?? {}) : [data];
+      });
       const filePaths = responses.flatMap(response => array(response.files).flatMap(entry => {
         const path = relativePath(typeof entry === 'string' ? entry : fields(entry).path);
         return path ? [path] : [];
@@ -68,15 +68,14 @@ export function WorkbenchGuideOutcome({ plan, result, folder, sources }: GuideOu
       const extraPaths = [...new Set([...locations, ...filePaths])].filter(path =>
         !findings.some(finding => finding.title === path || finding.location.split(' · ')[0] === path));
       const counts = scopedCounts(responses);
-      const sourceActions = sources?.(data) ?? [];
+      const sourceActions = [...new Map(reads.flatMap(data => sources?.(data) ?? []).map(item => [item.key, item])).values()];
       const namedFindings = findings.some(finding => !finding.partial && !finding.problem);
-      const status = report?.status === 'complete' ? 'Completed' : report?.status === 'failed' ? 'Could not complete' : 'Did not run';
       const aggregateOnly = counts.length > 0 && !namedFindings && !extraPaths.length
         && counts.some(count => !count.startsWith('0 ') && !count.startsWith('No '));
       return <li key={position}>
         <strong>{labels[position] ?? 'Read evidence'}</strong>
-        <p>{status}{counts.length ? ' · ' + counts.join(' · ') : ''}</p>
-        {report?.status !== 'complete' && <p>Check the selected folder and preview the guide again.</p>}
+        <p>{step.said}{counts.length ? ' · ' + counts.join(' · ') : ''}</p>
+        {!step.complete && <p>Check the selected folder and preview the guide again.</p>}
         {findings.length > 0 && <ul>{findings.map((finding, index) =>
           <li key={index}><strong>{finding.title}</strong>
             {finding.location && <> · {finding.location}</>}

@@ -74,6 +74,19 @@ export function readPlanFacts(plan: Record<string, unknown>) {
     output: typeof output.max_bytes === 'number' ? output.max_bytes : undefined };
 }
 
+/** What each planned step did. A step that reads several places has a report for each of them. */
+export function guideStepOutcomes<T extends { id?: unknown; status?: unknown }>(plan: Record<string, unknown>, reports: readonly T[]) {
+  return array(plan.steps).map(fields).map(step => {
+    const own = reports.filter(report => report.id === step.id);
+    const done = own.filter(report => report.status === 'complete').length;
+    const complete = done > 0 && done === own.length;
+    const said = complete ? 'Completed'
+      : done ? `Completed ${done} of ${own.length} reads`
+      : own.some(report => report.status === 'failed') ? 'Could not complete' : 'Did not run';
+    return { reports: own, complete, said };
+  });
+}
+
 export function executePrepared(plan: Record<string, unknown>): Record<string, unknown> {
   return {
     schema: 'airk.parse.request/1',

@@ -233,7 +233,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             const payload = fields(result.response.structuredContent);
             show('Workflow run', {
                 status: payload.executed === true ? 'The service ran the reviewed guide.' : 'AIRK could not confirm execution of this guide.',
-                workflow: { plan: prepared, results: rows(payload.steps).map(step => words(step.status) ?? '') },
+                workflow: { plan: prepared, reports: rows(payload.steps).map(step => ({ id: words(step.id) ?? '', status: words(step.status) ?? '' })) },
             }, { preview, result });
             if (await vscode.window.showInformationMessage('Copy or save the reviewed plan and its receipt?', 'Export receipt') === 'Export receipt') {
                 check();
