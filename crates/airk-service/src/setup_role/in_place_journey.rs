@@ -3714,6 +3714,7 @@ async fn setup_starting_state_table() -> Result<()> {
     for purge in [false, true] {
         check_setup_after_removed_roots(purge).await?;
     }
+    check_foreign_file_before_removal().await?;
     for (starting_state, disposition, next) in [
         (
             "storage absent",
@@ -3825,6 +3826,66 @@ async fn check_setup_after_removed_roots(purge: bool) -> Result<()> {
     check_starting_state_plan(&journey.request, "continue", "")?;
     journey.run(&install, SetupMode::Prepare).await?;
     assert!(Path::new(&install.locations.state).is_dir());
+    Ok(())
+}
+
+async fn check_foreign_file_before_removal() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(101, OperationKind::Install))
+        .await?;
+    let file = journey.program().join("keep-this.txt");
+    write(&file, b"unrelated file")?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let prior = fs::read(&active)?;
+    let remove = journey.operation(102, OperationKind::Uninstall);
+    let error = journey
+        .run(&remove, SetupMode::Complete)
+        .await
+        .err()
+        .context("uninstall with a foreign program file proceeded")?;
+    let error = format!("{error:#}");
+    ensure!(
+        error.contains("removal_not_started:") && error.contains("keep-this.txt"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read(active).context("original active owner disappeared")?,
+        prior
+    );
+    assert_eq!(
+        files::read_installation()?
+            .context("installation was removed")?
+            .record,
+        installed.record
+    );
+    assert_eq!(fs::read(&file)?, b"unrelated file");
+    fs::rename(file, journey.program().with_file_name("keep-this.txt"))?;
+    journey
+        .run(
+            &journey.operation(103, OperationKind::Uninstall),
+            SetupMode::Complete,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn settled_inno_removal_preserves_an_ambiguous_path_receipt() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(111, OperationKind::Install))
+        .await?;
+    let remove = journey.operation(112, OperationKind::Uninstall);
+    journey.run(&remove, SetupMode::Complete).await?;
+    let receipt = journey.program().join(plan::PATH_RECEIPT);
+    write(&receipt, b"interrupted PATH update")?;
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert_eq!(fs::read(receipt)?, b"interrupted PATH update");
+    assert!(!journey.program().join(HANDOFF_FILE).exists());
+    assert!(files::read_installation()?.is_none());
     Ok(())
 }
 

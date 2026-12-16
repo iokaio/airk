@@ -347,25 +347,7 @@ pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
     let own = std::process::id();
     let deadline = Instant::now() + SESSIONS;
     loop {
-        let mut open = Vec::new();
-        let mut incomplete = None;
-        for image in images.iter().filter(|image| image.is_file()) {
-            let audit = airk_installer::legacy_processes::audit(image);
-            if !audit.complete && incomplete.is_none() {
-                incomplete = Some(format!(
-                    "processes running {} could not all be observed ({})",
-                    image.display(),
-                    audit.failure.as_deref().unwrap_or("unobserved")
-                ));
-            }
-            open.extend(
-                audit
-                    .matching_executable_pids
-                    .into_iter()
-                    .filter(|pid| *pid != own)
-                    .map(|pid| format!("{} (process {pid})", image.display())),
-            );
-        }
+        let (open, incomplete) = observe_sessions(images, own);
         match session_wait(&open, incomplete.as_deref(), Instant::now() >= deadline) {
             SessionWait::Done => {
                 return Ok(format!("{} installed image(s) not running", images.len()));
@@ -373,6 +355,38 @@ pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
             SessionWait::Refuse(message) => bail!(message),
             SessionWait::Observe => std::thread::sleep(Duration::from_millis(250)),
         }
+    }
+}
+
+fn observe_sessions(images: &[PathBuf], own: u32) -> (Vec<String>, Option<String>) {
+    let mut open = Vec::new();
+    let mut incomplete = None;
+    for image in images.iter().filter(|image| image.is_file()) {
+        let audit = airk_installer::legacy_processes::audit(image);
+        if !audit.complete && incomplete.is_none() {
+            incomplete = Some(format!(
+                "processes running {} could not all be observed ({})",
+                image.display(),
+                audit.failure.as_deref().unwrap_or("unobserved")
+            ));
+        }
+        open.extend(
+            audit
+                .matching_executable_pids
+                .into_iter()
+                .filter(|pid| *pid != own)
+                .map(|pid| format!("{} (process {pid})", image.display())),
+        );
+    }
+    (open, incomplete)
+}
+
+pub(super) fn check_removal_sessions(client: PathBuf) -> Result<()> {
+    let (open, incomplete) = observe_sessions(&[client], std::process::id());
+    match session_wait(&open, incomplete.as_deref(), true) {
+        SessionWait::Done => Ok(()),
+        SessionWait::Refuse(message) => bail!(message),
+        SessionWait::Observe => unreachable!("removal preflight is one observation"),
     }
 }
 

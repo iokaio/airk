@@ -1192,6 +1192,12 @@ impl Setup {
     }
 
     fn preflight_removal(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        if let Some(installed) = &self.existing
+            && installed.record.installed_by.installer == Installer::Inno
+        {
+            inno::preflight_removal(installed, &self.inventory)?;
+        }
         if !plan::purges(self.operation.kind, &self.operation.options) {
             return Ok(());
         }
@@ -1943,6 +1949,43 @@ impl Setup {
         )
     }
 
+    fn check_removal_before_stop(&self) -> Result<()> {
+        let installed = self
+            .existing
+            .as_ref()
+            .context("original installation is missing")?;
+        let program = Path::new(&installed.record.locations.program);
+        effects::check_removal_sessions(plan::program_file(
+            program,
+            &installed.record.executables.airkctl.path,
+        ))?;
+        if installed.record.installed_by.installer != Installer::Portable {
+            let (airk, install_id) = self.removal_target().context("sign-in owner missing")?;
+            if self.host == Host::Macos {
+                mac_login::apply(&airk, install_id, "status", Some(&self.operation_path))
+                    .with_context(|| {
+                        format!(
+                            "login_startup_removal_failed: AIRK sign-in entry for {}",
+                            airk.display()
+                        )
+                    })?;
+            } else {
+                airk_installer::service_manager::ServiceManager::for_installation(
+                    &self.state(),
+                    &airk,
+                    &install_id.to_string(),
+                )?
+                .preflight_uninstall()
+                .context("login_startup_removal_failed")?;
+            }
+        }
+        #[cfg(windows)]
+        if installed.record.installed_by.installer == Installer::Inno {
+            inno::preflight_removal(installed, &self.inventory)?;
+        }
+        Ok(())
+    }
+
     async fn drain(&mut self) -> Result<()> {
         let unix = self.unix_replacement();
         let mut controls = vec![self.state()];
@@ -1972,9 +2015,13 @@ impl Setup {
             use airk_core::install_record::setup_recovery::active::Stage;
             let owner = self.owner.as_mut().context("setup owner missing")?;
             if owner.active.stage == Stage::Admitted {
+                self.check_removal_before_stop()?;
                 // Persist the boundary before any session notice, drain, or
                 // registry checkpoint can change the installed service.
-                owner.advance(Stage::Prepared)?;
+                self.owner
+                    .as_mut()
+                    .context("setup owner missing")?
+                    .advance(Stage::Prepared)?;
             }
         }
         if replacing && paths.iter().any(|path| path.is_file()) {
@@ -2007,7 +2054,9 @@ impl Setup {
         // Before files are overwritten or removed, every process running an
         // installed image must have exited by itself (§9.6.2).
         if replacing {
-            details.push(effects::await_sessions(&paths)?);
+            if !removing {
+                details.push(effects::await_sessions(&paths)?);
+            }
             // The admitted setup operation fences compliant starts until the
             // replacement or removal has settled. Certify the stopped registry
             // before any directory or program file can be moved or removed.

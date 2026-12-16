@@ -86,6 +86,11 @@ settings. That window offers **Keep my indexes and settings (recommended)** and
 both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
 refuses before native removal or changes to PATH or tracked program files.
 The exact admitted recovery request carries its original deletion scope.
+Before a fresh removal, setup checks open CLI sessions, the sign-in entry,
+and the program folder for foreign entries. Windows also checks its user
+PATH receipt before native removal. A late PATH conflict is reported and
+the receipt is preserved while program and Windows registration cleanup
+continue.
 
 Setup publishes a fresh install ID. Setup started after a purge uses an empty
 catalog. After a keep-data uninstall, Windows Setup and portable setup can

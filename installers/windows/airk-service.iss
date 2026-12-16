@@ -661,8 +661,14 @@ begin
   if ReadPathOwner(Lines) then begin
     if Lines[1] = 'owned' then begin
       if HasPathEntry(Before, Entry) then Exit;
+    end else if HadValue and (Before = Lines[5]) then begin
+      { The exact pending result proves the previous PATH write finished. }
+      Lines[1] := 'owned';
+      if not SaveStringsToUTF8File(PathOwnerFile, Lines, False) then
+        RaiseException('AIRK could not confirm ownership of its PATH update: ' + PathOwnerFile);
+      Exit;
     end else if (Before <> Lines[4]) or (HadValue <> (Lines[3] = '1')) then
-      RaiseException('An earlier AIRK PATH update was interrupted. Existing PATH and its receipt were preserved for review.');
+      RaiseException('An earlier AIRK PATH update was interrupted. Review ' + PathOwnerFile + ' and the user PATH.');
   end else if HasPathEntry(Before, Entry) then begin
     Log('The AIRK bin directory was already on the user PATH; no ownership was claimed.');
     Exit;
@@ -682,6 +688,32 @@ begin
     RaiseException('AIRK could not confirm ownership of its PATH update. Its pending receipt was preserved.');
 end;
 
+procedure CheckOwnedUserPathRemoval;
+var
+  Lines, Parts: TArrayOfString;
+  Before: String;
+  HadValue: Boolean;
+  I, ExactCount: Integer;
+begin
+  try
+    if not ReadPathOwner(Lines) then Exit;
+    Before := ReadUserPath(HadValue);
+    if Lines[1] = 'pending' then begin
+      if (Before = Lines[4]) and (HadValue = (Lines[3] = '1')) then Exit;
+      if (not HadValue) or (Before <> Lines[5]) then
+        RaiseException('The interrupted AIRK PATH update cannot be verified. Restore the recorded PATH or correct its ownership receipt.');
+    end;
+    Parts := PathParts(Before);
+    ExactCount := 0;
+    for I := 0 to GetArrayLength(Parts) - 1 do
+      if Parts[I] = Lines[2] then ExactCount := ExactCount + 1;
+    if ExactCount > 1 then
+      RaiseException('The AIRK PATH entry is duplicated. Remove the duplicate entries and retry.');
+  except
+    RaiseException('AIRK could not verify user PATH ownership in ' + PathOwnerFile + ': ' + GetExceptionMessage);
+  end;
+end;
+
 procedure RemoveOwnedUserPath;
 var
   Lines, Parts: TArrayOfString;
@@ -689,11 +721,19 @@ var
   HadValue: Boolean;
   I, ExactCount, Kept: Integer;
 begin
+  CheckOwnedUserPathRemoval;
   if not ReadPathOwner(Lines) then Exit;
-  if Lines[1] <> 'owned' then
-    RaiseException('The AIRK PATH update has no completed ownership receipt. Existing PATH and packaged files were preserved.');
   Entry := Lines[2];
   Before := ReadUserPath(HadValue);
+  if Lines[1] = 'pending' then begin
+    if (Before = Lines[4]) and (HadValue = (Lines[3] = '1')) then begin
+      if not DeleteFile(PathOwnerFile) then
+        RaiseException('AIRK could not retire the unapplied PATH receipt.');
+      Exit;
+    end;
+    if (not HadValue) or (Before <> Lines[5]) then
+      RaiseException('The interrupted AIRK PATH update cannot be verified.');
+  end;
   Parts := PathParts(Before);
   After := '';
   ExactCount := 0;
@@ -1641,6 +1681,7 @@ begin
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
+      if not Handoff then CheckOwnedUserPathRemoval;
       RemovalMayNeedResume := True;
       if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then begin
         Failure := SetupFailure(Operation);
@@ -1651,7 +1692,13 @@ begin
         RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 + Failure);
       end;
       RemoveAgentHooks;
-      RemoveOwnedUserPath;
+      try
+        RemoveOwnedUserPath;
+      except
+        Failure := 'AIRK kept the user PATH after uninstall. Review ' + PathOwnerFile + ': ' + GetExceptionMessage;
+        Log(Failure);
+        if not UninstallSilent then MsgBox(Failure, mbInformation, MB_OK);
+      end;
       Backup := ExtractFileDir(Operation) + '\operation-request.json';
       { Inno releases the launching uninstaller with exit 0 during tracked
         removal. Refuse here, while Abort can still preserve recovery. }

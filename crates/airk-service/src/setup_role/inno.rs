@@ -232,6 +232,54 @@ pub(super) fn messages_name(handoff: &InnoHandoff) -> String {
 /// Inno removes its EXE, DAT and optional messages file. Verify the remaining
 /// files before releasing the native handoff, and retain the proof for retry.
 #[cfg(windows)]
+pub(super) fn preflight_removal(installed: &Installed, inventory: &PayloadInventory) -> Result<()> {
+    let program = Path::new(&installed.record.locations.program);
+    let root = OpenedDirectory::open(program)?;
+    airk_ipc::endpoint::require_private_directory_handle(root.as_file())?;
+    let image = InstallationImage {
+        pointer: installed.pointer.clone(),
+        record: installed.record.clone(),
+    };
+    let raw = retired_handoff(&root, &image)?.context("original Inno handoff is missing")?;
+    let handoff = InnoHandoff::decode(&raw, &image)
+        .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+    let messages = messages_name(&handoff);
+    let (present, directories) = files::list_program(program)?;
+    for relative in &present {
+        ensure!(
+            inventory.files.contains_key(relative)
+                || [
+                    INVENTORY_FILE,
+                    RECORD_FILE,
+                    HANDOFF_FILE,
+                    plan::PATH_RECEIPT,
+                    handoff.uninstaller.path.as_str(),
+                    handoff.data.path.as_str(),
+                    messages.as_str()
+                ]
+                .contains(&relative.as_str()),
+            "removal_program_unverified: move the unrecognized file {} out of the AIRK program folder before uninstalling",
+            program.join(relative).display()
+        );
+    }
+    let approved = inventory_folders(inventory);
+    for directory in directories {
+        ensure!(
+            approved.contains(&directory),
+            "removal_program_unverified: move the unrecognized folder {} out of the AIRK program folder before uninstalling",
+            program.join(directory).display()
+        );
+    }
+    verify_removal_pair(
+        &root,
+        program,
+        &handoff,
+        present.contains(&messages),
+        locked_data::verify_inno,
+    )
+}
+
+#[cfg(windows)]
 fn require_wrapper_files(
     root: &OpenedDirectory,
     custody: &OpenedDirectory,
@@ -244,7 +292,7 @@ fn require_wrapper_files(
     let tracked: Vec<&str> = remaining
         .iter()
         .map(String::as_str)
-        .filter(|name| *name != HANDOFF_FILE)
+        .filter(|name| *name != HANDOFF_FILE && *name != plan::PATH_RECEIPT)
         .collect();
     if tracked.is_empty() {
         return Ok(false);
@@ -267,6 +315,25 @@ fn require_wrapper_files(
         tracked == [data, exe] || has_messages,
         "the program location contains files that do not belong to the original Inno uninstaller"
     );
+    verify_removal_pair(root, program, &handoff, has_messages, verify_locked_data)?;
+    if retained.is_none() {
+        private_record::write_private_at(custody, HANDOFF_FILE, raw, MAX_HANDOFF_BYTES, false)?;
+        custody.sync_all()?;
+    }
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn verify_removal_pair(
+    root: &OpenedDirectory,
+    program: &Path,
+    handoff: &InnoHandoff,
+    has_messages: bool,
+    verify_locked_data: impl FnOnce(&std::fs::File, &InnoHandoff) -> Result<()>,
+) -> Result<()> {
+    let messages = messages_name(handoff);
+    let exe = handoff.uninstaller.path.as_str();
+    let data = handoff.data.path.as_str();
     let _messages = has_messages
         .then(|| hold_removable_wrapper_file(root, program, &messages))
         .transpose()
@@ -299,15 +366,11 @@ fn require_wrapper_files(
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(program.join(name))?;
             require_wrapper_file(root, name, &metadata)?;
-            verify_locked_data(&metadata, &handoff)?;
+            verify_locked_data(&metadata, handoff)?;
         }
         Err(error) => return Err(error.into()),
     }
-    if retained.is_none() {
-        private_record::write_private_at(custody, HANDOFF_FILE, raw, MAX_HANDOFF_BYTES, false)?;
-        custody.sync_all()?;
-    }
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -484,7 +547,8 @@ pub(super) fn finish_removal_with(
                 handoff.as_deref(),
                 verify_locked_data,
             )?;
-            let (_, directories) = files::list_program(program)?;
+            let (remaining, directories) = files::list_program(program)?;
+            let path_receipt_remains = remaining.iter().any(|name| name == plan::PATH_RECEIPT);
             ensure!(
                 directories.is_empty(),
                 "unverified directories remain in the program location"
@@ -496,7 +560,7 @@ pub(super) fn finish_removal_with(
             drop(root);
             if let Err(error) = owner.remove_program_root(program)
                 && !is_missing(&error)
-                && !(inno_remains
+                && !((inno_remains || path_receipt_remains)
                     && error
                         .downcast_ref::<io::Error>()
                         .is_some_and(|err| err.kind() == io::ErrorKind::DirectoryNotEmpty))

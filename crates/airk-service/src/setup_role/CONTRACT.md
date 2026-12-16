@@ -491,6 +491,13 @@ and the `service_manager` orphan-shape tests.
 
 ## Transaction (§5.6)
 
+Removal checks open CLI sessions, sign-in ownership and the Windows program
+roster before `Prepared` and the service drain. A refusal names the
+affected session, entry or file and releases the pristine removal fence.
+Checks after the boundary still verify the exact targets before editing
+them. Inno can complete native program cleanup while an ambiguous PATH
+receipt remains for the user to review.
+
 Pure in `plan.rs`, tested against `fixtures/split/i4/interruptions.json`.
 
 Placing kinds (`install`, `repair`, `upgrade`): `lock` → `retire_predecessors`

@@ -111,6 +111,17 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(removal.index("RunSetup(Image, Operation, '')"), removal.index("RemoveAgentHooks;"))
         self.assertLess(removal.index("RemoveAgentHooks;"), removal.index("RemoveOwnedUserPath;"))
 
+    def test_inno_checks_path_before_fresh_removal_and_reports_late_conflicts(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        removal = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertLess(removal.index("CheckOwnedUserPathRemoval;"),
+                        removal.index("RunSetup(Image, Operation, '')"))
+        late = removal[removal.index("RemoveAgentHooks;"):
+                       removal.index("'--finish-inno-removal'")]
+        self.assertRegex(late, r"try\s+RemoveOwnedUserPath;\s+except")
+        self.assertIn("AIRK kept the user PATH after uninstall.", late)
+        self.assertNotIn("RaiseException", late)
+
     def test_hook_cleanup_logs_one_fixed_notice_without_native_output(self):
         text = SCRIPT.read_text(encoding="utf-8")
         start = text.index("procedure RemoveAgentHooks")

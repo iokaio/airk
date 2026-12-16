@@ -21,8 +21,8 @@ use std::{
 /// beside the operation file).
 pub(crate) const INVENTORY_FILE: &str = "payload-inventory.json";
 /// The Windows installer's ownership receipt of its user `PATH` entry.
-#[cfg(test)]
-const PATH_RECEIPT: &str = "user-path-owner.txt";
+#[cfg(any(test, windows))]
+pub(super) const PATH_RECEIPT: &str = "user-path-owner.txt";
 /// The macOS and Linux installers' ownership receipt of the `airk` link in
 /// `~/.local/bin` (§9.5), written beside the record after setup completes:
 /// `airk-airkctl-link/1`, the link path and its target, one per line.

@@ -1210,9 +1210,9 @@ impl Owner {
                 );
             }
             Target::Remove { installation } => ensure!(
-                self.active.stage == Stage::Prepared
-                    && installation.record.install_id == install_id
-                    && matches!(action, "status" | "unregister"),
+                (self.active.stage == Stage::Prepared && matches!(action, "status" | "unregister")
+                    || self.active.stage == Stage::Admitted && action == "status")
+                    && installation.record.install_id == install_id,
                 "login_startup_owner_unproven: removal registration not authorized"
             ),
         }

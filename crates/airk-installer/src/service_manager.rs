@@ -700,6 +700,30 @@ impl ServiceManager {
         }
     }
 
+    /// Verify the local definition and the loaded service entry before a caller
+    /// stops the installed service. The removal path repeats these checks.
+    pub fn preflight_uninstall(&self) -> Result<()> {
+        let verify = || -> Result<()> {
+            if !self.owned_registration_exists()? {
+                return Ok(());
+            }
+            let status = self.status()?;
+            ensure!(
+                status.loaded.is_some(),
+                "service manager status is unavailable: {}",
+                status.manager_output
+            );
+            if status.loaded == Some(true) {
+                self.require_registered(&status)?;
+            }
+            Ok(())
+        };
+        verify().with_context(|| format!(
+            "sign-in entry {} ({}); restore the original definition or remove the entry in the OS sign-in settings before uninstalling AIRK",
+            self.id, self.definition.display()
+        ))
+    }
+
     pub fn uninstall(&self) -> Result<ServiceStatus> {
         #[cfg(target_os = "macos")]
         if self.platform == Platform::Macos && self.id.starts_with("airksvc-") {
