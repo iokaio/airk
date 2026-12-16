@@ -2004,6 +2004,17 @@ impl Setup {
                         )
                     );
                 }
+                if self.operation.requested_by == "inno"
+                    && self
+                        .takeover
+                        .as_ref()
+                        .is_some_and(|found| !found.removal && !found.published())
+                    && format!("{error:#}").contains("in_place_payload_unverified")
+                {
+                    return Err(error.context(
+                        "Run the installer you started with to continue the interrupted placement",
+                    ));
+                }
                 return Err(error);
             }
         }
@@ -3572,9 +3583,13 @@ impl Setup {
         if let Some(notice) = leftovers::leftover_notice(&unretired, &folder.join("plan.json")) {
             text.push_str(&notice.replace('\n', "\r\n"));
         }
-        if !refused_unix_installer && let Some(found) = &self.takeover {
+        if !refused_unix_installer
+            && blockers.is_empty()
+            && problems.is_empty()
+            && let Some(found) = &self.takeover
+        {
             text.push_str(&format!(
-                "The {}. It cannot finish, so this setup will take over; its record is kept in the setup history.\r\n",
+                "The {}. This setup can take over and will keep the earlier record in the setup history.\r\n",
                 found.describe()
             ));
         }

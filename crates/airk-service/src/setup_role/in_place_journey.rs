@@ -1868,6 +1868,66 @@ fn portable_package(journey: &ReinstallJourney, id: u8, start: bool) -> Result<S
     Ok(operation)
 }
 
+#[tokio::test]
+async fn portable_purge_can_retry_after_files_and_pointer_are_gone() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let journey = ReinstallJourney::new()?;
+    let installed = portable_package(&journey, 134, false)?;
+    let program = Path::new(&installed.locations.program);
+    let image = program.join("runtime/airksvc.exe");
+    use_payload(
+        image.clone(),
+        &program.join(INVENTORY_FILE),
+        &journey.request,
+    )?;
+    journey.run(&installed, SetupMode::Complete).await?;
+
+    let retained_image = journey
+        .request
+        .with_file_name("retained-portable-service.exe");
+    write(&retained_image, &fs::read(&image)?)?;
+    use_payload(
+        retained_image,
+        &program.join(INVENTORY_FILE),
+        &journey.request,
+    )?;
+    let mut remove = installed.clone();
+    remove.operation_id = Incarnation::from_bytes([135; 16]);
+    remove.requested_by = "airkctl".into();
+    remove.kind = OperationKind::Uninstall;
+    remove.options.skip_path_alias_check = false;
+    remove.options.delete_indexes = IndexDeletion::Purge;
+    remove.acknowledgements.index_reset = true;
+    let obstruction = Path::new(&remove.locations.logs).join("held");
+    write(&obstruction, b"still open when program files are gone")?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&obstruction)?;
+    let error = journey
+        .run(&remove, SetupMode::Complete)
+        .await
+        .err()
+        .context("locked logs should interrupt the purge")?;
+    assert!(
+        !image.exists() && !program.join("runtime/airk.exe").exists(),
+        "{error:#}"
+    );
+    assert!(!journey.fixture.pointer.exists());
+    let (owner, _) =
+        transaction::read_active(&journey.fixture.pointer)?.context("removal owner")?;
+    assert_eq!(owner.stage, Stage::RemovalApplied, "{error:#}");
+    assert_eq!(owner.operation, remove);
+    drop(lock);
+    journey.run(&remove, SetupMode::Complete).await?;
+    let receipt = files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+        .context("final receipt missing")?;
+    assert!(receipt.failure.is_none() && receipt.reached(SetupPhase::DataPurged));
+    assert!(!obstruction.exists());
+    Ok(())
+}
+
 fn use_payload(image: PathBuf, inventory: &Path, request: &Path) -> Result<()> {
     let bytes = fs::read(inventory)?;
     write(&request.with_file_name(INVENTORY_FILE), &bytes)?;
@@ -4390,6 +4450,46 @@ async fn wholly_removed_inno_program_still_proves_the_registered_folder() -> Res
                 .with_file_name("retired-registration-program.txt")
         )?,
         journey.program().display().to_string()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn newer_inno_plan_names_the_original_installer_after_partial_placement() -> Result<()> {
+    let mut journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
+    journey.prepare("upgrade").await?;
+    let relative = &journey.original.record.executables.airk.path;
+    let replacement = fs::read(journey.request.parent().unwrap().join(relative))?;
+    write(
+        &Path::new(&journey.operation.locations.program).join(relative),
+        &replacement,
+    )?;
+    let next_at = journey.operation.expires_unix_ms + 1;
+    let folder = journey.request.with_file_name("different-installer");
+    let (mut next, path) = stage_candidate(
+        &journey.fixture,
+        &journey.original.record,
+        &folder,
+        "1.9.6",
+        Incarnation::from_bytes([0x74; 16]),
+        OperationKind::Upgrade,
+        &[],
+    )?;
+    next.created_unix_ms = next_at;
+    next.expires_unix_ms = next_at + airk_core::install_record::MAX_SETUP_OPERATION_LIFETIME_MS;
+    write(&path, &canonical(&next))?;
+    journey.request = path;
+    PLATFORM.with_borrow(|p| {
+        let platform = p.as_ref().unwrap();
+        platform.version.set("1.9.6");
+        platform.image.replace(folder.join(relative));
+        platform.reinstall_time.set(next_at);
+    });
+    journey.run(SetupMode::Plan).await?;
+    let plan = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
+    assert!(
+        plan.contains("Run the installer you started with"),
+        "{plan}"
     );
     Ok(())
 }

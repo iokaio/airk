@@ -160,16 +160,19 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
         .join("removal-operations")
         .join(&name);
     let temporary = std::env::temp_dir().join(&name);
-    let folder = [durable, temporary]
+    let folder = [&durable, &temporary]
         .into_iter()
         .find(|folder| folder.is_dir());
     let Some(folder) = folder else {
         return Err(failed(format!(
-            "admitted removal {} has no accessible recovery runtime in the installation authority or the temporary folder; restore its private recovery folder to continue",
-            operation.operation_id
+            "admitted removal {} has no accessible recovery runtime at {} or {}. Restore the original private recovery folder before retrying. {}",
+            operation.operation_id,
+            durable.display(),
+            temporary.display(),
+            active.saved_scope()
         )));
     };
-    let held = airk_process::directory::OpenedDirectory::open(&folder).map_err(|error| {
+    let held = airk_process::directory::OpenedDirectory::open(folder).map_err(|error| {
         failed(format!(
             "removal recovery folder {}: {error}",
             folder.display()
@@ -213,7 +216,8 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
         };
         return Err(recovery_error(
             failed(format!(
-                "continue the originally authorized removal with {command}"
+                "Continue the originally authorized removal with {command}. If the installed airk is gone, use the airk from the portable AIRK archive for your platform. {}",
+                active.saved_scope()
             )),
             &path,
         ));

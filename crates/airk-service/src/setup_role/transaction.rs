@@ -996,11 +996,13 @@ impl Owner {
                 self,
             ) {
                 Ok(Some(command)) => anyhow::anyhow!(
-                    "installation_in_progress: AIRK uninstall {operation} is not finished. The installed image is absent. To continue the saved removal, paste this command into PowerShell:\n{command}"
+                    "installation_in_progress: AIRK uninstall {operation} is not finished. The installed image is absent. {} To continue the saved removal, paste this command into PowerShell:\n{command}",
+                    self.active.saved_scope()
                 ),
                 _ => anyhow::anyhow!(
-                    "installation_in_progress: AIRK uninstall {operation} is not finished. Restore the verified recovery image and inventory for {} and retry from its original recovery folder.",
-                    image.display()
+                    "installation_in_progress: AIRK uninstall {operation} is not finished. The installed image at {} is absent and AIRK could not verify the original uninstaller, request, image and inventory needed to continue. {}",
+                    image.display(),
+                    self.active.saved_scope()
                 ),
             };
         }

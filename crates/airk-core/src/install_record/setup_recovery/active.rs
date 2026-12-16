@@ -415,6 +415,22 @@ impl ActiveSetup {
         })
     }
 
+    /// Human-readable scope of the admitted request. These are the retained
+    /// choices, even if a retry presents different folders or options.
+    pub fn saved_scope(&self) -> String {
+        use crate::install_record::IndexDeletion;
+        let folders = &self.operation.locations;
+        let choice = match self.operation.options.delete_indexes {
+            IndexDeletion::Keep => "Keep my indexes and settings",
+            IndexDeletion::Purge => "Remove everything",
+            IndexDeletion::Ask => "Confirm before deleting",
+        };
+        format!(
+            "Saved deletion choice: {choice}. Saved folders: program {}, data {}, state {}, cache {}, logs {}.",
+            folders.program, folders.data, folders.state, folders.cache, folders.logs
+        )
+    }
+
     /// What is unfinished, and the next step that is true for the installer or
     /// command that started it. The record cannot show whether that one still
     /// runs, so the step starts with waiting. Shared by the service and its client.
@@ -424,10 +440,14 @@ impl ActiveSetup {
             (OperationKind::Uninstall | OperationKind::Purge, "airkctl") => (
                 "uninstall",
                 if self.operation.options.delete_indexes == IndexDeletion::Purge {
-                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes --purge-indexes to continue the saved removal."
+                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes --purge-indexes to continue the saved removal. If the installed airk is gone, use the airk in the portable AIRK archive for your platform."
                 } else {
-                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes to continue the saved removal."
+                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes to continue the saved removal. If the installed airk is gone, use the airk in the portable AIRK archive for your platform."
                 },
+            ),
+            (OperationKind::Uninstall | OperationKind::Purge, "inno") => (
+                "uninstall",
+                "If the uninstaller is still running, wait for it to finish. If the installed service image is still present, run the AIRK uninstaller again. If it is gone, open Windows Setup for the verified recovery command.",
             ),
             (OperationKind::Uninstall | OperationKind::Purge, _) => (
                 "uninstall",
@@ -447,7 +467,7 @@ impl ActiveSetup {
                         "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the recovery message."
                     }
                     (_, "inno") => {
-                        "If the installer is still running, wait for it to finish. Otherwise run the same Windows installer again for the saved AIRK folders."
+                        "If the installer is still running, wait for it to finish. Otherwise run the Windows installer you started with and use the saved AIRK folders."
                     }
                     (_, "airkctl-portable") => {
                         "If setup is still running, wait for it to finish. Otherwise run the same setup command again."
@@ -458,7 +478,11 @@ impl ActiveSetup {
                 },
             ),
         };
-        format!("An AIRK {what} is not finished. {next}")
+        let guidance = format!("An AIRK {what} is not finished. {next}");
+        if what == "uninstall" || self.operation.requested_by == "inno" {
+            return format!("{guidance} {}", self.saved_scope());
+        }
+        guidance
     }
 
     /// Why an ordinary start is refused. A published candidate that setup may start

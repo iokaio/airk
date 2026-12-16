@@ -55,12 +55,14 @@ fn a_start_that_an_unfinished_upgrade_refuses_says_what_to_do() {
     for mode in [StartMode::Explicit, StartMode::Automatic] {
         let refused = line(mode, &control);
         assert_eq!(refused.code, "service_start_failed");
-        assert_eq!(
-            refused.message,
-            format!(
-                "{ended}. installation_in_progress: setup {} owns placement. An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the same Windows installer again for the saved AIRK folders.",
-                active.operation.operation_id
-            )
+        assert!(refused.message.starts_with(&format!(
+            "{ended}. installation_in_progress: setup {} owns placement. An AIRK installation is not finished. If the installer is still running, wait for it to finish. Otherwise run the Windows installer you started with and use the saved AIRK folders.",
+            active.operation.operation_id
+        )));
+        assert!(
+            refused
+                .message
+                .contains(&active.operation.locations.program)
         );
     }
     // Files of two versions are refused before any start.

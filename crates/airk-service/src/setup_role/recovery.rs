@@ -283,7 +283,8 @@ fn matching_inno_request(request: &SetupRequest, clock: Clock) -> Result<String>
     let path = folder.join(name);
     if removing && incoming.options.delete_indexes != original.options.delete_indexes {
         bail!(
-            "The active uninstall has a different deletion choice. Continue it with the exact request at {}.",
+            "The active uninstall has a different deletion choice. {} Continue it with the exact request at {}.",
+            active.saved_scope(),
             super::display_path(&path)
         );
     }
@@ -310,7 +311,8 @@ fn inno_removal_request(request: &SetupRequest, clock: Clock) -> Result<String> 
             && plan::removes(original.kind)
             && original.locations == incoming.locations
             && original.payload_inventory_sha256 == incoming.payload_inventory_sha256,
-        "the saved Inno uninstall names a different package or folders"
+        "The saved Inno uninstall names a different package or folders. {}",
+        owner.active.saved_scope()
     );
     let external = request
         .operation
