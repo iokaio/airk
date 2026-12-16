@@ -141,8 +141,10 @@ pub(super) fn abandoned_owner(
     );
     let observed = receipt.as_ref().ok().and_then(Option::as_ref);
     if active.stage == Stage::PairPublished {
-        if !observed.is_some_and(|receipt| active.validate_failed_publication(receipt).is_ok())
-            || observed.is_some_and(|receipt| active.validate_completion(receipt).is_ok())
+        if !observed.is_some_and(|receipt| {
+            active.validate_failed_publication(receipt).is_ok()
+                || active.validate_interrupted_publication(receipt).is_ok()
+        }) || observed.is_some_and(|receipt| active.validate_completion(receipt).is_ok())
         {
             return Ok(None);
         }
@@ -154,7 +156,6 @@ pub(super) fn abandoned_owner(
             image(&installed) == *owner.candidate()?,
             "published setup candidate changed"
         );
-        super::verify_existing(pointer)?;
     }
     let failed = observed.is_some_and(|receipt| {
         receipt.closed

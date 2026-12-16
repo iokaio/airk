@@ -139,8 +139,9 @@ uses the original locations, options, inventory, admission time and phases.
 Interrupted Windows placement accepts files that match the old inventory
 or the resumed package and refuses changed content by name. A successful
 terminal receipt can settle its owner after the published installation or
-removal is reverified. A closed failed publication can supply its exact
-inventory to a verified upgrade, repair or uninstall. An admitted removal
+removal is reverified. A failed publication, or an expired operation with
+its complete pair already published, can supply its exact inventory to a
+verified upgrade, repair or uninstall. An admitted removal
 keeps its original deletion consent.
 
 The reviewed Core `setup_recovery::active::ActiveSetup` is the durable owner

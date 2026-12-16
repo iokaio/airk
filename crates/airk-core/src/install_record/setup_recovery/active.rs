@@ -637,6 +637,30 @@ impl ActiveSetup {
         self.validate_completion(&published)
     }
 
+    /// An open receipt can still bind an already published pair. The native
+    /// owner must verify the actual pair before a later operation can use it.
+    pub fn validate_interrupted_publication(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+        self.validate()?;
+        SetupReceipt::decode(&canonical(receipt))?;
+        if self.stage != Stage::PairPublished
+            || receipt.closed
+            || receipt.operation_id != self.operation.operation_id
+            || receipt.operation_sha256 != self.operation_sha256
+            || receipt.kind != self.operation.kind
+            || receipt.expires_unix_ms != self.operation.expires_unix_ms
+        {
+            return Err(Refusal::Malformed);
+        }
+        let mut steps = receipt.steps.iter();
+        if !steps.any(|step| step.phase == SetupPhase::RecordWritten && step.outcome == "written")
+            || !steps
+                .any(|step| step.phase == SetupPhase::PointerWritten && step.outcome == "written")
+        {
+            return Err(Refusal::Malformed);
+        }
+        Ok(())
+    }
+
     pub fn validate_inno_predecessor_settlement(
         &self,
         receipt: &SetupReceipt,

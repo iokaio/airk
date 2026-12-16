@@ -353,7 +353,10 @@ fn inventory_proof(
             "completed private history names another I4 image"
         );
         let completion = setup_receipt(&active).and_then(|receipt| {
-            if allow_failed && active.validate_failed_publication(&receipt).is_ok() {
+            if allow_failed
+                && (active.validate_failed_publication(&receipt).is_ok()
+                    || active.validate_interrupted_publication(&receipt).is_ok())
+            {
                 return Ok(());
             }
             active

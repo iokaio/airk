@@ -216,7 +216,7 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "remove_prepared",
             OperationKind::Uninstall,
             "airkctl",
-            "An AIRK uninstall is not finished. If the uninstaller is still running, wait for it to finish. Otherwise run the AIRK uninstaller again to continue the saved removal.",
+            "An AIRK uninstall is not finished. If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes to continue the saved removal.",
         ),
     ] {
         let mut owner = active(name);
