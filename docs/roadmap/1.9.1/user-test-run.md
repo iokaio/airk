@@ -2,7 +2,7 @@
 
 This is the plan and record for the first run of the [user testing procedure](../../development/testing/user-scenario-testing.md), with the [scenario catalog](../../development/testing/user-scenarios.md). The owner asked for it on 13 December 2026 ([decision 129](../../campaigns/workbench-v2/decisions.md)).
 
-**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. Step 3 has started. Nothing has been tested as a user yet.
+**Status, 15 December 2026:** steps 1 and 2 are done. Both reviewers read `v1.9.0..1d8e65f95`, and the confirmed release problems are fixed at `77f837d17` ([ledger](../../campaigns/workbench-v2/ledger.md)). The private 1.9.2 packages passed their installation, upgrade and removal rehearsals on Windows and Ubuntu, and a clean 1.9.2 runs on both. The [stage 2 survey](user-test-survey.md) is ready for checker review. The trials were unscored. See UT-006 to UT-010 for preparation and input gaps.
 
 ## Assignments
 
@@ -115,9 +115,9 @@ Fill this in during the run.
 | --- | --- |
 | Reviewed commit | `6e21450ff`. Later commits before the review change only records and tests. |
 | Candidate version, source commit and SHA-256 values | |
-| Agent CLI versions and models | |
+| Agent CLI versions and models | [Survey snapshot and unverified Copilot login](user-test-survey.md#agents-and-turn-budget). Recheck at candidate freeze. |
 | Test project commit and starting record | |
-| Survey rows, covered and not covered | |
+| Survey rows, covered and not covered | 1,001 total, 975 mapped, 26 with reasons. No verdicts. |
 | Agent turns used | |
 | First run: pass, fail, note, blocked, not run | |
 | Final run: pass, fail, note, blocked, not run | |
@@ -125,7 +125,7 @@ Fill this in during the run.
 
 ### Survey
 
-Stage 2 adds `user-test-survey.md` in this folder, with one row per control or state.
+See the [inventory and trial evidence](user-test-survey.md). Verify the trusted editor, console input and protection paths before scoring. The project fact check is separate from the scored starting record.
 
 ### Results
 
@@ -143,3 +143,18 @@ The fields, severities and closing rule are in the [procedure](../../development
 | UT-003 | Minor | Installer | The first Windows uninstall question speaks of removing AIRK "and all of its components" before it says that indexes can be kept. | Ready to test | `e99770a5f` | |
 | UT-004 | Minor | Installer | When AIRK refuses **Remove everything**, the message shows paths with a `\\?\` prefix and does not say which files retirement deletes. | Ready to test | `211b386ef` | |
 | UT-005 | Major | Test environment | The choices and buttons in the Windows installer and uninstaller did not react, for a person either. Our page tests had filled a table of the Windows session that these windows need. After a restart the same installer works. The page tests still have to stop filling it. | Fixing | | |
+| UT-006 | Major | Test environment | Windows, protection preflight. Check a new run below the existing project evidence parent with the Windows guard. It refuses the parent. A fresh directory created like the project guard reproduces it. | Open | Pending | Pending |
+| UT-007 | Minor | Test environment | Windows browser trial. Target either private Playwright Chromium window with desktop control. Window identity fails before a click. Coordinate input through the browser works. | Open | Pending | Pending |
+| UT-008 | Major | Product | T-06 on Windows 1.9.2. Add one folder with library setup, then open the created project with just its ID. The console exits and suggests adding an index that is already a member. | Open | Pending | Pending |
+| UT-009 | Minor | Product | C-02 on Windows 1.9.2. Redirect console diagnostics. Two suggested one-shot commands are unavailable. | Open | Pending | Pending |
+| UT-010 | Major | Test environment | T-02 and C-01 on Windows. The driver cannot use desktop control on either console host. Arrange a person for clicks, paste and pictures. | Open | Pending | Pending |
+
+### Survey issue evidence
+
+All five entries come from the 15 December 1.9.2 Windows survey. Evidence names refer to the private survey folder. No fix or retest has run.
+
+- **UT-006.** [Checked Windows execution](../../../CONTRIBUTING.md#checked-windows-execution) requires a direct inheritable grant to the human SID. The existing `artifacts/user-scenarios` grants OWNER RIGHTS instead. The guard reported “No explicit human full-control grant covering parent and inherited outputs” there and under a disposable `guard-probe` created with the same Python `mkdir(mode=0o700)` used by `project_guard.py`. Both checks refused. Leave the existing permissions alone. Use a clean worktree and pre-create and audit the evidence and run parents with ordinary inherited access before a disposable rehearsal. A fresh worktree alone can reproduce the refusal. `settings_guard.py` uses `artifacts/agent-settings` instead. That parent passed preflight here. No real baseline was taken.
+- **UT-007.** The [procedure](../../development/testing/user-scenario-testing.md#stage-2-survey-the-product-and-finish-the-scenarios) requires real input and pictures. Desktop control reported “no longer belongs to Chrome; current owner is Chrome” with both Playwright builds 1243 and 1217. The accepted fallback reached the result in `browser.jpg`. Desktop focus, native dialogs and browser chrome still need another driver.
+- **UT-008.** Use `airk library setup --root <fixture> --name BeaconSurvey --watch off --apply`, wait for publication, then run `airk workbench --project <created-project-id>` interactively. Twice the console said “BeaconSurvey has no default indexes. In AIRK Management, open this project in Projects and select Add an index, or select a readable index with --index.” See `project.txt`, `index.jpg` and `browser.jpg`. Management shows the sole searchable member and the browser finds its passage. Adding `--index <member-id>` works (`terminal.txt`). The [project remedy](project-spaces-and-terminology-fix.md) calls for an actionable recovery. Check the instruction for an existing member separately from the missing-default rule.
+- **UT-009.** Run `airk workbench` with redirected diagnostics. Observed once in `default.txt` with the fixture project selected. “Workbench needs interactive input and diagnostics. Use workbench search, preview or record for one-shot work.” The [terminal remedy](terminal-workbench-fix.md) requires a usable next step. Try `airk workbench search --help` and `airk workbench record --help`. Both said “This command is not served by this AIRK Service version.” The shipped help lists `airk search`, `airk records` and `airk workbench preview`.
+- **UT-010.** The [desktop trial](user-test-survey.md#what-the-driver-tried) requires a window picture and physical input check. The computer-use skill excludes terminal applications. This restriction applies to both hosts without a product failure. No desktop action was attempted there. `terminal.txt` and `cli.txt` establish text results only.
