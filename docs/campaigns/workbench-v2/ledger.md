@@ -15783,3 +15783,11 @@ S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. T
 - **Not proven.** UT-049 to UT-053 come from the source and were not reproduced. UT-048 is a known issue of 1.9.0. Every correction starts with a test that fails.
 - **After 1.9.1.** Keeping data in an uninstall on Linux and macOS, a program folder with more than 8,192 entries or a foreign link, a failed sign-in registration that a retry reports as complete, and about 20 cases where only the wording is poor.
 - **Kept.** Setup still refuses changed files, exchanged data folders, a downgrade and unknown owners.
+
+
+**VS Code installation, certificates, UT-028, UT-045 and UT-046 landed (16 December 2026).**
+
+- **Landed.** Opus's six commits, reviewed by the coordinator, are on `fix/1.9.1-fixes` as `96d06afc0` to `7d2cbe9cb`. The tree differs from the tested lane head `6d2feca22` only by decision 158. The lane's counts: VS Code 938 passed, Admin with shared UI 957, airkctl 620, no failures. The full `airk-service` and `airk-cli` suites run in the combined check.
+- **One certificate for several files.** The release step now attests four installers in one statement. The extension accepts up to 128 files in a statement and requires exactly one entry with the installer's name and digest, so this form is read. It has not been seen in a real release run.
+- **Published macOS installer, checked on Mac Neo (macOS 26.5.1, UID 501).** `airk-1.9.0-aarch64-apple-darwin-installer.dmg` has the published digest `a0271e8d…9230`. `codesign --verify --strict` with the extension's team requirement passes, `spctl` answers `source=Notarized Developer ID`, the ticket validates, and the image attaches read-only with `Install AIRK.command` and an accepted `AIRK.app` that holds `airk` and `airksvc`. Nothing was installed. The copy was removed.
+- **Not proven.** The certificate step in a release run, an installation started from VS Code on any system, and the Intel image on an Intel Mac. The VS Code installation is tried after publication and before the announcement.
