@@ -6,7 +6,7 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import {
-  fields, indexedVersion, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string,
+  currentVersionNote, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string, VERSION_SUPERSEDED,
   type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
@@ -21,12 +21,16 @@ import { currentSession, onSessionChange } from './session';
 import { evidenceExportPages } from './WorkbenchEvidenceScreen';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { copyCommand, workbenchPresentation, workbenchReadFailure } from './WorkbenchPresentation';
-import { browserWorkbenchSearch, withOutlines, type NativePacket, type WorkbenchSearchResult } from './workbenchSearch';
+import { browserWorkbenchSearch, withOutlines, type CitedRead, type NativePacket, type WorkbenchSearchResult } from './workbenchSearch';
 
 export type SearchCommand = { tree?: TreeSearch; sequence: number };
 
 type OpenedPassage = {
   text: string;
+  /** What the text belongs to: the result, or the lines of its file in the current version. */
+  citation: SearchCitation;
+  /** Why the text may differ from the index, or from what the result named. */
+  note?: string;
   truncated?: boolean;
   origin?: QualifiedOrigin;
   native?: NativePacket;
@@ -38,6 +42,8 @@ type RowError = {
   message: string;
   refused?: boolean;
   native?: NativePacket;
+  /** The lines of the result in the current version, when the one that it names can no longer be read. */
+  newer?: SearchCitation;
   /** What the failure itself says, for Details. */
   technical?: string;
 };
@@ -80,6 +86,12 @@ function rowError(cause: unknown, native?: NativePacket): RowError {
     return { message: 'The indexed text for this result is unavailable. Search again to find the current one.', native };
   }
   return { ...workbenchReadFailure(cause, 'opening the indexed passage'), native };
+}
+
+/** Why a passage was not read. A version that is gone has its own words and its own way on. */
+function readError(read: CitedRead): RowError {
+  return read.superseded ? { message: VERSION_SUPERSEDED, newer: read.newer?.citation, native: read.native }
+    : rowError(read.failure ?? Error(read.error), read.native);
 }
 
 function extractFailureCause(error: unknown): { code?: string; message?: string; transport?: boolean } {
@@ -393,8 +405,25 @@ export function BrowserSearch(props: {
     let content: OpenedPassage | undefined, error: RowError | undefined;
     try {
       const next = await port.open(active, currentHit, check);
-      if (next.content) content = { text: next.content.text, truncated: next.content.truncated, origin: next.origin, native: next.native };
-      else error = rowError(next.failure ?? Error(next.error), next.native);
+      if (next.content) content = { citation: currentHit, text: next.content.text, truncated: next.content.truncated, origin: next.origin, native: next.native, note: next.outOfDate };
+      else error = readError(next);
+    } catch (problem) {
+      error = rowError(problem);
+    }
+    if (!alive()) return;
+    settleRow(key, 'open', { opening: false, ...(content && { open: content }) }, error);
+    setFocus({ key, to: content ? 'passage' : 'open', settled: 'open' });
+  }
+
+  /** The person asked for these lines as the index holds them now. They are another citation, and say so. */
+  async function openNewer(citation: SearchCitation, newer: SearchCitation) {
+    const { key } = citation, { alive, check } = startRow(key, 'open');
+    updateRow(key, previous => ({ ...previous, opening: true, errors: {} }));
+    let content: OpenedPassage | undefined, error: RowError | undefined;
+    try {
+      const next = await port.openCitation(newer, check);
+      if (next.content) content = { citation: newer, text: next.content.text, truncated: next.content.truncated, origin: next.origin, native: next.native, note: currentVersionNote(newer.revision) };
+      else error = readError(next);
     } catch (problem) {
       error = rowError(problem);
     }
@@ -407,7 +436,8 @@ export function BrowserSearch(props: {
     const active = resultRef.current;
     if (!active) return;
     const key = citation.key;
-    const currentHit = active.citations.find(row => row.key === key) ?? citation;
+    // What is on view is what is added: the passage of the result, or the current version of its lines.
+    const opened = rows[key]?.open, currentHit = opened?.citation ?? active.citations.find(row => row.key === key) ?? citation;
     const collected = props.chatItems.find(row => row.key === retainedKey(currentHit) && !row.evidence.removed);
     if (collected) {
       props.updateChatItem({ ...collected, evidence: { ...collected.evidence, removed: true } });
@@ -423,7 +453,6 @@ export function BrowserSearch(props: {
       const refused = props.onChatContext({ ...item, excerpt: currentHit.excerpt, sourceHash: currentHit.hash, indexedPath: currentHit.path }, asked);
       return refused ? { refused: true, message: refused } : undefined;
     };
-    const opened = rows[key]?.open;
     if (opened?.origin) {
       settleRow(key, 'add', {}, keep(opened.origin, opened.text));
       return;
@@ -438,7 +467,7 @@ export function BrowserSearch(props: {
       check();
       if (next.refused) error = { refused: true, message: next.refused, native: next.native };
       else if (next.content && next.origin) error = keep(next.origin, next.content.text);
-      else error = rowError(next.failure ?? Error(next.error), next.native);
+      else error = readError(next);
     } catch (problem) {
       error = rowError(problem);
     }
@@ -452,7 +481,8 @@ export function BrowserSearch(props: {
     setFocus({ key, to: 'add', settled: 'add' });
   }
 
-  function togglePin(citation: SearchCitation, opened: OpenedPassage) {
+  function togglePin(key: string, opened: OpenedPassage) {
+    const { citation } = opened;
     const collected = props.chatItems.find(row => row.key === retainedKey(citation) && !row.evidence.removed);
     if (collected?.evidence.pinned) {
       props.updateChatItem({ ...collected, evidence: { ...collected.evidence, pinned: false } });
@@ -468,7 +498,7 @@ export function BrowserSearch(props: {
       { first: citation.range.start, last: citation.range.end }, true,
     );
     const refused = props.onChatContext({ ...item, excerpt: citation.excerpt, sourceHash: citation.hash, indexedPath: citation.path }, performance.now());
-    if (refused) settleRow(citation.key, 'add', {}, { refused: true, message: refused });
+    if (refused) settleRow(key, 'add', {}, { refused: true, message: refused });
   }
 
   const scopes = useMemo(() => {
@@ -554,7 +584,8 @@ export function BrowserSearch(props: {
 
   const resultRows: ResultRow<JSX.Element>[] = orderedCitations.map(citation => {
     const state = rows[citation.key] ?? {};
-    const collected = props.chatItems.find(row => row.key === retainedKey(citation) && !row.evidence.removed);
+    const shown = state.open?.citation ?? citation;
+    const collected = props.chatItems.find(row => row.key === retainedKey(shown) && !row.evidence.removed);
     const pinned = !!collected?.evidence.pinned;
     const ranked = firstOrder?.scores.get(citation.key);
     const score = ranked ? { label: 'Score ' + ranked.score.toFixed(2), title: searchScoreLabel(ranked, 2) } : undefined;
@@ -568,7 +599,8 @@ export function BrowserSearch(props: {
       return error ? [<div key={action}>
         {workbench.Problem(action === 'add' ? 'Could not add this passage.' : 'Could not open this passage.', error.message, [
           ...(error.refused ? [] : [
-            { label: 'Try again', run: () => { void (action === 'add' ? toggleContext(citation) : openRow(citation, true)); } },
+            error.newer ? { label: OPEN_CURRENT_VERSION, run: () => { void openNewer(citation, error.newer!); } }
+              : { label: 'Try again', run: () => { void (action === 'add' ? toggleContext(citation) : openRow(citation, true)); } },
             { label: 'Search again', run: () => { void runSearch(); } },
           ]),
           { label: 'Close', link: true, run: () => dismissRowError(citation.key, action) },
@@ -587,18 +619,19 @@ export function BrowserSearch(props: {
       close: () => closeRow(citation.key),
       headingRef: node => { if (node) passageHeadings.current.set(citation.key, node as HTMLHeadingElement); else passageHeadings.current.delete(citation.key); },
       notes: [
+        ...(state.open.note ? [state.open.note] : []),
         ...(citation.liveRange && citation.sourceState === 'moved' ? [`Working source moved to lines ${citation.liveRange.start}–${citation.liveRange.end}.`] : []),
         ...(state.open.truncated ? ['Only part of the cited span fits the response budget.'] : []),
       ],
-      actions: [state.open.origin ? <button type="button" data-help-action="pin-to-brief" onClick={() => togglePin(citation, state.open!)}>
+      actions: [state.open.origin ? <button type="button" data-help-action="pin-to-brief" onClick={() => togglePin(citation.key, state.open!)}>
         {pinned ? 'Unpin from brief' : 'Pin to brief'}
       </button> : null],
       details: <details>
         <summary>Details</summary>
-        <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(citation.revision)}</p>
+        <p>{citation.indexName} · <code>{citation.relative}</code> · {indexedVersion(shown.revision)}</p>
         {state.open.native && <details>
           <summary>Raw result</summary>
-          <pre>{JSON.stringify({ revision: citation.revision, result: state.open.native }, null, 2)}</pre>
+          <pre>{JSON.stringify({ revision: shown.revision, result: state.open.native }, null, 2)}</pre>
         </details>}
       </details>,
     })}</> : undefined;

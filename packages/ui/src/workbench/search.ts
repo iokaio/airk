@@ -2,7 +2,7 @@
 import { savedSourceObservation } from '../../../vscode/src/savedSourceObservation';
 import { presentError } from '../errorCatalog';
 import type { VectorEngineReindexRequired } from '../../../contracts-gen/vector_engine';
-import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
+import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, QualifiedOrigin, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
 
 export const ROLE_GUIDES = [
   { role: 'Architect', question: 'Which behavior governs when the contract and implementation disagree?', query: 'Manuscript DOCX' },
@@ -172,6 +172,8 @@ export type SearchCitation = {
   kind: string;
   sourceState: AgentLocation['source_state'] | 'document';
   text?: string;
+  /** `text` is the text of these lines, as the search itself returned it, and not only a name. */
+  passage?: { collection: string };
   hash?: string;
   excerpt?: string;
   excerptLine?: number;
@@ -692,7 +694,7 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const literal = textLines.findIndex(line=>terms.length > 0 && terms.every(term=>line.toLowerCase().includes(term)));
     const sheet = string(fields(fields(citation.location).WorksheetRow).sheet);
     const card = citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
-      outlineName: sheet || undefined, title: sheet || path.relative.split('/').at(-1)!, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, hash,
+      outlineName: sheet || undefined, title: sheet || path.relative.split('/').at(-1)!, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, passage: { collection: index.collection }, hash,
       excerpt: literal >= 0 ? textLines[literal] : undefined,
       excerptLine: literal >= 0 && textLines.length === lines.end-lines.start+1 ? lines.start+literal : undefined, });
     return { ...card, key: card.key + ':' + String(order + 1) };
@@ -801,6 +803,32 @@ export function citedText(body: Fields, citation: Pick<SearchCitation,'indexId'|
     truncated: body.partial === true || body.truncated === true || packet.truncated === true
       || matching.some(hit => hit.truncated === true) || fields(matching.at(-1)?.citation).end_line !== citation.range.end };
 }
+
+/** The origin of the text that a search returned with a result. The index may have a newer version by now. */
+export function passageOrigin(citation: SearchCitation): QualifiedOrigin | undefined {
+  const version = revisionToken.exec(citation.revision), collection = citation.passage?.collection;
+  return version && collection && citation.text !== undefined ? {
+    index_id: citation.indexId, source_root_id: citation.rootId, source_relative_path: citation.relative, project_ids: [...citation.projects],
+    publication: { collection, token: citation.revision, incarnation: version[1], generation: Number(version[2]), revision: version[3] },
+  } : undefined;
+}
+
+/** The version and the content that a read without a version answered from. */
+export function currentVersion(body: Fields, indexId: string): { revision: string; hash: string } | undefined {
+  const entry = fields(array(fields(body.publication_vector).members)[0]), member = fields(array(body.members)[0]);
+  const revision = string(fields(entry.publication).token), hits = array(searchMemberPacket(member).hits).map(fields);
+  const hash = string(fields(hits[0]?.citation).content_hash);
+  return !publicationNotice(entry, indexId) && member.index_id === indexId && member.outcome === 'complete' && member.is_error !== true
+    && revisionToken.test(revision) && /^[a-f0-9]{64}$/.test(hash) ? { revision, hash } : undefined;
+}
+
+/** A result keeps the text that its search returned, also after the index has a newer version. */
+export const PASSAGE_OUT_OF_DATE = 'May be out of date. This is the text that the search found, and the index has a newer version since.';
+export const PASSAGE_UNCONFIRMED = 'May be out of date. This is the text that the search found, and AIRK could not check it against the index.';
+/** A result without text of its own, after the index has a newer version. */
+export const VERSION_SUPERSEDED = 'The index has a newer version, and the version of this result can no longer be read.';
+export const OPEN_CURRENT_VERSION = 'Open the current version';
+export const currentVersionNote = (revision: string): string => 'This is the current text of these lines, from ' + indexedVersion(revision).toLowerCase() + '. The result named an older version.';
 
 export const SEARCH_KINDS = [
   { id: 'passages', label: 'Passages', description: 'Passages find code and text by words or meaning.' },

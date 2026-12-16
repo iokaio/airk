@@ -20,8 +20,8 @@ import { array, fields, string } from '../../../ui/src/workbench/search';
 import { returnedSearchScopeMatches } from '../searchScope';
 import { createBrowserNativeMetadataCodec } from '../../../ui/src/nativeMetadataCodec';
 import { CONTEXT_FULL } from '../../../ui/src/workbench/contextList';
-import type { QualifiedOrigin } from '../../../contracts-gen/i3';
 import type { browserWorkbenchSearch } from '../workbenchSearch';
+import type { TreeFile } from '../browserProjectTree';
 import { workbenchReadFailure } from '../WorkbenchPresentation';
 import { CHANGE_KINDS, diagnosticOf, impactRefusal, impactResultComponents, impactView, relatedSources, type ImpactSource } from '../../../ui/src/workbench/impactResult';
 import { renderTrailPage, trailReadStatus } from '../../../ui/src/workbench/runActivity';
@@ -43,7 +43,7 @@ const focusLabels: Record<MapFocus, string> = {
 export function BrowserImpact({ project, initialScreen = 'changes', onContext, port, openFile, back }: {
     project: KnownSpace; initialScreen?: Screen; onContext?(item: ContextItem): boolean;
     port: Pick<ReturnType<typeof browserWorkbenchSearch>, 'openCitation'>;
-    openFile(file: { path: string; indexedPath: string; origin: QualifiedOrigin }, cited?: { first: number; last: number }): void;
+    openFile(file: TreeFile, cited?: { first: number; last: number }, superseded?: boolean): void;
     /** Returns to the page that opened this one. */
     back?(): void;
 }): JSX.Element {
@@ -103,9 +103,14 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             const { range } = source;
             const found = await port.openCitation({ ...source, range: { start: range.start, end: range.start } }, () => { if (!current()) throw Error('The result is no longer shown.'); });
             if (!current()) return;
+            if (found.newer) {
+                setOpening(undefined);
+                openFile({ path: source.relative, indexedPath: source.path, origin: found.newer.origin }, undefined, true);
+                return;
+            }
             if (!found.origin) throw found.failure ?? Error(found.error ?? found.refused);
             setOpening(undefined);
-            openFile({ path: source.relative, indexedPath: source.path, origin: found.origin }, lines ? { first: range.start, last: range.end } : undefined);
+            openFile({ path: source.relative, indexedPath: source.path, origin: found.origin, hash: source.hash }, lines ? { first: range.start, last: range.end } : undefined);
         } catch (cause) {
             const { message, technical } = workbenchReadFailure(cause, 'opening this file');
             if (current()) setOpening({ key: source.key, problem: `AIRK could not open ${source.path}. ${message}`, technical });

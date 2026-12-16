@@ -15,7 +15,7 @@ import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } fr
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import { WorkbenchImpactController } from '../workbenchImpact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { CONTEXT_FULL, contextScopeNotice, draftItems, joinTrailPages, pageLimits, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
+import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, joinTrailPages, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -119,11 +119,22 @@ const toolBody = (value: unknown): Record<string, unknown> => {
 /** The prepared message is not the one that the person saw. */
 const PREVIEW_DIFFERS = 'The prepared message differs from what you reviewed. Preview this turn again before you send it.';
 
+/** Why the only folder of a read did not answer. */
+const memberRefusal = ({ response }: EvidenceObservation): Record<string, unknown> | undefined => {
+    const { members } = toolBody(response), member = record(Array.isArray(members) ? members[0] : undefined);
+    return member.is_error === true || member.outcome === 'failed' ? record(searchMemberPacket(member).error) : undefined;
+};
+
 class SourceListError extends Error {}
 class PassageReadError extends Error {
     constructor(readonly observation: EvidenceObservation, readonly refusal: unknown) { super(messageOf(refusal)); }
 }
-const rowProblem = (error: unknown, action = 'reading this passage'): RowProblem => error instanceof PassageReadError
+/** The index has published again, and its file changed since or cannot be compared. `newer` is the same lines in the current version. */
+class SupersededRead extends PassageReadError {
+    constructor(observation: EvidenceObservation, readonly newer: SearchLocation) { super(observation, new Error(VERSION_SUPERSEDED)); }
+}
+const rowProblem = (error: unknown, action = 'reading this passage'): RowProblem => error instanceof SupersededRead
+    ? { message: VERSION_SUPERSEDED, newer: true, observation: error.observation } : error instanceof PassageReadError
     ? { ...readFailure(error.refusal, action), observation: error.observation } : readFailure(error, action);
 const refusedRead = (error: unknown): Error =>
     new Error(workerStartRefusal(error) ?? String(record(error).message ?? 'AIRK refused the search. Try again.'), { cause: error });
@@ -481,7 +492,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
         this.unknownPermissions.clear(); this.activityAutoRead = undefined;
         if (!running) { this.turnTicket++; this.closeNative(); }
-        this.generation++; this.pages = undefined; this.rowTickets.clear();
+        this.generation++; this.pages = undefined; this.rowTickets.clear(); this.newer.clear();
         this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel(); this.impactTools.cancel();
         // Without folders nothing is known. The evidence waits for the next ones.
         const identity = record(this.deps.host.windowScope.retryScope()).scope_identity;
@@ -1073,7 +1084,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (item) { this.state = { ...this.state, itemFile: undefined }; this.send(); }
             else this.row(id, { openingFile: false });
         } catch (error) {
-            if (request === this.openingFile) refuse(rowProblem(error, 'opening this file'));
+            if (request !== this.openingFile) return;
+            const problem = item ? rowProblem(error, 'opening this file') : this.problemOf(id, error, 'opening this file');
+            refuse(item && problem.newer ? { ...problem, message: VERSION_SUPERSEDED + ' Search again to open the current file.' } : problem);
         } finally {
             // A read that has failed is over as well. A later press has its own marker.
             if (this.checkingFile?.request === request) this.checkingFile = undefined;
@@ -1109,10 +1122,36 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const current = this.press(id);
         this.row(id, { opening: true }, 'open');
         try {
-            const { text, truncated, observation } = await this.readPassage(result, OPEN_BYTES, !!this.evidenceTools.location(id));
-            if (current()) this.row(id, { opening: false, opened: { text, truncated, observation } });
+            const { text, truncated, note, observation } = await this.readPassage(result, OPEN_BYTES, !!this.evidenceTools.location(id));
+            if (current()) this.row(id, { opening: false, opened: { text, truncated, note, observation } });
         } catch (error) {
-            if (current()) this.row(id, { opening: false }, 'open', rowProblem(error));
+            if (current()) this.row(id, { opening: false }, 'open', this.problemOf(id, error));
+        }
+    }
+    private readonly newer = new Map<string, SearchLocation>();
+    /** A row whose version is gone keeps the current one for the person to ask for. */
+    private problemOf(id: string, error: unknown, action?: string): RowProblem {
+        const problem = rowProblem(error, action);
+        if (!(error instanceof SupersededRead)) return problem;
+        if (this.impactTools.location(id)) return { ...problem, newer: undefined, message: VERSION_SUPERSEDED + ' Read the impact again.' };
+        this.newer.set(id, error.newer);
+        return problem;
+    }
+    /** The person asked for the lines as the index holds them now. They are another citation, so a result becomes that one. */
+    private async openNewer(id: string): Promise<void> {
+        const newer = this.newer.get(id), kept = !!this.evidenceTools.location(id);
+        if (!newer || !this.location(id)) return;
+        const current = this.press(id);
+        this.row(id, { opening: true, problems: undefined });
+        try {
+            const { text, truncated, observation, place } = await this.readPassage(newer, OPEN_BYTES, kept);
+            if (!current()) return;
+            this.newer.delete(id);
+            if (!kept) this.state = { ...this.state, results: this.state.results.map(row => row.id !== id ? row
+                : { ...place, name: path.posix.basename(place.relative), role: 'Passage', locator: linesOf(place), text, passage: truncated ? undefined : text }) };
+            this.row(id, { opening: false, opened: { text, truncated, note: currentVersionNote(place.origin.publication.token), observation } });
+        } catch (error) {
+            if (current()) this.row(id, { opening: false }, 'open', this.problemOf(id, error));
         }
     }
 
@@ -1131,8 +1170,14 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const folder = (vscode.workspace.workspaceFolders ?? []).find(item => inside(result.root, item.uri.fsPath) || inside(item.uri.fsPath, result.root));
         if (!inspect && !folder) throw new Error('The folder of this file is not open in this VS Code window.');
         if (!inspect && folder && !inside(target, path.resolve(folder.uri.fsPath))) throw new Error('The folder of this file is not open in this VS Code window.');
-        const observed = await this.readCitedSource(result, undefined, keep);
+        let observed: { observation: EvidenceObservation } = await this.readCitedSource(result, undefined, keep);
         if (!latest()) return;
+        if (memberRefusal(observed.observation)) {
+            const now = await this.currentPlace(result, undefined, keep);
+            if (!latest()) return;
+            if (now && now.place.contentHash !== result.contentHash) throw new SupersededRead(observed.observation, now.place);
+            if (now) { result = now.place; observed = now; }
+        }
         const payload = toolBody(observed.observation.response);
         const members = Array.isArray(payload.members) ? payload.members.map(record) : [];
         if (members.length !== 1 || members[0].index_id !== result.indexId || members[0].outcome !== 'complete') {
@@ -1448,6 +1493,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.send(); return;
         }
         if (message.type === 'row.open') { await this.openPassage(message.id); return; }
+        if (message.type === 'row.newer') { await this.openNewer(message.id); return; }
         if (message.type === 'row.close') { this.press(message.id); this.row(message.id, { opening: false, opened: undefined }, 'open'); return; }
         if (message.type === 'row.dismiss') { this.row(message.id, {}, message.action); return; }
         if (message.type === 'notice.close') {
@@ -1695,25 +1741,25 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         } catch (error) {
             if (!wanted()) return;
             this.adding.delete(passage);
-            refuse(rowProblem(error), ask.rows);
+            refuse(this.problemOf(id, error), ask.rows);
             return;
         }
         if (!wanted()) return;
         this.adding.delete(passage);
         // The same passage or others may have arrived meanwhile.
         const added = draftItems.add(items(), { id: items().some(row => row.id === id) ? randomBytes(16).toString('hex') : id, nativeId: randomBytes(16).toString('hex'),
-            label: result.name, origin: result.origin, sourceHash: result.contentHash, passage, lines: { first: result.startLine, last: read.last },
+            label: result.name, origin: read.place.origin, sourceHash: read.place.contentHash, passage, lines: { first: result.startLine, last: read.last },
             file: { folder: result.indexName, root: result.root, relative: result.relative },
-            originalText: read.text, text: read.text, edit: 'original', removed: false, pinned: ask.pinned, truncated: read.truncated, revision: result.origin.publication.token });
+            originalText: read.text, text: read.text, edit: 'original', removed: false, pinned: ask.pinned, truncated: read.truncated, revision: read.place.origin.publication.token });
         if (added.outcome === 'full') { refuse({ message: CONTEXT_FULL }, ask.rows); return; }
         this.composer({ items: added.items });
         for (const row of ask.rows) this.row(row, { adding: false, kept: read.truncated ? Buffer.byteLength(read.text, 'utf8') : undefined }, 'add');
     }
     /** Reads the exact lines of a result. With `keep`, a later search does not end the read. */
-    private async readCitedSource(result: SearchLocation, bytes?: number, keep = false) {
-        const panel = this.panel, generation = this.generation;
+    private async readCitedSource(result: SearchLocation, bytes?: number, keep = false, current = false) {
+        const panel = this.panel, generation = this.generation, listed = this.location(result.id)?.origin.publication.token;
         if (!vscode.workspace.isTrusted || this.disposed || !panel || !keep && (result.generation !== generation
-            || !this.location(result.id))) throw new Error('This result is no longer in the list. Search again to add it.');
+            || !listed)) throw new Error('This result is no longer in the list. Search again to add it.');
         const open = this.deps.host.windowScope.readRoute()?.state === 'workspace';
         const projects = result.origin.project_ids;
         // A workspace default is known from its answers: to the last search, and to the last evidence read.
@@ -1725,6 +1771,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
             hash: result.contentHash, start: result.startLine, end: result.endLine });
         input.arguments = { ...input.arguments, ...originArgs(result.origin), ...(bytes ? { max_bytes: bytes } : {}) };
+        // Without a version, AIRK answers from the one that the index holds now.
+        if (current) for (const named of ['revision', 'known_hash', 'origin_publication']) delete input.arguments[named];
         const transport = this.evidenceTransport(open && !projects.length ? result.indexId : undefined);
         const binding = JSON.stringify(this.deps.host.windowScope.retryScope());
         try {
@@ -1733,7 +1781,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }, 30_000);
             if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel
                 || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
-                || !keep && (generation !== this.generation || this.location(result.id)?.origin.publication.token !== result.origin.publication.token)) {
+                || !keep && (generation !== this.generation || this.location(result.id)?.origin.publication.token !== listed)) {
                 throw new Error("A newer search replaced this result, or the window's folders changed. Search again.");
             }
             return response;
@@ -1742,8 +1790,27 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async readPassage(result: SearchLocation, bytes?: number, keep = false) {
         const { observation } = await this.readCitedSource(result, bytes, keep);
-        try { return { ...this.citedPassage(result, observation), observation }; }
-        catch (error) { throw new PassageReadError(observation, error); }
+        try { return { ...this.citedPassage(result, observation), observation, place: result }; }
+        catch (error) {
+            // A read that AIRK refused as a whole says nothing about the version.
+            if (!Array.isArray(toolBody(observation.response).members)) throw new PassageReadError(observation, error);
+            // The index keeps only its newest version. An unchanged file holds the same lines there, and a search result keeps the text that it found.
+            const now = await this.currentPlace(result, bytes, keep), refusal = memberRefusal(observation);
+            if (now && result.contentHash === now.place.contentHash) return { ...this.citedPassage(now.place, now.observation), observation: now.observation, place: now.place };
+            if (result.passage !== undefined && (now || refusal && refusal.retryable !== true)) {
+                return { text: result.passage, truncated: false, last: result.endLine, observation, place: result, note: now ? PASSAGE_OUT_OF_DATE : PASSAGE_UNCONFIRMED };
+            }
+            throw now ? new SupersededRead(observation, now.place) : new PassageReadError(observation, error);
+        }
+    }
+    /** The same lines in the version that the index holds now. */
+    private async currentPlace(result: SearchLocation, bytes?: number, keep = false): Promise<{ place: SearchLocation; observation: EvidenceObservation } | undefined> {
+        let observation: EvidenceObservation;
+        try { ({ observation } = await this.readCitedSource(result, bytes, keep, true)); } catch { return undefined; }
+        const payload = toolBody(observation.response), now = currentVersion(payload, result.indexId);
+        if (!now || now.revision === result.origin.publication.token && now.hash !== result.contentHash) return undefined;
+        const [entry] = record(payload.publication_vector).members as unknown[], publication = record(entry).publication as SearchLocation['origin']['publication'];
+        return { observation, place: { ...result, passage: undefined, contentHash: now.hash, origin: { ...result.origin, publication } } };
     }
     private citedPassage(result: SearchLocation, observation: EvidenceObservation): { text: string; truncated: boolean; last: number } {
         const payload = toolBody(observation.response);

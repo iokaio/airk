@@ -243,7 +243,7 @@ const notFound = { status: 'tool_result', result: { isError: true, structuredCon
 /** The index has a newer version at the first press, and the second finds no lines. */
 const refuseFirstReads = () => {
   let facts = 1, lines = 1;
-  return kind => kind === 'info' ? facts-- > 0 ? { publication: { token: 'c5'.repeat(32) } } : undefined : lines-- > 0 ? notFound : undefined;
+  return (kind, _first, _last, version) => kind === 'info' ? facts-- > 0 ? { publication: { token: 'c5'.repeat(32) } } : undefined : version && lines-- > 0 ? notFound : undefined;
 };
 
 test('Browse files lists the files of an index, opens one in view, and adds the lines that the person chooses', options, async () => {
@@ -283,7 +283,8 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
       // A path may go to the next line after a separator, not inside a name.
       assert.deepEqual(await browser.evaluate(`[...${SIDE('src/retry.rs')}.querySelector('span').childNodes].map(node => node.nodeName === 'WBR' ? '|' : node.textContent)`),
         ['src/', '|', 'retry.rs']);
-      assert.deepEqual(file.asked, [[1, 8], [1, 8]]);
+      // The first press also asked which version the index holds now.
+      assert.deepEqual(file.asked, [[1, 1], [1, 8], [1, 8]]);
       // Opening a file adds nothing, and the results are still there.
       assert.equal(await browser.evaluate(COUNT(1)), false);
       assert.equal(await browser.evaluate(`${ROWS}.length`), 2);
@@ -296,7 +297,7 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
       await user.type(MAIN_FIELD('To line'), '4');
       await user.press(CARD_BUTTON('+ Add lines to context'));
       await user.see(`${COUNT(1)} && ${CARD_SAYS('Lines 3–4 are in context.')}`);
-      assert.deepEqual(file.asked.slice(2), [[3, 4]]);
+      assert.deepEqual(file.asked.slice(3), [[3, 4]]);
       // "pub const RETRY_LIMIT: u32 = 3;" and "pub const RETRY_WAIT: u64 = 500;", each with its line break.
       await user.see(PANE_SAYS('65 bytes of selected text'));
 
@@ -633,4 +634,56 @@ test('Find unindexed folders handles several folders with partial marks, none, a
     await user.press(MAIN_BUTTON('Try again'));
     await user.see(MAIN_SAYS(`Every folder in ${workspace} is indexed.`));
   }, undefined, browseAnswer);
+});
+
+test('an open file whose index has a newer version keeps its lines, and says so when its text changed', options, async () => {
+  const lines = Array.from({ length: 240 }, (_, at) => `const LINE_${at + 1}: usize = ${at + 1};`), file = indexedFile({ lines });
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.press(SIDE('Browse files'));
+    await user.press(SIDE('Exporter'));
+    await user.see(SIDE(path));
+    // The list names a file and no text of it, so the file opens as it is now.
+    file.publish();
+    await user.press(SIDE(path));
+    await user.see(CARD_SAYS('Exporter · src/retry.rs · 240 lines'));
+
+    // The same content in a newer version is the same file.
+    file.publish();
+    await user.press(CARD_BUTTON('Show more lines'));
+    await user.see(CARD_SAYS('const LINE_240: usize = 240;'));
+    assert.equal(await browser.evaluate(CARD_SAYS('out of date')), false);
+
+    file.publish({ lines: lines.map(line => line.replace('const', 'static')), hash: '5e'.repeat(32) });
+    await user.type(MAIN_FIELD('From line'), '3');
+    await user.type(MAIN_FIELD('To line'), '4');
+    await user.press(CARD_BUTTON('+ Add lines to context'));
+    await user.see(`${COUNT(1)} && ${CARD_SAYS('Lines 3–4 are in context. They may be out of date.')}`);
+    assert.ok(await browser.evaluate(CARD_SAYS('The index has a newer version of this file. These lines are from the older version and may be out of date.')));
+    assert.deepEqual(await browser.evaluate(CARD_LINE(3)), ['3', 'const LINE_3: usize = 3;']);
+
+    await user.press(CARD_BUTTON('Open the current version'));
+    await user.see(CARD_SAYS('static LINE_3: usize = 3;'));
+    assert.equal(await browser.evaluate(CARD_SAYS('out of date')), false);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(MAIN_SAYS('const LINE_3: usize = 3;'));
+  }, file.answer);
+});
+
+test('a file opened from Context says when the version of the item is gone, and opens the current one when asked', options, async () => {
+  const file = indexedFile();
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.press(SIDE('Browse files'));
+    await user.press(SIDE('Exporter'));
+    await user.press(SIDE(path));
+    await user.press(CARD_BUTTON('+ Add lines to context'));
+    await user.see(COUNT(1));
+    await user.press(CARD_BUTTON('Close'));
+    file.publish({ lines: ['// Rewritten.'], hash: '5e'.repeat(32) });
+    await user.press(MENU_ENTRY('Context'));
+    await user.press(`[...document.querySelectorAll('main button')].find(node => node.checkVisibility() && /^Open file/.test(${NAME_OF}(node)))`);
+    await user.see(CARD_SAYS('Could not open this file. The index has a newer version of this file, and the version that you chose can no longer be read.'));
+    assert.equal(await browser.evaluate(CARD_SAYS('// Rewritten.')), false);
+    await user.press(CARD_BUTTON('Open the current version'));
+    await user.see(CARD_SAYS('// Rewritten.'));
+  }, file.answer);
 });

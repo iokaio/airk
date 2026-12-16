@@ -33,6 +33,8 @@ export interface SearchLocation {
     readonly name: string;
     readonly role: string;
     readonly text: string;
+    /** The text of these lines as the search returned it. A name that AIRK found has none. */
+    readonly passage?: string;
     readonly sourceState: AgentLocation['source_state'];
     readonly coverage: AgentCoverage;
     readonly origin: QualifiedOrigin;
@@ -53,6 +55,8 @@ export interface RowProblem {
     readonly message: string;
     /** The same press would be refused again. */
     readonly refused?: boolean;
+    /** The version of the result can no longer be read. The current one is a step of its own. */
+    readonly newer?: boolean;
     /** What the failure itself says, for Details. */
     readonly technical?: string;
     readonly observation?: EvidenceObservation;
@@ -64,7 +68,8 @@ export interface ResultRowState {
     /** The passage is pinned when it arrives. */
     readonly pinning?: boolean;
     readonly openingFile?: boolean;
-    readonly opened?: { readonly text: string; readonly truncated: boolean; readonly observation: EvidenceObservation };
+    /** `note` says why the text may differ from the index, or that it is of another version than the result named. */
+    readonly opened?: { readonly text: string; readonly truncated: boolean; readonly note?: string; readonly observation: EvidenceObservation };
     readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: RowProblem };
     /** The size of the part that was added, when AIRK cut the passage. */
     readonly kept?: number;
@@ -358,7 +363,7 @@ export type WebviewMessage =
     | { readonly type: 'export' }
     | { readonly type: 'search'; readonly query: string; readonly kind?: EditorSearchKind; readonly scope?: string }
     | { readonly type: 'search.more' | 'search.clear' | 'folders.find' | 'folders.close' | 'setup.next' | 'setup.folders' }
-    | { readonly type: 'row.open' | 'row.close'; readonly id: string }
+    | { readonly type: 'row.open' | 'row.newer' | 'row.close'; readonly id: string }
     | { readonly type: 'row.dismiss'; readonly id: string; readonly action: 'open' | 'add' | 'file' }
     | { readonly type: 'project'; readonly id: string }
     | { readonly type: 'notice.close'; readonly text: string }
@@ -488,7 +493,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         }
         case 'search.more': case 'search.clear': case 'folders.find': case 'folders.close': case 'setup.next': case 'setup.folders': case 'composer.left': case 'page.left':
             return keys.length === 1 ? { type: row.type } : undefined;
-        case 'row.open': case 'row.close':
+        case 'row.open': case 'row.newer': case 'row.close':
             return keys.length === 2 && resultId(row.id) ? { type: row.type, id: row.id } : undefined;
         case 'row.dismiss':
             return keys.length === 3 && resultId(row.id) && (row.action === 'open' || row.action === 'add' || row.action === 'file')

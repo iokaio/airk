@@ -392,6 +392,7 @@
   "retired_topics": ["settings-hook-budgets","settings-hook-task-facts","settings-hook-code-facts","settings-hook-release-facts","settings-hook-review-facts","settings-hook-change-review-facts","settings-hook-evidence-facts","settings-hook-log-facts","settings-hook-test-facts","settings-hook-research-facts","settings-hook-acceptance-facts","settings-hook-plan-facts"],
   "gaps": [
     {"kind":"vscode_action","id":"row.close","topic":"workbench-search","owner":"WP-21","reason":"Closing an open passage is not described"},
+    {"kind":"vscode_action","id":"row.newer","topic":"workbench-search","owner":"WP-21","reason":"Opening the current version of a result whose version is gone is not described"},
     {"kind":"vscode_action","id":"row.dismiss","topic":"workbench-search","owner":"WP-21","reason":"Dismissing a passage's open, add or file problem is not described"},
     {"kind":"vscode_action","id":"search.more","topic":"workbench-search","owner":"WP-21","reason":"Loading more results is not described"},
     {"kind":"vscode_action","id":"search.clear","topic":"workbench-search","owner":"WP-21","reason":"Clearing the search is not described"},

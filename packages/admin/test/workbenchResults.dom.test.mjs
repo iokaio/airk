@@ -916,3 +916,89 @@ test('Code escapes HTML, retained export stays in Details, Document facts open a
     assert.deepEqual(narrowed.at(-1).selection.index_ids, [indexes[1].id]);
   }, answer);
 });
+
+/** What a read answers after the index has published again: the older version is refused, and a read without a version gives the newest. */
+function republished(index, { hash = '9e'.repeat(32), text = 'let payout_date = today();\nwrite(payout_date);' } = {}) {
+  const revision = '7c'.repeat(32), generation = index.publication.generation + 1;
+  const publication = { ...index.publication, generation, revision, token: ['airk-r1', index.publication.incarnation, generation, revision].join(':') };
+  return { publication, reply: (args, value) => {
+    const body = value.result.structuredContent, [member] = body.members;
+    if (args.revision !== undefined && args.revision !== publication.token) {
+      const error = { code: 'read_failed', message: 'current revision expired; repeat the request against the current index', retryable: false };
+      body.members = [{ index_id: member.index_id, outcome: 'failed', is_error: true, result: { structuredContent: { error } } }];
+      body.publication_vector.members = [{ index_id: member.index_id, state: 'unobserved', publication: null }];
+      Object.assign(body, { partial: true, ranking: [] });
+    } else {
+      const data = member.result.structuredContent;
+      body.publication_vector.members[0].publication = data.read.publication = publication;
+      data.hits[0].citation.content_hash = hash;
+      data.hits[0].text = text;
+    }
+    value.result.content = [{ type: 'text', text: JSON.stringify(body) }];
+    return value;
+  } };
+}
+
+test('a result whose index has a newer version still opens and is added, with the text that the search found', options, async () => {
+  const newer = republished(indexes[0]);
+  const { asked, answer } = service({ read: async (args, reply) => { await new Promise(resolve => setTimeout(resolve, 300)); return newer.reply(args, reply); } });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await searched(page);
+    await user.press(IN_ROW(5, file(5)));
+    await user.see(PASSAGE(5));
+    assert.equal(await browser.evaluate(`${ROW(5)}.querySelector('.passage pre, pre:last-of-type').textContent`), 'let payout_date = settlement;\nwrite(payout_date);');
+    assert.equal(await browser.evaluate(`${ROW_TEXT(5)}.includes('May be out of date. This is the text that the search found, and the index has a newer version since.')`), true);
+    assert.equal(await browser.evaluate(`${ROW_TEXT(5)}.includes('today()')`), false, 'the new text is not shown under the old citation');
+    assert.equal(await browser.evaluate(`${ALERTS}.length`), 0);
+
+    // Added without opening it first, and from the open passage.
+    await user.press(IN_ROW(7, '+ Add to context'));
+    await user.see(`${IN_ROW(7, '✓ In context · Remove')} && ${COUNTED(1)}`);
+    await user.press(IN_ROW(5, '+ Add to context'));
+    await user.see(`${IN_ROW(5, '✓ In context · Remove')} && ${COUNTED(2)}`);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(SAYS('let payout_date = settlement;'));
+    assert.equal(await browser.evaluate(SAYS('today()')), false);
+    assert.ok(asked.some(call => call.tool === 'airk_read_file' && call.args.revision === indexes[0].publication.token));
+  }, answer);
+});
+
+test('a result in a file that did not change reads from the newer version without a warning', options, async () => {
+  const newer = republished(indexes[0], { hash: '56'.repeat(32), text: 'let payout_date = settlement;\nwrite(payout_date);' });
+  const { answer } = service({ read: (args, reply) => newer.reply(args, reply) });
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await searched(page);
+    await user.press(IN_ROW(5, file(5)));
+    await user.see(PASSAGE(5));
+    assert.equal(await browser.evaluate(`${ROW_TEXT(5)}.includes('out of date')`), false);
+    await user.press(IN_ROW(5, '+ Add to context'));
+    await user.see(`${IN_ROW(5, '✓ In context · Remove')} && ${COUNTED(1)}`);
+  }, answer);
+});
+
+test('a name that the search found without its text offers the current version as a step of its own', options, async () => {
+  const newer = republished(indexes[0]);
+  const { answer } = service({ read: (args, reply) => newer.reply(args, reply) });
+  const CODE_ROW = `${ROWS}.find(node => node.innerText.includes('write_payout_row'))`;
+  const CODE_TEXT = `${CODE_ROW}.innerText.replace(/\\s+/g, ' ')`;
+  const CODE_BUTTON = name => `[...${CODE_ROW}.querySelectorAll('button')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)})`;
+  await withWorkbench(searchPage, async ({ browser, user }) => {
+    await user.choose(MENU('Type'), 'code');
+    await user.type(SEARCH_BOX, question);
+    await user.key('Enter');
+    await user.press(CODE_BUTTON('+ Add to context'));
+    await user.see(`${CODE_TEXT}.includes('Could not add this passage. The index has a newer version, and the version of this result can no longer be read.')`);
+    assert.equal(await browser.evaluate(COUNTED(0)), true);
+    assert.equal(await browser.evaluate(`${CODE_TEXT}.includes('today()')`), false);
+    await user.press(CODE_BUTTON('Open the current version'));
+    await user.see(`${CODE_TEXT}.includes('let payout_date = today();')`);
+    assert.equal(await browser.evaluate(`${CODE_TEXT}.includes('This is the current text of these lines, from indexed version 2. The result named an older version.')`), true);
+    // What is on view is what is added, under its own version.
+    await user.press(CODE_BUTTON('+ Add to context'));
+    await user.see(`${CODE_BUTTON('✓ In context · Remove')} && ${COUNTED(1)}`);
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(SAYS('let payout_date = today();'));
+  }, answer);
+});

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { absoluteRoot, array, enrichPassageOutlines, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
-export { codeCoverageReasons, mergeCoverage, nativeCodeLocation, pageLimits, publicationNotice, searchCoverageReason, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from '../../../ui/src/workbench/search';
+export { codeCoverageReasons, currentVersion, currentVersionNote, mergeCoverage, nativeCodeLocation, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, publicationNotice, searchCoverageReason, searchMemberCoverage, searchMemberPacket, searchMemberSummary, VERSION_SUPERSEDED, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript, turnSettled, withTurn } from '../../../ui/src/workbench/turnTranscript';
 export { joinTrailPages, turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
@@ -71,7 +71,7 @@ function editorLocations(payload: Record<string,unknown>, selected: readonly Sea
         return {id:crypto.randomUUID().replaceAll('-',''),generation,indexId:hit.indexId,indexName:hit.indexName,
             resultPointer:pointer,locator:hit.label,root:index.roots.get(hit.rootId)!.path,
             relative:hit.path,name:passageTitle(hit, []),role:hit.label,contentHash:hit.hash,startLine:hit.range.start,endLine:hit.range.end,
-            text:hit.excerpt ?? hit.text ?? '',sourceState:'indexed_only',coverage:projected.coverage.find(row=>row.indexId===hit.indexId)!.state,
+            text:hit.excerpt ?? hit.text ?? '',...(hit.passage && hit.text!==undefined && {passage:hit.text}),sourceState:'indexed_only',coverage:projected.coverage.find(row=>row.indexId===hit.indexId)!.state,
             origin:{index_id:hit.indexId,source_root_id:hit.rootId,project_ids:[...hit.projects],
                 source_relative_path:hit.relative,publication:publication as SearchLocation['origin']['publication']},
             truncated:nativeHit.truncated===true};

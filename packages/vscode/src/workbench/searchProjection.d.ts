@@ -5,6 +5,12 @@ import type { ActivityProjection } from './contracts';
 export function nativeCodeLocation(body: Record<string, unknown>, position: number, pointer: string, lines: {start:number; end:number}):
     { row: Record<string, unknown>; path: string; role: string } | undefined;
 export function publicationNotice(member: Record<string, unknown>): string | undefined;
+/** The version and the content that a read without a version answered from. */
+export function currentVersion(body: Record<string, unknown>, indexId: string): { revision: string; hash: string } | undefined;
+export function currentVersionNote(revision: string): string;
+export const PASSAGE_OUT_OF_DATE: string;
+export const PASSAGE_UNCONFIRMED: string;
+export const VERSION_SUPERSEDED: string;
 export function workerStartRefusal(error: unknown): string | undefined;
 export function searchCoverageReason(reason: string): string;
 export function searchMemberPacket(member: Record<string, unknown>): Record<string, unknown>;

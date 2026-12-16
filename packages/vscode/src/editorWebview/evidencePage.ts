@@ -2,7 +2,7 @@
 // The Evidence page: one form at a time, the passages that a read found and what can be done with each.
 // Presentation only: the browser reads for itself, and the VS Code page asks its extension host.
 import { presentationComponents } from '../../../ui/src/presentation';
-import { indexedVersion, partialCoverageLine } from '../../../ui/src/workbench/search';
+import { indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine } from '../../../ui/src/workbench/search';
 import { EVIDENCE_READS, EVIDENCE_TASKS, evidenceTaskRequest, type EvidenceAnswer, type EvidenceBatch, type EvidenceFailure, type EvidenceRequest, type EvidenceRow, type EvidenceTask } from '../workbench/evidenceReads';
 import { sourceVerificationLabel } from './evidenceDesk';
 export type { EvidenceAnswer, EvidenceFailure } from '../workbench/evidenceReads';
@@ -20,10 +20,12 @@ export const initialEvidenceDraft: EvidenceDraft = { form: 'find', task: 'airk_s
 export type CheckedPassage = { passage: EvidencePassage; busy?: boolean; state?: string; code?: string; problem?: string; technical?: string };
 export type EvidenceRowState = {
     readonly opening?: boolean; readonly adding?: boolean; readonly pinning?: boolean; readonly openingFile?: boolean;
-    readonly opened?: { readonly text: string; readonly truncated?: boolean };
+    /** `note` says why the text may differ from the index, or that it is of another version than the row. */
+    readonly opened?: { readonly text: string; readonly truncated?: boolean; readonly note?: string };
     /** Why this host cannot open the file. */
     readonly away?: string;
-    readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: { readonly message: string; readonly refused?: boolean; readonly technical?: string } };
+    readonly problems?: { readonly [action in 'open' | 'add' | 'file']?: { readonly message: string; readonly refused?: boolean; readonly technical?: string;
+        /** The version of the row can no longer be read, and the index has another one. */ readonly newer?: unknown } };
 };
 export type EvidencePageOptions<N> = {
     draft: EvidenceDraft; change(draft: EvidenceDraft): void;
@@ -41,7 +43,7 @@ export type EvidencePageOptions<N> = {
     /** The file of the result that the person used last. */
     selected?: { index: string; path: string };
     row(key: string): EvidenceRowState; held(key: string): 'context' | 'pinned' | undefined;
-    inspect(row: EvidenceRow): void; close(row: EvidenceRow): void; open(row: EvidenceRow): void;
+    inspect(row: EvidenceRow): void; inspectNewer(row: EvidenceRow): void; close(row: EvidenceRow): void; open(row: EvidenceRow): void;
     add(row: EvidenceRow): void; remove(row: EvidenceRow): void; pin(row: EvidenceRow): void;
     openChecked(passage: EvidencePassage): void;
     impact(): void;
@@ -205,9 +207,11 @@ export function evidencePageComponents<N>(h: View<N>) {
 
     function Passage(row: EvidenceRow, options: EvidencePageOptions<N>): N {
         const source = row.source!, state = options.row(source.key), held = options.held(source.key);
-        return h('div', { class: 'passage', role: 'region', 'aria-label': 'Verified passage' },
-            h('div', { class: 'passage-head' }, h('h3', null, 'Verified passage'), button('Close passage', () => options.close(row), { link: true, help: 'close-passage' })),
-            h('p', { class: 'wb-locator' }, [`Verified against ${small(row.version ?? 'the indexed version')}`, lineRange(source.start, source.end)].filter(Boolean).join(' · ')),
+        const { note } = state.opened!, title = note ? 'Indexed passage' : 'Verified passage';
+        return h('div', { class: 'passage', role: 'region', 'aria-label': title },
+            h('div', { class: 'passage-head' }, h('h3', null, title), button('Close passage', () => options.close(row), { link: true, help: 'close-passage' })),
+            h('p', { class: 'wb-locator' }, [note ? '' : `Verified against ${small(row.version ?? 'the indexed version')}`, lineRange(source.start, source.end)].filter(Boolean).join(' · ')),
+            note ? h('p', { class: 'muted' }, note) : null,
             h('pre', null, state.opened!.text),
             state.opened!.truncated ? h('p', { class: 'muted' }, 'This passage is longer than one read. Open the file to see all of it.') : null,
             actions(openFile(state, () => options.open(row)),
@@ -220,7 +224,8 @@ export function evidencePageComponents<N>(h: View<N>) {
         const { source } = row, state = source ? options.row(source.key) : {}, held = source && options.held(source.key);
         const problem = (action: 'open' | 'add' | 'file', again: string, run: () => void) => {
             const found = state.problems?.[action];
-            return found ? h('div', { class: 'alert', role: 'alert' }, h('p', null, found.message), found.refused ? null : button(again, run, { primary: action === 'add', help: 'retry-evidence' }), FailureDetails(found.technical)) : null;
+            return found ? h('div', { class: 'alert', role: 'alert' }, h('p', null, found.message), found.refused ? null : found.newer ? button(OPEN_CURRENT_VERSION, () => options.inspectNewer(row), { help: 'retry-evidence' })
+                : button(again, run, { primary: action === 'add', help: 'retry-evidence' }), FailureDetails(found.technical)) : null;
         };
         const lines = source?.start !== undefined;
         return h('article', { class: state.opened ? 'wk-evidence-row open' : 'wk-evidence-row', key: String(position), 'aria-label': row.title },

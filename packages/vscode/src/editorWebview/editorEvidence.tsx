@@ -96,6 +96,7 @@ export function useEditorEvidence({ state, send, shown }: { state: SearchState; 
         row: key => ({ ...rows[key], ...(away.has(key) && { away: OTHER_FOLDER }) }),
         held: key => pinned.has(key) ? 'pinned' : held.has(key) ? 'context' : undefined,
         inspect: row => { used({ index: row.source!.origin.index_id, path: row.source!.path }); send({ type: 'row.open', id: row.source!.key }); },
+        inspectNewer: row => send({ type: 'row.newer', id: row.source!.key }),
         close: row => { send({ type: 'row.close', id: row.source!.key }); titles.current.get(row.source!.key)?.focus(); },
         open: row => { used({ index: row.source!.origin.index_id, path: row.source!.path }); send({ type: 'open', id: row.source!.key }); },
         add: row => { used({ index: row.source!.origin.index_id, path: row.source!.path }); send({ type: 'context', id: row.source!.key, on: true }); },

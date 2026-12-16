@@ -15,8 +15,8 @@ import { body, isCatalogId, isDigest, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './searchScope';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, mergeCoverage, outlineHeadings, pageLimits, passageTitle, projectCode, projectDocuments, projectPassages,
-  relativePath, rootContains, rootKey, string, workerStartRefusal,
+  absoluteRoot, array, browseChild, citedText, currentVersion, directFolderPath, enrichPassageOutlines, fields, mergeCoverage, outlineHeadings, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, passageOrigin, passageTitle, projectCode, projectDocuments, projectPassages,
+  relativePath, rootContains, rootKey, string, VERSION_SUPERSEDED, workerStartRefusal,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
 
@@ -241,8 +241,33 @@ function contextOrigin(raw: ReturnType<typeof fields>, citation: Pick<SearchCita
   };
 }
 
+/** The lines of a result in another version are another citation. They keep nothing of what the result said about them. */
+function currentCitation(citation: SearchCitation, { revision, hash }: { revision: string; hash: string }): SearchCitation {
+  const { indexId, indexName, rootId, projects, path, relative, range } = citation;
+  return { indexId, indexName, rootId, projects, path, relative, range, revision, hash, kind: 'Passage', sourceState: 'document',
+    key: JSON.stringify([indexId, rootId, relative, revision, range.start, range.end, hash]), title: relative.split('/').at(-1)!,
+    label: range.start === range.end ? 'Line ' + range.start : 'Lines ' + range.start + '–' + range.end };
+}
+
 type Selection = ReturnType<typeof projectSelection>;
 export type NativePacket = { operation: string; request: unknown; response: CallResult };
+
+/** What a read of a result gave: its text with the origin to add it with, or why there is none. */
+export type CitedRead = {
+  content?: { text: string; truncated: boolean };
+  origin?: QualifiedOrigin;
+  native?: NativePacket;
+  /** Why the text cannot be added. */
+  refused?: string;
+  /** The text is what the search found, and the index no longer confirms it. */
+  outOfDate?: string;
+  failure?: unknown;
+  error?: string;
+  /** The version that the result names can no longer be read, and the result kept no text. */
+  superseded?: true;
+  /** The same lines in the current version. They are another citation. */
+  newer?: { citation: SearchCitation; origin: QualifiedOrigin };
+};
 
 export type WorkbenchSearchResult = {
   query: string;
@@ -292,6 +317,12 @@ function searchFailureError(message: string, cause: unknown, result: WorkbenchSe
 
 /** A part of a document that the service cannot read as one range of lines. */
 export class LineRangeError extends Error {}
+
+export const FILE_SUPERSEDED = 'The index has a newer version of this file, and the version that you chose can no longer be read.';
+/** The version of an open file can no longer be read, and its file changed since or cannot be compared. */
+export class SupersededFileError extends Error {
+  constructor(readonly newer: TreeFile) { super(FILE_SUPERSEDED); }
+}
 
 /** The whole lines of one read. A line that the byte limit cut is left for the next read, unless it is the only one. */
 export function completeLines(text: string, truncated: boolean): { lines: string[]; cut: boolean } {
@@ -377,7 +408,22 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     return materialized ? verified : raw;
   };
 
-  async function openCitation(citation: SearchCitation, check: CheckCurrent) {
+  /** The same lines as the index holds them now, whatever version the result names. Without an answer, the refusal of that version stands. */
+  async function readCurrent(citation: Pick<SearchCitation, 'indexId' | 'rootId' | 'relative' | 'projects' | 'path' | 'range'>, check: CheckCurrent) {
+    const { arguments: { revision: _named, known_hash: _hash, ...args }, tool } = citationRead({ path: citation.path, revision: '', start: citation.range.start, end: citation.range.end });
+    try {
+      let native: NativePacket | undefined;
+      const raw = await read(projectSelection(project, [citation.indexId]), tool, args, check, packet => { native = packet; });
+      const version = currentVersion(raw, citation.indexId);
+      const origin = version && contextOrigin(raw, { ...citation, revision: version.revision });
+      return version && origin ? { ...version, origin, native, content: citedText(raw, { ...citation, ...version }) } : undefined;
+    } catch {
+      check();
+      return undefined;
+    }
+  }
+
+  async function openCitation(citation: SearchCitation, check: CheckCurrent): Promise<CitedRead> {
     if (citation.projects.length !== 1 || citation.projects[0] !== project.id || !project.members.some(member =>
       member.id === citation.indexId && member.roots.some(root => root.id === citation.rootId && !root.missing))) {
       throw Error('This file is outside the folders of this project.');
@@ -386,21 +432,84 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     let native: NativePacket | undefined;
     const input = citationRead({ path: citation.path, revision: citation.revision, hash: citation.hash,
       start: citation.range.start, end: citation.range.end });
+    const settled = (content: { text: string; truncated: boolean }, origin: QualifiedOrigin | undefined) => ({ content, native,
+      origin: content.truncated ? undefined : origin,
+      refused: content.truncated ? 'This passage is too long to add whole. Open the file and choose fewer lines.'
+        : origin ? undefined : 'AIRK could not confirm where this passage came from, so it cannot be added.' });
+    let raw: Record<string, unknown>;
     try {
-      const raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
-      const content = citedText(raw, citation);
-      const origin = content && !content.truncated ? contextOrigin(raw, citation) : undefined;
-      const refused = content && !origin
-        ? content.truncated
-          ? 'This passage is too long to add whole. Open the file and choose fewer lines.'
-          : 'AIRK could not confirm where this passage came from, so it cannot be added.'
-        : undefined;
-      return { content, native, origin, refused, error: content ? undefined : 'The indexed text for this exact citation is unavailable. Search again to find the current version.' };
+      raw = await read(selection, input.tool, input.arguments, check, packet => { native = packet; });
     } catch (error) {
       check();
       if (!native) throw error;
       return { native, failure: error, error: plainFailure(error)?.message ?? (error instanceof Error ? error.message : 'AIRK could not read this file. Try again.') };
     }
+    const content = citedText(raw, citation);
+    if (content) return settled(content, contextOrigin(raw, citation));
+    // The index keeps only its newest version. The same file in that version holds the same lines.
+    const now = await readCurrent(citation, check);
+    check();
+    const newer = now && now.revision !== citation.revision ? now : undefined;
+    if (now?.content && citation.hash && now.hash === citation.hash) {
+      native = now.native;
+      return settled(now.content, now.origin);
+    }
+    const refusal = firstMemberError(raw), held = passageOrigin(citation);
+    if (held && (newer || refusal && refusal.retryable !== true)) {
+      return { content: { text: citation.text!, truncated: false }, native, origin: held, outOfDate: newer ? PASSAGE_OUT_OF_DATE : PASSAGE_UNCONFIRMED };
+    }
+    if (newer) return { native, error: VERSION_SUPERSEDED, superseded: true,
+      ...(newer.content && { newer: { citation: currentCitation(citation, newer), origin: newer.origin } }) };
+    return { native, failure: refusal && Error(string(refusal.code), { cause: refusal }),
+      error: 'The indexed text for this exact citation is unavailable. Search again to find the current version.' };
+  }
+
+  /** The same file in the version that the index holds now, if that is another one. */
+  async function currentFile(file: TreeFile, check: CheckCurrent): Promise<TreeFile & { hash: string } | undefined> {
+    const { origin } = file;
+    const now = await readCurrent({ indexId: origin.index_id, rootId: origin.source_root_id, relative: file.path, projects: origin.project_ids,
+      path: file.indexedPath, range: { start: 1, end: 1 } }, check);
+    return now && now.revision !== origin.publication.token ? { path: file.path, indexedPath: file.indexedPath, origin: now.origin, hash: now.hash } : undefined;
+  }
+
+  /** Lines of one version of a listed file. With `show`, a range that does not fit gives the whole lines that do, and where they end. */
+  async function fileLines(file: TreeFile, start: number, end: number, check: CheckCurrent, show: boolean) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
+      throw Error('Choose a valid line range.');
+    }
+    const { origin } = file;
+    const member = project.members.find(item => item.id === origin.index_id);
+    if (!fileMatchesBranch(file, project.id, origin.index_id, origin.source_root_id)
+      || !member?.roots.some(root => !root.missing && root.id === origin.source_root_id)) {
+      throw Error('The listed file is outside this project. Refresh the tree.');
+    }
+    const citation = { indexId: origin.index_id, rootId: origin.source_root_id, path: file.indexedPath, relative: file.path,
+      revision: origin.publication.token, projects: origin.project_ids, range: { start, end } };
+    const input = citationRead({ path: citation.path, revision: citation.revision, start, end });
+    const raw = await read(projectSelection(project, [citation.indexId]), input.tool,
+      { ...input.arguments, max_bytes: end > start ? 32768 : input.arguments.max_bytes, origin_publication: citation.revision },
+      check, () => {}, undefined, true);
+    const rows = combinedRows(raw);
+    const hit = rows?.length === 1 ? rows[0] : undefined;
+    if (!hit || hit.origin.index_id !== citation.indexId || hit.origin.project_ids.length !== 1 || hit.origin.project_ids[0] !== project.id
+      || hit.origin.source_root_id !== citation.rootId || hit.origin.source_relative_path !== citation.relative
+      || hit.origin.publication.token !== citation.revision) {
+      const refused = firstMemberError(raw);
+      if (refused?.field === 'range') throw new LineRangeError('These lines are on different pages or sections. Choose fewer lines.');
+      throw Error('The read lines did not match the listed file. Refresh the project.');
+    }
+    const content = citedText(raw, citation), verified = contextOrigin(raw, citation);
+    if (!verified || !content) throw Error('These lines are not available in the indexed version. Refresh the project.');
+    if (!show && content.truncated) throw Error('These lines are too long to add together. Choose fewer lines.');
+    const { lines, cut } = completeLines(content.text, content.truncated);
+    if (lines.length > end - start + 1 || !content.truncated && lines.length !== end - start + 1) {
+      throw new LineRangeError('AIRK returned a different number of lines. Refresh the project.');
+    }
+    const sourceHash = string(fields(hit.row.citation).content_hash);
+    return {
+      origin: verified, text: content.text, lines, cut, end: start + lines.length - 1,
+      sourceHash: /^[a-f0-9]{64}$/.test(sourceHash) ? sourceHash : undefined,
+    };
   }
 
   return {
@@ -485,7 +594,8 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         throw Error('The listed file does not belong to the selected tree item. Refresh the tree.');
       }
       const scope = await catalog(port, project, check, selectedIndex);
-      if (tree?.root && scope.indexes.length && !scope.indexes.find(index => index.id === tree.index)?.roots.has(tree.root)) {
+      const branch = tree;
+      if (branch?.root && scope.indexes.length && !scope.indexes.find(index => index.id === branch.index)?.roots.has(branch.root)) {
         throw Error('The folder that you selected is unavailable. Refresh the tree.');
       }
       const result: WorkbenchSearchResult = {
@@ -500,7 +610,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       }
       const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
-      const toolInput = kind === 'passages'
+      const toolInput: { tool: string; arguments: Record<string, unknown> } = kind === 'passages'
         ? { tool: 'airk_search', arguments: { query, limit: 32, max_bytes: 65536,
           ...(tree?.root && { source_root_id: tree.root }),
           ...(tree?.file && { exact_path: tree.file.indexedPath, origin_publication: tree.file.origin.publication.token }) } }
@@ -508,11 +618,20 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
       let raw: Record<string, unknown>;
       let annotation: WorkbenchSearchScoring | undefined;
+      const ask = () => read(selection, toolInput.tool, toolInput.arguments, check,
+        packet => result.native.push(packet),
+        kind === 'passages' ? scoring => { result.scoring = scoring; }
+          : kind === 'code' ? value => { annotation = value; } : undefined);
       try {
-        raw = await read(selection, toolInput.tool, toolInput.arguments, check,
-          packet => result.native.push(packet),
-          kind === 'passages' ? scoring => { result.scoring = scoring; }
-            : kind === 'code' ? value => { annotation = value; } : undefined);
+        raw = await ask();
+        // A search inside a file is a new question about that file, so it goes to the version that the index holds now.
+        const newer = tree?.file && firstMemberError(raw) && await currentFile(tree.file, check);
+        if (tree && newer) {
+          tree = { ...tree, file: newer };
+          toolInput.arguments = { ...toolInput.arguments, origin_publication: newer.origin.publication.token };
+          result.native.length = 0;
+          raw = await ask();
+        }
       } catch (error) {
         check();
         const reason = error instanceof Error ? error.message : 'Search could not be completed.';
@@ -530,9 +649,10 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         : undefined;
       if (kind === 'passages') {
         const projected = projectPassages(raw, scope.indexes, query);
-        if(tree && projected.citations.some(hit=>hit.indexId!==tree.index || hit.projects.length!==1 || hit.projects[0]!==project.id
-          || tree.root && hit.rootId!==tree.root || tree.file && (hit.path!==tree.file.indexedPath
-          || hit.relative!==tree.file.path || hit.revision!==tree.file.origin.publication.token))){
+        const within = tree;
+        if(within && projected.citations.some(hit=>hit.indexId!==within.index || hit.projects.length!==1 || hit.projects[0]!==project.id
+          || within.root && hit.rootId!==within.root || within.file && (hit.path!==within.file.indexedPath
+          || hit.relative!==within.file.path || hit.revision!==within.file.origin.publication.token))){
           throw Error('AIRK answered for another file or folder than the one you chose. Refresh the project, then try again.');
         }
         result.citations = projected.citations.map(hit => ({ ...hit, title: passageTitle(hit, []) }));
@@ -620,45 +740,21 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       };
     },
 
-    /** Lines of a listed file. With `show`, a range that does not fit gives the whole lines that do, and where they end. */
-    async treeLines(file: TreeFile, start: number, end: number, check: CheckCurrent, show = false) {
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
-        throw Error('Choose a valid line range.');
+    /** Lines of an open file. The index keeps one version: an unchanged file is read from the newest one, and `origin` names it. */
+    async treeLines(file: TreeFile, start: number, end: number, check: CheckCurrent, show = false): ReturnType<typeof fileLines> {
+      try {
+        return await fileLines(file, start, end, check, show);
+      } catch (error) {
+        check();
+        // A read that AIRK refused as a whole says nothing about the version.
+        if (error instanceof LineRangeError || error instanceof Error && error.cause !== undefined) throw error;
+        const now = await currentFile(file, check);
+        if (!now) throw error;
+        if (!file.hash || now.hash !== file.hash) throw new SupersededFileError(now);
+        return fileLines(now, start, end, check, show);
       }
-      const { origin } = file;
-      const member = project.members.find(item => item.id === origin.index_id);
-      if (!fileMatchesBranch(file, project.id, origin.index_id, origin.source_root_id)
-        || !member?.roots.some(root => !root.missing && root.id === origin.source_root_id)) {
-        throw Error('The listed file is outside this project. Refresh the tree.');
-      }
-      const citation = { indexId: origin.index_id, rootId: origin.source_root_id, path: file.indexedPath, relative: file.path,
-        revision: origin.publication.token, projects: origin.project_ids, range: { start, end } };
-      const input = citationRead({ path: citation.path, revision: citation.revision, start, end });
-      const raw = await read(projectSelection(project, [citation.indexId]), input.tool,
-        { ...input.arguments, max_bytes: end > start ? 32768 : input.arguments.max_bytes, origin_publication: citation.revision },
-        check, () => {}, undefined, true);
-      const rows = combinedRows(raw);
-      const hit = rows?.length === 1 ? rows[0] : undefined;
-      if (!hit || hit.origin.index_id !== citation.indexId || hit.origin.project_ids.length !== 1 || hit.origin.project_ids[0] !== project.id
-        || hit.origin.source_root_id !== citation.rootId || hit.origin.source_relative_path !== citation.relative
-        || hit.origin.publication.token !== citation.revision) {
-        const refused = firstMemberError(raw);
-        if (refused?.field === 'range') throw new LineRangeError('These lines are on different pages or sections. Choose fewer lines.');
-        throw Error('The read lines did not match the listed file. Refresh the project.');
-      }
-      const content = citedText(raw, citation), verified = contextOrigin(raw, citation);
-      if (!verified || !content) throw Error('These lines are not available in the indexed version. Refresh the project.');
-      if (!show && content.truncated) throw Error('These lines are too long to add together. Choose fewer lines.');
-      const { lines, cut } = completeLines(content.text, content.truncated);
-      if (lines.length > end - start + 1 || !content.truncated && lines.length !== end - start + 1) {
-        throw new LineRangeError('AIRK returned a different number of lines. Refresh the project.');
-      }
-      const sourceHash = string(fields(hit.row.citation).content_hash);
-      return {
-        origin: verified, text: content.text, lines, cut, end: start + lines.length - 1,
-        sourceHash: /^[a-f0-9]{64}$/.test(sourceHash) ? sourceHash : undefined,
-      };
     },
+    currentFile,
     openCitation,
     async open(result: WorkbenchSearchResult, citation: SearchCitation, check: CheckCurrent) {
       if (!result.selection || !result.citations.includes(citation)) throw Error('Search again to open this citation.');

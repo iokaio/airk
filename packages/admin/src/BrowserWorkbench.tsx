@@ -14,7 +14,7 @@ import { reviewRows } from '../../ui/src/workbench/searchPage';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
-import { array, fields, indexedVersion, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
+import { array, fields, indexedVersion, OPEN_CURRENT_VERSION, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { workbenchPresentation, workbenchReadFailure, workbenchReadProblem } from './WorkbenchPresentation';
 import type { ReadFailure } from '../../vscode/src/explorerErrors';
 import { browserPath, RECORD_SETTINGS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
@@ -31,7 +31,7 @@ import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/wor
 import { WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
 import { AddFolderCard, BrowserSearch, type SearchCommand } from './BrowserSearch';
 import { BrowserImpact } from './impact/BrowserImpact';
-import { browseWorkbenchFolders, browserWorkbenchSearch, LineRangeError, type FolderCandidate, type WorkbenchSearchResult } from './workbenchSearch';
+import { browseWorkbenchFolders, browserWorkbenchSearch, FILE_SUPERSEDED, LineRangeError, SupersededFileError, type FolderCandidate, type WorkbenchSearchResult } from './workbenchSearch';
 import { workbench } from './graphicalWorkbench';
 import { ProjectRecords } from './ProjectRecords';
 import { ProjectRunActivity } from './ProjectRunActivity';
@@ -69,6 +69,8 @@ type OpenedFileState = {
   /** What the service says about the original file, the indexed version and the packet it said it in. */
   facts?: { state: string; version: string; folder?: string; text: boolean; unchecked?: string; observation: unknown };
   error?: 'info' | 'lines' | 'more' | 'earlier' | 'document';
+  /** The current version of the file, after the one on view can no longer be read. It opens only when the person asks for it. */
+  newer?: IndexedFile;
   problem?: ReadFailure;
   from: string;
   to: string;
@@ -410,7 +412,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       if (fileTicket.current !== ticket) return;
       setFileView(prev => prev && fileTicket.current === ticket
         ? {
-            ...prev, loading: false, indexedLines, lines: chunk.lines, loadedStart: start, loadedEnd: chunk.end,
+            ...prev, file: { ...file, origin: chunk.origin, hash: chunk.sourceHash ?? file.hash }, loading: false, indexedLines, lines: chunk.lines, loadedStart: start, loadedEnd: chunk.end,
             cutLines: chunk.cut ? [chunk.end] : [], error: undefined, from: String(cited?.first ?? start), to: String(cited ? Math.min(cited.last, indexedLines) : chunk.end),
             focusSeq: prev.focusSeq + 1,
           }
@@ -418,11 +420,19 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     } catch (cause) {
       try { check(); } catch { return; }
       if (fileTicket.current !== ticket) return;
+      if (superseded(ticket, cause)) return;
       setFileView(prev => prev && fileTicket.current === ticket
         ? { ...prev, loading: false, indexedLines, problem: workbenchReadFailure(cause, 'opening this file'),
             error: cause instanceof LineRangeError && prev.facts?.text === false ? 'document' : 'lines' }
         : prev);
     }
+  }
+  /** The version on view can no longer be read. What is on view stays, and the current version is a step of its own. */
+  function superseded(ticket: number, cause: unknown): boolean {
+    if (!(cause instanceof SupersededFileError)) return false;
+    setFileView(prev => prev && fileTicket.current === ticket
+      ? { ...prev, loading: false, loadingMore: false, error: undefined, problem: undefined, newer: cause.newer } : prev);
+    return true;
   }
   async function openIndexedFile(treeId: string, file: IndexedFile, page: FilePlace = 'search', cited?: OpenedFileState['cited']) {
     const check = currentCheck(), ticket = ++fileTicket.current;
@@ -439,6 +449,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       const indexedLines = Number(verified.payload.indexed_lines);
       if (!Number.isSafeInteger(indexedLines) || indexedLines < 0) throw Error('AIRK did not say how many lines this file has. Try again.');
       const state = nativeSavedSourceState(verified.payload, string(verified.payload.content_hash), verified.publication);
+      file = { ...file, hash: string(verified.payload.content_hash) || file.hash };
       const facts = {
         state: state === 'matches_index' ? 'Original matches the indexed copy'
           : state === 'changed_since_index' ? ORIGINAL_CHANGED
@@ -448,11 +459,20 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         unchecked: state === 'unchecked' ? notCompared(verified.payload.source_verification) : undefined,
         text: verified.payload.extraction_method === 'utf8', observation,
       };
-      setFileView(prev => prev && fileTicket.current === ticket ? { ...prev, facts } : prev);
+      setFileView(prev => prev && fileTicket.current === ticket ? { ...prev, file, facts } : prev);
       await readInitialLines(ticket, file, indexedLines, check, cited);
     } catch (cause) {
       try { check(); } catch { return; }
       if (fileTicket.current !== ticket) return;
+      const newer = await port.currentFile(file, check).catch(() => undefined);
+      try { check(); } catch { return; }
+      if (fileTicket.current !== ticket) return;
+      if (newer) {
+        // The tree names a file and no text of it, and a file that did not change holds what the person chose.
+        if (treeId || file.hash === newer.hash) { void openIndexedFile(treeId, newer, page, cited); return; }
+        superseded(ticket, new SupersededFileError(newer));
+        return;
+      }
       setFileView(prev => prev && fileTicket.current === ticket
         ? { ...prev, loading: false, error: 'info', problem: workbenchReadFailure(cause, 'opening this file') } : prev);
     }
@@ -480,14 +500,14 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       check();
       if (fileTicket.current !== ticket) return;
       setFileView(prev => prev && fileTicket.current === ticket
-        ? { ...prev, loadingMore: false, lines: [...prev.lines, ...chunk.lines], loadedEnd: chunk.end, error: undefined,
+        ? { ...prev, file: { ...prev.file, origin: chunk.origin }, loadingMore: false, lines: [...prev.lines, ...chunk.lines], loadedEnd: chunk.end, error: undefined,
             cutLines: chunk.cut ? [...prev.cutLines, chunk.end] : prev.cutLines,
             // A range that the person has not changed covers every line on view.
             to: prev.to === String(prev.loadedEnd) ? String(chunk.end) : prev.to }
         : prev);
     } catch (cause) {
       try { check(); } catch { return; }
-      if (fileTicket.current !== ticket) return;
+      if (fileTicket.current !== ticket || superseded(ticket, cause)) return;
       setFileView(prev => prev && fileTicket.current === ticket
         ? { ...prev, loadingMore: false, error: 'more', problem: workbenchReadFailure(cause, 'reading more lines') } : prev);
     }
@@ -513,7 +533,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       setFileView(prev => prev && { ...prev, loadingMore: false, lines: [...lines, ...prev.lines], loadedStart: start, cutLines: [...cut, ...prev.cutLines] });
     } catch (cause) {
       try { check(); } catch { return; }
-      if (fileTicket.current !== ticket) return;
+      if (fileTicket.current !== ticket || superseded(ticket, cause)) return;
       setFileView(prev => prev && { ...prev, loadingMore: false, error: 'earlier', problem: workbenchReadFailure(cause, 'reading earlier lines') });
     }
   }
@@ -536,22 +556,33 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     if (!fileView || fileView.adding) return;
     const ticket = fileTicket.current, session = currentSession(), asked = performance.now();
     const check = () => { if (session !== currentSession()) throw Error('The session ended.'); };
-    const { file } = fileView;
+    const { file, lines, loadedStart, loadedEnd, cutLines } = fileView;
     const named = fromLine === toLine ? `Line ${fromLine}` : `Lines ${fromLine}–${toLine}`, one = fromLine === toLine;
     const settle = (addMessage?: string, addError?: ReadFailure) => {
       if (fileTicket.current === ticket) setFileView(prev => prev && { ...prev, adding: false, addMessage, addError });
       else if (addError) reportNotAdded(`${file.path}, ${named.toLowerCase()}`, file.origin, addError.message);
     };
+    const keep = (origin: QualifiedOrigin, text: string, sourceHash: string | undefined, note = '') => {
+      const key = JSON.stringify([origin.index_id, origin.source_root_id, file.path, origin.publication.token, fromLine, toLine, sourceHash ?? null]);
+      const item = contextItem(key, file.path, origin, text, { first: fromLine, last: toLine });
+      const refused = addToContext({ ...item, sourceHash, excerpt: text, indexedPath: file.indexedPath }, asked);
+      settle(refused || props.removedSince(key, asked) ? undefined : `${named} ${one ? 'is' : 'are'} in context.${note}`, refused ? { message: refused } : undefined);
+    };
     setFileView(prev => prev ? { ...prev, adding: true, addMessage: undefined, addError: undefined } : prev);
     try {
       const { origin, text, sourceHash } = await port.treeLines(file, fromLine, toLine, check);
       check();
-      const key = JSON.stringify([origin.index_id, origin.source_root_id, file.path, origin.publication.token, fromLine, toLine, sourceHash ?? null]);
-      const item = contextItem(key, file.path, origin, text, { first: fromLine, last: toLine });
-      const refused = addToContext({ ...item, sourceHash, excerpt: text, indexedPath: file.indexedPath }, asked);
-      settle(refused || props.removedSince(key, asked) ? undefined : `${named} ${one ? 'is' : 'are'} in context.`, refused ? { message: refused } : undefined);
+      keep(origin, text, sourceHash);
     } catch (error) {
       try { check(); } catch { return; }
+      if (error instanceof SupersededFileError) {
+        superseded(ticket, error);
+        // The lines on view are the ones that the person chose. Lines that were not loaded are gone with their version.
+        const held = fromLine >= loadedStart && toLine <= loadedEnd && !cutLines.some(line => line >= fromLine && line <= toLine);
+        if (held) keep(file.origin as unknown as QualifiedOrigin, lines.slice(fromLine - loadedStart, toLine - loadedStart + 1).join('\n'), file.hash, ` ${one ? 'It' : 'They'} may be out of date.`);
+        else settle(undefined, { message: 'AIRK can no longer read these lines from the version on view. Choose lines that are on view, or open the current version.' });
+        return;
+      }
       settle(undefined, workbenchReadFailure(error, 'adding these lines'));
     }
   }
@@ -700,7 +731,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     const toMatch = /^[1-9]\d*$/.test(fileView.to.trim()) ? Number(fileView.to.trim()) : NaN;
     const rangeValid = total !== undefined && total > 0 && Number.isSafeInteger(fromMatch) && Number.isSafeInteger(toMatch)
       && fromMatch >= 1 && toMatch <= total && fromMatch <= toMatch;
-    const hasContent = !fileView.loading && (!fileView.error || fileView.error === 'more' || fileView.error === 'earlier');
+    const hasContent = !fileView.loading && (!fileView.newer || fileView.lines.length > 0) && (!fileView.error || fileView.error === 'more' || fileView.error === 'earlier');
     const onSearchPage = fileView.page === 'search';
     return <section class="wk-card wk-indexed-file" aria-label="Indexed file">
       <div class="wk-file-head">
@@ -718,6 +749,15 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       {fileView.facts?.state === ORIGINAL_CHANGED && workbench.Notice('The current file differs from the indexed version. Read the indexed lines here, or check again after the index updates.',
         <button type="button" disabled={fileView.loading} onClick={() => void openIndexedFile(fileView.treeId, fileView.file, fileView.page, fileView.cited)}>Check again</button>)}
       {fileView.loading && <p role="status">Loading file…</p>}
+      {fileView.newer && (() => {
+        const openCurrent = <button type="button" onClick={() => void openIndexedFile('', fileView.newer!, fileView.page)}>{OPEN_CURRENT_VERSION}</button>;
+        return fileView.lines.length
+          ? workbench.Notice('The index has a newer version of this file. These lines are from the older version and may be out of date.', openCurrent)
+          : <div class="alert" role="alert">
+            <p><strong>Could not open this file.</strong> {FILE_SUPERSEDED}</p>
+            <div class="row-actions">{openCurrent}</div>
+          </div>;
+      })()}
       {(fileView.error === 'info' || fileView.error === 'lines') && <div class="alert" role="alert">
         <p><strong>Could not open this file.</strong> {fileView.problem?.message}</p>
         <div class="row-actions">
@@ -728,7 +768,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       {fileView.error === 'document' && <p>AIRK reads this document one page or section at a time, so it cannot show the whole text here. Search inside this file to find a passage and add it.</p>}
       {hasContent && total === 0 && <p class="muted">This indexed file is empty.</p>}
       {hasContent && total !== undefined && total > 0 && <>
-        {fileView.loadedStart > 1 && <div class="row-actions">
+        {fileView.loadedStart > 1 && !fileView.newer && <div class="row-actions">
           <button type="button" data-help-action="show-earlier-lines" disabled={fileView.loadingMore} onClick={() => void loadEarlierLines()}>
             {fileView.loadingMore ? 'Loading lines…' : 'Show earlier lines'}
           </button></div>}
@@ -742,7 +782,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
             </div>;
           })}
         </div>
-        {fileView.loadedEnd < total && (fileView.error === 'more'
+        {fileView.loadedEnd < total && !fileView.newer && (fileView.error === 'more'
           ? <div class="alert" role="alert">
               <p><strong>Could not load more lines.</strong> {fileView.problem?.message}</p>
               <div class="row-actions"><button type="button" onClick={() => void loadMoreLines()}>Try again</button></div>
@@ -783,9 +823,12 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
 
   const searchFile = fileView?.page === 'search' ? fileCard : null;
   const aboveResults = (unindexedBanner || searchFile) ? <>{unindexedBanner}{searchFile}</> : undefined;
-  function openCited(page: FilePlace, file: IndexedFile, cited?: { first: number; last: number }) {
+  function openCited(page: FilePlace, file: IndexedFile, cited?: { first: number; last: number }, older = false) {
     fileOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    void openIndexedFile('', file, page, cited);
+    if (!older) { void openIndexedFile('', file, page, cited); return; }
+    fileTicket.current++;
+    setFileView({ page, treeId: '', file, indexName: project.members.find(item => item.id === file.origin.index_id)?.name ?? 'Indexed source',
+      newer: file, loading: false, lines: [], loadedStart: 1, loadedEnd: 0, cutLines: [], from: '1', to: '1', focusSeq: 1 });
   }
   /** Where the original file is on this computer, if its folder is still in the project. */
   function originalOf(origin: QualifiedOrigin): string | undefined {
@@ -797,7 +840,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     over: overLimit, closeOver: () => setOverLimit(undefined), source: sourceName,
     open: item => {
       const { origin, lines } = item.evidence;
-      if ('index_id' in origin) openCited('context', { path: origin.source_relative_path, indexedPath: item.indexedPath ?? origin.source_relative_path, origin }, lines ?? undefined);
+      if ('index_id' in origin) openCited('context', { path: origin.source_relative_path, indexedPath: item.indexedPath ?? origin.source_relative_path, origin, hash: item.sourceHash }, lines ?? undefined);
     },
     pin: (item, pinned) => changeContext(props.updateItem({ ...item, evidence: { ...item.evidence, pinned } }), item.title, pinNotice(pinned)),
     remove: item => { changeContext(props.updateItem(setRemoved(item, true)), item.title); focusContext({}); },
@@ -850,11 +893,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         {fileView?.page === 'evidence' && fileCard}
         {evidenceImpact && <div hidden={fileView?.page === 'evidence' || evidenceImpact !== 'shown'}>
           <BrowserImpact key={props.scopeKey} initialScreen="impact" project={project} port={port} onContext={item => props.onContext(item).outcome !== 'full'}
-            openFile={(file, cited) => openCited('evidence', file, cited)} back={() => setEvidenceImpact('hidden')}/></div>}
+            openFile={(...file) => openCited('evidence', ...file)} back={() => setEvidenceImpact('hidden')}/></div>}
         <div hidden={fileView?.page === 'evidence' || evidenceImpact === 'shown'}>
           <WorkbenchEvidenceScreen port={port} project={project} scopeKey={props.scopeKey} citations={result?.citations ?? []} items={props.items}
             bookmark={current === 'evidence' ? window.location.hash : ''} add={addToContext} update={updateItem} notAdded={reportNotAdded}
-            openFile={(file, cited) => openCited('evidence', file, cited)} original={originalOf} impact={() => setEvidenceImpact('shown')}
+            openFile={(...file) => openCited('evidence', ...file)} original={originalOf} impact={() => setEvidenceImpact('shown')}
             showProgress={() => props.navigate('management')}/></div>
       </div>
       <div class="wk-work" hidden={!plain || current !== 'context'}>
@@ -878,7 +921,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
         <div hidden={facts}><ProjectRunActivity project={project} visible={plain && current === 'activity' && !facts}/></div>
         {facts && fileView?.page === 'activity' && fileCard}
         {plain && current === 'activity' && facts && <div hidden={fileView?.page === 'activity'}><BrowserImpact key={props.scopeKey} project={project} port={port} onContext={item => props.onContext(item).outcome !== 'full'}
-          openFile={(file, cited) => openCited('activity', file, cited)} initialScreen={impactMode}/></div>}
+          openFile={(...file) => openCited('activity', ...file)} initialScreen={impactMode}/></div>}
       </section>
       <div class="wk-work" hidden={!plain || route.view !== 'records'}>
         <ProjectRecords project={project} typeRequest={recordType}

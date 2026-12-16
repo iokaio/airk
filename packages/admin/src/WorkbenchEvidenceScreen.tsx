@@ -7,7 +7,8 @@ import { checkEvidenceCitations, type EvidenceRequest, type EvidenceTask, type V
 import { evidenceAnswer, evidenceFolderLabel, type EvidenceBatch, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
 import { distinctPassages, evidencePageComponents, evidencePassages, initialEvidenceDraft, searchPassage, type CheckedPassage, type EvidenceAnswer, type EvidenceFailure, type EvidencePassage, type EvidenceRowState } from '../../vscode/src/editorWebview/evidencePage';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
-import type { SearchCitation } from '../../ui/src/workbench/search';
+import { currentVersionNote, VERSION_SUPERSEDED, type SearchCitation } from '../../ui/src/workbench/search';
+import type { TreeFile } from './browserProjectTree';
 import type { QualifiedOrigin, WorkbenchExportPage } from '../../contracts-gen/i3';
 import type { browserWorkbenchSearch, NativePacket } from './workbenchSearch';
 import { composerIndexes } from './projectSpace';
@@ -41,7 +42,8 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
   /** Gives the reason if the passage cannot be added. `asked` is the time of the person's request, from `performance.now()`. */
   add(item: ContextItem, asked: number): string | undefined; update(item: ContextItem): void;
   notAdded(passage: string, source: { index_id: string; source_root_id: string; source_relative_path: string }, reason: string): void;
-  openFile(file: { path: string; indexedPath: string; origin: QualifiedOrigin }, cited?: { first: number; last: number }): void;
+  /** `superseded`: the version that the person chose is gone. The file is of the current one, and opens when the person asks for it. */
+  openFile(file: TreeFile, cited?: { first: number; last: number }, superseded?: boolean): void;
   original(origin: QualifiedOrigin): string | undefined;
   impact(): void; showProgress(): void;
 }): JSX.Element {
@@ -167,7 +169,7 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
     return { passage, problem: message, technical };
   };
   const setRow = (key: string, next: Partial<(typeof rows)[string]>) => setRows(shown => ({ ...shown, [key]: { ...shown[key], ...next } }));
-  const settle = (key: string, action: Action, next: Partial<(typeof rows)[string]>, problem?: { message: string; refused?: boolean; technical?: string }) =>
+  const settle = (key: string, action: Action, next: Partial<(typeof rows)[string]>, problem?: { message: string; refused?: boolean; technical?: string; newer?: SearchCitation }) =>
     setRows(shown => ({ ...shown, [key]: { ...shown[key], ...next, problems: { ...shown[key]?.problems, [action]: problem } } }));
   /** A newer press of the same kind, another read or other folders end what a row shows. */
   function rowRead(key: string, action: Action) {
@@ -180,19 +182,21 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
   function citationOf(row: EvidenceRow): SearchCitation {
     const { origin, path, start, end, hash, key } = row.source!;
     return { key, indexId: origin.index_id, indexName: row.folder, rootId: origin.source_root_id, projects: origin.project_ids, path, relative: origin.source_relative_path,
-      revision: origin.publication.token, range: { start: start!, end: end ?? start! }, title: row.title, label: lineLabel(start!, end ?? start!), kind: 'Passage', sourceState: 'document', text: row.text, hash };
+      revision: origin.publication.token, range: { start: start!, end: end ?? start! }, title: row.title, label: lineLabel(start!, end ?? start!), kind: 'Passage', sourceState: 'document', text: row.text, hash,
+      ...(row.source!.passage && row.text && { passage: { collection: origin.publication.collection } }) };
   }
   const used = (row: EvidenceRow) => select({ index: row.source!.origin.index_id, path: row.source!.path });
 
-  async function inspect(row: EvidenceRow) {
+  async function inspect(row: EvidenceRow, newer?: SearchCitation) {
     const { key } = row.source!, { alive } = rowRead(key, 'open');
     used(row);
     settle(key, 'open', { opening: true });
     try {
-      const found = await port.openCitation(citationOf(row), () => { if (!alive()) throw Error('The passage is no longer asked for.'); });
+      const found = await port.openCitation(newer ?? citationOf(row), () => { if (!alive()) throw Error('The passage is no longer asked for.'); });
       if (!alive()) return;
-      settle(key, 'open', { opening: false, native: found.native, ...(found.content && { opened: found.content, origin: found.origin }) },
-        found.content ? undefined : workbenchReadFailure(found.failure ?? Error(found.error), 'opening this passage'));
+      settle(key, 'open', { opening: false, native: found.native, ...(found.content && {
+        opened: { ...found.content, note: newer ? currentVersionNote(newer.revision) : found.outOfDate }, origin: found.origin }) },
+        found.content ? undefined : found.superseded ? { message: VERSION_SUPERSEDED, newer: found.newer?.citation } : workbenchReadFailure(found.failure ?? Error(found.error), 'opening this passage'));
     } catch (cause) {
       if (alive()) settle(key, 'open', { opening: false }, workbenchReadFailure(cause, 'opening this passage'));
     }
@@ -254,7 +258,7 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
     const item = active(row.source!.key);
     if (item) update({ ...item, evidence: { ...item.evidence, removed: true } });
   }
-  const open = (source: NonNullable<EvidenceRow['source']>) => openFile({ path: source.origin.source_relative_path, indexedPath: source.path, origin: source.origin },
+  const open = (source: NonNullable<EvidenceRow['source']>) => openFile({ path: source.origin.source_relative_path, indexedPath: source.path, origin: source.origin, hash: source.hash },
     source.start === undefined ? undefined : { first: source.start, last: source.end ?? source.start });
 
   /** The rows of a passage, wherever it was found, that know its whole origin. */
@@ -280,14 +284,15 @@ export function WorkbenchEvidenceScreen({ port, project, scopeKey, citations, it
       check: checkPassage, checkReport: (report, index) => { setBatch(undefined); void checkCitations(report, index, setBatch, message => setFailure({ message, retry: false })); },
       closeChecked: () => { setChecked(undefined); change(shown => ({ ...shown, form: 'find' })); },
       row: key => rows[key] ?? {}, held: key => { const item = active(key); return item ? item.evidence.pinned ? 'pinned' : 'context' : undefined; },
-      inspect: row => void inspect(row), close, open: row => { used(row); open(row.source!); },
+      inspect: row => void inspect(row), inspectNewer: row => void inspect(row, rows[row.source!.key]?.problems?.open?.newer as SearchCitation | undefined), close, open: row => { used(row); open(row.source!); },
       add: row => void collect(row, false), remove, pin,
       openChecked: passage => {
         const source = sourceOf(passage), hit = citations.find(row => row.path === passage.path && row.indexId === passage.index && row.revision === passage.revision);
         if (source) open(source);
         else if (hit) {
           void port.openCitation(hit, () => { if (!mounted.current) throw Error('The page was closed.'); }).then(found => {
-            if (found.origin) openFile({ path: hit.relative, indexedPath: hit.path, origin: found.origin }, { first: hit.range.start, last: hit.range.end });
+            if (found.origin) openFile({ path: hit.relative, indexedPath: hit.path, origin: found.origin, hash: hit.hash }, { first: hit.range.start, last: hit.range.end });
+            else if (found.newer) openFile({ path: hit.relative, indexedPath: hit.path, origin: found.newer.origin }, undefined, true);
             else setChecked(shown => shown?.passage.key === passage.key ? openFailed(passage, found.failure ?? Error('AIRK could not open this file. Check the citation again.')) : shown);
           }, cause => setChecked(shown => shown?.passage.key === passage.key ? openFailed(passage, cause) : shown));
         }

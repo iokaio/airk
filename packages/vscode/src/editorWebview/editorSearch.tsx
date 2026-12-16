@@ -6,7 +6,7 @@ import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { searchPageComponents, type ResultRow } from '../../../ui/src/workbench/searchPage';
 import {
-  indexedVersion, partialCoverageLine, searchFailure, searchResultOrder, searchStatusLine, type SearchCoverage, type SearchKind,
+  indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchResultOrder, searchStatusLine, type SearchCoverage, type SearchKind,
 } from '../../../ui/src/workbench/search';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { searchScoreLabel, searchScoringSummary } from '../scoringPresentation';
@@ -69,11 +69,11 @@ export function StepPage({ step, send, showSearch = true }: { step: WindowStep; 
   </>;
 }
 
-const rowProblem = (problem: RowProblem, action: 'open' | 'add' | 'file', row: SearchLocation, dismiss: () => void, retry: () => void, search: () => void) => {
+const rowProblem = (problem: RowProblem, action: 'open' | 'add' | 'file', row: SearchLocation, dismiss: () => void, retry: () => void, newer: () => void, search: () => void) => {
   const title = action === 'add' ? 'Could not add this passage.' : action === 'open' ? 'Could not open this passage.' : 'Could not open this file.';
   return <div key={action}>
     {page.Problem(title, problem.message, [
-      ...(problem.refused ? [] : [{ label: 'Try again', run: retry }, { label: 'Search again', run: search }]),
+      ...(problem.refused ? [] : [problem.newer ? { label: OPEN_CURRENT_VERSION, run: newer } : { label: 'Try again', run: retry }, { label: 'Search again', run: search }]),
       { label: 'Close', link: true, run: dismiss },
     ])}
     {problem.observation ? <details><summary>Details</summary>
@@ -149,13 +149,14 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
       const problem = held.problems?.[action];
       return problem ? [rowProblem(problem, action, row,
         () => { setFocus({ id: row.id, to: action === 'add' ? 'add' : 'open' }); send({ type: 'row.dismiss', id: row.id, action }); },
-        () => send(action === 'add' ? { type: 'context', id: row.id, on: true } : action === 'open' ? { type: 'row.open', id: row.id } : { type: 'open', id: row.id }), again)] : [];
+        () => send(action === 'add' ? { type: 'context', id: row.id, on: true } : action === 'open' ? { type: 'row.open', id: row.id } : { type: 'open', id: row.id }),
+        () => send({ type: 'row.newer', id: row.id }), again)] : [];
     });
     const kept = held.kept !== undefined && added && !held.opened ? <p class="muted kept">{KEPT_PART(held.kept)}</p> : null;
     const away = elsewhere.has(row.id);
     const opened = held.opened ? <>{page.Passage({
       text: held.opened.text, close: closeRow,
-      notes: held.opened.truncated ? ['Only part of the cited span fits the response budget.'] : [],
+      notes: [...held.opened.note ? [held.opened.note] : [], ...held.opened.truncated ? ['Only part of the cited span fits the response budget.'] : []],
       actions: [
         <button key="pin" type="button" data-help-action="pin-to-brief" aria-pressed={pinned.has(row.id)}
           onClick={() => send({ type: 'pin', id: row.id, on: !pinned.has(row.id) })}>{pinned.has(row.id) ? 'Unpin from brief' : 'Pin to brief'}</button>,

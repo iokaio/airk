@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { RecipeMutation, ReusableReadPlanInputs, SavedQueryInputs } from '../../contracts-gen/workbench_reads';
 import type { WorkbenchExportPage } from '../../contracts-gen/i3';
 import { executePrepared, GUIDE_RECIPES, portablePlanInputs, prepareGuide, prepareReusable, preparedPlan, readPlanFacts } from '../../ui/src/workbench/recipes';
-import { array, fields, relativePath, string, type SearchCitation } from '../../ui/src/workbench/search';
+import { array, currentVersionNote, fields, OPEN_CURRENT_VERSION, relativePath, string, VERSION_SUPERSEDED, type SearchCitation } from '../../ui/src/workbench/search';
 import { callProject } from './api';
 import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
@@ -26,13 +26,13 @@ type AddPassage = (item: ContextItem, asked: number) => string | undefined;
 function recipeCitations(payload: Record<string, unknown>, project: KnownSpace, index: string): SearchCitation[] {
   const member = project.members.find(row => row.id === index);
   if (!member) return [];
-  const sources: Array<{ row: unknown; root: unknown; path?: string; revision: unknown }> = [];
+  const sources: Array<{ row: unknown; root: unknown; path?: string; revision: unknown; collection: unknown }> = [];
   if (payload.schema === 'airk.combined-read/1') {
     let combined: NonNullable<ReturnType<typeof combinedRows>>;
     try { combined = combinedRows(payload) ?? []; } catch { return []; }
     for (const { row, origin } of combined) {
       if (origin.index_id !== index || origin.project_ids.length !== 1 || origin.project_ids[0] !== project.id) continue;
-      sources.push({ row, root: origin.source_root_id, path: origin.source_relative_path, revision: origin.publication.token });
+      sources.push({ row, root: origin.source_root_id, path: origin.source_relative_path, revision: origin.publication.token, collection: origin.publication.collection });
     }
   } else {
     const [binding] = array(fields(payload.scope_observation).members).map(fields);
@@ -44,7 +44,7 @@ function recipeCitations(payload: Record<string, unknown>, project: KnownSpace, 
     const revision = fields(payload.publication).token;
     const source = Object.keys(fields(payload.evidence)).length ? fields(payload.evidence) : payload;
     for (const row of ['hits', 'facts', 'symbols', 'references', 'items'].flatMap(key => array(source[key]))) {
-      sources.push({ row, root: roots[0], revision });
+      sources.push({ row, root: roots[0], revision, collection: fields(payload.publication).collection });
     }
   }
   const citations = new Map<string, SearchCitation>();
@@ -60,7 +60,8 @@ function recipeCitations(payload: Record<string, unknown>, project: KnownSpace, 
     const key = JSON.stringify([index, rootId, relative, revision, start, end, hash ?? null]);
     citations.set(key, { key, indexId: index, indexName: member.name, rootId, projects: [project.id], path, relative, revision,
       title: string(row.title ?? row.name) || relative, label: start === end ? 'Line ' + start : 'Lines ' + start + '–' + end,
-      text: string(row.text), range: { start, end }, hash, kind: 'Passage', sourceState: 'document' });
+      text: string(row.text), range: { start, end }, hash, kind: 'Passage', sourceState: 'document',
+      ...(string(row.text) && string(source.collection) && { passage: { collection: string(source.collection) } }) });
   }
   return [...citations.values()];
 }
@@ -72,23 +73,30 @@ function RecipeSource({ project, source, add, active }: {
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | { recordingOff: string }>('');
   const [problem, setProblem] = useState(''), [technical, setTechnical] = useState<string>();
+  // `older` is what the person can open instead, and `of` is what the text on view belongs to.
+  const [older, setOlder] = useState<SearchCitation>(), [of, setOf] = useState(source);
   const ticket = useRef(0);
   useLayoutEffect(() => {
     setLoading(false);
     return () => { ticket.current++; };
   }, [project, source.key, active]);
-  async function open() {
+  /** Without `newer`, the version that the result names. The current one is another citation, and a step of its own. */
+  async function open(newer?: SearchCitation) {
     if (!active || loading) return;
     const sequence = ++ticket.current, session = currentSession();
     const current = () => sequence === ticket.current && session === currentSession();
-    setProblem(''); setTechnical(undefined); setNotice(''); setLoading(true);
+    setProblem(''); setTechnical(undefined); setNotice(''); setOlder(undefined); setLoading(true);
     try {
-      const outcome = await browserWorkbenchSearch(project).openCitation(source, () => {
+      const outcome = await browserWorkbenchSearch(project).openCitation(newer ?? source, () => {
         if (!current()) throw Error('The evidence view changed.');
       });
       if (!current()) return;
+      if (outcome.superseded) {
+        setOlder(outcome.newer?.citation); setProblem(VERSION_SUPERSEDED);
+        return;
+      }
       if (!outcome.content) throw outcome.failure ?? Error(outcome.error || 'The indexed passage is unavailable.');
-      setOpened(outcome);
+      setOpened(outcome); setOf(newer ?? source);
       if (outcome.refused) setProblem(outcome.refused);
     } catch (error) {
       if (!current()) return;
@@ -104,17 +112,20 @@ function RecipeSource({ project, source, add, active }: {
     {source.text && <p>{source.text}</p>}
     <div class="wb-actions">
       <button type="button" disabled={loading} onClick={() => void open()}>Open indexed passage</button>
+      {older && <button type="button" disabled={loading} onClick={() => void open(older)}>{OPEN_CURRENT_VERSION}</button>}
       {add && opened?.origin && opened.content && <button type="button" onClick={() => {
         if (!active || !opened.origin || !opened.content) return;
-        const item = contextItem(source.key, source.title, opened.origin, opened.content.text,
-          { first: source.range.start, last: source.range.end });
-        const refused = add({ ...item, sourceHash: source.hash }, performance.now());
+        const item = contextItem(of.key, of.title, opened.origin, opened.content.text,
+          { first: of.range.start, last: of.range.end });
+        const refused = add({ ...item, sourceHash: of.hash }, performance.now());
         setNotice(refused ?? 'Added to Context.');
       }}>Add to Context</button>}
     </div>
     {loading && <p role="status">Opening indexed text…</p>}
     {problem && <><p role="alert">{problem}</p>{workbenchPresentation.FailureDetails(technical)}</>}
     {notice && <p role="status">{notice}</p>}
+    {opened?.outOfDate && <p>{opened.outOfDate}</p>}
+    {opened?.content && of.key !== source.key && <p>{currentVersionNote(of.revision)}</p>}
     {opened?.content && <pre class="wb-record-text">{opened.content.text}</pre>}
   </article>;
 }

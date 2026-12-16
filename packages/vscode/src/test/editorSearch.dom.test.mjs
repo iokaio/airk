@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
-import { indexes, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
+import { exporterText, indexes, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { readReply, withEditor } from './editorFixture.mjs';
-import { MAIN_HEADING, PANE_SAYS, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
+import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, PANE_SAYS, ROW_TEXT, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 
@@ -173,4 +173,69 @@ test('an answer for other folders or one that cannot be confirmed says so in pla
     else body.publication_vector.members.forEach(member => { delete member.publication; });
     return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
   } });
+});
+
+/** An index that has published again since the search. AIRK keeps only the newest version, and refuses a read of an older one. */
+const republished = ({ hash, text } = {}) => {
+  const [{ publication: old }] = indexes, generation = old.generation + 1, next = '7c'.repeat(32);
+  const publication = { ...old, generation, revision: next, token: ['airk-r1', old.incarnation, generation, next].join(':') };
+  return async (tool, args) => {
+    if (tool !== 'airk_read_file' || args.index_ids[0] !== indexes[0].id) return undefined;
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const reply = readReply(tool, args), body = reply.structuredContent, [member] = body.members;
+    if (args.revision !== undefined && args.revision !== publication.token) {
+      const error = { code: 'read_failed', message: 'current revision expired; repeat the request against the current index', retryable: false };
+      body.members = [{ index_id: member.index_id, outcome: 'failed', is_error: true, result: { structuredContent: { error } } }];
+      body.publication_vector.members = [{ index_id: member.index_id, state: 'unobserved', publication: null }];
+      Object.assign(body, { partial: true, ranking: [] });
+    } else {
+      const data = member.result.structuredContent;
+      body.publication_vector.members[0].publication = data.read.publication = publication;
+      if (hash) data.hits[0].citation.content_hash = hash;
+      if (text) data.hits[0].text = text;
+      delete data.source_verification;
+    }
+    return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
+  };
+};
+const CHANGED = { hash: '9e'.repeat(32), text: 'The date comes last.' };
+
+test('a result whose index has a newer version opens and is added, with the text that the search found', options, async () => {
+  await withEditor(async ({ browser, user }) => {
+    await searchFor(user, query);
+    await user.press(IN_ROW('Exporter', 'csv.rs'));
+    await user.see(`${ROW_TEXT('Exporter')}.includes('May be out of date. This is the text that the search found, and the index has a newer version since.')`);
+    assert.equal(await browser.evaluate(`${ROW_TEXT('Exporter')}.includes('The date comes last.')`), false, 'the new text is not shown under the old citation');
+    assert.equal(await browser.evaluate(`${WORK_ALERTS}.length`), 0);
+    await user.press(IN_ROW('Exporter', '+ Add to context'));
+    await user.see(CONTEXT_COUNT(1));
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`document.querySelector('main .wk-context-entry pre')?.textContent === ${JSON.stringify(exporterText)}`);
+  }, { answer: republished(CHANGED) });
+});
+
+test('a result in a file that did not change reads from the newer version without a warning', options, async () => {
+  await withEditor(async ({ browser, user }) => {
+    await searchFor(user, query);
+    await user.press(IN_ROW('Exporter', '+ Add to context'));
+    await user.see(CONTEXT_COUNT(1));
+    assert.equal(await browser.evaluate(`${ROW_TEXT('Exporter')}.includes('out of date')`), false);
+    assert.equal(await browser.evaluate(`${WORK_ALERTS}.length`), 0);
+  }, { answer: republished() });
+});
+
+test('a name that the search found without its text offers the current version as a step of its own', options, async () => {
+  await withEditor(async ({ browser, user }) => {
+    await user.choose(WORK_MENU('Type'), 'code');
+    await searchFor(user, query);
+    await user.press(IN_ROW('csv.rs', '+ Add to context'));
+    await user.see(`${ROW_TEXT('csv.rs')}.includes('Could not add this passage. The index has a newer version, and the version of this result can no longer be read.')`);
+    assert.equal(await browser.evaluate(CONTEXT_COUNT(0)), true);
+    await user.press(IN_ROW('csv.rs', 'Open the current version'));
+    await user.see(`${ROW_TEXT('csv.rs')}.includes('The date comes last.') && ${ROW_TEXT('csv.rs')}.includes('This is the current text of these lines, from indexed version')`);
+    await user.press(IN_ROW('csv.rs', '+ Add to context'));
+    await user.see(CONTEXT_COUNT(1));
+    await user.press(MENU_ENTRY('Context'));
+    await user.see(`document.querySelector('main .wk-context-entry pre')?.textContent === 'The date comes last.'`);
+  }, { answer: republished(CHANGED) });
 });

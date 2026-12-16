@@ -5,7 +5,8 @@ import { rootWriteAccess, type SearchCoverage, type WriteAccess } from '../../ui
 import type { QualifiedOrigin } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 
-export type TreeFile = {path:string; indexedPath:string; origin:QualifiedOrigin};
+/** `hash` is of the content that the person saw or chose. */
+export type TreeFile = {path:string; indexedPath:string; origin:QualifiedOrigin; hash?:string};
 export type TreePage = {status:string; files:TreeFile[];cursor?:string;publication?:string;partial?:boolean;problem?:string;loading?:boolean};
 export type TreeSearch = {label:string;index:string;root?:string;file?:TreeFile};
 export type TreeBranch = {index:string;root?:string;file?:TreeFile;label:string;missing:boolean};

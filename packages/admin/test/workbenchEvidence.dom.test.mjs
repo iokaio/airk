@@ -125,7 +125,8 @@ test('an add that ends after another read is kept, and one that failed can be tr
   const hold = Promise.withResolvers();
   const api = service({ airk_read_file: async (body, call, n) => {
     if (n === 1) await hold.promise;
-    if (n === 2) return refused(body, { code: 'revision_unavailable', message: 'revision is gone' });
+    // A busy service gives neither this version of the passage nor the newest one.
+    if (n === 2 || n === 3) return refused(body, { code: 'member_busy', message: 'busy', retryable: true });
     return undefined;
   } });
   await withWorkbench(page, async ({ browser, user }) => {

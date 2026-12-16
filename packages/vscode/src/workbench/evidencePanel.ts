@@ -71,7 +71,7 @@ export class WorkbenchEvidenceController {
             const id = createHash('sha256').update(source.key, 'utf8').digest('hex').slice(0, 32), root = this.deps.root?.(source.origin);
             this.places.set(id, { id, generation: 0, indexId: source.origin.index_id, indexName: row.folder, root: root ?? '', relative: source.path,
                 startLine: source.start ?? 1, endLine: source.end ?? source.start ?? 1, name: row.title, role: '', text: row.text, sourceState: 'indexed_only',
-                coverage: 'complete', truncated: false, origin: source.origin, ...(source.hash ? { contentHash: source.hash } : {}) });
+                coverage: 'complete', truncated: false, origin: source.origin, ...(source.hash ? { contentHash: source.hash } : {}), ...(source.passage && row.text ? { passage: row.text } : {}) });
             return { ...row, source: { ...source, key: id, ...(root ? { root } : {}) } };
         }) };
     }
