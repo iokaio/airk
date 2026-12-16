@@ -281,7 +281,16 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     );
     if let Some(receipt) = &receipt {
         let mut observation = receipt.clone();
-        if active_admission.is_some() && observation.failure.is_some() {
+        if active_admission.is_some()
+            && (observation.failure.is_some()
+                || transaction::read_active(&pointer_path)?.is_some_and(|(active, _)| {
+                    matches!(active.stage,
+                    airk_core::install_record::setup_recovery::active::Stage::PairPublished
+                    | airk_core::install_record::setup_recovery::active::Stage::RemovalApplied)
+                }))
+        {
+            // A closed receipt can be ahead of the active owner. The locked
+            // path verifies the receipt, roots and actual publication first.
             observation.closed = false;
         }
         plan::admit_resume(&observation, &operation, operation_sha256)
@@ -359,6 +368,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             &inventory,
             &request.operation,
             &image,
+            clock(),
         )? {
             let image = Setup::posix_quote(&pending.setup_image.display().to_string());
             let operation = Setup::posix_quote(&pending.operation.display().to_string());
@@ -472,11 +482,12 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     let abandoned = if predecessor.is_some() {
         None
     } else {
-        transaction::abandoned_owner(&pointer_path, &operation, clock())?
-            .filter(|(found, _)| found.removal || !unix_outer && !unix_plan && !removing)
+        transaction::abandoned_owner(&pointer_path, &operation, clock())?.filter(|(found, _)| {
+            found.removal || found.published() || !unix_outer && !unix_plan && !removing
+        })
     };
     let takeover = match abandoned {
-        Some((found, _)) if read_only => Some(found),
+        Some((found, _)) if read_only || found.published() => Some(found),
         Some(_) => transaction::supersede_abandoned(&pointer_path, &operation, clock())?,
         None => None,
     };
@@ -555,7 +566,14 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     } else {
         Vec::new()
     };
-    let owner = if read_only || has_retired_removal || adopting_active || detached.is_some() {
+    let owner = if read_only
+        || has_retired_removal
+        || adopting_active
+        || detached.is_some()
+        || takeover
+            .as_ref()
+            .is_some_and(transaction::Abandoned::published)
+    {
         None
     } else if unix_outer || removing {
         // Leave a prior settlement current until this removal passes preflight.
@@ -674,6 +692,41 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         return Ok(());
     }
     setup.operation_preflight()?;
+    #[cfg(windows)]
+    if request.mode == SetupMode::Prepare
+        && setup.operation.requested_by == "inno"
+        && setup.owner.is_some()
+        && !setup.receipt.reached(SetupPhase::Placed)
+    {
+        in_place::verify_interrupted_inno_destinations(&setup)?;
+    }
+    if !read_only
+        && request.mode == SetupMode::Complete
+        && setup.receipt.closed
+        && setup.receipt.failure.is_none()
+        && let Some(owner) = &setup.owner
+        && let Some(receipt) = owner.unsettled_completion_receipt(&pointer_path)?
+    {
+        if !removing {
+            setup.verify_payload()?;
+        }
+        setup
+            .owner
+            .as_mut()
+            .context("setup owner missing")?
+            .settle(&receipt)?;
+        files::remove_replacement_notice()?;
+        leftovers::publish(
+            request
+                .operation
+                .parent()
+                .context("operation folder missing")?,
+            &receipt.leftovers,
+            Path::new(&files_receipt_path(&state, receipt.operation_id)),
+        )?;
+        print_setup_result(&state, &receipt);
+        return Ok(());
+    }
     let mut retained_notices = kept
         .as_ref()
         .map_or_else(Vec::new, |kept| kept.notices.clone());
@@ -842,8 +895,21 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 "payload_inventory_mismatch: removal inventory differs from the original completed setup"
             );
         }
-        let candidate = if removing {
+        if removing {
             setup.preflight_removal()?;
+        }
+        if setup
+            .takeover
+            .as_ref()
+            .is_some_and(transaction::Abandoned::published)
+        {
+            ensure!(
+                transaction::supersede_abandoned(&pointer_path, &setup.operation, clock())?
+                    .is_some(),
+                "the failed published setup changed before recovery"
+            );
+        }
+        let candidate = if removing {
             ensure!(
                 transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
                 "setup_owner_refused: removal owner changed during preflight"
@@ -1021,23 +1087,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         unix_replacement::show_completion(&setup);
         return Ok(());
     }
-    let status = if setup.receipt.closed {
-        "complete"
-    } else {
-        "awaiting_placement"
-    };
-    println!(
-        "{}",
-        json!({
-            "schema": "airk-setup-result/1",
-            "operation_id": setup.receipt.operation_id,
-            "kind": setup.receipt.kind,
-            "status": status,
-            "receipt": files_receipt_path(&state, setup.receipt.operation_id),
-            "retired": setup.receipt.retired.len(),
-            "leftovers": setup.receipt.leftovers,
-        })
-    );
+    print_setup_result(&state, &setup.receipt);
     match setup.readiness.take() {
         Some((code, message)) => {
             if code == "login_startup_failed"
@@ -1061,6 +1111,26 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         }
         None => Ok(()),
     }
+}
+
+fn print_setup_result(state: &Path, receipt: &SetupReceipt) {
+    let status = if receipt.closed {
+        "complete"
+    } else {
+        "awaiting_placement"
+    };
+    println!(
+        "{}",
+        json!({
+            "schema": "airk-setup-result/1",
+            "operation_id": receipt.operation_id,
+            "kind": receipt.kind,
+            "status": status,
+            "receipt": files_receipt_path(state, receipt.operation_id),
+            "retired": receipt.retired.len(),
+            "leftovers": receipt.leftovers,
+        })
+    );
 }
 
 fn files_receipt_path(state: &Path, operation_id: Incarnation) -> String {
@@ -3307,7 +3377,20 @@ impl Setup {
                 && !self.takeover.as_ref().is_some_and(|found| found.removal)
                 && let Some(removal) = transaction::pending_removal(&files::pointer_path()?)?
             {
-                blockers.push(format!("clean_break_removal_incomplete: resume the original removal {removal} before installing again."));
+                let guidance = transaction::read_active(&files::pointer_path()?)?
+                    .filter(|(active, _)| active.operation.operation_id == removal)
+                    .map_or_else(
+                        || "Run the AIRK uninstaller again.".into(),
+                        |(active, _)| active.unfinished_guidance(),
+                    );
+                #[cfg(windows)]
+                let guidance = match transaction::Owner::observe(&files::pointer_path()?)? {
+                    Some(owner) if owner.active.operation.operation_id == removal => {
+                        owner.unfinished_refusal().to_string()
+                    }
+                    _ => guidance,
+                };
+                blockers.push(format!("clean_break_removal_incomplete: original removal {removal} is still pending. {guidance}"));
             } else if let Err(problem) = placement {
                 blockers.push(format!("{problem:#}"));
             }

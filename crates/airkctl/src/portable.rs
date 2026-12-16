@@ -10,7 +10,7 @@ use airk_core::{
         Acknowledgements, IndexDeletion, Locations, MAX_SETUP_OPERATION_LIFETIME_MS, OperationKind,
         PORTABLE_RUNTIME_DIR, SETUP_OPERATION_SCHEMA, SetupOperation, SetupOptions, canonical,
         payload_inventory::{INVENTORY_FILE, MAX_INVENTORY_BYTES, PayloadInventory},
-        setup_recovery::{MAX_RECOVERY_BYTES, active::ActiveSetup},
+        setup_recovery::active::ActiveSetup,
     },
     runtime_metadata::{MAX_RUNTIME_METADATA_BYTES, SplitRuntimeMetadata},
 };
@@ -406,23 +406,62 @@ fn invoke_plan(airk: &Path, operation: &Path) -> Result<()> {
     Ok(())
 }
 
-// This is a location and startup hint for the operation request. The setup
-// role independently checks the receipt, live roots and formats under its lock.
-fn active_setup(pointer: &Path) -> Result<Option<ActiveSetup>> {
-    let authority = pointer.parent().context("pointer parent missing")?;
-    let name = "active-setup.json";
-    if !authority.join(name).try_exists()? {
-        return Ok(None);
-    }
-    let Some(bytes) = airk_ipc::private_record::read_private(authority, name, MAX_RECOVERY_BYTES)?
-    else {
-        return Ok(None);
+fn matching_portable_operation(active: &ActiveSetup, program: &Path, options: &Options) -> bool {
+    use airk_core::install_record::setup_recovery::active::{Stage, Target};
+    let operation = &active.operation;
+    let same = |left: &Path, right: &Path| {
+        left == right
+            || left
+                .canonicalize()
+                .ok()
+                .zip(right.canonicalize().ok())
+                .is_some_and(|(left, right)| left == right)
     };
-    let active: ActiveSetup = serde_json::from_slice(&bytes)
-        .context("cannot read the airk-active-setup/1 kept installation metadata")?;
-    let active = ActiveSetup::decode(&bytes, &active.operation)
-        .map_err(|error| anyhow::anyhow!("airk-active-setup/1: {}", error.code()))?;
-    Ok(Some(active))
+    active.stage != Stage::Settled
+        && matches!(active.target, Target::Place { .. })
+        && operation.requested_by == "airkctl-portable"
+        && same(program, Path::new(&operation.locations.program))
+        && operation.options.skip_path_alias_check == options.skip_path_alias_check
+        && [
+            (&options.data, &operation.locations.data),
+            (&options.state, &operation.locations.state),
+            (&options.cache, &operation.locations.cache),
+            (&options.logs, &operation.locations.logs),
+        ]
+        .into_iter()
+        .all(|(selected, original)| {
+            selected
+                .as_deref()
+                .is_none_or(|path| same(path, Path::new(original)))
+        })
+}
+
+fn portable_operation_request(pointer: &Path, active: &ActiveSetup) -> Result<PathBuf> {
+    let authority = pointer.parent().context("pointer parent missing")?;
+    let authority_pin = OpenedDirectory::open(authority)?;
+    airk_ipc::endpoint::require_private_directory_handle(authority_pin.as_file())?;
+    ensure!(
+        active
+            .authority_root
+            .matches_live(&native_identity(&authority_pin)?),
+        "setup authority changed"
+    );
+    let operations = authority.join("operations");
+    airk_ipc::endpoint::prepare_root(&operations)?;
+    let folder = operations.join(active.operation.operation_id.to_string());
+    airk_ipc::endpoint::prepare_root(&folder)?;
+    let held = OpenedDirectory::open(&folder)?;
+    let name = "operation-request.json";
+    let bound = airk_core::install_record::MAX_SETUP_OPERATION_BYTES;
+    let raw = canonical(&active.operation);
+    match airk_ipc::private_record::read_private_at(&held, name, bound)? {
+        Some(saved) => ensure!(saved == raw, "the original portable setup request changed"),
+        None => {
+            airk_ipc::private_record::write_private_at(&held, name, &raw, bound, false)?;
+            held.sync_all()?;
+        }
+    }
+    Ok(folder.join(name))
 }
 
 pub(crate) fn setup(
@@ -445,6 +484,14 @@ pub(crate) fn setup(
             options.program.clone().context("--program is required")?,
         )?;
         let pointer = install::pointer_path()?;
+        let active = airk_ipc::install_reader::active_owner(&pointer)?;
+        if let Some(owner) = &active
+            && matching_portable_operation(owner, &program, &options)
+        {
+            let path = portable_operation_request(&pointer, owner)?;
+            recovery = Some(path.clone());
+            return resume(&path, &mut effects_possible, &mut process_id, &mut original);
+        }
         let existing = airk_ipc::install_reader::read_metadata(&pointer)
             .map_err(|(code, message)| anyhow::anyhow!("{code}: {message}"))?;
         if let Some(current) = &existing {
@@ -465,13 +512,13 @@ pub(crate) fn setup(
             &allowed,
             &inventory_path,
         )?;
-        let active = if existing.is_none() {
-            active_setup(&pointer)?
+        let selected = existing.as_ref().map(|image| &image.record.locations);
+        let kept_owner = if existing.is_none() {
+            active.as_ref()
         } else {
             None
         };
-        let selected = existing.as_ref().map(|image| &image.record.locations);
-        let (locations, adopting) = setup_locations(&options, selected, active.as_ref(), &pointer)?;
+        let (locations, adopting) = setup_locations(&options, selected, kept_owner, &pointer)?;
         if let Some(current) = &existing {
             ensure!(
                 locations.retained_paths() == current.record.locations.retained_paths(),
@@ -878,7 +925,11 @@ fn resume(
         digest(&bytes) == operation.payload_inventory_sha256,
         "original operation inventory changed"
     );
-    if let Some(observation) = successful {
+    if let Some(observation) = successful
+        && active
+            .as_ref()
+            .is_none_or(|owner| owner.stage == Stage::Settled)
+    {
         return Ok(observation);
     }
     if let Some(owner) = &active {

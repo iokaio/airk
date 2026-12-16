@@ -77,6 +77,10 @@ pub(super) struct Abandoned {
 }
 
 impl Abandoned {
+    pub fn published(&self) -> bool {
+        self.stage == Stage::PairPublished
+    }
+
     pub fn describe(&self) -> String {
         format!(
             "earlier {} {} {} at stage {:?}",
@@ -121,6 +125,7 @@ pub(super) fn abandoned_owner(
     // A Unix replacement enters custody before it drains the old installation.
     // Its original request remains recoverable even if staging was interrupted.
     if let Target::Place { publication } = &active.target
+        && active.stage != Stage::PairPublished
         && publication
             .prior
             .as_ref()
@@ -135,10 +140,21 @@ pub(super) fn abandoned_owner(
         &active.operation.operation_id,
     );
     let observed = receipt.as_ref().ok().and_then(Option::as_ref);
-    if active.stage == Stage::PairPublished
-        && observed.is_some_and(|receipt| active.validate_completion(receipt).is_ok())
-    {
-        return Ok(None);
+    if active.stage == Stage::PairPublished {
+        if !observed.is_some_and(|receipt| active.validate_failed_publication(receipt).is_ok())
+            || observed.is_some_and(|receipt| active.validate_completion(receipt).is_ok())
+        {
+            return Ok(None);
+        }
+        let owner = Owner::observe_record(pointer, active.clone())?;
+        let installed = owner
+            .existing(pointer)?
+            .context("published setup candidate is missing")?;
+        ensure!(
+            image(&installed) == *owner.candidate()?,
+            "published setup candidate changed"
+        );
+        super::verify_existing(pointer)?;
     }
     let failed = observed.is_some_and(|receipt| {
         receipt.closed
@@ -157,7 +173,10 @@ pub(super) fn abandoned_owner(
             );
             Owner::observe_record(pointer, active.clone())?.require_unstarted_removal(pointer)
         };
-        unchanged().context("removal_ownership_unproven: AIRK cannot verify that the earlier removal left the installation unchanged. Finish that removal using its original request")?;
+        unchanged().with_context(|| format!(
+            "removal_ownership_unproven: AIRK cannot verify that the earlier removal left the installation unchanged. {}",
+            active.unfinished_guidance()
+        ))?;
     }
     Ok(Some((
         Abandoned {
@@ -315,7 +334,9 @@ pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
         owner.existing(pointer)?;
         return Ok(false);
     }
-    if owner.login_completion_receipt(pointer)?.is_some() {
+    if owner.active.stage == Stage::PairPublished
+        && owner.unsettled_completion_receipt(pointer)?.is_some()
+    {
         return Ok(false);
     }
     if let Some(refusal) = owner.active.start_refusal() {
@@ -698,7 +719,7 @@ impl KeptRemoval {
     }
 }
 
-fn read_active(pointer: &Path) -> Result<Option<(ActiveSetup, Vec<u8>)>> {
+pub(super) fn read_active(pointer: &Path) -> Result<Option<(ActiveSetup, Vec<u8>)>> {
     let Some(bytes) = optional(&pointer.with_file_name(ACTIVE_FILE), MAX_RECOVERY_BYTES)? else {
         return Ok(None);
     };
@@ -890,7 +911,7 @@ impl Owner {
             return Ok(None);
         };
         if owner.active.operation != *operation
-            && let Some(receipt) = owner.login_completion_receipt(pointer)?
+            && let Some(receipt) = owner.unsettled_completion_receipt(pointer)?
         {
             if archive {
                 owner.settle(&receipt)?;
@@ -919,16 +940,19 @@ impl Owner {
             self.active.operation.operation_id,
             self.active.unfinished_guidance(),
         );
-        if let Target::Remove { installation } = &self.active.target
-            && installation.record.installed_by.installer
-                == airk_core::install_record::Installer::Inno
-        {
-            anyhow::anyhow!(
-                "{guidance} Look for the original resume command in wrapper-outcome.txt in the earlier airk-setup-recovery-* folder under %LOCALAPPDATA%."
+        #[cfg(windows)]
+        if self.active.operation.requested_by == "inno"
+            && let Ok(Some((request, _))) = super::inno::retained_request(
+                &self.folder.join("current.json"),
+                &self.active.operation,
             )
-        } else {
-            anyhow::anyhow!("{guidance}")
+        {
+            return anyhow::anyhow!(
+                "{guidance} The verified original request is at {}.",
+                request.display()
+            );
         }
+        anyhow::anyhow!("{guidance}")
     }
 
     pub fn admit(
@@ -1358,10 +1382,16 @@ impl Owner {
         bail!("setup_owner_refused: retained root is not pinned")
     }
 
-    /// A legacy published placement whose only failure was login registration.
-    /// Reconcile the actual pair before treating the operation as complete.
-    pub(super) fn login_completion_receipt(&self, pointer: &Path) -> Result<Option<SetupReceipt>> {
-        if self.active.stage != Stage::PairPublished {
+    /// Reconcile a terminal receipt whose owner did not reach settlement.
+    /// The live publication or removal boundary must agree with the receipt.
+    pub(super) fn unsettled_completion_receipt(
+        &self,
+        pointer: &Path,
+    ) -> Result<Option<SetupReceipt>> {
+        if !matches!(
+            self.active.stage,
+            Stage::PairPublished | Stage::RemovalApplied
+        ) {
             return Ok(None);
         }
         let receipt = files::read_receipt(
@@ -1373,14 +1403,30 @@ impl Owner {
         else {
             return Ok(None);
         };
-        let actual = self
-            .existing(pointer)?
-            .context("completed placement is missing")?;
-        let expected = self.candidate()?;
-        ensure!(
-            actual.record == expected.record && actual.pointer == expected.pointer,
-            "setup_owner_refused: completed placement changed"
-        );
+        match &self.active.target {
+            Target::Place { publication } => {
+                let actual = self
+                    .existing(pointer)?
+                    .context("completed placement is missing")?;
+                ensure!(
+                    actual.record == publication.candidate.record
+                        && actual.pointer == publication.candidate.pointer,
+                    "setup_owner_refused: completed placement changed"
+                );
+                super::verify_existing(pointer)?;
+            }
+            Target::Remove { installation } => {
+                ensure!(
+                    optional(pointer, MAX_POINTER_BYTES)?.is_none()
+                        && optional(
+                            &Path::new(&installation.pointer.program).join(RECORD_FILE),
+                            MAX_RECORD_BYTES
+                        )?
+                        .is_none(),
+                    "setup_owner_refused: completed removal still has installation records"
+                );
+            }
+        }
         Ok(Some(receipt))
     }
 
@@ -1691,7 +1737,7 @@ pub(super) fn approved_inventory(
     pointer: &Path,
     installed: &Installed,
 ) -> Result<Option<airk_core::identity::Sha256Digest>> {
-    airk_ipc::install_reader::completed_inventory(pointer, &image(installed))
+    airk_ipc::install_reader::setup_inventory(pointer, &image(installed))
 }
 
 fn private_child(parent: &OpenedDirectory, name: &str) -> Result<OpenedDirectory> {
@@ -1788,7 +1834,9 @@ pub(super) fn ordinary_management_allowed(pointer: &Path) -> Result<()> {
         owner.settled_receipt(pointer)?;
         return Ok(());
     }
-    if owner.login_completion_receipt(pointer)?.is_some() {
+    if owner.active.stage == Stage::PairPublished
+        && owner.unsettled_completion_receipt(pointer)?.is_some()
+    {
         return Ok(());
     }
     Err(owner.unfinished_refusal())

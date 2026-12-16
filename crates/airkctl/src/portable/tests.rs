@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+#[cfg(windows)]
+use airk_core::install_record::setup_recovery::MAX_RECOVERY_BYTES;
 
 #[test]
 fn portable_operation_has_explicit_ownership_and_no_os_integration() {
@@ -165,6 +167,44 @@ fn portable_explicit_locations_can_select_an_archived_keep() {
     let (selected, adopting) = setup_locations(&options, None, None, &pointer).unwrap();
     assert!(!adopting);
     assert_ne!(selected.retained_paths(), original.retained_paths());
+}
+
+#[test]
+fn portable_rebuilds_the_exact_owned_request_for_the_same_command() -> Result<()> {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/setup_active_2.json"
+    ))?;
+    let row = fixture["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "admitted")
+        .unwrap();
+    let mut active: ActiveSetup = serde_json::from_str(row["text"].as_str().unwrap())?;
+    let root = airk_ipc::test_support::PrivateTempDir::new()?;
+    let pointer = root.path().join("current.json");
+    active.authority_root = native_identity(&OpenedDirectory::open(root.path())?)?;
+    active.operation.requested_by = "airkctl-portable".into();
+    active.operation.options.skip_path_alias_check = false;
+    let program = PathBuf::from(&active.operation.locations.program);
+    let mut options = Options {
+        program: Some(program.clone()),
+        resume: None,
+        data: None,
+        state: None,
+        cache: None,
+        logs: None,
+        skip_path_alias_check: false,
+    };
+    assert!(matching_portable_operation(&active, &program, &options));
+    let request = portable_operation_request(&pointer, &active)?;
+    assert_eq!(std::fs::read(&request)?, canonical(&active.operation));
+    std::fs::remove_file(&request)?;
+    assert_eq!(portable_operation_request(&pointer, &active)?, request);
+    assert_eq!(std::fs::read(request)?, canonical(&active.operation));
+    options.state = Some(root.path().join("another-state"));
+    assert!(!matching_portable_operation(&active, &program, &options));
+    Ok(())
 }
 
 #[test]

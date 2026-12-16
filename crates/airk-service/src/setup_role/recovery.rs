@@ -18,6 +18,8 @@ pub enum RecoveryField {
     Start,
     PlacementRequired,
     CompletionRequired,
+    MatchingInnoRequest,
+    RemovalPristine,
     WrapperLockName,
     WrapperLockHandle,
     WrapperLeaseHeld,
@@ -39,6 +41,8 @@ impl std::str::FromStr for RecoveryField {
             "start" => Self::Start,
             "placement-required" => Self::PlacementRequired,
             "completion-required" => Self::CompletionRequired,
+            "matching-inno-request" => Self::MatchingInnoRequest,
+            "removal-pristine" => Self::RemovalPristine,
             "wrapper-lock-name" => Self::WrapperLockName,
             "wrapper-lock-handle" => Self::WrapperLockHandle,
             "wrapper-lease-held" => Self::WrapperLeaseHeld,
@@ -62,6 +66,8 @@ impl RecoveryField {
             Self::Start => "start",
             Self::PlacementRequired => "placement-required",
             Self::CompletionRequired => "completion-required",
+            Self::MatchingInnoRequest => "matching-inno-request",
+            Self::RemovalPristine => "removal-pristine",
             Self::WrapperLockName => "wrapper-lock-name",
             Self::WrapperLockHandle => "wrapper-lock-handle",
             Self::WrapperLeaseHeld => "wrapper-lease-held",
@@ -97,7 +103,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     {
         if current.active.stage == Stage::Settled {
             current.settled_receipt(&pointer)?;
-        } else if current.login_completion_receipt(&pointer)?.is_none() {
+        } else if current.unsettled_completion_receipt(&pointer)?.is_none() {
             return Err(current.unfinished_refusal());
         }
         owner = None;
@@ -187,25 +193,118 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     })
 }
 
-fn completed(setup: &Setup) -> Result<bool> {
+fn completed(setup: &mut Setup) -> Result<bool> {
     let Some(owner) = &setup.owner else {
         return Ok(false);
     };
-    if owner.active.stage != Stage::Settled {
-        return Ok(false);
-    }
-    owner.settled_receipt(&files::pointer_path()?)?;
+    let pointer = files::pointer_path()?;
+    let reconciled = if owner.active.stage == Stage::Settled {
+        owner.settled_receipt(&pointer)?;
+        None
+    } else {
+        let Some(receipt) = owner
+            .unsettled_completion_receipt(&pointer)?
+            .filter(|receipt| receipt.failure.is_none())
+        else {
+            return Ok(false);
+        };
+        Some(receipt)
+    };
     if !plan::removes(setup.operation.kind) {
-        // The payload inventory binds both executables; the split payload
-        // carries no `airk-runtime.json`.
         setup.verify_payload()?;
+    }
+    if let Some(receipt) = reconciled {
+        setup
+            .owner
+            .as_mut()
+            .context("setup owner missing")?
+            .settle(&receipt)?;
     }
     Ok(true)
 }
 
+/// Recreate the original request from its admitted owner, under a fresh
+/// wrapper folder that already holds the exact original package inventory.
+fn matching_inno_request(request: &SetupRequest, clock: Clock) -> Result<String> {
+    ensure!(cfg!(windows), "Inno recovery requires Windows");
+    let incoming = SetupOperation::decode(&files::read_operation(&request.operation)?, clock())
+        .map_err(|error| anyhow::anyhow!("setup_operation_refused: {}", error.code()))?;
+    ensure!(
+        incoming.requested_by == "inno",
+        "an Inno operation is required"
+    );
+    let pointer = files::pointer_path()?;
+    let Some((active, _)) = transaction::read_active(&pointer)? else {
+        return Ok(String::new());
+    };
+    let original = &active.operation;
+    let removing = plan::removes(incoming.kind);
+    if (active.stage == Stage::Settled && !removing)
+        || original.requested_by != "inno"
+        || plan::removes(original.kind) != removing
+        || original.locations != incoming.locations
+        || original.payload_inventory_sha256 != incoming.payload_inventory_sha256
+    {
+        return Ok(String::new());
+    }
+    let folder = request
+        .operation
+        .parent()
+        .context("operation folder missing")?;
+    let inventory = files::read_inventory(
+        &folder.join(INVENTORY_FILE),
+        original.payload_inventory_sha256,
+    )?;
+    let (image, digest) = own_image()?;
+    authorize_image(
+        &incoming,
+        &inventory,
+        None,
+        SetupMode::Plan,
+        &image,
+        digest,
+        false,
+    )?;
+    let _owner = transaction::Owner::observe(&pointer)?.context("original setup disappeared")?;
+    let custody = airk_process::directory::OpenedDirectory::open(folder)?;
+    let name = "operation-request.json";
+    let raw = canonical(original);
+    let bound = airk_core::install_record::MAX_SETUP_OPERATION_BYTES;
+    match airk_ipc::private_record::read_private_at(&custody, name, bound)? {
+        Some(saved) => ensure!(saved == raw, "the original Inno recovery request changed"),
+        None => {
+            airk_ipc::private_record::write_private_at(&custody, name, &raw, bound, false)?;
+            custody.sync_all()?;
+        }
+    }
+    let path = folder.join(name);
+    if removing && incoming.options.delete_indexes != original.options.delete_indexes {
+        bail!(
+            "The active uninstall has a different deletion choice. Continue it with the exact request at {}.",
+            super::display_path(&path)
+        );
+    }
+    Ok(path
+        .to_str()
+        .context("non-UTF-8 recovery request path")?
+        .into())
+}
+
 pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -> Result<()> {
     let _lock = files::lock()?;
-    let setup = review(request, clock)?;
+    if field == RecoveryField::MatchingInnoRequest {
+        let path = matching_inno_request(request, clock)?;
+        files::write_owner_file(
+            request
+                .operation
+                .parent()
+                .context("operation folder missing")?,
+            "recovery-matching-inno-request.txt",
+            path.as_bytes(),
+        )?;
+        return Ok(());
+    }
+    let mut setup = review(request, clock)?;
     let folder = airk_process::directory::OpenedDirectory::open(
         request
             .operation
@@ -241,7 +340,21 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
                 "true".into()
             }
         }
-        RecoveryField::CompletionRequired => (!completed(&setup)?).to_string(),
+        RecoveryField::CompletionRequired => (!completed(&mut setup)?).to_string(),
+        RecoveryField::MatchingInnoRequest => {
+            unreachable!("resolved before exact-operation review")
+        }
+        RecoveryField::RemovalPristine => (plan::removes(setup.operation.kind)
+            && setup
+                .owner
+                .as_ref()
+                .is_none_or(|owner| owner.active.stage == Stage::Admitted)
+            && transaction::removal_receipt_before_effects(
+                &setup.operation,
+                Some(&setup.receipt),
+                false,
+            ))
+        .to_string(),
         RecoveryField::WrapperLockName => wrapper_lease::name()?,
         RecoveryField::WrapperLockHandle => wrapper_lease::windows_handle()?.to_string(),
         RecoveryField::WrapperLeaseHeld => wrapper_lease::inherited()?.to_string(),

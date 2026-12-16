@@ -189,6 +189,37 @@ pub fn matching_keep(
     Ok(Some(result))
 }
 
+/// Locate the canonical active operation under this installation authority.
+pub fn active_owner(pointer: &Path) -> Result<Option<ActiveSetup>> {
+    let folder = pointer
+        .parent()
+        .context("install authority parent missing")?;
+    let authority = match OpenedDirectory::open(folder) {
+        Ok(authority) => authority,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    crate::endpoint::require_private_directory_handle(authority.as_file())?;
+    let Some(raw) = crate::private_record::read_private_at(
+        &authority,
+        "active-setup.json",
+        MAX_RECOVERY_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    let preview: ActiveSetup = serde_json::from_slice(&raw)?;
+    let active = ActiveSetup::decode(&raw, &preview.operation)
+        .map_err(|error| anyhow::anyhow!("invalid active setup: {}", error.code()))?;
+    ensure!(
+        active
+            .authority_root
+            .matches_live(&authority_identity(&authority)?),
+        "setup authority changed"
+    );
+    Ok(Some(active))
+}
+
 /// Why an unfinished setup of this user refuses an ordinary start. The detached
 /// service has no terminal, so its client reads the reason here. `control` limits the
 /// answer to the installation that the client starts. This explains and admits nothing.
@@ -241,6 +272,20 @@ pub fn completed_inventory(
     pointer: &Path,
     image: &InstallationImage,
 ) -> Result<Option<Sha256Digest>> {
+    inventory_proof(pointer, image, false)
+}
+
+/// A verified replacement or removal can use the exact inventory of a
+/// published candidate whose startup or finalization failed.
+pub fn setup_inventory(pointer: &Path, image: &InstallationImage) -> Result<Option<Sha256Digest>> {
+    inventory_proof(pointer, image, true)
+}
+
+fn inventory_proof(
+    pointer: &Path,
+    image: &InstallationImage,
+    allow_failed: bool,
+) -> Result<Option<Sha256Digest>> {
     image
         .validate()
         .map_err(|error| anyhow::anyhow!("invalid I4 image: {}", error.code()))?;
@@ -277,6 +322,18 @@ pub fn completed_inventory(
                 );
                 candidates.push(active);
             }
+            if allow_failed
+                && candidates.is_empty()
+                && let Some(active) = superseded_publication(
+                    &history,
+                    pointer
+                        .parent()
+                        .context("install authority parent missing")?,
+                    image.record.installed_by.operation_id,
+                )?
+            {
+                candidates.push(active);
+            }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -296,6 +353,9 @@ pub fn completed_inventory(
             "completed private history names another I4 image"
         );
         let completion = setup_receipt(&active).and_then(|receipt| {
+            if allow_failed && active.validate_failed_publication(&receipt).is_ok() {
+                return Ok(());
+            }
             active
                 .validate_completion(&receipt)
                 .map_err(|error| anyhow::anyhow!("original setup incomplete: {}", error.code()))
@@ -319,6 +379,47 @@ pub fn completed_inventory(
         approved = Some(digest);
     }
     Ok(approved)
+}
+
+fn superseded_publication(
+    history: &OpenedDirectory,
+    authority_path: &Path,
+    operation_id: Incarnation,
+) -> Result<Option<ActiveSetup>> {
+    use sha2::{Digest, Sha256};
+    let folder = match history.open_child(OsStr::new("superseded")) {
+        Ok(folder) => folder,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    crate::endpoint::require_private_directory_handle(folder.as_file())?;
+    let prefix = format!("{operation_id}-");
+    let mut found = None;
+    for (index, entry) in
+        std::fs::read_dir(authority_path.join(HISTORY).join("superseded"))?.enumerate()
+    {
+        ensure!(index < 8192, "too many superseded setup records");
+        let name = entry?.file_name();
+        let Some(name) = name.to_str().filter(|name| name.starts_with(&prefix)) else {
+            continue;
+        };
+        let raw = crate::private_record::read_private_at(&folder, name, MAX_RECOVERY_BYTES)?
+            .context("superseded setup record disappeared")?;
+        let preview: ActiveSetup = serde_json::from_slice(&raw)?;
+        let active = ActiveSetup::decode(&raw, &preview.operation)
+            .map_err(|error| anyhow::anyhow!("invalid superseded setup: {}", error.code()))?;
+        let digest = Sha256Digest::from_bytes(Sha256::digest(&raw).into());
+        ensure!(
+            active.operation.operation_id == operation_id
+                && name == format!("{prefix}{digest}.json"),
+            "superseded setup record changed"
+        );
+        if active.stage == Stage::PairPublished {
+            ensure!(found.is_none(), "conflicting superseded setup records");
+            found = Some(active);
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

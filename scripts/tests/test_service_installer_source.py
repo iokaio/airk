@@ -240,6 +240,19 @@ class ServiceInstallerSource(unittest.TestCase):
         flags = text[text.index("function UninstallFlag"):text.index("function ChooseUninstallData")]
         self.assertIn("if Result or (CompareText(Arg, Name + '=1') <> 0) then", flags)
 
+    def test_same_package_setup_discovers_original_operation_before_placement(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertLess(plan.index("--recovery-field matching-inno-request"),
+                        plan.index("RecoveryOperation := ReadText"))
+        self.assertIn("Setup will continue the previous AIRK operation using ", plan)
+        start = text.index("function PrepareToInstall")
+        prepare = text[start:text.index("\nend;", start)]
+        self.assertLess(prepare.index("if not LoadPlan(Text)"),
+                        prepare.index("SetupOperation := RecoveryOperation;"))
+        self.assertLess(prepare.index("SetupOperation := RecoveryOperation;"),
+                        prepare.index("SetupOperation := WriteOperation(PlacementKind"))
+
     def test_fresh_setup_waits_for_windows_registration_cleanup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)
@@ -264,7 +277,8 @@ class ServiceInstallerSource(unittest.TestCase):
         match = prepare.index("if not RetiredRegistrationMatches")
         self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)", ordinary), match)
         self.assertLess(prepare.index("SetupOperation, '--plan'", ordinary), match)
-        self.assertLess(match, prepare.index("RegDeleteKeyIncludingSubkeys(HKCU, AppKey)"))
+        self.assertLess(match, prepare.index("if not DeleteRetiredRegistration"))
+        self.assertIn("Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);", retired)
         self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
         self.assertIn("ExpandConstant('{app}')", registration)
 
@@ -342,7 +356,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(page.index("if WizardSilent then Exit;"), page.index("MsgBox("))
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        self.assertRegex(prepare, r"if WizardSilent then begin\s+if not LoadPlan\(Text\)")
+        self.assertRegex(prepare, r"if WizardSilent and \(RecoveryOperation = ''\) then begin\s+if not LoadPlan\(Text\)")
 
     def test_leftovers_use_a_scrollable_summary_and_reachable_ok(self):
         text = SCRIPT.read_text(encoding="utf-8")

@@ -133,6 +133,16 @@ is deleted when the receipt closes. A failure closes the receipt with
 
 ### Private transaction custody and recovery
 
+A current same-package Windows wrapper or matching portable command can
+reconstruct the canonical request from its private active owner. Recovery
+uses the original locations, options, inventory, admission time and phases.
+Interrupted Windows placement accepts files that match the old inventory
+or the resumed package and refuses changed content by name. A successful
+terminal receipt can settle its owner after the published installation or
+removal is reverified. A closed failed publication can supply its exact
+inventory to a verified upgrade, repair or uninstall. An admitted removal
+keeps its original deletion consent.
+
 The reviewed Core `setup_recovery::active::ActiveSetup` is the durable owner
 beside the fixed pointer. Setup holds the native installation lock before
 loading it. Another operation cannot replace an unsettled owner, including

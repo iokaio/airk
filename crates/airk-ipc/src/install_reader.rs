@@ -12,8 +12,8 @@ use std::{
 
 mod history;
 pub use history::{
-    KeepRecord, completed_inventory, keep_locations, matching_keep, same_retained_locations,
-    start_refusal,
+    KeepRecord, active_owner, completed_inventory, keep_locations, matching_keep,
+    same_retained_locations, setup_inventory, start_refusal,
 };
 
 /// A verified installation.

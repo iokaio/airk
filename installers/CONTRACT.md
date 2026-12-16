@@ -109,6 +109,14 @@ the other kind must be uninstalled before setup can proceed.
 
 ## Original-operation wrapper recovery
 
+The current Windows wrapper checks its private active owner when rerun with
+the same package and original folders. The native role reconstructs the
+exact request before the wrapper resumes. A current uninstaller that can
+access its verified service image makes the same check during removal.
+The CLI keeps its verified removal runtime alongside the installation
+authority and reuses the saved deletion choice. Explicit original-request
+recovery remains available.
+
 Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
 
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.

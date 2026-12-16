@@ -3819,6 +3819,11 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             if !yes {
                 return usage(cx, "service uninstall requires --yes to confirm removal");
             }
+            match crate::uninstall::resume_started(purge_indexes) {
+                Ok(Some(value)) => return json_line(cx, &value),
+                Ok(None) => {}
+                Err(line) => return fail(cx, &line),
+            }
             let verified = match installed(cx) {
                 Ok(verified) => verified,
                 Err(code) => return code,

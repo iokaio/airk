@@ -50,6 +50,9 @@ fn file_digest(path: &Path) -> Result<Sha256Digest, ErrorLine> {
     let mut hash = Sha256::new();
     let mut file = std::fs::File::open(path)
         .map_err(|error| failed(format!("{}: {error}", path.display())))?;
+    #[cfg(windows)]
+    airk_process::directory::require_default_stream(path, &file)
+        .map_err(|error| failed(format!("{}: {error:#}", path.display())))?;
     std::io::copy(&mut file, &mut hash).map_err(|error| failed(error.to_string()))?;
     Ok(Sha256Digest::from_bytes(hash.finalize().into()))
 }
@@ -125,6 +128,148 @@ fn spawn_setup(airk: &Path, operation: &Path) -> Result<u32, ErrorLine> {
 
 /// Hand the uninstall of the verified installation to setup and return what
 /// was started.
+/// Show or resume an admitted CLI removal before trying to discover a live
+/// installation. The program pointer may already have been removed.
+pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
+    use airk_core::install_record::{
+        MAX_SETUP_OPERATION_BYTES,
+        payload_inventory::{INVENTORY_FILE, MAX_INVENTORY_BYTES, PayloadInventory},
+        setup_recovery::active::{Stage, Target},
+    };
+    let pointer = crate::install::pointer_path().map_err(|error| failed(error.to_string()))?;
+    let Some(active) = airk_ipc::install_reader::active_owner(&pointer)
+        .map_err(|error| failed(format!("{error:#}")))?
+    else {
+        return Ok(None);
+    };
+    let Target::Remove { installation } = &active.target else {
+        return Ok(None);
+    };
+    if !matches!(
+        active.stage,
+        Stage::Admitted | Stage::Prepared | Stage::RemovalApplied
+    ) || active.operation.requested_by != "airkctl"
+    {
+        return Ok(None);
+    }
+    let operation = &active.operation;
+    let name = format!("airk-setup-{}", operation.operation_id);
+    let durable = pointer
+        .parent()
+        .ok_or_else(|| failed("installation authority parent missing"))?
+        .join("removal-operations")
+        .join(&name);
+    let temporary = std::env::temp_dir().join(&name);
+    let folder = [durable, temporary]
+        .into_iter()
+        .find(|folder| folder.is_dir());
+    let Some(folder) = folder else {
+        return Err(failed(format!(
+            "admitted removal {} has no accessible recovery runtime in the installation authority or the temporary folder; restore its private recovery folder to continue",
+            operation.operation_id
+        )));
+    };
+    let held = airk_process::directory::OpenedDirectory::open(&folder).map_err(|error| {
+        failed(format!(
+            "removal recovery folder {}: {error}",
+            folder.display()
+        ))
+    })?;
+    airk_ipc::endpoint::require_private_directory_handle(held.as_file())
+        .map_err(|error| failed(format!("{error:#}")))?;
+    let read = |name: &str, limit| {
+        airk_ipc::private_record::read_private_at(&held, name, limit)
+            .map_err(|error| failed(format!("{name}: {error:#}")))
+    };
+    let exact = canonical(operation);
+    let original_name = "operation-request.json";
+    let path = folder.join(original_name);
+    match read(original_name, MAX_SETUP_OPERATION_BYTES)? {
+        Some(saved) if saved == exact => {}
+        Some(_) => {
+            return Err(recovery_error(
+                failed("original removal request changed"),
+                &path,
+            ));
+        }
+        None => {
+            airk_ipc::private_record::write_private_at(
+                &held,
+                original_name,
+                &exact,
+                MAX_SETUP_OPERATION_BYTES,
+                false,
+            )
+            .map_err(|error| failed(format!("restore original removal request: {error:#}")))?;
+            held.sync_all().map_err(|error| failed(error.to_string()))?;
+        }
+    }
+    let original_purge = operation.options.delete_indexes == IndexDeletion::Purge;
+    if purge != original_purge {
+        let flag = if original_purge {
+            " --purge-indexes"
+        } else {
+            ""
+        };
+        return Err(recovery_error(
+            failed(format!(
+                "continue the originally authorized removal with airk service uninstall --yes{flag}"
+            )),
+            &path,
+        ));
+    }
+    let inventory = read(INVENTORY_FILE, MAX_INVENTORY_BYTES)?
+        .ok_or_else(|| recovery_error(failed("original removal inventory is missing"), &path))?;
+    let inventory = PayloadInventory::decode(&inventory, operation.payload_inventory_sha256)
+        .map_err(|error| {
+            recovery_error(
+                failed(format!("invalid original removal inventory: {error:#}")),
+                &path,
+            )
+        })?;
+    let recovery = folder.join("recovery-program");
+    let executable = &installation.record.executables.airk;
+    let service = recovery.join(&executable.path);
+    airk_ipc::endpoint::require_owner_private(&service)
+        .map_err(|error| recovery_error(failed(format!("{error:#}")), &path))?;
+    airk_ipc::private_record::require_regular_unlinked(&service)
+        .map_err(|error| recovery_error(failed(format!("{error:#}")), &path))?;
+    if inventory.executables.airk != executable.path
+        || std::fs::metadata(&service)
+            .map_err(|error| failed(error.to_string()))?
+            .len()
+            != executable.bytes
+        || file_digest(&service)? != executable.sha256
+    {
+        return Err(recovery_error(
+            failed("retained removal image changed"),
+            &path,
+        ));
+    }
+    crate::install::platform_signature(&installation.record.signing, &[&service])
+        .map_err(|(code, message)| recovery_error(failed(format!("{code}: {message}")), &path))?;
+    let process = if uses_inno(installation.record.installed_by.installer, cfg!(windows)) {
+        let inno = custody::inno(
+            Path::new(&installation.pointer.program),
+            installation,
+            crate::install::platform_signature,
+        )
+        .map_err(|line| recovery_error(line, &path))?;
+        let launcher = inno.path.clone();
+        drop(inno);
+        spawn_inno(&launcher, &path, &service)
+    } else {
+        spawn_setup(&service, &path)
+    }
+    .map_err(|line| recovery_unknown(line, &path))?;
+    let receipt = Path::new(&operation.locations.state)
+        .join("setup")
+        .join(format!("{}.json", operation.operation_id));
+    Ok(Some(pending(
+        operation, &path, &recovery, process, &receipt,
+    )))
+}
+
 pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Value, ErrorLine> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
@@ -141,7 +286,7 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         pointer: verified.pointer.clone(),
         record: verified.record.clone(),
     };
-    let expected=airk_ipc::install_reader::completed_inventory(&crate::install::pointer_path().map_err(|error|failed(error.to_string()))?,&image)
+    let expected=airk_ipc::install_reader::setup_inventory(&crate::install::pointer_path().map_err(|error|failed(error.to_string()))?,&image)
         .map_err(|error|failed(format!("original completed inventory proof refused: {error:#}")))?
         .ok_or_else(||failed("full recovery custody requires completed private original inventory proof; legacy artifacts were preserved; use the verified original installer or manual removal guidance"))?;
     let (inventory_bytes, inventory) = custody::inventory(&program, verified)?;
@@ -336,7 +481,14 @@ fn recovery_parent() -> Result<PathBuf, ErrorLine> {
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         return Ok(fixture.recovery());
     }
-    std::env::temp_dir()
+    let pointer = crate::install::pointer_path().map_err(|error| failed(error.to_string()))?;
+    let parent = pointer
+        .parent()
+        .ok_or_else(|| failed("installation authority parent missing"))?
+        .join("removal-operations");
+    airk_ipc::endpoint::prepare_root(&parent)
+        .map_err(|error| failed(format!("recovery parent: {error:#}")))?;
+    parent
         .canonicalize()
         .map_err(|error| failed(format!("recovery parent: {error}")))
 }

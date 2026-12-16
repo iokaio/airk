@@ -198,7 +198,7 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "prepared",
             OperationKind::Upgrade,
             "inno",
-            "An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise use the original installer and its /AIRKOPERATION resume option for the request under %LOCALAPPDATA%\\airk-setup-recovery-*.",
+            "An AIRK upgrade is not finished. If the installer is still running, wait for it to finish. Otherwise run the same Windows installer again for the saved AIRK folders.",
         ),
         (
             "prepared",
@@ -216,7 +216,7 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "remove_prepared",
             OperationKind::Uninstall,
             "airkctl",
-            "An AIRK uninstall is not finished. If the uninstaller is still running, wait for it to finish. Otherwise resume the uninstall with its original request.",
+            "An AIRK uninstall is not finished. If the uninstaller is still running, wait for it to finish. Otherwise run the AIRK uninstaller again to continue the saved removal.",
         ),
     ] {
         let mut owner = active(name);

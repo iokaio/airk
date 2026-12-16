@@ -496,6 +496,7 @@ pub(super) fn pending(
     inventory: &PayloadInventory,
     request: &Path,
     image: &Path,
+    now_unix_ms: u64,
 ) -> Result<Option<Pending>> {
     if !in_place::is_unix_installer_request(host, incoming) {
         return Ok(None);
@@ -509,7 +510,10 @@ pub(super) fn pending(
     ) {
         return Ok(None);
     }
-    if owner.login_completion_receipt(pointer)?.is_some() {
+    if owner.unsettled_completion_receipt(pointer)?.is_some()
+        || transaction::abandoned_owner(pointer, incoming, now_unix_ms)?
+            .is_some_and(|(found, _)| found.published())
+    {
         return Ok(None);
     }
     let Target::Place { publication } = &owner.active.target else {
@@ -606,7 +610,7 @@ pub(super) fn unfinished_notice(request: &Path, host: plan::Host) -> Option<Stri
         serde_json::from_slice(&files::read_operation(request).ok()?).ok()?;
     let pointer = files::pointer_path().ok()?;
     let owner = transaction::Owner::observe(&pointer).ok()??;
-    if owner.login_completion_receipt(&pointer).ok()?.is_some() {
+    if owner.unsettled_completion_receipt(&pointer).ok()?.is_some() {
         return None;
     }
     let Target::Place { publication } = &owner.active.target else {
@@ -993,7 +997,7 @@ pub(super) fn verify_inventory_destination(setup: &Setup) -> Result<()> {
         .prior
         .as_ref()
         .context("replacement has no predecessor")?;
-    let approved = airk_ipc::install_reader::completed_inventory(&files::pointer_path()?, prior)?
+    let approved = airk_ipc::install_reader::setup_inventory(&files::pointer_path()?, prior)?
         .context("the original program inventory is unverified")?;
     let path = setup.program().join(INVENTORY_FILE);
     if let Err(error) = std::fs::symlink_metadata(&path) {

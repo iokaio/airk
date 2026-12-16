@@ -49,7 +49,13 @@ In 1.9.1 rehearsal, **Remove everything** refused an index stored in a separatel
 
 Decision 149 checks purge scope before admission, releases a refusal when the original installation has not changed, and can archive a failed or expired admitted removal when native evidence proves it never began. A removal that may have changed anything still requires the original request. Use **Indexes and sources** or `airk library retire` to retire the named index, let AIRK finish removing it, then start a new removal.
 
-After a crash before AIRK records the original resume command, an interrupted uninstall can still require that request without showing how to find it. Startup can also ask to resume an unstarted removal even though a new verified operation can take it over once the original request expires.
+Run the same setup command or current uninstaller again to continue the
+matching saved operation. CLI removal retains its recovery program beside
+the private installation authority. It resumes the original deletion choice,
+including after the installed pointer is gone. Use the exact recovery command
+printed by an older installer when its installed service image is already
+gone. A partial replacement with an older package can still require that
+exact package until its published files can be verified.
 
 ### Storage quotas for new plain indexes
 

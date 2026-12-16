@@ -1077,7 +1077,7 @@ async fn expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custod
             let guidance = format!("{blocked:#}");
             assert!(guidance.contains("An AIRK uninstall is not finished"));
             assert!(guidance.contains(&original.operation_id.to_string()));
-            assert!(guidance.contains("wrapper-outcome.txt"));
+            assert!(guidance.contains("run the AIRK uninstaller again"));
             journey.run(&original, SetupMode::Complete).await?;
         } else {
             result?;
@@ -3715,6 +3715,10 @@ async fn setup_starting_state_table() -> Result<()> {
         check_setup_after_removed_roots(purge).await?;
     }
     check_foreign_file_before_removal().await?;
+    check_interrupted_inno_starting_state().await?;
+    check_closed_setup_before_settlement().await?;
+    check_closed_removal_before_settlement().await?;
+    check_newer_installer_after_failed_start().await?;
     for purge in [false, true] {
         check_retired_uninstaller_starting_state(purge).await?;
     }
@@ -3938,6 +3942,137 @@ async fn check_retired_uninstaller_starting_state(purge: bool) -> Result<()> {
     journey.run(&install, SetupMode::Prepare).await?;
     assert!(!uninstaller.exists() && !data.exists());
     Ok(())
+}
+
+async fn check_interrupted_inno_starting_state() -> Result<()> {
+    let mut journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
+    journey.prepare("upgrade").await?;
+    let relative = &journey.original.record.executables.airk.path;
+    let service = Path::new(&journey.operation.locations.program).join(relative);
+    let candidate = fs::read(
+        journey
+            .request
+            .parent()
+            .context("package folder")?
+            .join(relative),
+    )?;
+    write(&service, &candidate)?;
+    let folder = journey.request.with_file_name("retry-wrapper");
+    let (_, incoming) = stage_candidate(
+        &journey.fixture,
+        &journey.original.record,
+        &folder,
+        VERSION,
+        Incarnation::from_bytes([0x73; 16]),
+        OperationKind::Upgrade,
+        &[],
+    )?;
+    journey.request = incoming.with_file_name("operation.json");
+    fs::rename(incoming, &journey.request)?;
+    PLATFORM.with_borrow(|p| p.as_ref().unwrap().image.replace(folder.join(relative)));
+    journey
+        .run(SetupMode::RecoveryField(RecoveryField::MatchingInnoRequest))
+        .await?;
+    let recovery = fs::read_to_string(folder.join("recovery-matching-inno-request.txt"))?;
+    assert_eq!(Path::new(&recovery), folder.join("operation-request.json"));
+    assert_eq!(fs::read(&recovery)?, canonical(&journey.operation));
+    journey.request = PathBuf::from(recovery);
+    write(&service, b"unknown service")?;
+    let error = journey
+        .run(SetupMode::Prepare)
+        .await
+        .err()
+        .context("foreign replacement was accepted")?;
+    ensure!(format!("{error:#}").contains(relative), "{error:#}");
+    assert_eq!(fs::read(&service)?, b"unknown service");
+    write(&service, &candidate)?;
+    journey.run(SetupMode::Prepare).await?;
+    journey.finish().await
+}
+
+async fn check_closed_setup_before_settlement() -> Result<()> {
+    let journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let mut owner: ActiveSetup = serde_json::from_slice(&fs::read(&active)?)?;
+    let settled = canonical(&owner);
+    owner.stage = Stage::PairPublished;
+    owner.sequence -= 1;
+    owner
+        .validate()
+        .map_err(|error| anyhow::anyhow!("{}", error.code()))?;
+    write(&active, &canonical(&owner))?;
+    let receipt = canonical(&journey.receipt()?);
+    journey.run(SetupMode::Complete).await?;
+    assert_eq!(fs::read(active)?, settled);
+    assert_eq!(canonical(&journey.receipt()?), receipt);
+    assert_eq!(
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().starts.get()),
+        1
+    );
+    Ok(())
+}
+
+async fn check_closed_removal_before_settlement() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(125, OperationKind::Install))
+        .await?;
+    let remove = journey.purge(126).await?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let mut owner: ActiveSetup = serde_json::from_slice(&fs::read(&active)?)?;
+    let settled = canonical(&owner);
+    owner.stage = Stage::RemovalApplied;
+    owner.sequence -= 1;
+    write(&active, &canonical(&owner))?;
+    journey
+        .run(
+            &remove,
+            SetupMode::RecoveryField(RecoveryField::CompletionRequired),
+        )
+        .await?;
+    assert_eq!(
+        fs::read(
+            journey
+                .request
+                .with_file_name("recovery-completion-required.txt")
+        )?,
+        b"false"
+    );
+    assert_eq!(fs::read(active)?, settled);
+    assert!(files::read_installation()?.is_none());
+    Ok(())
+}
+
+async fn check_newer_installer_after_failed_start() -> Result<()> {
+    let mut journey =
+        Journey::new_with_version("1.8.216", "1.9.4", OperationKind::Upgrade, &[], &[])?;
+    journey.prepare("upgrade").await?;
+    journey.place()?;
+    PLATFORM.with_borrow(|p| p.as_ref().unwrap().refuse_start.set(true));
+    let error = journey
+        .run(SetupMode::Complete)
+        .await
+        .err()
+        .context("the fixture start should fail")?;
+    ensure!(
+        format!("{error:#}").contains("fixture candidate failed to start"),
+        "{error:#}"
+    );
+    let interrupted = journey.operation.operation_id;
+    PLATFORM.with_borrow(|p| p.as_ref().unwrap().refuse_start.set(false));
+    journey.next_upgrade(VERSION, &[])?;
+    journey.run(SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, "continue", &interrupted.to_string())?;
+    journey.run(SetupMode::Prepare).await?;
+    journey.finish().await
 }
 
 async fn check_index_starting_state(starting_state: &str, disposition: &str) -> Result<()> {

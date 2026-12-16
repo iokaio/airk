@@ -419,10 +419,19 @@ impl ActiveSetup {
     /// command that started it. The record cannot show whether that one still
     /// runs, so the step starts with waiting. Shared by the service and its client.
     pub fn unfinished_guidance(&self) -> String {
+        use crate::install_record::IndexDeletion;
         let (what, next) = match (self.operation.kind, self.operation.requested_by.as_str()) {
+            (OperationKind::Uninstall | OperationKind::Purge, "airkctl") => (
+                "uninstall",
+                if self.operation.options.delete_indexes == IndexDeletion::Purge {
+                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes --purge-indexes to continue the saved removal."
+                } else {
+                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes to continue the saved removal."
+                },
+            ),
             (OperationKind::Uninstall | OperationKind::Purge, _) => (
                 "uninstall",
-                "If the uninstaller is still running, wait for it to finish. Otherwise resume the uninstall with its original request.",
+                "If the uninstaller is still running, wait for it to finish. Otherwise run the AIRK uninstaller again to continue the saved removal.",
             ),
             (kind, requester) => (
                 match kind {
@@ -435,10 +444,10 @@ impl ActiveSetup {
                         "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints."
                     }
                     (_, "install-sh" | "dmg") => {
-                        "If the installer is still running, wait for it to finish. Otherwise run the original installer with --resume and the original operation-request.json under ~/.airk-setup-recovery.*/operation-*/."
+                        "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the recovery message."
                     }
                     (_, "inno") => {
-                        "If the installer is still running, wait for it to finish. Otherwise use the original installer and its /AIRKOPERATION resume option for the request under %LOCALAPPDATA%\\airk-setup-recovery-*."
+                        "If the installer is still running, wait for it to finish. Otherwise run the same Windows installer again for the saved AIRK folders."
                     }
                     (_, "airkctl-portable") => {
                         "If setup is still running, wait for it to finish. Otherwise run the same setup command again."
@@ -608,11 +617,24 @@ impl ActiveSetup {
         self.check_completion(receipt, false)
     }
 
-    /// Prior releases left a completed placement at PairPublished when login
-    /// registration was the only failure. This is also valid inventory evidence.
+    /// A completion receipt can reach disk before its owner advances to
+    /// Settled. Prior releases also left a published placement unsettled
+    /// when the only failure was login registration.
     pub fn validate_completion(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
         self.validate()?;
         self.check_completion(receipt, true)
+    }
+
+    /// Recover a published install after startup or finalization failed.
+    /// This proves the publication phases, and cannot authorize startup.
+    pub fn validate_failed_publication(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+        if self.stage != Stage::PairPublished || receipt.failure.is_none() {
+            return Err(Refusal::Malformed);
+        }
+        SetupReceipt::decode(&canonical(receipt))?;
+        let mut published = receipt.clone();
+        published.failure = None;
+        self.validate_completion(&published)
     }
 
     pub fn validate_inno_predecessor_settlement(
@@ -635,7 +657,8 @@ impl ActiveSetup {
                 .as_ref()
                 .is_some_and(|failure| failure.code == "login_startup_failed");
         let stage_completed = self.stage == Stage::Settled
-            || allow_published && self.stage == Stage::PairPublished && login_only;
+            || allow_published
+                && matches!(self.stage, Stage::PairPublished | Stage::RemovalApplied);
         if !stage_completed
             || receipt.operation_id != self.operation.operation_id
             || receipt.operation_sha256 != self.operation_sha256

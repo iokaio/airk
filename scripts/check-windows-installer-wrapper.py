@@ -509,6 +509,11 @@ def isolate_source(source, work, name):
     source = re.sub(r"GetPreviousData\('(DataRoot|CacheRoot)', DefaultRoot\)", "DefaultRoot", source)
     source = replace_routine(source, "function OriginalUninstallRegistrationPresent: Boolean;",
                              "  Result := FileExists('" + str(work / "private/fixture-uninstall-registration") + "');")
+    source = replace_routine(source, "function RetiredRegistrationMatches: Boolean;",
+                             "  Result := (RetiredUninstaller <> '') and "
+                             f"(ReadText('{work / 'private/fixture-retired-uninstaller'}') = RetiredUninstaller);")
+    source = replace_routine(source, "function DeleteRetiredRegistration: Boolean;",
+                             f"  Result := DeleteFile('{work / 'private/fixture-uninstall-registration'}');")
     registered_program_read = (
         "  Result := RegQueryStringValue(HKCU, AppKey, "
         "'Inno Setup: App Path', RegisteredProgram) and\n"

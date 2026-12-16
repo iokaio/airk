@@ -501,6 +501,11 @@ begin
     RegGetSubkeyNames(HKCU, AppKey, Subkeys) and (GetArrayLength(Subkeys) = 0);
 end;
 
+function DeleteRetiredRegistration: Boolean;
+begin
+  Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);
+end;
+
 function PlacementRegistrationAllowed: Boolean;
 var
   RegisteredProgram: String;
@@ -522,6 +527,15 @@ var
 begin
   Operation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
     False, False, False);
+  if RunSetup(PreflightImage(Operation), Operation, '--recovery-field matching-inno-request') <> 0 then
+    RaiseException(SetupFailure(Operation));
+  RecoveryOperation := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
+  if RecoveryOperation <> '' then begin
+    NeedsAcknowledgement := False;
+    Text := 'Setup will continue the previous AIRK operation using ' + RecoveryOperation;
+    Result := True;
+    Exit;
+  end;
   if RunSetup(PreflightImage(Operation), Operation, '--plan') <> 0 then
     RaiseException(SetupFailure(Operation));
   Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
@@ -860,22 +874,10 @@ begin
   Result := (RecoveryOperation = '') or RecoveryPlacement;
 end;
 
-procedure LoadRecovery;
+procedure ConfigureRecovery;
 var
-  I: Integer;
-  Arg, Kind, Data, Cache, Value: String;
+  Kind, Data, Cache, Value: String;
 begin
-  RecoveryOperation := ExpandConstant('{param:AIRKOPERATION|}');
-  if RecoveryOperation = '' then Exit;
-  for I := 1 to ParamCount do begin
-    Arg := Uppercase(ParamStr(I));
-    if (Pos('/DIR=', Arg) = 1) or (Pos('/DATA=', Arg) = 1) or
-       (Pos('/CACHE=', Arg) = 1) or
-       (Pos('/ACKNOWLEDGE-RESET', Arg) = 1) or (Pos('/CLIALIAS', Arg) = 1) or
-       (Pos('/NOCLIALIAS', Arg) = 1) or (Pos('/AUTOCLIALIAS', Arg) = 1) or
-       (Pos('/SKIPPATHALIASCHECK', Arg) = 1) then
-      RaiseException('/AIRKOPERATION resumes original locations and options; overrides are forbidden.');
-  end;
   if (not FileExists(RecoveryOperation)) or (not FileExists(ExtractFileDir(RecoveryOperation) + '\payload-inventory.json')) then
     RaiseException('Preserve the complete original private recovery folder and request.');
   if RecoveryField(RecoveryOperation, 'requested-by') <> 'inno' then
@@ -906,6 +908,25 @@ begin
   if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native completion observation.');
   RecoveryCompletion := Value = 'true';
   if RecoveryPlacement and (not RecoveryCompletion) then RaiseException('Native placement and completion observations conflict.');
+end;
+
+procedure LoadRecovery;
+var
+  I: Integer;
+  Arg: String;
+begin
+  RecoveryOperation := ExpandConstant('{param:AIRKOPERATION|}');
+  if RecoveryOperation = '' then Exit;
+  for I := 1 to ParamCount do begin
+    Arg := Uppercase(ParamStr(I));
+    if (Pos('/DIR=', Arg) = 1) or (Pos('/DATA=', Arg) = 1) or
+       (Pos('/CACHE=', Arg) = 1) or
+       (Pos('/ACKNOWLEDGE-RESET', Arg) = 1) or (Pos('/CLIALIAS', Arg) = 1) or
+       (Pos('/NOCLIALIAS', Arg) = 1) or (Pos('/AUTOCLIALIAS', Arg) = 1) or
+       (Pos('/SKIPPATHALIASCHECK', Arg) = 1) then
+      RaiseException('/AIRKOPERATION resumes original locations and options; overrides are forbidden.');
+  end;
+  ConfigureRecovery;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -1076,6 +1097,7 @@ begin
       try
         PlanProgressPage.Animate;
         Result := LoadPlan(Text);
+        if Result and (RecoveryOperation <> '') then ConfigureRecovery;
       finally
         PlanProgressPage.Hide;
       end;
@@ -1194,6 +1216,13 @@ var
 begin
   Result := '';
   try
+    if WizardSilent and (RecoveryOperation = '') then begin
+      if not LoadPlan(Text) then begin
+        Result := Text;
+        Exit;
+      end;
+      if RecoveryOperation <> '' then ConfigureRecovery;
+    end;
     if RecoveryOperation <> '' then begin
       SetupOperation := RecoveryOperation;
       AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
@@ -1201,12 +1230,6 @@ begin
         if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare') <> 0 then
           Result := SetupFailure(SetupOperation);
       Exit;
-    end;
-    if WizardSilent then begin
-      if not LoadPlan(Text) then begin
-        Result := Text;
-        Exit;
-      end;
     end;
     if NeedsAcknowledgement and not Acknowledged then begin
       Result := 'predecessor_acknowledgement_required: confirm the disclosed AIRK cleanup in Setup or pass /ACKNOWLEDGE-RESET=1.';
@@ -1245,7 +1268,7 @@ begin
       RetiredUninstaller := ReadText(ExtractFileDir(SetupOperation) + '\retired-uninstaller.txt');
       if not RetiredRegistrationMatches then
         RaiseException('The Windows AIRK uninstall entry does not match the verified retired uninstaller.');
-      if not RegDeleteKeyIncludingSubkeys(HKCU, AppKey) then
+      if not DeleteRetiredRegistration then
         RaiseException('Setup could not remove the verified retired AIRK entry from Windows Installed apps.');
       Log('Setup removed the verified retired AIRK entry from Windows Installed apps.');
     end;
@@ -1514,6 +1537,18 @@ begin
   end;
 end;
 
+function SetupRecoveryInstruction(const Operation: String): String;
+var
+  Original: String;
+begin
+  Original := ExtractFileDir(Operation) + '\operation-request.json';
+  if not FileExists(Original) then Original := Operation;
+  if FileExists(Original) then
+    Result := 'Resume this exact installer with /SILENT /AIRKOPERATION="' + Original + '". Use the original locations and options.'
+  else
+    Result := 'Run the same Windows installer again to continue saved setup.';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
@@ -1552,8 +1587,7 @@ begin
     except
       FinalizationFailed := True;
       FinalizationError := GetExceptionMessage + #13#10 + #13#10 +
-        'Recovery request and verified setup image: ' + SetupPrivateFolder + #13#10 +
-        'Resume this exact installer with --silent /AIRKOPERATION="' + ExtractFileDir(SetupOperation) + '\operation-request.json". Do not add location or option overrides.';
+        SetupRecoveryInstruction(SetupOperation);
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + FinalizationError + #10), False);
       Log(FinalizationError);
@@ -1677,7 +1711,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure: String;
+  Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine: String;
   Handoff, Purge, RemovalMayNeedResume: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
@@ -1702,19 +1736,37 @@ begin
           '{#AirkInventorySHA}', Deletion, Purge, False, False);
       end;
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
-      UninstallOperationSHA := GetSHA256OfFile(Operation);
       Image := RetainedInstalledImage(Operation);
+      if not Handoff then begin
+        if RunSetup(Image, Operation, '--recovery-field matching-inno-request') <> 0 then
+          RaiseException(SetupFailure(Operation));
+        Saved := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
+        if Saved <> '' then begin
+          Operation := Saved;
+          Handoff := True;
+          RemovalMayNeedResume := True;
+        end;
+      end;
+      UninstallOperationSHA := GetSHA256OfFile(Operation);
       AcquireWrapperLease(Image, Operation);
       CompletionRequired := 'true';
+      Pristine := 'true';
       if Handoff then begin
         Projection := PrivateProjectionOperation(Operation);
         if RunSetup(Image, Projection, '--recovery-field completion-required') <> 0 then
           RaiseException(SetupFailure(Projection));
         CompletionRequired := ReadText(ExtractFileDir(Projection) + '\recovery-completion-required.txt');
+        if CompletionRequired = 'true' then begin
+          if RunSetup(Image, Projection, '--recovery-field removal-pristine') <> 0 then
+            RaiseException(SetupFailure(Projection));
+          Pristine := ReadText(ExtractFileDir(Projection) + '\recovery-removal-pristine.txt');
+        end else Pristine := 'false';
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
-      if not Handoff then CheckOwnedUserPathRemoval;
+      if (Pristine <> 'true') and (Pristine <> 'false') then
+        RaiseException('Invalid native removal preflight observation.');
+      if Pristine = 'true' then CheckOwnedUserPathRemoval;
       RemovalMayNeedResume := True;
       if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then begin
         Failure := SetupFailure(Operation);

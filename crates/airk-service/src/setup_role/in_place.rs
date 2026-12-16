@@ -284,6 +284,61 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     Ok(())
 }
 
+#[cfg(windows)]
+pub(super) fn verify_interrupted_inno_destinations(setup: &Setup) -> Result<()> {
+    let owner = setup.owner.as_ref().context("setup owner missing")?;
+    let Target::Place { publication } = &owner.active.target else {
+        bail!("removal cannot be replaced by Inno placement");
+    };
+    let program = setup.program();
+    if !program.try_exists()? {
+        return Ok(());
+    }
+    files::list_files(&program)?;
+    let original = if let Some(prior) = &publication.prior {
+        let pointer = files::pointer_path()?;
+        let digest = airk_ipc::install_reader::setup_inventory(&pointer, prior)?
+            .context("interrupted Inno placement has no original inventory proof")?;
+        let held = airk_process::directory::OpenedDirectory::open(&program)?;
+        Some(owner.prior_inventory(&held, digest)?)
+    } else {
+        None
+    };
+    for (relative, candidate) in &setup.inventory.files {
+        let path = plan::program_file(&program, relative);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| path.display().to_string()),
+            Ok(_) => {}
+        }
+        require_replacement_payload(&path)?;
+        let observed = files::digest_file(&path)?;
+        let previous_matches = original
+            .as_ref()
+            .and_then(|inventory| inventory.files.get(relative))
+            .is_some_and(|file| observed == (file.sha256, file.bytes));
+        ensure!(
+            previous_matches || observed == (candidate.sha256, candidate.bytes),
+            "in_place_payload_unverified: {relative} differs from both approved packages"
+        );
+    }
+    let inventory = program.join(INVENTORY_FILE);
+    if inventory.try_exists()? {
+        let digest = files::digest_file(&inventory)?.0;
+        let previous = publication
+            .prior
+            .as_ref()
+            .map(|image| airk_ipc::install_reader::setup_inventory(&files::pointer_path()?, image))
+            .transpose()?
+            .flatten();
+        ensure!(
+            digest == setup.operation.payload_inventory_sha256 || previous == Some(digest),
+            "in_place_payload_unverified: {INVENTORY_FILE} differs from both approved packages"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn retained_prior_inventory(
     setup: &Setup,
 ) -> Result<(PayloadInventory, airk_process::directory::OpenedDirectory)> {
@@ -300,7 +355,7 @@ pub(super) fn retained_prior_inventory(
         "in_place_locations_mismatch: predecessor cleanup requires the original program root"
     );
     let pointer = files::pointer_path()?;
-    let digest = airk_ipc::install_reader::completed_inventory(&pointer, prior)?
+    let digest = airk_ipc::install_reader::setup_inventory(&pointer, prior)?
         .context("in_place_payload_unverified: the original package payload inventory has no completed setup proof")?;
     let program = owner
         .pinned_root("program")?

@@ -62,9 +62,22 @@ fn approved_removal_digest(pointer: &Path, owner: &transaction::Owner) -> Result
 /// exact original operation, under the native user's local application data.
 #[cfg(windows)]
 fn legacy_removal_inventory(pointer: &Path, operation: &SetupOperation) -> Result<Option<Vec<u8>>> {
-    use airk_core::install_record::{
-        MAX_SETUP_OPERATION_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
+    let Some((_, folder)) = retained_request(pointer, operation)? else {
+        return Ok(None);
     };
+    private_record::read_private_at(
+        &folder,
+        INVENTORY_FILE,
+        airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+    )
+}
+
+#[cfg(windows)]
+pub(super) fn retained_request(
+    pointer: &Path,
+    operation: &SetupOperation,
+) -> Result<Option<(PathBuf, OpenedDirectory)>> {
+    use airk_core::install_record::MAX_SETUP_OPERATION_BYTES;
     let local = pointer
         .ancestors()
         .nth(3)
@@ -91,15 +104,13 @@ fn legacy_removal_inventory(pointer: &Path, operation: &SetupOperation) -> Resul
         else {
             continue;
         };
-        if private_record::read_private_at(
-            &folder,
-            "operation-request.json",
-            MAX_SETUP_OPERATION_BYTES,
-        )?
-        .as_deref()
-            == Some(expected.as_slice())
-        {
-            return private_record::read_private_at(&folder, INVENTORY_FILE, MAX_INVENTORY_BYTES);
+        for request in ["operation-request.json", "operation.json"] {
+            if private_record::read_private_at(&folder, request, MAX_SETUP_OPERATION_BYTES)?
+                .as_deref()
+                == Some(expected.as_slice())
+            {
+                return Ok(Some((local.join(&name).join(&key).join(request), folder)));
+            }
         }
     }
     Ok(None)
