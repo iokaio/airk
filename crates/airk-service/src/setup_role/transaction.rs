@@ -610,6 +610,10 @@ impl DetachedRemoval {
         }))
     }
 
+    pub(super) fn former_kept_roots_are_absent(&self) -> bool {
+        self.missing_kept_state
+    }
+
     pub(super) fn kept_locations(&self) -> Option<&Locations> {
         (!self.missing_kept_state
             && !plan::purges(self.active.operation.kind, &self.active.operation.options))
@@ -1420,7 +1424,9 @@ impl Owner {
                         && actual.pointer == publication.candidate.pointer,
                     "setup_owner_refused: completed placement changed"
                 );
-                super::verify_existing(pointer)?;
+                if receipt.failure.is_none() {
+                    super::verify_existing(pointer)?;
+                }
             }
             Target::Remove { installation } => {
                 ensure!(
