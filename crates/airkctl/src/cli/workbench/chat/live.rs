@@ -1505,8 +1505,29 @@ impl Chat {
                         "Select the number of a passage from the current Search page.",
                     )
                 })?;
+                let stale = match self.scope.search_binding() {
+                    Ok(current) => {
+                        self.search
+                            .binding
+                            .as_ref()
+                            .expect("checked Search scope")
+                            .verify_scope(&current)?;
+                        !current.includes(&entry.origin)
+                    }
+                    Err(error)
+                        if error.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
+                    {
+                        true
+                    }
+                    Err(error) => return Err(error),
+                };
+                let warning = if stale {
+                    "\nThis excerpt may be out of date. Run /search for the current indexed text."
+                } else {
+                    ""
+                };
                 let summary = format!(
-                    "{} · {} · Lines {}–{}{}\n{}",
+                    "{} · {} · Lines {}–{}{}{warning}\n{}",
                     entry.index_name,
                     entry.origin.source_relative_path,
                     entry.hit.citation.start_line,

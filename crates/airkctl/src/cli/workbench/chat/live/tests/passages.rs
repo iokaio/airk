@@ -559,6 +559,30 @@ async fn exercise_observing_review(
             assert!(chat.search.passages.is_empty() && chat.draft.evidence.is_empty());
             return;
         }
+        if command == "/excerpt-after-publication" {
+            let origin = &chat.search.passages[0].origin;
+            assert_eq!(origin.publication.generation, 1);
+            let current = chat.scope.search_binding().unwrap();
+            assert_eq!(current.published(), (1, 1));
+            let changed = chat
+                .search
+                .binding
+                .as_ref()
+                .unwrap()
+                .verify(&current)
+                .unwrap_err();
+            assert!(
+                changed
+                    .message
+                    .contains("indexed version 1 to indexed version 2")
+            );
+            chat.line(&mut cx, "/excerpt 1".into(), |_| unreachable!())
+                .unwrap();
+            let displayed = String::from_utf8(stderr).unwrap();
+            assert!(displayed.contains("ledger.lookup('settlement')"));
+            assert!(displayed.contains("may be out of date"), "{displayed}");
+            return;
+        }
         if command == "/retain" {
             let observation = search::SearchBinding::read(&observation(change)).unwrap();
             chat.observe_read_status(Some(&observation));
@@ -742,6 +766,11 @@ async fn changed_scope_disposes_of_every_cached_search_action() -> anyhow::Resul
         exercise(Change::Scope, command).await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn excerpt_shows_the_old_publication_with_a_warning_after_republish() -> anyhow::Result<()> {
+    exercise(Change::Publication, "/excerpt-after-publication").await
 }
 
 #[tokio::test]
