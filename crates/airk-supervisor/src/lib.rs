@@ -11,6 +11,7 @@ pub use airk_ipc as ipc;
 pub use ipc::endpoint as local_ipc;
 pub use ipc::frame as service_ipc;
 pub mod derived_worker;
+mod live_vector_progress;
 pub mod project_supervisor;
 pub mod project_worker;
 pub mod runtime_metadata;

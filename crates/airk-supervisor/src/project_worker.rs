@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One lock-bearing project owner, with direct bounded read-only query admission.
 use crate::{
+    live_vector_progress::LiveVectorProgress,
     local_ipc::{self, Listener, Stream},
     project_protocol::{self as protocol, Command, Reply},
     service_ipc,
@@ -142,7 +143,7 @@ struct State {
     scopes: Arc<Mutex<scopes::Scopes>>,
     /// An in-process owner's execution slots; `None` for a child process.
     execution: Option<airk_kernel::service_execution::ExecutionScope>,
-    live_vector_progress: Option<Arc<crate::project_supervisor::LiveVectorProgress>>,
+    live_vector_progress: Option<Arc<LiveVectorProgress>>,
 }
 impl State {
     /// A quarantined in-process owner accepts no further work of any kind.
@@ -979,7 +980,7 @@ pub(crate) async fn serve(
     mut replies: Box<dyn FrameSink<Reply>>,
     residency: Residency,
     hooks: Hooks,
-    live_vector_progress: Option<Arc<crate::project_supervisor::LiveVectorProgress>>,
+    live_vector_progress: Option<Arc<LiveVectorProgress>>,
 ) -> Result<()> {
     local_ipc::prepare_root(&init.runtime)?;
     let mut lease = ProjectLease::acquire(&init.runtime, init.project)?;
