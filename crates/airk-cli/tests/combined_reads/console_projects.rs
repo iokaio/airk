@@ -81,6 +81,8 @@ fn set_up_folder(fixture: &Fixture) -> Result<(QueryProjectId, IndexId)> {
         .creation_flags(0x0800_0000)
         .arg("--service-runtime-dir")
         .arg(&fixture.control)
+        .arg("--data-dir")
+        .arg(installation.root.join("data"))
         .args([
             "library", "setup", "--root", root, "--name", "Survey", "--watch", "off", "--apply",
             "--output", "json",
