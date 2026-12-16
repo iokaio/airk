@@ -1450,7 +1450,7 @@ mod library_json {
                     let preview: CatalogPreview = serde_json::from_value(json!({
                         "request_digest":request.identity().unwrap(), "catalog_revision":1,
                         "next_revision":2, "operation":operation, "before":[], "after":[],
-                        "authority_fence_required":true, "file_data_changes":false
+                        "authority_fence_required":true, "file_data_changes":true
                     })).expect("independent native retirement preview");
                     let preview_digest = preview.identity().unwrap();
                     prepared_retirement = Some((

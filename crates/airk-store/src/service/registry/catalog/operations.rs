@@ -668,7 +668,7 @@ fn preview_reserved(
             before,
             after,
             authority_fence_required: fence(&r.operation),
-            file_data_changes: matches!(r.operation, CatalogOperation::ChangeIndexPolicy { .. }),
+            file_data_changes: r.operation.changes_derived_files(),
             source_policy_impact,
         };
         result.identity()?;

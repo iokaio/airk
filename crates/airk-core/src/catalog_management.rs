@@ -228,6 +228,14 @@ pub enum CatalogOperation {
     },
 }
 impl CatalogOperation {
+    /// Whether this operation schedules changes to derived index files.
+    pub fn changes_derived_files(&self) -> bool {
+        matches!(
+            self,
+            Self::RetireIndex { .. } | Self::ChangeIndexPolicy { .. }
+        )
+    }
+
     pub fn requires_worker_drain(&self) -> bool {
         matches!(
             self,

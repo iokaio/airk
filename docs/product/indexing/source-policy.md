@@ -24,8 +24,9 @@ Native request, receipt and metadata-frame byte budgets also apply: an oversized
 review is refused rather than silently dropping existing rules or affected Projects.
 Read-only review can report retryable busy while accepted work settles. That
 receipt does not authorize replaying a mutation or bypassing native admission.
-For a policy-change review, `file_data_changes` describes the queued change to derived
-index files. It does not authorize changes to original source files.
+In policy-change and index-retirement reviews, `file_data_changes` describes the
+work queued for derived index files. Retirement queues guarded deletion of those
+files. Original source files stay in place.
 
 The exclusion takes precedence over includes, ignore negation and ordinary
 indexing choices. Native readers enforce it separately from Project membership,

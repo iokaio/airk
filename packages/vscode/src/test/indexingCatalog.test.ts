@@ -59,7 +59,7 @@ function nativeSourceFixture(retire=false){
     const nativeRequest:CatalogRequest={...request,caller:'9a'.repeat(16),operation},metadata={schema:1,operation_id:'90'.repeat(16),caller:nativeRequest.caller,key:nativeRequest.key,request_digest:requestDigest,catalog_revision:2,authority_fence_required:true};
     const proof:CatalogObject={plan_digest:'23'.repeat(32),service:'24'.repeat(16),gate_generation:1,confirmations:[],...(retire?{worker_obligation:{index_id:index,backing:digest,workers:[],providers:[]},worker_confirmations:[]}:{})};
     const begin={request:nativeRequest,metadata,preview_digest:digest,prepared_digest:'25'.repeat(32),proof};
-    const response={status:'catalog_source_mutation_draft',draft:{request:nativeRequest,preview:{request_digest:requestDigest,catalog_revision:1,next_revision:2,operation,before:[],after:[],authority_fence_required:true,file_data_changes:false,future_preview:'retained'},preview_digest:digest,future_draft:'retained'},future_response:'retained'};
+    const response={status:'catalog_source_mutation_draft',draft:{request:nativeRequest,preview:{request_digest:requestDigest,catalog_revision:1,next_revision:2,operation,before:[],after:[],authority_fence_required:true,file_data_changes:retire,future_preview:'retained'},preview_digest:digest,future_draft:'retained'},future_response:'retained'};
     const observation={status:'catalog_source_change_observation',observation:{begin,job:{id:'22'.repeat(32),project:digest,kind:'configure',state:'failed',fencing_generation:1,attempts:2,outcome:{state:'failed',code:'disk_full'},future_job:'retained'},configuration_result:{prior_native_result:'retained'},completion:null as CatalogObject|null,future_observation:'retained'}};
     return {nativeRequest,metadata,begin,response,observation};
 }
@@ -78,6 +78,15 @@ test('native source draft preserves exact frozen inputs and rejects changed sele
     for(const [native,choice] of [['AddRoot',{operation:'add_root',alias:'extra',path:'/extra'}],['RemoveRoot',{operation:'remove_root',alias:'extra'}],['TrimPath',{operation:'trim_path',source_root_id:source,kind:'subtree',path:'private'}],['UnblockPath',{operation:'unblock_path',rule_id:'deny_'+'12'.repeat(16)}]] as const){
         const fields=new RegExp(`    ${native} \\{([\\s\\S]*?)^    \\}`, 'm').exec(core);assert.ok(fields);assert.deepEqual(Object.keys(validateSourceMutationSelection(choice)).filter(key=>key!=='operation').sort(),[...fields![1].matchAll(/^        ([a-z_]+):/gm)].map(value=>value[1]).sort());
     }
+});
+
+test('retirement draft discloses queued deletion of derived index files',()=>{
+    const {response}=nativeSourceFixture(true);
+    const selection={key:request.key,expected_catalog_revision:1,index_id:index,change:{operation:'retire_index'}};
+    assert.equal(validateNativeSourceDraft(response,selection).response,response);
+    const missingEffect=structuredClone(response);
+    missingEffect.draft.preview.file_data_changes=false;
+    assert.throws(()=>validateNativeSourceDraft(missingEffect,selection),/crossed_native_source_draft/);
 });
 
 test('permanent policy drafts bind explicit selectors to native plans',()=>{

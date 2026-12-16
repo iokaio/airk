@@ -623,7 +623,8 @@ fn native_retirement_draft_remains_available_after_accepted_source_change() -> R
         instance,
         Sha256Digest::from_bytes([2; 32]),
     )?;
-    assert!(!retirement.preview.file_data_changes);
+    assert!(retirement.preview.file_data_changes);
+    assert_wrong_file_change_flag_refused(&retirement)?;
     assert_wrong_file_change_flag_refused(&retirement)?;
     assert!(
         matches!(retirement.request.operation,CatalogOperation::RetireIndex {expected_source_revision,..} if expected_source_revision==index.source_revision.next()?)
