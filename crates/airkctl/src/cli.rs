@@ -1237,17 +1237,21 @@ fn project_for_operation(
                 ExitClass::Refused,
                 &code,
                 false,
-                if tool.is_some_and(needs_read_scope_guidance) {
-                    READ_SCOPE_GUIDANCE
-                } else if selection.explicit_registration() {
-                    "project is not registered with this service; review registration before indexing or connecting"
-                } else {
-                    "This operation requires a service registration. Pass --service-project to select one, or use `airk index status` for catalog index evidence."
-                },
+                missing_registration_message(selection, tool),
             ),
         )),
         Ok(other) => Err(fail(cx, &crate::service::refusal(&other))),
         Err(line) => Err(fail(cx, &line)),
+    }
+}
+
+fn missing_registration_message(selection: &Selection, tool: Option<&str>) -> &'static str {
+    if selection.explicit_registration() {
+        "project is not registered with this service; review registration before indexing or connecting"
+    } else if tool.is_some_and(needs_read_scope_guidance) {
+        READ_SCOPE_GUIDANCE
+    } else {
+        "This operation requires a service registration. Pass --service-project to select one, or use `airk index status` for catalog index evidence."
     }
 }
 

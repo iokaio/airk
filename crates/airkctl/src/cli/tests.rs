@@ -58,6 +58,29 @@ fn busy_read_refusals_give_cli_and_terminal_retry_guidance() {
 }
 
 #[test]
+fn missing_registration_guidance_distinguishes_an_explicit_read() {
+    let mut selection = Selection {
+        control: None,
+        project: None,
+        catalog_project: None,
+        root: PathBuf::from("."),
+        root_explicit: false,
+        data_dir: None,
+        collection: "default".into(),
+        collection_explicit: false,
+    };
+    assert_eq!(
+        missing_registration_message(&selection, Some("airk_read_file")),
+        "Select the evidence scope with --index, --set or --workspace. A service registration alone does not select indexed evidence."
+    );
+    selection.collection_explicit = true;
+    assert_eq!(
+        missing_registration_message(&selection, Some("airk_read_file")),
+        "project is not registered with this service; review registration before indexing or connecting"
+    );
+}
+
+#[test]
 fn startup_failure_uses_i2_without_constructing_the_parser() {
     for output in ["json", "text"] {
         let args = ["airk", "--output", output, "status"].map(OsString::from);
