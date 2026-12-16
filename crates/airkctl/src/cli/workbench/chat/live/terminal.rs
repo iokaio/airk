@@ -34,7 +34,69 @@ pub(super) struct Editor {
     pub resuming: bool,
     pub pasted: bool,
     pub limited: bool,
+    pub returned: Returned,
     pub idle_exit: IdleExit,
+}
+
+/// A command that was refused before it ran. It waits alone in the composer.
+#[derive(Default)]
+pub(super) struct Returned(String);
+
+impl Returned {
+    pub(super) fn put_back(&mut self, composer: &mut String, command: String) {
+        self.0.clone_from(&command);
+        *composer = command;
+    }
+
+    /// Keys typed before the refusal appeared belong to the next command. A slash
+    /// therefore starts that command instead of joining the one that waits.
+    pub(super) fn edit(&mut self, composer: &mut String, key: &Input) -> bool {
+        let waiting = std::mem::take(&mut self.0);
+        if !waiting.is_empty() && waiting == *composer && *key == Input::Character('/') {
+            composer.clear();
+        }
+        edit_text(composer, key)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_command_waits_alone_and_never_joins_the_next_one() {
+    let refused = || {
+        let mut editor = Editor::default();
+        editor
+            .returned
+            .put_back(&mut editor.composer, "/evidence add 1".into());
+        editor
+    };
+    let type_text = |editor: &mut Editor, text: &str| {
+        for ch in text.chars() {
+            editor
+                .returned
+                .edit(&mut editor.composer, &Input::Character(ch));
+        }
+    };
+    let run = |editor: &mut Editor| {
+        Event::poll(false, Some(&mut editor.composer), || Ok(Some(Input::Enter))).unwrap()
+    };
+
+    let mut editor = refused();
+    assert_eq!(run(&mut editor), Event::Run("/evidence add 1".into()));
+
+    let mut editor = refused();
+    type_text(&mut editor, "/draft show");
+    assert_eq!(run(&mut editor), Event::Run("/draft show".into()));
+
+    // Correcting the waiting command keeps it, and a later slash is ordinary text.
+    let mut editor = refused();
+    type_text(&mut editor, "2 a/b");
+    assert_eq!(editor.composer, "/evidence add 12 a/b");
+
+    let mut editor = refused();
+    for ch in "/draft show".chars() {
+        assert!(editor.edit_offline(Input::Character(ch)));
+    }
+    assert_eq!(editor.composer, "/draft show");
 }
 
 pub(super) const EXIT_NOTICE: &str = "Press Ctrl+C again within two seconds to exit.";
@@ -134,7 +196,7 @@ impl Editor {
             edit_filter(filter, &key);
         } else {
             self.pasted |= matches!(key, Input::Paste { .. });
-            self.limited |= edit_text(&mut self.composer, &key);
+            self.limited |= self.returned.edit(&mut self.composer, &key);
             self.pasted &= !self.composer.is_empty();
         }
         true

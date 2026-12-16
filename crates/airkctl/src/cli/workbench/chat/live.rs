@@ -587,6 +587,7 @@ impl Chat {
                 filter,
                 pasted,
                 limited,
+                returned,
                 idle_exit,
                 ..
             } = &mut *editor;
@@ -753,6 +754,9 @@ impl Chat {
                 if let Err(error) = &current
                     && reconnect::drop_class(error).is_some()
                 {
+                    if let terminal::Event::Run(line) = event {
+                        returned.put_back(input, line);
+                    }
                     return Err(error.clone());
                 }
                 if let Err(error) = &current
@@ -789,7 +793,7 @@ impl Chat {
                         };
                         if let Some(notice) = notice {
                             if let terminal::Event::Run(line) = event {
-                                *input = line;
+                                returned.put_back(input, line);
                             }
                             observed_binding = None;
                             view = "Workbench response";
@@ -852,6 +856,10 @@ impl Chat {
                             "\nQuery: {}\nRun /search to refresh this query.",
                             self.search.query
                         ));
+                    }
+                    if let terminal::Event::Run(line) = event {
+                        returned.put_back(input, line);
+                        detail.push_str("\nThe command was not run. It is still in the input.");
                     }
                     continue;
                 }
@@ -1022,7 +1030,7 @@ impl Chat {
                 #[cfg(windows)]
                 Input::Resize => {}
                 Input::Character(_) | Input::Backspace | Input::Newline => {
-                    *limited |= terminal::edit_text(input, &key);
+                    *limited |= returned.edit(input, &key);
                     *pasted &= !input.is_empty();
                     stale_passage_input =
                         (stale_passage_input || search_replaced) && !input.is_empty();
@@ -1030,7 +1038,7 @@ impl Chat {
                 Input::Paste { .. } => {
                     self.confirmation = None;
                     *pasted = true;
-                    *limited |= terminal::edit_text(input, &key);
+                    *limited |= returned.edit(input, &key);
                     stale_passage_input |= search_replaced;
                 }
                 Input::Clear => {
@@ -1088,6 +1096,7 @@ impl Chat {
                             view = "Workbench response";
                             detail = error.message;
                             scroll = 0;
+                            returned.put_back(input, command);
                             continue;
                         }
                         *pasted = false;
