@@ -2,6 +2,12 @@
 
 ## Issues in AIRK 1.9.0
 
+### AIRK runs now but will not start at the next Linux login
+
+On Ubuntu 24.04 with systemd 255, the standalone AIRK 1.9.0 installer exits with code 1 and reports `login_startup_failed`. AIRK can still be running, and `airk service status` can say the installation is complete. The login service is disabled. AIRK will not start automatically at the next login.
+
+**Until 1.9.1.** There is no verified workaround for automatic startup. Keep the recovery folder and original request named by setup. Leave the installation in place for the upgrade.
+
 ### Windows uninstall stops with file in use
 
 Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opens that file to verify it (`verify_wrapper_pair` → `hold_wrapper_file`, `inno.rs:281` and `:294`); Inno reopens it with no sharing (`Setup.Uninstall.pas:620`) and holds it through `usUninstall`. Seen on 1.8.232, 11 December 2026.
