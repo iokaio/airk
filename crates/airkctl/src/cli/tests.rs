@@ -156,6 +156,104 @@ fn full_index_rebuild_guidance_is_conditioned_on_rebuild_required() {
 }
 
 #[test]
+fn missing_tool_arguments_file_names_its_path_and_flag() {
+    let (_, _, text) = run_line(&[
+        "tools",
+        "call",
+        "read_work",
+        "--args-file",
+        "missing-fictional-input.json",
+    ]);
+    assert!(
+        text.contains("--args-file") && text.contains("missing-fictional-input.json"),
+        "{text}"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn reversed_indexed_line_range_names_both_arguments_and_keeps_native_result()
+-> anyhow::Result<()> {
+    use airk_core::service::ControlRequest;
+    use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
+    use serde_json::json;
+    let scratch = tempfile::tempdir()?;
+    let control = scratch.path().join("control");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let invalid = json!({"isError":true,"structuredContent":{"error":{
+        "code":"invalid_native_arguments","query_submitted":false
+    }}});
+    for legacy in [true, false] {
+        let control = control.clone();
+        let client = tokio::task::spawn_blocking(move || {
+            let mut stdin = std::io::empty();
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            let mut io = Io {
+                read_attempt: None,
+                stdin: &mut stdin,
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                full_responses: false,
+                window: None,
+            };
+            let mut cx = Context {
+                output: Output::Json,
+                io: &mut io,
+            };
+            let code = call_resolved_at(
+                &mut cx,
+                control,
+                ToolSelection::Open {
+                    index_ids: vec!["idx_22222222222222222222222222222222".parse().unwrap()],
+                    index_set_ids: Vec::new(),
+                    workspace: None,
+                },
+                "read_indexed_range".into(),
+                json!({"path":"fictional.md","start_line":9,"end_line":2})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                if legacy {
+                    ReadProjection::Legacy
+                } else {
+                    ReadProjection::Workbench
+                },
+                None,
+            );
+            (code, stdout, stderr)
+        });
+        let mut stream = listener.accept().await?;
+        let wait = std::time::Duration::from_secs(4);
+        let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+        let ControlMethod::ToolsCall { arguments, .. } = request.method else {
+            panic!("expected a CLI tool read");
+        };
+        assert_eq!(arguments["start_line"], 9);
+        assert_eq!(arguments["end_line"], 2);
+        write_message(
+            &mut stream,
+            &ControlResponse::ToolResult {
+                result: invalid.clone(),
+            },
+            wait,
+        )
+        .await?;
+        let (code, stdout, stderr) = client.await?;
+        assert_eq!(code, ExitClass::Refused.code());
+        assert_eq!(serde_json::from_slice::<Value>(&stdout)?, invalid);
+        let error: Value = serde_json::from_slice(&stderr)?;
+        assert_eq!(error["code"], "invalid_native_arguments");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("start_line (9)") && message.contains("end_line (2)"),
+            "{message}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn version_answers_locally_in_both_formats() {
     let (code, stdout, stderr) = run_line(&["--version"]);
     assert_eq!(

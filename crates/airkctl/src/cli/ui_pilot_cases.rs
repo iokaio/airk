@@ -66,7 +66,7 @@ fn ui_pilot_cli_semantic_cases() {
                 ] {
                     assert!(!args.contains(&forbidden));
                 }
-                tool_call_response(&mut cx, response, true)
+                tool_call_response(&mut cx, response, true, None)
             };
             let stdout = String::from_utf8(stdout).unwrap();
             let stderr = String::from_utf8(stderr).unwrap();

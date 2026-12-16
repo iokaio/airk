@@ -1267,6 +1267,14 @@ fn help_selectors(selection: &Selection, scope: &ReadScope) -> String {
 }
 
 pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
+    read_response_with_argument_guidance(cx, response, None)
+}
+
+pub(super) fn read_response_with_argument_guidance(
+    cx: &mut Context,
+    response: ControlResponse,
+    argument_guidance: Option<&str>,
+) -> u8 {
     let result = match response {
         ControlResponse::ToolResult { result } => result,
         ControlResponse::ToolCallFailed { message } => return operation_failed(cx, message),
@@ -1307,7 +1315,9 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         return printed;
     }
     if result["isError"] == true {
-        return fail(cx, &native_read_failure(&body));
+        let error = read_argument_refusal(&body, argument_guidance)
+            .unwrap_or_else(|| native_read_failure(&body));
+        return fail(cx, &error);
     }
     let refusal = match work {
         Some(ReadWorkResponse::Record(result)) => match result.result {
@@ -1432,6 +1442,17 @@ pub(super) fn native_body(result: &Value) -> Cow<'_, Value> {
         return Cow::Owned(body);
     }
     Cow::Borrowed(result)
+}
+
+pub(super) fn read_argument_refusal(body: &Value, guidance: Option<&str>) -> Option<ErrorLine> {
+    let guidance = guidance?;
+    let mut error = native_read_failure(body);
+    if error.code == "invalid_native_arguments" {
+        error.message = guidance.into();
+        Some(error)
+    } else {
+        None
+    }
 }
 
 pub(super) fn native_read_failure(body: &Value) -> ErrorLine {

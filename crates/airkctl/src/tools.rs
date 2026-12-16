@@ -14,14 +14,22 @@ pub const MAX_ARGUMENT_BYTES: usize = airk_core::service::MAX_TOOL_ARGUMENT_BYTE
 /// (`{}`), read and bounded as the pre-split `airk tools call` read them.
 pub fn read_arguments(text: Option<&str>, file: Option<&Path>) -> Result<Map<String, Value>> {
     let bytes = if let Some(file) = file {
+        let unreadable = || {
+            format!(
+                "Could not read --args-file {}. Choose an existing JSON argument file.",
+                file.display()
+            )
+        };
         ensure!(
-            std::fs::metadata(file)?.is_file(),
+            std::fs::metadata(file).with_context(unreadable)?.is_file(),
             "Arguments must be a regular file"
         );
         let mut bytes = Vec::new();
-        std::fs::File::open(file)?
+        std::fs::File::open(file)
+            .with_context(unreadable)?
             .take((MAX_ARGUMENT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
+            .read_to_end(&mut bytes)
+            .with_context(unreadable)?;
         bytes
     } else {
         text.unwrap_or("{}").as_bytes().to_vec()

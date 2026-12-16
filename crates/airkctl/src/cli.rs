@@ -2937,6 +2937,7 @@ fn call_resolved_at(
         selection,
         ToolSelection::Unselected | ToolSelection::Project { .. } | ToolSelection::Open { .. }
     ) && matches!(tool.as_str(), "airk_help" | "help");
+    let range_guidance = read_range_guidance(&tool, &arguments);
     let response_mode = if cx.io.full_responses || !matches!(projection, ReadProjection::Legacy) {
         ToolResponseMode::Full
     } else {
@@ -2987,10 +2988,14 @@ fn call_resolved_at(
                     return fail(cx, &error);
                 }
             }
-            tool_call_response(cx, response, local_help)
+            tool_call_response(cx, response, local_help, range_guidance.as_deref())
         }
-        ReadProjection::Legacy => tool_call_response(cx, response, local_help),
-        ReadProjection::Workbench => workbench::read_response(cx, response),
+        ReadProjection::Legacy => {
+            tool_call_response(cx, response, local_help, range_guidance.as_deref())
+        }
+        ReadProjection::Workbench => {
+            workbench::read_response_with_argument_guidance(cx, response, range_guidance.as_deref())
+        }
         ReadProjection::ScopedHelp(_) => match response {
             ControlResponse::Failure { .. } => {
                 projection.fail(cx, crate::service::refusal(&response))
@@ -3005,12 +3010,40 @@ fn call_resolved_at(
     }
 }
 
+fn read_range_guidance(tool: &str, arguments: &Map<String, Value>) -> Option<String> {
+    if airk_core::tool_names::operation(tool) != "read_file" {
+        return None;
+    }
+    let start = arguments.get("start_line")?.as_u64()?;
+    let end = arguments.get("end_line")?.as_u64()?;
+    (start == 0 || end < start).then(|| format!(
+        "The indexed line range is invalid. Use start_line of at least 1 and end_line on or after start_line. Received start_line ({start}) and end_line ({end})."
+    ))
+}
+
 /// The exact I2 result projection, including the original failure streams.
-fn tool_call_response(cx: &mut Context, response: ControlResponse, local_help: bool) -> u8 {
+fn tool_call_response(
+    cx: &mut Context,
+    response: ControlResponse,
+    local_help: bool,
+    argument_guidance: Option<&str>,
+) -> u8 {
     match response {
         ControlResponse::ToolResult { result } => {
             let printed = print_json(cx, &result);
             if result["isError"].as_bool().unwrap_or(false) {
+                if argument_guidance.is_some()
+                    && let Some(error) = workbench::read_argument_refusal(
+                        &workbench::native_body(&result),
+                        argument_guidance,
+                    )
+                {
+                    return if printed == ExitClass::Success.code() {
+                        fail(cx, &error)
+                    } else {
+                        printed
+                    };
+                }
                 if let Some(body) = result.get("structuredContent")
                     && (body["error"]["code"] == "tool_disabled"
                         || (matches!(
