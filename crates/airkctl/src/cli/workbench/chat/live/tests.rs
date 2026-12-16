@@ -750,6 +750,7 @@ pub(super) fn console_with_active_turn(
         adapter: "fixture".into(),
         permission: None,
         startup_notice: None,
+        scope_notice: None,
         mode: Some(ConsoleEditMode::ReadOnly),
         allow_subagents: false,
         pending: BTreeMap::new(),
@@ -783,6 +784,28 @@ pub(super) fn console_with_active_turn(
 }
 
 #[cfg(windows)]
+#[test]
+fn both_opening_screens_name_the_indexes_that_were_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = Incarnation::from_bytes([15; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: seed,
+        conversation_id: seed,
+        click_id: seed,
+        sequence: 0,
+    };
+    let mut chat = console_with_active_turn(dir.path(), &cursor, seed);
+    let notice = "Not searched: Press (folder setup is not finished).";
+    chat.scope_notice = Some(notice.into());
+    for compact in [false, true] {
+        let introduction = chat.introduction(compact);
+        assert!(
+            introduction.lines().any(|line| line == notice),
+            "{introduction}"
+        );
+    }
+}
+
 #[test]
 fn search_only_reports_the_available_agent_state_in_startup_mode_and_preview() {
     use airk_core::workbench_owner::WorkbenchClientCapability;

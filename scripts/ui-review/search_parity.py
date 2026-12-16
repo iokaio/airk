@@ -20,7 +20,7 @@ RECORDS_MORE_LABEL = (
 
 
 def capture(client, control, source, query, output, *project_indexes,
-            records_loaded=None, continue_records=False):
+            records_loaded=None, continue_records=False, opening=None):
     screen = win32console.GetStdHandle(win32console.STD_ERROR_HANDLE)
     screen.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 39, 15))
     screen.SetConsoleScreenBufferSize(win32console.PyCOORDType(120, 36))
@@ -46,13 +46,15 @@ def capture(client, control, source, query, output, *project_indexes,
                 wait_for(child, 120, "Fictional Project")
                 key(ord("3"), "3")
                 key(win32con.VK_F2)
-            wait_for(child, 120, "Intended write folder")
+            frame = wait_for(child, 120, "Intended write folder")
+            if opening:
+                Path(opening).write_text(frame, encoding="utf-8")
             command = query if project_indexes else "/search " + query
             for char in command:
                 key(0 if project_indexes else ord(char.upper()), char)
             wait_for(child, 120, "> " + command)
             key(win32con.VK_F2)
-            if project_indexes:
+            if project_indexes and not query.startswith("/search "):
                 marker = None
                 if records_loaded is not None:
                     more = RECORDS_MORE_LABEL.read_text(encoding="utf-8").rstrip()
@@ -85,6 +87,7 @@ if __name__ == "__main__":
     parser.add_argument("project_indexes", nargs="*")
     parser.add_argument("--records-loaded", type=int)
     parser.add_argument("--continue-records", action="store_true")
+    parser.add_argument("--opening", help="save the first Workbench screen in this file")
     parser.add_argument("--terminal", action="store_true")
     args = parser.parse_args()
     if args.continue_records and args.records_loaded is None:
@@ -94,7 +97,7 @@ if __name__ == "__main__":
         try:
             capture(args.client, args.control, args.source, args.query, args.output,
                     *args.project_indexes, records_loaded=args.records_loaded,
-                    continue_records=args.continue_records)
+                    continue_records=args.continue_records, opening=args.opening)
         except Exception:
             Path(args.output + ".failure").write_text(traceback.format_exc(), encoding="utf-8")
             raise

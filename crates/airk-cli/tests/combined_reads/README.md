@@ -63,6 +63,8 @@ Run with `test-i4-fixture` and select
 
 ## Reproducing parity and lease failures
 
+`console_opens_projects_without_saved_defaults` opens the terminal Workbench in a hidden Windows console for a project from `airk library setup`, a project with one index, a project with several indexes and an empty project. It needs the `test-i4-fixture` feature, `AIRK_ISOLATED_FIXTURE_CLIENT` and `AIRK_TEST_UI_PYTHON`, a Python with pywin32.
+
 The MCP regression `frozen_find_observations_preserve_exact_results_through_native_and_framed_mcp` publishes two local indexes once, then drives the same Find evidence through the direct adapter and an in-memory framed MCP connection. The test scripts the second member's response and checks the complete envelope, member coverage, rank count and continuation against each case. A cancellation message reaches an admitted reader before the test releases its response. Run it with `cargo nextest run -p airk-mcp --lib -E 'test(frozen_find_observations)' --locked --timings`.
 
 The CLI family matrix and the source-loss cases still start real services. Each native/CLI pair holds one Window across both calls. The retirement cases keep W2 active across cleanup while retaining the original W4 grant for the stale-scope assertions. A failed W2 writes its purpose (`cached_session`, `fixed_reader`, or `lease_owner`), native refusal, service incarnation and lease timing to `artifacts/testing/combined-reads/window-renewals/<window-id>/`.

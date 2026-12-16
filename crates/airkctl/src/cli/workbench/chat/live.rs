@@ -274,6 +274,8 @@ struct Chat {
     adapter: String,
     permission: Option<PermissionReview>,
     startup_notice: Option<String>,
+    /// What a project without saved defaults left out of this read scope.
+    scope_notice: Option<String>,
     /// Chosen for this conversation. None follows the agent's saved or factory preference.
     mode: Option<ConsoleEditMode>,
     allow_subagents: bool,
@@ -362,20 +364,9 @@ impl Chat {
                     "The intended working folder is unavailable.",
                 )
             })?;
-        let indexes = if options.index.is_empty() {
-            project.default_indexes.clone()
-        } else {
-            options.index
-        };
-        if indexes.is_empty() {
-            return Err(owner_error(
-                "workbench_project_empty",
-                &format!(
-                    "{} has no default indexes. In AIRK Management, open this project in Projects and select Add an index, or select a readable index with --index.",
-                    project.name
-                ),
-            ));
-        }
+        let (indexes, scope_notice) = project::indexes(&project, options.index, || {
+            crate::admin::describe_project(&control, VERSION, project.id)
+        })?;
         let scope = Scope::open(control, project.id, indexes.clone(), returning)?;
         let observed = scope.observe()?;
         let folder_name = scope.folder_name(&working_directory);
@@ -457,6 +448,7 @@ impl Chat {
             adapter,
             permission,
             startup_notice,
+            scope_notice,
             mode: options.edit_mode,
             allow_subagents: false,
             pending: BTreeMap::new(),
@@ -1342,6 +1334,10 @@ impl Chat {
                 "Read scope: {}",
                 search::selected_index_count(total)
             );
+        }
+        if let Some(notice) = &self.scope_notice {
+            detail.push_str(notice);
+            detail.push('\n');
         }
         detail.push_str("\nGetting started\n/search <query>  Find indexed passages.\n/excerpt 1  Read the first passage.\n/evidence add 1  Keep the first passage in the draft.\n/preview  Review the outgoing message and evidence.\n/send  Review Send confirmation.");
         detail

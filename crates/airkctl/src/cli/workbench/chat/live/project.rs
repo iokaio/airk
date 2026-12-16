@@ -8,7 +8,7 @@ use airk_core::{
     catalog_management::{
         CatalogEntity, CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
     },
-    index_catalog::{MAX_SELECTION, QueryProject, QueryProjectId},
+    index_catalog::{IndexId, MAX_SELECTION, QueryProject, QueryProjectId},
     service::{ControlMethod, ControlResponse},
 };
 use std::{fmt::Write, path::Path};
@@ -36,6 +36,116 @@ pub(super) fn selected(
         },
         other => Err(crate::service::refusal(&other)),
     }
+}
+
+/// The indexes of a new console: those named with `--index`, then the saved defaults,
+/// then every index of the project that the browser Workbench reads (decision 154).
+/// The notice names what the third step leaves out.
+pub(super) fn indexes(
+    project: &QueryProject,
+    named: Vec<IndexId>,
+    describe: impl FnOnce() -> Result<serde_json::Value, ErrorLine>,
+) -> Result<(Vec<IndexId>, Option<String>), ErrorLine> {
+    if !named.is_empty() {
+        return Ok((named, None));
+    }
+    if !project.default_indexes.is_empty() {
+        return Ok((project.default_indexes.clone(), None));
+    }
+    readable(&project.name, describe()?)
+}
+
+#[derive(serde::Deserialize)]
+struct Members {
+    members: Vec<Member>,
+    members_truncated: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct Member {
+    index_id: IndexId,
+    name: Option<String>,
+    state: MemberState,
+}
+
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum MemberState {
+    Catalogued,
+    Unindexed,
+    Missing,
+}
+
+/// The rule of `composerIndexes` in `packages/admin/src/projectSpace.ts`. The service
+/// reports a member as catalogued only when its setup is complete and its folders exist,
+/// and it describes at most `MAX_SELECTION` members. An index without a first
+/// publication is catalogued too. Its coverage is shown after the console opens.
+fn readable(
+    name: &str,
+    described: serde_json::Value,
+) -> Result<(Vec<IndexId>, Option<String>), ErrorLine> {
+    const NAMED: usize = 4;
+    let project: Members = serde_json::from_value(described).map_err(|_| {
+        owner_error(
+            "workbench_project_unavailable",
+            "AIRK gave an answer about this project that Workbench cannot use. Try again.",
+        )
+    })?;
+    if project.members.is_empty() {
+        return Err(owner_error(
+            "workbench_project_empty",
+            &format!(
+                "{name} has no indexes. In AIRK Management, open this project in Projects and select Add an index."
+            ),
+        ));
+    }
+    let (ready, left_out): (Vec<_>, Vec<_>) = project
+        .members
+        .into_iter()
+        .partition(|member| member.state == MemberState::Catalogued);
+    let mut notice = String::new();
+    for (position, member) in left_out.iter().take(NAMED).enumerate() {
+        let reason = match (&member.state, &member.name) {
+            (MemberState::Unindexed, _) => "folder setup is not finished",
+            (_, Some(_)) => "a folder is missing",
+            (_, None) => "the index is missing",
+        };
+        let label = member
+            .name
+            .clone()
+            .unwrap_or_else(|| member.index_id.to_string());
+        let start = if position == 0 {
+            "Not searched: "
+        } else {
+            ", "
+        };
+        let _ = write!(notice, "{start}{label} ({reason})");
+    }
+    if left_out.len() > NAMED {
+        let _ = write!(notice, " and {} more", left_out.len() - NAMED);
+    }
+    if !notice.is_empty() {
+        notice.push('.');
+    }
+    if project.members_truncated {
+        if !notice.is_empty() {
+            notice.push(' ');
+        }
+        let _ = write!(
+            notice,
+            "This project has more than {MAX_SELECTION} indexes. Only the first {MAX_SELECTION} are considered. To choose others, start Workbench with --project and --index."
+        );
+    }
+    if ready.is_empty() {
+        return Err(owner_error(
+            "workbench_project_empty",
+            &format!(
+                "{name} has no index that can be searched now. {notice} In AIRK Management, check the folders of this project in Indexes and sources."
+            ),
+        ));
+    }
+    let indexes = ready.into_iter().map(|member| member.index_id).collect();
+    Ok((indexes, (!notice.is_empty()).then_some(notice)))
 }
 
 pub(super) fn select(
@@ -296,4 +406,138 @@ fn picker_reports_invalid_entries_and_recovery_actions() {
     );
     assert_eq!(picker_entry("next", 2, true), Ok(PickerEntry::Next));
     assert_eq!(picker_entry("refresh", 0, false), Ok(PickerEntry::Refresh));
+}
+
+#[cfg(test)]
+mod opening {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn id(byte: u8) -> IndexId {
+        IndexId::from_identity(airk_core::identity::Incarnation::from_bytes([byte; 16]))
+    }
+
+    fn project(defaults: &[IndexId]) -> QueryProject {
+        use airk_core::index_catalog::CatalogRevision;
+        QueryProject {
+            id: "prj_11111111111111111111111111111111".parse().unwrap(),
+            name: "Orchard Notes".into(),
+            definition_revision: CatalogRevision::INITIAL,
+            scope_revision: CatalogRevision::INITIAL,
+            defaults_revision: CatalogRevision::INITIAL,
+            default_indexes: defaults.to_vec(),
+            description: None,
+        }
+    }
+
+    /// One member as the browser's project read reports it.
+    fn member(byte: u8, name: &str, state: &str) -> Value {
+        let roots = match state {
+            "unindexed" => json!([]),
+            "missing" => json!([{"id":"src_1","path":"/notes","state":"missing"}]),
+            _ => json!([{"id":"src_1","path":"/notes","state":"present"}]),
+        };
+        json!({"index_id": id(byte), "name": name, "state": state, "roots": roots})
+    }
+
+    fn open(
+        members: &[Value],
+        truncated: bool,
+    ) -> Result<(Vec<IndexId>, Option<String>), ErrorLine> {
+        indexes(&project(&[]), Vec::new(), || {
+            Ok(json!({"members": members, "members_truncated": truncated}))
+        })
+    }
+
+    #[test]
+    fn a_project_opens_with_named_then_default_then_every_readable_index() {
+        // A named index and a saved default never need the project read.
+        let unread = || panic!("the project read is the third step");
+        let saved = project(&[id(2)]);
+        assert_eq!(
+            indexes(&saved, vec![id(1)], unread),
+            Ok((vec![id(1)], None))
+        );
+        assert_eq!(indexes(&saved, Vec::new(), unread), Ok((vec![id(2)], None)));
+
+        // Setup and browser Management save no defaults.
+        assert_eq!(
+            open(&[member(3, "Orchard", "catalogued")], false),
+            Ok((vec![id(3)], None))
+        );
+        assert_eq!(
+            open(
+                &[
+                    member(3, "Orchard", "catalogued"),
+                    member(4, "Press", "catalogued")
+                ],
+                false
+            ),
+            Ok((vec![id(3), id(4)], None))
+        );
+    }
+
+    #[test]
+    fn a_project_opens_without_the_indexes_that_cannot_be_read_and_names_them() {
+        // A retired index has no name any more.
+        let retired = json!({"index_id": id(7), "state": "missing"});
+        let (selected, notice) = open(
+            &[
+                member(3, "Orchard", "catalogued"),
+                member(5, "Press", "unindexed"),
+                member(6, "Cellar", "missing"),
+                retired,
+            ],
+            false,
+        )
+        .unwrap();
+        assert_eq!(selected, [id(3)]);
+        assert_eq!(
+            notice.unwrap(),
+            format!(
+                "Not searched: Press (folder setup is not finished), Cellar (a folder is missing), {} (the index is missing).",
+                id(7)
+            )
+        );
+    }
+
+    #[test]
+    fn a_project_names_a_few_of_the_indexes_that_it_leaves_out() {
+        let mut members: Vec<_> = (1..=6).map(|n| member(n, "Press", "unindexed")).collect();
+        members.push(member(7, "Orchard", "catalogued"));
+        let (selected, notice) = open(&members, false).unwrap();
+        assert_eq!(selected, [id(7)]);
+        let notice = notice.unwrap();
+        assert_eq!(notice.matches("Press").count(), 4);
+        assert!(notice.ends_with(" and 2 more."), "{notice}");
+    }
+
+    #[test]
+    fn a_project_above_the_selection_limit_says_that_it_opened_a_part() {
+        let members: Vec<_> = (1..=32)
+            .map(|n| member(n, "Orchard", "catalogued"))
+            .collect();
+        let (selected, notice) = open(&members, true).unwrap();
+        assert_eq!(selected.len(), MAX_SELECTION);
+        assert_eq!(
+            notice.unwrap(),
+            "This project has more than 32 indexes. Only the first 32 are considered. To choose others, start Workbench with --project and --index."
+        );
+    }
+
+    #[test]
+    fn a_project_without_a_readable_index_says_what_to_do() {
+        let error = open(&[], false).unwrap_err();
+        assert_eq!(error.code, "workbench_project_empty");
+        assert_eq!(
+            error.message,
+            "Orchard Notes has no indexes. In AIRK Management, open this project in Projects and select Add an index."
+        );
+        let error = open(&[member(5, "Press", "unindexed")], false).unwrap_err();
+        assert_eq!(error.code, "workbench_project_empty");
+        assert_eq!(
+            error.message,
+            "Orchard Notes has no index that can be searched now. Not searched: Press (folder setup is not finished). In AIRK Management, check the folders of this project in Indexes and sources."
+        );
+    }
 }
