@@ -112,6 +112,11 @@ impl SearchBinding {
         Ok(())
     }
 
+    pub(super) fn rebind(&mut self, current: &Self) {
+        self.scope = current.scope.clone();
+        self.publications.authority = current.publications.authority;
+    }
+
     pub fn verify_scope(&self, current: &Self) -> Result<(), super::ErrorLine> {
         if self.scope != current.scope
             || self.publications.authority != current.publications.authority

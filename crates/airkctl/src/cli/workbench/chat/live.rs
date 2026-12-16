@@ -362,10 +362,17 @@ impl Chat {
                     "The intended working folder is unavailable.",
                 )
             })?;
+        let explicit_indexes = (!options.index.is_empty()).then(|| options.index.clone());
         let (indexes, scope_notice) = project::indexes(&project, options.index, || {
             crate::admin::describe_project(&control, VERSION, project.id)
         })?;
-        let scope = Scope::open(control, project.id, indexes.clone(), returning)?;
+        let scope = Scope::open(
+            control,
+            project.id,
+            indexes.clone(),
+            explicit_indexes,
+            returning,
+        )?;
         let observed = scope.observe()?;
         let folder_name = scope.folder_name(&working_directory);
         let mut owner = Owner::open(&scope)?;
@@ -686,6 +693,7 @@ impl Chat {
             // the previous display. Keep their text, but do not run its numbers.
             search_replaced = search_replaced && terminal.has_pending_input()?;
             let event = terminal::Event::poll(refresh, composer, || terminal.read())?;
+            let mut catalog_refreshed = false;
             if event.checks_scope() {
                 let notice = match &event {
                     terminal::Event::Run(line) => Some(command_notice(line)),
@@ -719,7 +727,7 @@ impl Chat {
                 };
                 let pending =
                     notice.map(|notice| Screen::new(view, &self.project.name, "Workbench", notice));
-                let current = event.before_scope_check(
+                let mut current = event.before_scope_check(
                     pending.as_ref(),
                     |screen| terminal.paint(screen, text, 0).map(|_| ()),
                     || self.scope.search_binding(),
@@ -729,14 +737,63 @@ impl Chat {
                 {
                     return Err(error.clone());
                 }
+                if let Err(error) = &current
+                    && scope::catalog_refusal(error)
+                {
+                    // Keep the current turn owner and Stop usable. Regrant only
+                    // on a foreground request, once it can be fenced safely.
+                    if matches!(event, terminal::Event::Refresh) {
+                        continue;
+                    }
+                    if self.active.is_none() {
+                        let confirming_send = self.confirmation.is_some()
+                            || matches!(event, terminal::Event::Key(Input::Send))
+                            || matches!(&event, terminal::Event::Run(line) if line.split_whitespace().next() == Some("/send"));
+                        let confirming_write = confirming_send
+                            || matches!(&event, terminal::Event::Run(line) if catalog_write_command(line))
+                            || (case_note.is_some()
+                                && matches!(event, terminal::Event::Key(Input::Command)));
+                        let previous = self.draft.read_scope_id;
+                        let refreshed = self.refresh_catalog();
+                        catalog_refreshed = self.draft.read_scope_id != previous;
+                        let notice = match refreshed {
+                            Ok(None) if !confirming_write => {
+                                current = self.scope.search_binding().map_err(scoped_again);
+                                current.as_ref().err().map(|error| error.message.clone())
+                            }
+                            Ok(None) if confirming_send => Some(
+                                "Nothing was sent. Run /preview and confirm Send again.".into(),
+                            ),
+                            Ok(None) => Some("Nothing was saved or changed. Review the action and confirm again.".into()),
+                            Ok(Some(notice)) => Some(notice),
+                            Err(error) => Some(error.message),
+                        };
+                        if let Some(notice) = notice {
+                            if let terminal::Event::Run(line) = event {
+                                *input = line;
+                            }
+                            observed_binding = None;
+                            view = "Workbench response";
+                            detail = notice;
+                            panels = Panels::default();
+                            scroll = 0;
+                            continue;
+                        }
+                    }
+                }
                 let changed = match &current {
-                    Ok(new) => observed_binding
+                    Ok(new) if !catalog_refreshed => observed_binding
                         .as_ref()
+                        .filter(|old| {
+                            old.scope.selection.scope_identity == self.draft.read_scope_id
+                        })
                         .and_then(|old| old.verify_scope(new).err()),
+                    Ok(_) => None,
+                    Err(err) if self.active.is_some() && scope::catalog_refusal(err) => None,
                     Err(err)
                         if err.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
                     {
-                        self.scope.live_read_grant().err()
+                        None
                     }
                     Err(err) => Some(err.clone()),
                 };
@@ -1136,14 +1193,19 @@ impl Chat {
                         Input::Preview => {
                             self.confirmation = None;
                             next = "Outgoing preview";
-                            if input.is_empty() {
-                                self.prepare(cx)
-                            } else {
-                                self.draft.prompt = std::mem::take(input);
-                                *pasted = false;
-                                *limited = false;
-                                self.edit(cx)
-                            }
+                            let prompt = (!input.is_empty()).then(|| std::mem::take(input));
+                            self.run_scoped(cx, true, catalog_refreshed, |chat, cx| {
+                                if let Some(prompt) = &prompt
+                                    && &chat.draft.prompt != prompt
+                                {
+                                    chat.draft.prompt.clone_from(prompt);
+                                    *pasted = false;
+                                    *limited = false;
+                                    chat.edit(cx)
+                                } else {
+                                    chat.prepare(cx)
+                                }
+                            })
                         }
                         Input::Send if command.is_empty() => Err(owner_error(
                             "workbench_preview_required",
@@ -1188,7 +1250,11 @@ impl Chat {
                                 _ => PAGE_TITLES.activity,
                             };
                             search_replaced |= next == PAGE_TITLES.search;
-                            self.line(cx, command, feedback::run)
+                            let replay_safe =
+                                self.confirmation.is_none() && catalog_read_command(&command);
+                            self.run_scoped(cx, replay_safe, catalog_refreshed, |chat, cx| {
+                                chat.line(cx, command.clone(), feedback::run)
+                            })
                         }
                     });
                     if let Err(error) = result {
@@ -2537,6 +2603,117 @@ impl Chat {
         Ok(())
     }
 
+    fn refresh_catalog(&mut self) -> Result<Option<String>, ErrorLine> {
+        let refreshed = self.scope.refresh_catalog(self.project.id).map_err(|error| {
+            match error.code.as_str() {
+                "workbench_project_not_found" => owner_error(
+                    "workbench_project_not_found",
+                    "This project is gone. Exit Workbench and run airk workbench to open the project picker.",
+                ),
+                "workbench_scope_changed" => scoped_again(error),
+                "workbench_project_empty" => error,
+                _ => owner_error(
+                    "workbench_project_unavailable",
+                    "The project folders could not be confirmed. Run /preview to check again.",
+                ),
+            }
+        })?;
+        let new_scope = self
+            .scope
+            .authority()
+            .scope
+            .expect("refreshed grant")
+            .identity;
+        self.draft.read_scope_id = new_scope;
+        self.project = refreshed.project;
+        self.indexes = refreshed.indexes;
+        self.review = None;
+        self.confirmation = None;
+
+        if let Some(changes) = refreshed.changed {
+            // Old screen results have no source-level scope proof.
+            let catalog = self.scope.catalog().expect("refreshed catalog");
+            let keep = |item: &EvidenceDraft| matches!(&item.origin, EvidenceOrigin::Source(origin) if catalog.includes(&self.indexes, origin));
+            let before = self.draft.evidence.len() + self.edits.removed_evidence.len();
+            self.draft.evidence.retain(keep);
+            self.edits.removed_evidence.retain(keep);
+            let kept = self
+                .edits
+                .evidence(&self.draft)
+                .map(|item| item.id)
+                .collect::<std::collections::BTreeSet<_>>();
+            self.edits.source_hashes.retain(|key, _| kept.contains(key));
+            self.edits
+                .screen_summaries
+                .retain(|key, _| kept.contains(key));
+            self.draft.revision = id()?;
+            self.search.invalidate();
+            self.cases = Default::default();
+            self.decision = Default::default();
+            self.screen = None;
+            self.retained_result = None;
+            self.record_query = None;
+            self.record_addresses.clear();
+            self.transfer_pending = None;
+            self.scope_notice = None;
+            self.folder_name = self.scope.folder_name(&self.working_directory);
+            let dropped = before - kept.len();
+            return Ok(Some(format!(
+                "{changes}\nEvidence items dropped: {dropped}. Draft kept. Run /search again."
+            )));
+        }
+
+        let update_screen = |item: &mut EvidenceDraft| {
+            if let EvidenceOrigin::Screen(origin) = &mut item.origin {
+                origin.screen_context.read_scope_id = new_scope;
+            }
+        };
+        self.draft.evidence.iter_mut().for_each(update_screen);
+        self.edits
+            .removed_evidence
+            .iter_mut()
+            .for_each(update_screen);
+        if let Some(screen) = &mut self.screen {
+            update_screen(&mut screen.item);
+        }
+        if let Some(old) = &mut self.search.binding {
+            let current = self.scope.search_binding().map_err(scoped_again)?;
+            old.rebind(&current);
+        }
+        Ok(None)
+    }
+
+    fn run_scoped(
+        &mut self,
+        cx: &mut Context,
+        replay_safe: bool,
+        already_refreshed: bool,
+        mut run: impl FnMut(&mut Self, &mut Context) -> Result<(), ErrorLine>,
+    ) -> Result<(), ErrorLine> {
+        match run(self, cx) {
+            Err(error) if scope::catalog_refusal(&error) && self.active.is_none() => {
+                if already_refreshed {
+                    return Err(scoped_again(error));
+                }
+                match self.refresh_catalog()? {
+                    Some(notice) => Err(owner_error("workbench_scope_changed", &notice)),
+                    None if replay_safe => run(self, cx).map_err(|error| {
+                        if scope::catalog_refusal(&error) {
+                            scoped_again(error)
+                        } else {
+                            error
+                        }
+                    }),
+                    None => Err(owner_error(
+                        "workbench_scope_changed",
+                        "The project changed before this action was admitted. Your draft was kept. Review the action and confirm again. For Send, run /preview first.",
+                    )),
+                }
+            }
+            other => other,
+        }
+    }
+
     fn reset_scope_state(&mut self) -> Result<(), ErrorLine> {
         let owner_generation = self.owner.owner_id;
         let request = WorkbenchAdmissionControl::ScopeChanged {
@@ -2603,7 +2780,9 @@ impl Chat {
             ));
         };
         let check = self.scope.confirm_read_scope(binding, &[]);
-        if check.is_err() {
+        if let Err(error) = &check
+            && (self.scope.catalog().is_none() || !scope::catalog_refusal(error))
+        {
             self.search.invalidate();
         }
         check
@@ -2615,11 +2794,17 @@ impl Chat {
         query: String,
         cursor: Option<String>,
     ) -> Result<(), ErrorLine> {
-        let previous = self.search.binding.take();
-        self.search.invalidate();
-        self.search.query.clone_from(&query);
         let continuing = cursor.is_some();
         let response = self.scope.search(&query, cursor)?;
+        if let ControlResponse::ToolResult { result } = &response
+            && result["isError"] == true
+        {
+            let error = super::super::native_read_failure(&super::super::native_body(result));
+            if scope::catalog_refusal(&error) {
+                return Err(error);
+            }
+        }
+        let previous = self.search.binding.clone();
         if let ControlResponse::ToolResult { result } = &response
             && result["isError"] != true
         {
@@ -2633,8 +2818,14 @@ impl Chat {
                 })?;
             let binding = page.binding.as_ref().expect("read binds the search page");
             self.scope.confirm_read_scope(binding, &page.passages)?;
-            if continuing && let Some(previous) = previous {
-                previous.verify(binding)?;
+            if continuing
+                && let Some(previous) = previous
+                && let Err(error) = previous.verify(binding)
+            {
+                if !scope::catalog_refusal(&error) {
+                    self.search.invalidate();
+                }
+                return Err(error);
             }
             if binding.scope.selection.scope_identity != self.draft.read_scope_id {
                 return Err(owner_error(
@@ -2643,6 +2834,9 @@ impl Chat {
                 ));
             }
             self.search = page;
+        } else {
+            self.search.invalidate();
+            self.search.query = query;
         }
         self.show_read(cx, "search", response)?;
         if let Ok(status) = self.scoring_request(ScoringRequest::Status) {
@@ -2721,11 +2915,15 @@ impl Chat {
         };
         let body = super::super::native_body(&result);
         if result["isError"] == true {
+            let error = super::super::native_read_failure(&body);
+            if scope::catalog_refusal(&error) {
+                return Err(error);
+            }
             self.retained_result = Some(result.clone());
             if cx.output == Output::Json {
                 check_output(json_line(cx, &result))?;
             }
-            return Err(super::super::native_read_failure(&body));
+            return Err(error);
         }
         let summary = if tool == "search" {
             self.search.summary()
@@ -2735,6 +2933,47 @@ impl Chat {
         show_value(cx, &mut self.retained_result, &result, &summary)?;
         Ok(summary)
     }
+}
+
+fn catalog_read_command(command: &str) -> bool {
+    matches!(
+        command.split_whitespace().next(),
+        Some(
+            "/preview"
+                | "/retry"
+                | "/search"
+                | "/more"
+                | "/excerpt"
+                | "/find"
+                | "/read-document"
+                | "/impact"
+                | "/related"
+                | "/map"
+                | "/tests"
+                | "/records"
+                | "/record"
+        )
+    )
+}
+
+fn catalog_write_command(command: &str) -> bool {
+    matches!(
+        command.split_whitespace().next(),
+        Some(
+            "/review"
+                | "/case"
+                | "/transfer"
+                | "/record-action"
+                | "/export"
+                | "/skills"
+                | "/scoring"
+        )
+    )
+}
+
+fn scoped_again(mut error: ErrorLine) -> ErrorLine {
+    error.message = "The project scope could not be refreshed. Run /preview to check again, or reopen this project from the Workbench project picker.".into();
+    error
 }
 
 fn screen_arguments(

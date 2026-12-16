@@ -265,10 +265,16 @@ async fn exercise_observing_review(
             };
             let wait = Duration::from_secs(4);
             let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
-            assert_eq!(
-                request.expected_instance,
-                Some(Incarnation::from_bytes([1; 16]))
-            );
+            if matches!(request.method, ControlMethod::HttpEndpoint)
+                && command.starts_with("/catalog-preview")
+            {
+                assert_eq!(request.expected_instance, None);
+            } else {
+                assert_eq!(
+                    request.expected_instance,
+                    Some(Incarnation::from_bytes([1; 16]))
+                );
+            }
             let result = match request.method {
                 ControlMethod::WorkbenchRecordsOwner {
                     request:
@@ -336,7 +342,11 @@ async fn exercise_observing_review(
                         let state = *live.lock().unwrap();
                         let result = if matches!(
                             command,
-                            "/revoked" | "/outer-revoked" | "/outer-status-denied-revoked"
+                            "/revoked"
+                                | "/outer-revoked"
+                                | "/outer-status-denied-revoked"
+                                | "/catalog-preview"
+                                | "/catalog-preview-timeout"
                         ) && matches!(state, Change::Scope)
                         {
                             json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
@@ -355,11 +365,13 @@ async fn exercise_observing_review(
                     } else {
                         assert_eq!(tool, "airk_status");
                     }
-                    if command.starts_with("/outer-")
+                    if (command.starts_with("/outer-") || command == "/catalog-preview")
                         && tool == "airk_status"
                         && !matches!(*live.lock().unwrap(), Change::None)
                     {
-                        let result = if command.starts_with("/outer-status-denied") {
+                        let result = if command.starts_with("/outer-status-denied")
+                            || command == "/catalog-preview"
+                        {
                             json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
                         } else {
                             // Native refusal retained from board 09 at 80 columns.
@@ -372,9 +384,11 @@ async fn exercise_observing_review(
                             .await?;
                         continue;
                     }
-                    if command == "/timeout"
-                        && tool == "airk_status"
-                        && matches!(*live.lock().unwrap(), Change::Unobserved)
+                    if tool == "airk_status"
+                        && ((command == "/timeout"
+                            && matches!(*live.lock().unwrap(), Change::Unobserved))
+                            || (command == "/catalog-preview-timeout"
+                                && matches!(*live.lock().unwrap(), Change::Scope)))
                     {
                         let result = json!({"isError":true,"structuredContent":{"error":{
                             "code":"member_deadline_exhausted","retryable":true}}});
@@ -404,6 +418,17 @@ async fn exercise_observing_review(
                             json!("src_44444444444444444444444444444444");
                     }
                     json!({"isError":false,"structuredContent":body})
+                }
+                ControlMethod::HttpEndpoint if command.starts_with("/catalog-preview") => {
+                    write_message(
+                        &mut stream,
+                        &ControlResponse::Failure {
+                            code: "endpoint_unavailable".into(),
+                        },
+                        wait,
+                    )
+                    .await?;
+                    continue;
                 }
                 ControlMethod::WorkbenchScoring { .. } | ControlMethod::WindowClose { .. } => {
                     Value::Null
@@ -510,6 +535,22 @@ async fn exercise_observing_review(
             return;
         }
         *head.lock().unwrap() = change;
+        if command.starts_with("/catalog-preview") {
+            chat.active = None;
+            chat.adapter = "copilot".into();
+            chat.draft.prompt = "Keep this draft.".into();
+            let error = chat
+                .run_scoped(&mut cx, true, false, |chat, cx| chat.prepare(cx))
+                .unwrap_err();
+            assert!(
+                error.message.contains("folders could not be confirmed"),
+                "{error:?}"
+            );
+            assert!(error.message.contains("/preview"), "{error:?}");
+            assert_eq!(chat.draft.prompt, "Keep this draft.");
+            assert_eq!(chat.search.query, "settlement");
+            return;
+        }
         if command == "/revoked" {
             let revoked = chat
                 .line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
@@ -721,6 +762,13 @@ async fn observation_timeout_readmits_only_the_original_live_catalog_grant() -> 
 }
 
 #[tokio::test]
+async fn catalog_preview_refusal_keeps_the_draft_and_explains_how_to_check_again()
+-> anyhow::Result<()> {
+    exercise(Change::Scope, "/catalog-preview").await?;
+    exercise(Change::Scope, "/catalog-preview-timeout").await
+}
+
+#[tokio::test]
 async fn partial_status_refusal_readmits_only_a_live_console_grant() -> anyhow::Result<()> {
     exercise(Change::Unobserved, "/outer-status-denied").await?;
     exercise(Change::Scope, "/outer-status-denied-revoked").await
@@ -852,9 +900,9 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
     let expected = match change {
         Change::Unobserved => vec![(
             "May be out of date · Could not verify",
-            "api/relationship.ts",
+            "api/relationship.ts · Lines 1–1",
         )],
-        Change::Publication => vec![("May be out of date", "api/relationship.ts")],
+        Change::Publication => vec![("May be out of date", "api/relationship.ts · Lines 1–1")],
         _ => vec![],
     };
     assert_eq!(labels, expected);

@@ -5,8 +5,11 @@ use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
 use crate::workbench::broker::WindowAuthority;
 use crate::workbench::window::{GrantedScope, LeaseRenewal};
 use airk_core::{
+    catalog_management::{CatalogEntity, CatalogItem},
     identity::Incarnation,
-    index_catalog::{IndexId, QueryProjectId},
+    index_catalog::{
+        CatalogRevision, IndexId, QueryProject, QueryProjectId, ScopeAtom, SourceRootId,
+    },
     service::{
         ControlMethod, ControlResponse, ToolResponseMode, ToolSelection, WindowLease,
         WindowScopeSelection,
@@ -15,6 +18,7 @@ use airk_core::{
 };
 use serde_json::{Map, Value};
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -29,6 +33,190 @@ pub(super) struct Scope {
     renewal: Option<LeaseRenewal>,
     refresh_at: Instant,
     last_busy_report: Option<Instant>,
+    catalog: Option<ProjectReadScope>,
+    explicit_indexes: Option<Vec<IndexId>>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ProjectReadScope {
+    namespace: Incarnation,
+    catalog_revision: CatalogRevision,
+    project_id: QueryProjectId,
+    state: String,
+    members: Vec<ProjectMember>,
+    members_truncated: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ProjectMember {
+    index_id: IndexId,
+    name: Option<String>,
+    state: String,
+    #[serde(default)]
+    roots: Vec<ProjectRoot>,
+    #[serde(skip)]
+    included: BTreeSet<ScopeAtom>,
+    #[serde(skip)]
+    policy: Option<airk_core::source_policy::SourcePolicy>,
+}
+
+#[derive(PartialEq, Eq, serde::Deserialize)]
+struct ProjectRoot {
+    id: SourceRootId,
+    path: String,
+    state: String,
+}
+
+impl ProjectMember {
+    fn same_reads(&self, other: &Self) -> bool {
+        fn policy_paths(
+            policy: &Option<airk_core::source_policy::SourcePolicy>,
+        ) -> (Option<BTreeSet<&ScopeAtom>>, BTreeSet<ScopeAtom>) {
+            policy.as_ref().map_or((None, BTreeSet::new()), |policy| {
+                (
+                    policy
+                        .positive_includes
+                        .as_ref()
+                        .map(|rules| rules.iter().collect()),
+                    policy.denies.iter().map(|rule| rule.atom()).collect(),
+                )
+            })
+        }
+
+        self.state == other.state
+            && self.roots == other.roots
+            && self.included == other.included
+            && policy_paths(&self.policy) == policy_paths(&other.policy)
+    }
+
+    fn label(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| self.index_id.to_string())
+    }
+}
+
+impl ProjectReadScope {
+    fn member(&self, index: IndexId) -> Option<&ProjectMember> {
+        self.members.iter().find(|member| member.index_id == index)
+    }
+
+    fn same_reads(&self, other: &Self) -> bool {
+        self.namespace == other.namespace
+            && self.project_id == other.project_id
+            && self.state == other.state
+            && self.members.len() == other.members.len()
+            && self.members.iter().all(|member| {
+                other
+                    .member(member.index_id)
+                    .is_some_and(|next| member.same_reads(next))
+            })
+    }
+
+    fn changes(&self, old: &Self) -> String {
+        fn removed_or_added(before: &ProjectReadScope, after: &ProjectReadScope) -> Vec<String> {
+            let mut labels = Vec::new();
+            for member in &after.members {
+                match before.member(member.index_id) {
+                    None => labels.push(member.label()),
+                    Some(previous) => {
+                        for root in &member.roots {
+                            if root.state == "present" && !previous.roots.contains(root) {
+                                labels.push(root.path.clone());
+                            }
+                        }
+                        let denied = |item: &ProjectMember| -> BTreeSet<ScopeAtom> {
+                            item.policy
+                                .iter()
+                                .flat_map(|p| p.denies.iter().map(|r| r.atom()))
+                                .collect()
+                        };
+                        let allowed = |item: &ProjectMember| -> BTreeSet<ScopeAtom> {
+                            item.policy
+                                .as_ref()
+                                .and_then(|p| p.positive_includes.as_ref())
+                                .map_or_else(
+                                    || item.included.clone(),
+                                    |rules| rules.iter().cloned().collect(),
+                                )
+                        };
+                        for rule in member
+                            .included
+                            .difference(&previous.included)
+                            .chain(allowed(member).difference(&allowed(previous)))
+                            .chain(denied(previous).difference(&denied(member)))
+                        {
+                            let path = member
+                                .roots
+                                .iter()
+                                .find(|root| root.id == rule.source_root_id)
+                                .map_or_else(|| member.label(), |root| root.path.clone());
+                            labels.push(if rule.path.is_empty() {
+                                path
+                            } else {
+                                format!("{path}/{}", rule.path)
+                            });
+                        }
+                    }
+                }
+            }
+            labels.sort();
+            labels.dedup();
+            labels
+        }
+
+        let list = |items: Vec<String>| {
+            if items.is_empty() {
+                "none".to_owned()
+            } else {
+                items.join(", ")
+            }
+        };
+        format!(
+            "Project folders or read scope changed.\nAdded: {}\nRemoved: {}",
+            list(removed_or_added(old, self)),
+            list(removed_or_added(self, old))
+        )
+    }
+
+    pub(super) fn includes(
+        &self,
+        indexes: &[IndexId],
+        origin: &airk_core::combined_reads::QualifiedOrigin,
+    ) -> bool {
+        indexes.contains(&origin.index_id)
+            && origin.project_ids.contains(&self.project_id)
+            && self.member(origin.index_id).is_some_and(|member| {
+                member
+                    .roots
+                    .iter()
+                    .any(|root| root.id == origin.source_root_id && root.state == "present")
+                    && member.included.iter().any(|rule| {
+                        rule.matches_canonical(origin.source_root_id, &origin.source_relative_path)
+                    })
+                    && member.policy.as_ref().is_none_or(|policy| {
+                        policy.allows_canonical(origin.source_root_id, &origin.source_relative_path)
+                    })
+            })
+    }
+}
+
+pub(super) struct CatalogRefresh {
+    pub project: QueryProject,
+    pub indexes: Vec<IndexId>,
+    pub changed: Option<String>,
+}
+
+pub(super) fn catalog_refusal(error: &ErrorLine) -> bool {
+    matches!(
+        error.code.as_str(),
+        "catalog_revision_changed"
+            | "scoped_read_unavailable"
+            | "workbench_scope_changed"
+            | "workbench_scope_unavailable"
+            | "window_scope_not_granted"
+            | "scope_refused"
+    )
 }
 
 impl Scope {
@@ -44,6 +232,8 @@ impl Scope {
             renewal: None,
             refresh_at: renew_at,
             last_busy_report: None,
+            catalog: None,
+            explicit_indexes: None,
         }
     }
 
@@ -71,6 +261,7 @@ impl Scope {
         root: PathBuf,
         project: QueryProjectId,
         indexes: Vec<IndexId>,
+        explicit_indexes: Option<Vec<IndexId>>,
         returning: Option<(&Scope, &SelectedScopeObservation)>,
     ) -> Result<Self, ErrorLine> {
         let health = crate::service::request(&root, ControlMethod::Health, VERSION)?;
@@ -117,14 +308,12 @@ impl Scope {
             window: window_id,
             lease,
             grant: None,
-            selection_arguments: Map::from_iter([
-                ("project_ids".into(), serde_json::json!([project])),
-                ("index_ids".into(), serde_json::json!(selection.index_ids)),
-                ("member_availability".into(), "report".into()),
-            ]),
+            selection_arguments: Map::new(),
             renewal: None,
             refresh_at: next_renew(ttl_ms),
             last_busy_report: None,
+            catalog: None,
+            explicit_indexes,
         };
         scope.renewal = Some(LeaseRenewal::window(
             &scope.root,
@@ -133,25 +322,11 @@ impl Scope {
             &scope.lease,
             ttl_ms,
         )?);
-        let response = scope.request(ControlMethod::WindowScopeGrant {
-            window_id,
-            lease: scope.lease.clone(),
-            selection: selection.clone(),
-        })?;
-        let ControlResponse::WindowScopeGranted {
-            scope_identity,
-            catalog_revision,
-            ..
-        } = response
-        else {
-            return Err(crate::service::refusal(&response));
-        };
-        if catalog_revision != selection.expected_catalog_revision {
-            return Err(scope_unavailable());
-        }
-        scope.grant = Some(GrantedScope {
-            selection,
-            identity: scope_identity,
+        scope.grant(selection.clone())?;
+        // A failed metadata read must never make a future refresh look unchanged.
+        scope.catalog = scope.project_read_scope(project).ok().filter(|catalog| {
+            catalog.namespace == selection.namespace
+                && catalog.catalog_revision == selection.expected_catalog_revision
         });
         #[cfg(feature = "test-i4-fixture")]
         if let Some(path) = std::env::var_os("AIRK_TEST_CONSOLE_WINDOW_OBSERVATIONS") {
@@ -168,6 +343,186 @@ impl Scope {
             })?;
         }
         Ok(scope)
+    }
+
+    fn grant(&mut self, selection: WindowScopeSelection) -> Result<(), ErrorLine> {
+        let response = self.request(ControlMethod::WindowScopeGrant {
+            window_id: self.window,
+            lease: self.lease.clone(),
+            selection: selection.clone(),
+        })?;
+        let ControlResponse::WindowScopeGranted {
+            scope_identity,
+            catalog_revision,
+            ..
+        } = response
+        else {
+            return Err(crate::service::refusal(&response));
+        };
+        if catalog_revision != selection.expected_catalog_revision {
+            return Err(scope_unavailable());
+        }
+        self.selection_arguments = Map::from_iter([
+            (
+                "project_ids".into(),
+                serde_json::json!(selection.project_ids),
+            ),
+            ("index_ids".into(), serde_json::json!(selection.index_ids)),
+            ("member_availability".into(), "report".into()),
+        ]);
+        self.grant = Some(GrantedScope {
+            selection,
+            identity: scope_identity,
+        });
+        Ok(())
+    }
+
+    fn project_read_scope(&self, project: QueryProjectId) -> Result<ProjectReadScope, ErrorLine> {
+        let described = crate::admin::describe_project(&self.root, VERSION, project)?;
+        let mut scope: ProjectReadScope =
+            serde_json::from_value(described).map_err(|_| scope_unavailable())?;
+        if scope.project_id != project || scope.members_truncated {
+            return Err(scope_unavailable());
+        }
+        for member in &mut scope.members {
+            let response = self.request(ControlMethod::CatalogDetail {
+                entity: CatalogEntity::Membership {
+                    project_id: project,
+                    index_id: member.index_id,
+                },
+                expected_catalog_revision: Some(scope.catalog_revision),
+            })?;
+            let ControlResponse::CatalogDetail { detail, .. } = response else {
+                return Err(crate::service::refusal(&response));
+            };
+            let Some(CatalogItem::Membership(membership)) = detail.item else {
+                return Err(scope_unavailable());
+            };
+            if detail.namespace != scope.namespace
+                || detail.revision != scope.catalog_revision
+                || membership.project_id != project
+                || membership.index_id != member.index_id
+                || membership.validate().is_err()
+            {
+                return Err(scope_unavailable());
+            }
+            member.included = membership.scope.into_iter().collect();
+            // CatalogDetail fences the policy status against the same project revision.
+            // Compare only paths, never the background rebuild or publication.
+            if member.roots.is_empty() {
+                continue;
+            }
+            let status = self.request(ControlMethod::CatalogPolicyStatus {
+                index_id: member.index_id,
+            })?;
+            let ControlResponse::CatalogPolicyStatus {
+                index_id, snapshot, ..
+            } = status
+            else {
+                return Err(crate::service::refusal(&status));
+            };
+            let response = self.request(ControlMethod::CatalogDetail {
+                entity: CatalogEntity::Index {
+                    id: member.index_id,
+                },
+                expected_catalog_revision: Some(scope.catalog_revision),
+            })?;
+            let ControlResponse::CatalogDetail { detail, .. } = response else {
+                return Err(crate::service::refusal(&response));
+            };
+            let Some(CatalogItem::Index(index)) = detail.item else {
+                return Err(scope_unavailable());
+            };
+            if detail.namespace != scope.namespace
+                || detail.revision != scope.catalog_revision
+                || index_id != member.index_id
+                || index.id != member.index_id
+                || index.tombstone
+                || snapshot.as_ref().and_then(|s| s.policy.identity().ok())
+                    != index.policy.map(|p| p.digest)
+            {
+                return Err(scope_unavailable());
+            }
+            member.policy = snapshot.map(|s| s.policy);
+        }
+        Ok(scope)
+    }
+
+    pub(super) fn refresh_catalog(
+        &mut self,
+        project: QueryProjectId,
+    ) -> Result<CatalogRefresh, ErrorLine> {
+        let next = self.project_read_scope(project)?;
+        self.adopt_catalog(next)
+    }
+
+    fn adopt_catalog(&mut self, next: ProjectReadScope) -> Result<CatalogRefresh, ErrorLine> {
+        let old = self.catalog.as_ref().ok_or_else(scope_unavailable)?;
+        let grant = self.grant.as_ref().ok_or_else(scope_unavailable)?;
+        if next.namespace != old.namespace
+            || next.catalog_revision <= grant.selection.expected_catalog_revision
+        {
+            return Err(return_changed());
+        }
+        let response = self.request(ControlMethod::CatalogDetail {
+            entity: CatalogEntity::Project {
+                id: next.project_id,
+            },
+            expected_catalog_revision: Some(next.catalog_revision),
+        })?;
+        let ControlResponse::CatalogDetail { detail, .. } = response else {
+            return Err(crate::service::refusal(&response));
+        };
+        let Some(CatalogItem::Project(project)) = detail.item else {
+            return Err(scope_unavailable());
+        };
+        if detail.namespace != next.namespace
+            || detail.revision != next.catalog_revision
+            || project.id != next.project_id
+        {
+            return Err(scope_unavailable());
+        }
+        let same = next.same_reads(old);
+        let indexes = if same {
+            grant.selection.index_ids.clone()
+        } else if let Some(pinned) = &self.explicit_indexes {
+            pinned
+                .iter()
+                .copied()
+                .filter(|id| next.member(*id).is_some())
+                .collect()
+        } else if !project.default_indexes.is_empty() {
+            project.default_indexes.clone()
+        } else {
+            next.members
+                .iter()
+                .filter(|member| member.state == "catalogued")
+                .map(|member| member.index_id)
+                .collect()
+        };
+        if indexes.is_empty() {
+            return Err(owner_error(
+                "workbench_project_empty",
+                "The selected project no longer has a chosen index that can be read. Reopen Workbench to select a project and indexes.",
+            ));
+        }
+        let changed = (!same).then(|| next.changes(old));
+        self.grant(WindowScopeSelection {
+            namespace: next.namespace,
+            expected_catalog_revision: next.catalog_revision,
+            index_ids: indexes.clone(),
+            project_ids: vec![next.project_id],
+        })?;
+        self.catalog = Some(next);
+        Ok(CatalogRefresh {
+            project,
+            indexes,
+            changed,
+        })
+    }
+
+    pub(super) fn catalog(&self) -> Option<&ProjectReadScope> {
+        self.catalog.as_ref()
     }
 
     pub(super) fn index_definition(
@@ -443,6 +798,7 @@ impl Scope {
                         | "combined_read_unavailable"
                 )
             ) {
+                self.live_read_grant()?;
                 let mut error = super::ErrorLine::new(
                     super::ExitClass::Refused,
                     airk_core::workbench_admission::PUBLICATION_UNVERIFIED,
@@ -565,6 +921,139 @@ fn scope_unavailable() -> ErrorLine {
         "workbench_scope_unavailable",
         "The service did not admit the terminal's selected Workbench scope.",
     )
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn catalog_refresh_keeps_an_explicit_index_and_never_installs_an_older_revision()
+-> anyhow::Result<()> {
+    use airk_core::catalog_management::CatalogDetail;
+    use airk_core::identity::Sha256Digest;
+    use airk_core::index_catalog::CatalogCapabilities;
+    use airk_core::service::ControlRequest;
+    use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
+    use serde_json::json;
+
+    let project: QueryProjectId = "prj_11111111111111111111111111111111".parse()?;
+    let index: IndexId = "idx_22222222222222222222222222222222".parse()?;
+    let added: IndexId = "idx_33333333333333333333333333333333".parse()?;
+    let namespace = Incarnation::from_bytes([8; 16]);
+    let revision = CatalogRevision::INITIAL;
+    let next_revision = revision.next()?;
+    let after_addition = next_revision.next()?;
+    let initial = json!({
+        "namespace": namespace, "catalog_revision": revision, "project_id": project,
+        "name": "Old name", "state": "catalogued", "members_truncated": false,
+        "members": [{"index_id": index, "name": "Notes", "state": "catalogued", "roots": [{
+            "id": "src_44444444444444444444444444444444", "path": "Fixture notes", "state": "present"
+        }]}]
+    });
+    let mut renamed = initial.clone();
+    renamed["name"] = "New name".into();
+    renamed["catalog_revision"] = json!(next_revision);
+    let mut wider = renamed.clone();
+    wider["catalog_revision"] = json!(after_addition);
+    wider["members"].as_array_mut().unwrap().push(json!({
+        "index_id": added, "name": "Other notes", "state": "catalogued"
+    }));
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("control");
+    prepare_root(&root)?;
+    let mut server = Listener::bind(&endpoint(&root, "control")?)?;
+    let client = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let mut scope = Scope::fixture(root, Instant::now());
+        scope.fixture_grant(
+            WindowScopeSelection {
+                namespace,
+                expected_catalog_revision: revision,
+                index_ids: vec![index],
+                project_ids: vec![project],
+            },
+            Sha256Digest::from_bytes([1; 32]),
+        );
+        scope.catalog = Some(serde_json::from_value(initial)?);
+        scope.explicit_indexes = Some(vec![index]);
+        let equal = scope
+            .adopt_catalog(serde_json::from_value(renamed.clone())?)
+            .unwrap();
+        assert!(equal.changed.is_none());
+        assert_eq!(equal.project.name, "New name");
+        assert_eq!(equal.indexes, [index]);
+        let changed = scope.adopt_catalog(serde_json::from_value(wider)?).unwrap();
+        assert!(changed.changed.unwrap().contains("Added: Other notes"));
+        assert_eq!(changed.indexes, [index]);
+        assert!(
+            scope
+                .adopt_catalog(serde_json::from_value(renamed)?)
+                .is_err()
+        );
+        assert_eq!(
+            scope.catalog.as_ref().unwrap().catalog_revision,
+            after_addition
+        );
+        drop(scope);
+        drop(temp);
+        Ok(())
+    });
+
+    for expected in [next_revision, after_addition] {
+        for read_project in [true, false] {
+            let mut stream = server.accept().await?;
+            let wait = Duration::from_secs(4);
+            let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let response = match request.method {
+                ControlMethod::CatalogDetail {
+                    entity: CatalogEntity::Project { id },
+                    expected_catalog_revision,
+                } if read_project => {
+                    assert_eq!(id, project);
+                    assert_eq!(expected_catalog_revision, Some(expected));
+                    ControlResponse::CatalogDetail {
+                        detail: CatalogDetail {
+                            namespace,
+                            revision: expected,
+                            item: Some(CatalogItem::Project(QueryProject {
+                                id: project,
+                                name: "New name".into(),
+                                definition_revision: expected,
+                                scope_revision: expected,
+                                defaults_revision: expected,
+                                default_indexes: vec![added],
+                                description: None,
+                            })),
+                        },
+                        capabilities: CatalogCapabilities {
+                            maximum_registry_schema: 1,
+                            authority_contract: 1,
+                            policy_contract: 1,
+                            reference_refresh_contract: None,
+                            production_activation_enabled: true,
+                        },
+                    }
+                }
+                ControlMethod::WindowScopeGrant { selection, .. } if !read_project => {
+                    assert_eq!(selection.expected_catalog_revision, expected);
+                    assert_eq!(selection.index_ids, [index]);
+                    assert_eq!(selection.project_ids, [project]);
+                    ControlResponse::WindowScopeGranted {
+                        scope_identity: Sha256Digest::from_bytes([u64::from(expected) as u8; 32]),
+                        catalog_revision: expected,
+                        expires_at_ms: 100,
+                    }
+                }
+                _ => panic!("unexpected catalog refresh request"),
+            };
+            write_message(&mut stream, &response, wait).await?;
+        }
+    }
+    let mut stream = server.accept().await?;
+    let wait = Duration::from_secs(4);
+    let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+    assert!(matches!(request.method, ControlMethod::WindowClose { .. }));
+    write_message(&mut stream, &ControlResponse::WindowClosed {}, wait).await?;
+    client.await??;
+    Ok(())
 }
 
 #[cfg(all(test, windows))]
