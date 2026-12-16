@@ -1112,7 +1112,7 @@ fn resolve_call(
     if !matches!(explicit, ToolSelection::Unselected) {
         return Ok((control(cx, selection)?, explicit));
     }
-    let (control, registration) = project_for(cx, selection)?;
+    let (control, registration) = project_for_operation(cx, selection, Some(tool))?;
     Ok((
         control,
         ToolSelection::Project {
@@ -1153,6 +1153,14 @@ fn window_control_path(selection: &Selection) -> Result<PathBuf, ErrorLine> {
 fn project_for(
     cx: &mut Context,
     selection: &Selection,
+) -> Result<(PathBuf, airk_core::service::ProjectRegistration), u8> {
+    project_for_operation(cx, selection, None)
+}
+
+fn project_for_operation(
+    cx: &mut Context,
+    selection: &Selection,
+    tool: Option<&str>,
 ) -> Result<(PathBuf, airk_core::service::ProjectRegistration), u8> {
     let not_found = |cx: &mut Context, message: &str| {
         fail(
@@ -1229,7 +1237,9 @@ fn project_for(
                 ExitClass::Refused,
                 &code,
                 false,
-                if selection.explicit_registration() {
+                if tool.is_some_and(needs_read_scope_guidance) {
+                    READ_SCOPE_GUIDANCE
+                } else if selection.explicit_registration() {
                     "project is not registered with this service; review registration before indexing or connecting"
                 } else {
                     "This operation requires a service registration. Pass --service-project to select one, or use `airk index status` for catalog index evidence."
@@ -2758,6 +2768,25 @@ impl ReadProjection<'_> {
     }
 }
 
+const READ_SCOPE_GUIDANCE: &str = "Select the evidence scope with --index, --set or --workspace. A service registration alone does not select indexed evidence.";
+
+fn needs_read_scope_guidance(tool: &str) -> bool {
+    let operation = airk_core::tool_names::operation(tool);
+    matches!(
+        operation,
+        "query_scope" | "find_code" | "related_code" | "read_work" | "trail_query"
+    ) || airk_core::tool_names::allows_implicit_cli_catalog(tool)
+}
+
+fn read_scope_refusal() -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::Refused,
+        "scoped_read_unavailable",
+        false,
+        READ_SCOPE_GUIDANCE,
+    )
+}
+
 /// One native read route with an output projection selected by its caller.
 fn call(
     cx: &mut Context,
@@ -2778,6 +2807,23 @@ fn call(
             &crate::workbench::ReadScope::default(),
             projection,
         );
+    }
+    use airk_core::workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL};
+    if matches!(
+        airk_core::tool_names::operation(&tool),
+        READ_WORK_TOOL | TRAIL_QUERY_TOOL
+    ) && cx.io.window.is_none()
+    {
+        if selection.catalog_project.is_some() && selection.project.is_none() {
+            return workbench::scoped_read(
+                cx,
+                selection.clone(),
+                &tool,
+                arguments,
+                crate::workbench::ReadScope::default(),
+            );
+        }
+        return fail(cx, &read_scope_refusal());
     }
     if airk_core::tool_names::allows_implicit_cli_catalog(&tool) {
         match scope_selection::implicit_catalog(cx, selection) {
@@ -2897,6 +2943,8 @@ fn call_resolved_at(
         ToolResponseMode::Terse
     };
     let routed = matches!(selection, ToolSelection::Window { .. });
+    let legacy_read =
+        matches!(selection, ToolSelection::Project { .. }) && needs_read_scope_guidance(&tool);
     let response = match crate::service::request_fenced(
         &control,
         ControlMethod::ToolsCall {
@@ -2918,7 +2966,29 @@ fn call_resolved_at(
     {
         route.refused = Some(code.clone());
     }
+    if legacy_read
+        && matches!(&response, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
+    {
+        return fail(cx, &read_scope_refusal());
+    }
     match projection {
+        ReadProjection::Legacy if legacy_read => {
+            if let ControlResponse::ToolResult { result } = &response
+                && result["isError"] == true
+            {
+                let body = workbench::native_body(result);
+                if body["error"]["code"] == "scoped_read_unavailable" {
+                    let printed = print_json(cx, result);
+                    if printed != ExitClass::Success.code() {
+                        return printed;
+                    }
+                    let mut error = workbench::native_read_failure(&body);
+                    error.message = READ_SCOPE_GUIDANCE.into();
+                    return fail(cx, &error);
+                }
+            }
+            tool_call_response(cx, response, local_help)
+        }
         ReadProjection::Legacy => tool_call_response(cx, response, local_help),
         ReadProjection::Workbench => workbench::read_response(cx, response),
         ReadProjection::ScopedHelp(_) => match response {

@@ -125,6 +125,23 @@ fn invalid_page_argument_lists_valid_choices_in_text_and_json() {
 }
 
 #[test]
+fn tools_read_work_with_legacy_binding_names_working_scope_selectors() {
+    let binding = "ab".repeat(32);
+    for arguments in [
+        vec!["tools", "call", "read_work"],
+        vec!["--service-project", &binding, "tools", "call", "read_work"],
+    ] {
+        let (_, _, message) = run_line(&arguments);
+        assert!(
+            message.contains("--index")
+                && message.contains("--set")
+                && message.contains("--workspace"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn version_answers_locally_in_both_formats() {
     let (code, stdout, stderr) = run_line(&["--version"]);
     assert_eq!(

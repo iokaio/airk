@@ -655,6 +655,12 @@ impl RemoteTools for Unified {
                 }
                 return Ok(result);
             }
+            if crate::workbench_reads::is_read(&tool) {
+                return Ok(failure(
+                    "QUERY_SCOPE_CONFIGURATION_REQUIRED",
+                    "This Workbench read requires a reviewed Project/index grant. Choose an admitted index or connect from Workbench.",
+                ));
+            }
             Ok(failure(
                 "UNKNOWN_TOOL",
                 "Use the unified tools/list catalog.",
@@ -667,6 +673,43 @@ impl RemoteTools for Unified {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+    #[tokio::test]
+    async fn listed_workbench_reads_report_that_legacy_scope_cannot_admit_them() -> Result<()> {
+        struct MustNotRead;
+        impl RemoteTools for MustNotRead {
+            fn call(&self, _: String, _: Map<String, Value>) -> RemoteFuture<'_> {
+                panic!("a legacy binding cannot dispatch this read")
+            }
+        }
+        let binding = "ab".repeat(32);
+        let backend = Unified::new(
+            vec![Project {
+                binding: binding.clone(),
+                name: "Fixture".into(),
+                collection: "fixture".into(),
+                backend: Arc::new(MustNotRead),
+            }],
+            Some(binding),
+        )?;
+        for name in ["read_work", "trail_query"] {
+            assert!(
+                crate::workbench_reads::tools()
+                    .iter()
+                    .any(|tool| tool.name == name)
+            );
+            let result = backend.call(name.into(), Map::new()).await?;
+            let body = body(&result).unwrap();
+            assert_eq!(body["error"]["code"], "QUERY_SCOPE_CONFIGURATION_REQUIRED");
+            assert!(
+                body["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("reviewed Project/index grant")
+            );
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn malformed_backend_plan_preserves_connection_failure_boundary() -> Result<()> {
         struct Malformed;

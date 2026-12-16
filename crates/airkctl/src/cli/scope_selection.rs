@@ -218,7 +218,7 @@ pub(super) fn catalog_scope_error() -> ErrorLine {
         ExitClass::Refused,
         "scoped_read_unavailable",
         false,
-        "The selected project, index or service registration could not be admitted together.",
+        "The selected scope could not be admitted. Choose the evidence scope with --index, --set or --workspace.",
     )
 }
 

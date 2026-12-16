@@ -1417,7 +1417,7 @@ fn scoring_order_text(
     }
 }
 
-fn native_body(result: &Value) -> Cow<'_, Value> {
+pub(super) fn native_body(result: &Value) -> Cow<'_, Value> {
     if let Some(body) = result
         .get("structuredContent")
         .filter(|body| body.is_object())
