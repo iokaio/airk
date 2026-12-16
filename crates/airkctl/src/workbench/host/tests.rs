@@ -2120,23 +2120,135 @@ fn copilot_completed_turn_closes_input_before_terminating_job() {
 }
 
 #[test]
-fn copilot_silent_prompt_expires_with_actionable_feedback() {
+fn copilot_silent_prompt_accepts_a_late_first_answer() {
     let admitted = Instant::now();
     let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-silent", admitted);
     let mut outcomes = Vec::new();
-    advance_copilot_fixture(&mut turn, admitted, &mut outcomes, |frame| {
-        frame["result"]["sessionId"].is_string()
-    });
-    assert!(turn.fenced && !turn.acknowledged);
-    turn.tick(admitted + ACK_LIMIT, &mut outcomes);
+    wait_for_fixture_prompt(&mut turn, admitted, &mut outcomes);
+    let late = admitted + Duration::from_secs(60);
+    turn.tick(late, &mut outcomes);
+    assert_eq!(turn.snapshot.phase, Phase::Admitted);
+    assert!(!turn.acknowledged);
+    assert!(turn.snapshot.agent_failure.is_none());
+
+    turn.vendor_acp(
+        &copilot_update(json!({"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":"late fixture answer"}})),
+        late,
+        &mut outcomes,
+    );
+    assert!(turn.acknowledged);
+    assert_eq!(turn.snapshot.phase, Phase::Streaming);
+    turn.vendor_acp(
+        &json!({"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}),
+        late,
+        &mut outcomes,
+    );
+    assert!(matches!(
+        turn.snapshot.terminal_kind,
+        Some(Terminal::Completed)
+    ));
+    assert!(
+        turn.events
+            .iter()
+            .any(|(_, event)| event["text"] == "late fixture answer")
+    );
+}
+
+#[test]
+fn copilot_thought_acknowledges_without_exposing_thought_text() {
+    let admitted = Instant::now();
+    let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-silent", admitted);
+    let mut outcomes = Vec::new();
+    wait_for_fixture_prompt(&mut turn, admitted, &mut outcomes);
+    for update in [
+        json!({"sessionUpdate":"usage_update"}),
+        json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":""}}),
+    ] {
+        turn.vendor_acp(&copilot_update(update), admitted, &mut outcomes);
+        assert!(!turn.acknowledged);
+    }
+    let thought = json!({"sessionUpdate":"agent_thought_chunk",
+        "content":{"type":"text","text":"private fixture thought"}});
+    let mut foreign = copilot_update(thought.clone());
+    foreign["params"]["sessionId"] = json!("foreign-session");
+    turn.vendor_acp(&foreign, admitted, &mut outcomes);
+    assert!(!turn.acknowledged);
+    turn.vendor_acp(&copilot_update(thought), admitted, &mut outcomes);
+    assert!(turn.acknowledged);
+    assert_eq!(turn.snapshot.phase, Phase::Acknowledged);
+    assert!(
+        !turn
+            .events
+            .iter()
+            .any(|(_, event)| event["kind"] == "output")
+    );
+}
+
+#[test]
+fn copilot_silent_prompt_can_be_stopped_or_lose_its_owner() {
+    for owner_lost in [false, true] {
+        let admitted = Instant::now();
+        let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-silent", admitted);
+        let mut outcomes = Vec::new();
+        wait_for_fixture_prompt(&mut turn, admitted, &mut outcomes);
+        let late = admitted + Duration::from_secs(60);
+        turn.tick(late, &mut outcomes);
+        turn.stop(late, owner_lost, &mut outcomes);
+        assert_eq!(turn.snapshot.phase, Phase::Uncertain);
+        assert!(match turn.snapshot.uncertain_reason {
+            Some(Uncertain::OwnerLostAfterFence) => owner_lost,
+            Some(Uncertain::VendorAckMissing) => !owner_lost,
+            _ => false,
+        });
+        assert_eq!(turn.snapshot.stop_status, StopStatus::Stopping);
+        finish_fixture_drain(&mut turn, late);
+    }
+}
+
+#[test]
+fn copilot_silent_prompt_ends_when_the_process_exits() {
+    let admitted = Instant::now();
+    let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-exit-silent", admitted);
+    let mut outcomes = Vec::new();
+    wait_for_fixture_prompt(&mut turn, admitted, &mut outcomes);
+    let limit = Instant::now() + Duration::from_secs(3);
+    let late = admitted + Duration::from_secs(60);
+    while turn.link.is_some() {
+        turn.tick(late, &mut outcomes);
+        assert!(Instant::now() < limit, "exited fixture was not drained");
+        thread::yield_now();
+    }
     assert_eq!(turn.snapshot.phase, Phase::Uncertain);
     assert!(matches!(
         turn.snapshot.uncertain_reason,
         Some(Uncertain::VendorAckMissing)
     ));
-    let failure = turn.snapshot.agent_failure.as_ref().unwrap();
-    assert!(failure.message.contains("did not acknowledge"));
-    assert!(failure.recovery.contains("Run \"copilot\""));
+    assert!(!turn.acknowledged);
+    assert!(turn.snapshot.agent_failure.is_some());
+}
+
+fn wait_for_fixture_prompt(turn: &mut Turn, admitted: Instant, outcomes: &mut Vec<Value>) {
+    advance_copilot_fixture(turn, admitted, outcomes, |frame| {
+        frame["result"]["sessionId"].is_string()
+    });
+    assert!(turn.fenced && !turn.acknowledged);
+}
+
+fn copilot_update(update: Value) -> Value {
+    json!({"jsonrpc":"2.0","method":"session/update","params":{
+        "sessionId":"fixture-copilot-session","update":update
+    }})
+}
+
+fn finish_fixture_drain(turn: &mut Turn, now: Instant) {
+    let wait = Instant::now() + Duration::from_secs(3);
+    while turn.drain_deadline.is_some() {
+        turn.poll_drain(now, Link::drain);
+        assert!(Instant::now() < wait, "fixture job did not drain");
+        thread::yield_now();
+    }
+    assert_eq!(turn.snapshot.stop_status, StopStatus::Stopped);
 }
 
 #[test]
@@ -2173,13 +2285,88 @@ fn copilot_completed_turn_still_terminates_job_at_deadline_or_stop() {
     }
 }
 
+#[test]
+fn copilot_read_only_eof_grace_allows_one_next_turn() {
+    let admitted = Instant::now();
+    let (root, mut prior) = copilot_lifecycle_fixture("acp-matrix-stubborn", admitted);
+    let mut outcomes = Vec::new();
+    advance_copilot_fixture(&mut prior, admitted, &mut outcomes, |frame| {
+        frame["result"]["stopReason"] == "end_turn"
+    });
+    assert_eq!(
+        prior.drain_deadline,
+        Some(admitted + Duration::from_secs(1))
+    );
+    let after_old_limit = admitted + Duration::from_millis(250);
+    prior.poll_drain(after_old_limit, |_| {
+        panic!("Copilot still has time to exit")
+    });
+    let policy = |_: TurnKey| Ok(prepare(root.path(), "answer"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    host.turns.insert((identity(1), identity(2)), prior);
+    assert!(request_at(&mut host, 20, start_body(3), after_old_limit).is_none());
+    assert!(request_at(&mut host, 22, start_body(3), after_old_limit).is_none());
+    assert!(!host.turns.contains_key(&(identity(1), identity(3))));
+    let third = request_at(&mut host, 21, start_body(4), after_old_limit).unwrap();
+    assert_eq!(third["code"], "workbench_active_turn_conflict");
+    let first = host.turns.get_mut(&(identity(1), identity(2))).unwrap();
+    first.stop(after_old_limit, false, &mut Vec::new());
+    finish_fixture_drain(first, after_old_limit);
+    host.poll_pending_sends(after_old_limit);
+    assert_eq!(turn(&host, 3).snapshot.phase, Phase::Admitted);
+    for (outcome, request) in host.outcomes.iter().zip([20, 22]) {
+        assert_eq!(outcome["id"], json!(identity(request)));
+        assert_eq!(
+            outcome["outcome"]["turn"]["receipt"]["click_id"],
+            json!(identity(3))
+        );
+    }
+    assert_eq!(host.outcomes.len(), 2);
+    assert!(host.pending_sends.is_empty());
+}
+
+#[test]
+fn copilot_queued_send_is_refused_on_stop_or_owner_loss() {
+    for owner_lost in [false, true] {
+        let admitted = Instant::now();
+        let (root, mut prior) = copilot_lifecycle_fixture("acp-matrix-stubborn", admitted);
+        advance_copilot_fixture(&mut prior, admitted, &mut Vec::new(), |frame| {
+            frame["result"]["stopReason"] == "end_turn"
+        });
+        let policy = |_: TurnKey| Ok(prepare(root.path(), "answer"));
+        let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+        hello(&mut host, "vscode_panel");
+        host.turns.insert((identity(1), identity(2)), prior);
+        assert!(request_at(&mut host, 20, start_body(3), admitted).is_none());
+        let expected = if owner_lost {
+            host.close(admitted, true);
+            "workbench_owner_closed"
+        } else {
+            let stopped = request_at(&mut host, 21, stop_body(3), admitted).unwrap();
+            assert_eq!(stopped["code"], "workbench_send_stopped");
+            "workbench_send_stopped"
+        };
+        let first = host.turns.get_mut(&(identity(1), identity(2))).unwrap();
+        first.stop(admitted, false, &mut Vec::new());
+        finish_fixture_drain(first, admitted);
+        host.poll_pending_sends(admitted);
+        assert!(!host.turns.contains_key(&(identity(1), identity(3))));
+        assert_eq!(host.outcomes[0]["id"], json!(identity(20)));
+        assert_eq!(host.outcomes[0]["outcome"]["code"], expected);
+    }
+}
+
 fn copilot_lifecycle_fixture(role: &str, admitted: Instant) -> (tempfile::TempDir, Turn) {
     let root = tempfile::tempdir().unwrap();
     let mut prepared = prepare(root.path(), role);
     prepared.launch.acp = Some(acp::Client::Copilot);
+
     prepared.launch.content = claude::turn_content(&prepared.confirmed);
     let mut body = start_body(2);
     body["send"]["adapter_id"] = json!("copilot");
+    body["send"]["edit_mode"] = json!("read_only");
+    body["send"]["turn_kind"] = json!("read_only");
     let input = serde_json::from_value(body["send"].take()).unwrap();
     let mut turn = Turn::admit(identity(1), input, prepared, admitted).unwrap();
     turn.tick(admitted, &mut Vec::new());
@@ -2252,6 +2439,9 @@ fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str
             .2
             .attachment_bytes()
     );
+    if role == "acp-matrix-exit-silent" {
+        std::process::exit(7);
+    }
     if role == "acp-matrix-silent" {
         let _ = fixture_frame(input);
         return;

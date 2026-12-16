@@ -129,6 +129,8 @@ impl TurnActivity {
             label: "Agent reply",
             body: if super::starting_antigravity(&self.snapshot) {
                 "Starting Antigravity...".into()
+            } else if super::waiting_for_acp_reply(&self.snapshot) {
+                "Waiting for agent · delivery unconfirmed".into()
             } else {
                 self.reply.clone()
             },

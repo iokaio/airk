@@ -309,6 +309,7 @@ pub(super) enum Update {
     Ready(String),
     Text(String),
     ToolProgress,
+    ThoughtProgress,
     Permission(Permission),
     Finished { failed: bool },
     SignInRequired(&'static str),
@@ -557,13 +558,19 @@ impl Session {
             "session/update" if own_session => {
                 let update = &params["update"];
                 match update["sessionUpdate"].as_str() {
-                    Some("agent_message_chunk") if self.stage == Stage::Prompt => {
-                        match (
-                            update["content"]["type"].as_str(),
-                            update["content"]["text"].as_str(),
-                        ) {
-                            (Some("text"), Some(text)) => Update::Text(text.into()),
-                            _ => Update::Ignore,
+                    Some(kind @ ("agent_message_chunk" | "agent_thought_chunk"))
+                        if self.stage == Stage::Prompt
+                            && self.prompt_id >= PROMPT
+                            && frame.get("id").is_none()
+                            && update["content"]["type"] == "text" =>
+                    {
+                        match update["content"]["text"]
+                            .as_str()
+                            .filter(|text| !text.is_empty())
+                        {
+                            Some(_) if kind == "agent_thought_chunk" => Update::ThoughtProgress,
+                            Some(text) => Update::Text(text.into()),
+                            None => Update::Ignore,
                         }
                     }
                     Some("tool_call" | "tool_call_update")

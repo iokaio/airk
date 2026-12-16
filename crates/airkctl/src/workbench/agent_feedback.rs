@@ -158,6 +158,21 @@ fn classify(text: &str) -> Reason {
     }
 }
 
+pub(super) fn startup_timeout() -> Diagnostic {
+    Diagnostic {
+        reason: Reason::AgentError,
+        message: "The agent did not get ready in time. Workbench did not send your message.".into(),
+    }
+}
+
+pub(super) fn connection_closed() -> Diagnostic {
+    Diagnostic {
+        reason: Reason::ExitWithoutDiagnostic,
+        message: "The agent connection closed before Workbench received a final turn result."
+            .into(),
+    }
+}
+
 pub(super) fn acknowledgement_timeout() -> Diagnostic {
     Diagnostic {
         reason: Reason::AgentError,

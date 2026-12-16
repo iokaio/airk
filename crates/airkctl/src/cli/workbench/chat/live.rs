@@ -37,8 +37,8 @@ use airk_core::{
     index_catalog::QueryProject,
     service::ControlResponse,
     service_events::workbench_lifecycle::{
-        WorkbenchChildSnapshot, WorkbenchOwnerEvent, WorkbenchStopStatus, WorkbenchTurnCursor,
-        WorkbenchTurnPhase, WorkbenchTurnSnapshot,
+        WorkbenchChildSnapshot, WorkbenchEditMode, WorkbenchOwnerEvent, WorkbenchStopStatus,
+        WorkbenchTerminalKind, WorkbenchTurnCursor, WorkbenchTurnPhase, WorkbenchTurnSnapshot,
     },
     workbench_admission::{
         EditMode, History, TurnKind, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
@@ -2476,13 +2476,19 @@ impl Chat {
         if let Some(active) = &mut self.active {
             active.recorded = turn.recording_address.is_some();
         }
-        let settled = matches!(
-            turn.phase,
-            WorkbenchTurnPhase::Terminal | WorkbenchTurnPhase::Uncertain
-        ) && !matches!(
-            turn.stop_status,
-            WorkbenchStopStatus::Running | WorkbenchStopStatus::Stopping
-        );
+        let finished_read_only_copilot = turn.phase == WorkbenchTurnPhase::Terminal
+            && turn.terminal_kind == Some(WorkbenchTerminalKind::Completed)
+            && turn.receipt.adapter_id == "copilot"
+            && turn.receipt.effective_edit_mode == WorkbenchEditMode::ReadOnly
+            && turn.stop_status == WorkbenchStopStatus::Stopping;
+        let settled = finished_read_only_copilot
+            || (matches!(
+                turn.phase,
+                WorkbenchTurnPhase::Terminal | WorkbenchTurnPhase::Uncertain
+            ) && !matches!(
+                turn.stop_status,
+                WorkbenchStopStatus::Running | WorkbenchStopStatus::Stopping
+            ));
         if cx.output == Output::Json && (!events.is_empty() || *gap || settled) {
             check_output(json_line(cx, &reply))?;
         }
@@ -3143,9 +3149,18 @@ fn starting_antigravity(turn: &WorkbenchTurnSnapshot) -> bool {
         && turn.vendor_session_id.is_none()
 }
 
+fn waiting_for_acp_reply(turn: &WorkbenchTurnSnapshot) -> bool {
+    turn.phase == WorkbenchTurnPhase::Admitted
+        && turn.vendor_session_id.is_some()
+        && matches!(turn.receipt.adapter_id.as_str(), "copilot" | "grok" | "agy")
+}
+
 fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {
     let phase = match turn.phase {
         WorkbenchTurnPhase::Admitted if starting_antigravity(turn) => "Starting Antigravity...",
+        WorkbenchTurnPhase::Admitted if waiting_for_acp_reply(turn) => {
+            "Waiting for agent · delivery unconfirmed"
+        }
         WorkbenchTurnPhase::Admitted => "Turn admitted",
         WorkbenchTurnPhase::Acknowledged => "Turn acknowledged",
         WorkbenchTurnPhase::Streaming => "Turn streaming",

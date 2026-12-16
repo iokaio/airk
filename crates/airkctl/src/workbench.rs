@@ -72,6 +72,9 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         airk_core::workbench_admission::SEND_CLAIM_EXPIRED => {
             "This Send expired before it started. Preview again."
         }
+        "workbench_send_stopped" => {
+            "Stopped before the message was sent. Preview it again to send it."
+        }
         broker::BUSY => "The Workbench service is busy. Try again.",
         broker::CAPACITY => "The Workbench owner reached its admission limit.",
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,

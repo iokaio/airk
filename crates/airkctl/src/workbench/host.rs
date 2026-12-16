@@ -67,6 +67,9 @@ const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
 const ACK_LIMIT: Duration = Duration::from_secs(15);
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
+const COPILOT_EOF_LIMIT: Duration = Duration::from_secs(1);
+// Leave room in the owner reply channel for other completed requests.
+const MAX_QUEUED_SEND_REPLIES: usize = 4;
 const DIAGNOSTIC_DRAIN_LIMIT: Duration = Duration::from_millis(250);
 
 /// The native owner supplies the confirmed preview, live 1A observation and
@@ -432,6 +435,21 @@ impl PermissionContext {
     }
 }
 
+struct PendingSend {
+    requests: Vec<Incarnation>,
+    input: SendTurn,
+    prior: TurnKey,
+    deadline: Instant,
+}
+
+impl PendingSend {
+    fn respond(self, result: &Value, outcomes: &mut Vec<Value>) {
+        for request in self.requests {
+            outcomes.push(reply(request, result.clone()));
+        }
+    }
+}
+
 struct Host<'a> {
     owner_id: Incarnation,
     channel: OwnerChannel,
@@ -457,6 +475,7 @@ struct Host<'a> {
     recording_claims:
         BTreeMap<TurnKey, Result<airk_ipc::workbench_recording::Claim, RecordingRefusal>>,
     turns: BTreeMap<TurnKey, Turn>,
+    pending_sends: BTreeMap<Incarnation, PendingSend>,
     outcomes: Vec<Value>,
     feedback: Option<PreparedFeedback>,
     feedback_delivery: Option<FeedbackDelivery>,
@@ -508,6 +527,7 @@ impl<'a> Host<'a> {
             },
             picker: || acp::picker_clients(Some(super::auth::check)),
             turns: BTreeMap::new(),
+            pending_sends: BTreeMap::new(),
             outcomes: Vec::new(),
             feedback: None,
             feedback_delivery: None,
@@ -659,6 +679,7 @@ impl<'a> Host<'a> {
             return false;
         }
         self.feedback_delivery.is_none()
+            && self.pending_sends.is_empty()
             && self
                 .turns
                 .values()
@@ -677,10 +698,19 @@ impl<'a> Host<'a> {
             turn.tick_tree(now, &mut self.outcomes, recorder);
             turn.observe_recording(recorder);
         }
+        self.poll_pending_sends(now);
     }
 
     fn close(&mut self, now: Instant, owner_lost: bool) {
         self.closed = true;
+        let code = if self.expired {
+            "workbench_owner_expired"
+        } else {
+            "workbench_owner_closed"
+        };
+        for pending in std::mem::take(&mut self.pending_sends).into_values() {
+            pending.respond(&refusal(code), &mut self.outcomes);
+        }
         self.claims.close();
         self.previews.clear();
         self.feedback = None;
@@ -802,7 +832,7 @@ impl<'a> Host<'a> {
             Request::WorkbenchAdmissionClaim(control) => {
                 self.admission_claim(*control, &frame.request, now)
             }
-            Request::Send(send) => self.send(*send, now),
+            Request::Send(send) => return self.request_send(frame.id, *send, now),
             Request::Read {
                 conversation_id,
                 click_id,
@@ -842,6 +872,24 @@ impl<'a> Host<'a> {
                         )
                     });
                 return decision.err().map(refusal);
+            }
+            Request::Stop {
+                conversation_id,
+                click_id,
+                child_id: None,
+            } if self
+                .pending_sends
+                .get(&conversation_id)
+                .is_some_and(|pending| pending.input.click_id == click_id) =>
+            {
+                let pending = self
+                    .pending_sends
+                    .remove(&conversation_id)
+                    .expect("queued Send");
+                self.claims.take((conversation_id, click_id), now);
+                self.recording_claims.remove(&(conversation_id, click_id));
+                pending.respond(&refusal("workbench_send_stopped"), &mut self.outcomes);
+                Err("workbench_send_stopped")
             }
             Request::Stop {
                 conversation_id,
@@ -1211,6 +1259,9 @@ impl<'a> Host<'a> {
                     return Err("workbench_owner_unverified");
                 }
                 self.claims.scope_changed(conversation_id);
+                if let Some(pending) = self.pending_sends.remove(&conversation_id) {
+                    pending.respond(&refusal(BINDING_MISMATCH), &mut self.outcomes);
+                }
                 self.recording_claims
                     .retain(|(conversation, _), _| *conversation != conversation_id);
                 self.previews.remove(conversation_id);
@@ -1221,6 +1272,86 @@ impl<'a> Host<'a> {
                     }
                 }
                 Ok(json!({"status":"workbench_admission_revoked"}))
+            }
+        }
+    }
+
+    fn request_send(&mut self, id: Incarnation, input: SendTurn, now: Instant) -> Option<Value> {
+        let key = (input.conversation_id, input.click_id);
+        if self.turns.contains_key(&key) {
+            return Some(self.send(input, now).unwrap_or_else(refusal));
+        }
+        let queued_replies: usize = self
+            .pending_sends
+            .values()
+            .map(|send| send.requests.len())
+            .sum();
+        if let Some(pending) = self.pending_sends.get_mut(&input.conversation_id) {
+            if input.click_id != pending.input.click_id {
+                return Some(refusal("workbench_active_turn_conflict"));
+            }
+            if !pending.input.same_binding(&input) {
+                return Some(refusal("workbench_click_conflict"));
+            }
+            if !pending.requests.contains(&id) {
+                if queued_replies >= MAX_QUEUED_SEND_REPLIES {
+                    return Some(refusal("workbench_owner_busy"));
+                }
+                pending.requests.push(id);
+            }
+            return None;
+        }
+        if let Some((&prior, turn)) = self
+            .turns
+            .iter()
+            .find(|(key, turn)| key.0 == input.conversation_id && turn.read_only_copilot_cleanup())
+            && let Some(deadline) = turn.drain_deadline
+        {
+            // Preserve the click and its original claim. The recorder serializes
+            // conversation registrations, so submit only after close is queued.
+            if queued_replies >= MAX_QUEUED_SEND_REPLIES {
+                return Some(refusal("workbench_owner_busy"));
+            }
+            self.pending_sends.insert(
+                input.conversation_id,
+                PendingSend {
+                    requests: vec![id],
+                    input,
+                    prior,
+                    deadline: deadline + DRAIN_LIMIT,
+                },
+            );
+            return None;
+        }
+        Some(self.send(input, now).unwrap_or_else(refusal))
+    }
+
+    fn poll_pending_sends(&mut self, now: Instant) {
+        let ready: Vec<_> = self
+            .pending_sends
+            .iter()
+            .filter_map(|(&conversation, pending)| {
+                let blocked = self
+                    .turns
+                    .get(&pending.prior)
+                    .is_some_and(|turn| turn.active() || matches!(turn.recorded, Ok(Some(_))));
+                (!blocked || now >= pending.deadline).then_some((conversation, blocked))
+            })
+            .collect();
+        for (conversation, blocked) in ready {
+            let PendingSend {
+                input, requests, ..
+            } = self
+                .pending_sends
+                .remove(&conversation)
+                .expect("queued Send");
+            let outcome = if blocked {
+                refusal("workbench_active_turn_conflict")
+            } else {
+                self.send(input, now).unwrap_or_else(refusal)
+            };
+            for request in requests {
+                self.outcomes.push(reply(request, outcome.clone()));
             }
         }
     }
@@ -1516,6 +1647,7 @@ struct Turn {
     codex: Option<codex::Session>,
     codex_stdout_closed: bool,
     stdout_closed: Option<Instant>,
+    acp_exit_deadline: Option<Instant>,
     diagnostic: Option<agent_feedback::Diagnostic>,
     startup_refusal: Option<Refusal>,
     interrupt_deadline: Option<Instant>,
@@ -1590,6 +1722,7 @@ impl Turn {
             codex,
             codex_stdout_closed: false,
             stdout_closed: None,
+            acp_exit_deadline: None,
             diagnostic: None,
             startup_refusal: None,
             interrupt_deadline: None,
@@ -1624,6 +1757,13 @@ impl Turn {
                 .children
                 .as_ref()
                 .is_some_and(|children| !children.drained())
+    }
+
+    fn read_only_copilot_cleanup(&self) -> bool {
+        self.awaiting_clean_exit
+            && self.input.adapter_id == "copilot"
+            && self.input.turn_kind == TurnKind::ReadOnly
+            && self.snapshot.stop_status == StopStatus::Stopping
     }
 
     fn reply(&self) -> Value {
@@ -1810,6 +1950,7 @@ impl Turn {
             if self.input.adapter_id == "agy" {
                 self.refuse_startup(super::antigravity::STARTUP_TIMEOUT, now, outcomes);
             } else {
+                self.publish_failure_with(agent_feedback::startup_timeout);
                 self.lost(now, outcomes);
             }
             self.poll_drain(now, Link::drain);
@@ -1927,6 +2068,16 @@ impl Turn {
                 // vendor emits any text. Preserve the separate vendor ACK.
                 self.ack_deadline = now + ACK_LIMIT;
             }
+
+            if self.drain_deadline.is_none()
+                && self.acp.is_some()
+                && self.acp_exit_deadline.is_none()
+                && self.link.as_mut().and_then(Link::observed_exit).is_some()
+            {
+                // A descendant can retain the leader's pipes after it exits.
+                // Leave a bounded window for the stdout reader and diagnostics.
+                self.acp_exit_deadline = Some(now + DIAGNOSTIC_DRAIN_LIMIT);
+            }
             if self.drain_deadline.is_none()
                 && self.codex_starting()
                 && (now >= self.ack_deadline
@@ -1940,13 +2091,18 @@ impl Turn {
                 };
                 self.refuse_startup(code, now, outcomes);
             } else if self.drain_deadline.is_none()
-                && self.stdout_closed.is_some_and(|deadline| {
+                && (self.stdout_closed.is_some_and(|deadline| {
                     now >= deadline || self.link.as_ref().is_none_or(Link::diagnostics_closed)
-                })
+                }) || self
+                    .acp_exit_deadline
+                    .is_some_and(|deadline| now >= deadline))
             {
                 if self.help.is_some() && !self.fenced {
                     self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
                 } else {
+                    if self.acp.is_some() && self.fenced {
+                        self.publish_failure_with(agent_feedback::connection_closed);
+                    }
                     self.lost(now, outcomes);
                 }
             } else if self.drain_deadline.is_none()
@@ -1961,7 +2117,11 @@ impl Turn {
                     .is_some_and(|deadline| now >= deadline)
                 {
                     self.lost(now, outcomes);
-                } else if !self.acknowledged && now >= self.ack_deadline && self.link.is_some() {
+                } else if self.acp.is_none()
+                    && !self.acknowledged
+                    && now >= self.ack_deadline
+                    && self.link.is_some()
+                {
                     if self.fenced {
                         self.publish_failure_with(agent_feedback::acknowledgement_timeout);
                     }
@@ -2295,11 +2455,6 @@ impl Turn {
                     self.changed();
                     return;
                 }
-                if self.input.adapter_id == "agy" {
-                    // Session setup is complete. The prompt gets the normal ACK budget.
-                    self.ack_deadline = now + ACK_LIMIT;
-                    self.changed();
-                }
                 self.fenced = true;
                 if let Some(frame) = self
                     .acp
@@ -2307,6 +2462,9 @@ impl Turn {
                     .and_then(|acp| acp.prompt(&session, launch.content))
                 {
                     self.send_vendor(frame, now, outcomes);
+                    if self.drain_deadline.is_none() {
+                        self.changed();
+                    }
                 } else {
                     self.lost(now, outcomes);
                 }
@@ -2327,6 +2485,7 @@ impl Turn {
                 }
                 self.acknowledge();
             }
+            acp::Update::ThoughtProgress if self.fenced => self.acknowledge(),
             acp::Update::Permission(permission) if self.fenced => {
                 let vendor_id = permission.rpc_id.to_string();
                 let path = permission.path.clone();
@@ -2440,8 +2599,12 @@ impl Turn {
         self.prompt_id = id;
         self.waiting_for_replay = self.acp.is_none();
         self.acknowledged = false;
-        self.ack_deadline = now + ACK_LIMIT;
-        self.snapshot.phase = Phase::Streaming;
+        self.snapshot.phase = if self.acp.is_some() {
+            Phase::Admitted
+        } else {
+            self.ack_deadline = now + ACK_LIMIT;
+            Phase::Streaming
+        };
         self.snapshot.terminal_kind = None;
         self.changed();
         if let Some(frame) = frame {
@@ -2866,8 +3029,9 @@ impl Turn {
         if let Some(children) = &mut self.children {
             children.stop_all(now, owner_lost, outcomes);
         }
-        if self.drain_deadline.is_some() {
+        if let Some(deadline) = self.drain_deadline {
             self.awaiting_clean_exit = false;
+            self.drain_deadline = Some(deadline.min(now + DRAIN_LIMIT));
             return;
         }
         if self.interrupt_deadline.is_some() && !owner_lost {
@@ -2950,7 +3114,12 @@ impl Turn {
         self.help = None;
         if self.link.is_some() || self.children.is_some() || self.child_job.is_some() {
             if self.drain_deadline.is_none() {
-                self.drain_deadline = Some(now + DRAIN_LIMIT);
+                let limit = if self.awaiting_clean_exit && self.input.adapter_id == "copilot" {
+                    COPILOT_EOF_LIMIT
+                } else {
+                    DRAIN_LIMIT
+                };
+                self.drain_deadline = Some(now + limit);
                 self.snapshot.stop_status = StopStatus::Stopping;
             }
         } else {

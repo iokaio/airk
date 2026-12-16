@@ -557,17 +557,18 @@ read and revocation journey. The Windows inventory records observed results.
 
 The ACP startup deadline begins at Send admission. Grok and Copilot have
 15 seconds, and Antigravity has 45 seconds. The console and web show
-Starting Antigravity... while it opens the session. A startup timeout for
-Antigravity drains the process and returns workbench_antigravity_startup_timeout
-with the suggested CLI check before another Send. The timeout occurs
-before prompt submission. A ready Antigravity session starts the usual
-15-second vendor acknowledgement budget for the prompt. A same-session
-ACP tool notification with a valid tool call ID can acknowledge a
-submitted prompt for Copilot, Grok or Antigravity. Completion still requires
-the correlated session/prompt reply with stopReason end_turn. If Workbench
-stops a submitted prompt at the acknowledgement deadline before the agent
-provides a diagnostic, it reports the missed acknowledgement and how to
-check the agent before another Send.
+Starting Antigravity... while it opens the session. A startup timeout drains
+the process and says the message was never sent. Antigravity retains
+workbench_antigravity_startup_timeout and its suggested CLI check.
+
+After startup, the submitted prompt waits with delivery unconfirmed while
+the connection is healthy. Nonempty same-session answer or thought text,
+a same-session tool notification with a valid tool call ID, or an accepted
+approval request acknowledges the prompt. Thought text is discarded.
+Completion requires the correlated session/prompt reply with stopReason
+end_turn. Stop and owner loss can end an unconfirmed turn immediately.
+A closed stream or an exited process ends the turn after the bounded
+diagnostic drain if there is no final reply.
 
 A correlated ACP authentication-required response from initialization or
 session creation ends the attempted transport before prompt submission. The
@@ -1104,10 +1105,15 @@ Under decision 62, an explicit read of a turn may return recording_address in th
 For a user-started turn, successful native process creation supplies the launch witness. Only text that the selected adapter attributes to the acknowledged assistant stream contributes to the output statement. The host reports the OS exit status observed while draining the exact process. Each fact uses the original private recording registration. The host collects at most one bounded statement, after the service acknowledges the launch with its admitted capture level. An unavailable recorder or a full queue cannot resend input to the agent. The browser, console and editor use this same host. [Recording admission and disclosure](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65)
 
 After a successful terminal result, the host closes the agent's input and
-gives it the existing drain budget to exit. The host still confirms that
-the job drains and records the observed OS exit status. If the process
-remains alive at the deadline, the host terminates the job. Explicit Stop
-and owner loss can force termination immediately.
+gives Copilot up to one second to exit. Other adapters use the ordinary
+250 ms drain budget. While a finished read-only Copilot process is closing,
+the conversation can queue one next Send. Its original claim and receipt
+are checked through normal admission after the previous job drains and
+its registration closes. Stop for the queued click, owner loss, or scope
+change cancels the queued Send before admission. A finished write turn retains its slot through job drain so its
+final folder snapshot cannot include the next turn's work. The host confirms the job drains and records the
+observed OS exit status. The deadline, explicit Stop, and owner loss
+can force job termination.
 
 ### Write-folder change witness (decision 88)
 

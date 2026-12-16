@@ -77,6 +77,22 @@ model-backed rerun. Use the
 [probe matrix](../../../docs/campaigns/workbench-v2/phase0/client-matrix.md) for the
 client arguments, effective routes and observed results.
 
+## Copilot ACP timing
+
+`copilot_lifecycle.py <native-copilot.exe> <disposable-folder> direct|tool-first`
+runs one owner-authorized subscription turn over the read-only ACP route.
+Use a fresh checked directory under `artifacts/copilot-stop` and a fictional
+`finch.txt` for the tool-first case. Use the existing normal Copilot home
+only when the owner authorizes it. Check the hashes of `config.json`,
+`settings.json` and `permissions-config.json` before and after each launch.
+Stop on a folder-trust, sign-in or billing request.
+
+The probe contains the CLI in a Windows job and emits only frame types,
+relative timings, process exit status, and drain evidence as JSON. It
+closes input on the correlated prompt result and measures the natural
+exit. It sends no production evidence-server descriptor and records no
+frame bodies, account data, or credentials.
+
 ## Workbench lifecycle fixtures
 
 The Rust host tests launch the fake client through the same Windows Job

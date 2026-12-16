@@ -82,12 +82,15 @@ test('turn activity shows only its bound click and keeps the witness separate fr
   }
 });
 
-test('Antigravity has a startup label until the session is ready',()=>{
-  const turn={phase:'admitted',receipt:{adapter_id:'agy'},vendor_session_id:null};
-  assert.equal(turnState(turn),'Starting Antigravity...');
-  assert.equal(turnState({...turn,vendor_session_id:'ready'}),'Starting');
-  assert.equal(turnState({...turn,receipt:{adapter_id:'grok'}}),'Starting');
-  assert.equal(turnState({...turn,phase:'terminal',terminal_kind:'refused'}),'Refused');
+test('ACP turns show unconfirmed delivery after startup and before agent activity',()=>{
+  for (const adapter_id of ['agy','grok','copilot']) {
+    const turn={phase:'admitted',receipt:{adapter_id},vendor_session_id:null};
+    assert.equal(turnState(turn),adapter_id==='agy'?'Starting Antigravity...':'Starting');
+    const ready={...turn,vendor_session_id:'ready'};
+    assert.equal(turnState(ready),'Waiting for agent · delivery unconfirmed');
+    assert.equal(turnState({...ready,phase:'acknowledged'}),'Message received');
+    assert.equal(turnState({...ready,phase:'terminal',terminal_kind:'refused'}),'Refused');
+  }
 });
 
 test('decision chips require a complete review and preserve explicit open follow-ups',()=>{

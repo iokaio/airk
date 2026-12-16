@@ -113,12 +113,15 @@ fn acp_startup_budget_uses_the_admission_clock_and_adapter() {
                 turn.snapshot.terminal_kind,
                 Some(Terminal::Failed)
             ));
+            let failure = turn.snapshot.agent_failure.as_ref().unwrap();
+            assert!(failure.message.contains("did not get ready"));
+            assert!(failure.message.contains("did not send your message"));
         }
     }
 }
 
 #[test]
-fn antigravity_ready_before_deadline_starts_the_normal_prompt_ack_budget() {
+fn antigravity_ready_before_deadline_ends_the_startup_budget() {
     let root = tempfile::tempdir().unwrap();
     let admitted = Instant::now();
     let mut turn = pending_startup(root.path(), acp::Client::Antigravity, "agy", admitted);
@@ -146,7 +149,7 @@ fn antigravity_ready_before_deadline_starts_the_normal_prompt_ack_budget() {
         Some("fixture-accepted")
     );
     assert!(turn.fenced);
-    assert_eq!(turn.ack_deadline, reply_at + Duration::from_secs(15));
+    assert_eq!(turn.ack_deadline, admitted + Duration::from_secs(45));
     assert!(!turn.acp_startup_expired(admitted + Duration::from_secs(45)));
 }
 
