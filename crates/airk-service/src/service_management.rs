@@ -453,7 +453,10 @@ fn execute_request(registry: &mut ServiceRegistry, method: ControlMethod) -> Con
 const INVALID_REGISTRY_REQUEST: &str = "invalid_registry_request";
 
 fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
-    use airk_store::service::registry::{RegistryWalRefusal, catalog::IndexNameConflict};
+    use airk_store::service::registry::{
+        RegistryWalRefusal,
+        catalog::{IndexNameConflict, source_change::SourceFoldersFixed},
+    };
     if let Some(refusal) = error.downcast_ref::<RegistryWalRefusal>() {
         return ControlResponse::Failure {
             code: refusal.code().into(),
@@ -484,6 +487,11 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     {
         return ControlResponse::Failure {
             code: "source_change_review_required".into(),
+        };
+    }
+    if error.is::<SourceFoldersFixed>() {
+        return ControlResponse::Failure {
+            code: SourceFoldersFixed::CODE.into(),
         };
     }
     if let Some(busy) = error.downcast_ref::<airk_core::catalog_source_change::SourceChangeBusy>() {
@@ -1826,6 +1834,14 @@ mod tests {
         );
         assert!(
             matches!(failure_response(&std::io::Error::from(std::io::ErrorKind::PermissionDenied).into(),true),ControlResponse::Failure{code} if code=="invalid_registry_request")
+        );
+        // An index with an exclusion policy keeps its folders, and the page names the reason (UT-029).
+        let fixed = anyhow::Error::new(
+            airk_store::service::registry::catalog::source_change::SourceFoldersFixed,
+        )
+        .context("canonical native source draft preview");
+        assert!(
+            matches!(failure_response(&fixed, false), ControlResponse::Failure { code } if code == "source_folders_fixed_by_exclusion")
         );
         let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");

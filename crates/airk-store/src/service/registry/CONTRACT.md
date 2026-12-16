@@ -34,6 +34,13 @@ revision, `index_setup_storage_occupied` means occupied storage, and
 `index_setup_already_registered` means an existing identity or registration for
 the requested binding. Draft retains its path and alias refusal codes.
 
+A source policy names the canonical source folders of its index and stays after
+its last exclusion is removed. Adding or removing a source folder of such an
+index is refused with `source_folders_fixed_by_exclusion`, and nothing changes.
+Regression: the end of
+`native_unblock_review_recovers_terminal_pending_trim_without_requalifying_removed_selector`
+in `airk-catalog-control`.
+
 Installer rebuilds use the same reservation. If multiple saved registrations
 share a case-insensitive collection identifier, the installer adds the roster
 position to subsequent display names. Older rebuild journals can update their

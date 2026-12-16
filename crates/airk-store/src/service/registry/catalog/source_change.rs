@@ -44,6 +44,26 @@ impl std::fmt::Display for SourceChangeReviewRequired {
 
 impl std::error::Error for SourceChangeReviewRequired {}
 
+/// A source policy names the folders of its index, and it stays after the last
+/// exclusion is removed. Changing those folders needs a policy transition that
+/// does not exist, so the index keeps them. Nothing was changed.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceFoldersFixed;
+
+impl SourceFoldersFixed {
+    pub const CODE: &'static str = "source_folders_fixed_by_exclusion";
+}
+
+impl std::fmt::Display for SourceFoldersFixed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "the source folders of an index cannot change after one of its paths was excluded",
+        )
+    }
+}
+
+impl std::error::Error for SourceFoldersFixed {}
+
 fn number(value: CatalogRevision) -> i64 {
     i64::try_from(value.get()).expect("bounded catalog revision")
 }
@@ -1160,7 +1180,7 @@ pub(in crate::service::registry) fn mutate(
         } => {
             ensure!(
                 super::operations::index_record(db, *id)?.policy.is_none(),
-                "source policy mutation requires its qualified policy adapter"
+                SourceFoldersFixed
             );
             plan.validate()?;
             let (saved, _, revision, tombstone, import) = registration(db, *id)?;

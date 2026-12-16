@@ -30,7 +30,8 @@ async function withLibrary(page, exercise) {
     indexes: [{ kind: 'index', value: state.index }],
     memberships: state.projects.map(({ id }) => ({ kind: 'membership', value: { project_id: id, index_id: indexId, revision: 1,
       scope: [{ source_root_id: sourceId, kind: 'subtree', path: '' }] } })),
-    sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } }],
+    sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } },
+      ...state.more ?? []],
   })[kind] ?? [];
   const sent = operation => fixture.requests.filter(call => call.operation === operation).map(call => call.body);
   const answer = ({ operation, body }) => {
@@ -38,6 +39,8 @@ async function withLibrary(page, exercise) {
     if (review) {
       if (review.expected_catalog_revision !== state.revision) return failed(409, 'catalog_revision_changed');
       if (operation === 'catalog.preview') return { envelope: { review: token, result: { status: 'catalog_preview', preview_digest: digest, preview: { before: [], after: [] } } } };
+      // An exclusion binds the folders of its index for good, also after the exclusion itself is removed.
+      if (state.index.policy && ['add_root', 'remove_root'].includes(review.change?.operation)) return failed(409, 'source_folders_fixed_by_exclusion');
       if (operation === 'catalog.source_draft') return { envelope: { review: token, result: { status: 'catalog_source_mutation_draft',
         draft: { request: { operation: review.change }, preview_digest: digest, preview: { before: [], after: [] } } } } };
       return { envelope: { review: token, result: { status: 'catalog_index_setup_draft', draft: { schema: 1, storage_action: 'create_missing_leaf', review_digest: digest,
@@ -212,4 +215,24 @@ test('adding a folder is reviewed at the current revision, and keeps what was ty
     await see(shows('Review Orders'));
     assert.equal(await said(), '');
     assert.equal(sent('catalog.index_setup_draft').length, 2);
+  }));
+
+test('an index that had an exclusion says why its source folders stay, and what to do instead', options, () =>
+  withLibrary(indexLibrary, async ui => {
+    const { state, sent, see, click, choose, press, said } = ui;
+    state.index = { ...state.index, policy: { epoch: 2, digest } };
+    state.more = [{ kind: 'source', value: { id: 'src_' + '19'.repeat(16), index_id: indexId, canonical_path: 'C:\\Projects\\Extra', enabled: true, owner: false, aliases: ['extra'] } }];
+    await see(shows('Field Notes'));
+    await click('Field Notes');
+    await press(`[...document.querySelectorAll('main [role=tab], main nav button, main button')].find(node => node.checkVisibility() && node.textContent.trim() === 'Sources')`);
+    await click('Edit sources');
+    const select = at => `[...document.querySelectorAll('main select')].filter(node => node.checkVisibility() && [...node.options].some(row => row.value === ${JSON.stringify(at)}))[0]`;
+    await choose(select('remove_root'), 'remove_root');
+    await choose(select('extra'), 'extra');
+    await click('Review source change');
+    await see(shows('The source folders of this index can no longer change, because one of its paths was excluded. Nothing was changed.'));
+    assert.match(await said(), /Retire this index under Settings, Advanced, then add the folder again with the source folders you want\. Your files stay in place\./u);
+    assert.doesNotMatch(await said(), /does not accept|not valid/u);
+    assert.deepEqual(sent('catalog.source_draft').map(row => row.catalog_source_mutation_draft.selection.change), [{ operation: 'remove_root', alias: 'extra' }]);
+    assert.equal(sent('catalog.apply').length, 0);
   }));
