@@ -48,6 +48,9 @@ UninstallDisplayName=AIRK Service
 UninstallDisplayIcon={app}\service\airksvc.exe
 LicenseFile={#AirkPayload}\notices\LICENSE
 
+[Messages]
+ConfirmUninstall=Uninstall %1?%n%nThe next window asks whether to keep or remove your indexes and settings.
+
 [Dirs]
 ; Native Prepare may create the private program root before Inno places files.
 Name: "{app}"; Flags: uninsalwaysuninstall

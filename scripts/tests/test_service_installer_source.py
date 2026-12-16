@@ -199,6 +199,17 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Shortcut.Description = 'Open the AIRK admin pages in your browser'", cleanup)
         self.assertIn("if not DeleteFile(Previous) then", cleanup)
 
+    def test_uninstall_confirmation_explains_the_data_choice(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        messages = text.split("[Messages]\n", 1)
+        self.assertEqual(len(messages), 2, "override Inno's first uninstall question")
+        override = messages[1].split("\n[", 1)[0]
+        self.assertRegex(
+            override,
+            r"(?m)^ConfirmUninstall=Uninstall %1\?%n%n"
+            r"The next window asks whether to keep or remove your indexes and settings\.$",
+        )
+
     def test_uninstall_choice_defaults_to_keep_and_precedes_native_setup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         chooser = text[text.index("function ChooseUninstallData"):text.index("procedure CurUninstallStepChanged")]

@@ -73,7 +73,8 @@ both installer modes lead with the location or custody problem.
 Original private setup receipts remain in the state root. The original
 uninstall registration must clear before placement.
 
-Windows uninstall offers **Keep my indexes and settings (recommended)** and
+The Windows uninstall confirmation says the next window asks about indexes and
+settings. That window offers **Keep my indexes and settings (recommended)** and
 **Remove everything**. Silent uninstall keeps local data by default. Pass
 both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
 refuses before native removal or changes to PATH or tracked program files.
