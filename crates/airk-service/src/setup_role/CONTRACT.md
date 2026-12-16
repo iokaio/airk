@@ -314,6 +314,13 @@ own the installation.
 
 ### Replacement verification and program cleanup
 
+Upgrade, repair and reuse of kept state report each registered index whose
+storage is absent. The catalog registration is retained and setup proceeds
+with the other indexes. An initialized but unopened index has no publication
+to verify and needs no current-object gate. Setup refuses damaged storage,
+names the affected index, and provides the retirement command for an active
+catalog index. The retained-publication check keeps its five-second budget.
+
 Same-package repair can replace a missing service or CLI executable from the
 verified candidate inventory. The original private install record, inventory
 and location checks still apply, and surviving executables must match their

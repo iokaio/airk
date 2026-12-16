@@ -885,16 +885,39 @@ impl Collection {
         Ok(Selection { store, _gate: gate })
     }
     pub(crate) fn select_existing_locked(&self) -> Result<ExistingSelection> {
+        self.select_existing(false)?
+            .context("existing publication selection missing")
+    }
+
+    /// Setup can inspect a verified empty slot without opening an object gate
+    /// that is created only when the index is first opened.
+    pub(crate) fn select_existing_for_setup(&self) -> Result<Option<ExistingSelection>> {
+        self.select_existing(true)
+    }
+
+    fn select_existing(&self, allow_empty: bool) -> Result<Option<ExistingSelection>> {
         let lock =
             retry_manifest_lock(|| super::acquire_existing_file(&self.directory, "manifest.lock"))?;
         let manifest = self.manifest()?;
         let store = self.context_store(self.slot(manifest.active))?;
+        if allow_empty
+            && std::fs::symlink_metadata(store.directory().join(crate::index::DATABASE_FILE))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            ensure!(
+                std::fs::symlink_metadata(store.directory().join("current.sqlite3"))
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
+                "storage uses an obsolete or unreadable publication format"
+            );
+            store.ensure_index_ready()?;
+            return Ok(None);
+        }
         let gate = Gate::shared_existing(&store)?;
-        Ok(ExistingSelection {
+        Ok(Some(ExistingSelection {
             store,
             _gate: gate,
             _manifest: lock,
-        })
+        }))
     }
     pub fn selected_store(&self) -> Result<FileStore> {
         Ok(self.select()?.store)

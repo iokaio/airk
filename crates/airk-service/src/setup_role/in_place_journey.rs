@@ -3429,7 +3429,10 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         installed.locations.program = program.into();
         installed.executables.airkctl.path = executable.into();
         installed.installed_by.installer = installer;
-        let refusal = setup.placement_kind().unwrap_err().to_string();
+        let refusal = setup
+            .placement_kind(&mut Vec::new())
+            .unwrap_err()
+            .to_string();
         assert!(refusal.contains("AIRK Service 1.9.1"));
         if installer == Installer::Portable {
             assert!(
@@ -3453,7 +3456,10 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         &mut setup.operation.locations.cache,
         "/home/arya/another-cache".into(),
     );
-    let refusal = setup.placement_kind().unwrap_err().to_string();
+    let refusal = setup
+        .placement_kind(&mut Vec::new())
+        .unwrap_err()
+        .to_string();
     assert!(
         refusal.contains("To use the installed folders, run:\n./install.sh --program-dir "),
         "{refusal}",
@@ -3463,7 +3469,10 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
 
     let installed = &mut setup.existing.as_mut().unwrap().record;
     installed.schema = "airk-install-record/1".into();
-    let refusal = setup.placement_kind().unwrap_err().to_string();
+    let refusal = setup
+        .placement_kind(&mut Vec::new())
+        .unwrap_err()
+        .to_string();
     assert!(
         refusal.contains("This version cannot update this installation."),
         "{refusal}",
@@ -3475,7 +3484,7 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
     );
     setup.operation.locations = old.locations.clone();
     setup.existing.as_mut().unwrap().record.locations = old.locations.clone();
-    setup.plan_report(None, false, false, false)?;
+    setup.plan_report(None, false, false, false, Vec::new())?;
     let report: Value = serde_json::from_slice(&fs::read(payload.join("plan.json"))?)?;
     for field in [
         "location_problems",
@@ -3698,6 +3707,22 @@ async fn setup_starting_state_table() -> Result<()> {
         let result = check_repair_starting_state(relative, changed).await;
         result.with_context(|| format!("{relative}, changed={changed}, {request}: {next}"))?;
     }
+    for (starting_state, disposition, next) in [
+        (
+            "storage absent",
+            "continue",
+            "prepare and report the missing index",
+        ),
+        (
+            "storage damaged",
+            "refuse",
+            "restore the damaged publication",
+        ),
+    ] {
+        check_index_starting_state(starting_state, disposition)
+            .await
+            .with_context(|| format!("{starting_state}, upgrade, {disposition}: {next}"))?;
+    }
     Ok(())
 }
 
@@ -3731,6 +3756,38 @@ async fn check_repair_starting_state(relative: &str, changed: bool) -> Result<()
     }
     journey.finish().await?;
     assert!(file.is_file());
+    Ok(())
+}
+
+async fn check_index_starting_state(starting_state: &str, disposition: &str) -> Result<()> {
+    let journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
+    let storage = Path::new(&journey.operation.locations.data).join("collections-1.4/munarium");
+    if starting_state == "storage absent" {
+        fs::rename(&storage, storage.with_extension("offline"))?;
+    } else {
+        fs::remove_file(storage.join("active.json"))?;
+    }
+    journey.run(SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, disposition, "munarium")?;
+    let prepared = journey.run(SetupMode::Prepare).await;
+    if starting_state == "storage absent" {
+        prepared?;
+        let receipt = journey.receipt()?;
+        assert!(
+            receipt.leftovers.iter().any(|item| item.item == "munarium"
+                && item.reason.contains("index storage is unavailable"))
+        );
+        assert!(storage.with_extension("offline").is_dir());
+    } else {
+        let error = prepared.err().context("damaged storage was admitted")?;
+        assert!(format!("{error:#}").contains("munarium"));
+        assert_eq!(
+            files::read_installation()?
+                .context("installed fixture")?
+                .pointer,
+            journey.original.pointer
+        );
+    }
     Ok(())
 }
 

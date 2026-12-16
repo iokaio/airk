@@ -664,6 +664,9 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         return Ok(());
     }
     setup.operation_preflight()?;
+    let mut retained_notices = kept
+        .as_ref()
+        .map_or_else(Vec::new, |kept| kept.notices.clone());
     if read_only {
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
@@ -673,6 +676,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             reusable_program,
             kept.is_some(),
             detached.is_some(),
+            retained_notices,
         );
     }
     if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
@@ -685,13 +689,16 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         if kept.is_some() {
             effects::require_no_service(&setup.state()).await?;
         }
-        let placement = setup.placement_kind()?;
+        let placement = setup.placement_kind(&mut retained_notices)?;
         if in_place::is_replacement_request(&setup.operation) || setup.existing.is_some() {
             ensure!(
                 placement == setup.operation.kind && request.mode == SetupMode::Prepare,
                 "in_place_prepare_required: prepare the verified {placement:?} before replacing installed files"
             );
         }
+    }
+    for notice in retained_notices {
+        setup.leave(notice.item, notice.reason, notice.restarts_old_service);
     }
     setup.bind_alias_intent(&request)?;
     if request.mode == SetupMode::AdmitRemoval {
@@ -845,6 +852,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 "the installed AIRK record changed during staging"
             );
             in_place::verify_installation(&setup, &installed)?;
+            in_place::verify_state(&setup.state())?;
             let candidate = &candidate
                 .as_ref()
                 .context("replacement candidate missing")?
@@ -1662,7 +1670,10 @@ impl Setup {
         })
     }
 
-    fn placement_kind(&self) -> Result<airk_core::install_record::OperationKind> {
+    fn placement_kind(
+        &self,
+        notices: &mut Vec<Leftover>,
+    ) -> Result<airk_core::install_record::OperationKind> {
         let Some(installed) = &self.existing else {
             ensure!(
                 !in_place::is_replacement_request(&self.operation),
@@ -1798,30 +1809,35 @@ impl Setup {
             }
             Err(error) => return Err(error),
         };
-        if let Err(error) = in_place::verify_installation(self, installed) {
-            if in_place::is_unix_installer_request(self.host, &self.operation) {
-                let Some(code) = Self::unix_error_code(&error) else {
-                    return Err(error);
-                };
-                let detail = if code == "in_place_state_incompatible" {
-                    format!("{error:#}")
-                } else {
-                    error.to_string()
-                };
-                let reason = Self::unix_error_detail(&detail, &code);
-                let recovery = Self::unix_proof_recovery(installed, &code, reason);
-                bail!(
-                    "{}",
-                    self.unix_setup_refusal(
-                        installed,
-                        reason,
-                        recovery.as_deref(),
-                        Some(&code),
-                        false,
-                    )
-                );
+        let verified = in_place::verify_installation(self, installed)
+            .and_then(|()| in_place::verify_state(Path::new(&installed.record.locations.state)));
+        match verified {
+            Ok(observed) => notices.extend(observed),
+            Err(error) => {
+                if in_place::is_unix_installer_request(self.host, &self.operation) {
+                    let Some(code) = Self::unix_error_code(&error) else {
+                        return Err(error);
+                    };
+                    let detail = if code == "in_place_state_incompatible" {
+                        format!("{error:#}")
+                    } else {
+                        error.to_string()
+                    };
+                    let reason = Self::unix_error_detail(&detail, &code);
+                    let recovery = Self::unix_proof_recovery(installed, &code, reason);
+                    bail!(
+                        "{}",
+                        self.unix_setup_refusal(
+                            installed,
+                            reason,
+                            recovery.as_deref(),
+                            Some(&code),
+                            false,
+                        )
+                    );
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         Ok(kind)
     }
@@ -1988,7 +2004,9 @@ impl Setup {
         }
         if (self.mode == Mode::Prepare || unix) && in_place::is_replacement_request(&self.operation)
         {
-            in_place::verify_state(&self.state())?;
+            for notice in in_place::verify_state(&self.state())? {
+                self.leave(notice.item, notice.reason, notice.restarts_old_service);
+            }
             // Retain the ownership proof before replacing the program inventory.
             in_place::retain_prior_inventory(self)?;
         }
@@ -3151,13 +3169,14 @@ impl Setup {
         reusable_program: bool,
         adopting_kept_data: bool,
         separate_from_removal: bool,
+        mut retained_notices: Vec<Leftover>,
     ) -> Result<()> {
         let candidate = self.operation.payload_inventory_sha256.to_string();
         let operation = effects::retirement_operation(self.operation.operation_id);
         let placement = if plan::removes(self.operation.kind) {
             Ok(self.operation.kind)
         } else {
-            self.placement_kind()
+            self.placement_kind(&mut retained_notices)
         };
         let kind = placement.as_ref().copied().unwrap_or(self.operation.kind);
         let refused_unix_installer =
@@ -3171,6 +3190,9 @@ impl Setup {
                 effects::unretired_items()?,
             )
         };
+        for notice in retained_notices {
+            predecessor_roster::retain_bounded(&mut unretired, notice, &self.operation_path);
+        }
         if let Some(reset) = reset {
             reset.verify(&files::pointer_path()?)?;
         }

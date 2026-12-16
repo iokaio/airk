@@ -89,7 +89,7 @@ fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usi
 }
 
 /// Human summary for both planning and completion. The three capped sections
-/// and capped fields bound the output to 19 lines and 3,400 Unicode characters.
+/// and capped fields bound each section independently.
 pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Option<String> {
     if leftovers.is_empty() {
         return None;
@@ -97,10 +97,13 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
 
     let mut programs = Vec::new();
     let mut recovered = Vec::new();
+    let mut unavailable = Vec::new();
     let mut folders = BTreeMap::new();
     let mut observations = 0;
     for leftover in leftovers {
-        if is_recovery(leftover) {
+        if leftover.reason.starts_with("index storage is unavailable") {
+            unavailable.push(leftover);
+        } else if is_recovery(leftover) {
             recovered.push(leftover);
         } else if is_program_or_registration(leftover) {
             programs.push(leftover);
@@ -128,6 +131,12 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         "Setup recovered from an earlier AIRK installation that could not finish",
         &recovered,
         RECOVERY_LIMIT,
+    );
+    write_items(
+        &mut text,
+        "Indexes with unavailable storage",
+        &unavailable,
+        3,
     );
     if !folders.is_empty() || observations != 0 {
         text.push_str("Files kept in place and other setup observations\n");

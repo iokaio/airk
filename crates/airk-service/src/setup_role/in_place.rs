@@ -94,17 +94,27 @@ pub(super) fn replacement_kind(
     })
 }
 
-fn verify_persisted_state(control: &Path) -> Result<()> {
+fn verify_persisted_state(control: &Path) -> Result<Vec<Leftover>> {
     runtime_contract::required_capabilities(control)?.require_supported(&catalog::capabilities())?;
-    checkpoint::verify_retained_publication_formats(control)
+    Ok(checkpoint::verify_retained_publication_formats(control)?
+        .into_iter()
+        .map(|entry| Leftover {
+            item: entry.name,
+            reason: format!(
+                "index storage is unavailable at {}",
+                entry.storage.display()
+            ),
+            restarts_old_service: false,
+        })
+        .collect())
 }
 
-pub(super) fn verify_state(control: &Path) -> Result<()> {
+pub(super) fn verify_state(control: &Path) -> Result<Vec<Leftover>> {
     verify_persisted_state(control)
         .context("in_place_state_incompatible: cannot read the retained catalog or index format")
 }
 
-pub(super) fn verify_kept_state(control: &Path) -> Result<()> {
+pub(super) fn verify_kept_state(control: &Path) -> Result<Vec<Leftover>> {
     verify_persisted_state(control)
         .context("kept_data_format_unsupported: cannot read the airk-state/1 service registry, catalog or index format")
 }
@@ -260,7 +270,7 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
             "in_place_payload_unverified: {relative} changed since installation"
         );
     }
-    verify_state(Path::new(&installed.record.locations.state))
+    Ok(())
 }
 
 pub(super) fn retained_prior_inventory(

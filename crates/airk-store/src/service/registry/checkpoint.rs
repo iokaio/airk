@@ -415,15 +415,23 @@ fn snapshot_with_publications(
     Ok(result)
 }
 
+/// A registered index whose storage directory was absent during setup review.
+#[derive(Debug)]
+pub struct UnavailablePublication {
+    pub name: String,
+    pub storage: PathBuf,
+}
+
 /// Check installed collection formats with the same pinned, read-only readers
-/// used for checkpoint publications, without capturing history or opening source.
-pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
+/// used for checkpoint publications. Report absent storage without opening
+/// source or creating collections.
+pub fn verify_retained_publication_formats(control: &Path) -> Result<Vec<UnavailablePublication>> {
     if !control.join("service-1.4.sqlite3").try_exists()? {
         ensure!(
             !control.join("index-catalog-genesis.json").try_exists()?,
             "retained catalog registry is missing"
         );
-        return Ok(());
+        return Ok(Vec::new());
     }
     let until = super::scope::scope_now() + Duration::from_secs(5);
     ServiceRegistry::with_saved_before(control, Some(until), None, |registry| {
@@ -447,7 +455,7 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
         } else {
             Vec::new()
         };
-        capture_publications(
+        let observations = capture_publications(
             registry,
             &bindings,
             &indexes,
@@ -455,8 +463,25 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
             until,
             true,
         )?;
+        let mut unavailable = Vec::new();
+        for row in observations {
+            let active = indexes
+                .iter()
+                .find(|index| index.binding == row.binding && !index.retired);
+            if (row.registered || active.is_some())
+                && matches!(row.publication, PublicationState::UnavailableStorage)
+            {
+                let registration = registry.retained_project(row.binding)?.registration;
+                unavailable.push(UnavailablePublication {
+                    name: publication_name(registry, &registration, active)?,
+                    storage: Path::new(&registration.data_root)
+                        .join("collections-1.4")
+                        .join(&registration.collection),
+                });
+            }
+        }
         tx.commit()?;
-        Ok(())
+        Ok(unavailable)
     })
 }
 
@@ -520,19 +545,22 @@ fn capture_publications(
                 verify_current,
             )
             .with_context(|| {
-                let name = active_index
-                    .and_then(|index| {
-                        registry
-                            .connection
-                            .query_row(
-                                "SELECT name FROM index_definitions WHERE id=?1",
-                                [index.id.to_string()],
-                                |row| row.get::<_, String>(0),
-                            )
-                            .ok()
-                    })
-                    .unwrap_or_else(|| registration.collection.clone());
-                format!("retained index {name:?} ({binding})")
+                let name = publication_name(registry, &registration, active_index)
+                    .unwrap_or_else(|_| registration.collection.clone());
+                match active_index.filter(|_| verify_current) {
+                    Some(index) => {
+                        let quoted = if cfg!(windows) {
+                            name.replace('\'', "''")
+                        } else {
+                            name.replace('\'', "'\"'\"'")
+                        };
+                        format!(
+                            "retained index {name:?} ({binding}) has unverified storage; restore its storage or run airk library retire --index {} --yes --confirm='{quoted}'",
+                            index.id
+                        )
+                    }
+                    None => format!("retained index {name:?} ({binding})"),
+                }
             })?
         };
         publications.push(PublicationCheckpoint {
@@ -542,6 +570,36 @@ fn capture_publications(
         });
     }
     Ok(publications)
+}
+
+fn publication_name(
+    registry: &ServiceRegistry,
+    registration: &ProjectRegistration,
+    active: Option<&CatalogIndexCheckpoint>,
+) -> Result<String> {
+    match active {
+        Some(index) => Ok(registry.connection.query_row(
+            "SELECT name FROM index_definitions WHERE id=?1",
+            [index.id.to_string()],
+            |row| row.get(0),
+        )?),
+        None => Ok(registration.collection.clone()),
+    }
+}
+
+fn absent_storage_directory(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error).with_context(|| format!("could not inspect {}", path.display())),
+        Ok(metadata) => {
+            ensure!(
+                metadata.is_dir() && !metadata.file_type().is_symlink(),
+                "invalid index storage directory {}",
+                path.display()
+            );
+            Ok(false)
+        }
+    }
 }
 
 fn capture_publication(
@@ -559,7 +617,7 @@ fn capture_publication(
         && catalog::setup::uninitialized_legacy_adoption(registry, registration)?;
     let publication = if pending_adoption {
         PublicationState::NotInitialized
-    } else if !data.try_exists()? || !logical.try_exists()? {
+    } else if absent_storage_directory(data)? || absent_storage_directory(&logical)? {
         let setup_pending = if has_setup_pending {
             registry.project_setup_pending(binding)?
         } else {
@@ -578,16 +636,23 @@ fn capture_publication(
         )?;
         // Both manifest and object gates already exist. No create/open of
         // a writable index and no model/source provisioning is permitted.
-        let selected = collection.select_existing_locked()?;
+        let selected = if verify_current {
+            let Some(selected) = collection.select_existing_for_setup()? else {
+                return Ok(PublicationState::Empty);
+            };
+            selected
+        } else {
+            collection.select_existing_locked()?
+        };
         let store = &selected.store;
         let database = store.directory().join(crate::index::DATABASE_FILE);
-        let has_database = database.try_exists()?;
-        if verify_current && !has_database {
-            ensure!(
-                !store.directory().join("current.sqlite3").try_exists()?,
-                "storage uses an obsolete publication format"
-            );
-        }
+        let has_database = if verify_current {
+            std::fs::symlink_metadata(&database)
+                .with_context(|| format!("unverified publication {}", database.display()))?;
+            true
+        } else {
+            database.try_exists()?
+        };
         if has_database {
             ensure!(
                 !store.directory().join("current.sqlite3").try_exists()?,
@@ -618,12 +683,8 @@ fn capture_publication(
         }
     };
     ensure!(
-        !verify_current
-            || !matches!(
-                publication,
-                PublicationState::UnavailableStorage | PublicationState::Legacy { .. }
-            ),
-        "storage is unavailable or uses an obsolete publication format"
+        !verify_current || !matches!(publication, PublicationState::Legacy { .. }),
+        "storage uses an obsolete publication format"
     );
     Ok(publication)
 }

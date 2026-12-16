@@ -645,6 +645,7 @@ pub(super) struct RemovalAdmission<'a> {
 
 pub(super) struct KeptRemoval {
     pub owner: Owner,
+    pub notices: Vec<super::Leftover>,
     record: airk_ipc::install_reader::KeepRecord,
 }
 
@@ -788,8 +789,12 @@ impl Owner {
             super::STATE_CONTRACT
         );
         owner.require_kept_program_clean()?;
-        super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
-        Ok(Some(KeptRemoval { owner, record }))
+        let notices = super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
+        Ok(Some(KeptRemoval {
+            owner,
+            record,
+            notices,
+        }))
     }
 
     fn require_kept_program_clean(&self) -> Result<()> {

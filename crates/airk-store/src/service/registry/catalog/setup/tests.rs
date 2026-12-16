@@ -1110,7 +1110,9 @@ fn clean_break_first_index_waits_for_an_explicit_review_without_enabling_watch()
     Ok(())
 }
 
-fn publication_index() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetupReceipt)> {
+fn publication_index(
+    opened: bool,
+) -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetupReceipt)> {
     use crate::service::{collection::Collection, data_scope};
 
     let (temp, mut registry, mut request) = fixture()?;
@@ -1153,8 +1155,11 @@ fn publication_index() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetup
         vector_selection: Default::default(),
         model: None,
     };
-    collection
-        .with_selected_writer(|store, writer| store.plain_create(writer, &scope, &configuration))?;
+    if opened {
+        collection.with_selected_writer(|store, writer| {
+            store.plain_create(writer, &scope, &configuration)
+        })?;
+    }
     let prepared = registry.record_index_preparation(
         request.caller,
         &request.key,
@@ -1182,7 +1187,7 @@ fn retained_publications_accept_retired_index_with_exclusion_leftovers() -> Resu
         source_policy::{PolicyChange, SourcePolicy},
     };
 
-    let (_temp, mut registry, ready) = publication_index()?;
+    let (_temp, mut registry, ready) = publication_index(true)?;
     let index = ready.index_id;
     let backing = ready.request.registration;
     let data = Path::new(&backing.data_root);
@@ -1327,7 +1332,7 @@ fn retained_publications_accept_retired_index_with_exclusion_leftovers() -> Resu
 fn retained_publications_refuse_and_name_an_active_index_with_missing_manifest() -> Result<()> {
     use crate::service::registry::checkpoint;
 
-    let (_temp, registry, ready) = publication_index()?;
+    let (_temp, registry, ready) = publication_index(true)?;
     checkpoint::verify_retained_publication_formats(&registry.root)?;
     let backing = ready.request.registration;
     let directory = Path::new(&backing.data_root)
@@ -1340,5 +1345,75 @@ fn retained_publications_refuse_and_name_an_active_index_with_missing_manifest()
         "{error:#}"
     );
     assert!(!directory.join("active.json").try_exists()?);
+    Ok(())
+}
+
+#[test]
+fn retained_publication_starting_states() -> Result<()> {
+    use crate::service::registry::checkpoint;
+    let mut failures = Vec::new();
+    for (state, previously_opened, expected_message) in [
+        ("storage absent", true, ""),
+        ("index added but never opened", false, ""),
+        ("storage damaged", true, "retire --index"),
+    ] {
+        let (_temp, registry, ready) = publication_index(previously_opened)?;
+        let backing = &ready.request.registration;
+        let directory = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        match state {
+            "storage absent" => {
+                // An index with completed setup is unavailable if its
+                // storage later disappears. Clear the fixture's pending job.
+                crate::service::registry::background::set(
+                    &registry.connection,
+                    backing.binding,
+                    airk_core::service::JobKind::ModelSetup,
+                    false,
+                )?;
+                assert!(!registry.project_setup_pending(backing.binding)?);
+                std::fs::rename(&directory, directory.with_extension("offline"))?;
+            }
+            "storage damaged" => std::fs::remove_file(directory.join("active.json"))?,
+            _ => assert!(!directory.join(".current-gates").exists()),
+        }
+        let result = checkpoint::verify_retained_publication_formats(&registry.root);
+        let actual = result.as_ref().err().map(|error| format!("{error:#}"));
+        if (expected_message.is_empty() && actual.is_some())
+            || (!expected_message.is_empty()
+                && actual
+                    .as_ref()
+                    .is_none_or(|error| !error.contains(expected_message)))
+        {
+            failures.push(format!(
+                "{state}: expected {expected_message:?}, got {actual:?}"
+            ));
+        }
+        if let Ok(unavailable) = result {
+            if state == "storage absent" {
+                ensure!(
+                    unavailable.len() == 1
+                        && unavailable[0].name == "Reviewed index"
+                        && unavailable[0].storage == directory,
+                    "the unavailable selection was not reported"
+                );
+            } else {
+                ensure!(
+                    unavailable.is_empty(),
+                    "an unopened index was reported lost"
+                );
+            }
+        }
+        assert!(registry.is_registered(backing.binding)?);
+        if !previously_opened {
+            assert!(!directory.join(".current-gates").exists());
+        }
+    }
+    ensure!(
+        failures.is_empty(),
+        "retained publication states:\n{}",
+        failures.join("\n")
+    );
     Ok(())
 }
