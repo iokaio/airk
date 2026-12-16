@@ -7712,7 +7712,7 @@
     },
     {
       "id": "verify-install",
-      "text": "Open a fresh terminal so it picks up changes made by setup. Check the version in that terminal and check whether the service is running. If the terminal cannot find AIRK, review the install location and command path first. If AIRK is installed and stopped, use the service startup guide before opening Admin. The Help footer and the VS Code extension show their own versions.\n\n### Command line\n\nRun `airk version` and `airk service status` for readable checks. Add `--output json` to either command if you need the structured output for troubleshooting. Both are read-only.\n\nOn Windows, use `Get-Command airk -All` or `where.exe airk` to check which command the terminal found. Setup can add the shortcut `rk` and records its choice in airkctl-aliases.txt. Windows setup and the extension remove recognized obsolete AIRK command wrappers. A copy-only install does not set the command path.\n\nSetup returns a nonzero process exit status if installation cannot finish, the service is not ready or a command-path update fails. On Windows, exit 11 means setup could not finish and kept the local recovery material. Review the setup message and keep those files until you resolve the failure.\n\nTo install the optional extension from a terminal, run `code --install-extension airk-1.9.2.vsix` from the folder containing the VSIX.",
+      "text": "Open a fresh terminal so it picks up changes made by setup. Check the version in that terminal and check whether the service is running. If the terminal cannot find AIRK, review the install location and command path first. If AIRK is installed and stopped, use the service startup guide before opening Admin. The Help footer and the VS Code extension show their own versions.\n\n### Command line\n\nRun `airk version` and `airk service status` for readable checks. Add `--output json` to either command if you need the structured output for troubleshooting. Both are read-only.\n\nOn Windows, use `Get-Command airk -All` or `where.exe airk` to check which command the terminal found. Setup can add the shortcut `rk` and records its choice in airkctl-aliases.txt. Windows setup and the extension remove recognized obsolete AIRK command wrappers. A copy-only install does not set the command path.\n\nSetup returns a nonzero process exit status if installation cannot finish, the service is not ready or a command-path update fails. On Windows, exit 11 means setup could not finish and kept the local recovery material. Review the setup message and keep those files until you resolve the failure.\n\nTo install the optional extension from a terminal, run `code --install-extension airk-1.9.3.vsix` from the folder containing the VSIX.",
       "title": "How do I check that AIRK installed correctly?"
     },
     {
@@ -8421,5 +8421,5 @@
       "title": "How do I review a Workbench feedback report before sending?"
     }
   ],
-  "version": "1.9.2"
+  "version": "1.9.3"
 }
