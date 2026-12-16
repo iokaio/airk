@@ -136,6 +136,25 @@ fn active_setup_live_roots_refuse_replacements_and_require_prebound_displaced_pr
 }
 
 #[test]
+fn saved_unix_root_keeps_its_inode_across_device_renumbering() {
+    let saved = RootIdentity::Unix {
+        device: 2112,
+        inode: 17,
+    };
+    let remounted = RootIdentity::Unix {
+        device: 2128,
+        inode: 17,
+    };
+    let replaced = RootIdentity::Unix {
+        device: 2128,
+        inode: 18,
+    };
+    assert!(saved.matches_live(&remounted));
+    assert!(!saved.matches_live(&replaced));
+    assert_ne!(canonical(&saved), canonical(&remounted));
+}
+
+#[test]
 fn active_setup_startup_and_os_manager_eligibility_require_the_published_exact_candidate() {
     let owner = active("pair_published");
     let Target::Place { publication } = &owner.target else {

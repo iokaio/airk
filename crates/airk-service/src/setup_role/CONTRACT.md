@@ -181,6 +181,14 @@ must equal the setup executable's build.
 
 ### Current-format in-place replacement
 
+After settlement, startup and replacement can recreate a missing cache or log
+folder. A remade folder must be private and owned by the current user, and is
+reported and used in place. Purge refuses to delete files in a changed
+folder. Data and state ownership stay bound to the original folders. Restore
+the folder named in the refusal to its original path before retrying. The
+saved Unix inode is compared after verifying the live owner and permissions.
+A change in the device number alone does not prevent setup or startup.
+
 Native setup matches Windows Inno, Linux shell and macOS disk image requests
 to installations of the same type on their own host. A verified
 `airk-install-record/2` at the same five locations classifies as `upgrade`

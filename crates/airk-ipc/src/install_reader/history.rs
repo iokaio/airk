@@ -65,7 +65,9 @@ impl KeepRecord {
     /// Recheck the exact canonical bytes and custody before admission.
     pub fn verify(&self, authority: &OpenedDirectory) -> Result<()> {
         ensure!(
-            self.active.authority_root == authority_identity(authority)?,
+            self.active
+                .authority_root
+                .matches_live(&authority_identity(authority)?),
             "kept_data_unverified: setup authority changed"
         );
         let (directory, name) = if let Some(history) = &self.history {
@@ -212,7 +214,8 @@ pub fn start_refusal(pointer: &Path, control: Option<&Path>) -> Option<String> {
         }
     }
     if active.stage == Stage::PairPublished
-        && authority_identity(&authority).is_ok_and(|identity| identity == active.authority_root)
+        && authority_identity(&authority)
+            .is_ok_and(|identity| active.authority_root.matches_live(&identity))
         && let Target::Place { publication } = &active.target
         && super::read_metadata(pointer).ok().flatten().as_ref() == Some(&publication.candidate)
         && setup_receipt(&active).is_ok_and(|receipt| active.validate_completion(&receipt).is_ok())
@@ -282,7 +285,7 @@ pub fn completed_inventory(
     let mut approved = None;
     for active in candidates {
         ensure!(
-            active.authority_root == identity,
+            active.authority_root.matches_live(&identity),
             "completed private history authority changed"
         );
         let Target::Place { publication } = &active.target else {

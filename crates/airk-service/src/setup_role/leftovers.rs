@@ -98,11 +98,18 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     let mut programs = Vec::new();
     let mut recovered = Vec::new();
     let mut unavailable = Vec::new();
+    let mut changed_folders = Vec::new();
     let mut folders = BTreeMap::new();
     let mut observations = 0;
     for leftover in leftovers {
         if leftover.reason.starts_with("index storage is unavailable") {
             unavailable.push(leftover);
+        } else if leftover
+            .reason
+            .starts_with("setup will recreate the missing")
+            || leftover.reason.starts_with("AIRK is using the new private")
+        {
+            changed_folders.push(leftover);
         } else if is_recovery(leftover) {
             recovered.push(leftover);
         } else if is_program_or_registration(leftover) {
@@ -138,6 +145,7 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         &unavailable,
         3,
     );
+    write_items(&mut text, "Cache and log folders", &changed_folders, 2);
     if !folders.is_empty() || observations != 0 {
         text.push_str("Files kept in place and other setup observations\n");
         for (folder, count) in folders.iter().take(FOLDER_LIMIT) {

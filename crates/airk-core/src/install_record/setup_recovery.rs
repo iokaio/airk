@@ -196,6 +196,15 @@ pub enum RootIdentity {
 }
 
 impl RootIdentity {
+    /// Compare a saved identity with a live, owner- and mode-checked handle.
+    /// Unix device numbers can be assigned again when a filesystem is mounted.
+    pub fn matches_live(&self, live: &Self) -> bool {
+        match (self, live) {
+            (Self::Unix { inode, .. }, Self::Unix { inode: current, .. }) => inode == current,
+            _ => self == live,
+        }
+    }
+
     fn validate(&self) -> Result<(), Refusal> {
         let valid = match self {
             Self::Windows { file_id, .. } => {
@@ -215,13 +224,24 @@ impl RootIdentity {
     }
 }
 
-/// A missing root stays missing; a newly created folder is never adopted
-/// through an earlier absence observation.
+/// An observation of a bound root. The setup owner decides whether an
+/// absent or replaceable root can be used by the next operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RootObservation {
     Absent,
     Present { identity: RootIdentity },
+}
+
+impl RootObservation {
+    pub fn matches_live(&self, live: &Self) -> bool {
+        match (self, live) {
+            (Self::Present { identity }, Self::Present { identity: current }) => {
+                identity.matches_live(current)
+            }
+            _ => self == live,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -498,13 +498,13 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         let owner =
             transaction::Owner::settled_inno_removal(&pointer_path, &operation.locations.program)?;
         if let Some(owner) = &owner {
-            owner.settled_receipt(&pointer_path)?;
+            owner.verify_settled_for_setup(&pointer_path)?;
         }
         owner
     } else {
         None
     };
-    let kept = if predecessor.is_none() {
+    let kept = if predecessor.is_none() && detached.is_none() {
         transaction::Owner::kept_removal(&pointer_path, &operation)?
     } else {
         None
@@ -545,6 +545,11 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     {
         bail!("{}", uninstall_first(&installed));
     }
+    let folder_notices = if !removing && predecessor.is_none() {
+        transaction::expendable_folder_notices(&pointer_path, false)?
+    } else {
+        Vec::new()
+    };
     let owner = if read_only || has_retired_removal || adopting_active || detached.is_some() {
         None
     } else if unix_outer || removing {
@@ -667,6 +672,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     let mut retained_notices = kept
         .as_ref()
         .map_or_else(Vec::new, |kept| kept.notices.clone());
+    retained_notices.extend(folder_notices);
     if read_only {
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
@@ -1188,6 +1194,13 @@ impl Setup {
     fn preflight_removal(&mut self) -> Result<()> {
         if !plan::purges(self.operation.kind, &self.operation.options) {
             return Ok(());
+        }
+        for notice in transaction::expendable_folder_notices(&files::pointer_path()?, false)? {
+            ensure!(
+                files::absent_or_empty(Path::new(&notice.item))?,
+                "purge_refused: the changed folder {} contains files. Move those files to a safe location or choose Keep my indexes and settings",
+                notice.item
+            );
         }
         let state = self.state();
         let pin = if state.try_exists()? {
@@ -3440,6 +3453,9 @@ pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_reco
                         record: installed.record,
                     },
                 )?;
+            }
+            for notice in transaction::expendable_folder_notices(&pointer, true)? {
+                eprintln!("{}: {}", notice.reason, notice.item);
             }
             Ok(Some(lock))
         }

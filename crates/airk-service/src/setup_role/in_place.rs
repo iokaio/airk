@@ -191,8 +191,19 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     let program = Path::new(&installed.record.locations.program);
     // Check the package destinations before the wrapper can overwrite them.
     // Program ownership by itself does not authorize an unrelated file.
-    for (_, path) in plan::roles(&installed.record.locations) {
-        files::owned_folder(&path)?;
+    for (role, path) in plan::roles(&installed.record.locations) {
+        if matches!(role, "cache" | "logs") && !path.try_exists()? {
+            let parent =
+                files::existing_ancestor(&path).context("folder has no existing parent")?;
+            files::safe_parent(&parent)?;
+        } else {
+            files::owned_folder(&path).with_context(|| {
+                format!(
+                    "setup_owner_refused: restore the original {role} folder at {}",
+                    path.display()
+                )
+            })?;
+        }
     }
     let unix = is_unix_installer_request(setup.host, &setup.operation);
     if !unix {

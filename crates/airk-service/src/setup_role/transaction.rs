@@ -58,7 +58,7 @@ pub(super) fn admission_time(
     let directory = OpenedDirectory::open(folder)?;
     airk_ipc::endpoint::require_private_directory_handle(directory.as_file())?;
     ensure!(
-        native(&directory)? == active.authority_root,
+        active.authority_root.matches_live(&native(&directory)?),
         "setup_owner_refused: authority changed"
     );
     Ok(Some(active.admitted_unix_ms))
@@ -249,7 +249,7 @@ pub(super) fn supersede_abandoned(
     airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
     let active: ActiveSetup = serde_json::from_slice(&bytes)?;
     ensure!(
-        native(&authority)? == active.authority_root,
+        active.authority_root.matches_live(&native(&authority)?),
         "setup_owner_refused: authority changed"
     );
     let history = private_child(&authority, "setup-history")?;
@@ -537,6 +537,7 @@ pub(super) struct DetachedRemoval {
     active: ActiveSetup,
     bytes: Vec<u8>,
     authority: OpenedDirectory,
+    missing_kept_state: bool,
 }
 
 impl DetachedRemoval {
@@ -564,25 +565,34 @@ impl DetachedRemoval {
         } else {
             airk_ipc::install_reader::same_retained_locations(original, &operation.locations)
         };
-        if uses_removal {
+        let missing_kept_state = uses_removal
+            && !plan::purges(active.operation.kind, &active.operation.options)
+            && root(Path::new(&original.data), &mut Vec::new())? == RootObservation::Absent
+            && root(Path::new(&original.state), &mut Vec::new())? == RootObservation::Absent;
+        if uses_removal && !missing_kept_state {
             return Ok(None);
+        }
+        if missing_kept_state {
+            Owner::observe_record(pointer, active.clone())?;
         }
         let authority = OpenedDirectory::open(pointer.parent().context("install pointer parent")?)?;
         airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
         ensure!(
-            native(&authority)? == active.authority_root,
+            active.authority_root.matches_live(&native(&authority)?),
             "setup_owner_refused: authority changed"
         );
         Ok(Some(Self {
             active,
             bytes,
             authority,
+            missing_kept_state,
         }))
     }
 
     pub(super) fn kept_locations(&self) -> Option<&Locations> {
-        (!plan::purges(self.active.operation.kind, &self.active.operation.options))
-            .then_some(&self.active.operation.locations)
+        (!self.missing_kept_state
+            && !plan::purges(self.active.operation.kind, &self.active.operation.options))
+        .then_some(&self.active.operation.locations)
     }
 
     pub(super) fn protect_kept_roots(&self, locations: &Locations) -> Result<()> {
@@ -666,7 +676,12 @@ impl KeptRemoval {
             .kept_installation()
             .context("keep-data owner missing")?;
         ensure!(
-            kept.roots == selected.retained,
+            kept.roots.data.matches_live(&selected.retained.data)
+                && kept.roots.state.matches_live(&selected.retained.state)
+                && (selected.retained.cache == RootObservation::Absent
+                    || kept.roots.cache.matches_live(&selected.retained.cache))
+                && (selected.retained.logs == RootObservation::Absent
+                    || kept.roots.logs.matches_live(&selected.retained.logs)),
             "kept_data_unverified: the original removal or its roots changed before admission"
         );
         self.record.verify(authority)?;
@@ -874,7 +889,7 @@ impl Owner {
         }
         if owner.active.stage == Stage::Settled {
             let bytes = canonical(&owner.active);
-            owner.settled_receipt(pointer)?;
+            owner.verify_settled_for_setup(pointer)?;
             if archive {
                 archive_settled(&owner.authority, &owner.active, &bytes)?;
             }
@@ -978,7 +993,10 @@ impl Owner {
             }
             if let Some(detached) = detached {
                 ensure!(
-                    detached.active.authority_root == owner.active.authority_root,
+                    detached
+                        .active
+                        .authority_root
+                        .matches_live(&owner.active.authority_root),
                     "setup_owner_refused: authority changed before admission"
                 );
                 detached.retain_for_admission(pointer)?;
@@ -1006,8 +1024,8 @@ impl Owner {
         let named = OpenedDirectory::open(&self.folder)?;
         airk_ipc::endpoint::require_private_directory_handle(named.as_file())?;
         ensure!(
-            native(&named)? == self.active.authority_root
-                && native(&self.authority)? == self.active.authority_root,
+            self.active.authority_root.matches_live(&native(&named)?)
+                && named.identity()? == self.authority.identity()?,
             "setup_owner_refused: authority directory name was rebound"
         );
         Ok(())
@@ -1044,6 +1062,31 @@ impl Owner {
         self.require_current_authority()?;
         let mut held = Vec::new();
         let selected = snapshot(&self.active.operation.locations, &mut held)?;
+        let settled_removal = self.active.stage == Stage::Settled
+            && matches!(self.active.target, Target::Remove { .. });
+        for (role, path, expected, observed) in [
+            (
+                "data",
+                &self.active.operation.locations.data,
+                &self.active.selected_roots.data.initial,
+                &selected.retained.data,
+            ),
+            (
+                "state",
+                &self.active.operation.locations.state,
+                &self.active.selected_roots.state.initial,
+                &selected.retained.state,
+            ),
+        ] {
+            if matches!(expected, RootObservation::Present { .. })
+                && !(settled_removal && *observed == RootObservation::Absent)
+            {
+                ensure!(
+                    expected.matches_live(observed),
+                    "setup_owner_refused: the original {role} folder {path} is missing or changed. Restore the original folder to {path} before retrying"
+                );
+            }
+        }
         let prior = match &self.active.target {
             Target::Place { publication } => publication
                 .prior
@@ -1065,12 +1108,10 @@ impl Owner {
         };
         // observe_record already verified the current authority and live roots.
         // Removal never creates replacement roots during admission.
-        let selected = snapshot(&self.active.operation.locations, &mut Vec::new())?;
         let record = Path::new(&installation.pointer.program).join(RECORD_FILE);
         ensure!(
             self.active.stage == Stage::Admitted
                 && self.active.sequence == 1
-                && bindings(&selected) == self.active.selected_roots
                 && optional(pointer, MAX_POINTER_BYTES)?.as_deref()
                     == Some(canonical(&installation.pointer).as_slice())
                 && optional(&record, MAX_RECORD_BYTES)?.as_deref()
@@ -1279,12 +1320,29 @@ impl Owner {
                 return Ok(Some(pin.clone()));
             }
         }
-        if role == "program"
+        let path = plan::roles(&self.active.operation.locations)
+            .into_iter()
+            .find_map(|(name, path)| (name == role).then_some(path))
+            .context("setup owner role missing")?;
+        if !path.try_exists()?
             && matches!(self.active.target, Target::Remove { .. })
-            && matches!(self.active.stage, Stage::RemovalApplied | Stage::Settled)
-            && !Path::new(&self.active.operation.locations.program).try_exists()?
+            && (self.active.stage == Stage::Settled
+                || role == "program" && self.active.stage == Stage::RemovalApplied)
         {
             return Ok(None);
+        }
+        #[cfg(unix)]
+        if matches!(expected, RootIdentity::Unix { .. }) {
+            let named = OpenedDirectory::open(&path)?;
+            airk_ipc::endpoint::require_private_directory_handle(named.as_file())?;
+            let identity = named.identity()?;
+            if expected.matches_live(&native(&named)?) {
+                for pin in &self.held {
+                    if pin.identity()? == identity {
+                        return Ok(Some(pin.clone()));
+                    }
+                }
+            }
         }
         bail!("setup_owner_refused: retained root is not pinned")
     }
@@ -1315,6 +1373,27 @@ impl Owner {
         Ok(Some(receipt))
     }
 
+    /// Accept an absent purge receipt only under the settled private owner
+    /// and with no catalog or settings in the original state location.
+    pub(super) fn verify_settled_for_setup(&self, pointer: &Path) -> Result<()> {
+        let state = Path::new(&self.active.operation.locations.state);
+        let receipt = state
+            .join("setup")
+            .join(format!("{}.json", self.active.operation.operation_id));
+        if self.active.stage == Stage::Settled
+            && matches!(self.active.target, Target::Remove { .. })
+            && plan::purges(self.active.operation.kind, &self.active.operation.options)
+            && std::fs::symlink_metadata(&receipt)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            && (!state.try_exists()? || files::setup_receipts_only(state)?)
+        {
+            self.existing(pointer)?;
+            return Ok(());
+        }
+        self.settled_receipt(pointer)?;
+        Ok(())
+    }
+
     pub fn settled_receipt(&self, pointer: &Path) -> Result<SetupReceipt> {
         let state = &self.active.operation.locations.state;
         let receipt = files::read_receipt(Path::new(state), &self.active.operation.operation_id)
@@ -1334,9 +1413,10 @@ impl Owner {
     pub(super) fn removal_inventory(&self, retain: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
         use airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES;
         use airk_ipc::private_record;
-        let state = self
-            .pinned_root("state")?
-            .context("retired setup state missing")?;
+        let Some(state) = self.pinned_root("state")? else {
+            ensure!(retain.is_none(), "retired setup state missing");
+            return Ok(None);
+        };
         let setup = state.open_child(OsStr::new("setup"))?;
         let retained = if retain.is_some() {
             private_child(&setup, "prior-inventories")?
@@ -1635,6 +1715,59 @@ fn prepare_parents(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 pub(super) mod tests;
+
+pub(super) fn expendable_folder_notices(
+    pointer: &Path,
+    recreate: bool,
+) -> Result<Vec<super::Leftover>> {
+    let Some((active, _)) = read_active(pointer)? else {
+        return Ok(Vec::new());
+    };
+    if active.stage != Stage::Settled || !matches!(active.target, Target::Place { .. }) {
+        return Ok(Vec::new());
+    }
+    let owner = Owner::observe_record(pointer, active)?;
+    let mut notices = Vec::new();
+    for (role, path, binding) in [
+        (
+            "cache",
+            Path::new(&owner.active.operation.locations.cache),
+            &owner.active.selected_roots.cache,
+        ),
+        (
+            "logs",
+            Path::new(&owner.active.operation.locations.logs),
+            &owner.active.selected_roots.logs,
+        ),
+    ] {
+        let observed = root(path, &mut Vec::new())?;
+        let original = match &binding.initial {
+            RootObservation::Absent => binding.created.as_ref().map(|root| &root.identity),
+            RootObservation::Present { identity } => Some(identity),
+        };
+        if let RootObservation::Present { identity } = &observed
+            && original.is_some_and(|original| original.matches_live(identity))
+        {
+            continue;
+        }
+        let absent = observed == RootObservation::Absent;
+        if recreate && absent {
+            prepare_parents(path.parent().context("expendable root parent missing")?)?;
+            create_private(path)?;
+        }
+        let reason = match (recreate, absent) {
+            (true, true) => format!("AIRK recreated the missing {role} folder"),
+            (false, true) => format!("setup will recreate the missing {role} folder"),
+            (_, false) => format!("AIRK is using the new private {role} folder"),
+        };
+        notices.push(super::Leftover {
+            item: path.display().to_string(),
+            reason,
+            restarts_old_service: false,
+        });
+    }
+    Ok(notices)
+}
 
 pub(super) fn ordinary_management_allowed(pointer: &Path) -> Result<()> {
     let Some(owner) = Owner::observe(pointer)? else {

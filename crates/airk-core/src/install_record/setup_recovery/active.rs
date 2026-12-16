@@ -511,7 +511,7 @@ impl ActiveSetup {
         prior: Option<&RootSnapshot>,
         displaced_program: Option<&RootObservation>,
     ) -> Result<(), Refusal> {
-        if authority != &self.authority_root {
+        if !self.authority_root.matches_live(authority) {
             return Err(Refusal::Malformed);
         }
         for (index, (binding, observed)) in self
@@ -538,26 +538,41 @@ impl ActiveSetup {
                     .selected_roots
                     .program_replacement
                     .as_ref()
-                    .is_some_and(|r| present(observed) == Some(&r.staged.identity));
+                    .is_some_and(|r| {
+                        present(observed).is_some_and(|live| r.staged.identity.matches_live(live))
+                    });
             let allowed_initial_absence =
                 self.stage == Stage::Admitted && original.is_none() && present(observed).is_none();
-            let removed_program = index == 0
-                && matches!(self.stage, Stage::RemovalApplied | Stage::Settled)
-                && matches!(self.target, Target::Remove { .. })
+            let removed_root = matches!(self.target, Target::Remove { .. })
+                && (self.stage == Stage::Settled
+                    || (index == 0 && self.stage == Stage::RemovalApplied))
                 && present(observed).is_none();
-            if present(observed) != expected
+            let replaceable_root = index >= 3
+                && self.stage == Stage::Settled
+                && matches!(self.target, Target::Place { .. });
+            let same_root = match (expected, present(observed)) {
+                (Some(expected), Some(live)) => expected.matches_live(live),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_root
                 && !allowed_prepared_program
                 && !allowed_initial_absence
-                && !removed_program
+                && !removed_root
+                && !replaceable_root
             {
                 return Err(Refusal::Malformed);
             }
         }
         match &self.selected_roots.program_replacement {
             Some(replacement)
-                if present(&selected.program) == Some(&replacement.staged.identity) =>
+                if present(&selected.program)
+                    .is_some_and(|live| replacement.staged.identity.matches_live(live)) =>
             {
-                if displaced_program.and_then(present) != Some(&replacement.original) {
+                if !displaced_program
+                    .and_then(present)
+                    .is_some_and(|live| replacement.original.matches_live(live))
+                {
                     return Err(Refusal::Malformed);
                 }
             }
@@ -574,8 +589,8 @@ impl ActiveSetup {
                         .zip(expected.rows())
                         .zip(observed.rows().iter().zip(selected.rows()))
                 {
-                    if (*old_path == new_path && *live != selected)
-                        || (*old_path != new_path && *live != old)
+                    if (*old_path == new_path && !selected.matches_live(live))
+                        || (*old_path != new_path && !old.matches_live(live))
                     {
                         return Err(Refusal::Malformed);
                     }

@@ -73,7 +73,11 @@ current-format Inno uninstall. Native setup clears a verified original
 handoff and empty directories identified by the original verified inventory,
 without reset consent. Foreign content or missing custody blocks reuse, and
 both installer modes lead with the location or custody problem.
-Original private setup receipts remain in the state root. The original
+Original private setup receipts remain in the state root after uninstall.
+A settled uninstall still allows a new installation after the old folders
+are removed. An existing replacement for an original folder blocks reuse.
+An absent purge receipt can be accepted under the settled private owner when
+the original state folder is absent or contains only the setup records. The original
 uninstall registration must clear before placement.
 
 The Windows uninstall confirmation says the next window asks about indexes and

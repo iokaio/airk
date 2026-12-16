@@ -1582,7 +1582,7 @@ async fn inno_program_cleanup_returns_failure_and_preserves_recovery_for_retry()
 }
 
 #[tokio::test]
-async fn inno_reinstall_refuses_missing_or_forged_settled_removal_receipts() -> Result<()> {
+async fn inno_reinstall_accepts_an_absent_receipt_and_refuses_forged_receipts() -> Result<()> {
     let journey = ReinstallJourney::new()?;
     journey
         .install(&journey.operation(51, OperationKind::Install))
@@ -1616,25 +1616,14 @@ async fn inno_reinstall_refuses_missing_or_forged_settled_removal_receipts() -> 
         .retain(|step| step.phase != SetupPhase::DataPurged);
 
     for (bytes, reason) in [
-        (None, "settled setup receipt is missing"),
         (
-            Some(b"{\"schema\"".to_vec()),
+            b"{\"schema\"".to_vec(),
             "settled setup receipt is unreadable or malformed",
         ),
-        (
-            Some(canonical(&rekeyed)),
-            "settled setup receipt does not match",
-        ),
-        (
-            Some(canonical(&forged)),
-            "settled setup receipt does not match",
-        ),
+        (canonical(&rekeyed), "settled setup receipt does not match"),
+        (canonical(&forged), "settled setup receipt does not match"),
     ] {
-        if let Some(bytes) = bytes {
-            write(&receipt, &bytes)?;
-        } else {
-            fs::remove_file(&receipt)?;
-        }
+        write(&receipt, &bytes)?;
         for mode in [SetupMode::Plan, SetupMode::Prepare] {
             let error = journey.run(&install, mode).await.unwrap_err();
             let native = error.chain().nth(1).unwrap().to_string();
@@ -1650,8 +1639,13 @@ async fn inno_reinstall_refuses_missing_or_forged_settled_removal_receipts() -> 
             assert!(journey.program().join("bin").is_dir());
         }
     }
-    write(&receipt, &original)?;
-    journey.run(&install, SetupMode::Plan).await
+    fs::remove_file(&receipt)?;
+    journey.run(&install, SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, "continue", "")?;
+    assert_eq!(fs::read(&active)?, settled);
+    journey.run(&install, SetupMode::Prepare).await?;
+    assert!(archived.is_file());
+    Ok(())
 }
 
 #[tokio::test]
@@ -3707,6 +3701,19 @@ async fn setup_starting_state_table() -> Result<()> {
         let result = check_repair_starting_state(relative, changed).await;
         result.with_context(|| format!("{relative}, changed={changed}, {request}: {next}"))?;
     }
+    for (role, remake, expected) in [
+        ("cache", false, "recreate"),
+        ("logs", true, "new private"),
+        ("data", true, "Restore the original folder"),
+        ("state", false, "Restore the original folder"),
+    ] {
+        check_folder_starting_state(role, remake, expected)
+            .await
+            .with_context(|| format!("{role}, remake={remake}, upgrade: {expected}"))?;
+    }
+    for purge in [false, true] {
+        check_setup_after_removed_roots(purge).await?;
+    }
     for (starting_state, disposition, next) in [
         (
             "storage absent",
@@ -3756,6 +3763,68 @@ async fn check_repair_starting_state(relative: &str, changed: bool) -> Result<()
     }
     journey.finish().await?;
     assert!(file.is_file());
+    Ok(())
+}
+
+async fn check_folder_starting_state(role: &str, remake: bool, expected: &str) -> Result<()> {
+    let journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
+    let path = plan::roles(&journey.operation.locations)
+        .into_iter()
+        .find_map(|(name, path)| (name == role).then_some(path))
+        .context("fixture folder missing")?;
+    fs::rename(&path, path.with_extension("original"))?;
+    if remake {
+        airk_ipc::endpoint::prepare_root(&path)?;
+    }
+    let plan = journey.run(SetupMode::Plan).await;
+    if matches!(role, "data" | "state") {
+        let error = plan.err().context("changed required folder was admitted")?;
+        let error = format!("{error:#}");
+        assert!(
+            error.contains(expected) && error.contains(&path.display().to_string()),
+            "{error}"
+        );
+        assert!(start_gate(Path::new(&journey.operation.locations.state)).is_err());
+    } else {
+        plan?;
+        check_starting_state_plan(&journey.request, "continue", expected)?;
+        journey.run(SetupMode::Prepare).await?;
+        assert!(path.is_dir());
+        assert!(path.with_extension("original").is_dir());
+        assert!(
+            journey
+                .receipt()?
+                .leftovers
+                .iter()
+                .any(|item| item.item == path.display().to_string())
+        );
+    }
+    Ok(())
+}
+
+async fn check_setup_after_removed_roots(purge: bool) -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(101, OperationKind::Install))
+        .await?;
+    let remove = if purge {
+        journey.purge(102).await?
+    } else {
+        let keep = journey.operation(102, OperationKind::Uninstall);
+        journey.run(&keep, SetupMode::Complete).await?;
+        keep
+    };
+    journey.finish_removal(&remove).await?;
+    for (_, path) in plan::roles(&remove.locations) {
+        if path.try_exists()? {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    let install = journey.operation(103, OperationKind::Install);
+    journey.run(&install, SetupMode::Plan).await?;
+    check_starting_state_plan(&journey.request, "continue", "")?;
+    journey.run(&install, SetupMode::Prepare).await?;
+    assert!(Path::new(&install.locations.state).is_dir());
     Ok(())
 }
 
