@@ -27,6 +27,22 @@ set-only read. A paginated scope walk retains its namespace and
 revision and advances its continuation. Public MCP and Open CLI reads
 resolve named sets at native read admission under Decision 89.
 
+## Reviews of an older catalog
+
+A review or an apply names the revision of the whole catalog. When the catalog
+has moved on, `catalog.preview`, `catalog.source_draft`,
+`catalog.index_setup_draft` and `catalog.apply` all refuse with
+`catalog_revision_changed`, and nothing changes. `catalog_preparation_rejected`
+stays for a review that the current catalog refuses. A first apply of an older
+revision is refused before any native work, so it never reports an unknown
+outcome. A saved receipt or fence, or a close that the service still holds,
+keeps its own replay and recovery. The Management pages read the item of the
+review again after this code only (decision 155).
+
+`fixtures/split/i3/stale_review_answers.json` holds the answers.
+`catalog_management/stale_reviews.rs` in the `airk-cli` tests compares it with a
+running service, and `managementOtherProject.dom.test.mjs` refuses with it.
+
 ## Window read lifetime
 
 A read admitted under W4 holds its original Window through response delivery.

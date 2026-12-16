@@ -693,7 +693,11 @@ impl AdminPlane {
             ));
         }
         if let Some(rule) = row.confirmation {
-            confirm::check(&self.dispatch, rule, &method, confirm_text.as_deref()).await?;
+            match confirm::check(&self.dispatch, rule, &method, confirm_text.as_deref()).await {
+                Ok(()) => {}
+                Err(confirm::Refused::Admin(code)) => return Err(code),
+                Err(confirm::Refused::Native(refused)) => return Ok(native(operation, *refused)),
+            }
         } else if confirm_text.is_some() {
             return Err(AdminCode::AdminMalformedRequest);
         }

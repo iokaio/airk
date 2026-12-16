@@ -482,6 +482,16 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     ) {
         return unknown.response();
     }
+    // Every reviewed call names the revision of the whole catalog. An older one
+    // has one code, so a page can tell it from a change that needs a review.
+    if error.is::<CatalogRevisionChanged>()
+        || error.downcast_ref::<airk_core::catalog_fences::FencePrepareRejected>()
+            == Some(&airk_core::catalog_fences::FencePrepareRejected::StaleReview)
+    {
+        return ControlResponse::Failure {
+            code: CatalogRevisionChanged::CODE.into(),
+        };
+    }
     if error
         .is::<airk_store::service::registry::catalog::source_change::SourceChangeReviewRequired>()
     {
@@ -528,11 +538,6 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
             ))
     {
         return ControlResponse::registry_busy();
-    }
-    if error.is::<CatalogRevisionChanged>() {
-        return ControlResponse::Failure {
-            code: CatalogRevisionChanged::CODE.into(),
-        };
     }
     let code = error
         .downcast_ref::<JobError>()
@@ -593,6 +598,36 @@ fn registry_error_response(
         }
     }
     response
+}
+
+/// A first apply that names an older catalog is refused before any native work,
+/// so its outcome is known: nothing changed. A saved receipt or fence, or a
+/// close that this service still holds, keeps its own replay and recovery.
+fn refuse_stale_apply(
+    registry: &ServiceRegistry,
+    request: &airk_core::catalog_management::CatalogRequest,
+    catalog: Option<&CatalogRuntime>,
+) -> Result<()> {
+    request.validate()?;
+    let Some(state) = registry.catalog_state()? else {
+        return Ok(());
+    };
+    if state.namespace != request.key.namespace
+        || state.revision == request.expected_catalog_revision
+        || registry
+            .catalog_saved_observation(request.caller, &request.key)?
+            .is_some()
+        || catalog.is_some_and(|native| {
+            !native
+                .gate
+                .pending_fence_key()
+                .is_ok_and(|pending| pending.is_none())
+        })
+    {
+        return Ok(());
+    }
+    Err(anyhow::Error::new(CatalogRevisionChanged)
+        .context(airk_catalog_control::catalog_coordinator::CatalogApplyRejectedNoEffects))
 }
 
 /// The native registry operation shared by all management request transports.
@@ -784,6 +819,7 @@ fn catalog_request(
             request,
             preview_digest,
         } => {
+            refuse_stale_apply(registry, request, catalog.as_deref())?;
             if matches!(
                 request.operation,
                 airk_core::catalog_management::CatalogOperation::BeginIndexSourceChange { .. }

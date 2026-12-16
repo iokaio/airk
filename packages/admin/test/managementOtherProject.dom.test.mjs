@@ -2,6 +2,7 @@
 // Management pages whose catalog somebody else changes (decision 155). A review names the revision of the whole
 // catalog, so a change to anything refuses it. It stops the person only when their own item is different.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip, browserHarness } from '../../ui/test/browserHarness.mjs';
@@ -18,6 +19,13 @@ const shows = text => `document.querySelector('main')?.innerText.includes(${JSON
 const button = name => `[...document.querySelectorAll('main button')].find(node => node.checkVisibility() && (node.getAttribute('aria-label') ?? node.textContent.trim()) === ${JSON.stringify(name)})`;
 const confirm = `[...document.querySelectorAll('form.confirm input')].find(node => node.checkVisibility())`;
 const alerts = `[...document.querySelectorAll('main [role=alert], main .error')].filter(node => node.checkVisibility()).map(node => node.innerText).join('\\n')`;
+/** What a running service answers to an outdated review (crates/airk-cli/tests/catalog_management/stale_reviews.rs). */
+const { answers } = JSON.parse(readFileSync(
+  new URL('../../../fixtures/split/i3/stale_review_answers.json', import.meta.url), 'utf8'));
+const outdated = (operation, review) => {
+  const { status, error } = answers.find(row => row.operation === operation && row.review === review) ?? answers.find(row => row.operation === operation);
+  return { status, envelope: { ok: false, error } };
+};
 const failed = (status, code) => ({ status, envelope: { ok: false, error: { class: 'refused', code, retryable: false } } });
 
 /** A catalog that changes under an open page, and refuses a review of an older revision as the service does. */
@@ -38,7 +46,7 @@ async function withLibrary(page, exercise) {
   const answer = ({ operation, body }) => {
     const review = body.catalog_preview?.request ?? body.catalog_source_mutation_draft?.selection ?? body.catalog_index_setup_draft?.selection;
     if (review) {
-      if (review.expected_catalog_revision !== state.revision) return failed(409, 'catalog_revision_changed');
+      if (review.expected_catalog_revision !== state.revision) return outdated(operation, (review.operation ?? review.change)?.operation ?? 'index_setup');
       if (operation === 'catalog.preview') return { envelope: { review: token, result: { status: 'catalog_preview', preview_digest: digest, preview: { before: [], after: [] } } } };
       // An exclusion binds the folders of its index for good, also after the exclusion itself is removed.
       if (state.index.policy && ['add_root', 'remove_root'].includes(review.change?.operation)) return failed(409, 'source_folders_fixed_by_exclusion');
@@ -52,7 +60,7 @@ async function withLibrary(page, exercise) {
     if (operation === 'catalog.apply') {
       return body.method.catalog_apply.request.expected_catalog_revision === state.revision
         ? { envelope: { request: { nonce: token, state: 'completed' }, result: { status: 'catalog_applied', receipt: { operation_id: token } } } }
-        : failed(409, 'catalog_revision_changed');
+        : outdated(operation, body.method.catalog_apply.request.operation.operation);
     }
     if (state.deaf && operation === 'catalog.detail') return failed(503, 'service_unavailable');
     if (operation === 'catalog.page') return { envelope: { result: { status: 'catalog_page',
@@ -166,6 +174,25 @@ test('a change that comes between the review and its confirmation applies nothin
     assert.equal(sent('catalog.apply').length, 1, 'the page does not confirm for the person');
     await click('Rename project');
     await see(shows('The project is now named Field research.'));
+  }));
+
+test('a deletion whose name was typed right is not called a wrong name after a change elsewhere', options, () =>
+  withLibrary(projectsPage, async ui => {
+    const { state, sent, see, click, type, said } = ui;
+    await openSettings(ui);
+    await click('Review deletion');
+    await see(confirm);
+    await type(confirm, 'Research');
+    Object.assign(state, { revision: 14, delay: 250 });
+    await click('Delete project');
+    await see(shows('A project or an index was changed while this page was open.'));
+    assert.doesNotMatch(await said(), /display name|source change|could not confirm/u);
+    await click('Run the review again');
+    await see(`${confirm} && !${shows('A project or an index was changed')}`);
+    await type(confirm, 'Research');
+    await click('Delete project');
+    await see(shows('Research was deleted.'));
+    assert.equal(sent('catalog.apply').length, 2);
   }));
 
 test('a new project and the removal of an index do not depend on a change elsewhere', options, () =>

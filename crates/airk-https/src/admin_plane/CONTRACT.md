@@ -467,7 +467,9 @@ runtime contract.
   - The handler reads the target's current display name through `Dispatch`
     and compares `confirm_text` (≤ 256 bytes) exactly. A mismatch, a missing
     text, or a target the read no longer finds is 400
-    `admin_confirmation_mismatch`, and nothing is sent.
+    `admin_confirmation_mismatch`, and nothing is sent. When the read
+    refuses the reviewed revision, the call answers with that refusal,
+    `catalog_revision_changed`, because the typed name may be right.
   - Targets:
     - `catalog.apply`:
       - `delete_project`, `remove_membership`: the index set's name;

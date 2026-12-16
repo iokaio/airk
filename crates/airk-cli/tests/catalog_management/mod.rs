@@ -3,6 +3,7 @@
 mod actions;
 mod journey;
 mod snapshot;
+mod stale_reviews;
 use super::{
     admin_bearer, admin_url, bookmark_port, common, exchange, exchange_before, http_request,
 };

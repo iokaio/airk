@@ -1224,6 +1224,11 @@ async fn destructive_calls_need_the_typed_target_name() {
         Some(ControlResponse::Failure {
             code: "catalog_entity_unknown".into(),
         }),
+        // The same delete after a change elsewhere: the read refuses the
+        // reviewed revision, which is not a wrong name (UT-028).
+        Some(ControlResponse::Failure {
+            code: "catalog_revision_changed".into(),
+        }),
     ]);
     let (cookie, csrf) = private_slot(&plane);
     let id = "3b".repeat(32);
@@ -1287,8 +1292,17 @@ async fn destructive_calls_need_the_typed_target_name() {
         (status, error_code(&reply).as_str()),
         (400, "admin_confirmation_mismatch")
     );
+    let (status, reply) = envelope(
+        &plane,
+        api_call(&cookie, &csrf, "catalog.apply", &delete.to_string()),
+    )
+    .await;
+    assert_eq!(
+        (status, error_code(&reply).as_str()),
+        (409, "catalog_revision_changed")
+    );
     let sent = sent.lock().unwrap();
-    assert_eq!(sent.len(), 4);
+    assert_eq!(sent.len(), 5, "only the two reads were sent: {sent:?}");
     assert_eq!(
         sent[3],
         json!({"catalog_detail": {"entity": {"kind": "project", "id": SET},

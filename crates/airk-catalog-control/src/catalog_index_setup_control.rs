@@ -289,9 +289,12 @@ fn execute_inner(
                 .catalog_state()?
                 .context("Indexing catalog is unavailable")?;
             ensure!(
-                state.namespace == request.key.namespace
-                    && state.revision == request.expected_catalog_revision,
+                state.namespace == request.key.namespace,
                 "setup review catalog changed"
+            );
+            ensure!(
+                state.revision == request.expected_catalog_revision,
+                airk_core::catalog_management::CatalogRevisionChanged
             );
             let review =
                 crate::catalog_index_setup::review_in_registry(control, &request, registry)

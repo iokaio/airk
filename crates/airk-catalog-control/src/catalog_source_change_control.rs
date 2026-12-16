@@ -4,7 +4,8 @@
 use airk_core::{
     catalog_management::{
         CatalogEntity, CatalogItem, CatalogKind, CatalogOperation, CatalogPageRequest,
-        CatalogRequest, CatalogSource, MAX_PAGE_BYTES, catalog_operation_id,
+        CatalogRequest, CatalogRevisionChanged, CatalogSource, MAX_PAGE_BYTES,
+        catalog_operation_id,
     },
     catalog_source_change::{
         IndexRetirementReason, SourceChangePlan, SourceConfigurationSnapshot, new_source_id,
@@ -68,16 +69,20 @@ fn read_index(
             && state.authority_contract == 1
             && state.policy_contract
                 <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
-            && state.namespace == selection.key.namespace
-            && state.revision == selection.expected_catalog_revision,
-        "source review catalog changed (saved revision {}, requested {}, namespace matches {}, active {}, authority {}, policy {})",
-        state.revision.get(),
-        selection.expected_catalog_revision.get(),
+            && state.namespace == selection.key.namespace,
+        "source review catalog unavailable (namespace matches {}, active {}, authority {}, policy {})",
         state.namespace == selection.key.namespace,
         state.activated,
         state.authority_contract,
         state.policy_contract
     );
+    if state.revision != selection.expected_catalog_revision {
+        return Err(anyhow::Error::new(CatalogRevisionChanged).context(format!(
+            "source review catalog changed (saved revision {}, requested {})",
+            state.revision.get(),
+            selection.expected_catalog_revision.get()
+        )));
+    }
     let (namespace, epoch) = registry
         .saved_request_epoch()
         .context("read native source draft request epoch")?;

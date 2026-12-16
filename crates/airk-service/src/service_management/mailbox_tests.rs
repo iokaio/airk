@@ -130,17 +130,17 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         None,
     );
     assert!(
-        matches!(failure, ControlResponse::Failure { code } if code == "invalid_registry_request")
+        matches!(failure, ControlResponse::Failure { code } if code == "catalog_revision_changed")
     );
     let raw = airk_host::service_logs::export_raw(&root)?;
     let diagnostic: serde_json::Value = serde_json::from_slice(&raw)?;
     assert_eq!(diagnostic["kind"], "service_error");
     assert_eq!(diagnostic["operation"], "catalog_source_mutation_draft");
-    assert_eq!(diagnostic["failure"]["code"], "invalid_registry_request");
+    assert_eq!(diagnostic["failure"]["code"], "catalog_revision_changed");
     assert_eq!(
         diagnostic["failure"]["detail"]["chain"],
         format!(
-            "0: native source draft index review\n1: source review catalog changed (saved revision {}, requested {}, namespace matches true, active true, authority 1, policy 0)\n",
+            "0: native source draft index review\n1: source review catalog changed (saved revision {}, requested {})\n2: catalog_revision_changed\n",
             revision.get(),
             revision.next()?.get()
         )
