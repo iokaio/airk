@@ -4,7 +4,7 @@ Use this tool before and after an edit scenario in a local Git worktree. Read [P
 
 ```powershell
 python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --human-sid $verifiedHumanSid start.json
-python scripts/user-scenarios/project_guard.py save --project "$project" --run setup-01 --human-sid $verifiedHumanSid start.json saved.json --file 'docs/Example café.md' --file 'docs/New example.md'
+python scripts/user-scenarios/project_guard.py save --project "$project" --run setup-01 --human-sid $verifiedHumanSid saved.json start.json --file 'docs/Example café.md' --file 'docs/New example.md'
 # Run the edit scenario and stop its writers.
 python scripts/user-scenarios/project_guard.py record --project "$project" --run setup-01 --human-sid $verifiedHumanSid --baseline start.json end.json
 python scripts/user-scenarios/project_guard.py compare --run setup-01 start.json end.json --allow 'docs/Example café.md' --allow 'docs/New example.md'
