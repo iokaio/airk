@@ -16038,3 +16038,26 @@ Mac findings keep UT-080, UT-083 and UT-084: the driver's UT-083 to UT-086 are
 UT-086 to UT-089. Decision 160 (the permission review field for UT-081) is
 written with the batch. The 1.9.9 batch holds UT-078 to UT-084. Next free
 issue UT-090, next free decision 160.
+
+## 17 December 2026 — 1.9.9 batch landed (coordinator generation 11)
+
+Sol's batch on `b99144ef1`: `dc9035ecc` (UT-078 Read only for the
+conversation with a saved permission; UT-079 browser helper host steps on the
+blocking pool; UT-081 and UT-082 live proposed-change review, decision 160),
+`5f75b5b46` (UT-080 scheduled login exits 0 for a held lease or a saved Stop;
+UT-083 a resumed Mac purge unregisters its own login job before waiting;
+UT-077 Windows names the empty default parents), `2585bff72` (UT-084 the
+retained Unix removal executable is checked under private directory custody,
+allowing Darwin deny-only ACLs), `192921e0c` and `c9dc4c1d9` (UT-082 multi-file
+Codex items, new files included). Each fault has a test that failed before the
+fix. Sol reports Windows 2,879 native and 938 VS Code tests, browser and editor
+matrices 12/12 and 13/13, Mac 2,568 native, Ubuntu 2,589 with only UT-069
+failing; then 17 and 11 focused tests for the two UT-082 commits, with Clippy,
+format and repository checks. I read the diffs (decision 143) and sent back
+two points, both fixed: two-file Codex items, and new files in them.
+
+Known and not from this batch: the full Admin and VS Code package suites fail
+94 and 76 cases on the Mac and five Admin appearance cases on Windows; samples
+fail on the base too. They matter for the final qualification. UT-090 (no
+helper relaunch after an active-turn crash) waits. Next free issue UT-091,
+next free decision 161.
