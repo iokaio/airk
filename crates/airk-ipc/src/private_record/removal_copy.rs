@@ -12,6 +12,7 @@ use std::{
 };
 
 pub(crate) const PROGRAM: &str = "recovery-program";
+const MAX_RECOVERY_DEPTH: usize = 32;
 
 /// Only the scoped copy is eligible. Request and inventory evidence stay
 /// beside it. Known bytes are removed independently so a Windows image still
@@ -47,10 +48,19 @@ pub fn prune_removal_copy(folder: &Path, inventory: &PayloadInventory) -> Result
 fn find_remaining(root: &OpenedDirectory, path: &Path) -> Result<Option<std::path::PathBuf>> {
     // Only inspect owned directory entries, never follow links. The inventory
     // bounds deletions, and one surviving entry is enough to report leftovers.
-    let mut stack = vec![(root.clone(), std::path::PathBuf::new())];
+    // Keep names in the pending roster, not one directory handle per sibling.
+    // Reopen the current path from the same pinned root before inspecting it.
+    let mut stack = vec![std::path::PathBuf::new()];
     let mut scanned = 0;
-    while let Some((directory, prefix)) = stack.pop() {
-        for entry in std::fs::read_dir(path.join(&prefix))? {
+    while let Some(prefix) = stack.pop() {
+        let directory = open_descendant(root, &prefix)
+            .with_context(|| format!("{} is not an owned recovery folder", prefix.display()))?;
+        let absolute = path.join(&prefix);
+        ensure!(
+            OpenedDirectory::open(&absolute)?.identity()? == directory.identity()?,
+            "recovery folder changed while checking leftovers"
+        );
+        for entry in std::fs::read_dir(absolute)? {
             let entry = entry?;
             scanned += 1;
             ensure!(
@@ -62,14 +72,23 @@ fn find_remaining(root: &OpenedDirectory, path: &Path) -> Result<Option<std::pat
             if !entry.file_type()?.is_dir() {
                 return Ok(Some(path));
             }
-            let child = directory
-                .open_child(&name)
-                .with_context(|| format!("{} is not an owned recovery folder", path.display()))?;
-            crate::endpoint::require_private_directory_handle(child.as_file())?;
-            stack.push((child, path));
+            stack.push(path);
         }
     }
     Ok(None)
+}
+
+fn open_descendant(root: &OpenedDirectory, path: &Path) -> Result<OpenedDirectory> {
+    ensure!(
+        path.components().count() <= MAX_RECOVERY_DEPTH,
+        "recovery folder exceeds the cleanup depth limit"
+    );
+    let mut directory = root.clone();
+    for name in path {
+        directory = directory.open_child(name)?;
+        crate::endpoint::require_private_directory_handle(directory.as_file())?;
+    }
+    Ok(directory)
 }
 
 fn remove_file(root: &OpenedDirectory, relative: &str, entry: &InventoryFile) -> Result<bool> {
@@ -78,13 +97,7 @@ fn remove_file(root: &OpenedDirectory, relative: &str, entry: &InventoryFile) ->
         "invalid retained payload name"
     );
     let path = Path::new(relative);
-    let mut parent = root.clone();
-    if let Some(prefix) = path.parent() {
-        for part in prefix.iter() {
-            parent = parent.open_child(part)?;
-            crate::endpoint::require_private_directory_handle(parent.as_file())?;
-        }
-    }
+    let parent = open_descendant(root, path.parent().context("retained payload parent missing")?)?;
     let name = path.file_name().context("retained payload name missing")?;
     #[cfg(windows)]
     let removed = parent.remove_file_if(name, |file, proof| {
@@ -122,4 +135,46 @@ fn matches(file: &mut File, expected: &InventoryFile) -> io::Result<bool> {
     let count = io::copy(&mut file.take(expected.bytes.saturating_add(1)), &mut hash)?;
     let digest = airk_core::identity::Sha256Digest::from_bytes(hash.finalize().into());
     Ok(count == expected.bytes && digest == expected.sha256)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_cleanup_fits_the_macos_descriptor_limit() -> Result<()> {
+        const CHILD: &str = "AIRK_TEST_REMOVAL_COPY_256_FDS";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new("/bin/sh")
+                .args(["-c", "ulimit -n 256 && exec \"$@\"", "airk-removal-copy-test"])
+                .arg(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "private_record::removal_copy::tests::notices_cleanup_fits_the_macos_descriptor_limit",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()?;
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr),
+            );
+            assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+            return Ok(());
+        }
+
+        let temp = tempfile::tempdir()?;
+        let base = temp.path().canonicalize()?.join(PROGRAM);
+        let notices = base.join("notices");
+        crate::endpoint::prepare_root(&base)?;
+        crate::endpoint::prepare_root(&notices)?;
+        for index in 0..429 {
+            crate::endpoint::prepare_root(&notices.join(format!("dependency-{index}")))?;
+        }
+        let root = OpenedDirectory::open(&base)?;
+        assert_eq!(find_remaining(&root, &base)?, None);
+        Ok(())
+    }
 }

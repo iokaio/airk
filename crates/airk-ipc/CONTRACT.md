@@ -228,6 +228,10 @@ cargo test -p airk-ipc
 ```
 
 
+Cleanup of a retained CLI removal copy carries pending relative paths.
+It opens only the current bounded ancestor chain, so a wide notice tree
+does not exhaust the user's open-file limit.
+
 Rooted `private_record::{read_private_at,write_private_at}` use the caller's
 OpenedDirectory. Policy is checked on the exact held directory and opened file;
 creation is exclusive and owner-private. Bytes are bounded, synced, then
