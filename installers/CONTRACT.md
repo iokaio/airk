@@ -138,7 +138,7 @@ The CLI keeps its verified removal runtime alongside the installation
 authority and reuses the saved deletion choice. Explicit original-request
 recovery remains available.
 
-Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
+Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. After native removal fails, Unix CLI guidance gives that command with the saved operation path and names the matching installer folder as its starting point. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
 
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
@@ -174,8 +174,11 @@ folder, stock uninstall commands, a missing uninstaller and no subkeys.
 
 Partial failure retains the original request, full native recovery runtime,
 uninstaller files and wrapper diagnostic. Once native removal may have started,
-starting the uninstaller again continues the saved request. The uninstaller
-also prints the PowerShell command with its original inputs. Declining the
+the error says it stopped partway. Starting the uninstaller again continues the
+saved request. The error also prints the PowerShell command with its original
+inputs. After successful native removal and program cleanup, the visible
+leftovers notice uses the uninstall progress window. Silent removal writes the
+summary to the uninstall log. Declining the
 saved choice or cancelling a new choice discards the wrapper's new private
 copy and leaves the original request intact. A native
 `removal_not_started` refusal displays its guidance without offering a resume.

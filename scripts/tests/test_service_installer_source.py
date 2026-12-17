@@ -458,6 +458,14 @@ class ServiceInstallerSource(unittest.TestCase):
         post_install = text[start:text.index("\nend;", start)]
         self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowSetupLeftovers\(SetupOperation\);")
         self.assertNotIn("MsgBox(FinalizationError", post_install)
+        self.assertIn("if IsUninstaller then NoticeParent := UninstallProgressForm.Handle", dialog)
+
+    def test_partial_uninstall_error_describes_saved_removal(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        step = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertIn("AIRK Service uninstall stopped partway.", step)
+        self.assertNotIn("its files were preserved", step)
+        self.assertIn("Start the AIRK uninstaller again to continue the saved removal.", step)
 
     def test_failed_unix_install_prints_the_placed_status_command(self):
         wrappers = (

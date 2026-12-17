@@ -1553,6 +1553,7 @@ end;
 function ShowSetupNotice(const Caption, Notice, ReportPath: String): Boolean;
 var
   Info: TNoticeMonitorInfo;
+  NoticeParent: HWND;
   Left, Top, Width, Height, MinWidth, MinHeight: Integer;
   Form: TSetupForm;
   Memo: TNewMemo;
@@ -1561,7 +1562,9 @@ begin
   Result := False;
   { MONITORINFO is 40 bytes on both Windows architectures. }
   Info.Size := 40;
-  if not GetMonitorInfoW(MonitorFromWindow(WizardForm.Handle, MONITOR_DEFAULTTONEAREST), Info) then Exit;
+  if IsUninstaller then NoticeParent := UninstallProgressForm.Handle
+  else NoticeParent := WizardForm.Handle;
+  if not GetMonitorInfoW(MonitorFromWindow(NoticeParent, MONITOR_DEFAULTTONEAREST), Info) then Exit;
 
   { ISCC 6.7.1 takes the initial client size, then initializes font scaling. }
   Form := CreateCustomForm(480, 300, True, True);
@@ -2030,7 +2033,7 @@ begin
           RemovalMayNeedResume := False;
           RaiseException(Trim(Copy(Failure, Length('removal_not_started:') + 1, Length(Failure))));
         end;
-        RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 + Failure);
+        RaiseException('AIRK Service uninstall stopped partway.' + #13#10 + Failure);
       end;
       RemoveAgentHooks;
       try

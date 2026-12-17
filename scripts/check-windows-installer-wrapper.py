@@ -273,6 +273,8 @@ class Stub {
     return 96;
    }
    File.Copy(op, Path.Combine(folder,"observed-program-cleanup.json"), true);
+   if (File.Exists(Path.Combine(FIXTURE_ROOT,"show-uninstall-leftovers")))
+    File.WriteAllText(Path.Combine(folder,"leftovers-summary.txt"),"Fixture project files were preserved.",new UTF8Encoding(false));
    return 0;
   }
   File.AppendAllText(Path.Combine(folder,"phase-events.txt"),String.Join(" ",args)+"\n");
@@ -381,14 +383,17 @@ FLAG_ARGUMENTS = frozenset({
 })
 
 
-def fixture_command(root, image, arguments):
+def fixture_command(root, image, arguments, *, visible=False):
     for argument in arguments:
         name, separator, value = argument.partition("=")
         if separator and name.removeprefix("/") in PATH_ARGUMENTS:
             fixture_path(root, Path(value))
         elif argument not in FLAG_ARGUMENTS:
             raise ValueError(f"unexpected installer fixture argument {name}")
-    return [fixture_path(root, image), *SILENT_FLAGS, *arguments]
+    flags = ("/NORESTART",) if visible else SILENT_FLAGS
+    if visible and not Path(image).name.lower().startswith("unins"):
+        raise ValueError("only the isolated uninstaller may run visibly")
+    return [fixture_path(root, image), *flags, *arguments]
 
 
 @contextlib.contextmanager
@@ -412,7 +417,7 @@ def private_desktop():
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def run_on_desktop(command, desktop, cwd, timeout, environment=None):
+def run_on_desktop(command, desktop, cwd, timeout, environment=None, *, drive=None):
     """Bind the desktop and kill-on-close job before the child can execute."""
     from ctypes import wintypes as w
 
@@ -513,9 +518,13 @@ def run_on_desktop(command, desktop, cwd, timeout, environment=None):
         message, key, detail = w.DWORD(), ctypes.c_size_t(), ctypes.c_void_p()
         while True:
             remaining = max(0, int((deadline - time.perf_counter()) * 1000))
+            if drive is not None and remaining:
+                drive()
             if not k.GetQueuedCompletionStatus(port, ctypes.byref(message), ctypes.byref(key),
-                                               ctypes.byref(detail), remaining):
+                                               ctypes.byref(detail), min(remaining, 50) if drive else remaining):
                 error = ctypes.get_last_error()
+                if error == 258 and drive is not None and time.perf_counter() < deadline:
+                    continue
                 if error == 258:
                     RUNS.append({"command": args, "elapsed_seconds": time.perf_counter() - started, "timed_out": True})
                     raise subprocess.TimeoutExpired(args, timeout)
@@ -565,8 +574,58 @@ else:
 """
 
 
-def run_installer(root, image, *arguments):
-    command = fixture_command(root, image, arguments)
+@contextlib.contextmanager
+def uninstall_dialogs(desktop, captions):
+    """Acknowledge dialogs only on this inert fixture's unshared desktop."""
+    from ctypes import wintypes as w
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    enumerate_window = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    signatures = {
+        "OpenDesktopW": ([w.LPCWSTR, w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
+        "CloseDesktop": ([w.HANDLE], w.BOOL),
+        "EnumDesktopWindows": ([w.HANDLE, enumerate_window, w.LPARAM], w.BOOL),
+        "GetWindowTextW": ([w.HWND, w.LPWSTR, ctypes.c_int], ctypes.c_int),
+        "GetClassNameW": ([w.HWND, w.LPWSTR, ctypes.c_int], ctypes.c_int),
+        "GetDlgItem": ([w.HWND, ctypes.c_int], w.HWND),
+        "IsWindowVisible": ([w.HWND], w.BOOL),
+        "PostMessageW": ([w.HWND, w.UINT, w.WPARAM, w.LPARAM], w.BOOL),
+    }
+    for name, (arguments, result) in signatures.items():
+        function = getattr(u, name)
+        function.argtypes, function.restype = arguments, result
+    handle = u.OpenDesktopW(desktop, 0, False, 0x0041)  # enumerate and read objects
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    @enumerate_window
+    def acknowledge(window, _):
+        if not u.IsWindowVisible(window):
+            return True
+        title = ctypes.create_unicode_buffer(256)
+        kind = ctypes.create_unicode_buffer(64)
+        u.GetWindowTextW(window, title, len(title))
+        u.GetClassNameW(window, kind, len(kind))
+        if title.value == "AIRK setup leftovers":
+            if u.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
+                captions.add(title.value)
+        elif kind.value == "#32770" and title.value in {"AIRK Service Uninstall", "Uninstall"}:
+            button = 6 if u.GetDlgItem(window, 6) else 1  # IDYES or IDOK
+            control = u.GetDlgItem(window, button)
+            if control and u.PostMessageW(window, 0x0111, button, control):  # WM_COMMAND
+                captions.add(title.value)
+            elif u.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
+                captions.add(title.value)
+        return True
+
+    try:
+        yield lambda: u.EnumDesktopWindows(handle, acknowledge, 0)
+    finally:
+        if not u.CloseDesktop(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def run_installer(root, image, *arguments, visible=None):
+    command = fixture_command(root, image, arguments, visible=visible is not None)
     scratch = fixture_path(root, root / "scratch")
     scratch.mkdir(exist_ok=True)
     environment = {**os.environ, "TEMP": str(scratch), "TMP": str(scratch)}
@@ -577,7 +636,10 @@ def run_installer(root, image, *arguments):
         )
         if probe.returncode != 0 or observation.read_text(encoding="utf-8") != desktop:
             raise RuntimeError("the child did not enter the private fixture desktop")
-        return run_on_desktop(command, desktop, root, 120, environment)
+        if visible is None:
+            return run_on_desktop(command, desktop, root, 120, environment)
+        with uninstall_dialogs(desktop, visible) as drive:
+            return run_on_desktop(command, desktop, root, 30, environment, drive=drive)
 
 
 def replace_routine(source, header, body):
@@ -592,7 +654,7 @@ def isolate_source(source, work, name):
         raise ValueError("fixture path cannot be encoded as an Inno constant")
     predecessor_app_id = "1A421FBD-1C33-47AD-9770-AE490F2737CF"
     source = source.replace(predecessor_app_id, str(uuid.uuid4()).upper())
-    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover") else "no")+"\nCreateUninstallRegKey=no")
+    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover", "uninstall-visible-leftovers") else "no")+"\nCreateUninstallRegKey=no")
     source = source[:source.index("[Icons]")] + source[source.index("[Code]"):]
     source = source.replace("{localappdata}", str(work / "private"))
     source = source.replace("UsePreviousAppDir=yes", "UsePreviousAppDir=no").replace("ChangesEnvironment=yes", "ChangesEnvironment=no")
@@ -864,6 +926,33 @@ def uninstall_discovery_journey(work, program, original):
     if "complete\noperation_sha256=" + hashlib.sha256(raw).hexdigest() + "\n" not in outcomes:
         raise AssertionError("parameterless discovery did not report the original completed purge")
     return {"discovered_operation": removal["operation_id"], "saved_deletion": "purge"}
+
+
+def visible_leftovers_journey(work, program, original):
+    uninstaller, = program.glob("unins*.exe")
+    request = json.loads(original.read_bytes())
+    request["kind"] = "uninstall"
+    request["operation_id"] = uuid.uuid4().hex
+    request["options"] = {"login_startup": False, "start": False, "delete_indexes": "keep"}
+    operation = work / "private/visible-operation.json"
+    raw = (json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    operation.write_bytes(raw)
+    (work / "private/show-uninstall-leftovers").touch()
+    captions = set()
+    log = work / "visible-uninstall.log"
+    result = run_installer(work, uninstaller, f"/AIRKOPERATION={operation}", f"/LOG={log}", visible=captions)
+    if operation.with_name("observed-program-cleanup.json").read_bytes() != raw:
+        raise AssertionError("native cleanup did not finish the original removal")
+    if (result.returncode or uninstaller.exists() or uninstaller.with_suffix(".dat").exists()
+            or (program / "bin/airk.exe").exists()):
+        text = log.read_text(encoding="utf-8")
+        raise AssertionError(f"visible uninstall exited {result.returncode} after native cleanup: {text.splitlines()[-20:]}")
+    if "AIRK setup leftovers" not in captions:
+        raise AssertionError("the visible uninstall did not display the native leftovers notice")
+    outcomes = [path.read_text(encoding="utf-8") for path in (work / "private").rglob("wrapper-outcome.txt")]
+    if "complete\noperation_sha256=" + hashlib.sha256(raw).hexdigest() + "\n" not in outcomes:
+        raise AssertionError("the visible uninstall did not close its wrapper receipt")
+    return {"visible_dialogs": sorted(captions), "uninstall_exit": result.returncode}
 
 
 def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, compile_only=False):
@@ -1139,6 +1228,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     if name == "uninstall-discover":
         original, = (work / "private").rglob("observed-complete.json")
         journey = uninstall_discovery_journey(work, program, original)
+    if name == "uninstall-visible-leftovers":
+        original, = (work / "private").rglob("observed-complete.json")
+        journey = visible_leftovers_journey(work, program, original)
     images = list((work / "private").rglob("airk-setup.exe"))
     if not images or any(digest(image) != digest(payload / "service/airksvc.exe") for image in images):
         raise AssertionError("verified recovery image missing or changed")
@@ -1184,7 +1276,8 @@ def main():
     scenarios = ("native-failure", "path-failure", "seal-failure", "unicode-success",
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
                  "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
-                 "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover")
+                 "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover",
+                 "uninstall-visible-leftovers")
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()
