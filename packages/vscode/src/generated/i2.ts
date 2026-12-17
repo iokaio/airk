@@ -1145,9 +1145,18 @@ export type WorkbenchAgentRequestFrame = {
 
 export type WorkbenchBilling = "unknown";
 
+export type WorkbenchChangeFiles = {
+    paths: Array<string>;
+    refusal?: string | null;
+};
+
 export type WorkbenchChangeLabel = "before" | "after" | "content" | "patch";
 
 export type WorkbenchChangeSection = {
+    /**
+     * Index into the live proposal's file list for a multi-file patch.
+     */
+    file_index?: number | null;
     label: WorkbenchChangeLabel;
     text: string;
 };
@@ -1545,6 +1554,7 @@ export type WorkbenchPrepareTurn = {
  * Exact text offered by the agent for this live permission. It is never recorded.
  */
 export type WorkbenchProposedChange = {
+    files?: WorkbenchChangeFiles | null;
     sections: Array<WorkbenchChangeSection>;
     shown_bytes: number;
     total_bytes: number;

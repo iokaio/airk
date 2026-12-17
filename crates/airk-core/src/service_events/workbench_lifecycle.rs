@@ -101,6 +101,16 @@ pub struct WorkbenchProposedChange {
     pub sections: Vec<WorkbenchChangeSection>,
     pub shown_bytes: u32,
     pub total_bytes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Box<WorkbenchChangeFiles>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchChangeFiles {
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -108,6 +118,9 @@ pub struct WorkbenchProposedChange {
 pub struct WorkbenchChangeSection {
     pub label: WorkbenchChangeLabel,
     pub text: String,
+    /// Index into the live proposal's file list for a multi-file patch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_index: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

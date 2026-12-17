@@ -15,7 +15,26 @@ export const agentMatrix = [
     action: 'Edit settlement date', allow: 'Approve this change', deny: 'Reject this change', automatic: false },
 ];
 
-export const matrixCases = ['answer', 'approved edit', 'refused edit', 'Stop'];
+const matrixCases = ['answer', 'approved edit', 'refused edit', 'Stop'];
+const codexFileCases = ['two-file approved edit', 'two-file outside edit', 'two-file missing edit'];
+
+export function matrixCasesFor(agent) {
+  return agent.id === 'codex' ? [...matrixCases, ...codexFileCases] : matrixCases;
+}
+
+export function matrixFileReview(scenario) {
+  if (!codexFileCases.includes(scenario)) return undefined;
+  const first = 'scripts/docs_linkcheck.py';
+  const second = scenario === 'two-file outside edit' ? '../test_docs_linkcheck.py' : 'scripts/test_docs_linkcheck.py';
+  const refusal = scenario === 'two-file outside edit' ? second + ' is outside the working folder.'
+    : scenario === 'two-file missing edit' ? second + ' is missing.' : undefined;
+  const sections = [
+    { label: 'patch', file_index: 0, text: '-old link\n+new link\n' },
+    { label: 'patch', file_index: 1, text: '-old test\n+new test\n' },
+  ];
+  const bytes = sections.reduce((total, section) => total + new TextEncoder().encode(section.text).length, 0);
+  return { files: { paths: [first, second], refusal }, sections, shown_bytes: bytes, total_bytes: bytes };
+}
 // The Mac headless shell does not expose the native select popup to CDP's arrow keys.
 export async function chooseMatrixOption(browser, user, menu, value) {
   if (process.platform !== 'darwin') return user.choose(menu, value);
@@ -67,14 +86,15 @@ export function matrixChangeSections(agent) {
 
 export function matrixPermission(agent, id, root, scenario) {
   const separator = root.includes('\\') ? '\\' : '/';
+  const files = matrixFileReview(scenario);
   const sections = matrixChangeSections(agent);
   const bytes = sections.reduce((total, part) => total + new TextEncoder().encode(part.text).length, 0);
   return { kind: 'permission_request', permission_id: id, child_id: null,
-    action: agent.action, target_path: root + separator + matrixPath.replaceAll('/', separator),
-    review: agent.id === 'copilot' && scenario === 'refused edit' ? undefined
-      : { sections, shown_bytes: bytes, total_bytes: agent.id === 'codex' && scenario === 'refused edit' ? 80 : bytes },
+    action: files ? 'File changes' : agent.action, target_path: files ? null : root + separator + matrixPath.replaceAll('/', separator),
+    review: files ?? (agent.id === 'copilot' && scenario === 'refused edit' ? undefined
+      : { sections, shown_bytes: bytes, total_bytes: agent.id === 'codex' && scenario === 'refused edit' ? 80 : bytes }),
     target_root: root, outside_write_root: false,
-    options: [{ choice_id: 'deny', label: agent.deny }, { choice_id: 'allow', label: agent.allow }] };
+    options: [{ choice_id: 'deny', label: agent.deny }, ...(files?.files.refusal ? [] : [{ choice_id: 'allow', label: agent.allow }])] };
 }
 
 /** A single fictional edit. The result changes only on receipt of the exact human reply. */

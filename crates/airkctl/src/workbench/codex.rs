@@ -2,10 +2,13 @@
 //! Codex app-server v2 on the guarded Workbench stdio channel.
 
 use super::{permission_material, protocol::EditMode};
-use airk_core::service_events::workbench_lifecycle::WorkbenchProposedChange;
+use airk_core::service_events::workbench_lifecycle::{
+    WorkbenchChangeFiles, WorkbenchProposedChange,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::ErrorKind,
     path::Path,
     time::Duration,
 };
@@ -22,6 +25,7 @@ const THREAD: u64 = 3;
 const TURN: u64 = 4;
 const INTERRUPT: u64 = 5;
 const MAX_ITEMS: usize = 128;
+const MAX_FILE_PATH_BYTES: usize = 64 * 1024;
 
 pub(super) fn arguments() -> Vec<String> {
     [
@@ -414,8 +418,7 @@ impl Session {
         }
         let target = match method {
             "item/fileChange/requestApproval" => {
-                // A session grant or multi-path change cannot be represented by
-                // the existing one-target allow-once permission.
+                // A file item is never authority for a broader session grant.
                 if params["grantRoot"].is_null() {
                     checked_id(&params["itemId"])
                         .and_then(|item| self.file_changes.remove(item))
@@ -428,20 +431,22 @@ impl Session {
             _ => return Update::Lost,
         };
         let edit = method == "item/fileChange/requestApproval";
-        let (path, action, review) = match target {
-            Some(change) => (Some(change.path), change.action, change.review),
+        let (path, action, review, targets) = match target {
+            Some(change) => (change.path, change.action, change.review, change.targets),
             None if edit => (
                 None,
-                "Codex did not identify one file to review. Deny and ask for one file at a time.",
+                "Codex did not identify a verifiable file change. Deny and ask Codex to name the files.",
                 None,
+                Vec::new(),
             ),
-            None => (None, "Other tool", None),
+            None => (None, "Other tool", None, Vec::new()),
         };
         Update::Permission(Permission {
             id: id.clone(),
             path,
             action,
             review,
+            targets,
             edit,
             reason: params["reason"]
                 .as_str()
@@ -460,31 +465,79 @@ impl Session {
 }
 
 struct FileChange {
-    path: String,
+    path: Option<String>,
     action: &'static str,
     review: Option<WorkbenchProposedChange>,
+    targets: Vec<FileTarget>,
+}
+
+struct FileTarget {
+    path: Option<String>,
+    supported: bool,
+}
+
+impl FileTarget {
+    fn label(&self, index: usize) -> String {
+        self.path.as_ref().map_or_else(
+            || format!("File {}", index + 1),
+            |path| super::agent_feedback::display(path, 4096),
+        )
+    }
 }
 
 impl FileChange {
     fn parse(changes: &Value) -> Option<Self> {
-        let [change] = changes.as_array()?.as_slice() else {
-            return None;
-        };
-        let kind = &change["kind"];
+        let changes = changes.as_array()?.as_slice();
+        match changes {
+            [] => None,
+            [change] => Some(Self {
+                path: Some(checked_id(&change["path"])?.to_owned()),
+                action: Self::action(&change["kind"])?,
+                review: change["diff"].as_str().map(permission_material::patch),
+                targets: Vec::new(),
+            }),
+            _ if changes.len() <= MAX_ITEMS => {
+                let targets: Vec<_> = changes
+                    .iter()
+                    .map(|change| FileTarget {
+                        path: checked_id(&change["path"]).map(str::to_owned),
+                        supported: Self::action(&change["kind"]).is_some(),
+                    })
+                    .collect();
+                let path_bytes: usize = targets
+                    .iter()
+                    .filter_map(|target| target.path.as_ref())
+                    .map(String::len)
+                    .sum();
+                if path_bytes > MAX_FILE_PATH_BYTES {
+                    return None;
+                }
+                Some(Self {
+                    path: None,
+                    action: "File changes",
+                    review: Some(permission_material::file_patches(
+                        changes
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, change)| Some((index, change["diff"].as_str()?))),
+                    )),
+                    targets,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn action(kind: &Value) -> Option<&'static str> {
         if !kind["move_path"].is_null() {
             return None;
         }
-        let action = match kind["type"].as_str()? {
-            "add" => "Create file",
-            "update" => "Edit file",
-            "delete" => "Delete file",
-            _ => return None,
-        };
-        Some(Self {
-            path: checked_id(&change["path"])?.to_owned(),
-            action,
-            review: change["diff"].as_str().map(permission_material::patch),
-        })
+        match kind["type"].as_str()? {
+            "add" => Some("Create file"),
+            "update" => Some("Edit file"),
+            "delete" => Some("Delete file"),
+            _ => None,
+        }
     }
 }
 
@@ -492,7 +545,8 @@ pub(super) struct Permission {
     pub id: Value,
     pub path: Option<String>,
     pub action: &'static str,
-    pub review: Option<WorkbenchProposedChange>,
+    review: Option<WorkbenchProposedChange>,
+    targets: Vec<FileTarget>,
     pub edit: bool,
     pub reason: Option<String>,
     pub allow_offered: bool,
@@ -500,8 +554,58 @@ pub(super) struct Permission {
 }
 
 impl Permission {
+    pub fn is_multi_file(&self) -> bool {
+        !self.targets.is_empty()
+    }
+
+    pub fn review_at(&self, root: &Path) -> Option<WorkbenchProposedChange> {
+        let mut review = self.review.clone()?;
+        if self.is_multi_file() {
+            review.files = Some(Box::new(WorkbenchChangeFiles {
+                paths: self
+                    .targets
+                    .iter()
+                    .enumerate()
+                    .map(|(index, target)| target.label(index))
+                    .collect(),
+                refusal: self.file_refusal(root),
+            }));
+        }
+        Some(review)
+    }
+
+    pub fn file_refusal(&self, root: &Path) -> Option<String> {
+        let canonical_root = root.canonicalize();
+        self.targets.iter().enumerate().find_map(|(index, target)| {
+            let label = target.label(index);
+            let Some(path) = &target.path else {
+                return Some(format!("{label} has no usable path."));
+            };
+            if !target.supported {
+                return Some(format!("The change to {label} could not be verified."));
+            }
+            match root.join(path).canonicalize() {
+                Ok(resolved) => match &canonical_root {
+                    Ok(root) if !resolved.starts_with(root) => {
+                        Some(format!("{label} is outside the working folder."))
+                    }
+                    Ok(_) if resolved.is_file() => None,
+                    _ => Some(format!("{label} could not be verified.")),
+                },
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    Some(format!("{label} is missing."))
+                }
+                Err(_) => Some(format!("{label} could not be verified.")),
+            }
+        })
+    }
+
     pub fn reply(&self, allow: bool) -> Value {
-        let decision = if allow && self.edit && self.path.is_some() {
+        let decision = if allow
+            && self.allow_offered
+            && self.edit
+            && (self.path.is_some() || self.is_multi_file())
+        {
             "accept"
         } else {
             "decline"
@@ -514,72 +618,91 @@ impl Permission {
 mod permission_tests {
     use super::*;
 
-    #[test]
-    fn app_server_file_approval_identifies_only_the_matching_single_file() {
+    fn approval(changes: &[Value]) -> Permission {
         let mut session = Session::new();
         session.stage = Stage::Turn;
         session.thread = Some("thread-a".into());
         session.turn = Some("turn-a".into());
-        for (request, item, changes, expect) in [
-            (
-                27,
-                "one-edit",
-                vec!["scripts/docs_linkcheck.py"],
-                Some("scripts/docs_linkcheck.py"),
-            ),
-            (28, "no-item", vec![], None),
-            (
-                29,
-                "two-edits",
-                vec![
-                    "scripts/docs_linkcheck.py",
-                    "scripts/test_docs_linkcheck.py",
-                ],
-                None,
-            ),
-        ] {
-            let target = json!({"threadId":"thread-a","turnId":"turn-a","itemId":item,
-                "startedAtMs":null,"reason":null,"grantRoot":null});
-            if !changes.is_empty() {
-                let changes = changes
-                    .into_iter()
-                    .map(|path| {
-                        json!({
-                            "path":path, "kind":{"type":"update","move_path":null},"diff":"-old
-                        +new"
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let started = json!({
-                    "threadId":"thread-a","turnId":"turn-a",
-                    "item":{"id":item,"type":"fileChange","changes":changes,"status":"inProgress"}
-                });
-                assert!(matches!(
-                    session.notification("item/started", &started),
-                    Update::Ignore
-                ));
-            }
-            let Update::Permission(permission) =
-                session.permission("item/fileChange/requestApproval", &target, &json!(request))
-            else {
-                panic!("expected an approval request");
-            };
-            assert_eq!(permission.path.as_deref(), expect);
-            assert!(permission.decline_offered);
-            if expect.is_some() {
-                assert!(permission.review.is_some());
-                assert_eq!(permission.reply(true)["result"]["decision"], "accept");
-            } else {
-                assert!(permission.review.is_none());
-                assert_eq!(permission.reply(true)["result"]["decision"], "decline");
-                assert!(
-                    permission
-                        .action
-                        .contains("Deny and ask for one file at a time"),
-                    "{}",
-                    permission.action,
-                );
-            }
+        if !changes.is_empty() {
+            let started = json!({
+                "threadId":"thread-a","turnId":"turn-a",
+                "item":{"id":"edit","type":"fileChange","changes":changes,"status":"inProgress"}
+            });
+            assert!(matches!(
+                session.notification("item/started", &started),
+                Update::Ignore
+            ));
         }
+        let params = json!({"threadId":"thread-a","turnId":"turn-a","itemId":"edit",
+            "startedAtMs":null,"reason":null,"grantRoot":null});
+        let Update::Permission(permission) =
+            session.permission("item/fileChange/requestApproval", &params, &json!(27))
+        else {
+            panic!("expected an approval request");
+        };
+        permission
+    }
+
+    fn patch(path: &str, diff: &str) -> Value {
+        json!({"path":path,"kind":{"type":"update","move_path":null},"diff":diff})
+    }
+
+    #[test]
+    fn app_server_file_approval_keeps_the_single_file_and_refuses_an_unmatched_request() {
+        let path = "scripts/docs_linkcheck.py";
+        let matched = approval(&[patch(path, "-old\n+new\n")]);
+        assert_eq!(matched.path.as_deref(), Some(path));
+        assert!(matched.review.is_some());
+        assert_eq!(matched.reply(true)["result"]["decision"], "accept");
+
+        let unmatched = approval(&[]);
+        assert!(unmatched.review.is_none());
+        assert!(unmatched.decline_offered);
+        assert_eq!(unmatched.reply(true)["result"]["decision"], "decline");
+    }
+
+    #[test]
+    fn app_server_file_approval_checks_each_path_of_the_matching_item() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("edit");
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let first = "scripts/docs_linkcheck.py";
+        let second = "scripts/test_docs_linkcheck.py";
+        std::fs::write(root.join(first), "before").unwrap();
+        std::fs::write(root.join(second), "before").unwrap();
+        std::fs::write(temp.path().join("test_docs_linkcheck.py"), "outside").unwrap();
+
+        for (path, refusal) in [
+            (second, None),
+            (
+                "../test_docs_linkcheck.py",
+                Some("../test_docs_linkcheck.py is outside the working folder."),
+            ),
+            ("scripts/missing.py", Some("scripts/missing.py is missing.")),
+        ] {
+            let first_patch = "-old link\r\n+new link\r\n";
+            let second_patch = "-old test\n+new test\n";
+            let permission = approval(&[patch(first, first_patch), patch(path, second_patch)]);
+            let review = permission.review_at(&root).expect("matching file item");
+            let files = review.files.expect("one list for the item");
+            assert_eq!(files.paths, [first, path]);
+            assert_eq!(files.refusal.as_deref(), refusal);
+            assert_eq!(review.sections.len(), 2);
+            assert_eq!(review.sections[0].file_index, Some(0));
+            assert_eq!(review.sections[0].text, first_patch);
+            assert_eq!(review.sections[1].file_index, Some(1));
+            assert_eq!(review.sections[1].text, second_patch);
+            assert_eq!(
+                review.shown_bytes as usize,
+                first_patch.len() + second_patch.len()
+            );
+            assert_eq!(review.shown_bytes, review.total_bytes);
+        }
+
+        let unresolved = approval(&[patch(first, "+link"), json!({"kind":{"type":"update"}})]);
+        assert_eq!(
+            unresolved.file_refusal(&root).as_deref(),
+            Some("File 2 has no usable path.")
+        );
     }
 }

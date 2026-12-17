@@ -1354,9 +1354,18 @@ export type WorkbenchAgentFailure = {
 
 export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";
 
+export type WorkbenchChangeFiles = {
+    paths: Array<string>;
+    refusal?: string | null;
+};
+
 export type WorkbenchChangeLabel = "before" | "after" | "content" | "patch";
 
 export type WorkbenchChangeSection = {
+    /**
+     * Index into the live proposal's file list for a multi-file patch.
+     */
+    file_index?: number | null;
     label: WorkbenchChangeLabel;
     text: string;
 };
@@ -1576,6 +1585,7 @@ export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved
  * Exact text offered by the agent for this live permission. It is never recorded.
  */
 export type WorkbenchProposedChange = {
+    files?: WorkbenchChangeFiles | null;
     sections: Array<WorkbenchChangeSection>;
     shown_bytes: number;
     total_bytes: number;

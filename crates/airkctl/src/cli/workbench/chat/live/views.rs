@@ -83,6 +83,14 @@ fn permission_proposal(
         return "The agent did not send the proposed change.".into();
     };
     let mut text = String::new();
+    if let Some(files) = &review.files {
+        for path in &files.paths {
+            let _ = writeln!(text, "  {}", super::safe(path, false));
+        }
+    }
+    if review.sections.is_empty() && review.total_bytes == 0 {
+        let _ = writeln!(text, "The agent did not send the proposed change.");
+    }
     if review.shown_bytes < review.total_bytes {
         let _ = writeln!(
             text,
@@ -97,7 +105,13 @@ fn permission_proposal(
             WorkbenchChangeLabel::Content => "New content",
             WorkbenchChangeLabel::Patch => "Proposed patch",
         };
-        let _ = writeln!(text, "{name}\n{}", super::safe(&part.text, true));
+        let path = part
+            .file_index
+            .and_then(|index| review.files.as_ref()?.paths.get(index as usize));
+        let title = path
+            .map(|path| super::safe(path, false))
+            .unwrap_or(std::borrow::Cow::Borrowed(name));
+        let _ = writeln!(text, "{title}\n{}", super::safe(&part.text, true));
     }
     text
 }
@@ -1071,6 +1085,27 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
     Ok(text.trim_start().to_owned())
 }
 
+fn permission_scope<'a>(
+    review: Option<&'a airk_core::service_events::workbench_lifecycle::WorkbenchProposedChange>,
+    path: Option<&str>,
+    root: Option<&str>,
+    outside: Option<bool>,
+) -> (String, &'a str) {
+    match review.and_then(|review| review.files.as_ref()) {
+        Some(files) => (
+            format!("{} files", files.paths.len()),
+            files
+                .refusal
+                .as_deref()
+                .unwrap_or("Inside the intended write folder"),
+        ),
+        None => (
+            permission_target(path, root).to_owned(),
+            permission_boundary(outside),
+        ),
+    }
+}
+
 fn permission_boundary(outside: Option<bool>) -> &'static str {
     match outside {
         Some(true) => "Outside the intended write folder",
@@ -1188,8 +1223,9 @@ impl Panels {
                 chat.pending.get(request)
                 && let Some(option) = options.iter().find(|option| option.choice_id == *choice)
             {
-                let name = permission_target(target_path.as_deref(), target_root.as_deref());
-                let boundary = permission_boundary(*outside_write_root);
+                let (name, boundary) = permission_scope(
+                    review.as_ref(), target_path.as_deref(), target_root.as_deref(), *outside_write_root,
+                );
                 let proposal = permission_proposal(review.as_ref());
                 Choice {
                     label: option.label.clone(),
@@ -1668,15 +1704,17 @@ impl Chat {
                     target_path,
                     target_root,
                     outside_write_root,
+                    review,
                     ..
                 } = event
                 {
-                    let target = permission_target(target_path.as_deref(), target_root.as_deref());
-                    let _ = write!(
-                        out,
-                        "\n{action} · {target} · {}",
-                        permission_boundary(*outside_write_root)
+                    let (target, boundary) = permission_scope(
+                        review.as_ref(),
+                        target_path.as_deref(),
+                        target_root.as_deref(),
+                        *outside_write_root,
                     );
+                    let _ = write!(out, "\n{action} · {target} · {boundary}");
                 }
             }
         }

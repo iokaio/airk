@@ -479,10 +479,15 @@ shared-data folder names so vendor startup can resolve its native cache
 paths in read-only mode.
 
 In Ask mode, a file approval must match the active thread, turn and proposed
-item. The host exposes Allow once only for a single in-root file change
-without a move destination or a root grant. Other file changes and command
-approvals expose Deny. The host rechecks the target when answering and relays
-the original numeric or string RPC ID once. On Stop, the host closes the
+item. The host offers Allow once for an in-root file change without a move
+destination or a root grant. When a matching item changes several files,
+every target must resolve to an existing file inside the intended write
+folder. A failed check names the target and leaves Deny as the only choice.
+The live review lists the files and labels each patch with its path, with
+one 64 KiB text limit for the item and exact byte counts if truncated. The
+file list and patches stay out of saved records. The host rechecks every
+target when answering and relays the original numeric or string RPC ID
+once for the whole item. Command approvals expose Deny. On Stop, the host closes the
 approval path, sends `turn/interrupt` when the turn ID is known, and waits up
 to one second for the matching completion before draining the exact job.
 An interrupt acknowledgment alone supplies no terminal witness.

@@ -18,7 +18,7 @@ import {
   addPassages, previewAndSend, ROW, ROWS, ROW_TEXT, SEARCH_BOX, searchFor, waitUntil, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS,
 } from './editorPerson.mjs';
 
-import { agentMatrix, chooseMatrixOption, matrixAnswer, matrixCases, matrixChangeSections, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../../ui/test/fixtures/workbenchAgentMatrix.mjs';
+import { agentMatrix, chooseMatrixOption, matrixAnswer, matrixCasesFor, matrixChangeSections, matrixFileReview, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../../ui/test/fixtures/workbenchAgentMatrix.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const [exporter, importer] = indexes;
@@ -2026,9 +2026,10 @@ for (const [which, earlier] of [['the first message', false], ['a second message
 }
 
 for (const agent of agentMatrix) {
-  for (const scenario of matrixCases) {
+  for (const scenario of matrixCasesFor(agent)) {
     test('Agent matrix: ' + agent.name + ' ' + scenario, options, async () => {
       const isEdit = scenario.endsWith('edit');
+      const files = matrixFileReview(scenario);
       const mode = 'ask_before_editing';
       const edit = matrixEdit();
       const decision = Promise.withResolvers();
@@ -2100,13 +2101,23 @@ for (const agent of agentMatrix) {
 
           if (isEdit) {
             owner.pushEvent(matrixPermission(agent, permissionId, owner.prepared().working_directory, scenario));
-            await user.see(ASK_CHOOSABLE);
+            await user.see(files ? PANE_BUTTON(agent.deny) : ASK_CHOOSABLE);
             const permissionText = await browser.evaluate(ASK + '.innerText');
-            assert.ok(permissionText.includes(agent.action));
-            assert.match(permissionText, /src[\\/]csv\.rs/);
+            if (files) {
+              assert.match(permissionText, /2 files/);
+              for (const path of files.files.paths) assert.ok(permissionText.includes(path), permissionText);
+              assert.deepEqual(await browser.evaluate(
+                `[...${ASK}.querySelectorAll('pre')].map(node => node.previousElementSibling.textContent)`),
+                files.files.paths);
+              if (files.files.refusal) assert.ok(permissionText.includes(files.files.refusal), permissionText);
+              assert.equal(await browser.evaluate('!!' + PANE_BUTTON(agent.allow)), !files.files.refusal);
+            } else {
+              assert.ok(permissionText.includes(agent.action));
+              assert.match(permissionText, /src[\\/]csv\.rs/);
+            }
             const noChangeMaterial = agent.id === 'copilot' && scenario === 'refused edit';
             assert.deepEqual(await browser.evaluate(`[...${ASK}.querySelectorAll('pre')].map(node => node.textContent)`),
-              noChangeMaterial ? [] : matrixChangeSections(agent).map(section => section.text),
+              noChangeMaterial ? [] : (files?.sections ?? matrixChangeSections(agent)).map(section => section.text),
               'the exact change is visible before approval when the agent supplied it');
             if (noChangeMaterial) assert.match(permissionText, /The agent did not send the proposed change/);
             if (agent.id === 'codex' && scenario === 'refused edit') {
@@ -2114,7 +2125,7 @@ for (const agent of agentMatrix) {
             }
             edit.expectOriginal();
             assert.deepEqual(owner.of('decide_permission'), []);
-            const choice = scenario === 'approved edit' ? 'allow' : 'deny';
+            const choice = scenario.endsWith('approved edit') ? 'allow' : 'deny';
             await user.press(PANE_BUTTON(agent[choice]));
             await waitUntil(() => owner.of('decide_permission').length === 1, 'human decision reached the owner');
             assert.deepEqual(owner.of('decide_permission'), [{ ...address, permission_id: permissionId, choice_id: choice }]);

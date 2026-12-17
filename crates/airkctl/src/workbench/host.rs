@@ -2829,9 +2829,17 @@ impl Turn {
             return;
         };
         self.acknowledge();
-        let outside = path
-            .as_deref()
-            .and_then(|value| outside_root(Path::new(value), &self.cwd));
+        let review = match &reply {
+            PermissionReply::Claude(input) => permission_material::claude(action, input),
+            PermissionReply::Acp(permission) => permission.review.clone(),
+            PermissionReply::Codex(permission) => permission.review_at(&self.cwd),
+        };
+        let outside = match review.as_ref().and_then(|review| review.files.as_ref()) {
+            Some(files) => files.refusal.is_none().then_some(false),
+            None => path
+                .as_deref()
+                .and_then(|value| outside_root(Path::new(value), &self.cwd)),
+        };
         let can_allow = outside == Some(false) && offers_allow;
         let deny = match &reply {
             PermissionReply::Acp(permission) => {
@@ -2857,11 +2865,6 @@ impl Turn {
             self.lost(now, outcomes);
             return;
         }
-        let review = match &reply {
-            PermissionReply::Claude(input) => permission_material::claude(action, input),
-            PermissionReply::Acp(permission) => permission.review.clone(),
-            PermissionReply::Codex(permission) => permission.review.clone(),
-        };
         self.approval = Some(Approval {
             id,
             vendor_id,
@@ -2921,11 +2924,18 @@ impl Turn {
             }
             "allow"
                 if current.can_allow
-                    && current
-                        .path
-                        .as_deref()
-                        .and_then(|path| outside_root(Path::new(path), &self.cwd))
-                        == Some(false) =>
+                    && match &current.reply {
+                        PermissionReply::Codex(permission) if permission.is_multi_file() => {
+                            permission.file_refusal(&self.cwd).is_none()
+                        }
+                        _ => {
+                            current
+                                .path
+                                .as_deref()
+                                .and_then(|path| outside_root(Path::new(path), &self.cwd))
+                                == Some(false)
+                        }
+                    } =>
             {
                 true
             }

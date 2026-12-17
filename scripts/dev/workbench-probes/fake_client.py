@@ -221,6 +221,19 @@ def fake_codex(scenario):
         reply(interrupt, {})
         notify("turn/completed", turn={"id": turn, "status": "interrupted"})
         threading.Event().wait()
+    if scenario.startswith("multi-"):
+        second = "../test_docs_linkcheck.py" if scenario == "multi-outside" else "scripts/test_docs_linkcheck.py"
+        notify("item/started", turnId=turn, item={"type": "fileChange", "id": "edit", "status": "inProgress",
+               "changes": [
+                   {"path": "scripts/docs_linkcheck.py", "kind": {"type": "update", "move_path": None},
+                    "diff": "-old link\n+new link\n"},
+                   {"path": second, "kind": {"type": "update", "move_path": None},
+                    "diff": "-old test\n+new test\n"}]})
+        send({"id": 27, "method": "item/fileChange/requestApproval", "params": {
+            "threadId": thread, "turnId": turn, "itemId": "edit", "grantRoot": None}})
+        answer = json.loads(sys.stdin.buffer.readline())
+        assert answer == {"id": 27, "result": {"decision": "accept" if scenario == "multi-approve" else "decline"}}
+        notify("serverRequest/resolved", requestId=27)
     if scenario in {"approve", "deny", "outside", "vendor-clear"}:
         path = os.path.join(cwd, "write.txt")
         if scenario == "outside":

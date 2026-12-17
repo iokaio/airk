@@ -10,7 +10,7 @@ import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, PANE_BUTTON, PANE_M
 import { describe } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { addPassages, codex, indexes, owner, permissionId, project, scopeIdentity, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
-import { agentMatrix, chooseMatrixOption, matrixAnswer, matrixCases, matrixChangeSections, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../ui/test/fixtures/workbenchAgentMatrix.mjs';
+import { agentMatrix, chooseMatrixOption, matrixAnswer, matrixCasesFor, matrixChangeSections, matrixFileReview, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../ui/test/fixtures/workbenchAgentMatrix.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const question = 'Which date does the payout writer use?';
@@ -644,12 +644,13 @@ test('Refresh agents without the permission of the agent keeps Preview and Send 
 });
 
 for (const agent of agentMatrix) {
-  for (const scenario of matrixCases) {
+  for (const scenario of matrixCasesFor(agent)) {
     test('Agent matrix: ' + agent.name + ' ' + scenario, options, async () => {
       const offered = Promise.withResolvers(), release = Promise.withResolvers(), decision = Promise.withResolvers();
       const finish = Promise.withResolvers();
       const edit = matrixEdit();
       const isEdit = scenario.endsWith('edit');
+      const files = matrixFileReview(scenario);
       const mode = 'ask_before_editing';
       const client = matrixClient(agent, mode);
       const service = turnService({
@@ -738,13 +739,23 @@ for (const agent of agentMatrix) {
           }
 
           if (isEdit) {
-            await user.see(CHOOSABLE);
+            await user.see(files ? PANE_BUTTON(agent.deny) : CHOOSABLE);
             const permissionText = await browser.evaluate(ASK + '.innerText');
-            assert.ok(permissionText.includes(agent.action));
-            assert.match(permissionText, /src[\\/]csv\.rs/);
+            if (files) {
+              assert.match(permissionText, /2 files/);
+              for (const path of files.files.paths) assert.ok(permissionText.includes(path), permissionText);
+              assert.deepEqual(await browser.evaluate(
+                `[...${ASK}.querySelectorAll('pre')].map(node => node.previousElementSibling.textContent)`),
+                files.files.paths);
+              if (files.files.refusal) assert.ok(permissionText.includes(files.files.refusal), permissionText);
+              assert.equal(await browser.evaluate('!!' + PANE_BUTTON(agent.allow)), !files.files.refusal);
+            } else {
+              assert.ok(permissionText.includes(agent.action));
+              assert.match(permissionText, /src[\\/]csv\.rs/);
+            }
             const noChangeMaterial = agent.id === 'copilot' && scenario === 'refused edit';
             assert.deepEqual(await browser.evaluate(`[...${ASK}.querySelectorAll('pre')].map(node => node.textContent)`),
-              noChangeMaterial ? [] : matrixChangeSections(agent).map(section => section.text),
+              noChangeMaterial ? [] : (files?.sections ?? matrixChangeSections(agent)).map(section => section.text),
               'the exact change is visible before approval when the agent supplied it');
             if (noChangeMaterial) assert.match(permissionText, /The agent did not send the proposed change/);
             if (agent.id === 'codex' && scenario === 'refused edit') {
@@ -752,7 +763,7 @@ for (const agent of agentMatrix) {
             }
             edit.expectOriginal();
             assert.deepEqual(service.of('workbench.permission.decide'), []);
-            const choice = scenario === 'approved edit' ? 'allow' : 'deny';
+            const choice = scenario.endsWith('approved edit') ? 'allow' : 'deny';
             await user.press(PANE_BUTTON(agent[choice]));
             await user.see(PANE_SAYS(choice === 'allow' ? 'Changed src/csv.rs' : 'Edit refused. No files changed.'));
             await user.see('!' + ASK);

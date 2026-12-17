@@ -8,10 +8,16 @@ use serde_json::Value;
 const MAX_BYTES: usize = 64 * 1024;
 
 fn bounded<'a>(parts: impl IntoIterator<Item = (Label, &'a str)>) -> WorkbenchProposedChange {
+    bounded_sections(parts.into_iter().map(|(label, text)| (label, text, None)))
+}
+
+fn bounded_sections<'a>(
+    parts: impl IntoIterator<Item = (Label, &'a str, Option<u32>)>,
+) -> WorkbenchProposedChange {
     let mut sections = Vec::new();
     let mut total = 0;
     let mut remaining = MAX_BYTES;
-    for (label, text) in parts {
+    for (label, text, file_index) in parts {
         total += text.len();
         if remaining == 0 {
             continue;
@@ -20,6 +26,7 @@ fn bounded<'a>(parts: impl IntoIterator<Item = (Label, &'a str)>) -> WorkbenchPr
         sections.push(WorkbenchChangeSection {
             label,
             text: text[..end].into(),
+            file_index,
         });
         // A partial UTF-8 scalar ends the prefix for the whole proposal.
         remaining = if end < text.len() { 0 } else { remaining - end };
@@ -28,6 +35,7 @@ fn bounded<'a>(parts: impl IntoIterator<Item = (Label, &'a str)>) -> WorkbenchPr
         shown_bytes: sections.iter().map(|part| part.text.len() as u32).sum(),
         total_bytes: total as u32,
         sections,
+        files: None,
     }
 }
 
@@ -63,6 +71,16 @@ pub(super) fn acp(path: &str, content: &Value) -> Option<WorkbenchProposedChange
 
 pub(super) fn patch(diff: &str) -> WorkbenchProposedChange {
     bounded([(Label::Patch, diff)])
+}
+
+pub(super) fn file_patches<'a>(
+    patches: impl IntoIterator<Item = (usize, &'a str)>,
+) -> WorkbenchProposedChange {
+    bounded_sections(
+        patches
+            .into_iter()
+            .map(|(index, text)| (Label::Patch, text, Some(index as u32))),
+    )
 }
 
 #[cfg(test)]
@@ -118,18 +136,39 @@ mod tests {
 
     #[test]
     fn permission_change_text_stays_out_of_the_saved_decision() {
+        let mut review = file_patches([(0, "+unique proposed source text")]);
+        review.files = Some(Box::new(
+            airk_core::service_events::workbench_lifecycle::WorkbenchChangeFiles {
+                paths: vec!["private-path.py".into(), "missing.py".into()],
+                refusal: Some("missing.py is missing.".into()),
+            },
+        ));
         let event = json!({
             "kind": "permission_request",
             "permission_id": "08080808080808080808080808080808",
             "action": "Edit file",
             "options": [{"choice_id":"deny","label":"Deny"},{"choice_id":"allow","label":"Allow once"}],
-            "review": patch("+unique proposed source text"),
+            "review": review,
         });
         let decision = super::super::recording::permission_decision(&event).unwrap();
         let saved = serde_json::to_value(decision).unwrap();
         assert!(saved.to_string().contains("Allow once"));
         assert!(!saved.to_string().contains("unique proposed source text"));
+        assert!(!saved.to_string().contains("private-path.py"));
+        assert!(!saved.to_string().contains("missing.py"));
         assert!(saved.get("review").is_none());
+    }
+
+    #[test]
+    fn truncation_shares_one_budget_across_the_file_item() {
+        let first = "a".repeat(MAX_BYTES - 5);
+        let review = file_patches([(0, first.as_str()), (1, "ééé"), (2, "later")]);
+        assert_eq!(review.shown_bytes as usize, MAX_BYTES - 1);
+        assert_eq!(review.total_bytes as usize, MAX_BYTES + 6);
+        assert_eq!(review.sections.len(), 2);
+        assert_eq!(review.sections[0].text, first);
+        assert_eq!(review.sections[1].file_index, Some(1));
+        assert_eq!(review.sections[1].text, "éé");
     }
 
     #[test]

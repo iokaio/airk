@@ -5126,6 +5126,27 @@
       ],
       "type": "string"
     },
+    "WorkbenchChangeFiles": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "refusal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
     "WorkbenchChangeLabel": {
       "enum": [
         "before",
@@ -5138,6 +5159,15 @@
     "WorkbenchChangeSection": {
       "additionalProperties": false,
       "properties": {
+        "file_index": {
+          "description": "Index into the live proposal's file list for a multi-file patch.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "label": {
           "$ref": "#/$defs/WorkbenchChangeLabel"
         },
@@ -6003,6 +6033,16 @@
       "additionalProperties": false,
       "description": "Exact text offered by the agent for this live permission. It is never recorded.",
       "properties": {
+        "files": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchChangeFiles"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sections": {
           "items": {
             "$ref": "#/$defs/WorkbenchChangeSection"

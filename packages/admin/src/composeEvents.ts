@@ -36,15 +36,28 @@ export function snapshotOf(value: unknown, address: BrowserTurnAddress, expected
 
 function proposedChange(value: unknown): boolean {
   const review = fields(value);
-  if (!Array.isArray(review.sections) || !review.sections.length || review.sections.length > 2
+  if (!Array.isArray(review.sections)
       || !Number.isSafeInteger(review.total_bytes) || !Number.isSafeInteger(review.shown_bytes)) return false;
+  const files = review.files == null ? undefined : fields(review.files);
+  let fileCount = 0;
+  if (files) {
+    if (!Array.isArray(files.paths) || files.paths.length < 2 || files.paths.length > 128
+        || !files.paths.every(path => typeof path === 'string' && path.length > 0)
+        || (files.refusal != null && typeof files.refusal !== 'string')) return false;
+    fileCount = files.paths.length;
+    if (review.sections.length > fileCount) return false;
+  } else if (!review.sections.length || review.sections.length > 2) return false;
   let shown = 0;
   const sections = new Set();
   for (const value of review.sections) {
-    const { label, text } = fields(value);
+    const { label, text, file_index } = fields(value);
     if (typeof label !== 'string' || !['before', 'after', 'content', 'patch'].includes(label)
-        || sections.has(label) || typeof text !== 'string') return false;
-    sections.add(label);
+        || typeof text !== 'string') return false;
+    if (files ? (label !== 'patch' || typeof file_index !== 'number' || !Number.isSafeInteger(file_index)
+        || file_index < 0 || file_index >= fileCount) : file_index != null) return false;
+    const key = file_index ?? label;
+    if (sections.has(key)) return false;
+    sections.add(key);
     shown += textBytes(text);
   }
   return shown === review.shown_bytes && shown <= 64 * 1024 && shown <= Number(review.total_bytes);

@@ -292,20 +292,27 @@ export function conversationComponents<N>(h: View<N>) {
   function Ask(requests: readonly Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>[], options: {
       disabled(permission: string): boolean; answer(permission: string, choice: string): void }): N {
     return h('section', { class: 'ask', 'aria-label': 'Permission request', 'aria-live': 'polite' }, h('strong', null, 'Permission requested'),
-      ...requests.map(request => h('div', { key: request.permission_id }, h('p', null, request.action),
-        request.target_path ? h('p', null, 'Target ', h('code', null, request.target_path)) : null,
-        request.outside_write_root ? h('p', null, 'The target is outside the working folder.') : null,
-        request.review ? h('div', { 'aria-label': 'Proposed change' },
-          request.review.shown_bytes < request.review.total_bytes
-            ? h('p', null, `Showing ${request.review.shown_bytes.toLocaleString()} of ${request.review.total_bytes.toLocaleString()} bytes.`) : null,
-          ...request.review.sections.map(section => h('div', { key: section.label },
-            h('strong', null, changeLabels[section.label]),
-            h('pre', { class: 'wb-compose-text', tabIndex: 0, style: { maxHeight: '12rem', overflow: 'auto' } }, section.text))))
-          : h('p', null, 'The agent did not send the proposed change.'),
-        h('div', { class: 'row-actions' }, ...request.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
-          .map(option => h('button', { key: option.choice_id, type: 'button', class: option.choice_id === 'allow' ? 'wk-primary' : undefined,
-            disabled: options.disabled(request.permission_id), 'data-help-action': 'answer-permission',
-            onClick: () => options.answer(request.permission_id, option.choice_id) }, option.label))))));
+      ...requests.map(request => {
+        const files = request.review?.files;
+        return h('div', { key: request.permission_id }, h('p', null, request.action),
+          files ? h('div', null, h('p', null, files.paths.length + ' files'),
+            h('ul', null, ...files.paths.map((path, index) => h('li', { key: index }, h('code', null, path)))),
+            files.refusal ? h('p', null, files.refusal) : null)
+            : request.target_path ? h('p', null, 'Target ', h('code', null, request.target_path)) : null,
+          request.outside_write_root ? h('p', null, 'The target is outside the working folder.') : null,
+          request.review && (request.review.sections.length > 0 || request.review.total_bytes > 0)
+            ? h('div', { 'aria-label': 'Proposed change' },
+            request.review.shown_bytes < request.review.total_bytes
+              ? h('p', null, `Showing ${request.review.shown_bytes.toLocaleString()} of ${request.review.total_bytes.toLocaleString()} bytes.`) : null,
+            ...request.review.sections.map(section => h('div', { key: section.file_index ?? section.label },
+              h('strong', null, (section.file_index == null ? undefined : files?.paths[section.file_index]) ?? changeLabels[section.label]),
+              h('pre', { class: 'wb-compose-text', tabIndex: 0, style: { maxHeight: '12rem', overflow: 'auto' } }, section.text))))
+            : h('p', null, 'The agent did not send the proposed change.'),
+          h('div', { class: 'row-actions' }, ...request.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
+            .map(option => h('button', { key: option.choice_id, type: 'button', class: option.choice_id === 'allow' ? 'wk-primary' : undefined,
+              disabled: options.disabled(request.permission_id), 'data-help-action': 'answer-permission',
+              onClick: () => options.answer(request.permission_id, option.choice_id) }, option.label))));
+      }));
   }
 
   /** Why the agent stopped and how to go on. `recovery` holds the steps with their command. */

@@ -58,6 +58,55 @@ fn terminal_shows_the_proposed_change_before_permission_choices() {
     }
 }
 
+#[test]
+fn terminal_lists_a_codex_file_item_and_refuses_any_invalid_target() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = Arc::new(Mutex::new(policy(Some(Level::AskBeforeEditing), false)));
+    let mut chat = conversation(root.path(), &settings);
+    let id = Incarnation::from_bytes([8; 16]);
+    let seed = Incarnation::from_bytes([1; 16]);
+    for (second, refusal) in [
+        ("scripts/test_docs_linkcheck.py", None),
+        (
+            "../test_docs_linkcheck.py",
+            Some("../test_docs_linkcheck.py is outside the working folder."),
+        ),
+        (
+            "scripts/test_docs_linkcheck.py",
+            Some("scripts/test_docs_linkcheck.py is missing."),
+        ),
+    ] {
+        let mut options = vec![json!({"choice_id":"deny","label":"Deny"})];
+        if refusal.is_none() {
+            options.push(json!({"choice_id":"allow","label":"Allow once"}));
+        }
+        let event = serde_json::from_value(json!({
+            "kind":"permission_request",
+            "cursor":{"owner_id":seed,"conversation_id":seed,"click_id":seed,"sequence":1},
+            "permission_id":id,"child_id":null,"action":"File changes","options":options,
+            "target_path":null,"target_root":null,"outside_write_root":null,
+            "review":{
+                "files":{"paths":["scripts/docs_linkcheck.py",second],"refusal":refusal},
+                "sections":[{"label":"patch","file_index":0,"text":"+link"},{"label":"patch","file_index":1,"text":"+test"}],
+                "shown_bytes":10,"total_bytes":10
+            }
+        })).expect("decode the live two-file request");
+        chat.pending.insert(id, event);
+        chat.permission_menu = options
+            .iter()
+            .map(|row| (id, row["choice_id"].as_str().unwrap().into()))
+            .collect();
+        let pane = super::views::Panels::permissions(&chat).list(0);
+        assert!(pane.contains("2 files"), "{pane}");
+        assert!(pane.contains("scripts/docs_linkcheck.py\n+link"), "{pane}");
+        assert!(pane.contains(&format!("{second}\n+test")), "{pane}");
+        assert_eq!(pane.contains("2  Allow once"), refusal.is_none(), "{pane}");
+        if let Some(refusal) = refusal {
+            assert!(pane.contains(refusal), "{pane}");
+        }
+    }
+}
+
 const READ_ONLY_SAVE: &str = "Read only applies to this conversation and cannot be saved as the default. Choose another permission with /mode to save one.";
 
 const ALL_LEVELS: [Level; 3] = [Level::FullAccess, Level::Automatic, Level::AskBeforeEditing];

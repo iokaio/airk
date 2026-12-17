@@ -194,6 +194,94 @@ fn workbench_codex_streams_the_frozen_packet_and_relays_one_current_choice() {
 }
 
 #[test]
+fn workbench_codex_relays_one_approval_only_while_every_file_is_verified() {
+    for scenario in [
+        "multi-approve",
+        "multi-outside",
+        "multi-missing",
+        "multi-disappeared",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("edit");
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let first = "scripts/docs_linkcheck.py";
+        let second = "scripts/test_docs_linkcheck.py";
+        std::fs::write(root.join(first), "before").unwrap();
+        match scenario {
+            "multi-outside" => {
+                std::fs::write(temp.path().join("test_docs_linkcheck.py"), "outside").unwrap()
+            }
+            "multi-missing" => {}
+            _ => std::fs::write(root.join(second), "before").unwrap(),
+        }
+        let admission = |_: TurnKey| Ok(prepare_codex(&root, scenario));
+        let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
+        hello(&mut host, "vscode_panel");
+        assert_eq!(
+            request(&mut host, 9, start("ask_before_editing")).unwrap()["status"],
+            "turn"
+        );
+        wait_for_event(&mut host, |host| turn(host, 2).approval.is_some());
+        let active = turn(&host, 2);
+        let permission = active.approval.as_ref().unwrap().id;
+        let event = &active
+            .events
+            .iter()
+            .find(|(_, event)| event["kind"] == "permission_request")
+            .unwrap()
+            .1;
+        let (path, refusal) = match scenario {
+            "multi-outside" => (
+                "../test_docs_linkcheck.py",
+                json!("../test_docs_linkcheck.py is outside the working folder."),
+            ),
+            "multi-missing" => (second, json!("scripts/test_docs_linkcheck.py is missing.")),
+            _ => (second, Value::Null),
+        };
+        assert_eq!(event["review"]["files"]["paths"], json!([first, path]));
+        assert_eq!(event["review"]["files"]["refusal"], refusal, "{scenario}");
+        assert_eq!(
+            event["options"].as_array().unwrap().len(),
+            if refusal.is_null() { 2 } else { 1 }
+        );
+        assert_eq!(event["options"][0]["choice_id"], "deny");
+        if scenario == "multi-disappeared" {
+            std::fs::remove_file(root.join(second)).unwrap();
+        }
+        let decide = |choice| {
+            json!({"decide_permission":{
+                "conversation_id":identity(1), "click_id":identity(2), "permission_id":permission,
+                "choice_id":choice,
+            }})
+        };
+        let allowed = scenario == "multi-approve";
+        if !allowed {
+            assert_eq!(
+                request(&mut host, 10, decide("allow")).unwrap()["code"],
+                "workbench_permission_choice_refused",
+                "{scenario}",
+            );
+        }
+        assert!(
+            request(
+                &mut host,
+                11,
+                decide(if allowed { "allow" } else { "deny" })
+            )
+            .is_none()
+        );
+        wait_settled(&mut host);
+        assert!(
+            matches!(
+                turn(&host, 2).snapshot.terminal_kind,
+                Some(Terminal::Completed)
+            ),
+            "{scenario}"
+        );
+    }
+}
+
+#[test]
 fn workbench_codex_vendor_clear_records_expiry_without_a_human_answer() {
     let root = tempfile::tempdir().unwrap();
     let admission = |_: TurnKey| Ok(prepare_codex(root.path(), "vendor-clear"));
