@@ -15887,3 +15887,57 @@ private report at `artifacts/installed-faults/report.md` records exact test
 results, the deferred review observations and proof limits. The original
 Ubuntu validation also reproduced an independent Workbench PTY fixture
 failure on `http_endpoint`. It remains outside setup scope.
+
+## 16 December 2026 — 1.9.7 setup batch landed (coordinator generation 11)
+
+Coordinator generation 11 took over from generation 10 at 23:16 MST. Its
+self-review of the decision 143 correction round `cf1bcf02d..ac93af170`
+against Fable's review and the correction brief found no blocker:
+
+- B1: the native role exempts only its direct Unix parent, and only when the
+  saved request came from `airkctl`, the same-user process audit matches the
+  installed client image and the parent PID is unchanged before and after the
+  audit. A second process running that image still blocks. The new test runs
+  the real setup role under a compiled client at the installed path, with and
+  without a second client. Windows does not wait, because the CLI dispatches
+  the uninstaller detached (F12).
+- B2: purge control is now bound until `DataPurged`, so a continued purge
+  reopens the pinned state and its catalog after pointer removal. The Windows
+  journey test stops the purge after `PointerRemoved` with a held advisory,
+  continues it, and checks that storage, advisory and catalog are gone and
+  that the sources and a foreign file are unchanged.
+- L1 relaxes the Unix folder check only for removing empty inventory
+  folders that the user owns and that refuse group and other writes; Windows
+  keeps the private-handle check. L4 keeps and reports a name that cannot be
+  checked instead of stopping. L3, L6, L7 and L10 are texts and the
+  uninstaller's cancel cleanup, which deletes only files in the new private
+  folder of this run.
+
+`fix/1.9.1-fixes` was fast-forwarded from `d0cb7221f` to `ac93af170` (25
+signed-off commits, no agent trailer). No check was repeated at landing; Sol
+ran them on the final source (report `airk-191-fix-b/artifacts/installed-faults/report.md`):
+Windows 2,793 native tests, 48 installer source tests and all 15 inert wrapper
+scenarios; Mac Neo 2,445; Ubuntu 2,455 with one failure. That failure,
+`posix_workbench_console_receives_owner_greeting`, is a test fixture gap that
+was already there before the batch: its Python PTY responder does not answer
+`http_endpoint`, a method the real service implements. It is UT-069 and must
+pass before the final Linux qualification.
+
+`user-test-run.md`: UT-028, UT-045 and UT-046 are closed, confirmed on the
+installed 1.9.6 (Step 15 of `airk-191-sol2/artifacts/installed-1.9.6/report.md`).
+The installed 1.9.6 faults and the batch's own review findings are UT-054 to
+UT-068; next free issue UT-070. Decision 159 was written in the batch; next free
+decision 160.
+
+Deferred until after 1.9.1 (Fable's review, recorded here because the report
+is private): L2, a 1.9.0 Unix removal stranded when its only temporary recovery
+copy was cleaned (old, needs three rare steps); L5, an empty lifecycle advisory
+or quota record that a late failure can leave; L8, a suspended Windows
+uninstaller if the CLI is killed in a very short gap; L9, a duplicate signed
+Mac bundle with the same identifier during a real login; L11, an empty data
+folder recreated by hand after a purge; L12, two Mac descriptor-limit failures
+in parallel tests whose sites were not traced.
+
+Next: build 1.9.7 (all packages, and the Mac pair on the Neo, signed by the
+owner), then repeat the failed and unreached installed steps on Windows, WSL
+Ubuntu and the Mac Neo.
