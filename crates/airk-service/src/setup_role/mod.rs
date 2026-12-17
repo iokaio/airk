@@ -392,6 +392,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     };
     let removal = (!read_only && plan::removes(operation.kind)).then(|| operation.clone());
     let mut removal_was_pristine = false;
+    let cli_admission = request.mode == SetupMode::AdmitRemoval;
     let outcome = run_locked(
         LockedSetup {
             request,
@@ -433,6 +434,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 &operation,
                 removal_was_pristine,
             ) {
+                // The CLI can retire its rejected copy after this child exits.
+                // Reporting a failed unlink of the executing image here would
+                // describe a transient lock, not the final cleanup result.
+                Ok(true) if cli_admission => Err(error.context("removal_not_started")),
                 Ok(true) => {
                     let error = match removal_copies::prune(&pointer_path, &operation) {
                         Ok(Some(notice)) => error.context(format!("{}: {}", notice.item, notice.reason)),

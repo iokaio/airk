@@ -212,7 +212,9 @@ pub(super) fn retain(
 
 pub(super) struct Inno {
     pub path: PathBuf,
-    // Release before launching Inno: it needs exclusive read/write DAT access.
+    _program: OpenedDirectory,
+    // Keep the pair immutable through process creation. The caller releases
+    // these before the primary thread can acquire Inno's exclusive DAT handle.
     _files: Vec<File>,
 }
 
@@ -296,6 +298,7 @@ pub(super) fn inno(
         .map_err(|(code, message)| failed(format!("{code}: {message}")))?;
     Ok(Inno {
         path,
+        _program: held,
         _files: files,
     })
 }

@@ -128,13 +128,34 @@ pub fn spawn_detached_at(
     args: &[std::ffi::OsString],
     current_dir: Option<&std::path::Path>,
 ) -> io::Result<DetachedChild> {
+    spawn_detached_with(executable, args, current_dir, None::<fn()>)
+}
+
+/// Create the exact image while the caller retains its file custody, then
+/// release the custody before the child can open files itself.
+#[cfg(windows)]
+pub fn spawn_detached_releasing(
+    executable: &std::path::Path,
+    args: &[std::ffi::OsString],
+    release: impl FnOnce(),
+) -> io::Result<DetachedChild> {
+    spawn_detached_with(executable, args, None, Some(release))
+}
+
+#[cfg(windows)]
+fn spawn_detached_with(
+    executable: &std::path::Path,
+    args: &[std::ffi::OsString],
+    current_dir: Option<&std::path::Path>,
+    release: Option<impl FnOnce()>,
+) -> io::Result<DetachedChild> {
     use std::os::windows::{
         ffi::OsStrExt,
-        io::{FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION,
-        STARTUPINFOW,
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
+        PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
     };
     let application: Vec<u16> = executable
         .as_os_str()
@@ -158,6 +179,10 @@ pub fn spawn_detached_at(
     startup.cb = std::mem::size_of_val(&startup) as u32;
     // SAFETY: the native function fully initializes this output on success.
     let mut information: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let mut flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+    if release.is_some() {
+        flags |= CREATE_SUSPENDED;
+    }
     without_error_dialogs(|| {
         // SAFETY: all buffers remain live and paths are terminated. A null
         // directory inherits the caller's cwd. bInheritHandles=FALSE forbids handle leakage.
@@ -168,7 +193,7 @@ pub fn spawn_detached_at(
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                flags,
                 std::ptr::null(),
                 directory
                     .as_ref()
@@ -184,11 +209,23 @@ pub fn spawn_detached_at(
         let process = unsafe { OwnedHandle::from_raw_handle(information.hProcess) };
         // SAFETY: hThread is the other newly created native handle.
         let thread = unsafe { OwnedHandle::from_raw_handle(information.hThread) };
-        drop(thread);
-        Ok(DetachedChild {
+        let child = DetachedChild {
             handle: process,
             pid: information.dwProcessId,
-        })
+        };
+        if let Some(release) = release {
+            release();
+            // SAFETY: the retained primary thread was created suspended above.
+            if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+                let error = io::Error::last_os_error();
+                let mut child = child;
+                if child.kill().is_ok() {
+                    let _ = child.wait_timeout(std::time::Duration::from_secs(5));
+                }
+                return Err(error);
+            }
+        }
+        Ok(child)
     })
 }
 

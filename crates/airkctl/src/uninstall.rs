@@ -333,9 +333,7 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
             crate::install::platform_signature,
         )
         .map_err(|line| recovery_error(line, &path))?;
-        let launcher = inno.path.clone();
-        drop(inno);
-        spawn_inno(&launcher, &path, &service)
+        spawn_inno(inno, &path, &service)
     } else {
         spawn_setup(&service, &path)
     }
@@ -450,14 +448,7 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         pointer: verified.pointer.clone(),
         record: verified.record.clone(),
     };
-    let inno = if uses_inno(verified.record.installed_by.installer, cfg!(windows)) {
-        Some(
-            custody::inno(&program, &image, crate::install::platform_signature)
-                .map_err(|line| recovery_error(line, &path))?,
-        )
-    } else {
-        None
-    };
+    drop(program_pin);
     let airk = recovery.join(&inventory.executables.airk);
     admit_removal(&airk, &path, &operation, &image).map_err(|mut line| {
         if line.code != "removal_not_started" {
@@ -477,11 +468,11 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         );
         line
     })?;
-    let runs_inno = inno.is_some();
-    let process = if let Some(inno) = inno {
-        let launcher = inno.path.clone();
-        drop(inno); // Inno opens its finalized DAT for exclusive read/write.
-        spawn_inno(&launcher, &path, &airk)
+    let runs_inno = uses_inno(verified.record.installed_by.installer, cfg!(windows));
+    let process = if runs_inno {
+        let inno = custody::inno(&program, &image, crate::install::platform_signature)
+            .map_err(|line| recovery_error(line, &path))?;
+        spawn_inno(inno, &path, &airk)
     } else {
         spawn_setup(&airk, &path)
     }
@@ -653,7 +644,7 @@ fn admit_removal(
 }
 
 fn spawn_inno(
-    uninstaller: &Path,
+    inno: custody::Inno,
     operation: &Path,
     recovery_image: &Path,
 ) -> Result<RemovalProcess, ErrorLine> {
@@ -666,13 +657,14 @@ fn spawn_inno(
     ];
     #[cfg(windows)]
     {
-        airk_process::detached::spawn_detached(uninstaller, &arguments)
+        let path = inno.path.clone();
+        airk_process::detached::spawn_detached_releasing(&path, &arguments, move || drop(inno))
             .map(|child| RemovalProcess::Dispatched(child.id()))
             .map_err(|error| failed(format!("uninstaller launch: {error}")))
     }
     #[cfg(not(windows))]
     {
-        let _ = (uninstaller, arguments);
+        let _ = (inno.path, arguments);
         Err(failed("Inno removal requires Windows"))
     }
 }
