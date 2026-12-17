@@ -16112,3 +16112,36 @@ Neo space: removed the obsolete build trees `private-196/{src,runtime,196.bundle
 `private-197/{src,197.bundle}` and `private-198/src`, keeping logs, scripts and
 test evidence; free space rose from 26,014,980 to 40,640,432 KiB. Next free
 issue UT-099, next free decision 162.
+
+## 17 December 2026 — 1.9.10 batch landed (coordinator generation 12)
+
+Part 1 (Mac removal recovery, UT-091, UT-093 naming, UT-094, named unlink
+error) landed as signed merge `326ddf2cc` after Sol's Windows and Ubuntu
+validation in a private scratch root: Windows 2,168 tests and Ubuntu 2,047
+passed, plus Windows Clippy, 64 installer source tests, 16 inert Inno
+scenarios, format and repository checks; Ubuntu retained-image replay, purge
+summary and unlink refusal probes passed. The first Windows run used a
+subfolder of `%LOCALAPPDATA%\Temp`, which grants Modify to
+`TYAI\CodexSandboxUsers`; the 20 resulting failures were correct custody
+refusals, not product faults. On Windows the newly named kept folder is
+`%LOCALAPPDATA%\AIRK\install-pointer`, not the UT-092 root.
+
+Part 2 (Sol, `airk-191-sol`, `fix/1.9.1-scored-faults`) landed by
+fast-forward to `20cf90a9b`: `786e811d2` (UT-025 exit sampled before forced job
+termination and recording publication on host events; UT-081 Copilot ACP
+proposed change kept from the tool update), `7e4118e6d` (UT-095 previous
+browser turn stays visible and stoppable after a project switch),
+`20cf90a9b` (UT-096 VS Code reads recorded sessions through the native records
+owner; UT-097 reload waits for the native close, settles the turn as
+interrupted and restores the tab with a notice). Each fault has a test that
+failed before the fix. Sol reports 1,879 native tests, VS Code 944 of 946
+(2 skipped), Admin and shared UI 962 of 967 (5 skipped), browser matrix 18 of
+18, editor Chromium 21 of 21, Clippy, format and repository checks, on the
+rebased branch. I read both diffs (decision 143); no blocker. Noted, not
+changed: the broker now waits up to 4 s for a host that does not exit when an
+editor window closes, to let it record the interruption.
+
+Owner, 17 December: the user-test limit is now 60 turns in total (41 used).
+Next: build 1.9.10, Mac recovery of the held Neo and steps 7 and 8, a short
+Windows and Ubuntu recheck, then the scored rerun of the failed and
+incomplete cells (about 12 turns).
