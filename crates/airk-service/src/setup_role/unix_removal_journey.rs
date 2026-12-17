@@ -92,6 +92,334 @@ fn mac_removal_resumes_the_same_prepared_request_with_its_login_job_registered()
 }
 
 #[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_setup_wrapper_continues_the_190_cli_removal() -> Result<()> {
+    older_cli_removal("1.9.0", false).await
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_setup_wrapper_continues_the_198_cli_removal() -> Result<()> {
+    older_cli_removal("1.9.8", true).await
+}
+
+#[cfg(target_os = "macos")]
+async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
+    use airk_core::install_record::{
+        SetupPhase, SetupStep,
+        setup_recovery::active::{EXPECTED_POINTER_FILE, EXPECTED_RECORD_FILE, Stage},
+    };
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut fixture = fixture(false)?;
+    let mut installed = fixture.original;
+    let record = &mut installed.record;
+    record.version = version.into();
+    record.installed_by.installer = Installer::Dmg;
+    record.signing = Signing::Macos {
+        team_id: airk_process::signature::identity()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .macos_team_id
+            .clone(),
+    };
+    record.target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let install_id = airk_core::identity::framed_digest(
+        b"airk/install-id/1",
+        &[record.installed_by.operation_id.as_bytes()],
+    );
+    record.install_id = Incarnation::from_bytes(install_id.as_bytes()[..16].try_into()?);
+    installed.pointer.install_id = record.install_id;
+    let program = PathBuf::from(&record.locations.program);
+    let (service, client) = airk_core::install_record::standalone_executables("macos")
+        .context("missing Mac executable layout")?;
+    let mut payload = serde_json::Map::new();
+    let authority = fixture.pointer.parent().context("fixture authority")?;
+    let seed = files::digest_bytes(authority.to_str().unwrap().as_bytes());
+    let id = Incarnation::from_bytes(seed.as_bytes()[..16].try_into()?);
+    let base = if prepared {
+        let path = authority.join("removal-operations");
+        airk_ipc::endpoint::prepare_root(&path)?;
+        path
+    } else {
+        std::env::temp_dir().canonicalize()?
+    };
+    let original = base.join(format!("airk-setup-{id}"));
+    airk_ipc::endpoint::prepare_root(&original)?;
+    for (executable, relative) in [
+        (&mut record.executables.airk, service),
+        (&mut record.executables.airkctl, client),
+    ] {
+        let bytes = format!("#!/bin/sh\nexit 73 # {relative} was dispatched\n");
+        for root in [program.clone(), original.join("recovery-program")] {
+            let target = root.join(relative);
+            airk_ipc::endpoint::prepare_root(target.parent().unwrap())?;
+            write(&target, bytes.as_bytes())?;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+        }
+        executable.path = relative.into();
+        executable.sha256 = files::digest_bytes(bytes.as_bytes());
+        executable.bytes = bytes.len() as u64;
+        payload.insert(
+            relative.into(),
+            json!({"sha256":executable.sha256,"bytes":executable.bytes}),
+        );
+    }
+    let inventory = json!({
+        "schema": INVENTORY_SCHEMA, "version": version, "target": record.target,
+        "channel": record.channel, "signing": record.signing, "admin_assets": record.admin_assets,
+        "executables": {"airk":service,"airkctl":client}, "files": payload,
+    });
+    let inventory_bytes = canonical(&inventory);
+    write(&program.join(INVENTORY_FILE), &inventory_bytes)?;
+    write(&original.join(INVENTORY_FILE), &inventory_bytes)?;
+    let record_bytes = canonical(record);
+    installed.pointer.version = version.into();
+    installed.pointer.record_sha256 = files::digest_bytes(&record_bytes);
+    let pointer_bytes = canonical(&installed.pointer);
+    write(&fixture.pointer, &pointer_bytes)?;
+    write(&program.join(RECORD_FILE), &record_bytes)?;
+    write(&original.join(EXPECTED_POINTER_FILE), &pointer_bytes)?;
+    write(&original.join(EXPECTED_RECORD_FILE), &record_bytes)?;
+
+    // On the Neo the original placement is archived before the failed removal.
+    // Recreate that proof so this fixture also exercises full program retirement.
+    let mut placement = fixture.operation.clone();
+    placement.requested_by = "dmg".into();
+    placement.operation_id = installed.record.installed_by.operation_id;
+    placement.payload_inventory_sha256 = files::digest_bytes(&inventory_bytes);
+    placement.options.start = false;
+    placement.options.login_startup = false;
+    placement.options.trust = None;
+    let mut previous = transaction::Owner::admit(
+        &fixture.pointer,
+        &placement,
+        placement.created_unix_ms,
+        None,
+        Some(installed.clone()),
+        None,
+        None,
+    )?
+    .active
+    .clone();
+    previous.stage = Stage::Settled;
+    previous.sequence = 4;
+    let receipt_root =
+        airk_process::directory::OpenedDirectory::open(Path::new(&placement.locations.state))?;
+    files::write_receipt(
+        &receipt_root,
+        &SetupReceipt {
+            schema: SETUP_RECEIPT_SCHEMA.into(),
+            operation_id: placement.operation_id,
+            operation_sha256: previous.operation_sha256,
+            kind: placement.kind,
+            expires_unix_ms: placement.expires_unix_ms,
+            steps: [
+                (SetupPhase::RecordWritten, "written"),
+                (SetupPhase::PointerWritten, "written"),
+                (SetupPhase::Complete, "closed"),
+            ]
+            .into_iter()
+            .map(|(phase, outcome)| SetupStep {
+                phase,
+                outcome: outcome.into(),
+                at_unix_ms: placement.created_unix_ms,
+                detail: String::new(),
+            })
+            .collect(),
+            retired: vec![],
+            leftovers: vec![],
+            failure: None,
+            closed: true,
+        },
+    )?;
+    let previous_bytes = canonical(&previous);
+    write(&authority.join("active-setup.json"), &previous_bytes)?;
+    transaction::archive_settled(
+        &airk_process::directory::OpenedDirectory::open(authority)?,
+        &previous,
+        &previous_bytes,
+    )?;
+
+    let mut operation = fixture.operation.clone();
+    operation.kind = OperationKind::Uninstall;
+    operation.operation_id = id;
+    operation.requested_by = "airkctl".into();
+    operation.acknowledgements.index_reset = true;
+    operation.acknowledgements.predecessor_removal = false;
+    operation.options.delete_indexes = if prepared {
+        IndexDeletion::Keep
+    } else {
+        IndexDeletion::Purge
+    };
+    operation.options.login_startup = false;
+    operation.options.start = false;
+    operation.options.trust = None;
+    operation.payload_inventory_sha256 = files::digest_bytes(&inventory_bytes);
+    operation.created_unix_ms = system_clock() - 120_000;
+    operation.expires_unix_ms = operation.created_unix_ms + 60_000;
+    let admitted = operation.created_unix_ms + 100;
+    let raw = canonical(&operation);
+    let saved = original.join(if prepared {
+        "operation-request.json"
+    } else {
+        "operation.json"
+    });
+    write(&original.join("operation.json"), &raw)?;
+    if prepared {
+        write(&saved, &raw)?;
+    }
+    let old_error = b"installation_files_in_use: programs still use AIRK";
+    write(&original.join("error.txt"), old_error)?;
+    let installed = Installed {
+        pointer: installed.pointer,
+        record: installed.record,
+    };
+    let mut owner = transaction::Owner::admit(
+        &fixture.pointer,
+        &operation,
+        admitted,
+        Some(&installed),
+        None,
+        None,
+        None,
+    )?;
+    if prepared {
+        owner.advance(Stage::Prepared)?;
+    }
+    drop(owner);
+    files::write_receipt(
+        &airk_process::directory::OpenedDirectory::open(Path::new(&operation.locations.state))?,
+        &SetupReceipt {
+            schema: SETUP_RECEIPT_SCHEMA.into(),
+            operation_id: id,
+            operation_sha256: files::digest_bytes(&raw),
+            kind: operation.kind,
+            expires_unix_ms: operation.expires_unix_ms,
+            steps: vec![SetupStep {
+                phase: SetupPhase::Locked,
+                at_unix_ms: admitted,
+                outcome: "locked".into(),
+                detail: "Complete".into(),
+            }],
+            retired: vec![],
+            leftovers: vec![],
+            closed: true,
+            failure: Some(SetupFailure {
+                code: "installation_files_in_use".into(),
+                message: String::from_utf8_lossy(old_error).into_owned(),
+                at_unix_ms: admitted + 1,
+            }),
+        },
+    )?;
+    write(
+        &fixture.pointer.with_file_name("fixture-login"),
+        if prepared { b"registered" } else { b"absent" },
+    )?;
+
+    let mut candidate_inventory = inventory;
+    let (digest, bytes) =
+        own_image().and_then(|(path, hash)| Ok((hash, path.metadata()?.len())))?;
+    candidate_inventory["version"] = json!(VERSION);
+    candidate_inventory["files"][service] = json!({"sha256":digest,"bytes":bytes});
+    let incoming_inventory = canonical(&candidate_inventory);
+    let incoming_root = authority.join("incoming");
+    airk_ipc::endpoint::prepare_root(&incoming_root)?;
+    write(&incoming_root.join(INVENTORY_FILE), &incoming_inventory)?;
+    fixture.operation.operation_id = Incarnation::from_bytes([0x9c; 16]);
+    fixture.operation.requested_by = "dmg".into();
+    fixture.operation.options.start = false;
+    fixture.operation.options.login_startup = false;
+    fixture.operation.options.delete_indexes = IndexDeletion::Keep;
+    fixture.operation.payload_inventory_sha256 = files::digest_bytes(&incoming_inventory);
+    fixture.operation.created_unix_ms = system_clock();
+    fixture.operation.expires_unix_ms = fixture.operation.created_unix_ms + 60_000;
+    let incoming = incoming_root.join("operation.json");
+    write(&incoming, &canonical(&fixture.operation))?;
+    let request = |operation: &Path, mode| SetupRequest {
+        operation: operation.to_path_buf(),
+        mode,
+        wrapper_script: None,
+        wrapper_silent: true,
+        cli_alias: None,
+        cli_alias_search_path: None,
+    };
+    TEST_POINTER.with_borrow_mut(|tested| *tested = Some(fixture.pointer.clone()));
+    let result = async {
+        let guide = match run_with(request(&incoming, SetupMode::Plan), system_clock).await {
+            Ok(()) => fs::read_to_string(incoming_root.join("plan.txt"))?,
+            Err(error) => format!("{error:#}"),
+        };
+        let command = format!(
+            "'./Install AIRK.command' --resume {}",
+            Setup::posix_quote(saved.to_str().unwrap())
+        );
+        // Start with the same native projections the current DMG wrapper consumes.
+        for field in [
+            RecoveryField::Kind,
+            RecoveryField::RequestedBy,
+            RecoveryField::Program,
+            RecoveryField::Data,
+            RecoveryField::State,
+            RecoveryField::Cache,
+            RecoveryField::Logs,
+            RecoveryField::WrapperLeaseHeld,
+            RecoveryField::CompletionRequired,
+        ] {
+            run_with(
+                request(&saved, SetupMode::RecoveryField(field)),
+                system_clock,
+            )
+            .await
+            .with_context(|| format!("{} from {version}: {guide}", field.name()))?;
+        }
+        assert!(guide.contains(&command), "{guide}");
+
+        let retained_image = original.join("recovery-program").join(service);
+        let original_image = fs::read(&retained_image)?;
+        for (mode, bytes, condition) in [
+            (0o775, original_image.as_slice(), "mode 0775"),
+            (
+                0o755,
+                b"changed image".as_slice(),
+                "bytes differ from the original installation",
+            ),
+        ] {
+            fs::set_permissions(&retained_image, fs::Permissions::from_mode(mode))?;
+            fs::write(&retained_image, bytes)?;
+            let failure = run_with(
+                request(&saved, SetupMode::RecoveryField(RecoveryField::Kind)),
+                system_clock,
+            )
+            .await;
+            fs::set_permissions(&retained_image, fs::Permissions::from_mode(0o755))?;
+            fs::write(&retained_image, &original_image)?;
+            let reason = format!("{:#}", failure.expect_err("unverified image was accepted"));
+            assert!(
+                reason.contains(retained_image.to_str().unwrap()) && reason.contains(condition),
+                "{reason}"
+            );
+            assert!(fixture.pointer.is_file());
+        }
+
+        run_with(request(&saved, SetupMode::Complete), system_clock).await?;
+        let receipt = files::read_receipt(Path::new(&operation.locations.state), &id)?
+            .context("missing resumed receipt")?;
+        assert!(receipt.closed && receipt.failure.is_none());
+        assert_eq!(receipt.operation_sha256, files::digest_bytes(&raw));
+        assert_eq!(receipt.reached(SetupPhase::DataPurged), !prepared);
+        assert!(receipt.reached(SetupPhase::LoginUnregistered));
+        assert!(!fixture.pointer.exists());
+        assert!(!program.join(INVENTORY_FILE).exists());
+        assert!(!program.join(service).exists());
+        assert_eq!(Path::new(&operation.locations.data).is_dir(), prepared);
+        Ok(())
+    }
+    .await;
+    TEST_POINTER.with_borrow_mut(|tested| *tested = None);
+    result
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn login(
     action: &str,
     service: &Path,
@@ -344,6 +672,20 @@ fn unix_removal_under_cli(
                     .context("completed fixture receipt")?;
             assert!(receipt.closed && receipt.failure.is_none());
             assert!(!fixture.pointer.exists());
+            let authority = display_path(fixture.pointer.parent().unwrap());
+            assert!(
+                receipt.leftovers.iter().any(|item| {
+                    item.item == authority && item.reason.contains("setup ownership")
+                }),
+                "{:?}",
+                receipt.leftovers
+            );
+            let summary =
+                fs::read_to_string(fixture.pointer.with_file_name("leftovers-summary.txt"))?;
+            assert!(
+                summary.contains(&authority) && summary.contains("setup ownership"),
+                "{summary}"
+            );
             if resume_mac_login {
                 assert_eq!(fs::read_to_string(&marker)?, "absent");
                 assert!(receipt.reached(SetupPhase::LoginUnregistered));

@@ -91,6 +91,44 @@ fn scalar(value: impl serde::Serialize) -> Result<String> {
     })
 }
 
+// Placement and new removals must use their pinned payload. A newer signed
+// Mac worker can complete only the original, authenticated CLI removal.
+pub(super) fn authorize_newer_macos_removal(
+    _request: &Path,
+    mode: SetupMode,
+    _existing: Option<&Installed>,
+    owner: Option<&transaction::Owner>,
+    _image: &Path,
+) -> Result<bool> {
+    let Some(_owner) = owner.filter(|owner| {
+        mode == SetupMode::Complete && removal_copies::newer_macos_removal(&owner.active)
+    }) else {
+        return Ok(false);
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let installed = _existing
+            .filter(|installed| installed.record.locations == _owner.active.operation.locations)
+            .context("removal_ownership_unproven: no exact original installation")?;
+        removal_copies::retained_unix_removal(
+            &files::pointer_path()?,
+            &_owner.active,
+            Some(_request),
+        )?
+        .with_context(|| {
+            format!(
+                "removal_ownership_unproven: {} is not the admitted removal's retained request",
+                _request.display()
+            )
+        })?;
+        verify_signature(&installed.record.signing, &[_image])
+            .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(false)
+}
+
 pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     let raw = files::read_operation(&request.operation)?;
     let digest = files::digest_bytes(&raw);
@@ -150,7 +188,10 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     };
     let inventory = files::read_inventory(&inventory_path, operation.payload_inventory_sha256)?;
     ensure!(
-        inventory.version == VERSION,
+        inventory.version == VERSION
+            || owner
+                .as_ref()
+                .is_some_and(|owner| removal_copies::newer_macos_removal(&owner.active)),
         "recovery image/payload version mismatch"
     );
     let existing = match &owner {
@@ -158,19 +199,28 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         None => files::read_installation()?,
     };
     let own = own_image()?;
-    authorize_image(
-        &operation,
-        &inventory,
+    let mode = if plan::removes(operation.kind) {
+        SetupMode::Complete
+    } else {
+        SetupMode::Prepare
+    };
+    if !authorize_newer_macos_removal(
+        &request.operation,
+        mode,
         existing.as_ref(),
-        if plan::removes(operation.kind) {
-            SetupMode::Complete
-        } else {
-            SetupMode::Prepare
-        },
+        owner.as_ref(),
         &own.0,
-        own.1,
-        owner.is_some(),
-    )?;
+    )? {
+        authorize_image(
+            &operation,
+            &inventory,
+            existing.as_ref(),
+            mode,
+            &own.0,
+            own.1,
+            owner.is_some(),
+        )?;
+    }
     if owner.is_none() {
         transaction::Owner::kept_removal(&pointer, &operation)?;
     }

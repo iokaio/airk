@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 pub(super) const EMPTY_DEFAULT_PARENT: &str =
     "empty parent folder kept because no record proves AIRK created it";
+pub(super) const SETUP_AUTHORITY: &str =
+    "kept for setup ownership, operation history and recovery locks";
 
 const FULL_REPORT: &str = "leftovers.txt";
 const SUMMARY: &str = "leftovers-summary.txt";
@@ -108,11 +110,14 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     let mut unavailable = Vec::new();
     let mut changed_folders = Vec::new();
     let mut empty_parents = Vec::new();
+    let mut setup_records = Vec::new();
     let mut folders = BTreeMap::new();
     let mut observations = 0;
     for leftover in leftovers {
         if leftover.reason == EMPTY_DEFAULT_PARENT {
             empty_parents.push(leftover);
+        } else if leftover.reason == SETUP_AUTHORITY {
+            setup_records.push(leftover);
         } else if leftover.reason.starts_with("index storage is unavailable") {
             unavailable.push(leftover);
         } else if leftover
@@ -171,6 +176,13 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         "Empty folders kept in place",
         &empty_parents,
         FOLDER_LIMIT,
+        FOLDER_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Setup records kept for recovery",
+        &setup_records,
+        1,
         FOLDER_CHARS,
     );
     if !folders.is_empty() || observations != 0 {

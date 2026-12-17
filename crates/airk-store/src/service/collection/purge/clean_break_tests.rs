@@ -1,6 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn clean_break_purge_names_the_immutable_vector_file() -> Result<()> {
+    let fixture = fixture()?;
+    let collection = &fixture.collections[0];
+    let vector = collection
+        .slot(collection.manifest()?.active)
+        .join("vectors-1.f32");
+    fs::write(&vector, [0; 4])?;
+    let flag = |action: &str| -> Result<()> {
+        ensure!(
+            std::process::Command::new("/usr/bin/chflags")
+                .arg(action)
+                .arg(&vector)
+                .status()?
+                .success(),
+            "could not set fixture file flag"
+        );
+        Ok(())
+    };
+    flag("uchg")?;
+    let refusal = finish(&fixture, 0);
+    flag("nouchg")?;
+    let reason = format!(
+        "{:#}",
+        refusal.expect_err("immutable vector removal succeeded")
+    );
+    assert!(reason.contains(vector.to_str().unwrap()), "{reason}");
+    finish(&fixture, 0)?;
+    assert_eq!(
+        fs::read(fixture.source.join("original.txt"))?,
+        b"original source bytes"
+    );
+    Ok(())
+}
+
 #[test]
 fn clean_break_stage_refuses_foreign_root_filesystem_before_unlink() -> Result<()> {
     stage_filesystem_refusal(false)

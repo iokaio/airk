@@ -186,14 +186,18 @@ class ShellOriginalRecovery(unittest.TestCase):
 
     def test_native_removal_resume_reconciles_before_original_completion(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
-            for boundary in ['before_image_removal', 'already_closed', 'image_removed_receipt_open']:
+            boundaries = ['before_image_removal', 'already_closed', 'image_removed_receipt_open']
+            if 'macos' in wrapper:
+                boundaries.append('older_payload')
+            for boundary in boundaries:
                 with self.subTest(wrapper=wrapper, boundary=boundary), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     completed = boundary == 'already_closed'
                     image_removed = boundary == 'image_removed_receipt_open'
+                    inventory_digest = ('6' if boundary == 'older_payload' else '5') * 64
                     original=b'opaque original removal request\n'
                     (root / 'operation-request.json').write_bytes(original)
-                    fields={'kind':'uninstall', 'requested-by':'airkctl', 'inventory-sha256':'5'*64,
+                    fields={'kind':'uninstall', 'requested-by':'airkctl', 'inventory-sha256':inventory_digest,
                             'wrapper-lease-held':'true', 'completion-required':'false' if completed else 'true'}
                     fields.update({role:'/original/'+role for role in ['program','data','state','cache','logs']})
                     for name,value in fields.items(): (root / name).write_text(value, encoding='utf-8', newline='')

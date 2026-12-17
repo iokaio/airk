@@ -509,7 +509,9 @@ impl Collection {
                         })
                         .take(64)
                     {
-                        fs::remove_file(file)?;
+                        fs::remove_file(file).with_context(|| {
+                            format!("remove owned index file {}", file.display())
+                        })?;
                     }
                     if files.len() > 64 {
                         return Ok(false);
@@ -549,7 +551,8 @@ impl Collection {
                     })
                     .collect();
                 for file in ordinary.iter().take(4096) {
-                    fs::remove_file(file)?;
+                    fs::remove_file(file)
+                        .with_context(|| format!("remove owned index file {}", file.display()))?;
                 }
                 // The inventory's extra entry is a continuation sentinel. Keep
                 // it even when the preserved owner reduces the deletion count.

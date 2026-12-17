@@ -20,19 +20,144 @@ fn folder(pointer: &Path, operation_id: Incarnation) -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-pub(super) fn retained_unix_command(
+pub(super) struct RetainedUnixRemoval {
+    pub request: PathBuf,
+    pub image: PathBuf,
+}
+
+/// A newer Mac installer can act for the saved removal, under the original
+/// Developer ID and exact active owner. Other platforms keep the pinned-image path.
+pub(super) fn newer_macos_removal(active: &ActiveSetup) -> bool {
+    use airk_installer::runtime_install::state_contract::release_version;
+
+    let Target::Remove { installation } = &active.target else {
+        return false;
+    };
+    cfg!(target_os = "macos")
+        && active.operation.requested_by == "airkctl"
+        && installation.record.installed_by.installer == Installer::Dmg
+        && matches!(installation.record.signing, Signing::Macos { .. })
+        && matches!(
+            (release_version(setup_version()), release_version(&installation.record.version)),
+            (Ok(current), Ok(old)) if current > old
+        )
+}
+
+#[cfg(unix)]
+fn read_recovery_record(
+    custody: &OpenedDirectory,
+    folder: &Path,
+    name: &str,
+    limit: usize,
+) -> Result<Option<Vec<u8>>> {
+    use std::{io::Read, os::unix::fs::MetadataExt};
+
+    let path = folder.join(name);
+    let read = || -> Result<Option<Vec<u8>>> {
+        let file = match custody.open_file(OsStr::new(name)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = file.metadata()?;
+        airk_ipc::endpoint::require_private_metadata_handle(&file).with_context(|| format!(
+            "expected a regular owner-private record with mode 0600 and one link (UID {}, mode {:04o}, links {})",
+            metadata.uid(), metadata.mode() & 0o7777, metadata.nlink()
+        ))?;
+        #[cfg(target_os = "macos")]
+        airk_ipc::endpoint::require_no_granting_acl(&file)?;
+        ensure!(metadata.len() <= limit as u64, "record exceeds byte limit");
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= limit, "record exceeds byte limit");
+        Ok(Some(bytes))
+    };
+    read().with_context(|| format!("retained removal record {}", path.display()))
+}
+
+#[cfg(unix)]
+fn verify_recovery_executable(
+    custody: &OpenedDirectory,
+    folder: &Path,
+    executable: &airk_core::install_record::Executable,
+) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+
+    let relative = Path::new(&executable.path);
+    let image = folder.join("recovery-program").join(relative);
+    let verify = || -> Result<()> {
+        let mut parent = custody.open_child(OsStr::new("recovery-program"))?;
+        airk_ipc::endpoint::require_private_directory_handle(parent.as_file())?;
+        for component in relative
+            .parent()
+            .context("retained service parent missing")?
+        {
+            parent = parent.open_child(component)?;
+            airk_ipc::endpoint::require_private_directory_handle(parent.as_file())?;
+        }
+        let source = parent.open_file(
+            relative
+                .file_name()
+                .context("retained service name missing")?,
+        )?;
+        let meta = source.metadata()?;
+        // SAFETY: geteuid has no pointer arguments or failure mode.
+        let uid = unsafe { libc::geteuid() };
+        ensure!(meta.is_file(), "not a regular executable");
+        ensure!(
+            meta.uid() == uid,
+            "foreign owner UID {} (expected {uid})",
+            meta.uid()
+        );
+        ensure!(
+            meta.nlink() == 1,
+            "expected one link, found {}",
+            meta.nlink()
+        );
+        ensure!(
+            meta.mode() & 0o7022 == 0 && meta.mode() & 0o100 != 0,
+            "mode {:04o} must grant owner execution without special bits or foreign writes",
+            meta.mode() & 0o7777
+        );
+        #[cfg(target_os = "macos")]
+        {
+            for ancestor in parent
+                .ancestor_files()
+                .chain(std::iter::once(parent.as_file()))
+            {
+                airk_ipc::endpoint::require_no_granting_acl(ancestor)?;
+            }
+            airk_ipc::endpoint::require_no_granting_acl(&source)?;
+        }
+        ensure!(
+            meta.len() == executable.bytes
+                && files::digest_open_file(source)? == (executable.sha256, executable.bytes),
+            "bytes differ from the original installation"
+        );
+        Ok(())
+    };
+    verify().with_context(|| format!("retained removal executable {}", image.display()))?;
+    Ok(image)
+}
+
+#[cfg(unix)]
+pub(super) fn retained_unix_removal(
     pointer: &Path,
     active: &ActiveSetup,
-) -> Result<Option<String>> {
+    requested: Option<&Path>,
+) -> Result<Option<RetainedUnixRemoval>> {
     use airk_core::install_record::{
-        MAX_SETUP_OPERATION_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
+        MAX_POINTER_BYTES, MAX_RECORD_BYTES, MAX_SETUP_OPERATION_BYTES,
+        payload_inventory::MAX_INVENTORY_BYTES,
+        setup_recovery::active::{EXPECTED_POINTER_FILE, EXPECTED_RECORD_FILE},
     };
 
     let Target::Remove { installation } = &active.target else {
         return Ok(None);
     };
     let operation = &active.operation;
-    if operation.requested_by != "airkctl" || active.stage == Stage::Settled {
+    if operation.requested_by != "airkctl" || active.stage == Stage::Settled && requested.is_none()
+    {
         return Ok(None);
     }
     let durable = folder(pointer, operation.operation_id)?;
@@ -42,30 +167,62 @@ pub(super) fn retained_unix_command(
             .context("removal recovery folder name missing")?,
     );
     for folder in [durable, temporary] {
+        if requested.is_some_and(|path| path.parent() != Some(folder.as_path())) {
+            continue;
+        }
         let custody = match OpenedDirectory::open(&folder) {
             Ok(custody) => custody,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("retained removal folder {}", folder.display()));
+            }
         };
-        airk_ipc::endpoint::require_private_directory_handle(custody.as_file())?;
+        airk_ipc::endpoint::require_private_directory_handle(custody.as_file()).with_context(
+            || {
+                format!(
+                    "retained removal folder {} must be owner-private",
+                    folder.display()
+                )
+            },
+        )?;
+        #[cfg(target_os = "macos")]
+        airk_ipc::endpoint::require_no_granting_acl(custody.as_file())
+            .with_context(|| format!("retained removal folder {}", folder.display()))?;
         let mut request = None;
         for name in ["operation-request.json", "operation.json"] {
             if let Some(bytes) =
-                private_record::read_private_at(&custody, name, MAX_SETUP_OPERATION_BYTES)?
+                read_recovery_record(&custody, &folder, name, MAX_SETUP_OPERATION_BYTES)?
             {
+                let path = folder.join(name);
                 ensure!(
                     files::digest_bytes(&bytes) == active.operation_sha256
                         && SetupOperation::decode(&bytes, active.admitted_unix_ms)
                             .is_ok_and(|saved| saved == *operation),
-                    "retained removal request changed"
+                    "retained removal request {} differs from the admitted operation",
+                    path.display()
                 );
-                request.get_or_insert_with(|| folder.join(name));
+                if requested.is_none_or(|requested| requested == path) {
+                    request.get_or_insert(path);
+                }
             }
         }
-        let request = request.context("retained removal request missing")?;
-        let raw = private_record::read_private_at(&custody, INVENTORY_FILE, MAX_INVENTORY_BYTES)?
-            .context("retained removal inventory missing")?;
-        let inventory = PayloadInventory::decode(&raw, operation.payload_inventory_sha256)?;
+        let request = request.with_context(|| {
+            format!(
+                "no matching saved operation.json or operation-request.json in {}",
+                folder.display()
+            )
+        })?;
+        let inventory_path = folder.join(INVENTORY_FILE);
+        let raw = read_recovery_record(&custody, &folder, INVENTORY_FILE, MAX_INVENTORY_BYTES)?
+            .with_context(|| {
+                format!(
+                    "retained removal inventory {} is missing",
+                    inventory_path.display()
+                )
+            })?;
+        let inventory = PayloadInventory::decode(&raw, operation.payload_inventory_sha256)
+            .with_context(|| format!("retained removal inventory {}", inventory_path.display()))?;
         let record = &installation.record;
         let executable = &record.executables.airk;
         ensure!(
@@ -77,31 +234,60 @@ pub(super) fn retained_unix_command(
                     .get(&executable.path)
                     .is_some_and(|entry| entry.bytes == executable.bytes
                         && entry.sha256 == executable.sha256),
-            "retained removal inventory differs from the installation"
+            "retained removal inventory {} differs from the installation",
+            inventory_path.display()
         );
-        let image = folder.join("recovery-program").join(&executable.path);
-        let parent =
-            OpenedDirectory::open(image.parent().context("retained service parent missing")?)?;
-        airk_ipc::endpoint::require_private_directory_handle(parent.as_file())?;
-        let source =
-            parent.open_file(image.file_name().context("retained service name missing")?)?;
-        airk_ipc::endpoint::require_private_metadata_handle(&source)?;
-        ensure!(
-            files::digest_open_file(source)? == (executable.sha256, executable.bytes),
-            "retained removal image changed"
-        );
-        let quote = |path: &Path| {
-            path.to_str()
-                .map(Setup::posix_quote)
-                .context("non-UTF-8 recovery path")
+        if newer_macos_removal(active) {
+            for (name, limit, expected) in [
+                (
+                    EXPECTED_POINTER_FILE,
+                    MAX_POINTER_BYTES,
+                    canonical(&installation.pointer),
+                ),
+                (EXPECTED_RECORD_FILE, MAX_RECORD_BYTES, canonical(record)),
+            ] {
+                ensure!(
+                    read_recovery_record(&custody, &folder, name, limit)?.as_deref()
+                        == Some(expected.as_slice()),
+                    "retained removal snapshot {} differs from the admitted installation",
+                    folder.join(name).display()
+                );
+            }
+        }
+        let image = if active.stage == Stage::Settled {
+            // Settlement may already have pruned the old recovery payload.
+            folder.join("recovery-program").join(&executable.path)
+        } else {
+            verify_recovery_executable(&custody, &folder, executable)?
         };
-        return Ok(Some(format!(
-            "{} __airk_role setup --operation {}",
-            quote(&image)?,
-            quote(&request)?
-        )));
+        return Ok(Some(RetainedUnixRemoval { request, image }));
     }
     Ok(None)
+}
+
+#[cfg(unix)]
+pub(super) fn retained_unix_command(
+    pointer: &Path,
+    active: &ActiveSetup,
+) -> Result<Option<String>> {
+    let Some(retained) = retained_unix_removal(pointer, active, None)? else {
+        return Ok(None);
+    };
+    let quote = |path: &Path| {
+        path.to_str()
+            .map(Setup::posix_quote)
+            .context("non-UTF-8 recovery path")
+    };
+    let request = quote(&retained.request)?;
+    let command = if newer_macos_removal(active) {
+        format!("'./Install AIRK.command' --resume {request}")
+    } else {
+        format!(
+            "{} __airk_role setup --operation {request}",
+            quote(&retained.image)?
+        )
+    };
+    Ok(Some(command))
 }
 
 pub(super) fn prune(pointer: &Path, operation: &SetupOperation) -> Result<Option<Leftover>> {

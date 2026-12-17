@@ -1148,6 +1148,8 @@ fn failed_prepared_unix_replacement_refuses_foreign_operation_takeover() -> Resu
 #[cfg(unix)]
 #[test]
 fn unfinished_legacy_unix_removal_names_the_exact_saved_image_and_request() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
     let mut f = fixture(false)?;
     let record = &mut f.original.record;
     record.version = "1.9.0".into();
@@ -1176,6 +1178,7 @@ fn unfinished_legacy_unix_removal_names_the_exact_saved_image_and_request() -> R
         .join(&record.executables.airk.path);
     airk_ipc::endpoint::prepare_root(executable.parent().unwrap())?;
     write(&executable, b"old setup image")?;
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
     let inventory = serde_json::to_vec(&json!({
         "schema": "airk-service-payload/1",
         "version": "1.9.0",
@@ -1212,8 +1215,11 @@ fn unfinished_legacy_unix_removal_names_the_exact_saved_image_and_request() -> R
         original.display()
     );
     assert!(owner.unfinished_guidance().contains(&command));
-    write(&executable, b"changed image")?;
-    assert!(!owner.unfinished_guidance().contains(&command));
+    fs::write(&executable, b"changed image")?;
+    let guidance = owner.unfinished_guidance();
+    assert!(!guidance.contains(&command));
+    assert!(guidance.contains(&executable.display().to_string()));
+    assert!(guidance.contains("bytes differ from the original installation"));
     Ok(())
 }
 
