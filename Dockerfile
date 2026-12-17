@@ -331,6 +331,7 @@ COPY fixtures/split/i3/local_trust_cases.json ./fixtures/split/i3/local_trust_ca
 COPY fixtures/split/i3/workbench_route_cases.json ./fixtures/split/i3/workbench_route_cases.json
 COPY fixtures/split/i3/project_disposition_cases.json ./fixtures/split/i3/project_disposition_cases.json
 COPY fixtures/split/i3/scoped_logs.json ./fixtures/split/i3/scoped_logs.json
+COPY fixtures/split/i3/stale_review_answers.json ./fixtures/split/i3/stale_review_answers.json
 COPY fixtures/split/i3/workbench_event_cases.json ./fixtures/split/i3/workbench_event_cases.json
 COPY fixtures/split/i4/i4_records_2.json ./fixtures/split/i4/i4_records_2.json
 COPY fixtures/split/i4/inno_handoff_2.json ./fixtures/split/i4/inno_handoff_2.json

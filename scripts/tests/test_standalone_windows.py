@@ -133,12 +133,26 @@ class WindowsInstallerContracts(unittest.TestCase):
         add = script[script.index("procedure AddOwnedUserPath;"):script.index("procedure RemoveOwnedUserPath;")]
         manual = add[add.index("else if HasPathEntry(Before, Entry)"):add.index("SetArrayLength(Lines, 6)")]
         self.assertIn("Exit;", manual)
-        self.assertLess(add.index("Lines[1] := 'pending'"), add.index("WriteUserPath("))
-        self.assertLess(add.index("WriteUserPath("), add.index("Lines[1] := 'owned'"))
+        # A pending receipt may become owned without a write only when the PATH
+        # already equals its exact recorded result.
+        resumed, written = add.split("SetArrayLength(Lines, 6)")
+        self.assertEqual(resumed.count("Lines[1] := 'owned'"), 1)
+        self.assertLess(resumed.index("else if HadValue and (Before = Lines[5]) then begin"), resumed.index("Lines[1] := 'owned'"))
+        self.assertNotIn("WriteUserPath(", resumed)
+        self.assertLess(written.index("Lines[1] := 'pending'"), written.index("WriteUserPath("))
+        self.assertLess(written.index("WriteUserPath("), written.index("Lines[1] := 'owned'"))
         start = script.index("procedure RemoveOwnedUserPath;")
         remove = script[start:script.index("function InstalledBinary", start)]
         self.assertIn("(Lines[3] = '0') and (Kept = 0)", remove)
-        self.assertLess(remove.index("Lines[1] <> 'owned'"), remove.index("WriteUserPath("))
+        # An interrupted update counts only when the PATH still equals one of its
+        # two exact recorded values. Anything else is refused before any write.
+        pending = remove[remove.index("if Lines[1] = 'pending' then begin"):remove.index("Parts := PathParts(Before);")]
+        unapplied, applied = pending.split("if (not HadValue) or (Before <> Lines[5]) then")
+        self.assertIn("if (Before = Lines[4]) and (HadValue = (Lines[3] = '1')) then begin", unapplied)
+        self.assertIn("Exit;", unapplied)
+        self.assertIn("RaiseException(", applied)
+        self.assertLess(remove.index("CheckOwnedUserPathRemoval;"), remove.index("WriteUserPath("))
+        self.assertLess(remove.index("Parts := PathParts(Before);"), remove.index("WriteUserPath("))
         self.assertLess(remove.index("ExactCount <> 1"), remove.index("WriteUserPath("))
         self.assertIn("manually edited entries were preserved", remove)
 
