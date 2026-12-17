@@ -1863,6 +1863,74 @@ begin
     Choice + '?' + #13#10 + #13#10 + 'Your source files stay in place.', mbConfirmation, MB_YESNO) = IDYES;
 end;
 
+function PowerShellLiteral(const Value: String): String;
+var
+  I: Integer;
+begin
+  Result := #39;
+  for I := 1 to Length(Value) do begin
+    Result := Result + Value[I];
+    if (Value[I] = #39) or (Value[I] = #8216) or (Value[I] = #8217) or
+      (Value[I] = #8218) or (Value[I] = #8219) then
+      Result := Result + Value[I];
+  end;
+  Result := Result + #39;
+end;
+
+function UninstallRecoveryCommand(const Uninstaller, Operation, Image: String): String;
+begin
+  Result := '& ' + PowerShellLiteral(Uninstaller) + ' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ' +
+    PowerShellLiteral('/AIRKOPERATION=' + Operation) + ' ' +
+    PowerShellLiteral('/AIRKRECOVERYIMAGE=' + Image);
+end;
+
+procedure DiscardCancelledUninstallLeaves(const Folder: String);
+var
+  Entry: TFindRec;
+  Path: String;
+begin
+  if (GetFileAttributesW(Folder) and $410) <> $10 then Exit;
+  if not FindFirst(Folder + '\*', Entry) then Exit;
+  try
+    repeat
+      if (Entry.Attributes and $410) = 0 then begin
+        Path := Folder + '\' + Entry.Name;
+        if (GetFileAttributesW(Path) and $410) = 0 then
+          DeleteFile(Path);
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+procedure DiscardCancelledUninstallFolder;
+var
+  Entry: TFindRec;
+  Folder: String;
+begin
+  if PrivateFolder = '' then Exit;
+  ReleaseWrapperLease;
+  if (GetFileAttributesW(PrivateFolder) and $410) <> $10 then Exit;
+  if FindFirst(PrivateFolder + '\*', Entry) then begin
+    try
+      repeat
+        if IsRecoveryFolder(Entry, 'airk-setup-') or
+          ((Entry.Name = 'recovery-projection') and ((Entry.Attributes and $410) = $10)) then begin
+          Folder := PrivateFolder + '\' + Entry.Name;
+          DiscardCancelledUninstallLeaves(Folder);
+          if (GetFileAttributesW(Folder) and $410) = $10 then RemoveDir(Folder);
+        end;
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  DiscardCancelledUninstallLeaves(PrivateFolder);
+  if not RemoveDir(PrivateFolder) then
+    Log('AIRK kept files it could not discard from its cancelled uninstall folder: ' + PrivateFolder);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine, Field: String;
@@ -1991,12 +2059,16 @@ begin
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
-      if Cancelled then Abort;
+      if Cancelled then begin
+        DiscardCancelledUninstallFolder;
+        Abort;
+      end;
       Failure := GetExceptionMessage;
       if RemovalMayNeedResume and (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
-        Failure := Failure + #13#10 + #13#10 + 'Preserve the original uninstaller EXE and DAT. Resume with:' + #13#10 +
-          '"' + ExpandConstant('{uninstallexe}') + '" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' +
-          RecoveryUninstallRequest(Operation) + '" /AIRKRECOVERYIMAGE="' + Image + '"';
+        Failure := Failure + #13#10 + #13#10 +
+          'Preserve the original uninstaller EXE and DAT. Start the AIRK uninstaller again to continue the saved removal.' +
+          #13#10 + 'You can also run this command in PowerShell. Wait until it finishes before running Setup again.' +
+          #13#10 + UninstallRecoveryCommand(ExpandConstant('{uninstallexe}'), RecoveryUninstallRequest(Operation), Image);
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + Failure + #10), False);
       Log(Failure);

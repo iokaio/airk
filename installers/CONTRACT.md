@@ -74,7 +74,9 @@ handoff and empty directories identified by the original verified inventory,
 without reset consent. Foreign content or missing custody blocks reuse, and
 both installer modes lead with the location or custody problem.
 A settled purge removes the verified original data, cache and log folders
-when empty. Linux and macOS also remove verified empty program directories.
+when empty. Linux and macOS also remove verified empty program directories
+that the inventory names, that belong to the user and that forbid group and
+other writes.
 If the directories contain preserved files, the result names those files.
 The result also names the state setup folder that retains the receipts and
 program inventories used to verify the original installation and removal.
@@ -172,7 +174,10 @@ folder, stock uninstall commands, a missing uninstaller and no subkeys.
 
 Partial failure retains the original request, full native recovery runtime,
 uninstaller files and wrapper diagnostic. Once native removal may have started,
-the uninstaller prints the command to resume the original inputs. A native
+starting the uninstaller again continues the saved request. The uninstaller
+also prints the PowerShell command with its original inputs. Declining the
+saved choice or cancelling a new choice discards the wrapper's new private
+copy and leaves the original request intact. A native
 `removal_not_started` refusal displays its guidance without offering a resume.
 The CLI admission path reports that refusal without claiming an unknown result.
 The shell and disk image wrappers show the native removal diagnostic on

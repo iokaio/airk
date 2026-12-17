@@ -15856,3 +15856,34 @@ Mac Neo targeted regressions reproduced the descriptor, lock, login observation,
 The installed 1.9.6 run added F12–F15. CLI uninstall leaves the Inno pair free during native admission, rechecks the pair for the fresh or resumed launch, and releases its pins after creating the suspended uninstaller. A cancelled interactive continuation stops at a confirmation of the verified saved choice. The first uninstall still offers Keep by default. Session refusals list the process before the VS Code guidance, and static recovery dialogs explain how to copy the command. A Unix purge also removes verified empty roots and their owned program directories. It reports the setup records retained under state.
 
 The Mac retry fixture lets an open advisory stop purge after other owned storage is already gone, then releases it and verifies completion while preserving both source trees. The catalog refuses to register the source inside another project's data root. The Mac setup suite passed 101 tests and the installer source suite passed 36 with nine skipped. The native Windows sharing, saved-choice and signed-wrapper journeys and the WSL runs still await the coordinator's installed-test go-ahead.
+
+### Independent review correction for the 1.9.7 candidate
+
+The decision 143 correction keeps Unix CLI removal synchronous. The native
+role checks the direct parent's same-user installed client image during the
+session scan, and an unrelated process running that image still prevents
+removal. Windows admission ends before the drain and the CLI dispatches
+Inno without waiting for its final result. If no receipt appears, the CLI
+now explains how to continue. A resumed purge reopens the original pinned
+state and uses the catalog after pointer removal. It keeps the catalog until
+registered storage disposal has succeeded and reports paths whose ownership
+cannot be verified. Windows preflight reconstructs the alias note using the
+same native path spelling as installation and removal.
+
+Unix removes verified empty program subfolders that belong to the user and
+forbid group and other writes, including ordinary installer modes. A name
+that cannot be verified is retained and reported. Windows uninstaller
+recovery uses the PowerShell form of the command. Cancel or No discards only
+the wrapper's new private files. The Keep refusal explains that removing the
+original state folder starts fresh and loses the saved settings.
+
+The Mac subprocess fixture reproduced the waiting CLI deadlock and exercised
+successful removal and refusal of a second open client after the change.
+The Windows purge fixture stopped after pointer removal when an advisory was
+held and reproduced the retained index storage on retry. It checks catalog
+retention before the
+retry and source preservation through successful storage disposal. The
+private report at `artifacts/installed-faults/report.md` records exact test
+results, the deferred review observations and proof limits. The original
+Ubuntu validation also reproduced an independent Workbench PTY fixture
+failure on `http_endpoint`. It remains outside setup scope.

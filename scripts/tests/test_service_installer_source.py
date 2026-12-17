@@ -276,6 +276,31 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("MsgBox(RecoveryDialogText(Text", text)
         self.assertIn("MsgBox(RecoveryDialogText(Failure)", text)
 
+    def test_uninstall_recovery_dialog_offers_the_powershell_form_and_plain_restart(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        failure = uninstall[uninstall.index("Failure := GetExceptionMessage;"):]
+        self.assertIn("Start the AIRK uninstaller again to continue the saved removal.", failure)
+        self.assertIn("UninstallRecoveryCommand(", failure)
+        command = text[text.index("function UninstallRecoveryCommand"):text.index("procedure CurUninstallStepChanged")]
+        self.assertIn("'& ' + PowerShellLiteral(Uninstaller)", command)
+        self.assertIn("PowerShellLiteral('/AIRKOPERATION=' + Operation)", command)
+        self.assertIn("PowerShellLiteral('/AIRKRECOVERYIMAGE=' + Image)", command)
+        for codepoint in (8216, 8217, 8218, 8219):
+            self.assertIn(f"#{codepoint}", text)
+
+    def test_cancelled_uninstall_discards_only_its_own_private_folder(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        cancellation = uninstall[uninstall.index("if Cancelled then"):uninstall.index("Failure := GetExceptionMessage;")]
+        self.assertIn("DiscardCancelledUninstallFolder;", cancellation)
+        self.assertIn("Abort;", cancellation)
+        self.assertNotIn("RecoveryUninstallRequest", cancellation)
+        disposal = text[text.index("procedure DiscardCancelledUninstallFolder"):text.index("procedure CurUninstallStepChanged")]
+        self.assertIn("if PrivateFolder = '' then Exit;", disposal)
+        self.assertNotIn("SetupPrivateFolder", disposal)
+        self.assertNotIn("RetainedUninstallInventory", disposal)
+
     def test_same_package_setup_discovers_original_operation_before_placement(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
@@ -835,6 +860,78 @@ end;
             self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
             self.assertTrue(report.is_file(), "compiled recovery or registration check failed")
             self.assertEqual(report.read_text(encoding="utf-8"), "passed")
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
+                         "requires the pinned Windows fixture compiler")
+    def test_compiled_cancelled_removal_cleanup_and_powershell_command(self):
+        iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
+        self.harness.inno_setup.compiler_identity(iscc)
+        text = SCRIPT.read_text(encoding="utf-8")
+        helpers = text[text.index("function PowerShellLiteral"):text.index("procedure CurUninstallStepChanged")]
+        attributes = text[text.index("function GetFileAttributesW"):text.index("function ", text.index("function GetFileAttributesW") + 1)]
+        match_folder = text[text.index("function IsRecoveryFolder"):text.index("function MatchesUninstallDigest")]
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            scratch = root / ("airk-setup-recovery-" + "1" * 32)
+            original = root / ("airk-setup-recovery-" + "2" * 32)
+            operation = scratch / ("airk-setup-" + "3" * 32)
+            projection = scratch / "recovery-projection"
+            operation.mkdir(parents=True)
+            projection.mkdir()
+            original.mkdir()
+            for path in [scratch / "airk-setup.exe", operation / "operation.json",
+                         projection / "operation-request.json", original / "airk-setup.exe"]:
+                path.write_bytes(b"fixture")
+            report = root / "result.txt"
+            script = root / "cancel-probe.iss"
+            script.write_text(f"""
+[Setup]
+AppName=AIRK inert cancellation probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=lowest
+OutputDir={root}
+OutputBaseFilename=cancel-probe
+[Code]
+var
+  PrivateFolder: String;
+{attributes}
+{match_folder}
+procedure ReleaseWrapperLease;
+begin
+end;
+{helpers}
+function InitializeSetup: Boolean;
+var
+  Command: String;
+begin
+  Result := False;
+  PrivateFolder := '{scratch}';
+  DiscardCancelledUninstallFolder;
+  if DirExists('{scratch}') or not FileExists('{original / "airk-setup.exe"}') then Exit;
+  Command := UninstallRecoveryCommand('C:\\room' + #39 + 's\\unins000.exe',
+    'C:\\left' + #8216 + #8217 + 'hand\\operation.json',
+    'C:\\image' + #8218 + #8219 + 'path\\airk-setup.exe');
+  SaveStringToFile('{report}', Utf8Encode(Command), False);
+end;
+""", encoding="utf-8-sig")
+            compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
+            self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
+            image = root / "cancel-probe.exe"
+            command = self.harness.fixture_command(root, image, [])
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
+            self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+            self.assertEqual(
+                report.read_text(encoding="utf-8"),
+                r"& 'C:\room''s\unins000.exe' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+                r" '/AIRKOPERATION=C:\left‘‘’’hand\operation.json'"
+                r" '/AIRKRECOVERYIMAGE=C:\image‚‚‛‛path\airk-setup.exe'",
+            )
+            self.assertFalse(scratch.exists())
+            self.assertEqual((original / "airk-setup.exe").read_bytes(), b"fixture")
 
     def test_fresh_and_recovery_launches_require_silent_flags_and_refuse_ambient_paths(self):
         with tempfile.TemporaryDirectory() as directory:
