@@ -1605,7 +1605,7 @@ async fn windows_wrapper_lifecycle_with_alias_and_mixed_index_history() -> Resul
     let root = airk_process::directory::OpenedDirectory::open(journey.program())?;
     let home = home().context("fixture home")?;
     let cli = plan::program_file(
-        &journey.program(),
+        journey.program(),
         &installed.record.executables.airkctl.path,
     );
     let id = installed.record.install_id;
@@ -1723,7 +1723,7 @@ async fn inno_uninstall_accepts_the_receipted_alias_and_note() -> Result<()> {
             .install(&journey.operation(210, OperationKind::Install))
             .await?;
         let target = plan::program_file(
-            &journey.program(),
+            journey.program(),
             &installed.record.executables.airkctl.path,
         );
         let program = airk_process::directory::OpenedDirectory::open(journey.program())?;
