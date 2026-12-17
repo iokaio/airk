@@ -8,6 +8,7 @@ const vscode = require('vscode');
 const { version } = require('./package.json');
 const { AirkctlSession, MAX_RESPONSE_FRAME_BYTES } = require('./out/airkctl/session.js');
 const { fixtureFrames } = require('./verify-workbench-fixture-frames.cjs');
+const { spawnBounded } = require('./out/airkctl/runner.js');
 const { AirkctlExplorerHost } = require('./out/airkctl/features/explorerHost.js');
 const { registerWorkbenchVscode } = require('./out/workbench/index.js');
 const { registerManagementVscode } = require('./out/management/index.js');
@@ -65,6 +66,17 @@ async function activate(context, phase) {
     state: { kind: 'ready', version, capabilities: session.hello.capabilities },
     installation: { airkctl: client, pointer, record, identity: pointer.install_id },
     onDidChangeState: stateChanges.event,
+    async oneShotJson(argv, request) {
+      assert.deepEqual(argv, ['records', 'owner']);
+      const input = JSON.parse(request.input);
+      assert.equal(input.action, 'trail_sessions');
+      const result = await spawnBounded(client, ['--service-runtime-dir', control, ...argv, '--output', 'json'], {
+        cwd: folder.uri.fsPath, env: process.env, input: request.input,
+        timeoutMs: request.timeoutMs, maxStdout: 1024 * 1024, maxStderr: 64 * 1024,
+      });
+      assert.equal(result.exitCode, 0, result.stderr.toString('utf8'));
+      return JSON.parse(result.stdout.toString('utf8'));
+    },
     async oneShot(argv, request) {
       const result = await session.invoke(argv, { stdin: request.input });
       if (process.env.AIRK_VERIFY_FINAL_CONTROLS === '1' && argv[0] === 'result'

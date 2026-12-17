@@ -258,6 +258,7 @@ values with the real responses captured by DevTools. The editor driver starts
 a private Code profile and loads the compiled Workbench in an isolated
 development extension. It binds to the fixture's native CLI, publishes the
 admitted scope to the renderer and drives the editor's own export dialogs.
+For the recorded-session check, set `AIRK_WORKBENCH_SWEEP=activity`. The native fixture seeds a visible turn and the extension checks its agent, date and opened activity in the private Code host.
 The editor driver cancels delivery so the run leaves the desktop clipboard
 unchanged. Close and verify the process trees and remove the disposable
 source-scratch child after each runner exits.

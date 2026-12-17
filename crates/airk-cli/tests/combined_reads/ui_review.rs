@@ -27,8 +27,10 @@ fn capture_ui_review() -> Result<()> {
         )
         .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
         let mut driver = fixture_child_command(node);
-        if host_controls {
-            use airk_core::workbench_records::{Gap, GapKind, TrailEvent};
+        let editor_activity = std::env::var("AIRK_WORKBENCH_SWEEP")
+            .is_ok_and(|modes| modes.split(',').any(|mode| mode == "activity"));
+        if host_controls || editor_activity {
+            use airk_core::workbench_records::{Client, Gap, GapKind, TrailEvent};
             use airk_service::workbench_records::{RecordScope, WriteResult, bind};
             let owner = bind(&installed.control)?;
             let index = fixture.indexes[2];
@@ -39,6 +41,15 @@ fn capture_ui_review() -> Result<()> {
             for (position, row) in fixture.lines().take(2).enumerate() {
                 let mut event = TrailEvent::decode(row.as_bytes())?.draft();
                 event.index_id = index;
+                if editor_activity {
+                    event.witness.client = Some(Client::Codex);
+                    if position == 0 {
+                        driver.env(
+                            "AIRK_VERIFY_TRAIL_STARTED_MS",
+                            event.observed_at_ms.to_string(),
+                        );
+                    }
+                }
                 if position == 0 {
                     event.gaps.push(Gap {
                         kind: GapKind::CaptureTruncated,
