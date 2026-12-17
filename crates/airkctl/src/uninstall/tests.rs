@@ -9,7 +9,7 @@ const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_records_2.jso
 fn unix_uninstall_reports_the_native_process_failure() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let request = root.join("operation.json");
+    let request = root.join("saved removal's operation.json");
     let receipt = root.join("receipt.json");
     let operation = operation(
         &verified(),
@@ -18,9 +18,32 @@ fn unix_uninstall_reports_the_native_process_failure() {
         1_800_000_000_000,
         IndexDeletion::Purge,
     );
-    let started = spawn_setup(Path::new("/usr/bin/false"), &request).unwrap();
-    let result = started.finish(&operation, &request, &receipt).unwrap_err();
-    assert!(result.message.contains("exit status: 1"), "{result:?}");
+    use std::os::unix::fs::PermissionsExt;
+    let interrupted = root.join("interrupted-removal");
+    std::fs::write(&interrupted, b"#!/bin/sh\nkill -KILL $$\n").unwrap();
+    std::fs::set_permissions(&interrupted, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let wrapper = if cfg!(target_os = "macos") {
+        "'./Install AIRK.command'"
+    } else {
+        "./install.sh"
+    };
+    let command = format!(
+        "{wrapper} --resume '{}/saved removal'\\''s operation.json'",
+        root.display()
+    );
+    for (image, status) in [
+        (Path::new("/usr/bin/false"), "exit status: 1"),
+        (interrupted.as_path(), "signal: 9"),
+    ] {
+        let started = spawn_setup(image, &request).unwrap();
+        let result = started.finish(&operation, &request, &receipt).unwrap_err();
+        assert!(result.message.contains(status), "{result:?}");
+        assert!(
+            result.message.contains("matching AIRK installer"),
+            "{result:?}"
+        );
+        assert!(result.message.contains(&command), "{result:?}");
+    }
 }
 
 pub(super) fn verified() -> Verified {

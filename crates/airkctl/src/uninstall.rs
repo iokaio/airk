@@ -150,6 +150,19 @@ impl RemovalProcess {
                         || format!("native uninstall failed: {status}"),
                         |text| text.trim().into(),
                     );
+                    let message = if let Some(path) = _request.to_str() {
+                        let wrapper = if cfg!(target_os = "macos") {
+                            "'./Install AIRK.command'"
+                        } else {
+                            "./install.sh"
+                        };
+                        let quoted = path.replace('\'', "'\\''");
+                        format!(
+                            "{message}\nRun this from the matching AIRK installer folder.\n{wrapper} --resume '{quoted}'"
+                        )
+                    } else {
+                        message
+                    };
                     return Err(recovery_error(failed(message), _request));
                 }
                 confirm_removal_receipt(_operation, _receipt)
