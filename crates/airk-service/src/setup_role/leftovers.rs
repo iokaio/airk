@@ -5,6 +5,9 @@ use super::{Leftover, display_path, files};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fmt::Write, path::Path};
 
+pub(super) const EMPTY_DEFAULT_PARENT: &str =
+    "empty parent folder kept because no record proves AIRK created it";
+
 const FULL_REPORT: &str = "leftovers.txt";
 const SUMMARY: &str = "leftovers-summary.txt";
 const REPORT_UNAVAILABLE: &str = "AIRK could not write leftovers.txt.";
@@ -65,7 +68,13 @@ fn is_layout_control(ch: char) -> bool {
         || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usize) {
+fn write_items(
+    text: &mut String,
+    heading: &str,
+    items: &[&Leftover],
+    limit: usize,
+    path_chars: usize,
+) {
     if items.is_empty() {
         return;
     }
@@ -79,7 +88,7 @@ fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usi
         let _ = writeln!(
             text,
             "  - {}{restart} — {}",
-            one_line(&display_path(Path::new(&leftover.item)), ITEM_CHARS),
+            one_line(&display_path(Path::new(&leftover.item)), path_chars),
             one_line(&leftover.reason, REASON_CHARS)
         );
     }
@@ -88,8 +97,7 @@ fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usi
     }
 }
 
-/// Human summary for both planning and completion. The three capped sections
-/// and capped fields bound each section independently.
+/// A bounded human summary for both planning and completion.
 pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Option<String> {
     if leftovers.is_empty() {
         return None;
@@ -99,10 +107,13 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     let mut recovered = Vec::new();
     let mut unavailable = Vec::new();
     let mut changed_folders = Vec::new();
+    let mut empty_parents = Vec::new();
     let mut folders = BTreeMap::new();
     let mut observations = 0;
     for leftover in leftovers {
-        if leftover.reason.starts_with("index storage is unavailable") {
+        if leftover.reason == EMPTY_DEFAULT_PARENT {
+            empty_parents.push(leftover);
+        } else if leftover.reason.starts_with("index storage is unavailable") {
             unavailable.push(leftover);
         } else if leftover
             .reason
@@ -132,20 +143,36 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         "Earlier AIRK programs, registrations, or possible restart risks",
         &programs,
         PROGRAM_LIMIT,
+        ITEM_CHARS,
     );
     write_items(
         &mut text,
         "Setup recovered from an earlier AIRK installation that could not finish",
         &recovered,
         RECOVERY_LIMIT,
+        ITEM_CHARS,
     );
     write_items(
         &mut text,
         "Indexes with unavailable storage",
         &unavailable,
         3,
+        ITEM_CHARS,
     );
-    write_items(&mut text, "Cache and log folders", &changed_folders, 2);
+    write_items(
+        &mut text,
+        "Cache and log folders",
+        &changed_folders,
+        2,
+        ITEM_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Empty folders kept in place",
+        &empty_parents,
+        FOLDER_LIMIT,
+        FOLDER_CHARS,
+    );
     if !folders.is_empty() || observations != 0 {
         text.push_str("Files kept in place and other setup observations\n");
         for (folder, count) in folders.iter().take(FOLDER_LIMIT) {

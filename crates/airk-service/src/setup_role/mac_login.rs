@@ -61,6 +61,10 @@ pub(super) fn apply(
     action: &str,
     operation: Option<&Path>,
 ) -> Result<MacLoginState> {
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(result) = super::unix_removal_journey::login(action, airk) {
+        return result;
+    }
     if canonical_or_same(airk) == own_image()?.0 {
         return direct(install_id, action);
     }

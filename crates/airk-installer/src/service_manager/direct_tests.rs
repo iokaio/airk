@@ -238,6 +238,19 @@ fn split_mac_can_unregister_a_verified_registration_without_a_loaded_job() -> Re
 }
 
 #[test]
+fn split_mac_removal_can_resume_after_the_job_was_unregistered() -> Result<()> {
+    let registration = |action| {
+        ensure!(action == 0, "unregistering an absent job is not supported");
+        Ok(MacLoginState::NotRegistered)
+    };
+    assert_eq!(
+        reconcile_split_mac_registration(2, || Ok(false), registration)?,
+        MacLoginState::NotRegistered
+    );
+    Ok(())
+}
+
+#[test]
 fn split_mac_job_requires_exact_static_role_and_placed_bundle() {
     let main = Path::new("/Applications/AIRK.app/Contents/MacOS/airksvc");
     let bundle = Path::new("/Applications/AIRK.app");

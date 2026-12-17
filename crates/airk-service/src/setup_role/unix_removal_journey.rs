@@ -76,21 +76,74 @@ async fn remove_from_exact_fixture_request() -> Result<()> {
 
 #[test]
 fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client() -> Result<()> {
-    unix_removal_under_cli(&[false, true], false)
+    unix_removal_under_cli(&[false, true], false, false)
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_purge_reports_unproven_empty_default_parents() -> Result<()> {
-    unix_removal_under_cli(&[false], true)
+    unix_removal_under_cli(&[false], true, false)
 }
 
-fn unix_removal_under_cli(blocked_states: &[bool], default_parents: bool) -> Result<()> {
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_removal_resumes_the_same_prepared_request_with_its_login_job_registered() -> Result<()> {
+    unix_removal_under_cli(&[false], false, true)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn login(
+    action: &str,
+    service: &Path,
+) -> Option<Result<airk_installer::service_manager::MacLoginState>> {
+    use airk_installer::service_manager::MacLoginState::{Enabled, NotRegistered};
+    let marker = pointer()?.with_file_name("fixture-login");
+    let state = fs::read_to_string(&marker).ok()?;
+    Some((|| {
+        let installed = files::read_installation()?.context("fixture installation missing")?;
+        ensure!(
+            Path::new(&installed.record.locations.program)
+                .join(&installed.record.executables.airk.path)
+                == service,
+            "fixture login image differs"
+        );
+        match (action, state.as_str()) {
+            (_, "absent") => Ok(NotRegistered),
+            ("status", _) => Ok(Enabled),
+            ("unregister", "interrupted") => bail!("fixture interrupted before login unregister"),
+            ("unregister", "registered") => {
+                write(&marker, b"absent")?;
+                Ok(NotRegistered)
+            }
+            _ => bail!("unexpected fixture login action"),
+        }
+    })())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn login_image_still_open(images: &[PathBuf]) -> bool {
+    pointer()
+        .and_then(|pointer| fs::read_to_string(pointer.with_file_name("fixture-login")).ok())
+        .is_some_and(|state| state != "absent")
+        && images
+            .iter()
+            .any(|image| image.ends_with("AIRK.app/Contents/MacOS/airksvc"))
+}
+
+fn unix_removal_under_cli(
+    blocked_states: &[bool],
+    default_parents: bool,
+    resume_mac_login: bool,
+) -> Result<()> {
     for &blocked in blocked_states {
         let mut fixture = fixture(false)?;
         let mut record = fixture.original.record;
         record.version = VERSION.into();
-        record.installed_by.installer = Installer::Portable;
+        record.installed_by.installer = if resume_mac_login {
+            Installer::Dmg
+        } else {
+            Installer::Portable
+        };
         if cfg!(target_os = "macos") {
             record.signing = Signing::Macos {
                 team_id: airk_process::signature::identity()
@@ -112,7 +165,12 @@ fn unix_removal_under_cli(blocked_states: &[bool], default_parents: bool) -> Res
             }
             .into();
         }
-        let (service, client) = record.signing.portable_executables();
+        let (service, client) = if resume_mac_login {
+            airk_core::install_record::standalone_executables("macos")
+                .context("standalone Mac payload paths missing")?
+        } else {
+            record.signing.portable_executables()
+        };
         let program = Path::new(&record.locations.program);
         let parent = program.parent().context("fixture program parent")?;
         let data_base = parent.join("xdg-data");
@@ -232,6 +290,26 @@ fn unix_removal_under_cli(blocked_states: &[bool], default_parents: bool) -> Res
                 .env
                 .insert("XDG_CACHE_HOME".into(), display_path(&cache_base));
         }
+        let marker = fixture.pointer.with_file_name("fixture-login");
+        if resume_mac_login {
+            write(&marker, b"interrupted")?;
+            let first =
+                bounded_command::execute_with_timeout(&invocation, Duration::from_secs(50))?;
+            assert!(!first.success, "fixture did not interrupt the removal");
+            let failure = fs::read_to_string(fixture.pointer.with_file_name("result.txt"))?;
+            assert!(
+                failure.contains("fixture interrupted before login unregister"),
+                "{failure}"
+            );
+            let current = airk_ipc::install_reader::active_owner(&fixture.pointer)?
+                .context("interrupted removal lost its owner")?;
+            assert_eq!(
+                current.stage,
+                airk_core::install_record::setup_recovery::active::Stage::Prepared
+            );
+            assert_eq!(current.operation, operation);
+            write(&marker, b"registered")?;
+        }
         let result = bounded_command::execute_with_timeout(&invocation, Duration::from_secs(50));
         let other_id = if let Some(other) = &mut other {
             let id = other.id();
@@ -266,6 +344,10 @@ fn unix_removal_under_cli(blocked_states: &[bool], default_parents: bool) -> Res
                     .context("completed fixture receipt")?;
             assert!(receipt.closed && receipt.failure.is_none());
             assert!(!fixture.pointer.exists());
+            if resume_mac_login {
+                assert_eq!(fs::read_to_string(&marker)?, "absent");
+                assert!(receipt.reached(SetupPhase::LoginUnregistered));
+            }
             if default_parents {
                 for parent in [data_parent, cache_parent] {
                     assert!(fs::read_dir(&parent)?.next().is_none());

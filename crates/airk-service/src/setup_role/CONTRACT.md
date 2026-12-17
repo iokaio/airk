@@ -618,9 +618,14 @@ reported and left in place while removal continues.
   Before placement or removal,
   every process running exactly an installed image (except this one) must
   exit by itself within 15 s (`installation_files_in_use`); nothing is
-  terminated. The refusal begins with the open program paths and process
-  numbers, asks the user to close the AIRK terminals and retry, and then
-  gives advice about VS Code and the required extension version. Re-observed until `placed` (or `login_unregistered`) is durable.
+  terminated by the process wait. The refusal lists the open paths and
+  process numbers and asks the user to close listed terminals or wait for
+  listed AIRK service or sign-in processes before retrying. It then gives
+  the VS Code guidance. On macOS, after the removal is Prepared and the
+  service is drained, the authorized bundle unregisters its own login job
+  before setup waits for remaining image holders. Setup records the login
+  step after the wait and the registry checkpoint succeed. It re-observes
+  until `placed` or `login_unregistered` is durable.
   Process observation (`legacy_processes`) counts as unobserved only a
   process that could be this user's: on Windows an `OpenProcess` denial (5,
   another account) or invalid parameter (87, exited) is not a miss, nor is a
@@ -811,7 +816,11 @@ operation fence remain outside the cooperative installer serialization proof.
 
 Split signed plists invoke `__airk_role service-login-current`; this derives the
 installation ID only from strict current I4 and verifies the executing service
-path, bytes and C10 before automatic startup. Historical explicit-ID
+path, bytes and C10 before automatic startup. An admitted scheduled login
+exits successfully when the resident holds the exact service lease or when a
+saved Stop prevents automatic startup. Those exits leave the existing service
+or saved stop in effect under launchd's unsuccessful-exit condition and
+systemd's on-failure policy. Other startup refusals still fail. Historical explicit-ID
 `service-login` syntax is unchanged. The static signed plist does not contain a
 per-install random ID. `service-login-control --install-id <id> --action
 status|register|unregister [--operation <absolute-original-request>]` runs only
@@ -1009,8 +1018,8 @@ All hosts remove the same verified file-entry tuples and retain the original
 root identity checks. Windows uses exact-handle disposition for empty
 directories. A Unix purge uses the protected-parent check described above.
 After settlement, purge removes verified empty data, cache and log roots.
-Unix reports an empty default data, cache or log parent when its creation
-is unproved. The selected-root and staging-parent identities record which
+The result names each empty default data, cache or log parent that remains
+when no record shows AIRK created it. The selected-root and staging-parent identities record which
 objects setup used. They grant no authority to remove the parent.
 The result locates the retained setup receipts and inventories under state.
 

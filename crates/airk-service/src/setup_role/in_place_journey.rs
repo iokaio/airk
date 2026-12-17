@@ -4443,6 +4443,42 @@ async fn settled_windows_purge_retires_empty_roots_and_names_setup_custody() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn windows_purge_reports_empty_default_parent_folders() -> Result<()> {
+    let mut journey = ReinstallJourney::new()?;
+    let default = home()
+        .context("fixture home")?
+        .join("LocalAppData")
+        .join("AIRK Service");
+    airk_ipc::endpoint::prepare_root(&default)?;
+    let places = &mut journey.fixture.operation.locations;
+    places.data = display_path(&default.join(r"data\indexes"));
+    places.cache = display_path(&default.join(r"cache\service"));
+    places.logs = display_path(&default.join(r"logs\service"));
+    journey
+        .install(&journey.operation(233, OperationKind::Install))
+        .await?;
+    let purge = journey.purge(234).await?;
+    journey.finish_removal(&purge).await?;
+    let receipt = files::read_receipt(Path::new(&purge.locations.state), &purge.operation_id)?
+        .context("purge receipt missing")?;
+    let summary = fs::read_to_string(journey.request.with_file_name("leftovers-summary.txt"))?;
+    for role in ["data", "cache", "logs"] {
+        let parent = default.join(role);
+        assert!(summary.contains(&display_path(&parent)), "{summary}");
+        assert!(fs::read_dir(&parent)?.next().is_none(), "{parent:?}");
+        assert!(
+            receipt.leftovers.iter().any(|item| {
+                item.item == display_path(&parent)
+                    && item.reason.contains("no record proves AIRK created")
+            }),
+            "missing {parent:?} in {:?}",
+            receipt.leftovers
+        );
+    }
+    Ok(())
+}
+
 async fn check_setup_after_removed_roots(purge: bool) -> Result<()> {
     let journey = ReinstallJourney::new()?;
     journey

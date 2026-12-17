@@ -1756,7 +1756,17 @@ fn reconcile_split_mac_registration(
     observe: impl Fn() -> Result<bool>,
     registration: impl Fn(i32) -> Result<MacLoginState>,
 ) -> Result<MacLoginState> {
-    observe()?;
+    let present = observe()?;
+    if operation == 2 && !present {
+        let state = registration(0)?;
+        if matches!(
+            state,
+            MacLoginState::NotRegistered | MacLoginState::NotFound
+        ) && !observe()?
+        {
+            return Ok(state);
+        }
+    }
     let state = registration(operation)?;
     let present = observe()?;
     ensure!(

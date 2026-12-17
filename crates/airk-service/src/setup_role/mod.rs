@@ -2260,13 +2260,26 @@ impl Setup {
             }
             details.push(detail);
         }
-        // Before files are overwritten or removed, every process running an
-        // installed image must have exited by itself (§9.6.2).
+        // The verified macOS login job can keep opening the service image
+        // during a resumed removal. Unregister it after Prepared and before
+        // waiting for the installed images. Still wait for other processes.
+        let mut early_login_removal = None;
         if replacing {
-            details.push(effects::await_sessions_with_waiting_cli(
-                &paths,
-                waiting_cli.as_deref(),
-            )?);
+            let observe =
+                || effects::await_sessions_with_waiting_cli(&paths, waiting_cli.as_deref());
+            if removing
+                && self.host == Host::Macos
+                && self.existing.as_ref().is_some_and(|installed| {
+                    installed.record.installed_by.installer != Installer::Portable
+                })
+            {
+                let (login, observation) =
+                    effects::finish_removal_drain(|| self.remove_login_registration(), observe)?;
+                early_login_removal = Some(login);
+                details.push(observation);
+            } else {
+                details.push(observe()?);
+            }
             // The admitted setup operation fences compliant starts until the
             // replacement or removal has settled. Certify the stopped registry
             // before any directory or program file can be moved or removed.
@@ -2316,7 +2329,11 @@ impl Setup {
                 "old_login_startup_removal_failed: old program must not restart after relocation",
             )?;
         }
-        self.record(SetupPhase::ServiceDrained, outcome, details.join("; "))
+        self.record(SetupPhase::ServiceDrained, outcome, details.join("; "))?;
+        if let Some((outcome, detail)) = early_login_removal {
+            self.record(SetupPhase::LoginUnregistered, outcome, detail)?;
+        }
+        Ok(())
     }
 
     fn verify_payload(&self) -> Result<&'static str> {
@@ -2696,19 +2713,20 @@ impl Setup {
     }
 
     fn unregister_login(&mut self) -> Result<()> {
+        let (outcome, detail) = self.remove_login_registration()?;
+        self.record(SetupPhase::LoginUnregistered, outcome, detail)
+    }
+
+    fn remove_login_registration(&mut self) -> Result<(&'static str, &'static str)> {
         if self
             .existing
             .as_ref()
             .is_some_and(|installed| installed.record.installed_by.installer == Installer::Portable)
         {
-            return self.record(
-                SetupPhase::LoginUnregistered,
-                "absent",
-                "portable installation owns no login integration",
-            );
+            return Ok(("absent", "portable installation owns no login integration"));
         }
         let Some((airk, install_id)) = self.removal_target() else {
-            return self.record(SetupPhase::LoginUnregistered, "absent", "no installation");
+            return Ok(("absent", "no installation"));
         };
         match effects::unregister_login(
             self.host,
@@ -2717,7 +2735,7 @@ impl Setup {
             install_id,
             Some(&self.operation_path),
         ) {
-            Ok(outcome) => self.record(SetupPhase::LoginUnregistered, outcome, ""),
+            Ok(outcome) => Ok((outcome, "")),
             Err(error) => {
                 let reason = format!("{error:#}");
                 self.leave("login startup registration", reason.clone(), true);
@@ -3436,11 +3454,14 @@ impl Setup {
             }
         }
         #[cfg(unix)]
-        for parent in effects::rooted_purge::empty_default_parents(&retained) {
+        let empty_parents = effects::rooted_purge::empty_default_parents(&retained);
+        #[cfg(windows)]
+        let empty_parents = effects::empty_default_parents(&retained);
+        for parent in empty_parents {
             report_changed = true;
             self.leave(
                 display_path(&parent),
-                "empty parent folder kept because no record proves AIRK created it",
+                leftovers::EMPTY_DEFAULT_PARENT,
                 false,
             );
         }
@@ -4041,8 +4062,7 @@ pub async fn serve_login(install_id: Incarnation) -> Result<()> {
         },
         "role_admission_refused: no owned enabled login registration"
     );
-    crate::service_runtime::serve_admitted(&state, airk_core::install_record::StartMode::Automatic)
-        .await
+    crate::service_runtime::serve_login_admitted(&state).await
 }
 
 pub async fn serve_login_current() -> Result<()> {

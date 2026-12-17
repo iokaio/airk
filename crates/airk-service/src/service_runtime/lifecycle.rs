@@ -20,7 +20,7 @@ use airk_core::{
     service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest},
 };
 use airk_store::service::registry::ServiceRegistry;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::path::Path;
 
 const REGISTRY: &str = "service-1.4.sqlite3";
@@ -101,13 +101,23 @@ pub(super) fn admit_start(root: &Path, mode: StartMode) -> Result<()> {
     })
 }
 
+#[derive(Debug)]
+pub(super) struct ServiceExplicitlyStopped;
+
+impl std::fmt::Display for ServiceExplicitlyStopped {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("service_explicitly_stopped")
+    }
+}
+
 /// Honor the saved Stop after startup recovery and lifecycle admission.
 pub(super) fn require_saved_start(root: &Path) -> Result<()> {
     if root.join(REGISTRY).try_exists()? {
         match ServiceRegistry::open_saved(root)
             .and_then(|registry| registry.service_explicitly_stopped())
         {
-            Ok(stopped) => ensure!(!stopped, "service_explicitly_stopped"),
+            Ok(true) => return Err(anyhow::Error::msg(ServiceExplicitlyStopped)),
+            Ok(false) => {}
             Err(error)
                 if error.is::<airk_store::service::registry::catalog::AdmissionPending>() =>
             {

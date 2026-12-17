@@ -20,6 +20,44 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+pub(super) fn empty_default_parents(
+    locations: &airk_core::install_record::Locations,
+) -> Vec<PathBuf> {
+    use airk_process::user_folders::{KnownFolder, known_folder};
+
+    let local = || known_folder(KnownFolder::LocalAppData).ok();
+    #[cfg(test)]
+    let base = super::in_place_journey::home()
+        .map(|home| home.join("LocalAppData"))
+        .or_else(local);
+    #[cfg(not(test))]
+    let base = local();
+    let Some(default) = base.map(|path| path.join("AIRK Service")) else {
+        return Vec::new();
+    };
+
+    [
+        (&locations.data, "data/indexes"),
+        (&locations.cache, "cache/service"),
+        (&locations.logs, "logs/service"),
+    ]
+    .into_iter()
+    .filter_map(|(location, relative)| {
+        let canonical = default.join(relative.replace('/', "\\"));
+        let selected = super::display_path(Path::new(location)).replace('/', "\\");
+        if !super::display_path(&canonical).eq_ignore_ascii_case(&selected) {
+            return None;
+        }
+        let parent = canonical.parent()?;
+        let _directory = airk_process::directory::OpenedDirectory::open(parent).ok()?;
+        std::fs::read_dir(parent)
+            .is_ok_and(|mut entries| entries.next().is_none())
+            .then(|| parent.to_path_buf())
+    })
+    .collect()
+}
+
 /// How long a stopping service has to exit after it accepted `Shutdown`:
 /// its worst stop (about 60.25 s, `service_runtime::stop_budget`) with
 /// margin. Equal to `airkctl::lifecycle::EXIT`.
@@ -352,6 +390,14 @@ pub(super) fn checkpoint_stopped_registry(control: &Path) -> Result<()> {
 /// Wait for every process running exactly one of `images` (except this
 /// process) to exit by itself; open `airk` sessions keep `airk.exe`
 /// locked on Windows (§9.6.2). Nothing is terminated.
+pub(super) fn finish_removal_drain<T>(
+    unregister: impl FnOnce() -> Result<T>,
+    observe: impl FnOnce() -> Result<String>,
+) -> Result<(T, String)> {
+    let registration = unregister()?;
+    Ok((registration, observe()?))
+}
+
 pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
     await_sessions_with_waiting_cli(images, None)
 }
@@ -364,6 +410,11 @@ pub(super) fn await_sessions_with_waiting_cli(
     if let Some(result) = super::in_place_journey::session_wait(images) {
         return result;
     }
+    #[cfg(all(test, target_os = "macos"))]
+    ensure!(
+        !super::unix_removal_journey::login_image_still_open(images),
+        "installation_files_in_use: the fixture login image is still running"
+    );
     let own = std::process::id();
     let deadline = Instant::now() + SESSIONS;
     loop {
@@ -443,7 +494,7 @@ fn session_wait(open: &[String], incomplete: Option<&str>, expired: bool) -> Ses
         (true, None, _) => SessionWait::Done,
         (_, _, false) => SessionWait::Observe,
         (false, _, true) => SessionWait::Refuse(format!(
-            "installation_files_in_use: AIRK is still open: {}. Close those AIRK terminals, then try again. If VS Code is holding a session open, close VS Code or update the AIRK extension to version 1.8.30 or later so it can release AIRK during setup.",
+            "installation_files_in_use: AIRK is still open: {}. Close any listed AIRK terminals. Wait for any listed AIRK service or sign-in process to exit, then try again. If VS Code is holding a session open, close VS Code or update the AIRK extension to version 1.8.30 or later so it can release AIRK during setup.",
             open.join(", ")
         )),
         (true, Some(detail), true) => {
@@ -659,7 +710,44 @@ pub(super) mod rooted_purge;
 
 #[cfg(test)]
 mod session_wait_tests {
-    use super::{SessionWait, session_wait};
+    use super::{SessionWait, finish_removal_drain, session_wait};
+
+    #[test]
+    fn resumed_mac_removal_unregisters_the_owned_login_job_before_waiting() {
+        use std::cell::Cell;
+        let registered = Cell::new(true);
+        let result = finish_removal_drain(
+            || {
+                assert!(registered.replace(false));
+                Ok("unregistered")
+            },
+            || {
+                anyhow::ensure!(!registered.get(), "installed login image is still running");
+                Ok("installed image is no longer running".into())
+            },
+        );
+        assert_eq!(
+            result.unwrap(),
+            (
+                "unregistered",
+                "installed image is no longer running".into()
+            ),
+        );
+    }
+
+    #[test]
+    fn waiting_for_a_terminal_still_refuses_after_unregistering_login() {
+        let result = finish_removal_drain(
+            || Ok("unregistered"),
+            || anyhow::bail!("another installed terminal is still running"),
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("another installed terminal")
+        );
+    }
 
     #[test]
     fn an_incomplete_scan_is_observed_again_until_the_deadline() {
@@ -692,9 +780,7 @@ mod session_wait_tests {
                 ),
                 "{message}"
             );
-            let close = message
-                .find("Close those AIRK terminals, then try again")
-                .unwrap();
+            let close = message.find("Close any listed AIRK terminals").unwrap();
             let extension = message.find("1.8.30").unwrap();
             assert!(close < extension, "{message}");
         }

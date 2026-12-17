@@ -1552,6 +1552,35 @@ pub async fn serve_admitted(root: &Path, mode: airk_core::install_record::StartM
     serve_with_admission(root, None, Some(mode)).await
 }
 
+/// A scheduled login uses automatic admission, including the saved Stop.
+pub(crate) async fn serve_login_admitted(root: &Path) -> Result<()> {
+    let result = serve_admitted(root, airk_core::install_record::StartMode::Automatic).await;
+    login_start_result(result)
+}
+
+fn login_start_result(result: Result<()>) -> Result<()> {
+    match result {
+        Err(error)
+            if error.is::<ServiceAlreadyRunning>()
+                || error.is::<lifecycle::ServiceExplicitlyStopped>() =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+#[derive(Debug)]
+struct ServiceAlreadyRunning;
+
+impl std::fmt::Display for ServiceAlreadyRunning {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "service_already_running: another AIRK service owns this control directory; use the running service (`airk service status`) instead of starting a second one",
+        )
+    }
+}
+
 /// Exactly one service owns a control root. While a live service holds the
 /// single-instance lease, a second `serve`, `managed-serve`, `foreground` or
 /// `host` start is refused with the typed `service_already_running` code; the
@@ -1565,9 +1594,7 @@ fn acquire_single_instance(root: &Path) -> Result<airk_store::service::ServiceLe
             )
         });
         if held {
-            error.context(
-                "service_already_running: another AIRK service owns this control directory; use the running service (`airk service status`) instead of starting a second one",
-            )
+            error.context(ServiceAlreadyRunning)
         } else {
             error
         }
