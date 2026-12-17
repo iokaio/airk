@@ -105,6 +105,9 @@ validates the removal receipt, existing native formats and root identities
 before using the stored catalog and index publications without reindexing.
 Choose the original data, state, cache and logs locations to reuse them.
 Choose separate locations to start fresh and preserve the old folders.
+If both the original data and state folders are gone after a settled Keep
+uninstall, Setup starts fresh at those locations. If only one is gone,
+Setup names the missing folder so you can restore it before retrying.
 Native setup archives the settled removal under the install pointer's
 `setup-history` directory, with the original paths. A live installation of
 the other kind must be uninstalled before setup can proceed.

@@ -4122,9 +4122,13 @@ async fn check_setup_after_removed_roots(purge: bool) -> Result<()> {
         }
     }
     let install = journey.operation(103, OperationKind::Install);
+    journey
+        .run(&install, SetupMode::RecoveryField(RecoveryField::WrapperLeaseHeld))
+        .await?;
     journey.run(&install, SetupMode::Plan).await?;
     check_starting_state_plan(&journey.request, "continue", "")?;
-    journey.run(&install, SetupMode::Prepare).await?;
+    let placed = journey.install(&install).await?;
+    assert_ne!(placed.record.installed_by.operation_id, remove.operation_id);
     assert!(Path::new(&install.locations.state).is_dir());
     Ok(())
 }

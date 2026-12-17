@@ -105,7 +105,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         && current.active.operation != preview
     {
         if current.active.stage == Stage::Settled {
-            current.settled_receipt(&pointer)?;
+            current.verify_settled_for_setup(&pointer)?;
         } else if current.unsettled_completion_receipt(&pointer)?.is_none() {
             return Err(current.unfinished_refusal());
         }

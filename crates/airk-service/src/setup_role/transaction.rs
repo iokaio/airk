@@ -610,15 +610,12 @@ impl DetachedRemoval {
         } else {
             airk_ipc::install_reader::same_retained_locations(original, &operation.locations)
         };
-        let missing_kept_state = uses_removal
-            && !plan::purges(active.operation.kind, &active.operation.options)
-            && root(Path::new(&original.data), &mut Vec::new())? == RootObservation::Absent
-            && root(Path::new(&original.state), &mut Vec::new())? == RootObservation::Absent;
+        let missing_kept_state = uses_removal && settled_keep_data_absent(&active)?;
         if uses_removal && !missing_kept_state {
             return Ok(None);
         }
         if missing_kept_state {
-            Owner::observe_record(pointer, active.clone())?;
+            Owner::observe_record(pointer, active.clone())?.verify_settled_for_setup(pointer)?;
         }
         let authority = OpenedDirectory::open(pointer.parent().context("install pointer parent")?)?;
         airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
@@ -632,10 +629,6 @@ impl DetachedRemoval {
             authority,
             missing_kept_state,
         }))
-    }
-
-    pub(super) fn former_kept_roots_are_absent(&self) -> bool {
-        self.missing_kept_state
     }
 
     pub(super) fn kept_locations(&self) -> Option<&Locations> {
@@ -811,6 +804,13 @@ pub(super) struct Owner {
     held: Vec<OpenedDirectory>,
 }
 
+fn settled_keep_data_absent(active: &ActiveSetup) -> Result<bool> {
+    let locations = &active.operation.locations;
+    Ok(active.kept_installation().is_some()
+        && root(Path::new(&locations.data), &mut Vec::new())? == RootObservation::Absent
+        && root(Path::new(&locations.state), &mut Vec::new())? == RootObservation::Absent)
+}
+
 impl Owner {
     pub fn observe(pointer: &Path) -> Result<Option<Self>> {
         Self::observe_where(pointer, |_| true)
@@ -856,6 +856,10 @@ impl Owner {
         );
         let owner = Self::observe_record(pointer, record.active.clone())
             .context("kept_data_unverified: the settled uninstall or its original roots changed")?;
+        if settled_keep_data_absent(&owner.active)? {
+            owner.verify_settled_for_setup(pointer)?;
+            return Ok(None);
+        }
         KeptRemoval::require_roots(&owner, &admission_roots(&operation.locations)?.retained)?;
         let kept = owner
             .active
@@ -1512,9 +1516,13 @@ impl Owner {
         Ok(Some(receipt))
     }
 
-    /// Accept an absent purge receipt only under the settled private owner
-    /// and with no catalog or settings in the original state location.
+    /// A settled private removal may outlive its original receipt after purge
+    /// or after the user removes both kept data and state.
     pub(super) fn verify_settled_for_setup(&self, pointer: &Path) -> Result<()> {
+        if settled_keep_data_absent(&self.active)? {
+            self.existing(pointer)?;
+            return Ok(());
+        }
         let state = Path::new(&self.active.operation.locations.state);
         let receipt = state
             .join("setup")

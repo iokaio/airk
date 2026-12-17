@@ -531,11 +531,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     } else {
         None
     };
-    let kept = if predecessor.is_none()
-        && !detached
-            .as_ref()
-            .is_some_and(transaction::DetachedRemoval::former_kept_roots_are_absent)
-    {
+    let kept = if predecessor.is_none() {
         transaction::Owner::kept_removal(&pointer_path, &operation)?
     } else {
         None

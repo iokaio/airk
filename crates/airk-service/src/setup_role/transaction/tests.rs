@@ -124,6 +124,43 @@ fn admit(f: &Fixture, fresh: bool) -> Result<Owner> {
     )
 }
 
+#[test]
+fn keep_settlement_with_deleted_data_and_state_allows_fresh_setup() -> Result<()> {
+    let f = fixture(false)?;
+    let mut removal = f.operation.clone();
+    removal.kind = OperationKind::Uninstall;
+    removal.operation_id = Incarnation::from_bytes([0x63; 16]);
+    removal.options.delete_indexes = IndexDeletion::Keep;
+    let installed = Installed {
+        pointer: f.original.pointer.clone(),
+        record: f.original.record.clone(),
+    };
+    let mut active = Owner::admit(
+        &f.pointer,
+        &removal,
+        removal.created_unix_ms,
+        Some(&installed),
+        None,
+        None,
+        None,
+    )?.active.clone();
+    active.stage = Stage::Settled;
+    active.sequence = 4;
+    write(&f.pointer.with_file_name(ACTIVE_FILE), &canonical(&active))?;
+    fs::remove_file(&f.pointer)?;
+    fs::remove_file(Path::new(&removal.locations.program).join(RECORD_FILE))?;
+    for path in removal.locations.retained_paths() {
+        fs::remove_dir(path)?;
+    }
+
+    let mut install = f.operation.clone();
+    install.options.delete_indexes = IndexDeletion::Keep;
+    assert!(Owner::kept_removal(&f.pointer, &install)?.is_none());
+    Owner::observe(&f.pointer)?.context("missing settled removal")?
+        .verify_settled_for_setup(&f.pointer)?;
+    Ok(())
+}
+
 // The phase sequence from the installed HTTPS-era upgrade refusal, with
 // synthetic operation identity, timestamps and outcomes.
 fn https_predecessor_receipt(operation: &SetupOperation) -> Vec<u8> {
