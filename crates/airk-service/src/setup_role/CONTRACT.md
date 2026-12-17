@@ -850,6 +850,18 @@ can unregister it in that state. Transaction-owned login authorization reconcile
 the pointer in its retained authority directory;
 it never substitutes the process-global pointer for that captured owner.
 
+During a newer signed DMG's recovery of an admitted older removal, native setup
+checks the retained owner's exact installation and observes its launchd job
+under the current user before invoking an older service. The archived settled
+placement and matching receipt must prove the original login choice. When the
+choice was off and launchd confirms absence, setup records the login step as
+absent. For a compatible job, the setup worker authorizes the exact installed
+bundle at Prepared before it calls the bundle-scoped OS API. NotRegistered and
+NotFound are successful absence observations. A legacy Service Management
+Submitted job that its installed bundle cannot prove is preserved and reported
+with System Settings steps and the exact resume command. Retrying verifies the
+current job and the same original removal again.
+
 
 A moved-program setup drains both exact old/new image sets and unregisters the
 old I4 login target before publishing the new pair. Failure to remove that

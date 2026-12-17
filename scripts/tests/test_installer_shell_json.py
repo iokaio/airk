@@ -188,12 +188,14 @@ class ShellOriginalRecovery(unittest.TestCase):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             boundaries = ['before_image_removal', 'already_closed', 'image_removed_receipt_open']
             if 'macos' in wrapper:
-                boundaries.append('older_payload')
+                boundaries.extend(['older_payload', 'login_refused', 'legacy_submitted'])
             for boundary in boundaries:
                 with self.subTest(wrapper=wrapper, boundary=boundary), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     completed = boundary == 'already_closed'
                     image_removed = boundary == 'image_removed_receipt_open'
+                    login_refused = boundary in ('login_refused', 'legacy_submitted')
+                    submitted = boundary == 'legacy_submitted'
                     inventory_digest = ('6' if boundary == 'older_payload' else '5') * 64
                     original=b'opaque original removal request\n'
                     (root / 'operation-request.json').write_bytes(original)
@@ -207,12 +209,24 @@ class ShellOriginalRecovery(unittest.TestCase):
                     receipt.write_bytes(raw_receipt)
                     if image_removed:
                         (root / 'image-removed').touch()
+                    if login_refused:
+                        (root / 'login-refused').touch()
+                    if submitted:
+                        (root / 'legacy-submitted').touch()
                     (root / 'native.sh').write_text(
                         '#!/bin/sh\n[ "$4" = "$CASE_ROOT/operation-request.json" ] || exit 81\n'
                         'if [ "${5:-}" = --recovery-field ]; then\n'
                         '    [ "$6" != completion-required ] || [ ! -f "$CASE_ROOT/image-removed" ] || exit 82\n'
                         '    cat "$CASE_ROOT/$6"\n'
                         'else\n'
+                        '    if [ -f "$CASE_ROOT/login-refused" ]; then\n'
+                        '        echo "login_startup_removal_failed: installation identity differs" >&2\n'
+                        '        if [ -f "$CASE_ROOT/legacy-submitted" ]; then\n'
+                        '            echo "Turn off the AIRK entry under Login Items & Extensions." >&2\n'
+                        '            printf "\x27./Install AIRK.command\x27 --resume \x27%s\x27\\n" "$4" >&2\n'
+                        '        fi\n'
+                        '        exit 1\n'
+                        '    fi\n'
                         '    printf complete > "$CASE_ROOT/completed"\n'
                         '    printf \'{"closed":true}\\n\' > "$CASE_ROOT/setup-receipt.json"\n'
                         'fi\n',
@@ -222,7 +236,8 @@ class ShellOriginalRecovery(unittest.TestCase):
                     text=(ROOT / wrapper).read_text(encoding='utf-8')
                     start=text.index('recovery_field() {')
                     end=text.index('\nsupport=',start) if 'macos' in wrapper else text.index('\nd_program=',start)
-                    script='set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
+                    refusal = function(text, 'fail') if 'macos' in wrapper else 'fail() { echo "$*" >&2; exit 1; }'
+                    script='set -eu\n'+refusal+'\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     success = b'Original native removal completed; retained diagnostics are preserved.'
@@ -231,11 +246,23 @@ class ShellOriginalRecovery(unittest.TestCase):
                         self.assertIn(b'original removal state could not be reconciled.', result.stderr)
                         self.assertNotIn(success, result.stdout)
                         self.assertEqual(receipt.read_bytes(), raw_receipt)
+                    elif login_refused:
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(b'login_startup_removal_failed', result.stderr)
+                        if submitted:
+                            self.assertIn(b'Login Items & Extensions', result.stderr)
+                            command = f"'./Install AIRK.command' --resume '{(root / 'operation-request.json').as_posix()}'"
+                            self.assertIn(command.encode(), result.stderr)
+                            self.assertNotIn(b'No verified next command is available', result.stderr)
+                        else:
+                            self.assertIn(b'No verified next command is available', result.stderr)
+                        self.assertNotIn(success, result.stdout)
+                        self.assertEqual(receipt.read_bytes(), raw_receipt)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
                         self.assertIn(success, result.stdout)
                         self.assertEqual(receipt.read_bytes(), closed_receipt)
-                    self.assertEqual((root / 'completed').exists(), not (completed or image_removed))
+                    self.assertEqual((root / 'completed').exists(), not (completed or image_removed or login_refused))
                     self.assertEqual((root / 'operation-request.json').read_bytes(), original)
 
     def test_scalar_projection_preserves_original_and_completed_resume_skips_prepare(self):

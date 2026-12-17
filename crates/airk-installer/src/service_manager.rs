@@ -1639,6 +1639,88 @@ pub fn check_executable_identity(program: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
+/// Read-only launchd evidence for a cross-version removal. Submitted reports
+/// the OS representation, which cannot authorize an older bundle's mutation.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacRemovalJob {
+    Absent,
+    Placed,
+    Submitted,
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_removal_job(bundle: &Path, channel: &str) -> Result<MacRemovalJob> {
+    let (present, text) = observe_macos_i4_job(channel)?;
+    classify_macos_removal_job(bundle, channel, present, &text)
+}
+
+#[cfg(target_os = "macos")]
+fn observe_macos_i4_job(channel: &str) -> Result<(bool, String)> {
+    ensure!(
+        matches!(channel, "stable" | "preview"),
+        "invalid Mac login channel"
+    );
+    let target = format!(
+        "gui/{}/io.iokaio.airk.service.{channel}",
+        crate::local_ipc::current_user()?
+    );
+    airk_host::native_command::execute_native_observation(
+        Path::new("/bin/launchctl"),
+        &["print", &target],
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn classify_macos_removal_job(
+    bundle: &Path,
+    channel: &str,
+    present: bool,
+    text: &str,
+) -> Result<MacRemovalJob> {
+    ensure!(
+        matches!(channel, "stable" | "preview"),
+        "invalid Mac login channel"
+    );
+    if !present {
+        require_macos_i4_job_absent(text, channel)?;
+        return Ok(MacRemovalJob::Absent);
+    }
+    let bundle_text = bundle
+        .to_str()
+        .context("Mac bundle path is not UTF-8")?
+        .trim_end_matches('/');
+    let main = PathBuf::from(format!("{bundle_text}/Contents/MacOS/airksvc"));
+    // Recognize the Submitted description solely to report it. No observed
+    // Submitted job is used to authorize this legacy bundle to mutate it.
+    let mut submitted = false;
+    verify_split_mac_job(text, &main, bundle, channel, |_| {
+        submitted = true;
+        Ok(true)
+    })?;
+    Ok(if submitted {
+        MacRemovalJob::Submitted
+    } else {
+        MacRemovalJob::Placed
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn require_macos_i4_job_absent(text: &str, channel: &str) -> Result<()> {
+    let expected = format!(r#"Could not find service "io.iokaio.airk.service.{channel}""#);
+    ensure!(
+        text.lines().any(|line| {
+            line.trim() == expected
+                || line
+                    .trim()
+                    .strip_prefix(&expected)
+                    .is_some_and(|rest| rest.starts_with(" in domain "))
+        }),
+        "login_startup_ownership_unproven: launchd absence unverified"
+    );
+    Ok(())
+}
+
 /// Actual SMAppService state; API success does not imply approved registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacLoginState {
@@ -1680,10 +1762,6 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
             ) -> i32;
         }
         let main = bundle.join("Contents/MacOS/airksvc");
-        let target = format!(
-            "gui/{}/io.iokaio.airk.service.{channel}",
-            crate::local_ipc::current_user()?
-        );
         let plist = CString::new(format!("io.iokaio.airk.service.{channel}.plist"))?;
         let native_bundle = CString::new(bundle.to_str().context("non-UTF-8 Mac bundle")?)?;
         let registration = |operation| {
@@ -1720,10 +1798,7 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
             })
         };
         let observe = || -> Result<bool> {
-            let (present, text) = airk_host::native_command::execute_native_observation(
-                Path::new("/bin/launchctl"),
-                &["print", &target],
-            )?;
+            let (present, text) = observe_macos_i4_job(channel)?;
             if present {
                 verify_split_mac_job(&text, &main, bundle, channel, |pid| {
                     if let Some(pid) = pid {
@@ -1737,12 +1812,7 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
                     Ok(registration(0)? == MacLoginState::Enabled)
                 })?;
             } else {
-                ensure!(
-                    text.contains(&format!(
-                        "Could not find service \"io.iokaio.airk.service.{channel}\""
-                    )),
-                    "login_startup_ownership_unproven: launchd absence unverified"
-                );
+                require_macos_i4_job_absent(&text, channel)?;
             }
             Ok(present)
         };

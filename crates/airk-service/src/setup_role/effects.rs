@@ -612,9 +612,15 @@ pub(crate) fn unregister_login(
         "portable I4 fixture refuses login startup"
     );
     if host == Host::Macos {
+        use airk_installer::service_manager::MacLoginState::{NotFound, NotRegistered};
+        if matches!(
+            super::mac_login::apply(airk, install_id, "status", operation)?,
+            NotRegistered | NotFound
+        ) {
+            return Ok("absent");
+        }
         return match super::mac_login::apply(airk, install_id, "unregister", operation)? {
-            airk_installer::service_manager::MacLoginState::NotRegistered
-            | airk_installer::service_manager::MacLoginState::NotFound => Ok("removed"),
+            NotRegistered | NotFound => Ok("removed"),
             state => bail!("login_startup_failed: SMAppService remains {state:?}"),
         };
     }

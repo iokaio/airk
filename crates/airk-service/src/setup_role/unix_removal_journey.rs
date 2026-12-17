@@ -94,17 +94,39 @@ fn mac_removal_resumes_the_same_prepared_request_with_its_login_job_registered()
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn mac_setup_wrapper_continues_the_190_cli_removal() -> Result<()> {
-    older_cli_removal("1.9.0", false).await
+    older_cli_removal("1.9.0", false, OlderMacLogin::Off).await
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn mac_setup_wrapper_continues_the_198_cli_removal() -> Result<()> {
-    older_cli_removal("1.9.8", true).await
+    older_cli_removal("1.9.8", true, OlderMacLogin::SupportedSubmitted).await
 }
 
 #[cfg(target_os = "macos")]
-async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
+#[tokio::test]
+async fn mac_older_removal_authorizes_the_placed_login_helper_only_at_prepared() -> Result<()> {
+    older_cli_removal("1.9.0", false, OlderMacLogin::Placed).await
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_older_removal_submitted_login_refusal_can_resume_after_turning_off_airk() -> Result<()>
+{
+    older_cli_removal("1.9.0", false, OlderMacLogin::Submitted).await
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OlderMacLogin {
+    Off,
+    Placed,
+    Submitted,
+    SupportedSubmitted,
+}
+
+#[cfg(target_os = "macos")]
+async fn older_cli_removal(version: &str, prepared: bool, login: OlderMacLogin) -> Result<()> {
     use airk_core::install_record::{
         SetupPhase, SetupStep,
         setup_recovery::active::{EXPECTED_POINTER_FILE, EXPECTED_RECORD_FILE, Stage},
@@ -127,8 +149,9 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
         b"airk/install-id/1",
         &[record.installed_by.operation_id.as_bytes()],
     );
-    record.install_id = Incarnation::from_bytes(install_id.as_bytes()[..16].try_into()?);
-    installed.pointer.install_id = record.install_id;
+    let install_id = Incarnation::from_bytes(install_id.as_bytes()[..16].try_into()?);
+    record.install_id = install_id;
+    installed.pointer.install_id = install_id;
     let program = PathBuf::from(&record.locations.program);
     let (service, client) = airk_core::install_record::standalone_executables("macos")
         .context("missing Mac executable layout")?;
@@ -149,7 +172,33 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
         (&mut record.executables.airk, service),
         (&mut record.executables.airkctl, client),
     ] {
-        let bytes = format!("#!/bin/sh\nexit 73 # {relative} was dispatched\n");
+        let bytes = if relative == service {
+            // The old role checks both the exact installation ID and Prepared.
+            // Calls to this script exercise actual mac_login process dispatch.
+            let active = Setup::posix_quote(authority.join("active-setup.json").to_str().unwrap());
+            let trace = Setup::posix_quote(authority.join("fixture-login-calls").to_str().unwrap());
+            let job =
+                Setup::posix_quote(authority.join("fixture-launchd-removal").to_str().unwrap());
+            format!(
+                r#"#!/bin/sh
+printf '%s\n' "$6" >> {trace}
+if [ "$1" != __airk_role ] || [ "$2" != service-login-control ] || [ "$4" != '{install_id}' ] || ! /usr/bin/grep -Fq '"stage":"prepared"' {active}; then
+    printf '%s\n' 'Error: login_startup_owner_unproven: removal registration not authorized' >&2
+    exit 1
+fi
+case "$6" in
+    status)
+        if /usr/bin/grep -qxE 'placed|submitted' {job}; then echo enabled; else echo not_registered; fi ;;
+    unregister)
+        printf absent > {job}
+        echo not_registered ;;
+    *) exit 73 ;;
+esac
+"#
+            )
+        } else {
+            format!("#!/bin/sh\nexit 73 # {relative} was dispatched\n")
+        };
         for root in [program.clone(), original.join("recovery-program")] {
             let target = root.join(relative);
             airk_ipc::endpoint::prepare_root(target.parent().unwrap())?;
@@ -188,7 +237,7 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
     placement.operation_id = installed.record.installed_by.operation_id;
     placement.payload_inventory_sha256 = files::digest_bytes(&inventory_bytes);
     placement.options.start = false;
-    placement.options.login_startup = false;
+    placement.options.login_startup = login != OlderMacLogin::Off;
     placement.options.trust = None;
     let mut previous = transaction::Owner::admit(
         &fixture.pointer,
@@ -214,11 +263,16 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
             kind: placement.kind,
             expires_unix_ms: placement.expires_unix_ms,
             steps: [
-                (SetupPhase::RecordWritten, "written"),
-                (SetupPhase::PointerWritten, "written"),
-                (SetupPhase::Complete, "closed"),
+                Some((SetupPhase::RecordWritten, "written")),
+                Some((SetupPhase::PointerWritten, "written")),
+                placement
+                    .options
+                    .login_startup
+                    .then_some((SetupPhase::LoginRegistered, "registered")),
+                Some((SetupPhase::Complete, "closed")),
             ]
             .into_iter()
+            .flatten()
             .map(|(phase, outcome)| SetupStep {
                 phase,
                 outcome: outcome.into(),
@@ -311,9 +365,15 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
             }),
         },
     )?;
+    let observed_job = authority.join("fixture-launchd-removal");
+    let helper_calls = authority.join("fixture-login-calls");
     write(
-        &fixture.pointer.with_file_name("fixture-login"),
-        if prepared { b"registered" } else { b"absent" },
+        &observed_job,
+        match login {
+            OlderMacLogin::Off => b"absent",
+            OlderMacLogin::Placed => b"placed",
+            OlderMacLogin::Submitted | OlderMacLogin::SupportedSubmitted => b"submitted",
+        },
     )?;
 
     let mut candidate_inventory = inventory;
@@ -401,13 +461,91 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
             assert!(fixture.pointer.is_file());
         }
 
+        if login == OlderMacLogin::Off {
+            for missing in [true, false] {
+                let history = authority
+                    .join("setup-history")
+                    .join(format!("{}.json", placement.operation_id));
+                if missing {
+                    fs::remove_file(&history)?;
+                } else {
+                    write(&observed_job, b"unreadable")?;
+                }
+                let failure = run_with(request(&saved, SetupMode::Complete), system_clock)
+                    .await
+                    .expect_err("both no-login proofs are required");
+                let text = format!("{failure:#}");
+                assert!(text.contains(&command), "{text}");
+                assert!(
+                    text.contains(if missing {
+                        "original login choice"
+                    } else {
+                        "Could not verify the AIRK sign-in entry"
+                    }),
+                    "{text}"
+                );
+                assert!(!helper_calls.exists());
+                assert_eq!(
+                    transaction::read_active(&fixture.pointer)?.unwrap().0.stage,
+                    Stage::Admitted
+                );
+                if missing {
+                    write(&history, &previous_bytes)?;
+                } else {
+                    write(&observed_job, b"absent")?;
+                }
+            }
+        }
+        if login == OlderMacLogin::Submitted {
+            let failure = run_with(request(&saved, SetupMode::Complete), system_clock)
+                .await
+                .expect_err("legacy bundle cannot prove a Submitted job");
+            let text = format!("{failure:#}");
+            assert!(text.contains("Service Management (Submitted)"), "{text}");
+            assert!(
+                text.contains("System Settings > General > Login Items & Extensions"),
+                "{text}"
+            );
+            assert!(text.lines().any(|line| line == command), "{text}");
+            assert!(!helper_calls.exists());
+            assert_eq!(
+                transaction::read_active(&fixture.pointer)?.unwrap().0.stage,
+                Stage::Admitted
+            );
+            // Turning off the matching item makes its job absent. The saved
+            // install choice is still On; the bound helper returns NotRegistered.
+            write(&observed_job, b"absent")?;
+        }
+
         run_with(request(&saved, SetupMode::Complete), system_clock).await?;
+        let calls = fs::read_to_string(&helper_calls).ok();
+        assert_eq!(
+            calls.as_deref(),
+            match login {
+                OlderMacLogin::Off => None,
+                OlderMacLogin::Placed | OlderMacLogin::SupportedSubmitted =>
+                    Some("status\nunregister\n"),
+                OlderMacLogin::Submitted => Some("status\n"),
+            }
+        );
         let receipt = files::read_receipt(Path::new(&operation.locations.state), &id)?
             .context("missing resumed receipt")?;
         assert!(receipt.closed && receipt.failure.is_none());
         assert_eq!(receipt.operation_sha256, files::digest_bytes(&raw));
         assert_eq!(receipt.reached(SetupPhase::DataPurged), !prepared);
-        assert!(receipt.reached(SetupPhase::LoginUnregistered));
+        let login = receipt
+            .steps
+            .iter()
+            .find(|step| step.phase == SetupPhase::LoginUnregistered)
+            .context("missing login removal result")?;
+        assert_eq!(
+            login.outcome,
+            if calls.as_deref() == Some("status\nunregister\n") {
+                "removed"
+            } else {
+                "absent"
+            }
+        );
         assert!(!fixture.pointer.exists());
         assert!(!program.join(INVENTORY_FILE).exists());
         assert!(!program.join(service).exists());
@@ -417,6 +555,44 @@ async fn older_cli_removal(version: &str, prepared: bool) -> Result<()> {
     .await;
     TEST_POINTER.with_borrow_mut(|tested| *tested = None);
     result
+}
+
+/// Inject only the output of the read-only launchd command. The real
+/// observation classifier, transaction owner and effects still run.
+#[cfg(target_os = "macos")]
+pub(super) fn launchd_removal_job(
+    bundle: &Path,
+    channel: &str,
+) -> Option<Result<airk_installer::service_manager::MacRemovalJob>> {
+    let fixture = pointer()?.with_file_name("fixture-launchd-removal");
+    let state = match fs::read_to_string(fixture) {
+        Ok(state) => state,
+        Err(error) => return Some(Err(error.into())),
+    };
+    let label = format!("io.iokaio.airk.service.{channel}");
+    let (present, text) = match state.as_str() {
+        "absent" => (
+            false,
+            format!("Could not find service \"{label}\" in domain for user gui: 501"),
+        ),
+        "placed" => (
+            true,
+            format!(
+                "gui/501/{label} = {{\n  path = {0}/Contents/Library/LaunchAgents/{label}.plist\n  program = {0}/Contents/MacOS/airksvc\n  arguments = {{\n    airksvc\n    __airk_role\n    service-login-current\n  }}\n}}",
+                bundle.display(),
+            ),
+        ),
+        "submitted" => (
+            true,
+            format!(
+                "gui/501/{label} = {{\n  path = (submitted by smd.501)\n  type = Submitted\n  managed_by = com.apple.xpc.ServiceManagement\n  program identifier = Contents/MacOS/airksvc (mode: 2)\n  parent bundle identifier = io.iokaio.airk.service\n  arguments = {{\n    airksvc\n    __airk_role\n    service-login-current\n  }}\n}}"
+            ),
+        ),
+        _ => return Some(Err(anyhow::anyhow!("unexpected fixture launchd state"))),
+    };
+    Some(airk_installer::service_manager::classify_macos_removal_job(
+        bundle, channel, present, &text,
+    ))
 }
 
 #[cfg(target_os = "macos")]

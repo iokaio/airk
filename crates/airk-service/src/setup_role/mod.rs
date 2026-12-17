@@ -2152,6 +2152,15 @@ impl Setup {
         if installed.record.installed_by.installer != Installer::Portable {
             let (airk, install_id) = self.removal_target().context("sign-in owner missing")?;
             if self.host == Host::Macos {
+                #[cfg(target_os = "macos")]
+                if self
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| removal_copies::newer_macos_removal(&owner.active))
+                {
+                    mac_login::review_older_removal(installed, &airk, &self.operation_path)?;
+                    return Ok(());
+                }
                 mac_login::apply(&airk, install_id, "status", Some(&self.operation_path))
                     .with_context(|| {
                         format!(
@@ -2721,6 +2730,11 @@ impl Setup {
     }
 
     fn unregister_login(&mut self) -> Result<()> {
+        // The Mac drain can already have recorded this step before the
+        // precomputed removal plan reaches its regular unregister action.
+        if self.receipt.reached(SetupPhase::LoginUnregistered) {
+            return Ok(());
+        }
         let (outcome, detail) = self.remove_login_registration()?;
         self.record(SetupPhase::LoginUnregistered, outcome, detail)
     }
@@ -2736,6 +2750,19 @@ impl Setup {
         let Some((airk, install_id)) = self.removal_target() else {
             return Ok(("absent", "no installation"));
         };
+        #[cfg(target_os = "macos")]
+        if self
+            .owner
+            .as_ref()
+            .is_some_and(|owner| removal_copies::newer_macos_removal(&owner.active))
+            && let Some(installed) = &self.existing
+            && mac_login::review_older_removal(installed, &airk, &self.operation_path)?
+        {
+            return Ok((
+                "absent",
+                "original placement opted out of login startup and its job is absent",
+            ));
+        }
         match effects::unregister_login(
             self.host,
             &self.state(),
@@ -2745,6 +2772,20 @@ impl Setup {
         ) {
             Ok(outcome) => Ok((outcome, "")),
             Err(error) => {
+                #[cfg(target_os = "macos")]
+                let error = if self
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| removal_copies::newer_macos_removal(&owner.active))
+                {
+                    let resume = mac_login::resume_step(&self.operation_path)?;
+                    anyhow::anyhow!(
+                        "The installed bundle could not verify or remove its sign-in entry for {}. In System Settings > General > Login Items & Extensions, verify the AIRK entry for this installation is off. If it is off and the refusal continues, keep the diagnostic files and contact AIRK support. {error:#}\n{resume}",
+                        airk.display()
+                    )
+                } else {
+                    error
+                };
                 let reason = format!("{error:#}");
                 self.leave("login startup registration", reason.clone(), true);
                 Err(anyhow::anyhow!("login_startup_removal_failed: {reason}"))

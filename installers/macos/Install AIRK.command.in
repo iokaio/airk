@@ -25,7 +25,13 @@ requirement='=anchor apple generic and certificate leaf[subject.OU] = "@@TEAM_ID
 airk_relative='AIRK.app/Contents/MacOS/airksvc'
 airkctl_relative='AIRK.app/Contents/MacOS/airk'
 
-fail() { printf 'AIRK installer: %s\n' "$*" >&2; exit 1; }
+fail() {
+    printf 'AIRK installer: %s\n' "$*" >&2
+    if [ -n "${resume:-}" ]; then
+        printf '%s\n' 'No verified next command is available while this refusal persists. Keep the recovery files for AIRK support.' >&2
+    fi
+    exit 1
+}
 
 program='' data='' state='' cache='' logs='' resume=''
 overrides=false
@@ -186,6 +192,10 @@ if [ -n "$resume" ]; then
             if [ "$completion_required" = true ]; then
                 if ! "$image" __airk_role setup --operation "$resume" >"$work/setup.out" 2>"$work/setup.err"; then
                     cat "$work/setup.err" >&2
+                    if /usr/bin/grep -Fq "'./Install AIRK.command' --resume " "$work/setup.err"; then
+                        printf '%s\n' 'AIRK installer: original removal did not complete. Keep the diagnostic files and follow the steps above.' >&2
+                        exit 1
+                    fi
                     fail 'original removal did not complete; preserve the diagnostic files.'
                 fi
             fi

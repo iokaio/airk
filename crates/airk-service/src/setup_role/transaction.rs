@@ -1402,6 +1402,36 @@ impl Owner {
         self.revalidate()
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn placement_requested_login(&self, installed: &Installed) -> Result<bool> {
+        let id = installed.record.installed_by.operation_id;
+        let history = self.authority.open_child(OsStr::new("setup-history"))?;
+        airk_ipc::endpoint::require_private_directory_handle(history.as_file())?;
+        let bytes = airk_ipc::private_record::read_private_at(
+            &history,
+            &format!("{id}.json"),
+            MAX_RECOVERY_BYTES,
+        )?
+        .context("original placement history is missing")?;
+        let previous: ActiveSetup = serde_json::from_slice(&bytes)?;
+        validate_active(&previous)?;
+        ensure!(
+            canonical(&previous) == bytes
+                && previous.stage == Stage::Settled
+                && previous.operation.operation_id == id
+                && previous
+                    .authority_root
+                    .matches_live(&self.active.authority_root)
+                && matches!(&previous.target, Target::Place { publication }
+                    if publication.candidate == image(installed)),
+            "original placement history does not match the admitted installation"
+        );
+        let receipt = files::read_receipt(Path::new(&installed.record.locations.state), &id)?
+            .context("original placement receipt is missing")?;
+        previous.validate_settlement(&receipt).map_err(refusal)?;
+        Ok(previous.operation.options.login_startup)
+    }
+
     pub fn prior_inventory(
         &self,
         root: &OpenedDirectory,

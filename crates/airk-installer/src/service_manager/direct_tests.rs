@@ -217,6 +217,27 @@ fn split_mac_submitted_login_job_has_a_verified_bundle_witness() -> Result<()> {
 }
 
 #[test]
+fn older_mac_removal_distinguishes_absent_submitted_and_unproven_login_jobs() -> Result<()> {
+    let bundle = Path::new("/Applications/AIRK.app");
+    assert_eq!(
+        classify_macos_removal_job(bundle, "stable", true, SUBMITTED_LOGIN_JOB)?,
+        MacRemovalJob::Submitted
+    );
+    assert_eq!(
+        classify_macos_removal_job(
+            bundle,
+            "stable",
+            false,
+            "Could not find service \"io.iokaio.airk.service.stable\" in domain for user gui: 501"
+        )?,
+        MacRemovalJob::Absent
+    );
+    assert!(classify_macos_removal_job(bundle, "stable", false, "Could not find domain").is_err());
+    assert!(classify_macos_removal_job(bundle, "preview", true, SUBMITTED_LOGIN_JOB).is_err());
+    Ok(())
+}
+
+#[test]
 fn split_mac_can_unregister_a_verified_registration_without_a_loaded_job() -> Result<()> {
     let state = std::cell::Cell::new(MacLoginState::Enabled);
     let registration = |operation| {

@@ -140,6 +140,14 @@ recovery remains available.
 
 Standalone Linux and macOS wrappers accept `--resume <absolute saved request path>` with no location, acknowledgement or setup-option overrides. A legacy CLI removal may retain its request as `operation.json`. Unix CLI failure guidance names the saved request and the matching installer. When a newer signed Mac disk image finds an admitted removal from an older Mac installation, it gives a command to resume through that disk image, using the original deletion choice. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. Placement and other wrapper recovery require the exact original installer payload. Core remains the only I4 decoder. The native owner authenticates original custody, admitted time, roots, receipt and the exact saved inventory. For a newer Mac removal worker it also verifies the original executable and the newer worker's Developer ID. The native owner projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data. Inno reads fixed native-written `recovery-<field>.txt` files after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
 
+If a newer Mac worker cannot continue an older removal because launchd reports
+a legacy Service Management Submitted job, the wrapper prints the native refusal,
+the steps to turn off the matching AIRK login item and the exact saved-request
+command. The retry checks the same saved installation and the current job. The
+current setup worker records a proven absent job for an installation that opted
+out of login startup. A compatible placed bundle can perform its own
+Service Management unregister under the verified removal after Prepared.
+
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
 Windows Setup and the uninstaller leave the recovery backup name available
