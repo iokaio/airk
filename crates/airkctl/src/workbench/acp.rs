@@ -646,6 +646,19 @@ impl Session {
                     return Update::Lost;
                 }
                 let call = &params["toolCall"];
+                if self.client == Client::Copilot
+                    && permission.edit
+                    && permission.review.is_none()
+                    && let Some(path) = permission.path.as_deref()
+                    && call["rawInput"]["fileName"] == path
+                {
+                    // Copilot includes the permission's own patch here even when
+                    // its tool updates and permission content carry no ACP diff.
+                    permission.review = call["rawInput"]["diff"]
+                        .as_str()
+                        .filter(|diff| !diff.is_empty())
+                        .map(super::permission_material::patch);
+                }
                 if let Some(id) = call["toolCallId"].as_str()
                     && let Some(path) = permission.path.as_deref()
                     && let Some(paths) = self.proposed_changes.get_mut(id)
@@ -654,7 +667,7 @@ impl Session {
                     if paths.is_empty() {
                         self.proposed_changes.remove(id);
                     }
-                    if call["content"].is_null() {
+                    if permission.review.is_none() && call["content"].is_null() {
                         permission.review = previous;
                     }
                 }
@@ -938,6 +951,58 @@ fn picker_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_recorded_permission_request_shows_its_exact_patch() {
+        let mut frames: Vec<Value> =
+            include_str!("../../tests/fixtures/copilot-acp-edit/permission.jsonl")
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+        let mut session = Session::new(Client::Copilot);
+        session.stage = Stage::Prompt;
+        session.vendor_id = Some("fixture-session".into());
+        session.prompt_id = PROMPT;
+        // The capture client used a different number for its prompt.
+        frames[4]["id"] = json!(PROMPT);
+        let mode = EditMode::AskBeforeEditing;
+        let cwd = Path::new(".");
+        assert!(matches!(
+            session.update(&frames[0], mode, cwd),
+            Update::ToolProgress
+        ));
+        let Update::Permission(permission) = session.update(&frames[1], mode, cwd) else {
+            panic!("permission request absent");
+        };
+        assert_eq!(permission.reply(false), frames[2]);
+        assert_eq!(permission.label(true), Some("Allow once"));
+        let review = permission.review.expect("Copilot sent a proposed patch");
+        assert_eq!(review.sections.len(), 1);
+        assert!(matches!(
+            review.sections[0].label,
+            airk_core::service_events::workbench_lifecycle::WorkbenchChangeLabel::Patch
+        ));
+        assert_eq!(
+            review.sections[0].text,
+            "@@ -1,1 +1,1 @@\n-original sample\n+edited sample\n"
+        );
+        assert!(matches!(
+            session.update(&frames[3], mode, cwd),
+            Update::ToolProgress
+        ));
+        assert!(matches!(
+            session.update(&frames[4], mode, cwd),
+            Update::Finished { failed: false }
+        ));
+
+        let mut unmatched = frames[1].clone();
+        unmatched["id"] = json!(1);
+        unmatched["params"]["toolCall"]["rawInput"]["fileName"] = json!("another.txt");
+        let Update::Permission(permission) = session.update(&unmatched, mode, cwd) else {
+            panic!("a mismatched review should not prevent a permission question");
+        };
+        assert!(permission.review.is_none());
+    }
 
     #[test]
     fn copilot_tool_update_can_supply_two_permissions_without_crossing_paths() {

@@ -128,7 +128,7 @@ def exchange(wire, workspace, separate):
         raise RuntimeError("ACP did not confirm agent mode")
 
     instruction = (
-        "Make these changes in two separate apply_patch calls, in order."
+        "Send two separate apply_patch tool calls together in one parallel tool-call batch. Send the update first and the creation second. Do not wait for the first result before sending the second call."
         if separate else
         "Use a single apply_patch call with the update first and the creation second."
     )
@@ -170,7 +170,10 @@ def run(executable, package, scratch, output, separate):
         raise RuntimeError("The scratch directory must be separate from the installed package")
     if not output.is_relative_to(REPO / "artifacts"):
         raise RuntimeError("Put the private capture under this worktree's artifacts")
-    with output.open("x", encoding="utf-8", newline="\n") as report:
+    with (
+        output.open("x", encoding="utf-8", newline="\n") as report,
+        output.with_suffix(".stderr").open("xb") as diagnostics,
+    ):
         home = scratch / "profile"
         cache = scratch / "cache"
         staged = cache / "pkg" / "win32-x64" / VERSION
@@ -181,6 +184,9 @@ def run(executable, package, scratch, output, separate):
         temp = scratch / "tmp"
         for folder in (home, workspace, temp):
             folder.mkdir()
+        (home / "config.json").write_text(
+            json.dumps({"trustedFolders": [str(workspace)]}), encoding="utf-8",
+        )
         (workspace / "existing.txt").write_bytes(EXISTING)
         (workspace / "reference.txt").write_bytes(REFERENCE)
         admitted = {
@@ -195,7 +201,7 @@ def run(executable, package, scratch, output, separate):
             "COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES": "true",
         })
         args = [
-            str(executable), "--acp", "--model", MODEL, "--no-auto-update", "--trust-folder",
+            str(executable), "--acp", "--model", MODEL, "--no-auto-update",
             "--prefer-version", VERSION,
             "--disable-builtin-mcps", "--no-custom-instructions", "--sync-session=off",
             "--disallow-temp-dir", "--available-tools", "view,apply_patch",
@@ -206,7 +212,7 @@ def run(executable, package, scratch, output, separate):
             child = subprocess.Popen(
                 [sys.executable, "-B", str(HERE.parent / "workbench-probes/probe.py"), "--bootstrap", *args],
                 cwd=workspace, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
+                stderr=diagnostics, creationflags=subprocess.CREATE_NO_WINDOW,
             )
             job.attach(child.pid)
             child.stdin.write(b"G")
