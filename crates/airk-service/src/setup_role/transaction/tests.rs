@@ -2189,7 +2189,7 @@ fn purge_admits_a_cli_store_with_retired_advisories_and_management_storage() -> 
     let pin = OpenedDirectory::open(&data)?;
     let report = data_scope::purge_installation_storage(pin.as_file(), &data, Some(&control))?;
     assert!(report.removed > 0);
-    assert_eq!(report.preserved, [foreign.clone()]);
+    assert_eq!(report.preserved.as_slice(), std::slice::from_ref(&foreign));
     assert!(!advisory.exists());
     assert!(!management.exists());
     assert!(!data.join("collections-1.4").exists());

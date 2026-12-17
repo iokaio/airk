@@ -214,31 +214,6 @@ fn setup_lock(folder: &Path, mut pause: impl FnMut(std::time::Duration)) -> Resu
     }
 }
 
-#[cfg(test)]
-mod lock_tests {
-    use super::*;
-
-    #[test]
-    fn wrapper_setup_waits_for_a_brief_install_lock() -> Result<()> {
-        let temp = airk_host::test_support::tempdir()?;
-        let root = temp.path().canonicalize()?.join("install-pointer");
-        airk_ipc::endpoint::prepare_root(&root)?;
-        let mut held = Some(private_record::lock(
-            &root,
-            LOCK_FILE,
-            "fixture holds setup",
-        )?);
-        let mut pauses = 0;
-        let lock = setup_lock(&root, |_| {
-            pauses += 1;
-            drop(held.take());
-        })?;
-        assert_eq!(pauses, 1);
-        drop(lock);
-        Ok(())
-    }
-}
-
 /// The installation the pointer names, verified as the `airk` reader
 /// verifies it (pointer, record and their relation); executables are not
 /// hashed here. `None` when no pointer exists.
@@ -704,5 +679,30 @@ pub(crate) fn absent_or_empty(folder: &Path) -> Result<bool> {
         Err(error) => Err(error.into()),
         Ok(metadata) if metadata.is_dir() => Ok(std::fs::read_dir(folder)?.next().is_none()),
         Ok(_) => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn wrapper_setup_waits_for_a_brief_install_lock() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let root = temp.path().canonicalize()?.join("install-pointer");
+        airk_ipc::endpoint::prepare_root(&root)?;
+        let mut held = Some(private_record::lock(
+            &root,
+            LOCK_FILE,
+            "fixture holds setup",
+        )?);
+        let mut pauses = 0;
+        let lock = setup_lock(&root, |_| {
+            pauses += 1;
+            drop(held.take());
+        })?;
+        assert_eq!(pauses, 1);
+        drop(lock);
+        Ok(())
     }
 }
