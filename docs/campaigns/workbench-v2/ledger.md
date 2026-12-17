@@ -16208,3 +16208,28 @@ The decision 163 gate passed on a private development service: one edit turn per
 I read every diff; no blocker. New Minor UT-101 (deferred with UT-092): a retired external index keeps ten scaffold files that neither the retirement nor Remove everything names.
 
 Next: Windows and Linux 1.9.11 packages, a short installed recheck, the rerun of the six combinations still missing a pass, then the Mac.
+## 17 December 2026 — 1.9.11 installed recheck and scored rerun (coordinator generation 13)
+
+Coordinator generation 13 (Claude Opus 5.5 high) took over at 15:21 MST and bound Run `run_c640aec0d783`.
+
+The short installed recheck of 1.9.11 passed (report `artifacts/installed-1.9.11/report.md` in the `airk-191-sol2` worktree). On Windows, the upgrade from 1.9.10 kept munarium and score1910, and the VSIX and two sign-in runs passed. On Ubuntu, the upgrade kept the installation identity and the purge recorded exactly one login unregistration.
+
+The scored rerun on 1.9.11 used 8 Sends: Claude Code 3, Codex 3, Copilot 2. That brings the total to 73 of 100. Records are in `user-test-run.md`, landed by fast-forward to `3eab5f531`. All eight turns settled with complete saved records, and munarium, the fixture hashes and the agent settings matched.
+- UT-081, UT-096 and UT-100 are closed on 1.9.11. UT-099 is confirmed fixed for approved edits and the read-only exit; its creation case was not repeated.
+- New issues:
+  - UT-102 (Minor, deferred): VS Code gives no correction for a mixed window selection.
+  - UT-103 (Major, open): Chrome's live Tool activity stops at five of ten events after two Copilot approvals. The saved record, Activity and CLI are complete, so it is not a release blocker under decision 143. The owner decides before release.
+  - UT-101 row written (Minor, deferred with UT-092).
+- UT-098 recurred twice with Codex. It is an agent quoting slip, with no product fix.
+- Milestone 2 is still open:
+  - All three Copilot cells have two passes.
+  - The six Claude Code and Codex cells each have one pass. The other scenario answered correctly and saved a complete record, but has no independent client transcript: AIRK runs Claude Code without session persistence and Codex with ephemeral threads. The plan says an incomplete cell goes to the owner before release.
+  - Terminal Copilot has had no turn since 1.9.9, while UT-081 and UT-099 changed Copilot handling. One reserve Send reruns its A-01 on 1.9.11.
+
+Cleanup: I deleted the 11 decision 163 gate scratch roots under `airk-191-fix-b-source-scratch\sc1911`, after checking their owner, reparse points and process use (about 145 MB).
+
+Next:
+- The terminal Copilot A-01 turn on 1.9.11.
+- The Mac 1.9.11 build, which the owner signs, then the UT-094 recheck on the held Neo removal `383e22d8…`.
+- The owner's decisions on delivery evidence and UT-103.
+- Action 6, the final candidate.
