@@ -1045,6 +1045,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         uninstallers=list(program.glob("unins*.exe"))
         if len(uninstallers)!=1: raise AssertionError("ambiguous fixture uninstaller")
         reject_cleanup = operation.with_name("reject-program-cleanup")
+        restart_guidance = "Start the AIRK uninstaller again to continue the saved removal."
         if name=="uninstall-handoff":
             refusal = operation.with_name("refuse-unstarted-removal")
             refusal.write_text("inert purge refusal", encoding="utf-8")
@@ -1057,7 +1058,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             if (rejected.returncode == 0 or not uninstallers[0].is_file()
                     or not (program / "service/airksvc.exe").is_file()
                     or not failure.startswith("failed\npurge_refused: retire the separately stored project index")
-                    or "Resume with:" in failure
+                    or restart_guidance in failure
+                    or "/AIRKOPERATION=" in failure
                     or "Fixture leaves agent configuration untouched" in log.read_text(encoding="utf-8")
                     or operation.with_name("observed-program-cleanup.json").exists()):
                 raise AssertionError("an unstarted refusal advertised resume or changed the installation")
@@ -1073,14 +1075,17 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             failure, = [text for text in outcomes if text.startswith("failed\n") and "inert program cleanup refused" in text]
             if any(text.startswith("complete\n") and hashlib.sha256(raw).hexdigest() in text for text in outcomes):
                 raise AssertionError("native program cleanup refusal reported completion")
+            literal = r"((?:[^'‘’‚‛]|''|‘‘|’’|‚‚|‛‛)*)"
             resume_match = re.search(
-                r'^"([^"]+)" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="([^"]+)" /AIRKRECOVERYIMAGE="([^"]+)"$',
+                rf"^& '{literal}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "
+                rf"'/AIRKOPERATION={literal}' '/AIRKRECOVERYIMAGE={literal}'$",
                 failure, re.MULTILINE,
             )
-            if resume_match is None:
-                raise AssertionError("native program cleanup refusal lost its printed recovery command")
+            if resume_match is None or restart_guidance not in failure:
+                raise AssertionError("native program cleanup refusal lost its PowerShell command or restart guidance")
             wrapper, saved_request, retained_image = (
-                fixture_path(work, Path(value)) for value in resume_match.groups()
+                fixture_path(work, Path(re.sub(r"(['‘’‚‛])\1", r"\1", value)))
+                for value in resume_match.groups()
             )
             if wrapper != uninstallers[0] or saved_request.read_bytes() != raw:
                 raise AssertionError("printed recovery command changed uninstall authority")
@@ -1094,7 +1099,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                     or "installation_in_progress: An AIRK uninstall is not finished" not in second_failure
                     or "wrapper-outcome.txt in the earlier airk-setup-recovery-*" not in second_failure):
                 raise AssertionError("the second uninstall did not disclose the earlier removal")
-            if "Resume with:" in second_failure or "/AIRKOPERATION=" in second_failure:
+            if restart_guidance in second_failure or "/AIRKOPERATION=" in second_failure:
                 raise AssertionError("the second uninstall offered to resume a request it never admitted")
             rejected_lock.unlink()
             reject_cleanup.unlink()

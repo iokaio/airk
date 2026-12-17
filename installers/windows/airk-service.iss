@@ -2066,9 +2066,9 @@ begin
       Failure := GetExceptionMessage;
       if RemovalMayNeedResume and (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
         Failure := Failure + #13#10 + #13#10 +
-          'Preserve the original uninstaller EXE and DAT. Start the AIRK uninstaller again to continue the saved removal.' +
-          #13#10 + 'You can also run this command in PowerShell. Wait until it finishes before running Setup again.' +
-          #13#10 + UninstallRecoveryCommand(ExpandConstant('{uninstallexe}'), RecoveryUninstallRequest(Operation), Image);
+          'Preserve the original uninstaller EXE and DAT. Start the AIRK uninstaller again to continue the saved removal.' + #13#10 +
+          'You can also run this command in PowerShell. Wait until it finishes before running Setup again.' + #13#10 +
+          UninstallRecoveryCommand(ExpandConstant('{uninstallexe}'), RecoveryUninstallRequest(Operation), Image);
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + Failure + #10), False);
       Log(Failure);
