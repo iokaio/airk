@@ -138,6 +138,7 @@ Fill this in during the run.
 | --- | --- |
 | Reviewed commit | `6e21450ff`. Later commits before the review change only records and tests. |
 | Candidate version, source commit and SHA-256 values | Windows 1.9.3, source `4c0f02960a5810c5f8b4ec76e42c2a0b86cafc81`. Installer `38bee8c489dd2e8dc4a87e0847209d988c8fed83fa342644b0d2e4c5675a8285`, VSIX `e8725959dea13f1fc5c9d50dec6237e15325bd8854048353fad089851670c7e0`. Both hashes and the running service version verified on 16 December. Silent upgrade by the coordinator. |
+| Windows 1.9.8, 17 December | Source `68e629e0f7ba7fa4489a2202b25b1998756ed7b7`. Verified installer SHA-256 `f57920973436f526f7e4c1e07a1ae1aec6578d2c75e28e0b6eef837d45bc3963` and VSIX SHA-256 `4c91d3db559430c91940aa57c1e9c86b6499a4e90483dfcacc89fd99538df53a`. Installed CLI, service and private extension each report 1.9.8. The starting commit and project guard hash match the 16 December record. |
 | Agent CLI versions and models | Signed in on 16 December. Claude Code 2.1.346 (`claude-haiku-5-5` planned), Codex 0.177.4 (`gpt-5.6-luna` planned), Copilot 1.0.125 (`/user` checked, `mai-code-2` required by adapter). |
 | Test project commit and starting record | `9306838d3c6b50b84d5a0ff15576e4148b140ff0`. SHA-256 of `start.json` is `5a356bb9a08639a6e82b56df61fb66dc1b2058b23e5ffdeaa19ad5644f52833d`. Both edit targets saved in `saved.json` before indexing. |
 | Survey rows, covered and not covered | 1,011 total, 989 mapped, 22 with reasons. No verdicts. |
