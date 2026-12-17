@@ -481,8 +481,10 @@ paths in read-only mode.
 In Ask mode, a file approval must match the active thread, turn and proposed
 item. The host offers Allow once for an in-root file change without a move
 destination or a root grant. When a matching item changes several files,
-every target must resolve to an existing file inside the intended write
-folder. A failed check names the target and leaves Deny as the only choice.
+an edit or deletion requires an existing file inside the intended write
+folder. A creation requires an absent target whose nearest existing parent
+resolves inside that folder. A failed check names the target and leaves Deny
+as the only choice.
 The live review lists the files and labels each patch with its path, with
 one 64 KiB text limit for the item and exact byte counts if truncated. The
 file list and patches stay out of saved records. The host rechecks every

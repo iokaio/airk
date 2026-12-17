@@ -75,6 +75,11 @@ fn terminal_lists_a_codex_file_item_and_refuses_any_invalid_target() {
             "scripts/test_docs_linkcheck.py",
             Some("scripts/test_docs_linkcheck.py is missing."),
         ),
+        ("scripts/new/test_docs_linkcheck.py", None),
+        (
+            "../outside/new/test_docs_linkcheck.py",
+            Some("../outside/new/test_docs_linkcheck.py is outside the working folder."),
+        ),
     ] {
         let mut options = vec![json!({"choice_id":"deny","label":"Deny"})];
         if refusal.is_none() {

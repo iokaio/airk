@@ -3192,26 +3192,33 @@ fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 4096 && !value.contains('\0')
 }
 
-fn outside_root(path: &Path, root: &Path) -> Option<bool> {
+pub(super) fn outside_root(path: &Path, root: &Path) -> Option<bool> {
+    use std::io::ErrorKind;
+
     if !path.is_absolute() {
         return None;
     }
     let root = root.canonicalize().ok()?;
-    let target = match path.canonicalize() {
-        Ok(target) => target,
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                && path
-                    .symlink_metadata()
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            let mut parent = path.parent()?.canonicalize().ok()?;
-            parent.push(path.file_name()?);
-            parent
+    let mut candidate = path;
+    loop {
+        match candidate.canonicalize() {
+            Ok(resolved) if candidate == path || resolved.is_dir() => {
+                return Some(!resolved.starts_with(root));
+            }
+            // Walk past absent components only. An existing unresolved link
+            // cannot prove containment for a file that would be created.
+            Err(error)
+                if error.kind() == ErrorKind::NotFound
+                    && candidate.file_name().is_some()
+                    && candidate
+                        .symlink_metadata()
+                        .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
+            {
+                candidate = candidate.parent()?;
+            }
+            _ => return None,
         }
-        Err(_) => return None,
-    };
-    Some(!target.starts_with(root))
+    }
 }
 
 #[cfg(all(test, windows))]

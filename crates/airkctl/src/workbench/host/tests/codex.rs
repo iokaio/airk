@@ -200,6 +200,9 @@ fn workbench_codex_relays_one_approval_only_while_every_file_is_verified() {
         "multi-outside",
         "multi-missing",
         "multi-disappeared",
+        "multi-create",
+        "multi-create-outside",
+        "multi-created-before-answer",
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("edit");
@@ -211,7 +214,8 @@ fn workbench_codex_relays_one_approval_only_while_every_file_is_verified() {
             "multi-outside" => {
                 std::fs::write(temp.path().join("test_docs_linkcheck.py"), "outside").unwrap()
             }
-            "multi-missing" => {}
+            "multi-create-outside" => std::fs::create_dir(temp.path().join("outside")).unwrap(),
+            "multi-missing" | "multi-create" | "multi-created-before-answer" => {}
             _ => std::fs::write(root.join(second), "before").unwrap(),
         }
         let admission = |_: TurnKey| Ok(prepare_codex(&root, scenario));
@@ -236,6 +240,13 @@ fn workbench_codex_relays_one_approval_only_while_every_file_is_verified() {
                 json!("../test_docs_linkcheck.py is outside the working folder."),
             ),
             "multi-missing" => (second, json!("scripts/test_docs_linkcheck.py is missing.")),
+            "multi-create-outside" => (
+                "../outside/new/test_docs_linkcheck.py",
+                json!("../outside/new/test_docs_linkcheck.py is outside the working folder."),
+            ),
+            "multi-create" | "multi-created-before-answer" => {
+                ("scripts/new/test_docs_linkcheck.py", Value::Null)
+            }
             _ => (second, Value::Null),
         };
         assert_eq!(event["review"]["files"]["paths"], json!([first, path]));
@@ -248,13 +259,17 @@ fn workbench_codex_relays_one_approval_only_while_every_file_is_verified() {
         if scenario == "multi-disappeared" {
             std::fs::remove_file(root.join(second)).unwrap();
         }
+        if scenario == "multi-created-before-answer" {
+            std::fs::create_dir(root.join("scripts/new")).unwrap();
+            std::fs::write(root.join(path), "appeared while waiting").unwrap();
+        }
         let decide = |choice| {
             json!({"decide_permission":{
                 "conversation_id":identity(1), "click_id":identity(2), "permission_id":permission,
                 "choice_id":choice,
             }})
         };
-        let allowed = scenario == "multi-approve";
+        let allowed = matches!(scenario, "multi-approve" | "multi-create");
         if !allowed {
             assert_eq!(
                 request(&mut host, 10, decide("allow")).unwrap()["code"],

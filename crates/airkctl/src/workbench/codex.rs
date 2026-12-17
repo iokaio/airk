@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codex app-server v2 on the guarded Workbench stdio channel.
 
-use super::{permission_material, protocol::EditMode};
+use super::{host::outside_root, permission_material, protocol::EditMode};
 use airk_core::service_events::workbench_lifecycle::{
     WorkbenchChangeFiles, WorkbenchProposedChange,
 };
@@ -473,7 +473,35 @@ struct FileChange {
 
 struct FileTarget {
     path: Option<String>,
-    supported: bool,
+    action: Option<FileAction>,
+}
+
+enum FileAction {
+    Add,
+    Update,
+    Delete,
+}
+
+impl FileAction {
+    fn parse(kind: &Value) -> Option<Self> {
+        if !kind["move_path"].is_null() {
+            return None;
+        }
+        match kind["type"].as_str()? {
+            "add" => Some(Self::Add),
+            "update" => Some(Self::Update),
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Add => "Create file",
+            Self::Update => "Edit file",
+            Self::Delete => "Delete file",
+        }
+    }
 }
 
 impl FileTarget {
@@ -492,7 +520,7 @@ impl FileChange {
             [] => None,
             [change] => Some(Self {
                 path: Some(checked_id(&change["path"])?.to_owned()),
-                action: Self::action(&change["kind"])?,
+                action: FileAction::parse(&change["kind"])?.label(),
                 review: change["diff"].as_str().map(permission_material::patch),
                 targets: Vec::new(),
             }),
@@ -501,7 +529,7 @@ impl FileChange {
                     .iter()
                     .map(|change| FileTarget {
                         path: checked_id(&change["path"]).map(str::to_owned),
-                        supported: Self::action(&change["kind"]).is_some(),
+                        action: FileAction::parse(&change["kind"]),
                     })
                     .collect();
                 let path_bytes: usize = targets
@@ -524,18 +552,6 @@ impl FileChange {
                     targets,
                 })
             }
-            _ => None,
-        }
-    }
-
-    fn action(kind: &Value) -> Option<&'static str> {
-        if !kind["move_path"].is_null() {
-            return None;
-        }
-        match kind["type"].as_str()? {
-            "add" => Some("Create file"),
-            "update" => Some("Edit file"),
-            "delete" => Some("Delete file"),
             _ => None,
         }
     }
@@ -575,27 +591,32 @@ impl Permission {
     }
 
     pub fn file_refusal(&self, root: &Path) -> Option<String> {
-        let canonical_root = root.canonicalize();
         self.targets.iter().enumerate().find_map(|(index, target)| {
             let label = target.label(index);
             let Some(path) = &target.path else {
                 return Some(format!("{label} has no usable path."));
             };
-            if !target.supported {
+            let Some(action) = &target.action else {
                 return Some(format!("The change to {label} could not be verified."));
-            }
-            match root.join(path).canonicalize() {
-                Ok(resolved) => match &canonical_root {
-                    Ok(root) if !resolved.starts_with(root) => {
-                        Some(format!("{label} is outside the working folder."))
-                    }
-                    Ok(_) if resolved.is_file() => None,
-                    _ => Some(format!("{label} could not be verified.")),
-                },
-                Err(error) if error.kind() == ErrorKind::NotFound => {
-                    Some(format!("{label} is missing."))
+            };
+            let path = root.join(path);
+            let metadata = match action {
+                FileAction::Add => path.symlink_metadata(),
+                FileAction::Update | FileAction::Delete => path.metadata(),
+            };
+            match (action, metadata) {
+                (FileAction::Add, Ok(_)) => return Some(format!("{label} already exists.")),
+                (FileAction::Add, Err(error)) if error.kind() == ErrorKind::NotFound => {}
+                (_, Ok(metadata)) if metadata.is_file() => {}
+                (_, Err(error)) if error.kind() == ErrorKind::NotFound => {
+                    return Some(format!("{label} is missing."));
                 }
-                Err(_) => Some(format!("{label} could not be verified.")),
+                _ => return Some(format!("{label} could not be verified.")),
+            }
+            match outside_root(&path, root) {
+                Some(false) => None,
+                Some(true) => Some(format!("{label} is outside the working folder.")),
+                None => Some(format!("{label} could not be verified.")),
             }
         })
     }
@@ -659,6 +680,31 @@ mod permission_tests {
         assert!(unmatched.review.is_none());
         assert!(unmatched.decline_offered);
         assert_eq!(unmatched.reply(true)["result"]["decision"], "decline");
+    }
+
+    #[test]
+    fn app_server_file_approval_checks_creation_parents() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("edit");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(temp.path().join("outside")).unwrap();
+        std::fs::write(root.join("first.py"), "before").unwrap();
+
+        for (path, refusal) in [
+            ("tests/nested/new.py", None),
+            (
+                "../outside/nested/new.py",
+                Some("../outside/nested/new.py is outside the working folder."),
+            ),
+            ("first.py", Some("first.py already exists.")),
+        ] {
+            let create = json!({"path":path,"kind":{"type":"add"},"diff":"+new\n"});
+            let pending = approval(&[patch("first.py", "-before\n+after\n"), create]);
+            let review = pending.review_at(&root).unwrap();
+            let files = review.files.unwrap();
+            assert_eq!(files.paths, ["first.py", path]);
+            assert_eq!(files.refusal.as_deref(), refusal, "{path}");
+        }
     }
 
     #[test]
