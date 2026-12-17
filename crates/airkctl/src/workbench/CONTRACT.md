@@ -138,7 +138,11 @@ Start ordinary edits in the configured client's automatic edit mode where it is
 available. For **Ask before editing**, require the effective ask mode and a
 verified interactive permission relay. Otherwise expose the actual availability
 and offer safe read-only work or continuation in the terminal. Never replace
-Ask with automatic approval. Propose Options and Help use `read_only` turns.
+Ask with automatic approval. Read only is available for the conversation whenever the selected agent
+supports it, even with a saved editing permission. The choice survives project
+and folder changes and reconnects. It cannot be saved as the default and does
+not carry a Full access acknowledgement or approval to another scope.
+Propose Options and Help use `read_only` turns.
 These admit no edit tools, write approvals, or children. If the selected
 adapter cannot enforce these conditions, the host refuses the send.
 Ordinary Help navigation starts no process. A cwd is an intended write folder. A separate
@@ -176,7 +180,12 @@ session, turn, process owner, vendor request ID
 and offered option IDs. Surface `target_path`, the bound `target_root`, and
 `outside_write_root` from the host comparison. A null comparison does not
 prove in-root authority. Outside or unresolved write targets expose only
-refusal or cancellation. Route a child's permission to the parent conversation
+refusal or cancellation. Before the choices, show the agent's exact change
+material on the request with that permission ID. The owner supplies at most
+64 KiB of UTF-8 text and discloses the shown and total byte counts when
+truncated. A request without change material says so and keeps its offered
+choices. Change material stays in live events and is excluded from the trail,
+Activity and other saved records. Route a child's permission to the parent conversation
 and click with its child ID. The host relays an offered answer once. It records
 receipt of the request, answer accepted for relay, and resolution separately.
 The turn stays waiting until the adapter writer confirms delivery. A drain

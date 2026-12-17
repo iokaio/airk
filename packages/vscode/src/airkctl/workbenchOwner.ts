@@ -214,11 +214,11 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         this.requireFeedbackIdle();
         this.previews.clear();
         const revision = String(viewedRevision && /^[0-9a-f]{32}$/.test(String(viewedRevision)) ? viewedRevision : id());
-        const clickId = id(), editMode = composerEditMode(draft.skill, draft.askBeforeEditing, draft.permission);
+        const clickId = id(), editMode = composerEditMode(draft.skill, draft.askBeforeEditing, draft.permission, draft.readOnly);
         const result = await this.request(channel, { prepare_turn: {
             conversation_id: conversationId, viewed_revision: revision,
             captured_scope: scope, adapter_id: draft.client.id, working_directory: this.workingDirectory(),
-            ...(draft.permission ? {permission_revision: draft.permission.policy.settings_revision} : {}),
+            ...(editMode !== 'read_only' && draft.permission ? {permission_revision: draft.permission.policy.settings_revision} : {}),
             history: { kind: 'fresh' }, turn_kind: editMode === 'read_only' ? 'read_only' : 'work', edit_mode: editMode,
             draft: {
                 revision, read_scope_id: scope.selection.scope_identity, destination: draft.client.destination, prompt: draft.prompt,
@@ -255,7 +255,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
             throw invalid('The preview claim was already consumed or belongs to a lost owner.');
         if (!isDeepStrictEqual(preview.previewBinding, pending.previewBinding))
             throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The prepared message differs from the one that you approved. Preview it again.');
-        const editMode = composerEditMode(preview.request.skill, askBeforeEditing, preview.permission);
+        const editMode = composerEditMode(preview.request.skill, askBeforeEditing, preview.permission, preview.readOnly);
         if (client.id !== pending.adapterId || editMode !== pending.editMode || client.id !== pending.binding.adapter_id
             || editMode !== pending.binding.effective_edit_mode || JSON.stringify(preview.request) !== JSON.stringify(pending.packet)
             || !preview.binding || JSON.stringify(preview.binding) !== JSON.stringify(pending.binding)) throw invalid('The prepared Workbench binding changed before Send.');

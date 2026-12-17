@@ -65,6 +65,8 @@ pub enum WorkbenchOwnerEvent {
         #[serde(deserialize_with = "nullable")]
         #[schemars(required, schema_with = "nullable_schema::<bool>")]
         outside_write_root: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<WorkbenchProposedChange>,
     },
     PermissionResolved {
         cursor: WorkbenchTurnCursor,
@@ -90,6 +92,31 @@ impl WorkbenchOwnerEvent {
             | Self::Child { cursor, .. } => cursor,
         }
     }
+}
+
+/// Exact text offered by the agent for this live permission. It is never recorded.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchProposedChange {
+    pub sections: Vec<WorkbenchChangeSection>,
+    pub shown_bytes: u32,
+    pub total_bytes: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchChangeSection {
+    pub label: WorkbenchChangeLabel,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchChangeLabel {
+    Before,
+    After,
+    Content,
+    Patch,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

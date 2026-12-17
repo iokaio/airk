@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codex app-server v2 on the guarded Workbench stdio channel.
 
-use super::protocol::EditMode;
+use super::{permission_material, protocol::EditMode};
+use airk_core::service_events::workbench_lifecycle::WorkbenchProposedChange;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -168,7 +169,7 @@ pub(super) struct Session {
     stage: Stage,
     thread: Option<String>,
     turn: Option<String>,
-    file_changes: BTreeMap<String, Option<(String, &'static str)>>,
+    file_changes: BTreeMap<String, Option<FileChange>>,
     permissions: BTreeSet<String>,
     streamed_items: BTreeSet<String>,
 }
@@ -364,7 +365,7 @@ impl Session {
                     return Update::Lost;
                 }
                 self.file_changes
-                    .insert(id.to_owned(), single_path(&item["changes"]));
+                    .insert(id.to_owned(), FileChange::parse(&item["changes"]));
                 Update::Ignore
             }
             "item/completed" => {
@@ -427,15 +428,20 @@ impl Session {
             _ => return Update::Lost,
         };
         let edit = method == "item/fileChange/requestApproval";
-        let (path, action) = match target {
-            Some((path, action)) => (Some(path), action),
-            None if edit => (None, "File change"),
-            None => (None, "Other tool"),
+        let (path, action, review) = match target {
+            Some(change) => (Some(change.path), change.action, change.review),
+            None if edit => (
+                None,
+                "Codex did not identify one file to review. Deny and ask for one file at a time.",
+                None,
+            ),
+            None => (None, "Other tool", None),
         };
         Update::Permission(Permission {
             id: id.clone(),
             path,
             action,
+            review,
             edit,
             reason: params["reason"]
                 .as_str()
@@ -453,27 +459,40 @@ impl Session {
     }
 }
 
-fn single_path(changes: &Value) -> Option<(String, &'static str)> {
-    let [change] = changes.as_array()?.as_slice() else {
-        return None;
-    };
-    let kind = &change["kind"];
-    if !kind["move_path"].is_null() {
-        return None;
+struct FileChange {
+    path: String,
+    action: &'static str,
+    review: Option<WorkbenchProposedChange>,
+}
+
+impl FileChange {
+    fn parse(changes: &Value) -> Option<Self> {
+        let [change] = changes.as_array()?.as_slice() else {
+            return None;
+        };
+        let kind = &change["kind"];
+        if !kind["move_path"].is_null() {
+            return None;
+        }
+        let action = match kind["type"].as_str()? {
+            "add" => "Create file",
+            "update" => "Edit file",
+            "delete" => "Delete file",
+            _ => return None,
+        };
+        Some(Self {
+            path: checked_id(&change["path"])?.to_owned(),
+            action,
+            review: change["diff"].as_str().map(permission_material::patch),
+        })
     }
-    let action = match kind["type"].as_str()? {
-        "add" => "Create file",
-        "update" => "Edit file",
-        "delete" => "Delete file",
-        _ => return None,
-    };
-    Some((checked_id(&change["path"])?.to_owned(), action))
 }
 
 pub(super) struct Permission {
     pub id: Value,
     pub path: Option<String>,
     pub action: &'static str,
+    pub review: Option<WorkbenchProposedChange>,
     pub edit: bool,
     pub reason: Option<String>,
     pub allow_offered: bool,
@@ -488,5 +507,79 @@ impl Permission {
             "decline"
         };
         json!({"id":self.id,"result":{"decision":decision}})
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn app_server_file_approval_identifies_only_the_matching_single_file() {
+        let mut session = Session::new();
+        session.stage = Stage::Turn;
+        session.thread = Some("thread-a".into());
+        session.turn = Some("turn-a".into());
+        for (request, item, changes, expect) in [
+            (
+                27,
+                "one-edit",
+                vec!["scripts/docs_linkcheck.py"],
+                Some("scripts/docs_linkcheck.py"),
+            ),
+            (28, "no-item", vec![], None),
+            (
+                29,
+                "two-edits",
+                vec![
+                    "scripts/docs_linkcheck.py",
+                    "scripts/test_docs_linkcheck.py",
+                ],
+                None,
+            ),
+        ] {
+            let target = json!({"threadId":"thread-a","turnId":"turn-a","itemId":item,
+                "startedAtMs":null,"reason":null,"grantRoot":null});
+            if !changes.is_empty() {
+                let changes = changes
+                    .into_iter()
+                    .map(|path| {
+                        json!({
+                            "path":path, "kind":{"type":"update","move_path":null},"diff":"-old
+                        +new"
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let started = json!({
+                    "threadId":"thread-a","turnId":"turn-a",
+                    "item":{"id":item,"type":"fileChange","changes":changes,"status":"inProgress"}
+                });
+                assert!(matches!(
+                    session.notification("item/started", &started),
+                    Update::Ignore
+                ));
+            }
+            let Update::Permission(permission) =
+                session.permission("item/fileChange/requestApproval", &target, &json!(request))
+            else {
+                panic!("expected an approval request");
+            };
+            assert_eq!(permission.path.as_deref(), expect);
+            assert!(permission.decline_offered);
+            if expect.is_some() {
+                assert!(permission.review.is_some());
+                assert_eq!(permission.reply(true)["result"]["decision"], "accept");
+            } else {
+                assert!(permission.review.is_none());
+                assert_eq!(permission.reply(true)["result"]["decision"], "decline");
+                assert!(
+                    permission
+                        .action
+                        .contains("Deny and ask for one file at a time"),
+                    "{}",
+                    permission.action,
+                );
+            }
+        }
     }
 }

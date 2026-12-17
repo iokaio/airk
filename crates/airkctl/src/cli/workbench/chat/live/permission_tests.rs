@@ -1,10 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Keep the permission chosen for a conversation apart from the saved preference.
-use super::*;
-use airk_core::agent_assist::settings::workbench_permissions::{
-    AgentCli, AgentPermissionPolicy, PermissionChange, PermissionLevel as Level,
+use super::{test_chat::console_with_active_turn, *};
+use airk_core::{
+    agent_assist::settings::workbench_permissions::{
+        AgentCli, AgentPermissionPolicy, PermissionChange, PermissionLevel as Level,
+    },
+    workbench_packet::freeze_turn,
 };
+use serde_json::json;
 use std::sync::{Arc, Mutex};
+use std::{io::Cursor, path::Path};
+
+#[test]
+fn terminal_shows_the_proposed_change_before_permission_choices() {
+    let root = tempfile::tempdir().unwrap();
+    let policy = Arc::new(Mutex::new(policy(Some(Level::AskBeforeEditing), false)));
+    let mut chat = conversation(root.path(), &policy);
+    let id = Incarnation::from_bytes([8; 16]);
+    let seed = Incarnation::from_bytes([1; 16]);
+    for (agent, label, proposed, total) in [
+        ("claude", "after", "date = settlement", 17),
+        (
+            "codex",
+            "patch",
+            "-submitted
++settlement",
+            80,
+        ),
+        ("copilot", "content", "date = settlement", 17),
+    ] {
+        chat.adapter = agent.into();
+        let event = serde_json::from_value(json!({
+            "kind": "permission_request",
+            "cursor": {"owner_id":seed,"conversation_id":seed,"click_id":seed,"sequence":1},
+            "permission_id":id, "child_id":null, "action":"Edit file",
+            "options":[{"choice_id":"deny","label":"Deny"},{"choice_id":"allow","label":"Allow once"}],
+            "target_path":"fixture.txt", "target_root":null, "outside_write_root":false,
+            "review":{
+                "sections":[{"label":label,"text":proposed}],
+                "shown_bytes":proposed.len(), "total_bytes":total
+            }
+        })).unwrap();
+        chat.pending.insert(id, event);
+        chat.permission_menu = vec![(id, "deny".into()), (id, "allow".into())];
+        let page = super::views::Panels::permissions(&chat).list(0);
+        let recorded = page
+            .find(proposed)
+            .unwrap_or_else(|| panic!("{agent}: {page}"));
+        assert!(recorded < page.find("1  Deny").unwrap(), "{agent}: {page}");
+        assert!(page.contains("2  Allow once"), "{agent}: {page}");
+        if total > proposed.len() {
+            assert!(
+                page.contains(&format!("{} of {total} bytes", proposed.len())),
+                "{page}"
+            );
+        }
+    }
+}
 
 const READ_ONLY_SAVE: &str = "Read only applies to this conversation and cannot be saved as the default. Choose another permission with /mode to save one.";
 
@@ -61,6 +113,38 @@ fn conversation_with(
                 policy.settings_revision.push('+');
                 None
             }
+            Request::PrepareTurn(input) => {
+                assert_eq!(input.edit_mode, EditMode::ReadOnly);
+                assert_eq!(input.turn_kind, TurnKind::ReadOnly);
+                let result = freeze_turn(
+                    &input.draft,
+                    input.viewed_revision,
+                    Incarnation::from_bytes([7; 16]),
+                );
+                return serde_json::from_value(json!({
+                    "status": "turn_prepared",
+                    "result": result,
+                    "billing": "unknown",
+                    "binding": {
+                        "adapter_id": input.adapter_id, "adapter_version": "fixture",
+                        "executable": "fixture-agent", "destination": input.draft.destination,
+                        "working_directory": input.working_directory, "intended_write_folder": null,
+                        "history": {"kind":"fresh"}, "turn_kind": "read_only",
+                        "effective_edit_mode": "read_only",
+                    },
+                }))
+                .unwrap();
+            }
+            Request::WorkbenchAdmissionClaim(_) => return Outcome::WorkbenchAdmissionHeld {},
+            Request::Send(input) => {
+                assert_eq!(input.edit_mode, EditMode::ReadOnly);
+                assert_eq!(input.turn_kind, TurnKind::ReadOnly);
+                assert!(!input.allow_subagents);
+                return Outcome::Refused {
+                    code: "fixture_received_read_only_send".into(),
+                    retryable: false,
+                };
+            }
             Request::CloseOwner {} => return Outcome::OwnerClosed {},
             request => panic!(
                 "unexpected owner request: {}",
@@ -96,12 +180,21 @@ fn run(chat: &mut Chat, line: &str) -> (Result<(), ErrorLine>, String) {
 #[test]
 fn read_only_is_shown_as_the_current_choice_and_is_never_saved() {
     let root = tempfile::tempdir().unwrap();
-    for saved in [None, Some(Level::Automatic)] {
+    for saved in [Some(Level::Automatic), None] {
         let settings = Arc::new(Mutex::new(policy(saved, false)));
         let mut chat = conversation(root.path(), &settings);
-        for line in ["/mode inherit", "/mode read-only"] {
-            run(&mut chat, line).0.unwrap();
-        }
+        run(&mut chat, "/mode inherit").0.unwrap();
+        chat.clients = vec![capability(
+            "codex",
+            vec![EditMode::Automatic, EditMode::ReadOnly],
+        )];
+        let (shown, choices) = run(&mut chat, "/mode");
+        shown.unwrap();
+        assert!(
+            choices.contains("Choose Read only with /mode read-only."),
+            "{choices}"
+        );
+        run(&mut chat, "/mode read-only").0.unwrap();
 
         let (shown, text) = run(&mut chat, "/mode");
         shown.unwrap();
@@ -119,6 +212,19 @@ fn read_only_is_shown_as_the_current_choice_and_is_never_saved() {
         assert_eq!(refused.message, READ_ONLY_SAVE);
         assert_eq!(*settings.lock().unwrap(), before);
         assert_eq!(chat.edit_mode(), Some(EditMode::ReadOnly));
+
+        chat.draft.attachment_budget_bytes = None;
+        let observation = search_fixture::published_observation(false, 1);
+        chat.scope
+            .use_search_binding_fixture(search::SearchBinding::read(&observation).unwrap());
+        let (preview, text) = run(&mut chat, "/preview");
+        preview.unwrap();
+        assert!(text.contains("Write access: Read only"), "{text}");
+        run(&mut chat, "/send").0.unwrap();
+        let confirm = format!("SEND {}", challenge_text(&chat.confirmation.unwrap()));
+        let refused = run(&mut chat, &confirm).0.unwrap_err();
+        assert_eq!(refused.code, "fixture_received_read_only_send");
+        assert_eq!(*settings.lock().unwrap(), before);
     }
 }
 

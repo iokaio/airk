@@ -5126,6 +5126,31 @@
       ],
       "type": "string"
     },
+    "WorkbenchChangeLabel": {
+      "enum": [
+        "before",
+        "after",
+        "content",
+        "patch"
+      ],
+      "type": "string"
+    },
+    "WorkbenchChangeSection": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/WorkbenchChangeLabel"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "type": "object"
+    },
     "WorkbenchChildSnapshot": {
       "additionalProperties": false,
       "properties": {
@@ -5856,6 +5881,16 @@
             "permission_id": {
               "type": "string"
             },
+            "review": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchProposedChange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "target_path": {
               "type": [
                 "string",
@@ -5963,6 +5998,34 @@
         "unresolved"
       ],
       "type": "string"
+    },
+    "WorkbenchProposedChange": {
+      "additionalProperties": false,
+      "description": "Exact text offered by the agent for this live permission. It is never recorded.",
+      "properties": {
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchChangeSection"
+          },
+          "type": "array"
+        },
+        "shown_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sections",
+        "shown_bytes",
+        "total_bytes"
+      ],
+      "type": "object"
     },
     "WorkbenchRecordingAddress": {
       "additionalProperties": false,

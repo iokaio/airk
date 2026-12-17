@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { DispositionEvidence, EvidenceDraft, EvidenceEdit, QualifiedOrigin, ScreenOperation, WindowScopeSelection } from '../../../contracts-gen/i3';
+import type { EditMode, DispositionEvidence, EvidenceDraft, EvidenceEdit, QualifiedOrigin, ScreenOperation, WindowScopeSelection } from '../../../contracts-gen/i3';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -103,6 +103,16 @@ export function trimSelection(text: string, first: number, last: number): Extrac
     ? { trim: { start: textBytes(text.slice(0, start)), end: textBytes(text.slice(0, end)) } }
     : undefined;
 }
+
+export const EDITING_LEVELS = ['ask_before_editing', 'automatic', 'full_access'] as const;
+
+/** The conversation can use a mode that cannot become a saved editing level. */
+export function conversationPermissionChoices(modes: readonly EditMode[], reviewed: boolean, readOnly?: boolean): readonly EditMode[] {
+  const editing = reviewed ? EDITING_LEVELS : EDITING_LEVELS.filter(level => level !== 'full_access' && modes.includes(level));
+  return readOnly || modes.includes('read_only') ? [...editing, 'read_only'] : editing;
+}
+
+export const READ_ONLY_UNAVAILABLE = 'Read only is unavailable for this agent. Choose another permission or agent.';
 
 export const EDIT_LEVEL_LABELS = {
   read_only: 'Read only',

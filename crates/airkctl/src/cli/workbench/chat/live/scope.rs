@@ -35,6 +35,8 @@ pub(super) struct Scope {
     last_busy_report: Option<Instant>,
     catalog: Option<ProjectReadScope>,
     explicit_indexes: Option<Vec<IndexId>>,
+    #[cfg(test)]
+    fixture_search_binding: Option<super::search::SearchBinding>,
     #[cfg(all(test, windows))]
     fixture_catalog_observation: Option<ProjectReadScope>,
 }
@@ -222,7 +224,7 @@ pub(super) fn catalog_refusal(error: &ErrorLine) -> bool {
 }
 
 impl Scope {
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(super) fn fixture(root: PathBuf, renew_at: Instant) -> Self {
         Self {
             root,
@@ -236,6 +238,8 @@ impl Scope {
             last_busy_report: None,
             catalog: None,
             explicit_indexes: None,
+            fixture_search_binding: None,
+            #[cfg(windows)]
             fixture_catalog_observation: None,
         }
     }
@@ -323,6 +327,8 @@ impl Scope {
             last_busy_report: None,
             catalog: None,
             explicit_indexes,
+            #[cfg(test)]
+            fixture_search_binding: None,
             #[cfg(all(test, windows))]
             fixture_catalog_observation: None,
         };
@@ -845,7 +851,16 @@ impl Scope {
         self.search_binding().map(|binding| binding.scope)
     }
 
+    #[cfg(test)]
+    pub(super) fn use_search_binding_fixture(&mut self, binding: super::search::SearchBinding) {
+        self.fixture_search_binding = Some(binding);
+    }
+
     pub fn search_binding(&self) -> Result<super::search::SearchBinding, ErrorLine> {
+        #[cfg(test)]
+        if let Some(binding) = &self.fixture_search_binding {
+            return Ok(binding.clone());
+        }
         // Require the combined owner even for one index. The singleton
         // discovery projection does not carry SelectedScopeObservation.
         // Use the admitted selection, independent of individual status reads.

@@ -2,7 +2,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
-import { browserId, composerReadiness, EDIT_LEVEL_LABELS, evidenceText, helperCommand, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { browserId, composerReadiness, conversationPermissionChoices, EDITING_LEVELS, EDIT_LEVEL_LABELS, READ_ONLY_UNAVAILABLE, evidenceText, helperCommand, signInCommand, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { contextSources } from '../../ui/src/workbench/contextList';
 import { requestLimitMessage, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
 import { agentReplacement, agentState, blockedPreviewMessage, conversationPermissionNotice, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
@@ -37,9 +37,6 @@ export type OutgoingReview = {
 
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
-/** The levels of the Permission menu, from the most careful one that can edit. */
-const LEVELS = ['ask_before_editing', 'automatic', 'full_access'] as const;
-const MODES = ['ask_before_editing', 'automatic', 'read_only'] as const;
 /** The agents that Workbench can start on this system, for the person who has none. */
 const SUPPORTED_AGENTS = AGENT_CATALOG[navigator.platform.startsWith('Win') ? 'windows' : navigator.platform.startsWith('Mac') ? 'macos' : 'linux']
   .filter(agent => agent.launch_workbench).map(agent => agent.display_name).sort().join(', ').replace(/, ([^,]+)$/, ' or $1');
@@ -81,7 +78,7 @@ const refusalOf = (error: unknown): string | undefined => /^([a-z][a-z0-9_]+)$|\
 
 /** Refusals that the helper gives before it saves anything. After any other failure the change may have been saved. */
 type ConversationPermission = { agent: PermissionReview['policy']['agent']; saved: PermissionLevel | null; level: PermissionLevel; effective: PermissionLevel | null };
-export type BrowserConversationChoice = { client: string; edit: EditMode; permission?: ConversationPermission; activity: string; includeBase: boolean };
+export type BrowserConversationChoice = { client: string; edit: EditMode; readOnly?: boolean; permission?: ConversationPermission; activity: string; includeBase: boolean };
 
 const UNCHANGED = ['workbench_permission_review_expired', 'settings_revision_changed'];
 
@@ -159,6 +156,7 @@ export function BrowserComposer(props: {
   const [helper, setHelper] = useState<Awaited<ReturnType<ReturnType<typeof composerApi>['capabilities']>>>();
   const [clientId, setClientId] = useState(props.choice.current?.client ?? '');
   const [edit, setEdit] = useState<EditMode>(props.choice.current?.edit ?? 'ask_before_editing');
+  const [conversationReadOnly, setConversationReadOnly] = useState(!!props.choice.current?.readOnly);
   const [permissionNotice, setPermissionNotice] = useState('');
   const [permission, setPermission] = useState<PermissionReview>();
   const permissionTicket = useRef(0), checkTicket = useRef(0);
@@ -166,7 +164,7 @@ export function BrowserComposer(props: {
   const [unknownPermissions, setUnknownPermissions] = useState<ReadonlyMap<string, number>>(new Map());
   /** The agents whose permission was changed here, in order. */
   const permissionChanges = useRef<string[]>([]);
-  const effectiveEdit = helpChat ? 'read_only' : edit;
+  const effectiveEdit = helpChat || conversationReadOnly ? 'read_only' : edit;
   const [problem, setProblem] = useState('');
   const [hint, setHint] = useState('');
   const [preview, setPreview] = useState<BrowserPreview>();
@@ -289,7 +287,7 @@ export function BrowserComposer(props: {
   function showPermission(review?: PermissionReview, mode: EditMode = review?.effective ?? 'read_only', id = clientId) {
     setPermission(review);
     setEdit(mode);
-    const held = review?.requested.source === 'draft'
+    const held = !props.choice.current?.readOnly && review?.requested.source === 'draft'
       ? { agent: review.policy.agent, saved: review.policy.saved_level ?? null, level: review.requested.level, effective: review.effective ?? null } : undefined;
     remember({ client: id, edit: mode, permission: held });
   }
@@ -333,7 +331,7 @@ export function BrowserComposer(props: {
   }
 
   function changePermission(draft?: PermissionLevel, change?: PermissionChange) {
-    if (!permission || permissionUnknown || locked.current || inFlight) return;
+    if (!permission || permissionUnknown || locked.current || inFlight || (conversationReadOnly && change?.action === 'save')) return;
     const ticket = ++permissionTicket.current, { agent, settings_revision } = permission.policy;
     const forMessage = permission.requested.source === 'draft' ? permission.requested.level : undefined;
     permissionChanges.current.push(agent);
@@ -369,6 +367,10 @@ export function BrowserComposer(props: {
       if (unread) setProblem('The change is saved. The permission for this message could not be read, so choose it again.');
       if (saved) setHelper(current => current ? {...current, clients: current.clients.map(row =>
         row.id === saved.policy.agent ? {...row, permission: saved} : row)} : current);
+      if (draft) {
+        setConversationReadOnly(false);
+        remember({ readOnly: false });
+      }
       setPermissionNotice('');
       showPermission(next);
     });
@@ -530,7 +532,7 @@ export function BrowserComposer(props: {
     void action(async () => {
       try {
         const next = await onCurrentSelection(projectSelection(project, indexes.map(index => index.id).sort()), selection => api.prepare(selection, conversation, browserId(), client, folder, effectiveEdit, helper.generation,
-          { permissionRevision: permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat || !context ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check));
+          { permissionRevision: effectiveEdit === 'read_only' ? undefined : permission?.policy.settings_revision, prompt: draftPrompt, context: !helpChat && context, skill: draftInstruction, history: draftHistory, evidence: helpChat || !context ? [] : draftItems.flatMap(item => item.evidence.removed ? [] : [item.evidence]) }, check));
         if (next.outcome.status === 'blocked') {
           props.onReview?.(undefined);
           setProblem(blockedPreviewMessage(next.outcome));
@@ -686,7 +688,8 @@ export function BrowserComposer(props: {
   const sourceBytes = included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0);
   const readOnly = effectiveEdit === 'read_only' && (!!client || helpChat);
   const signIn = client && !client.modes.length ? signInCommand(client.statusLabel) : undefined;
-  const acknowledge = client && !helpChat && permission?.acknowledgement_required;
+  const acknowledge = client && !helpChat && !conversationReadOnly && permission?.acknowledgement_required;
+  const readOnlyUnavailable = !!client && conversationReadOnly && !helpChat && !client.modes.includes('read_only');
   const unread = permissionUnknown && !helpChat;
   const tooLong = textBytes(prompt) > 8192 ? 'The message exceeds 8,192 bytes.'
     : historyBytes > 16_384 ? 'The kept messages exceed 16,384 bytes. Keep fewer of them.' : '';
@@ -704,7 +707,8 @@ export function BrowserComposer(props: {
     : goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
     : checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : unread && !inFlight ? stopped('Press Refresh agents to read the permission again.')
-    : !helpChat && permission && !permission.effective && !inFlight ? stopped('Choose a permission.')
+    : readOnlyUnavailable && !inFlight ? stopped(READ_ONLY_UNAVAILABLE)
+    : !helpChat && !conversationReadOnly && permission && !permission.effective && !inFlight ? stopped('Choose a permission.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
     : found.preview && !helpChat && !client?.modes.includes(effectiveEdit) ? stopped('Choose a permission.') : found;
 
@@ -783,7 +787,7 @@ export function BrowserComposer(props: {
     disabled: off, helpChat, activities: activityInstructions, activity,
     base: { on: includeBase, text: baseInstruction, set: on => { setIncludeBase(on); remember({ includeBase: on }); invalidate(); } },
     choose: name => { setActivity(name); remember({ activity: name }); invalidate(); },
-    permission: client && permission ? { agent, review: permission, unread,
+    permission: client && permission ? { agent, review: permission, unread, readOnly: conversationReadOnly,
       save: () => changePermission(undefined, { action: 'save', level: permission.requested.level }),
       clear: () => changePermission(undefined, { action: 'clear' }),
       revoke: () => changePermission(undefined, { action: 'revoke_full_access' }) } : undefined,
@@ -791,8 +795,7 @@ export function BrowserComposer(props: {
     openProfiles: props.openProfiles,
   });
 
-  const modes = client?.modes.length ? MODES.filter(mode => client.modes.includes(mode)) : MODES;
-  const levels: readonly EditMode[] = helpChat ? ['read_only'] : permission ? LEVELS : modes;
+  const levels: readonly EditMode[] = helpChat ? ['read_only'] : conversationPermissionChoices(client?.modes ?? [], !!permission, conversationReadOnly);
   const recipientOff = off || !client?.modes.length || !folders.length;
   return <div class="wb-compose" id="project-chat">{workbench.Conversation({
     collapse: props.collapse,
@@ -814,12 +817,26 @@ export function BrowserComposer(props: {
     folder: { value: folders.includes(folder) ? folder : '', disabled: recipientOff,
       rows: [...folders.includes(folder) ? [] : [{ id: '', label: folders.length ? 'Choose a folder' : 'No folder yet' }], ...folders.map(path => ({ id: path, label: path }))],
       choose: path => { setFolder(path); invalidate(); } },
-    permission: { value: helpChat ? 'read_only' : permission?.requested.level ?? edit, disabled: recipientOff || helpChat || permissionUnknown,
+    permission: { value: helpChat || conversationReadOnly ? 'read_only' : permission?.requested.level ?? edit, disabled: recipientOff || helpChat || permissionUnknown,
       notice: goneAgent ? `${goneAgent} is no longer available. Choose an agent.` : permissionNotice,
-      rows: levels.map(level => ({ id: level, label: EDIT_LEVEL_LABELS[level] })),
+      rows: levels.map(level => ({ id: level, label: EDIT_LEVEL_LABELS[level], disabled: level === 'read_only' && readOnlyUnavailable })),
       choose: id => {
-        const level = LEVELS.find(row => row === id), mode = modes.find(row => row === id);
-        if (permission) { if (level) changePermission(level); } else if (mode) { setEdit(mode); remember({ edit: mode }); invalidate(); }
+        if (id === 'read_only' && client?.modes.includes(id)) {
+          permissionTicket.current++;
+          setConversationReadOnly(true);
+          remember({ readOnly: true, permission: undefined });
+          showPermission(client.permission, edit);
+          setPermissionNotice('');
+          invalidate();
+        } else if (permission) {
+          const level = EDITING_LEVELS.find(row => row === id);
+          if (level) changePermission(level);
+        } else if ((id === 'automatic' || id === 'ask_before_editing') && client?.modes.includes(id)) {
+          setConversationReadOnly(false);
+          setEdit(id);
+          remember({ readOnly: false, edit: id });
+          invalidate();
+        }
       } },
     writesElsewhere: !!client?.modes.length && !client.writeRootEnforced && !readOnly && folders.includes(folder),
     ask, tab, selected: included.length, activity: address || props.caseActivity ? { count: toolActivity?.rows?.length } : undefined, setup, body,

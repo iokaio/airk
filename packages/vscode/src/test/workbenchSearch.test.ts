@@ -726,7 +726,7 @@ test('project changes re-read the chosen agent and keep the conversation permiss
     prototype.nativePort = () => ({
         clients: async () => installed.map(id => ({
             id, label: id, version: 'fixture', executable: '/fixture/' + id, workingDirectory: '/workspace',
-            capabilitiesVerified: true, editModes: ['full_access', 'automatic', 'ask_before_editing'], permission: review(id),
+            capabilitiesVerified: true, editModes: ['full_access', 'automatic', 'ask_before_editing', 'read_only'], permission: review(id),
         })),
         permission: async (id: string, draft?: Level) => { requests.push([id, draft]); return review(id, draft); },
         updatePermission: async () => { throw new Error('A conversation permission must not write settings'); },
@@ -785,6 +785,21 @@ test('project changes re-read the chosen agent and keep the conversation permiss
         await until(() => f.state().composer.replacedAgent === 'codex', 'replacement permission review did not finish');
         assert.equal(f.state().composer.permission.effective, 'ask_before_editing');
         assert.deepEqual(requests.at(-1), ['claude', 'ask_before_editing']);
+
+        await f.send({ type: 'composer.helpChat', enabled: false });
+        await f.send({ type: 'composer.level', level: 'read_only' });
+        await until(() => f.state().composer.readOnly, 'Read only was not chosen');
+        const readonlyRequests = requests.length;
+        await f.send({ type: 'composer.saveLevel' });
+        assert.equal(f.state().composer.problem, undefined, 'Read only cannot save the editing policy');
+        assert.equal(await f.open(f.payments), true);
+        await check();
+        const readonly = f.state().composer;
+        assert.equal(readonly.readOnly, true);
+        assert.equal(readonly.selectedClient, 'claude');
+        assert.equal(readonly.permission.policy.saved_level, 'full_access');
+        assert.equal(readonly.permission.policy.full_access_acknowledged, false);
+        assert.equal(requests.length, readonlyRequests, 'Read only needs no editing-level draft');
     } finally { prototype.nativePort = nativePort; f.owner.dispose(); }
 });
 

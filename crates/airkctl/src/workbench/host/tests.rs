@@ -7,10 +7,10 @@ use airk_core::{
     workbench_packet::{EvidenceDraft, EvidenceEdit, TurnDraft, TurnOutcome, freeze_turn},
 };
 use std::{
-    cell::Cell,
     collections::BTreeSet,
     io::{BufRead, BufReader},
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 mod codex;
@@ -742,6 +742,14 @@ fn matrix_outcome(kind: OwnerKind, surface: &str, agent: &str, action: &str) {
                 .iter()
                 .find(|e| e["kind"] == "permission_request")
                 .unwrap();
+            let expected_review = if agent == "codex" {
+                json!([{"label":"patch","text":"-submitted
++settlement"}])
+            } else {
+                json!([{"label":"before","text":"submitted"},{"label":"after","text":"settlement"}])
+            };
+            assert_eq!(ask["review"]["sections"], expected_review);
+            assert_eq!(ask["review"]["shown_bytes"], ask["review"]["total_bytes"]);
             let (label, deny, allow) = match agent {
                 "claude" => ("Edit", "Deny", "Allow once"),
                 "codex" => ("Edit file", "Deny", "Allow once"),
@@ -850,9 +858,9 @@ fn two_windows_stop_only_one_native_tree() {
 #[test]
 fn lost_acknowledgment_and_reader_reconnect_do_not_resend() {
     let temp = tempfile::tempdir().unwrap();
-    let admissions = Cell::new(0);
+    let admissions = AtomicUsize::new(0);
     let policy = |_: TurnKey| {
-        admissions.set(admissions.get() + 1);
+        admissions.fetch_add(1, Ordering::Relaxed);
         Ok(prepare(temp.path(), "lost-ack"))
     };
     let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
@@ -878,7 +886,7 @@ fn lost_acknowledgment_and_reader_reconnect_do_not_resend() {
     assert_eq!(read["turn"]["receipt"], initial["turn"]["receipt"]);
     let duplicate = request(&mut host, 12, start_body(2)).unwrap();
     assert_eq!(duplicate["turn"], read["turn"]);
-    assert_eq!(admissions.get(), 1);
+    assert_eq!(admissions.load(Ordering::Relaxed), 1);
     assert_eq!(host.turns.len(), 1);
 }
 
@@ -2463,7 +2471,10 @@ fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str
                 send(
                     json!({"jsonrpc":"2.0","id":37,"method":"session/request_permission","params":{
                         "sessionId":session,
-                        "toolCall":{"kind":"edit","title":"Edit settlement date","locations":[{"path":root.join("src/csv.rs")}]},
+                        "toolCall":{"kind":"edit","title":"Edit settlement date",
+                            "locations":[{"path":root.join("src/csv.rs")}],
+                            "content":[{"type":"diff","path":root.join("src/csv.rs"),
+                                "oldText":"submitted","newText":"settlement"}]},
                         "options":[{"kind":"allow_once","optionId":"fixtureAllow","name":"Approve this change"},
                             {"kind":"reject_once","optionId":"fixtureDeny","name":"Reject this change"}],
                     }}),
@@ -3106,7 +3117,7 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
             host.recording = Recorder::start_browser_fixture(host.owner_id, root.clone(), observation.instance, installed)
                 .map(Some).ok_or(RecordingRefusal::RecordingPeerUnverified);
         }
-        super::browser::serve(stream, &mut host, || true, || {
+        super::browser::serve(stream, host, || true, || {
             eprintln!("scope-browser-helper-ready");
             Ok(())
         }).await
@@ -3576,9 +3587,9 @@ fn confirmed_snapshot_with_the_same_packet_depends_on_the_remaining_claim_time()
             airk_core::workbench_admission::SEND_CLAIM_EXPIRED,
         ),
     ] {
-        let missing_claim = std::cell::Cell::new(false);
+        let missing_claim = AtomicBool::new(false);
         let admission = |key| {
-            missing_claim.set(true);
+            missing_claim.store(true, Ordering::Relaxed);
             pending_packet_owner(key)
         };
         let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
@@ -3615,7 +3626,7 @@ fn confirmed_snapshot_with_the_same_packet_depends_on_the_remaining_claim_time()
             expected
         );
         assert!(
-            !missing_claim.get(),
+            !missing_claim.load(Ordering::Relaxed),
             "An expired click must never fall through to native admission"
         );
         if delay_ms > MAX_CLAIM_TTL_MS {
@@ -3623,7 +3634,10 @@ fn confirmed_snapshot_with_the_same_packet_depends_on_the_remaining_claim_time()
                 request_at(&mut host, 13, send, send_at).unwrap()["code"],
                 BINDING_MISMATCH
             );
-            assert!(missing_claim.get(), "The expiry is reported only once");
+            assert!(
+                missing_claim.load(Ordering::Relaxed),
+                "The expiry is reported only once"
+            );
         }
         assert!(host.turns.is_empty());
     }

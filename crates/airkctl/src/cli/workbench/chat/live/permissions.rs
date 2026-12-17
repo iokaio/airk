@@ -131,6 +131,13 @@ impl Chat {
             return String::new();
         };
         text.push('\n');
+        if !self.read_only()
+            && self.clients.iter().any(|client| {
+                client.adapter_id == self.adapter && client.edit_modes.contains(&EditMode::ReadOnly)
+            })
+        {
+            text.push_str("Choose Read only with /mode read-only.\n");
+        }
         if review.acknowledgement_required {
             text.push_str(&format!(
                 "{} To acknowledge this warning, type /mode acknowledge.\n",

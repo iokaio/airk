@@ -334,6 +334,37 @@ pub(super) fn socket_peer_attestation() -> Result<(), Code> {
 }
 
 impl Recorder {
+    #[cfg(test)]
+    pub(super) fn evidence_fixture() -> (Self, std::thread::JoinHandle<(usize, usize)>) {
+        let (sender, mut receiver) = mpsc::channel(8);
+        let worker = std::thread::spawn(move || {
+            let mut registered = 0;
+            let mut prepared = 0;
+            while let Some(command) = receiver.blocking_recv() {
+                match command {
+                    Command::Register(_, _, _, answer) => {
+                        registered += 1;
+                        answer
+                            .send(Ok((
+                                Incarnation::from_bytes([7; 16]).try_into().unwrap(),
+                                None,
+                            )))
+                            .unwrap();
+                    }
+                    Command::WorkspaceBaseline(_, answer) => answer.send(true).unwrap(),
+                    Command::Evidence(_, _, EvidenceRequest::Prepare, answer) => {
+                        prepared += 1;
+                        answer.send(Ok(serde_json::json!({}))).unwrap();
+                    }
+                    Command::Close(_) => {}
+                    _ => panic!("unexpected recording command"),
+                }
+            }
+            (registered, prepared)
+        });
+        (Self(sender), worker)
+    }
+
     #[cfg(windows)]
     pub fn start(generation: Incarnation, launcher: u32) -> Option<Self> {
         Self::spawn(generation, Self::window_open(launcher)?)

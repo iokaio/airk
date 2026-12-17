@@ -107,7 +107,7 @@ export type InstructionOptions<N> = {
   activities: readonly { name: string; text: string }[];
   activity: string;
   choose(activity: string): void;
-  permission?: { agent: string; review: PermissionReview; unread: boolean; save(): void; clear(): void; revoke(): void };
+  permission?: { agent: string; review: PermissionReview; unread: boolean; readOnly?: boolean; save(): void; clear(): void; revoke(): void };
   /** The agent, its version and what the service says of it. */
   status?: string;
   openProfiles(): void;
@@ -287,12 +287,21 @@ export function conversationComponents<N>(h: View<N>) {
   }
 
   /** What the agent asks for, above the tabs. Each request keeps its buttons until the answer is settled. */
+  const changeLabels = { before: 'Before', after: 'After', content: 'New content', patch: 'Proposed patch' };
+
   function Ask(requests: readonly Extract<WorkbenchOwnerEvent, { kind: 'permission_request' }>[], options: {
       disabled(permission: string): boolean; answer(permission: string, choice: string): void }): N {
     return h('section', { class: 'ask', 'aria-label': 'Permission request', 'aria-live': 'polite' }, h('strong', null, 'Permission requested'),
       ...requests.map(request => h('div', { key: request.permission_id }, h('p', null, request.action),
         request.target_path ? h('p', null, 'Target ', h('code', null, request.target_path)) : null,
         request.outside_write_root ? h('p', null, 'The target is outside the working folder.') : null,
+        request.review ? h('div', { 'aria-label': 'Proposed change' },
+          request.review.shown_bytes < request.review.total_bytes
+            ? h('p', null, `Showing ${request.review.shown_bytes.toLocaleString()} of ${request.review.total_bytes.toLocaleString()} bytes.`) : null,
+          ...request.review.sections.map(section => h('div', { key: section.label },
+            h('strong', null, changeLabels[section.label]),
+            h('pre', { class: 'wb-compose-text', tabIndex: 0, style: { maxHeight: '12rem', overflow: 'auto' } }, section.text))))
+          : h('p', null, 'The agent did not send the proposed change.'),
         h('div', { class: 'row-actions' }, ...request.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
           .map(option => h('button', { key: option.choice_id, type: 'button', class: option.choice_id === 'allow' ? 'wk-primary' : undefined,
             disabled: options.disabled(request.permission_id), 'data-help-action': 'answer-permission',
@@ -321,8 +330,9 @@ export function conversationComponents<N>(h: View<N>) {
         selected ? h('pre', { class: 'wb-compose-text' }, selected.text) : null),
       permission && review && !helpChat ? h('fieldset', { disabled: options.disabled }, h('legend', null, 'Saved permission for ' + permission.agent),
         ...(permission.unread ? [h('p', null, 'This setting could not be read. Press Refresh agents.')] : [
-          h('p', null, `${PERMISSION_SOURCE_LABELS[review.requested.source]}: ${EDIT_LEVEL_LABELS[review.requested.level]}. In effect: ${review.effective ? EDIT_LEVEL_LABELS[review.effective] : 'Unavailable'}.`),
-          h('div', { class: 'row-actions' }, action('Save for this agent', permission.save),
+          h('p', null, permission.readOnly ? 'Read only applies to this conversation and cannot be saved as the default.'
+            : `${PERMISSION_SOURCE_LABELS[review.requested.source]}: ${EDIT_LEVEL_LABELS[review.requested.level]}. In effect: ${review.effective ? EDIT_LEVEL_LABELS[review.effective] : 'Unavailable'}.`),
+          h('div', { class: 'row-actions' }, permission.readOnly ? null : action('Save for this agent', permission.save),
             review.policy.saved_level ? action('Clear saved level', permission.clear) : null,
             review.policy.full_access_acknowledged ? action('Revoke Full access acknowledgement', permission.revoke) : null)])) : null,
       options.status ? h('p', { class: 'muted' }, options.status) : null,

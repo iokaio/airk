@@ -1145,6 +1145,13 @@ export type WorkbenchAgentRequestFrame = {
 
 export type WorkbenchBilling = "unknown";
 
+export type WorkbenchChangeLabel = "before" | "after" | "content" | "patch";
+
+export type WorkbenchChangeSection = {
+    label: WorkbenchChangeLabel;
+    text: string;
+};
+
 export type WorkbenchChildCursor = {
     child_id: string;
     click_id: string;
@@ -1326,6 +1333,7 @@ export type WorkbenchOwnerEvent = {
     options: Array<WorkbenchPermissionOption>;
     outside_write_root: boolean | null;
     permission_id: string;
+    review?: WorkbenchProposedChange | null;
     target_path: string | null;
     target_root: string | null;
 } | {
@@ -1531,6 +1539,15 @@ export type WorkbenchPrepareTurn = {
     turn_kind: TurnKind;
     viewed_revision: Incarnation;
     working_directory: string;
+};
+
+/**
+ * Exact text offered by the agent for this live permission. It is never recorded.
+ */
+export type WorkbenchProposedChange = {
+    sections: Array<WorkbenchChangeSection>;
+    shown_bytes: number;
+    total_bytes: number;
 };
 
 /**

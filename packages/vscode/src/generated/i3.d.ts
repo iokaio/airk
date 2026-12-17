@@ -1354,6 +1354,13 @@ export type WorkbenchAgentFailure = {
 
 export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";
 
+export type WorkbenchChangeLabel = "before" | "after" | "content" | "patch";
+
+export type WorkbenchChangeSection = {
+    label: WorkbenchChangeLabel;
+    text: string;
+};
+
 export type WorkbenchChildSnapshot = {
     adapter_id: string;
     child_id: string;
@@ -1543,6 +1550,7 @@ export type WorkbenchOwnerEvent = {
     options: Array<WorkbenchPermissionOption>;
     outside_write_root: boolean | null;
     permission_id: string;
+    review?: WorkbenchProposedChange | null;
     target_path: string | null;
     target_root: string | null;
 } | {
@@ -1563,6 +1571,15 @@ export type WorkbenchPermissionOption = {
 };
 
 export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
+
+/**
+ * Exact text offered by the agent for this live permission. It is never recorded.
+ */
+export type WorkbenchProposedChange = {
+    sections: Array<WorkbenchChangeSection>;
+    shown_bytes: number;
+    total_bytes: number;
+};
 
 export type WorkbenchRecordingAddress = {
     index_id: IndexId;

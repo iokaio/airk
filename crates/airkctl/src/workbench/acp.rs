@@ -667,6 +667,7 @@ fn prompt(id: u64, session: &str, content: Vec<String>) -> Value {
 
 pub(super) struct Permission {
     pub rpc_id: Value,
+    pub review: Option<airk_core::service_events::workbench_lifecycle::WorkbenchProposedChange>,
     pub path: Option<String>,
     pub edit: bool,
     pub title: Option<String>,
@@ -731,6 +732,9 @@ impl Permission {
             .map(str::to_owned);
         Some(Self {
             rpc_id: id.clone(),
+            review: path
+                .as_deref()
+                .and_then(|path| super::permission_material::acp(path, &call["content"])),
             path,
             edit: call["kind"] == "edit",
             title: call["title"]

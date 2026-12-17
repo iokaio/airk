@@ -375,7 +375,7 @@ pub(super) fn open(
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::super::{WorkbenchTurnCursor, tests::console_with_active_turn};
+    use super::super::{WorkbenchTurnCursor, test_chat::console_with_active_turn};
     use super::*;
     use crate::workbench::ConsoleEditMode;
     use airk_core::{

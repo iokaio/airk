@@ -9,7 +9,7 @@ pub(super) struct Owner {
     broker: Broker,
     pub owner_id: Incarnation,
     renewal: Option<crate::workbench::window::LeaseRenewal>,
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(super) fixture_exchange: Option<Box<dyn FnMut(Request) -> Outcome + Send>>,
 }
 
@@ -24,7 +24,7 @@ pub(super) fn greeting_error(error: ErrorLine) -> ErrorLine {
 }
 
 impl Owner {
-    #[cfg(all(windows, test))]
+    #[cfg(test)]
     pub(super) fn fixture(owner_id: Incarnation) -> Self {
         Self {
             broker: Broker::default(),
@@ -39,7 +39,7 @@ impl Owner {
             broker: Broker::default(),
             owner_id: Incarnation::from_bytes([0; 16]),
             renewal: None,
-            #[cfg(all(test, windows))]
+            #[cfg(test)]
             fixture_exchange: None,
         };
         let Outcome::Hello {
@@ -91,7 +91,7 @@ impl Owner {
     }
 
     fn request(&mut self, scope: &Scope, request: Request) -> Outcome {
-        #[cfg(all(test, windows))]
+        #[cfg(test)]
         if let Some(exchange) = &mut self.fixture_exchange {
             return exchange(request);
         }

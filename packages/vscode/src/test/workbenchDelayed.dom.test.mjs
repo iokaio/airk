@@ -18,7 +18,7 @@ import {
   addPassages, previewAndSend, ROW, ROWS, ROW_TEXT, SEARCH_BOX, searchFor, waitUntil, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS,
 } from './editorPerson.mjs';
 
-import { agentMatrix, matrixAnswer, matrixCases, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../../ui/test/fixtures/workbenchAgentMatrix.mjs';
+import { agentMatrix, chooseMatrixOption, matrixAnswer, matrixCases, matrixChangeSections, matrixClient, matrixEdit, matrixPermission, matrixQuestion, reviewMatrixMode } from '../../../ui/test/fixtures/workbenchAgentMatrix.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
 const [exporter, importer] = indexes;
@@ -2051,19 +2051,38 @@ for (const agent of agentMatrix) {
           await readyChat(user);
           const menu = PANE_MENU('Permission');
           await user.see(menu + '?.value === "ask_before_editing"');
+          if (!isEdit) {
+            assert.ok(await browser.evaluate(menu + '.querySelector("option[value=read_only]") !== null'), 'Read only is offered beside the saved editing level');
+            await chooseMatrixOption(browser, user, menu, 'read_only');
+            const folder = PANE_MENU('Working folder');
+            const nextFolder = await browser.evaluate(`[...${folder}.options].find(option => !option.disabled && option.value && option.value !== ${folder}.value)?.value`);
+            if (nextFolder) await chooseMatrixOption(browser, user, folder, nextFolder);
+            await user.press(PANE_BUTTON('Refresh agents'));
+            await user.see(`!${PANE_BUTTON('Refresh agents')}.disabled && ${menu}.value === 'read_only'`);
+            await openOptions(browser, user);
+            assert.equal(await browser.evaluate('!!' + PANE_BUTTON('Save for this agent')), false);
+          }
           if (scenario === 'approved edit' && !agent.automatic) {
             await openOptions(browser, user);
-            await user.choose(menu, 'automatic');
+            await chooseMatrixOption(browser, user, menu, 'automatic');
             await user.see(PANE_SAYS('In effect: Ask before editing.'));
           }
           assert.equal(await browser.evaluate(PANE_MENU('Agent') + '.value'), agent.id);
-          await sendMessage(user, isEdit ? 'Change the payout date.' : matrixQuestion);
+          if (isEdit) await sendMessage(user, 'Change the payout date.');
+          else {
+            await user.type(MESSAGE_BOX, matrixQuestion);
+            await user.press(PANE_BUTTON('Preview outgoing turn'));
+            await user.see(`[...document.querySelectorAll('dl.reviewed dt')].some(
+              label => label.textContent === 'Permission' && label.nextElementSibling?.textContent === 'Read only')`);
+            await user.press(PANE_BUTTON('Send'));
+          }
           await waitUntil(() => owner.of('send').length === 1, 'Send reached the owner once');
           await user.see(PANE_BUTTON('Stop') + '?.disabled === false');
           assert.equal(await browser.evaluate(REPLY + '?.textContent ?? ""'), '', 'the agent reply is deliberately delayed');
           const [sent] = owner.of('send');
           assert.equal(sent.adapter_id, agent.id);
-          assert.equal(sent.edit_mode, mode);
+          assert.equal(sent.edit_mode, isEdit ? mode : 'read_only');
+          assert.deepEqual(owner.of('update_permission'), []);
           assert.equal(sent.packet.destination, agent.destination);
           const address = { conversation_id: sent.conversation_id, click_id: sent.click_id };
 
@@ -2080,11 +2099,19 @@ for (const agent of agentMatrix) {
           }
 
           if (isEdit) {
-            owner.pushEvent(matrixPermission(agent, permissionId, owner.prepared().working_directory));
+            owner.pushEvent(matrixPermission(agent, permissionId, owner.prepared().working_directory, scenario));
             await user.see(ASK_CHOOSABLE);
             const permissionText = await browser.evaluate(ASK + '.innerText');
             assert.ok(permissionText.includes(agent.action));
             assert.match(permissionText, /src[\\/]csv\.rs/);
+            const noChangeMaterial = agent.id === 'copilot' && scenario === 'refused edit';
+            assert.deepEqual(await browser.evaluate(`[...${ASK}.querySelectorAll('pre')].map(node => node.textContent)`),
+              noChangeMaterial ? [] : matrixChangeSections(agent).map(section => section.text),
+              'the exact change is visible before approval when the agent supplied it');
+            if (noChangeMaterial) assert.match(permissionText, /The agent did not send the proposed change/);
+            if (agent.id === 'codex' && scenario === 'refused edit') {
+              assert.match(permissionText, /Showing 37 of 80 bytes/);
+            }
             edit.expectOriginal();
             assert.deepEqual(owner.of('decide_permission'), []);
             const choice = scenario === 'approved edit' ? 'allow' : 'deny';

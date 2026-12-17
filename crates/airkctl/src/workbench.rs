@@ -52,6 +52,8 @@ pub(crate) use host::{
     require_handles_signalled_until,
 };
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod permission_material;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod permissions;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod preview;

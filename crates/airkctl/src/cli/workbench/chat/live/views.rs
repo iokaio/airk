@@ -17,6 +17,7 @@ pub(super) struct Panels {
     pub main_lines: Vec<PanelLine>,
     pub side_lines: Vec<PanelLine>,
     pub revision_notice: Option<&'static str>,
+    pub scroll_choice_detail: bool,
 }
 
 #[derive(Clone)]
@@ -72,6 +73,33 @@ fn permission_target<'a>(path: Option<&'a str>, root: Option<&str>) -> &'a str {
             .unwrap_or(path)
     })
     .unwrap_or("Target unavailable")
+}
+
+fn permission_proposal(
+    review: Option<&airk_core::service_events::workbench_lifecycle::WorkbenchProposedChange>,
+) -> String {
+    use airk_core::service_events::workbench_lifecycle::WorkbenchChangeLabel;
+    let Some(review) = review else {
+        return "The agent did not send the proposed change.".into();
+    };
+    let mut text = String::new();
+    if review.shown_bytes < review.total_bytes {
+        let _ = writeln!(
+            text,
+            "Showing {} of {} bytes.",
+            review.shown_bytes, review.total_bytes
+        );
+    }
+    for part in &review.sections {
+        let name = match part.label {
+            WorkbenchChangeLabel::Before => "Before",
+            WorkbenchChangeLabel::After => "After",
+            WorkbenchChangeLabel::Content => "New content",
+            WorkbenchChangeLabel::Patch => "Proposed patch",
+        };
+        let _ = writeln!(text, "{name}\n{}", super::safe(&part.text, true));
+    }
+    text
 }
 
 pub(super) fn child_summary(child: &super::WorkbenchChildSnapshot) -> String {
@@ -1084,11 +1112,13 @@ impl Panels {
             .side
             .as_ref()
             .map(|(label, text)| Region { label, text });
-        screen.detail = self
-            .choices
-            .get(selected)
-            .and_then(|item| item.detail.split_once('\n'))
-            .map(|(label, text)| Region { label, text });
+        if !self.scroll_choice_detail {
+            screen.detail = self
+                .choices
+                .get(selected)
+                .and_then(|item| item.detail.split_once('\n'))
+                .map(|(label, text)| Region { label, text });
+        }
         if let Some(footer) = self.footer {
             screen.footer = footer;
         }
@@ -1116,6 +1146,11 @@ impl Panels {
             return self.body.clone();
         }
         let mut out = self.body.clone();
+        if self.scroll_choice_detail
+            && let Some(item) = self.choices.get(selected)
+        {
+            let _ = writeln!(out, "\n{}", item.detail);
+        }
         let grouped = self.label == "Commands";
         let start = if grouped {
             0
@@ -1149,15 +1184,16 @@ impl Panels {
     pub fn permissions(chat: &Chat) -> Self {
         use super::WorkbenchOwnerEvent::PermissionRequest;
         let choices = chat.permission_menu.iter().enumerate().map(|(index, (request, choice))| {
-            if let Some(PermissionRequest { action, target_path, target_root, outside_write_root, options, .. }) =
+            if let Some(PermissionRequest { action, target_path, target_root, outside_write_root, review, options, .. }) =
                 chat.pending.get(request)
                 && let Some(option) = options.iter().find(|option| option.choice_id == *choice)
             {
                 let name = permission_target(target_path.as_deref(), target_root.as_deref());
                 let boundary = permission_boundary(*outside_write_root);
+                let proposal = permission_proposal(review.as_ref());
                 Choice {
                     label: option.label.clone(),
-                    detail: format!("Selected request\n{action} · {name}\n{boundary}\nUse /permission {} to answer.", index + 1),
+                    detail: format!("Selected request\n{action} · {name}\n{boundary}\n{proposal}\nUse /permission {} to answer.", index + 1),
                     command: format!("/permission {}", index + 1),
                 }
             } else {
@@ -1181,7 +1217,8 @@ impl Panels {
                     .unwrap_or_else(|| "Permission unavailable.".into()),
             )),
             choices,
-            footer: Some("Up/Down Select  Enter Stage answer  F2 Run  F3 Full result  F1 Actions"),
+            footer: Some("Page Up/Down Scroll  Up/Down Select  Enter Stage answer  F2 Run"),
+            scroll_choice_detail: true,
             ..Self::default()
         }
     }

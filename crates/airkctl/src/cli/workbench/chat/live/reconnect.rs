@@ -327,7 +327,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn search_only_reconnect_retains_the_draft_and_the_unsent_composer() {
-        use super::super::{WorkbenchTurnCursor, tests::console_with_active_turn};
+        use super::super::{WorkbenchTurnCursor, test_chat::console_with_active_turn};
         use airk_core::identity::Incarnation;
 
         let root = tempfile::tempdir().unwrap();

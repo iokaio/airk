@@ -96,7 +96,7 @@ pub(crate) fn open_browser(
         let owner_live = || service_peer.image_is_current();
         #[cfg(windows)]
         let owner_live = || true;
-        serve(stream, &mut host, owner_live, || {
+        serve(stream, host, owner_live, || {
             let folder = terminal_line(working_directory);
             match crate::admin::open_path(root, &descriptor, &path) {
                 Ok(()) => writeln!(
@@ -125,9 +125,23 @@ async fn send(output: &mut (impl AsyncWrite + Unpin), frame: &serde_json::Value)
     endpoint::write_message_limited(output, frame, HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES).await
 }
 
+// Admission and queued Sends in tick can synchronously prepare evidence.
+// Run each step on the blocking pool with exclusive custody of the host.
+async fn drive<T: Send + 'static>(
+    mut host: Host<'static>,
+    step: impl FnOnce(&mut Host<'static>) -> T + Send + 'static,
+) -> Result<(Host<'static>, T)> {
+    tokio::task::spawn_blocking(move || {
+        let result = step(&mut host);
+        (host, result)
+    })
+    .await
+    .context("Workbench browser helper host step failed")
+}
+
 pub(super) async fn serve(
     stream: Stream,
-    host: &mut Host<'_>,
+    mut host: Host<'static>,
     owner_live: impl Fn() -> bool,
     open_page: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -138,9 +152,9 @@ pub(super) async fn serve(
             .context("Workbench service hello absent")?;
     ensure!(owner_live(), "Workbench service exited");
     let id = hello.id;
-    let body = host
-        .request(hello, Instant::now())
-        .context("Workbench service hello absent")?;
+    let (next, body) = drive(host, move |host| host.request(hello, Instant::now())).await?;
+    host = next;
+    let body = body.context("Workbench service hello absent")?;
     ensure!(body["status"] == "hello", "Workbench service hello refused");
     send(&mut output, &reply(id, body)).await?;
     open_page()?;
@@ -159,19 +173,22 @@ pub(super) async fn serve(
     while !host.closed || !host.settled() {
         if !disconnected && !owner_live() {
             disconnected = true;
-            host.close(Instant::now(), true);
+            (host, ()) = drive(host, |host| host.close(Instant::now(), true)).await?;
         }
         tokio::select! {
-            _ = tick.tick() => host.tick(Instant::now()),
+            _ = tick.tick() => {
+                (host, ()) = drive(host, |host| host.tick(Instant::now())).await?;
+            }
             next = requests.recv(), if !disconnected && !host.closed => {
                 if let Some(frame) = next {
                     if !owner_live() {
                         disconnected = true;
-                        host.close(Instant::now(), true);
+                        (host, ()) = drive(host, |host| host.close(Instant::now(), true)).await?;
                         continue;
                     }
                     let id = frame.id;
-                    let value = host.request(frame, Instant::now());
+                    let (next, value) = drive(host, move |host| host.request(frame, Instant::now())).await?;
+                    host = next;
                     #[cfg(all(test, windows))]
                     if value.as_ref().is_some_and(|value| value["status"] == "workbench_admission_held") {
                         super::tests::pause_browser_claim_reply().await?;
@@ -190,10 +207,13 @@ pub(super) async fn serve(
             }
         }
         if disconnected && !host.closed {
-            host.close(Instant::now(), true);
+            (host, ()) = drive(host, |host| host.close(Instant::now(), true)).await?;
         }
     }
     reader.abort();
     let _ = reader.await;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

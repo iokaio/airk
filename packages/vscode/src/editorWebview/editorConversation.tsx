@@ -4,7 +4,7 @@
 import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { agentReplacement, agentState, blockedPreviewMessage, conversationPermissionNotice, conversationComponents, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../../ui/src/workbench/conversation';
-import { composerReadiness, EDIT_LEVEL_LABELS, evidenceText, signInCommand, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
+import { composerReadiness, conversationPermissionChoices, EDITING_LEVELS, EDIT_LEVEL_LABELS, READ_ONLY_UNAVAILABLE, evidenceText, signInCommand, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import { turnState } from '../../../ui/src/workbench/turnActivity';
 import { turnSettled } from '../../../ui/src/workbench/turnTranscript';
 import { agentDisplayName } from '../../../ui/src/workbench/roleSurface';
@@ -24,8 +24,6 @@ type Send = (message: Record<string, unknown>) => void;
 /** What the page knows of the instructions. The page gets them from its own document, so they are not sent with every state. */
 export type InstructionCatalog = { base: string; activities: readonly { name: string; text: string }[] };
 
-const LEVELS = ['ask_before_editing', 'automatic', 'full_access'] as const;
-const MODES = ['ask_before_editing', 'automatic', 'read_only'] as const;
 const MAX_MESSAGE = 8192, MAX_KEPT = 16_384, MAX_DRAFT = 256 * 1024;
 const platform = navigator.platform.startsWith('Win') ? 'windows' : navigator.platform.startsWith('Mac') ? 'macos' : 'linux';
 const SUPPORTED_AGENTS = AGENT_CATALOG[platform].filter(agent => agent.launch_workbench).map(agent => agent.display_name)
@@ -108,7 +106,9 @@ export function EditorConversation(props: {
   // A preview that the draft has left behind stays in the review. Here it counts as none.
   const preview = c.previewStale ? undefined : c.preview, blocked = preview?.blocked;
   const ready = !!preview?.request && !blocked;
-  const acknowledge = !!client && !c.helpChat && !!c.permission?.acknowledgement_required;
+  const readOnly = c.helpChat || c.readOnly;
+  const readOnlyUnavailable = !!client && !c.helpChat && c.readOnly && !client.editModes.includes('read_only');
+  const acknowledge = !!client && !readOnly && !!c.permission?.acknowledgement_required;
   const unread = !!c.permissionUnknown && !c.helpChat;
   const goneAgent = c.checked && !c.checkFailed && c.selectedClient && !client ? agentDisplayName(c.selectedClient) : '';
   const found = composerReadiness({
@@ -119,12 +119,13 @@ export function EditorConversation(props: {
     fullAccessNeedsAcknowledgement: acknowledge, preview: ready ? 'ready' : c.previewStale ? 'stale' : 'none',
   });
   const stopped = (reason: string): typeof found => ({ ...found, message: reason, preview: false, send: false });
-  const effective = c.helpChat ? 'read_only' : c.permission?.effective ?? (c.askBeforeEditing ? 'ask_before_editing' : 'automatic');
+  const effective = readOnly ? 'read_only' : c.permission?.effective ?? (c.askBeforeEditing ? 'ask_before_editing' : 'automatic');
   const readiness = step && !inFlight ? stopped(stepCard(step).reason)
     : goneAgent && !inFlight ? stopped(goneAgent + ' is no longer available. Choose an agent.')
     : c.checkFailed && !inFlight ? stopped('Press Refresh agents to check again.')
     : unread && !inFlight ? stopped('Press Refresh agents to read the permission again.')
-    : !c.helpChat && c.permission && !c.permission.effective && !inFlight ? stopped('Choose a permission.')
+    : readOnlyUnavailable && !inFlight ? stopped(READ_ONLY_UNAVAILABLE)
+    : !readOnly && c.permission && !c.permission.effective && !inFlight ? stopped('Choose a permission.')
     : tooLong && found.preview ? stopped('Shorten the message or keep fewer earlier messages.')
     : props.blocked && found.preview && !c.helpChat && c.contextEnabled && included.length ? stopped(props.blocked)
     : found.preview && !c.helpChat && client && !client.editModes.includes(effective) ? stopped('Choose a permission.') : found;
@@ -188,8 +189,7 @@ export function EditorConversation(props: {
   </>;
   const sourceBytes = included.some(item => item.withheld) ? undefined : included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0);
   const prepared = ready ? textBytes(preview!.request!.attachment_utf8) : undefined;
-  const modes = client?.editModes.length ? MODES.filter(mode => client.editModes.includes(mode)) : MODES;
-  const levels = c.helpChat ? ['read_only'] as const : c.permission ? LEVELS : modes;
+  const levels = c.helpChat ? ['read_only'] as const : conversationPermissionChoices(client?.editModes ?? [], !!c.permission, c.readOnly);
   const recipientOff = off || !!step || !client || !usable(client) || !folders.length;
   const problem = c.problem ?? (blocked ? blockedPreviewMessage({ reason: blocked.reason, required_bytes: blocked.requiredBytes, attachment_budget_bytes: blocked.budget })
     : requestProblem(c) ?? c.previewError ?? '');
@@ -197,7 +197,7 @@ export function EditorConversation(props: {
     disabled: off, helpChat: c.helpChat, activities: catalog.activities, activity: c.activity ?? '',
     base: { on: c.includeBase !== false, text: catalog.base, set: on => send({ type: 'composer.instructions', base: on, activity: c.activity ?? '' }) },
     choose: name => send({ type: 'composer.instructions', base: c.includeBase !== false, activity: name }),
-    permission: client && c.permission ? { agent, review: c.permission, unread,
+    permission: client && c.permission ? { agent, review: c.permission, unread, readOnly: c.readOnly,
       save: () => send({ type: 'composer.saveLevel' }), clear: () => send({ type: 'composer.clearLevel' }), revoke: () => send({ type: 'composer.revoke' }) } : undefined,
     status: client ? [agent, client.vendorVersion, client.statusLabel ?? client.unavailableReason].filter(Boolean).join(' · ') : undefined,
     openProfiles: () => send({ type: 'composer.manageProfiles' }),
@@ -214,15 +214,18 @@ export function EditorConversation(props: {
       rows: folders.length ? [...folder ? [] : [{ id: '', label: 'Choose a folder' }], ...folders.map(path => ({ id: path, label: path }))]
         : [{ id: '', label: step ? 'No folder yet' : 'No local folder' }],
       choose: path => send({ type: 'composer.folder', path }) },
-    permission: { value: c.helpChat ? 'read_only' : c.permission?.requested.level ?? effective, disabled: recipientOff || c.helpChat || unread,
+    permission: { value: readOnly ? 'read_only' : c.permission?.requested.level ?? effective, disabled: recipientOff || c.helpChat || unread,
       notice: goneAgent ? `${goneAgent} is no longer available. Choose an agent.` : [
         c.replacedAgent ? agentReplacement(c.replacedAgent, c.selectedClient) : '',
         c.permissionChanged ? conversationPermissionNotice(c.permission?.effective) : '',
       ].filter(Boolean).join(' '),
-      rows: levels.map(level => ({ id: level, label: EDIT_LEVEL_LABELS[level] })),
+      rows: levels.map(level => ({ id: level, label: EDIT_LEVEL_LABELS[level], disabled: level === 'read_only' && !!readOnlyUnavailable })),
       choose: id => {
-        if (c.permission) { if ((LEVELS as readonly string[]).includes(id)) send({ type: 'composer.level', level: id }); }
-        else if (id === 'ask_before_editing' || id === 'automatic') send({ type: 'composer.ask', enabled: id === 'ask_before_editing' });
+        if (id === 'read_only') send({ type: 'composer.level', level: id });
+        else if (c.permission) {
+          const level = EDITING_LEVELS.find(row => row === id);
+          if (level) send({ type: 'composer.level', level });
+        } else if (id === 'ask_before_editing' || id === 'automatic') send({ type: 'composer.ask', enabled: id === 'ask_before_editing' });
       } },
     writesElsewhere: !!client && usable(client) && !client.writeRootEnforced && effective !== 'read_only' && !!folder,
     ask, tab, selected: included.length, selectTab: props.selectTab,

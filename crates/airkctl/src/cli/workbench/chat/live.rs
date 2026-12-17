@@ -7,6 +7,8 @@ mod decisions;
 mod help;
 mod index_setup;
 mod link;
+#[cfg(test)]
+mod permission_tests;
 mod permissions;
 mod project;
 mod reconnect;
@@ -15,6 +17,8 @@ mod search;
 #[cfg(test)]
 mod search_fixture;
 mod terminal;
+#[cfg(test)]
+mod test_chat;
 mod transfer;
 mod views;
 

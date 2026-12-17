@@ -33,6 +33,7 @@ export interface WorkbenchNativePort {
 }
 export interface ComposerDraft {
     readonly permission?: PermissionReview;
+    readonly readOnly?: boolean;
     readonly prompt: string;
     readonly skill: { readonly name: string; readonly text: string } | null;
     readonly history: readonly DraftHistory[];
@@ -90,14 +91,14 @@ export function previewBytes(preview: PreviewProjection): number { return previe
 export function receiptAttachmentBytes(preview: PreviewProjection): number | undefined { return nonnegative(object(preview.receipt).attachment_bytes); }
 const helpChatSkill = { name: 'Help chat', text: 'Use AIRK release Help to answer the question and cite relevant topics.' };
 
-export function composerEditMode(skill: { name: string } | null, askBeforeEditing: boolean, permission?: PermissionReview) {
-    return skill?.name === helpChatSkill.name ? 'read_only' : permission?.effective ?? (askBeforeEditing ? 'ask_before_editing' : 'automatic');
+export function composerEditMode(skill: { name: string } | null, askBeforeEditing: boolean, permission?: PermissionReview, readOnly?: boolean) {
+    return readOnly || skill?.name === helpChatSkill.name ? 'read_only' : permission?.effective ?? (askBeforeEditing ? 'ask_before_editing' : 'automatic');
 }
 
 export function draftFor(state: ComposerState, scope: SelectedScopeObservation, clients = state.clients): ComposerDraft {
     const skill = state.helpChat ? helpChatSkill : state.skillName || state.skillText ? { name: state.skillName, text: state.skillText } : null;
     const help = skill?.name === helpChatSkill.name, context = !help && state.contextEnabled;
-    return { prompt: state.prompt, skill, permission: state.permission,
+    return { prompt: state.prompt, skill, permission: state.permission, readOnly: state.readOnly,
         history: help ? [] : state.history, contextEnabled: context, attachmentBudgetBytes: state.attachmentBudgetBytes,
         items: context ? state.items.filter(item => !item.removed) : [], client: clients.find(client => client.id === state.selectedClient), askBeforeEditing: state.askBeforeEditing, scope };
 }

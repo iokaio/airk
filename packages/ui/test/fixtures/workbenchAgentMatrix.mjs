@@ -16,6 +16,19 @@ export const agentMatrix = [
 ];
 
 export const matrixCases = ['answer', 'approved edit', 'refused edit', 'Stop'];
+// The Mac headless shell does not expose the native select popup to CDP's arrow keys.
+export async function chooseMatrixOption(browser, user, menu, value) {
+  if (process.platform !== 'darwin') return user.choose(menu, value);
+  await user.see(`(${menu})?.checkVisibility() && !(${menu}).disabled && [...(${menu}).options]
+    .some(option => option.value === ${JSON.stringify(value)} && !option.disabled)`);
+  await browser.evaluate(`(() => {
+    const select = (${menu});
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await user.see(`(${menu}).value === ${JSON.stringify(value)}`);
+}
+
 export const matrixQuestion = 'Which date does the payout use?';
 export const matrixAnswer = 'Use the settlement date documented in src/csv.rs:12.';
 export const matrixPath = 'src/csv.rs';
@@ -43,10 +56,23 @@ export function reviewMatrixMode(client, draft) {
     effective: draft === 'automatic' && !client.edit_modes.includes('automatic') ? 'ask_before_editing' : draft };
 }
 
-export function matrixPermission(agent, id, root) {
+export const matrixBefore = 'date = submitted\n';
+export const matrixAfter = 'date = settlement\n';
+const matrixPatch = '-date = submitted\n+date = settlement\n';
+
+export function matrixChangeSections(agent) {
+  if (agent.id === 'codex') return [{ label: 'patch', text: matrixPatch }];
+  return [{ label: 'before', text: matrixBefore }, { label: 'after', text: matrixAfter }];
+}
+
+export function matrixPermission(agent, id, root, scenario) {
   const separator = root.includes('\\') ? '\\' : '/';
+  const sections = matrixChangeSections(agent);
+  const bytes = sections.reduce((total, part) => total + new TextEncoder().encode(part.text).length, 0);
   return { kind: 'permission_request', permission_id: id, child_id: null,
     action: agent.action, target_path: root + separator + matrixPath.replaceAll('/', separator),
+    review: agent.id === 'copilot' && scenario === 'refused edit' ? undefined
+      : { sections, shown_bytes: bytes, total_bytes: agent.id === 'codex' && scenario === 'refused edit' ? 80 : bytes },
     target_root: root, outside_write_root: false,
     options: [{ choice_id: 'deny', label: agent.deny }, { choice_id: 'allow', label: agent.allow }] };
 }

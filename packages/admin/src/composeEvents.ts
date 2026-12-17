@@ -3,6 +3,7 @@ import type {
   BrowserTurnAddress, WorkbenchEventStreamRequest, WorkbenchOwnerEvent, WorkbenchStreamResync, WorkbenchTurnSnapshot,
 } from '../../contracts-gen/i3';
 import { fields } from '../../ui/src/workbench/search';
+import { textBytes } from '../../ui/src/workbench/composeDraft';
 import { sendBrowserPost } from './api';
 import { projectId } from './browserRoutes';
 import { currentSession } from './session';
@@ -33,6 +34,22 @@ export function snapshotOf(value: unknown, address: BrowserTurnAddress, expected
   return value as WorkbenchTurnSnapshot;
 }
 
+function proposedChange(value: unknown): boolean {
+  const review = fields(value);
+  if (!Array.isArray(review.sections) || !review.sections.length || review.sections.length > 2
+      || !Number.isSafeInteger(review.total_bytes) || !Number.isSafeInteger(review.shown_bytes)) return false;
+  let shown = 0;
+  const sections = new Set();
+  for (const value of review.sections) {
+    const { label, text } = fields(value);
+    if (typeof label !== 'string' || !['before', 'after', 'content', 'patch'].includes(label)
+        || sections.has(label) || typeof text !== 'string') return false;
+    sections.add(label);
+    shown += textBytes(text);
+  }
+  return shown === review.shown_bytes && shown <= 64 * 1024 && shown <= Number(review.total_bytes);
+}
+
 export function ownerEvent(value: unknown, address: BrowserTurnAddress, owner: string): WorkbenchOwnerEvent | undefined {
   const event = fields(value), cursor = fields(event.cursor);
   if (!identifies(cursor, address, owner) || !Number.isSafeInteger(cursor.sequence) || Number(cursor.sequence) < 1) return undefined;
@@ -47,6 +64,7 @@ export function ownerEvent(value: unknown, address: BrowserTurnAddress, owner: s
       if (!incarnation(event.permission_id) || typeof event.action !== 'string'
           || (event.target_path !== null && typeof event.target_path !== 'string')
           || (event.outside_write_root !== null && typeof event.outside_write_root !== 'boolean')
+          || (event.review != null && !proposedChange(event.review))
           || !Array.isArray(event.options)
           || !event.options.every(value => {
             const option = fields(value);

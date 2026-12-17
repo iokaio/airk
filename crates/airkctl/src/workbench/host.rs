@@ -3,7 +3,7 @@ use super::{
     acp, agent_feedback,
     claims::{BINDING_MISMATCH, Claims, Refusal, TurnKey},
     claude::{self, Event, Launch, Link},
-    codex, evidence_mcp,
+    codex, evidence_mcp, permission_material,
     preview::{self, Previews},
     protocol::{
         Cursor, EditMode, History, OWNER_LEASE_MS, OWNER_PROTOCOL, OwnerKind, Phase, Receipt,
@@ -84,7 +84,7 @@ struct Prepared {
     destination: String,
 }
 
-type NativeAdmission<'a> = dyn Fn(TurnKey) -> Result<Prepared, Refusal> + 'a;
+type NativeAdmission<'a> = dyn Fn(TurnKey) -> Result<Prepared, Refusal> + Sync + 'a;
 
 struct PreviewAdapter {
     binding: fn(&WorkbenchPrepareTurn) -> Result<WorkbenchAdmissionBinding, Refusal>,
@@ -2709,14 +2709,18 @@ impl Turn {
                     .path
                     .as_deref()
                     .and_then(|path| self.cwd.join(path).into_os_string().into_string().ok());
-                self.present_permission(
-                    permission.id.to_string(),
-                    path,
+                let reason = if permission.edit && permission.path.is_none() {
+                    permission.action.to_owned()
+                } else {
                     permission
                         .reason
                         .clone()
-                        .as_deref()
-                        .unwrap_or(permission.action),
+                        .unwrap_or_else(|| permission.action.into())
+                };
+                self.present_permission(
+                    permission.id.to_string(),
+                    path,
+                    &reason,
                     permission.edit && permission.allow_offered,
                     PermissionReply::Codex(permission),
                     now,
@@ -2853,6 +2857,11 @@ impl Turn {
             self.lost(now, outcomes);
             return;
         }
+        let review = match &reply {
+            PermissionReply::Claude(input) => permission_material::claude(action, input),
+            PermissionReply::Acp(permission) => permission.review.clone(),
+            PermissionReply::Codex(permission) => permission.review.clone(),
+        };
         self.approval = Some(Approval {
             id,
             vendor_id,
@@ -2862,13 +2871,17 @@ impl Turn {
         });
         self.snapshot.phase = Phase::WaitingForApproval;
         self.changed();
-        self.event(json!({
+        let mut event = json!({
             "kind":"permission_request","permission_id":id,"child_id":null,
             "action":action,"options":options,
             "target_path":path.as_deref().map(|path| agent_feedback::display(path, 4096)),
             "target_root":self.snapshot.receipt.intended_write_folder.as_deref().map(|path| agent_feedback::display(path, 4096)),
             "outside_write_root":outside,
-        }));
+        });
+        if let Some(review) = review {
+            event["review"] = json!(review);
+        }
+        self.event(event);
     }
 
     fn answer_human(
