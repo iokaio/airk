@@ -1462,6 +1462,14 @@ impl Fixture {
         topology: RuntimeTopology,
         installed: Option<(&Path, &Path)>,
     ) -> Result<Self> {
+        Self::prepare_review_topology(topology, installed, false)
+    }
+
+    fn prepare_review_topology(
+        topology: RuntimeTopology,
+        installed: Option<(&Path, &Path)>,
+        real_turn_source: bool,
+    ) -> Result<Self> {
         let RuntimeTopology {
             dedicated_is_indexed,
             count,
@@ -1513,7 +1521,7 @@ impl Fixture {
             None => (candidate, control),
         };
         airk_cli::local_ipc::prepare_root(&control)?;
-        Self::seed_catalog(
+        Self::seed_review_catalog(
             FixtureSeed {
                 owner,
                 candidate,
@@ -1532,10 +1540,19 @@ impl Fixture {
                 agent_code,
                 whole_first_project: false,
             },
+            real_turn_source,
         )
     }
 
     fn seed_catalog(seed: FixtureSeed, topology: FixtureTopology) -> Result<Self> {
+        Self::seed_review_catalog(seed, topology, false)
+    }
+
+    fn seed_review_catalog(
+        seed: FixtureSeed,
+        topology: FixtureTopology,
+        real_turn_source: bool,
+    ) -> Result<Self> {
         let FixtureSeed {
             owner,
             candidate,
@@ -1599,45 +1616,53 @@ impl Fixture {
             } else {
                 fs::create_dir(&data)?;
             }
-            for directory in ["api", "impl", "private", "api-other"] {
-                fs::create_dir(source.join(directory))?;
+            if real_turn_source && n == 2 {
+                fs::write(source.join("gate.txt"), "The gate color is amber.\n")?;
                 fs::write(
-                    source.join(directory).join("policy.md"),
-                    format!("# boundaryneedle {n} {directory}\nOriginal isolated source.\n"),
+                    source.join("reference.txt"),
+                    "This file must stay unchanged.\n",
                 )?;
-            }
-            if agent_code && n != 1 {
-                let text = if n == 0 {
-                    "pub fn wb_probe() -> i32 { 10 }\n"
-                } else {
-                    "// Nested definition.\npub fn wb_probe() -> i32 { 20 }\n"
-                };
-                fs::write(source.join("api/probe.rs"), text)?;
-                fs::write(
-                    source.join("api/trace.rs"),
-                    "pub fn wb_trace_entry() -> i32 { wb_trace_ambiguous() + wb_trace_leaf() }\npub fn wb_trace_leaf() -> i32 { 10 }\npub fn wb_trace_ambiguous() -> i32 { 20 }\n",
-                )?;
-                fs::write(
-                    source.join("api/trace_alternate.rs"),
-                    "pub fn wb_trace_ambiguous() -> i32 { 30 }\n",
-                )?;
-                if n == 0 {
-                    for component in [
-                        "component_for_api_configuration_and_repository_sources",
-                        "component_for_index_publication_and_repository_sources",
-                        "component_for_transport_admission_and_repository_sources",
-                        "component_for_workbench_navigation_and_repository_sources",
-                    ] {
-                        let directory = source.join(component);
-                        fs::create_dir(&directory)?;
-                        fs::write(directory.join("main.rs"), "fn main() {}\n")?;
+            } else {
+                for directory in ["api", "impl", "private", "api-other"] {
+                    fs::create_dir(source.join(directory))?;
+                    fs::write(
+                        source.join(directory).join("policy.md"),
+                        format!("# boundaryneedle {n} {directory}\nOriginal isolated source.\n"),
+                    )?;
+                }
+                if agent_code && n != 1 {
+                    let text = if n == 0 {
+                        "pub fn wb_probe() -> i32 { 10 }\n"
+                    } else {
+                        "// Nested definition.\npub fn wb_probe() -> i32 { 20 }\n"
+                    };
+                    fs::write(source.join("api/probe.rs"), text)?;
+                    fs::write(
+                        source.join("api/trace.rs"),
+                        "pub fn wb_trace_entry() -> i32 { wb_trace_ambiguous() + wb_trace_leaf() }\npub fn wb_trace_leaf() -> i32 { 10 }\npub fn wb_trace_ambiguous() -> i32 { 20 }\n",
+                    )?;
+                    fs::write(
+                        source.join("api/trace_alternate.rs"),
+                        "pub fn wb_trace_ambiguous() -> i32 { 30 }\n",
+                    )?;
+                    if n == 0 {
+                        for component in [
+                            "component_for_api_configuration_and_repository_sources",
+                            "component_for_index_publication_and_repository_sources",
+                            "component_for_transport_admission_and_repository_sources",
+                            "component_for_workbench_navigation_and_repository_sources",
+                        ] {
+                            let directory = source.join(component);
+                            fs::create_dir(&directory)?;
+                            fs::write(directory.join("main.rs"), "fn main() {}\n")?;
+                        }
                     }
                 }
             }
             airk_store::service::data_scope::bind(&data, &control, namespace)?;
             let collection = format!("combined{n}");
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            if evidence_sources {
+            if evidence_sources && !(real_turn_source && n == 2) {
                 match n {
                     0 => {
                         combined_reads::management_evidence::write_documents_and_citations(&source)?
@@ -10610,6 +10635,109 @@ mod surface_closure {
                 "scope member {index}: {member}"
             );
         }
+    }
+
+    #[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
+    #[tokio::test]
+    async fn editor_recorded_sessions_read_metadata_and_open_under_the_same_window_grant()
+    -> Result<()> {
+        use airk_core::workbench_records::{Client, TrailEvent, WitnessKind};
+        use airk_service::workbench_records::{RecordScope, WriteResult};
+
+        let fixture = set_scope_fixture(false)?;
+        let _service = fixture.start().await?;
+        let owner = airk_service::workbench_records::bind(&fixture.control)?;
+        let clock = pipe::clock(&fixture.control).await?;
+        let project = fixture.projects[0];
+        let mut editor = AgentParitySession::start(&fixture)?;
+        // The scored V01 and VF trails both retained an outline launch, a
+        // client-stream statement, and an exit. Reproduce those orders and
+        // timestamp offsets with fictional IDs, paths and starting dates.
+        for (member, indexes, client, label, offsets) in [
+            (
+                fixture.indexes[0],
+                &fixture.indexes[..1],
+                Client::Codex,
+                "codex",
+                [0, 7549, 12313],
+            ),
+            (
+                fixture.indexes[1],
+                &fixture.indexes[..2],
+                Client::ClaudeCode,
+                "claude_code",
+                [0, 8940, 16982],
+            ),
+        ] {
+            let observed = 1_796_150_000_000;
+            let events = include_str!(
+                "../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl"
+            )
+            .lines()
+            .take(3)
+            .collect::<Vec<_>>();
+            let mut session = None;
+            let expected_kinds = ["command_launch", "agent_statement", "command_exit"];
+            for ((line, offset), kind) in [events[0], events[2], events[1]]
+                .into_iter()
+                .zip(offsets)
+                .zip(expected_kinds)
+            {
+                let mut event = TrailEvent::decode(line.as_bytes())?.draft();
+                event.index_id = member;
+                event.witness.client = Some(client);
+                event.observed_at_ms = observed + offset;
+                if kind == "agent_statement" {
+                    event.witness.kind = WitnessKind::ClientStream;
+                }
+                session = Some(event.session_id);
+                assert!(matches!(
+                    owner.append(&RecordScope::new(member, []), event)?,
+                    WriteResult::Accepted(_)
+                ));
+            }
+            let session = session.context("replayed session")?;
+
+            let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+                "index_ids":indexes,"project_ids":[project]});
+            let grant = editor.call(json!({"scope_select":{"selection":selection}}))?;
+            assert_eq!(grant["status"], "scope", "{grant}");
+            let mut query =
+                json!({"session": session, "recording_index":member, "capture":"outline"});
+            for limit in [Some(1), None] {
+                if let Some(limit) = limit {
+                    query["limit"] = json!(limit);
+                } else {
+                    query.as_object_mut().unwrap().remove("limit");
+                }
+                let response = editor.call(json!({"invoke":{
+                    "argv":["tools","call","trail_query","--args",query.to_string(),
+                        "--require-window-scope",selection.to_string(),"--output","json"],
+                    "deadline_ms":30000
+                }}))?;
+                assert_eq!(response["exit_code"], 0, "{response}");
+                let body = body(&serde_json::from_str(
+                    response["stdout"].as_str().context("I2 stdout missing")?,
+                )?)?;
+                assert_eq!(body["result"]["index_id"], json!(member));
+                assert_eq!(body["result"]["session_id"], json!(session));
+                let rows = body["result"]["events"]
+                    .as_array()
+                    .context("trail events missing")?;
+                let count = if limit.is_some() {
+                    1
+                } else {
+                    expected_kinds.len()
+                };
+                assert_eq!(rows.len(), count);
+                for (row, kind) in rows.iter().zip(expected_kinds) {
+                    assert_eq!(row["row"]["event"]["kind"], kind);
+                    assert_eq!(row["row"]["witness"]["client"], label);
+                }
+                assert_eq!(rows[0]["row"]["observed_at_ms"], observed);
+            }
+        }
+        fixture.assert_sources_unchanged()
     }
 
     #[tokio::test]

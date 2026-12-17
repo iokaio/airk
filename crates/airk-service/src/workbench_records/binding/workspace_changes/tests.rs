@@ -175,6 +175,111 @@ fn workspace_witness_labels_a_concurrent_edit_as_changed_during_the_turn() -> Re
 }
 
 #[test]
+fn recorded_approvals_do_not_block_settlement_for_an_indexed_turn() -> Result<()> {
+    use airk_core::{
+        agent_assist::receipt::Termination,
+        service_events::workbench_lifecycle::WorkbenchPermissionResolution,
+        workbench_records::{AgentDecision, AgentDecisionChoice, AgentDecisionStage, Capture},
+    };
+
+    // The scored Copilot turn requested and received two approvals before exit.
+    // Keep that order for all three producers of the same host activity.
+    for client in [Client::Copilot, Client::ClaudeCode, Client::Codex] {
+        let mut f = Fixture::new(false)?;
+        f.bound.client = client;
+        std::fs::write(f.project.join("notes.txt"), b"draft\n")?;
+        let handle = f.registry.register_fixture(f.bound.clone(), || true)?;
+        assert!(f.baseline(handle)?);
+        let publication = RevisionToken {
+            incarnation: Incarnation::from_bytes([9; 16]),
+            generation: 5,
+            revision: Sha256Digest::from_bytes([6; 32]),
+        };
+        let report = |at, activity| {
+            f.registry.append_process_activity(
+                handle,
+                f.bound.process_owner,
+                TimedHostActivity {
+                    observed_at_ms: at,
+                    activity,
+                },
+                Some(publication),
+            )
+        };
+        assert_eq!(report(1, HostActivity::Launch)?, Some(Capture::Outline));
+        for (offset, decision_id) in [(2, id(11)), (4, id(12))] {
+            assert_eq!(
+                report(
+                    offset,
+                    HostActivity::AgentDecision(AgentDecision {
+                        decision_id,
+                        decision: AgentDecisionStage::Prompt {
+                            text: Some("Update file".into()),
+                            choices: vec![AgentDecisionChoice::Deny, AgentDecisionChoice::Allow],
+                            labels: Some(vec!["Deny".into(), "Allow once".into()]),
+                        },
+                    })
+                )?,
+                Some(Capture::Outline)
+            );
+            assert_eq!(
+                report(
+                    offset + 1,
+                    HostActivity::AgentDecision(AgentDecision {
+                        decision_id,
+                        decision: AgentDecisionStage::Resolved {
+                            answer: Some(AgentDecisionChoice::Allow),
+                            outcome: WorkbenchPermissionResolution::Answered,
+                        },
+                    })
+                )?,
+                Some(Capture::Outline)
+            );
+        }
+        std::fs::write(f.project.join("notes.txt"), b"approved edit\n")?;
+        assert_eq!(
+            report(
+                6,
+                HostActivity::Exit {
+                    termination: Termination::Exit { code: 0 },
+                }
+            )?,
+            Some(Capture::Outline)
+        );
+        f.drained(handle)?;
+        f.registry.close(handle)?;
+
+        let rows = f.rows(handle)?;
+        assert_eq!(rows[0].publication, Some(publication));
+        for (pair, decision_id) in rows[1..5].chunks_exact(2).zip([id(11), id(12)]) {
+            for row in pair {
+                assert_eq!(row.witness.client, Some(client));
+                assert_eq!(row.publication, None);
+            }
+            assert!(
+                matches!(&pair[0].event, Observation::AgentDecision(AgentDecision {
+                decision_id: id, decision: AgentDecisionStage::Prompt { .. }
+            }) if *id == decision_id)
+            );
+            assert!(
+                matches!(&pair[1].event, Observation::AgentDecision(AgentDecision {
+                decision_id: id,
+                decision: AgentDecisionStage::Resolved {
+                    answer: Some(AgentDecisionChoice::Allow),
+                    outcome: WorkbenchPermissionResolution::Answered,
+                },
+            }) if *id == decision_id)
+            );
+        }
+        assert!(matches!(rows[5].event, Observation::CommandExit { .. }));
+        assert_eq!(rows[5].publication, Some(publication));
+        assert!(coverage_of(&rows).complete);
+        assert_eq!(coverage_of(&rows).counts.modified, 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn workspace_witness_without_drain_records_a_missing_settlement() -> Result<()> {
     let f = Fixture::new(false)?;
     let handle = f.registry.register_fixture(f.bound.clone(), || true)?;

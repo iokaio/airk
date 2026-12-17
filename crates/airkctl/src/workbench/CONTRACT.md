@@ -602,7 +602,10 @@ For an in-root edit, a matching human answer may choose the offered
 allow-once option. Denial uses the offered reject-once option or the ACP
 cancelled outcome. Read-only, unidentified or foreign-session requests
 gain no write authority. Keep the user's answer pending until the
-original adapter writer confirms delivery. Duplicate ACP request IDs and
+original adapter writer confirms delivery. Copilot's permission request can carry
+an exact patch in `toolCall.rawInput.diff`; show it when `fileName` matches the
+request's one location. Use the existing live review byte budget and keep the patch
+out of recording. Duplicate ACP request IDs and
 ambiguous one-time options fail the relay. Close the exact job on Stop.
 
 ## Private data boundary

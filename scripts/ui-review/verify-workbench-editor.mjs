@@ -48,7 +48,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     assert.equal(await sha256(process.env.AIRK_VERIFY_RUNNER), process.env.AIRK_VERIFY_RUNNER_SHA256);
   }
   const modes = new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
-  for (const mode of modes) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence', 'selectors'].includes(mode));
+  for (const mode of modes) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence', 'selectors', 'activity'].includes(mode));
   const seeded = modes.has('tree') || modes.has('evidence') ? await seedSweepFiles({ client, control, folder, project }) : undefined;
   let recipes;
   if (modes.has('recipes')) {
@@ -174,6 +174,31 @@ export async function run({ entry, project, client, control, folder, catalogRoot
           checks.push({ control: name, error: cause.message.slice(0, 1000), workbench, management: management?.value, native: native?.value });
         }
       };
+      if (modes.has('activity')) await check('Open a native recorded session with its agent and date', async () => {
+        const gateSession = process.env.AIRK_VERIFY_GATE_SESSION;
+        const session = gateSession ?? process.env.AIRK_HOST_CONTROL_TRAIL_SESSION;
+        const agent = process.env.AIRK_VERIFY_TRAIL_AGENT ?? 'Codex';
+        assert.ok(['Codex', 'Claude Code', 'GitHub Copilot'].includes(agent));
+        assert.match(session, /^[a-f0-9]{32}$/);
+        const started = Number(process.env.AIRK_VERIFY_TRAIL_STARTED_MS);
+        assert.ok(Number.isSafeInteger(started) && started > 0);
+        const nav = exact('.wk-shell a, .wk-shell button', 'Activity');
+        await waitForEditorProject(observe, until);
+        await click(nav);
+        await click(exact('main button', 'Find recorded sessions'));
+        const roster = one('table[aria-label="Recorded sessions"]');
+        const date = 'new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(' + started + ')';
+        await visible(roster + '?.innerText.includes(' + q(agent) + ') && ' + roster + '?.innerText.includes(' + date + ')',
+          'native first event agent and date');
+        await click(exact('table[aria-label="Recorded sessions"] button', 'Session 1'));
+        await visible(one('[aria-label="Activity timeline"]') + '?.innerText.includes("Command started")',
+          'native recorded session activity');
+        const native = gateSession ? JSON.parse(await until(
+          () => readFile(join(batch, 'native-trail.json'), 'utf8').catch(cause => {
+            if (cause.code !== 'ENOENT') throw cause;
+          }), 'native editor trail receipt', 10000)) : undefined;
+        checks.push({ control: 'Open a native recorded session with its agent and date', session, agent, native });
+      });
       await verifyEditorControls(modes, { ui, observe, click, fill, visible, until, check, receipt: checks });
       if (checks.some(check => check.error)) throw Error('The Code Workbench control sweep recorded failed operations.');
       return;
