@@ -190,7 +190,17 @@ pub(super) fn retained_removal_command(
             !path.chars().any(char::is_control),
             "invalid uninstall recovery path"
         );
-        Ok(path.replace('\'', "''"))
+        let mut escaped = String::with_capacity(path.len());
+        for character in path.chars() {
+            escaped.push(character);
+            if matches!(
+                character,
+                '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}'
+            ) {
+                escaped.push(character);
+            }
+        }
+        Ok(escaped)
     };
     Ok(Some(format!(
         "& '{}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/AIRKOPERATION={}' '/AIRKRECOVERYIMAGE={}'",

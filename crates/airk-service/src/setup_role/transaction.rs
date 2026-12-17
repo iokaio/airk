@@ -174,10 +174,15 @@ pub(super) fn abandoned_owner(
             );
             Owner::observe_record(pointer, active.clone())?.require_unstarted_removal(pointer)
         };
-        unchanged().with_context(|| format!(
-            "removal_ownership_unproven: AIRK cannot verify that the earlier removal left the installation unchanged. {}",
-            active.unfinished_guidance()
-        ))?;
+        unchanged().with_context(|| {
+            let guidance = Owner::observe_record(pointer, active.clone()).map_or_else(
+                |_| active.unfinished_guidance(),
+                |owner| owner.unfinished_guidance(),
+            );
+            format!(
+                "removal_ownership_unproven: AIRK cannot verify that the earlier removal left the installation unchanged. {guidance}"
+            )
+        })?;
     }
     Ok(Some((
         Abandoned {
@@ -978,41 +983,31 @@ impl Owner {
         Ok(Some(owner))
     }
 
-    pub(super) fn unfinished_refusal(&self) -> anyhow::Error {
+    fn unfinished_guidance(&self) -> String {
         #[cfg(windows)]
         if self.active.operation.requested_by == "inno"
             && plan::removes(self.active.operation.kind)
-            && let Target::Remove { installation } = &self.active.target
-            && let image = plan::program_file(
-                Path::new(&installation.record.locations.program),
-                &installation.record.executables.airk.path,
-            )
-            && std::fs::symlink_metadata(&image)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            && let Ok(Some(command)) =
+                super::inno::retained_removal_command(&self.folder.join("current.json"), self)
         {
-            let operation = self.active.operation.operation_id;
-            return match super::inno::retained_removal_command(
-                &self.folder.join("current.json"),
-                self,
-            ) {
-                Ok(Some(command)) => anyhow::anyhow!(
-                    "installation_in_progress: AIRK uninstall {operation} is not finished. The installed image is absent. {} To continue the saved removal, paste this command into PowerShell:\n{command}",
-                    self.active.saved_scope()
-                ),
-                _ => anyhow::anyhow!(
-                    "installation_in_progress: AIRK uninstall {operation} is not finished. The installed image at {} is absent and AIRK could not verify the original uninstaller, request, image and inventory needed to continue. {}",
-                    image.display(),
-                    self.active.saved_scope()
-                ),
-            };
+            return format!(
+                "AIRK uninstall {} is not finished. {} If the uninstaller is still running, wait for it to finish. To continue the saved removal, paste this command into PowerShell.\n{command}\nWait until the uninstaller has finished, then run Setup again.",
+                self.active.operation.operation_id,
+                self.active.saved_scope()
+            );
         }
+        self.active.unfinished_guidance()
+    }
+
+    pub(super) fn unfinished_refusal(&self) -> anyhow::Error {
         let guidance = format!(
             "installation_in_progress: operation {} still owns setup. {}",
             self.active.operation.operation_id,
-            self.active.unfinished_guidance(),
+            self.unfinished_guidance(),
         );
         #[cfg(windows)]
         if self.active.operation.requested_by == "inno"
+            && !plan::removes(self.active.operation.kind)
             && let Ok(Some((request, _))) = super::inno::retained_request(
                 &self.folder.join("current.json"),
                 &self.active.operation,

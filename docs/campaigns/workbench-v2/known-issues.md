@@ -56,9 +56,12 @@ matching saved operation. CLI removal retains its recovery program beside
 the private installation authority. It resumes the original deletion choice,
 including after the installed pointer is gone. The current Windows
 uninstaller can find the saved removal when the service image is absent.
-Windows Setup prints a complete PowerShell command for the verified original
-uninstaller when its retained request and image are available. A partial replacement with an older package can still require that
-exact package until its published files can be verified.
+For an unfinished 1.9.0 Windows removal, open Windows Setup for the complete
+PowerShell command. Setup verifies the original uninstaller, retained
+request, image and inventory whether the installed service image is present
+or absent. After pasting the command, wait for the silent uninstaller to
+finish, then run Setup again. A partial replacement with an older package can
+still require that exact package until its published files can be verified.
 
 ### Storage quotas for new plain indexes
 

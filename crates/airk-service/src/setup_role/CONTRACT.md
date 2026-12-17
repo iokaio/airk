@@ -896,7 +896,13 @@ begins with `removal_not_started` so the caller can display the reason and avoid
 offering to resume that refusal. Receipts after an effect may have started
 still require the exact original request. Windows wrapper recovery projection
 reports the earlier operation's guidance without suggesting a resume of the
-new request. External index storage blocks purge until native retirement has
+new request. When Windows Setup can verify the original uninstaller pair,
+private saved request, retained image and inventory, it prints the complete
+PowerShell command even if the installed service image is still present.
+This also applies to a failed or expired admitted removal whose receipt
+cannot prove it stopped before drain. Startup guidance directs the user to
+Windows Setup for that verification. The user waits for the silent uninstaller
+to finish before running Setup again. External index storage blocks purge until native retirement has
 finished and its guard is clear. A retained policy registration remains in the
 complete storage census and all source overlap checks.
 

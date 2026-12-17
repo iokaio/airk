@@ -447,7 +447,7 @@ impl ActiveSetup {
             ),
             (OperationKind::Uninstall | OperationKind::Purge, "inno") => (
                 "uninstall",
-                "If the uninstaller is still running, wait for it to finish. If the installed service image is still present, run the AIRK uninstaller again. If it is gone, open Windows Setup for the verified recovery command.",
+                "If the uninstaller is still running, wait for it to finish. Otherwise open Windows Setup for the verified recovery command.",
             ),
             (OperationKind::Uninstall | OperationKind::Purge, _) => (
                 "uninstall",

@@ -754,7 +754,10 @@ struct ReinstallJourney {
 
 impl ReinstallJourney {
     fn new() -> Result<Self> {
-        let fixture = fixture(true)?;
+        Self::with_fixture(fixture(true)?)
+    }
+
+    fn with_fixture(fixture: Fixture) -> Result<Self> {
         let payload_dir = fixture
             .pointer
             .parent()
@@ -1108,7 +1111,7 @@ async fn expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custod
             let guidance = format!("{blocked:#}");
             assert!(guidance.contains("An AIRK uninstall is not finished"));
             assert!(guidance.contains(&original.operation_id.to_string()));
-            assert!(guidance.contains("run the AIRK uninstaller again"));
+            assert!(guidance.contains("open Windows Setup for the verified recovery command"));
             journey.run(&original, SetupMode::Complete).await?;
         } else {
             result?;
@@ -1125,10 +1128,114 @@ async fn expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custod
 }
 
 #[tokio::test]
+async fn windows_setup_names_the_verified_command_for_an_unfinished_legacy_removal() -> Result<()> {
+    for (stage, expired) in [
+        (Stage::Admitted, false),
+        (Stage::Admitted, true),
+        (Stage::Prepared, true),
+        (Stage::RemovalApplied, true),
+    ] {
+        let mut journey = ReinstallJourney::new()?;
+        let installed = journey
+            .install(&journey.operation(201, OperationKind::Install))
+            .await?;
+        let mut removal = journey.operation(202, OperationKind::Uninstall);
+        if expired {
+            removal.expires_unix_ms = removal.created_unix_ms + 1;
+        }
+        let folder = journey.legacy_removal_folder(&removal)?;
+        let request = folder.join("operation-request.json");
+        let image = folder
+            .parent()
+            .context("recovery root")?
+            .join("airk-setup.exe");
+        let service = journey
+            .program()
+            .join(&installed.record.executables.airk.path);
+        write(&image, &fs::read(&service)?)?;
+        let pointer = &journey.fixture.pointer;
+        assert!(transaction::Owner::load(pointer, &removal)?.is_none());
+        let mut owner = transaction::Owner::admit(
+            pointer,
+            &removal,
+            removal.created_unix_ms,
+            Some(&installed),
+            None,
+            None,
+            None,
+        )?;
+        if stage == Stage::Admitted {
+            let mut receipt = new_receipt(&removal);
+            receipt.steps.push(airk_core::install_record::SetupStep {
+                phase: SetupPhase::Locked,
+                outcome: "locked".into(),
+                at_unix_ms: removal.created_unix_ms,
+                detail: String::new(),
+            });
+            if !expired {
+                receipt.closed = true;
+                receipt.failure = Some(airk_core::install_record::SetupFailure {
+                    code: "sessions_open".into(),
+                    message: "an AIRK session is open".into(),
+                    at_unix_ms: removal.created_unix_ms,
+                });
+            }
+            files::write_receipt(
+                &owner.pinned_root("state")?.context("state root")?,
+                &receipt,
+            )?;
+        } else {
+            owner.advance(Stage::Prepared)?;
+            if stage == Stage::RemovalApplied {
+                owner.advance(Stage::RemovalApplied)?;
+                fs::remove_file(pointer)?;
+                fs::remove_file(journey.program().join(RECORD_FILE))?;
+            }
+        }
+        drop(owner);
+
+        let uninstaller = journey.program().join("unins000.exe");
+        let command = format!(
+            "& '{}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/AIRKOPERATION={}' '/AIRKRECOVERYIMAGE={}'",
+            uninstaller.display(),
+            request.display(),
+            image.display(),
+        );
+        let incoming = journey.operation(203, OperationKind::Install);
+        journey.use_wrapper("legacy-removal-plan")?;
+        let result = journey.run(&incoming, SetupMode::Plan).await;
+        let text = match result {
+            Ok(()) => fs::read_to_string(journey.request.with_file_name("plan.txt"))?,
+            Err(error) => format!("{error:#}"),
+        };
+        let refusal = if stage == Stage::Admitted {
+            "removal_ownership_unproven"
+        } else {
+            "clean_break_removal_incomplete"
+        };
+        assert!(
+            text.contains(refusal),
+            "{stage:?}, expired={expired}: {text}"
+        );
+        assert!(
+            text.lines().any(|line| line == command),
+            "{stage:?}, expired={expired}: expected {command} in {text}"
+        );
+        assert!(service.is_file());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_purge_resumes_without_parameters_after_the_service_image_is_absent() -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
 
-    let mut journey = ReinstallJourney::new()?;
+    let scratch = airk_host::test_support::tempdir()?;
+    let quoted = tempfile::Builder::new()
+        .prefix("literal-'‘’‚‛-")
+        .tempdir_in(scratch.path())?;
+    let mut journey =
+        ReinstallJourney::with_fixture(transaction::tests::fixture_in(true, quoted)?)?;
     let installed = journey
         .install(&journey.operation(127, OperationKind::Install))
         .await?;
@@ -1175,15 +1282,22 @@ async fn inno_purge_resumes_without_parameters_after_the_service_image_is_absent
     write(&recovery_image, &valid_image)?;
     journey.run(&incoming, SetupMode::Plan).await?;
     let plan = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
-    for expected in [
-        "unins000.exe",
-        "/AIRKOPERATION=",
-        "/AIRKRECOVERYIMAGE=",
-        original.join("operation-request.json").to_str().unwrap(),
-        recovery_image.to_str().unwrap(),
-    ] {
-        ensure!(plan.contains(expected), "{expected} missing from {plan}");
-    }
+    let escaped = |path: &Path| {
+        path.to_str()
+            .unwrap()
+            .replace("literal-'‘’‚‛-", "literal-''‘‘’’‚‚‛‛-")
+    };
+    let command = format!(
+        "& '{}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/AIRKOPERATION={}' '/AIRKRECOVERYIMAGE={}'",
+        escaped(&journey.program().join("unins000.exe")),
+        escaped(&original.join("operation-request.json")),
+        escaped(&recovery_image),
+    );
+    assert!(plan.lines().any(|line| line == command), "{plan}");
+    assert!(
+        plan.contains("Wait until the uninstaller has finished, then run Setup again."),
+        "{plan}"
+    );
 
     let mut second = journey.operation(130, OperationKind::Uninstall);
     second.options.delete_indexes = IndexDeletion::Keep;

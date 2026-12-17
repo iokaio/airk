@@ -192,6 +192,19 @@ fn unfinished_windows_guidance_names_the_original_installer_and_folders() {
 }
 
 #[test]
+fn unfinished_windows_removal_and_start_refusal_point_to_setup_for_recovery() {
+    let mut owner = active("remove_removal_applied");
+    owner.operation.requested_by = "inno".into();
+    for message in [owner.unfinished_guidance(), owner.start_refusal().unwrap()] {
+        assert!(message.contains("open Windows Setup for the verified recovery command"));
+        assert!(
+            !message.contains("run the AIRK uninstaller again"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn unfinished_cli_guidance_names_the_portable_client() {
     let mut owner = active("remove_removal_applied");
     owner.operation.requested_by = "airkctl".into();

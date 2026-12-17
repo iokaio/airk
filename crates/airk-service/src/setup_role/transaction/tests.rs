@@ -19,7 +19,10 @@ pub(in crate::setup_role) struct Fixture {
 }
 
 pub(in crate::setup_role) fn fixture(fresh: bool) -> Result<Fixture> {
-    let owner = airk_host::test_support::tempdir()?;
+    fixture_in(fresh, airk_host::test_support::tempdir()?)
+}
+
+pub(in crate::setup_role) fn fixture_in(fresh: bool, owner: tempfile::TempDir) -> Result<Fixture> {
     let root = owner.path().canonicalize()?.join("private-installation");
     #[cfg(windows)]
     let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
