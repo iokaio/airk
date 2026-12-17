@@ -16006,3 +16006,7 @@ The driver verified TYAI\tdotn against session 2 Explorer and the token owner (S
 ### Windows 1.9.8, first two surfaces and editor approval
 
 The driver recorded UT-078 through UT-081 in the run table. The browser helper failed in evidence preparation. Its own status control did not recover. The coordinator reserved later browser sends and both graphical Read only paths for the next build. VS Code reached both Claude edit requests with a private disposable workspace and no trust prompt interaction. Both changed files were restored. Claude settings returned to the original SHA-256 and Copilot settings matched before switching clients. Project comparisons through v04 matched. Continue terminal and editor edits, Stop and the no-turn checks.
+
+### 17 December 2026, Windows 1.9.8 edit and Stop checks
+
+The initial edit fixture inherited AIRK agent instructions. The driver moved the two disposable fixtures outside any repository and compared the edit baseline before repeating the terminal cases. Claude refusal passed. Codex could only deny an unresolved target again. UT-081 through UT-084 distinguish controls, fixture and answer accuracy. The assignment reserves UT-080 for Mac. Copilot Stop was visible on its own line. The project comparisons and settings restorations matched through t05clean. Graphical Read only cases and remaining browser sends are held for the next candidate. Next come the remaining terminal questions and project changes.
