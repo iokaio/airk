@@ -428,32 +428,45 @@ pub(super) fn preflight_removal(installed: &Installed, inventory: &PayloadInvent
     let handoff = InnoHandoff::decode(&raw, &image)
         .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
     let messages = messages_name(&handoff);
-    let (present, directories) = files::list_program(program)?;
-    for relative in &present {
-        ensure!(
-            inventory.files.contains_key(relative)
-                || [
-                    INVENTORY_FILE,
-                    RECORD_FILE,
-                    HANDOFF_FILE,
-                    plan::PATH_RECEIPT,
-                    handoff.uninstaller.path.as_str(),
-                    handoff.data.path.as_str(),
-                    messages.as_str()
-                ]
-                .contains(&relative.as_str()),
-            "removal_program_unverified: move the unrecognized file {} out of the AIRK program folder before uninstalling",
-            program.join(relative).display()
-        );
-    }
+    let (present, directories, untrusted) = files::program_entries(program, true)?;
+    let target = program.join(&installed.record.executables.airkctl.path);
+    let shortcuts = Setup::alias_home().map_or_else(
+        |_| Vec::new(),
+        |home| {
+            shortcuts::verified_removal_files(&root, &home, &target, installed.record.install_id)
+        },
+    );
+    let wrappers = [
+        INVENTORY_FILE,
+        RECORD_FILE,
+        HANDOFF_FILE,
+        plan::PATH_RECEIPT,
+        handoff.uninstaller.path.as_str(),
+        handoff.data.path.as_str(),
+        messages.as_str(),
+    ];
     let approved = inventory_folders(inventory);
-    for directory in directories {
-        ensure!(
-            approved.contains(&directory),
-            "removal_program_unverified: move the unrecognized folder {} out of the AIRK program folder before uninstalling",
-            program.join(directory).display()
-        );
-    }
+    let mut unrecognized = present
+        .iter()
+        .filter(|name| {
+            !inventory.files.contains_key(*name)
+                && !wrappers.contains(&name.as_str())
+                && !shortcuts.contains(name)
+        })
+        .chain(directories.iter().filter(|name| !approved.contains(name)))
+        .map(|name| program.join(name))
+        .chain(untrusted)
+        .collect::<Vec<_>>();
+    unrecognized.sort();
+    ensure!(
+        unrecognized.is_empty(),
+        "removal_program_unverified: move these unrecognized entries out of the AIRK program folder before uninstalling:\n{}",
+        unrecognized
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
     verify_removal_pair(
         &root,
         program,

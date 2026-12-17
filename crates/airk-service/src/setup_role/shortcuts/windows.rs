@@ -201,6 +201,34 @@ pub(super) fn remove_exact(root: &OpenedDirectory, name: &str, expected: &[u8]) 
     }
 }
 
+pub(in crate::setup_role) fn removal_files(
+    program: &OpenedDirectory,
+    home: &Path,
+    target: &Path,
+    install_id: Incarnation,
+) -> Result<Vec<String>> {
+    let Some(bytes) = read(program, RECEIPT)? else {
+        return Ok(Vec::new());
+    };
+    let receipt: Receipt = serde_json::from_slice(&bytes)?;
+    validate_alias(&receipt.alias)?;
+    validate(&bytes, &expected(home, target, install_id, &receipt.alias)?)?;
+    let mut files = vec![RECEIPT.into()];
+    let Some(bin) = directory(program, target)? else {
+        return Ok(files);
+    };
+    let body = launcher(target)?;
+    for name in [
+        format!("{}.cmd", receipt.alias),
+        stage_name(install_id, &receipt.alias),
+    ] {
+        if read(&bin, &name).is_ok_and(|actual| actual.as_deref() == Some(body.as_slice())) {
+            files.push(format!("bin/{name}"));
+        }
+    }
+    Ok(files)
+}
+
 pub(in crate::setup_role) fn remove(
     program: &OpenedDirectory,
     home: &Path,

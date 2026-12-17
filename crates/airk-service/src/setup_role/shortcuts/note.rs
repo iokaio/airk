@@ -102,6 +102,25 @@ pub(in crate::setup_role) fn write_note(
     private_record::write_owner_at(root, NOTE, &text, LIMIT, false)
 }
 
+#[cfg(windows)]
+pub(in crate::setup_role) fn removal_files(
+    root: &OpenedDirectory,
+    home: &Path,
+    target: &Path,
+    id: Incarnation,
+) -> Result<Vec<String>> {
+    let Some((_, expected)) = saved(root, home, target, id)? else {
+        return Ok(Vec::new());
+    };
+    let mut files = vec![OWNER.into()];
+    if intent::read_owner(root, NOTE)
+        .is_ok_and(|actual| actual.as_deref() == Some(expected.as_slice()))
+    {
+        files.push(NOTE.into());
+    }
+    Ok(files)
+}
+
 pub(in crate::setup_role) fn remove_note(
     root: &OpenedDirectory,
     home: &Path,

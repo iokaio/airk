@@ -18,6 +18,20 @@ pub(super) use note::{remove_note, write_note};
 #[cfg(windows)]
 pub(super) use windows::{available, install, remove};
 
+#[cfg(windows)]
+pub(super) fn verified_removal_files(
+    root: &airk_process::directory::OpenedDirectory,
+    home: &Path,
+    target: &Path,
+    id: Incarnation,
+) -> Vec<String> {
+    // A malformed or unreadable receipt authorizes nothing. The roster can
+    // still name every unrecognized file in one refusal.
+    let mut files = windows::removal_files(root, home, target, id).unwrap_or_default();
+    files.extend(note::removal_files(root, home, target, id).unwrap_or_default());
+    files
+}
+
 pub(super) const RECEIPT: &str = "cli-alias-owner.json";
 const LIMIT: usize = 32768;
 

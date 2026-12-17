@@ -1487,6 +1487,69 @@ fn finish_with_fixture_inno(journey: &ReinstallJourney) -> Result<()> {
 }
 
 #[tokio::test]
+async fn inno_uninstall_accepts_the_receipted_alias_and_note() -> Result<()> {
+    for alias in ["rk", "reader_7"] {
+        let mut journey = ReinstallJourney::new()?;
+        let installed = journey
+            .install(&journey.operation(210, OperationKind::Install))
+            .await?;
+        let target = journey
+            .program()
+            .join(&installed.record.executables.airkctl.path);
+        let program = airk_process::directory::OpenedDirectory::open(journey.program())?;
+        let home = home().context("fixture home")?;
+        let id = installed.record.install_id;
+        shortcuts::install(&program, &home, &target, id, alias, |_| Ok(()))?;
+        shortcuts::write_note(&program, &home, &target, id, Some(alias))?;
+        drop(program);
+
+        journey.use_wrapper("owned-alias-uninstall")?;
+        let removal = journey.operation(211, OperationKind::Uninstall);
+        journey
+            .run(
+                &removal,
+                SetupMode::RecoveryField(RecoveryField::CompletionRequired),
+            )
+            .await?;
+        journey.run(&removal, SetupMode::Plan).await?;
+        journey.run(&removal, SetupMode::Complete).await?;
+        for name in [
+            format!("bin/{alias}.cmd"),
+            "cli-alias-owner.json".into(),
+            "cli-alias-note-owner.json".into(),
+            "airkctl-aliases.txt".into(),
+        ] {
+            assert!(!journey.program().join(name).try_exists()?);
+        }
+        journey.finish_removal(&removal).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_uninstall_reports_all_unowned_program_entries_together() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(212, OperationKind::Install))
+        .await?;
+    let foreign_file = journey.program().join("unrelated.txt");
+    let foreign_dir = journey.program().join("unrelated-folder");
+    write(&foreign_file, b"keep")?;
+    airk_ipc::endpoint::prepare_root(&foreign_dir)?;
+    let removal = journey.operation(213, OperationKind::Uninstall);
+    let error = journey
+        .run(&removal, SetupMode::Complete)
+        .await
+        .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains(&foreign_file.display().to_string()), "{text}");
+    assert!(text.contains(&foreign_dir.display().to_string()), "{text}");
+    assert_eq!(fs::read(&foreign_file)?, b"keep");
+    assert!(foreign_dir.is_dir());
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_removal_refuses_modified_pair_and_does_not_adopt_a_foreign_lock() -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -4123,7 +4186,10 @@ async fn check_setup_after_removed_roots(purge: bool) -> Result<()> {
     }
     let install = journey.operation(103, OperationKind::Install);
     journey
-        .run(&install, SetupMode::RecoveryField(RecoveryField::WrapperLeaseHeld))
+        .run(
+            &install,
+            SetupMode::RecoveryField(RecoveryField::WrapperLeaseHeld),
+        )
         .await?;
     journey.run(&install, SetupMode::Plan).await?;
     check_starting_state_plan(&journey.request, "continue", "")?;

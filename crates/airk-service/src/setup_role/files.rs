@@ -223,7 +223,11 @@ mod lock_tests {
         let temp = airk_host::test_support::tempdir()?;
         let root = temp.path().canonicalize()?.join("install-pointer");
         airk_ipc::endpoint::prepare_root(&root)?;
-        let mut held = Some(private_record::lock(&root, LOCK_FILE, "fixture holds setup")?);
+        let mut held = Some(private_record::lock(
+            &root,
+            LOCK_FILE,
+            "fixture holds setup",
+        )?);
         let mut pauses = 0;
         let lock = setup_lock(&root, |_| {
             pauses += 1;
@@ -526,52 +530,80 @@ pub(crate) fn list_files(folder: &Path) -> Result<Vec<String>> {
 }
 
 pub(super) fn list_program(folder: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let (files, directories, _) = program_entries(folder, false)?;
+    Ok((files, directories))
+}
+
+pub(super) fn program_entries(
+    folder: &Path,
+    report_untrusted: bool,
+) -> Result<(Vec<String>, Vec<String>, Vec<PathBuf>)> {
+    struct Entries {
+        files: Vec<String>,
+        directories: Vec<String>,
+        untrusted: Vec<PathBuf>,
+    }
     fn visit(
         folder: &Path,
         prefix: &str,
-        found: &mut (Vec<String>, Vec<String>),
+        found: &mut Entries,
         budget: &mut usize,
+        report_untrusted: bool,
     ) -> Result<()> {
         for entry in std::fs::read_dir(folder)? {
             let entry = entry?;
             *budget = budget
                 .checked_sub(1)
                 .context("program folder holds too many entries")?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("non-UTF-8 name in {}", folder.display()))?;
+            let path = entry.path();
+            let Ok(name) = entry.file_name().into_string() else {
+                if report_untrusted {
+                    found.untrusted.push(path);
+                    continue;
+                }
+                bail!("non-UTF-8 name in {}", folder.display());
+            };
             let relative = if prefix.is_empty() {
                 name.clone()
             } else {
                 format!("{prefix}/{name}")
             };
-            let metadata = std::fs::symlink_metadata(entry.path())?;
+            let metadata = std::fs::symlink_metadata(&path)?;
             #[cfg(windows)]
-            {
+            let reparse = {
                 use std::os::windows::fs::MetadataExt;
-                ensure!(
-                    metadata.file_attributes() & 0x400 == 0,
-                    "{} is a reparse point",
-                    entry.path().display()
-                );
+                metadata.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let reparse = false;
+            if reparse || metadata.file_type().is_symlink() {
+                if report_untrusted {
+                    found.untrusted.push(path);
+                    continue;
+                }
+                let kind = if reparse { "reparse point" } else { "link" };
+                bail!("{} is a {kind}", path.display());
             }
-            if metadata.file_type().is_symlink() {
-                bail!("{} is a link", entry.path().display());
-            } else if metadata.is_dir() {
-                visit(&entry.path(), &relative, found, budget)?;
-                found.1.push(relative);
+            if metadata.is_dir() {
+                visit(&path, &relative, found, budget, report_untrusted)?;
+                found.directories.push(relative);
+            } else if metadata.is_file() || !report_untrusted {
+                found.files.push(relative);
             } else {
-                found.0.push(relative);
+                found.untrusted.push(path);
             }
         }
         Ok(())
     }
-    let mut found = (Vec::new(), Vec::new());
+    let mut found = Entries {
+        files: Vec::new(),
+        directories: Vec::new(),
+        untrusted: Vec::new(),
+    };
     let mut budget = MAX_LISTED_ENTRIES;
-    visit(folder, "", &mut found, &mut budget)?;
-    found.0.sort();
-    Ok(found)
+    visit(folder, "", &mut found, &mut budget, report_untrusted)?;
+    found.files.sort();
+    Ok((found.files, found.directories, found.untrusted))
 }
 
 /// Whether a non-empty `folder` was evidently made by AIRK for `role`
