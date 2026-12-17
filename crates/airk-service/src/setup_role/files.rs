@@ -173,6 +173,10 @@ pub(crate) fn pointer_path() -> Result<PathBuf> {
     if let Some(pointer) = super::in_place_journey::pointer() {
         return Ok(pointer);
     }
+    #[cfg(all(test, unix))]
+    if let Some(pointer) = super::unix_removal_journey::pointer() {
+        return Ok(pointer);
+    }
     airk_process::user_folders::install_pointer()
 }
 

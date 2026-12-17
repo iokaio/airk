@@ -730,6 +730,15 @@ impl KeptRemoval {
             ),
             ("logs", &paths.logs, &kept.roots.logs, &selected.logs, true),
         ] {
+            if role == "data"
+                && *observed == RootObservation::Absent
+                && kept.roots.state.matches_live(&selected.state)
+            {
+                bail!(
+                    "kept_data_unverified: the original data folder at {path} is missing. Restore the original folder and retry setup. To start fresh, delete the retained state folder at {} and retry. This loses your saved settings.",
+                    paths.state
+                );
+            }
             ensure!(
                 expected.matches_live(observed)
                     || (expendable && *observed == RootObservation::Absent),

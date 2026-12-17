@@ -25,6 +25,8 @@ mod recovery;
 mod removal_copies;
 mod shortcuts;
 mod transaction;
+#[cfg(all(test, unix))]
+mod unix_removal_journey;
 mod unix_replacement;
 mod wrapper_lease;
 pub use recovery::RecoveryField;
@@ -1284,6 +1286,10 @@ fn verify_signature(
     if let Some(result) = in_place_journey::verify_signed_fixture(signing, images) {
         return result;
     }
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(result) = unix_removal_journey::verify_signature(images) {
+        return result;
+    }
     airk_process::signature::verify(signature_claim(signing), images)
 }
 
@@ -1396,10 +1402,12 @@ impl Setup {
     fn bind_purge_control(&mut self) -> Result<()> {
         if !plan::removes(self.operation.kind)
             || !plan::purges(self.operation.kind, &self.operation.options)
-            || self.receipt.reached(SetupPhase::PointerRemoved)
+            || self.receipt.reached(SetupPhase::DataPurged)
         {
             return Ok(());
         }
+        // An interrupted purge can already have removed the install pointer.
+        // Its admitted state root still owns the index catalog.
         let Some(pinned) = self
             .owner
             .as_ref()
@@ -2185,6 +2193,17 @@ impl Setup {
         paths.dedup();
         let removing = plan::removes(self.operation.kind);
         let replacing = self.mode == Mode::Prepare || unix || removing;
+        let waiting_cli = self
+            .existing
+            .as_ref()
+            .filter(|_| cfg!(unix) && removing && self.operation.requested_by == "airkctl")
+            .map(|installed| {
+                let record = &installed.record;
+                plan::program_file(
+                    Path::new(&record.locations.program),
+                    &record.executables.airkctl.path,
+                )
+            });
         use airk_core::install_record::setup_recovery::active::Stage;
         let unstarted_removal = removing
             && self
@@ -2225,7 +2244,7 @@ impl Setup {
                 Path::new(&record.locations.program),
                 &record.executables.airkctl.path,
             );
-            effects::await_sessions(&[cli])?;
+            effects::await_sessions_with_waiting_cli(&[cli], waiting_cli.as_deref())?;
             // Only now can drain or the registry checkpoint affect the service.
             self.owner
                 .as_mut()
@@ -2244,7 +2263,10 @@ impl Setup {
         // Before files are overwritten or removed, every process running an
         // installed image must have exited by itself (§9.6.2).
         if replacing {
-            details.push(effects::await_sessions(&paths)?);
+            details.push(effects::await_sessions_with_waiting_cli(
+                &paths,
+                waiting_cli.as_deref(),
+            )?);
             // The admitted setup operation fences compliant starts until the
             // replacement or removal has settled. Certify the stopped registry
             // before any directory or program file can be moved or removed.
@@ -3156,12 +3178,24 @@ impl Setup {
                         control,
                     )?;
                     removed += report.removed;
+                    let reason = if control.is_some() {
+                        "AIRK kept this path because it could not verify index storage or file ownership"
+                    } else {
+                        "AIRK kept this path because the original index catalog is unavailable"
+                    };
                     for path in report.preserved {
-                        self.leave(
-                            display_path(&path),
-                            "index storage or file ownership could not be proved; preserved",
-                            false,
-                        );
+                        let printable = path
+                            .to_str()
+                            .is_some_and(|text| !text.chars().any(char::is_control));
+                        let (item, reason) = if printable {
+                            (display_path(&path), reason)
+                        } else {
+                            (
+                                format!("{path:?}"),
+                                "AIRK kept this path because its name could not be verified",
+                            )
+                        };
+                        self.leave(item, reason, false);
                     }
                 } else {
                     let keep = if role == "state" {

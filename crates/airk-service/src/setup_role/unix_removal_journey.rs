@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Native setup subprocess tests. The parent executable is a shell fixture
+//! placed at the installation's exact client image path. No real I4 pointer,
+//! service registration or running service participates.
+use super::*;
+use airk_core::install_record::{
+    IndexDeletion, OperationKind, payload_inventory::INVENTORY_SCHEMA,
+};
+use airk_process::bounded_command::{self, Invocation};
+use std::{
+    cell::RefCell,
+    fs,
+    process::{Command, Stdio},
+    time::Duration,
+};
+use transaction::tests::{fixture, write};
+
+const AUTHORITY: &str = "AIRK_TEST_UNIX_REMOVAL_AUTHORITY";
+const CHILD: &str = "setup_role::unix_removal_journey::remove_from_exact_fixture_request";
+
+thread_local! {
+    static TEST_POINTER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+pub(super) fn pointer() -> Option<PathBuf> {
+    TEST_POINTER.with_borrow(Option::clone)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn verify_signature(
+    images: &[&Path],
+) -> Option<std::result::Result<airk_process::signature::Verdict, airk_process::signature::Refusal>>
+{
+    pointer()?;
+    // The fixture does not sign payloads. Native admission still matches
+    // the actual setup and installed images against the sealed byte digests.
+    Some(if images.iter().all(|image| image.is_file()) {
+        Ok(airk_process::signature::Verdict::Signed)
+    } else {
+        Err(airk_process::signature::Refusal {
+            code: "signature_unverified",
+            message: "missing disposable macOS fixture image".into(),
+        })
+    })
+}
+
+#[tokio::test]
+#[ignore = "launched beneath the disposable installed CLI image"]
+async fn remove_from_exact_fixture_request() -> Result<()> {
+    let authority =
+        PathBuf::from(std::env::var_os(AUTHORITY).context("missing fixture authority")?);
+    ensure!(
+        authority.is_absolute() && authority.canonicalize()? == authority,
+        "fixture authority changed"
+    );
+    airk_ipc::endpoint::require_existing_root(&authority)?;
+    TEST_POINTER.with_borrow_mut(|pointer| *pointer = Some(authority.join("current.json")));
+    let result = run(SetupRequest {
+        operation: authority.join("operation.json"),
+        mode: SetupMode::Complete,
+        wrapper_script: None,
+        wrapper_silent: true,
+        cli_alias: None,
+        cli_alias_search_path: None,
+    })
+    .await;
+    TEST_POINTER.with_borrow_mut(|pointer| *pointer = None);
+    if let Err(error) = &result {
+        write(
+            &authority.join("result.txt"),
+            format!("{error:#}").as_bytes(),
+        )?;
+    }
+    result
+}
+
+#[test]
+fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client() -> Result<()> {
+    for blocked in [false, true] {
+        let mut fixture = fixture(false)?;
+        let mut record = fixture.original.record;
+        record.version = VERSION.into();
+        record.installed_by.installer = Installer::Portable;
+        if cfg!(target_os = "macos") {
+            record.signing = Signing::Macos {
+                team_id: airk_process::signature::identity()
+                    .map_err(|error| anyhow::anyhow!(error.to_string()))?
+                    .macos_team_id
+                    .clone(),
+            };
+            record.target = if cfg!(target_arch = "aarch64") {
+                "aarch64-apple-darwin"
+            } else {
+                "x86_64-apple-darwin"
+            }
+            .into();
+        } else {
+            record.target = if cfg!(target_arch = "aarch64") {
+                "aarch64-unknown-linux-gnu"
+            } else {
+                "x86_64-unknown-linux-gnu"
+            }
+            .into();
+        }
+        let (service, client) = record.signing.portable_executables();
+        let program = Path::new(&record.locations.program);
+        let setup_image = std::env::current_exe()?.canonicalize()?;
+        let ctl_image = program.join(client);
+        airk_ipc::endpoint::prepare_root(ctl_image.parent().context("fixture client parent")?)?;
+        let fixture_source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uninstall_cli_parent.rs");
+        let mut compiler = Invocation::new("rustc", &["--edition=2024", "-o"]);
+        compiler.args.push(display_path(&ctl_image));
+        compiler.args.push(display_path(&fixture_source));
+        if let Some(linker) = std::env::var_os("CC") {
+            compiler.args.extend([
+                "-C".into(),
+                format!("linker={}", Path::new(&linker).display()),
+            ]);
+        }
+        let compiled = bounded_command::execute_with_timeout(&compiler, Duration::from_secs(30))?;
+        ensure!(
+            compiled.success,
+            "fixture client compilation failed: {}",
+            compiled.text
+        );
+        let mut files = serde_json::Map::new();
+        for (item, relative, source) in [
+            (&mut record.executables.airk, service, setup_image.as_path()),
+            (&mut record.executables.airkctl, client, ctl_image.as_path()),
+        ] {
+            let destination = program.join(relative);
+            airk_ipc::endpoint::prepare_root(
+                destination.parent().context("fixture image parent")?,
+            )?;
+            if source != destination {
+                fs::copy(source, &destination)?;
+            }
+            let (digest, size) = files::digest_file(&destination)?;
+            item.path = relative.into();
+            item.sha256 = digest;
+            item.bytes = size;
+            files.insert(relative.into(), json!({"sha256": digest, "bytes": size}));
+        }
+        let (inventory_sha256, bundle_sha256) = airk_https::admin_plane::embedded_asset_digests();
+        record.admin_assets = serde_json::from_value(json!({
+            "inventory_sha256": inventory_sha256, "bundle_sha256": bundle_sha256
+        }))?;
+        let inventory = serde_json::to_vec(&json!({
+            "schema": INVENTORY_SCHEMA,
+            "version": VERSION,
+            "channel": record.channel,
+            "target": record.target,
+            "executables": {"airk": service, "airkctl": client},
+            "files": files,
+            "admin_assets": record.admin_assets,
+            "signing": record.signing,
+        }))?;
+        write(&program.join(INVENTORY_FILE), &inventory)?;
+        let record_bytes = canonical(&record);
+        write(&program.join(RECORD_FILE), &record_bytes)?;
+        fixture.original.pointer.version = record.version.clone();
+        fixture.original.pointer.record_sha256 = files::digest_bytes(&record_bytes);
+        write(&fixture.pointer, &canonical(&fixture.original.pointer))?;
+
+        let mut operation = fixture.operation;
+        operation.kind = OperationKind::Uninstall;
+        operation.operation_id = Incarnation::from_bytes([0x93; 16]);
+        operation.requested_by = "airkctl".into();
+        operation.payload_inventory_sha256 = files::digest_bytes(&inventory);
+        operation.created_unix_ms = system_clock();
+        operation.expires_unix_ms = operation.created_unix_ms + 60_000;
+        operation.acknowledgements.index_reset = true;
+        operation.acknowledgements.predecessor_removal = false;
+        operation.options.delete_indexes = IndexDeletion::Purge;
+        operation.options.login_startup = false;
+        operation.options.start = false;
+        operation.options.trust = None;
+        write(
+            &fixture.pointer.with_file_name("operation.json"),
+            &canonical(&operation),
+        )?;
+
+        // The optional parallel process runs the identical executable, but
+        // it is not the setup child's direct parent. Keep its stdin open.
+        let mut other = blocked
+            .then(|| {
+                Command::new(&ctl_image)
+                    .arg("--hold")
+                    .stdin(Stdio::piped())
+                    .spawn()
+            })
+            .transpose()?;
+        let mut invocation = Invocation::new(&ctl_image, &[]);
+        invocation.args.push(display_path(&setup_image));
+        invocation
+            .args
+            .extend(["--exact", CHILD, "--ignored", "--nocapture"].map(str::to_owned));
+        invocation.env.insert(
+            AUTHORITY.into(),
+            display_path(fixture.pointer.parent().unwrap()),
+        );
+        let result = bounded_command::execute_with_timeout(&invocation, Duration::from_secs(50));
+        let other_id = if let Some(other) = &mut other {
+            let id = other.id();
+            drop(other.stdin.take());
+            other.wait()?;
+            Some(id)
+        } else {
+            None
+        };
+        let result = result?;
+        if let Some(id) = other_id {
+            let refusal = fs::read_to_string(fixture.pointer.with_file_name("result.txt"))?;
+            let parent = result
+                .text
+                .lines()
+                .find_map(|line| line.strip_prefix("waiting client process "))
+                .context("fixture parent did not report its PID")?;
+            assert!(!result.success);
+            assert!(
+                refusal.contains("installation_files_in_use")
+                    && refusal.contains(&format!("(process {id})"))
+                    && !refusal.contains(&format!("(process {parent})")),
+                "{refusal}"
+            );
+            assert!(fixture.pointer.is_file());
+        } else {
+            let refusal = fs::read_to_string(fixture.pointer.with_file_name("result.txt"))
+                .unwrap_or_default();
+            assert!(result.success, "{refusal}\n{}", result.text);
+            let receipt =
+                files::read_receipt(Path::new(&record.locations.state), &operation.operation_id)?
+                    .context("completed fixture receipt")?;
+            assert!(receipt.closed && receipt.failure.is_none());
+            assert!(!fixture.pointer.exists());
+        }
+    }
+    Ok(())
+}

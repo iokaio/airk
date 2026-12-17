@@ -49,6 +49,15 @@ pub(crate) fn reserved_roots() -> Result<Vec<PathBuf>> {
             fixture.source(),
         ]);
     }
+    #[cfg(all(test, unix))]
+    if let Some(pointer) = super::unix_removal_journey::pointer() {
+        return Ok(vec![
+            pointer
+                .parent()
+                .context("fixture pointer folder")?
+                .to_path_buf(),
+        ]);
+    }
     use airk_host::user_paths::{Channel, UserPaths};
     let mut roots = Vec::new();
     for channel in [Channel::Stable, Channel::Preview] {
@@ -344,6 +353,13 @@ pub(super) fn checkpoint_stopped_registry(control: &Path) -> Result<()> {
 /// process) to exit by itself; open `airk` sessions keep `airk.exe`
 /// locked on Windows (§9.6.2). Nothing is terminated.
 pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
+    await_sessions_with_waiting_cli(images, None)
+}
+
+pub(super) fn await_sessions_with_waiting_cli(
+    images: &[PathBuf],
+    waiting_cli: Option<&Path>,
+) -> Result<String> {
     #[cfg(all(test, windows))]
     if let Some(result) = super::in_place_journey::session_wait(images) {
         return result;
@@ -351,7 +367,7 @@ pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
     let own = std::process::id();
     let deadline = Instant::now() + SESSIONS;
     loop {
-        let (open, incomplete) = observe_sessions(images, own);
+        let (open, incomplete) = observe_sessions(images, own, waiting_cli);
         match session_wait(&open, incomplete.as_deref(), Instant::now() >= deadline) {
             SessionWait::Done => {
                 return Ok(format!("{} installed image(s) not running", images.len()));
@@ -362,11 +378,36 @@ pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
     }
 }
 
-fn observe_sessions(images: &[PathBuf], own: u32) -> (Vec<String>, Option<String>) {
+fn direct_unix_parent() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        // SAFETY: getppid observes the calling process's native parent.
+        u32::try_from(unsafe { libc::getppid() })
+            .ok()
+            .filter(|&pid| pid > 1)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+fn observe_sessions(
+    images: &[PathBuf],
+    own: u32,
+    waiting_cli: Option<&Path>,
+) -> (Vec<String>, Option<String>) {
     let mut open = Vec::new();
     let mut incomplete = None;
     for image in images.iter().filter(|image| image.is_file()) {
+        let parent = waiting_cli
+            .filter(|&cli| cli == image.as_path())
+            .and_then(|_| direct_unix_parent());
         let audit = airk_installer::legacy_processes::audit(image);
+        // The audit proves the exact installed client image and same user.
+        // Bracket it with live parent observations so a reused PID cannot
+        // exempt an unrelated client. Other matching processes still block.
+        let waiting_parent = parent.filter(|&pid| direct_unix_parent() == Some(pid));
         if !audit.complete && incomplete.is_none() {
             incomplete = Some(format!(
                 "processes running {} could not all be observed ({})",
@@ -378,7 +419,7 @@ fn observe_sessions(images: &[PathBuf], own: u32) -> (Vec<String>, Option<String
             audit
                 .matching_executable_pids
                 .into_iter()
-                .filter(|pid| *pid != own)
+                .filter(|pid| *pid != own && Some(*pid) != waiting_parent)
                 .map(|pid| format!("{} (process {pid})", image.display())),
         );
     }

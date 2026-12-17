@@ -1560,7 +1560,7 @@ async fn interactive_uninstall_review_projects_the_saved_purge_from_a_keep_probe
 async fn windows_wrapper_lifecycle_with_alias_and_mixed_index_history() -> Result<()> {
     let fixture = fixture(false)?;
     seed_installed(&fixture, "1.9.0", &[])?;
-    let history = transaction::tests::seed_mixed_index_history(&fixture)?;
+    let history = transaction::tests::seed_mixed_index_history_with_catalog(&fixture)?;
     let mut journey = ReinstallJourney::with_fixture(fixture)?;
 
     for (id, kind, wrapper) in [
@@ -1604,9 +1604,10 @@ async fn windows_wrapper_lifecycle_with_alias_and_mixed_index_history() -> Resul
     assert!(history.advisory.is_file() && history.management.is_dir());
     let root = airk_process::directory::OpenedDirectory::open(journey.program())?;
     let home = home().context("fixture home")?;
-    let cli = journey
-        .program()
-        .join(&installed.record.executables.airkctl.path);
+    let cli = plan::program_file(
+        &journey.program(),
+        &installed.record.executables.airkctl.path,
+    );
     let id = installed.record.install_id;
     shortcuts::install(&root, &home, &cli, id, "rk", |_| Ok(()))?;
     shortcuts::write_note(&root, &home, &cli, id, Some("rk"))?;
@@ -1652,15 +1653,79 @@ async fn windows_wrapper_lifecycle_with_alias_and_mixed_index_history() -> Resul
 }
 
 #[tokio::test]
+async fn inno_purge_retry_after_pointer_removal_keeps_the_catalog_until_storage_is_gone()
+-> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let mut journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(207, OperationKind::Install))
+        .await?;
+    let history = transaction::tests::seed_mixed_index_history_with_catalog(&journey.fixture)?;
+    let catalog = history.control.join("service-1.4.sqlite3");
+    let sources = ["cli", "management"].map(|name| {
+        journey
+            .fixture
+            .pointer
+            .with_file_name(name)
+            .join("original.txt")
+    });
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&history.advisory)?;
+    journey.use_wrapper("retry-purge-after-pointer-removal")?;
+    let mut purge = journey.operation(208, OperationKind::Uninstall);
+    purge.options.delete_indexes = IndexDeletion::Purge;
+    purge.acknowledgements.index_reset = true;
+    let failure = journey.run(&purge, SetupMode::Complete).await.unwrap_err();
+    let interrupted = files::read_receipt(&history.control, &purge.operation_id)?
+        .with_context(|| format!("missing interrupted purge receipt after {failure:#}"))?;
+    assert!(interrupted.failure.is_some(), "{interrupted:?}");
+    assert!(
+        interrupted.reached(SetupPhase::PointerRemoved),
+        "{failure:#}"
+    );
+    assert!(!interrupted.reached(SetupPhase::DataPurged));
+    assert!(!journey.fixture.pointer.try_exists()?);
+    assert!(catalog.is_file());
+    assert!(!history.management.exists());
+    assert!(history.advisory.is_file());
+    assert!(
+        !Path::new(&installed.record.locations.program)
+            .join(RECORD_FILE)
+            .exists()
+    );
+
+    drop(held);
+    journey.run(&purge, SetupMode::Complete).await?;
+    let completed = files::read_receipt(&history.control, &purge.operation_id)?
+        .context("missing completed purge receipt")?;
+    assert!(completed.closed && completed.failure.is_none());
+    assert!(!history.data.join("collections-1.4").exists());
+    assert!(!history.advisory.exists());
+    assert!(!catalog.exists());
+    assert_eq!(fs::read(&history.foreign)?, b"keep foreign file");
+    for source in sources {
+        assert_eq!(fs::read(source)?, b"keep source");
+    }
+    journey.finish_removal(&purge).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn inno_uninstall_accepts_the_receipted_alias_and_note() -> Result<()> {
     for alias in ["rk", "reader_7"] {
         let mut journey = ReinstallJourney::new()?;
         let installed = journey
             .install(&journey.operation(210, OperationKind::Install))
             .await?;
-        let target = journey
-            .program()
-            .join(&installed.record.executables.airkctl.path);
+        let target = plan::program_file(
+            &journey.program(),
+            &installed.record.executables.airkctl.path,
+        );
         let program = airk_process::directory::OpenedDirectory::open(journey.program())?;
         let home = home().context("fixture home")?;
         let id = installed.record.install_id;
@@ -1673,10 +1738,9 @@ async fn inno_uninstall_accepts_the_receipted_alias_and_note() -> Result<()> {
         journey
             .run(
                 &removal,
-                SetupMode::RecoveryField(RecoveryField::CompletionRequired),
+                SetupMode::RecoveryField(RecoveryField::MatchingInnoRequest),
             )
             .await?;
-        journey.run(&removal, SetupMode::Plan).await?;
         journey.run(&removal, SetupMode::Complete).await?;
         for name in [
             format!("bin/{alias}.cmd"),
@@ -2470,6 +2534,14 @@ async fn fresh_install_after_removal(destination: Installer, keep_data: bool) ->
     ]
     .map(PathBuf::from);
     let snapshot = |root: &Path| -> Result<_> {
+        if !keep_data && root != saved[1].as_path() {
+            ensure!(
+                !root.try_exists()?,
+                "purged folder remains: {}",
+                root.display()
+            );
+            return Ok(None);
+        }
         let (names, directories) = files::list_program(root)?;
         let mut contents = names
             .into_iter()
@@ -2477,7 +2549,7 @@ async fn fresh_install_after_removal(destination: Installer, keep_data: bool) ->
             .collect::<Result<Vec<_>>>()?;
         contents.sort();
         let identity = airk_process::directory::OpenedDirectory::open(root)?.identity()?;
-        Ok((identity, directories, contents))
+        Ok(Some((identity, directories, contents)))
     };
     let before = saved
         .iter()
@@ -4716,7 +4788,10 @@ async fn kept_reinstall_names_the_disappeared_data_folder_and_recovery_step() ->
         assert!(
             error.contains("data folder")
                 && error.contains("Restore")
-                && error.contains(&keep.locations.data),
+                && error.contains(&keep.locations.data)
+                && error.contains(&keep.locations.state)
+                && error.contains("start fresh")
+                && error.contains("loses your saved settings"),
             "{error}"
         );
     }
@@ -4971,7 +5046,15 @@ async fn check_closed_removal_before_settlement() -> Result<()> {
     journey
         .install(&journey.operation(125, OperationKind::Install))
         .await?;
+    // Hold the roots through the successful call so this fixture can restore
+    // the pre-settlement stage without also simulating a later root deletion.
+    let locations = &journey.fixture.original.record.locations;
+    let held = [&locations.data, &locations.cache, &locations.logs]
+        .map(|path| airk_process::directory::OpenedDirectory::open(Path::new(path)))
+        .into_iter()
+        .collect::<std::io::Result<Vec<_>>>()?;
     let remove = journey.purge(126).await?;
+    drop(held);
     let active = journey
         .fixture
         .pointer

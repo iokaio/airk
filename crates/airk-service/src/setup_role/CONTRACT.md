@@ -369,7 +369,9 @@ for approved tracked names and never follows renamed roots or symlinked
 ancestors. It does not claim atomic content comparison plus unlink against
 arbitrary uncooperative same-user writers; current wrappers honor the native
 transaction fence. A Unix purge removes verified empty program inventory
-directories and the original empty program root. Setup retains the original
+directories owned by the user and protected from group and other writes,
+including the default 0755 directories. It also removes the original empty
+program root. Setup retains the original
 directory handle, opens the named child relative to its protected parent,
 checks the live identity and device, and uses empty-directory removal on
 that parent. This excludes files, links and nonempty directories. The POSIX
@@ -919,14 +921,20 @@ recovery directory. It gives a shell command that runs that image with the
 original request, including a 1.9.0 request admitted before expiry. The command
 preserves the saved deletion choice and locations. On Unix the CLI waits for
 native removal, verifies its successful receipt and reports failure with a
-nonzero exit. Windows dispatches the removal in the background and names
-the receipt to check. External index storage blocks purge until native retirement has
+nonzero exit. The native role exempts only its direct Unix parent from session
+drain when the saved CLI removal and same-user process audit identify it as
+the installed client. Other processes running the same image still block
+removal. Windows dispatches the removal in the background and explains how
+to continue if no receipt appears. External index storage blocks purge until native retirement has
 finished and its guard is clear. A retained policy registration remains in
 all source overlap checks. Within the admitted data root, Remove everything
 retires storage with a saved owner for the same catalog namespace and removes
 empty, regular writer advisories with valid collection names, including those
 left by retired indexes. Unproved entries remain in place and the result lists
-their paths. Setup can reuse the same verified data-directory object after a
+their paths, including directory names that cannot be verified. A resumed
+purge reopens the original, pinned state directory and uses its catalog
+after pointer removal. Catalog cleanup follows successful index storage
+cleanup. Setup can reuse the same verified data-directory object after a
 settled purge. It opens a fresh catalog and leaves the unproved files alone.
 
 Windows Inno calls `--finish-inno-removal` before committing its tracked

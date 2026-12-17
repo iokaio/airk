@@ -2171,7 +2171,29 @@ pub(in crate::setup_role) struct MixedIndexHistory {
     pub foreign: PathBuf,
 }
 
-pub(in crate::setup_role) fn seed_mixed_index_history(f: &Fixture) -> Result<MixedIndexHistory> {
+#[cfg(windows)]
+pub(in crate::setup_role) fn seed_mixed_index_history_with_catalog(
+    f: &Fixture,
+) -> Result<MixedIndexHistory> {
+    use airk_store::service::{ServiceLease, registry::catalog::genesis::CatalogGenesis};
+
+    let control = Path::new(&f.original.record.locations.state).canonicalize()?;
+    let mut genesis = CatalogGenesis::begin(
+        ServiceLease::acquire(&control)?,
+        Sha256Digest::from_bytes([0x73; 32]),
+        Incarnation::from_bytes([0x75; 16]),
+    )?;
+    genesis.backup()?;
+    genesis.migrate()?;
+    genesis.promote_authority_v1()?;
+    genesis
+        .record_authority_v1_readiness(Incarnation::from_bytes([0x74; 16]), &MetadataReadiness)?;
+    genesis.settle_authority_v1()?;
+    drop(genesis);
+    seed_mixed_index_history(f)
+}
+
+fn seed_mixed_index_history(f: &Fixture) -> Result<MixedIndexHistory> {
     use airk_core::service::ProjectRegistration;
     use airk_store::service::{collection::Collection, data_scope, registry::ServiceRegistry};
 
@@ -2180,7 +2202,10 @@ pub(in crate::setup_role) fn seed_mixed_index_history(f: &Fixture) -> Result<Mix
     let data = data_scope::canonical_location(Path::new(&locations.data))?;
     let namespace = Incarnation::from_bytes([0x75; 16]);
     let mut registry = ServiceRegistry::open(&control, namespace)?;
-    let install = |registry: &mut ServiceRegistry, storage: &Path, name: &str| {
+    let catalog_activated = registry
+        .catalog_state()?
+        .is_some_and(|catalog| catalog.activated);
+    let install = |registry: &mut ServiceRegistry, storage: &Path, name: &str, slot| {
         let source = data_scope::canonical_location(&f.pointer.with_file_name(name))?;
         fs::create_dir(&source)?;
         fs::write(source.join("original.txt"), b"keep source")?;
@@ -2189,21 +2214,49 @@ pub(in crate::setup_role) fn seed_mixed_index_history(f: &Fixture) -> Result<Mix
             storage.to_str().unwrap().into(),
             name.into(),
         )?;
-        registry.register(&registration)?;
-        let mut lease = airk_store::service::ProjectLease::acquire(&control, registration.binding)?;
-        registry.admit_worker(&mut lease)?;
-        registry.record_watch_roots(&lease, &[])?;
+        if catalog_activated {
+            // Seed legacy-backed rows into the activated registry, just as the
+            // retained-publication fixture does. Setup still verifies their
+            // formats through the public read-only checkpoint owner.
+            use airk_core::index_catalog::{IndexId, SourceRootId};
+            let mut db = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+            let tx = db.transaction()?;
+            let index = IndexId::from_identity(Incarnation::from_bytes([slot; 16]));
+            let source = SourceRootId::from_identity(Incarnation::from_bytes([slot + 1; 16]));
+            tx.execute(
+                "INSERT INTO projects(binding,payload,epoch,paused,registered) VALUES(?1,?2,1,0,1)",
+                rusqlite::params![
+                    registration.binding.to_string(),
+                    serde_json::to_vec(&registration)?
+                ],
+            )?;
+            tx.execute(
+                "INSERT INTO index_definitions(id,legacy_binding,active_registration,backing_root,data_root,namespace,collection,name,definition_revision,source_revision,tombstone,policy_epoch,source_import_state) VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,?6,1,1,0,0,'complete')",
+                rusqlite::params![index.to_string(), registration.binding.to_string(), registration.root, registration.data_root, registration.collection, name],
+            )?;
+            tx.execute(
+                "INSERT INTO index_sources(id,index_id,canonical_path,owner,enabled) VALUES(?1,?2,?3,1,1)",
+                rusqlite::params![source.to_string(), index.to_string(), registration.root],
+            )?;
+            tx.commit()?;
+        } else {
+            registry.register(&registration)?;
+            let mut lease =
+                airk_store::service::ProjectLease::acquire(&control, registration.binding)?;
+            registry.admit_worker(&mut lease)?;
+            registry.record_watch_roots(&lease, &[])?;
+        }
         data_scope::bind(storage, &control, namespace)?;
         let collection = Collection::initialize(storage, &registration.root, name, namespace)?;
         let store = collection.selected_store()?;
         drop(store.lock()?);
         Ok::<_, anyhow::Error>(())
     };
-    install(&mut registry, &data, "cli")?;
+    install(&mut registry, &data, "cli", 0x76)?;
     let advisory = data.join("collections-1.4/.writer-locks/retired");
     fs::write(&advisory, b"")?;
     let management = data.join("management");
-    install(&mut registry, &management, "management")?;
+    install(&mut registry, &management, "management", 0x78)?;
     let foreign = data.join("from-somewhere-else.txt");
     fs::write(&foreign, b"keep foreign file")?;
     Ok(MixedIndexHistory {

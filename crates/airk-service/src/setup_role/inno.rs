@@ -429,7 +429,7 @@ pub(super) fn preflight_removal(installed: &Installed, inventory: &PayloadInvent
         .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
     let messages = messages_name(&handoff);
     let (present, directories, untrusted) = files::program_entries(program, true)?;
-    let target = program.join(&installed.record.executables.airkctl.path);
+    let target = plan::program_file(program, &installed.record.executables.airkctl.path);
     let shortcuts = Setup::alias_home().map_or_else(
         |_| Vec::new(),
         |home| {
