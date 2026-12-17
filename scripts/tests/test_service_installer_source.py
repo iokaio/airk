@@ -661,7 +661,12 @@ end;
         iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
         self.harness.inno_setup.compiler_identity(iscc)
         text = SCRIPT.read_text(encoding="utf-8")
-        scan = text[text.index("function IsRecoveryFolder"):text.index("function UninstallSourceImage")]
+        scan = text[text.index("function IsRecoveryFolder"):text.index("{ Uninstall cannot extract")]
+        scan = (scan.replace("ExpandConstant('{param:AIRKOPERATION|}')", "OperationParameter")
+                    .replace("ExpandConstant('{param:AIRKRECOVERYIMAGE|}')", "ImageParameter")
+                    .replace(r"ExpandConstant('{app}\service\airksvc.exe')", r"FixtureProgram + '\service\airksvc.exe'"))
+        installed = text[text.index("function InstalledBinary"):text.index("{ Recognize the compact native hook report")]
+        installed = installed.replace(r"ExpandConstant('{app}\' + Relative)", r"FixtureProgram + '\' + Relative")
         missing = text[text.index("function GetFileAttributesW"):text.index("procedure ReadRetiredRegistration")]
         registration = text[text.index("function RetiredRegistrationMatches"):text.index("function DeleteRetiredRegistration")]
         registration = registration.replace("RegQueryStringValue(HKCU, AppKey, ", "ProbeValue(")
@@ -674,6 +679,9 @@ end;
             program = root / "program"
             program.mkdir()
             uninstaller = program / "unins000.exe"
+            installed_image = program / "service/airksvc.exe"
+            installed_image.parent.mkdir()
+            installed_image.write_bytes(b"verified image bytes")
             outer = root / ("airk-setup-recovery-" + "1" * 32)
             operation = outer / ("airk-setup-" + "2" * 32)
             operation.mkdir(parents=True)
@@ -700,6 +708,7 @@ const
   FixtureProgram = '{program}';
 var
   RetiredRegistrationProgram, RetiredUninstaller, RetainedUninstallInventory, Command: String;
+  OperationParameter, ImageParameter: String;
   HasSubkey: Boolean;
 
 function ProbeValue(const Name: String; var Value: String): Boolean;
@@ -717,17 +726,46 @@ begin
   Result := True;
 end;
 
-{scan}
 {missing}
+{installed}
+{scan}
 {registration}
+
+function SourceRefused: Boolean;
+var
+  Source: String;
+begin
+  Result := False;
+  try
+    Source := UninstallSourceImage;
+  except
+    Result := True;
+  end;
+end;
 
 function InitializeSetup: Boolean;
 begin
   Result := False;
-  if FindRetainedUninstallSource <> '{service}' then Exit;
+  OperationParameter := 'saved-request';
+  if UninstallSourceImage <> '{installed_image}' then Exit;
+  ImageParameter := '{service}';
+  if UninstallSourceImage <> '{service}' then Exit;
+  OperationParameter := '';
+  if UninstallSourceImage <> '{installed_image}' then Exit;
+  if not SaveStringToFile('{installed_image}', 'changed', False) then Exit;
+  OperationParameter := 'saved-request';
+  ImageParameter := '';
+  if not SourceRefused then Exit;
+  if not DeleteFile('{installed_image}') then Exit;
+  if not SourceRefused then Exit;
+  OperationParameter := '';
+  if UninstallSourceImage <> '{service}' then Exit;
   if RetainedUninstallInventory <> '{inventory}' then Exit;
   if not SaveStringToFile('{service}', 'changed', False) then Exit;
   if FindRetainedUninstallSource <> '' then Exit;
+  OperationParameter := 'saved-request';
+  ImageParameter := '{service}';
+  if not SourceRefused then Exit;
 
   Command := '"{uninstaller}"';
   if RetiredRegistrationMatches then Exit;

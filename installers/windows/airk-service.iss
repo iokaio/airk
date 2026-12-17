@@ -1460,7 +1460,8 @@ begin
       Result := FindRetainedUninstallSource
     else
       Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
-  end;
+  end else if Result = '' then
+    Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
   if (Result = '') or not MatchesUninstallDigest(Result, '{#AirkBinarySHA}') then
     RaiseException('The exact verified retained removal image is missing or changed; preserve the original recovery folder.');
 end;
