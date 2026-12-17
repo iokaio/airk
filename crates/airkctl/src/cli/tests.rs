@@ -125,6 +125,32 @@ fn run_line(arguments: &[&str]) -> (u8, String, String) {
     )
 }
 
+#[cfg(windows)]
+#[test]
+fn pending_uninstall_reports_how_to_continue_if_no_receipt_appears() {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        io: &mut io,
+    };
+    let value = serde_json::json!({"started": true, "receipt": r"C:\private\receipt.json"});
+    assert_eq!(report_uninstall(&mut cx, &value), 0);
+    assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), value);
+    let text = String::from_utf8(stderr).unwrap();
+    assert!(text.contains(r"C:\private\receipt.json"), "{text}");
+    assert!(text.contains("If the receipt does not appear"), "{text}");
+    assert!(text.contains("run the AIRK uninstaller again"), "{text}");
+}
+
 #[test]
 fn invalid_page_argument_lists_valid_choices_in_text_and_json() {
     // Named page arguments share Clap's finite-choice parser.

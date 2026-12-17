@@ -3263,7 +3263,7 @@ fn report_uninstall(cx: &mut Context<'_, '_>, value: &serde_json::Value) -> u8 {
     if cfg!(windows) {
         let _ = writeln!(
             cx.io.stderr,
-            "AIRK removal continues in the background. Check the result in {receipt}."
+            "AIRK removal continues in the background. Check the result in {receipt}. If the receipt does not appear after removal stops, run the AIRK uninstaller again. For a portable installation, retry the same airk service uninstall command."
         );
     } else {
         let _ = writeln!(
