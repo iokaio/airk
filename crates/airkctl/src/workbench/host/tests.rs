@@ -678,6 +678,13 @@ fn agent_matrix_native_outcomes() {
     }
 }
 
+#[test]
+fn editor_owner_close_interrupts_every_agent_and_drains_its_job() {
+    for agent in ["claude", "codex", "copilot"] {
+        matrix_outcome(OwnerKind::VscodePanel, "vscode_panel", agent, "reload");
+    }
+}
+
 fn matrix_outcome(kind: OwnerKind, surface: &str, agent: &str, action: &str) {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();
@@ -686,7 +693,7 @@ fn matrix_outcome(kind: OwnerKind, surface: &str, agent: &str, action: &str) {
     // No edit stand-in knows the expected decision before it receives it.
     let role = match action {
         "answer" => "matrix-answer",
-        "stop" => "matrix-stop",
+        "stop" | "reload" => "matrix-stop",
         _ => "matrix-edit",
     };
     let admission = |_: TurnKey| {
@@ -723,6 +730,21 @@ fn matrix_outcome(kind: OwnerKind, surface: &str, agent: &str, action: &str) {
         .unwrap();
     assert!(!job.member_pids().unwrap().is_empty());
     let read = || json!({"read":{"conversation_id":identity(1),"click_id":identity(2)}});
+    if action == "reload" {
+        wait_for_event(&mut host, |h| text_seen(h, 2, MATRIX_PROGRESS));
+        assert_eq!(
+            request(&mut host, 10, json!({"close_owner":{}})).unwrap()["status"],
+            "owner_closed"
+        );
+        wait_for_event(&mut host, |h| h.settled());
+        assert!(job.member_pids().unwrap().is_empty(), "{agent}");
+        assert_eq!(
+            turn(&host, 2).drain_termination,
+            Some(airk_core::agent_assist::receipt::Termination::Cancellation),
+            "{agent}"
+        );
+        return;
+    }
     let expected = match action {
         "answer" => MATRIX_ANSWER,
         "stop" => {
@@ -792,6 +814,13 @@ fn matrix_outcome(kind: OwnerKind, surface: &str, agent: &str, action: &str) {
         "{result}"
     );
     assert_eq!(result["turn"]["stop_status"], "stopped");
+    if action == "answer" {
+        assert_eq!(
+            turn(&host, 2).drain_termination,
+            Some(airk_core::agent_assist::receipt::Termination::Exit { code: 0 }),
+            "{agent} {surface}"
+        );
+    }
     let events = result["events"].as_array().unwrap();
     let output: Vec<_> = events
         .iter()
@@ -1632,7 +1661,7 @@ fn claude_fixture_subprocess() {
                 let _ = fixture_frame(&mut input);
                 return;
             }
-            "matrix-answer" => MATRIX_ANSWER,
+            "matrix-answer" | "matrix-stubborn" => MATRIX_ANSWER,
             _ => {
                 let edit = json!({"file_path":std::env::current_dir().unwrap().join("src/csv.rs"),
                     "old_string":"submitted","new_string":"settlement"});
@@ -1655,6 +1684,11 @@ fn claude_fixture_subprocess() {
         };
         send(delta(text));
         send(json!({"type":"result","session_id":session,"is_error":false}));
+        if role == "matrix-stubborn" {
+            loop {
+                thread::park();
+            }
+        }
         return;
     }
     if role == "role-review-child" {
@@ -2092,6 +2126,40 @@ fn copilot_tool_activity_acknowledges_without_completing_the_prompt() {
 }
 
 #[test]
+fn claude_completed_turn_has_time_to_exit_before_forced_windows_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let admission = |_: TurnKey| Ok(prepare(root.path(), "matrix-stubborn"));
+    let mut host = Host::new(OwnerKind::BrowserPage, &admission).unwrap();
+    hello(&mut host, "browser_page");
+    let now = Instant::now();
+    assert_eq!(
+        request_at(&mut host, 9, start_body(2), now).unwrap()["status"],
+        "turn"
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        turn(&host, 2).snapshot.terminal_kind,
+        Some(Terminal::Completed)
+    ) {
+        host.tick(now);
+        assert!(Instant::now() < until, "stand-in did not complete");
+        thread::yield_now();
+    }
+    let turn = host.turns.get_mut(&(identity(1), identity(2))).unwrap();
+    turn.poll_drain(now + Duration::from_millis(250), |_| {
+        panic!(
+            "the protocol succeeded, but the Windows job was forced to exit before its EOF grace"
+        );
+    });
+    let deadline = turn.drain_deadline.unwrap();
+    finish_fixture_drain(turn, deadline);
+    assert_eq!(
+        turn.drain_termination,
+        Some(airk_core::agent_assist::receipt::Termination::Unknown)
+    );
+}
+
+#[test]
 fn copilot_completed_turn_closes_input_before_terminating_job() {
     let admitted = Instant::now();
     let (_root, mut turn) = copilot_lifecycle_fixture("acp-matrix-eof", admitted);
@@ -2468,13 +2536,17 @@ fn acp_fixture(input: &mut impl BufRead, mut send: impl FnMut(Value), role: &str
             "acp-matrix-answer" | "acp-matrix-eof" | "acp-matrix-stubborn" => MATRIX_ANSWER,
             "acp-matrix-stop" => MATRIX_PROGRESS,
             _ => {
+                send(copilot_update(json!({
+                    "sessionUpdate":"tool_call_update",
+                    "toolCallId":"settlement-edit",
+                    "content":[{"type":"diff","path":root.join("src/csv.rs"),
+                        "oldText":"submitted","newText":"settlement"}],
+                })));
                 send(
                     json!({"jsonrpc":"2.0","id":37,"method":"session/request_permission","params":{
                         "sessionId":session,
-                        "toolCall":{"kind":"edit","title":"Edit settlement date",
-                            "locations":[{"path":root.join("src/csv.rs")}],
-                            "content":[{"type":"diff","path":root.join("src/csv.rs"),
-                                "oldText":"submitted","newText":"settlement"}]},
+                        "toolCall":{"toolCallId":"settlement-edit","kind":"edit","title":"Edit settlement date",
+                            "locations":[{"path":root.join("src/csv.rs")}]},
                         "options":[{"kind":"allow_once","optionId":"fixtureAllow","name":"Approve this change"},
                             {"kind":"reject_once","optionId":"fixtureDeny","name":"Reject this change"}],
                     }}),

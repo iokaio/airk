@@ -101,6 +101,7 @@ impl Fixture {
                 observed_at_ms: 1,
                 activity: HostActivity::TreeDrained { confirmed: true },
             },
+            None,
         )?;
         Ok(())
     }

@@ -67,7 +67,7 @@ const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
 const ACK_LIMIT: Duration = Duration::from_secs(15);
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
-const COPILOT_EOF_LIMIT: Duration = Duration::from_secs(1);
+const COMPLETED_EOF_LIMIT: Duration = Duration::from_secs(1);
 // Leave room in the owner reply channel for other completed requests.
 const MAX_QUEUED_SEND_REPLIES: usize = 4;
 const DIAGNOSTIC_DRAIN_LIMIT: Duration = Duration::from_millis(250);
@@ -1659,6 +1659,7 @@ struct Turn {
     ack_deadline: Instant,
     drain_deadline: Option<Instant>,
     awaiting_clean_exit: bool,
+    drain_termination: Option<airk_core::agent_assist::receipt::Termination>,
     events: VecDeque<(usize, Value)>,
     event_bytes: usize,
     sequence: u32,
@@ -1742,6 +1743,7 @@ impl Turn {
             ack_deadline: now + startup_limit,
             drain_deadline: None,
             awaiting_clean_exit: false,
+            drain_termination: None,
             events: VecDeque::new(),
             event_bytes: 0,
             sequence: 0,
@@ -2145,6 +2147,25 @@ impl Turn {
                     return;
                 }
             }
+            // Remember the native status before terminating the job. Windows' forced
+            // termination supplies its own exit code; it is not a vendor result.
+            if self.drain_termination.is_none()
+                && let Some(link) = &mut self.link
+            {
+                use airk_core::agent_assist::receipt::Termination;
+                self.drain_termination = Some(
+                    if matches!(self.snapshot.terminal_kind, Some(Terminal::Cancelled))
+                        || matches!(
+                            self.snapshot.uncertain_reason,
+                            Some(Uncertain::OwnerLostAfterFence)
+                        )
+                    {
+                        Termination::Cancellation
+                    } else {
+                        link.observed_exit().unwrap_or(Termination::Unknown)
+                    },
+                );
+            }
             // A stdio setup failure can happen after the process joined its job.
             // Keep the independent containment witness until drain is proven.
             let outer_drained = self
@@ -2164,7 +2185,7 @@ impl Turn {
             };
             if outer_drained && retained_leaf_drained && coordinator_drained {
                 if let Ok(Some(recorded)) = &mut self.recorded {
-                    if let Some(termination) = self.link.as_mut().and_then(Link::observed_exit) {
+                    if let Some(termination) = self.drain_termination {
                         recorded.process_exited(termination);
                     }
                     // Outer job, retained leaf and coordinator have drained.
@@ -3137,8 +3158,8 @@ impl Turn {
         self.help = None;
         if self.link.is_some() || self.children.is_some() || self.child_job.is_some() {
             if self.drain_deadline.is_none() {
-                let limit = if self.awaiting_clean_exit && self.input.adapter_id == "copilot" {
-                    COPILOT_EOF_LIMIT
+                let limit = if self.awaiting_clean_exit {
+                    COMPLETED_EOF_LIMIT
                 } else {
                     DRAIN_LIMIT
                 };

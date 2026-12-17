@@ -105,6 +105,17 @@ impl Grant {
         Ok(observed)
     }
 
+    pub(super) fn recording_publication(&self, index: IndexId) -> Option<RevisionToken> {
+        let start = self.start.lock().ok()?;
+        let member = start
+            .as_ref()?
+            .publication_vector
+            .members
+            .iter()
+            .find(|member| member.index_id == index)?;
+        member.current().map(|publication| publication.token)
+    }
+
     fn baseline(&self) -> Result<WorkbenchPublicationBinding, Code> {
         self.start
             .lock()

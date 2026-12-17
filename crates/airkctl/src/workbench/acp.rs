@@ -5,10 +5,15 @@ use super::{
 };
 use crate::contract::workbench_owner::{WorkbenchBilling, WorkbenchClientCapability};
 use airk_core::service_events::workbench_lifecycle::{
-    WorkbenchAgentFailure, WorkbenchAgentFailureReason,
+    WorkbenchAgentFailure, WorkbenchAgentFailureReason, WorkbenchProposedChange,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path, thread, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    thread,
+    time::Duration,
+};
 
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
 pub(super) const STARTUP_UNAVAILABLE: &str = "workbench_acp_startup_unavailable";
@@ -301,6 +306,7 @@ pub(super) struct Session {
     evidence_server: Option<Value>,
     configured_profile: bool,
     permission_requests: BTreeSet<String>,
+    proposed_changes: BTreeMap<String, BTreeMap<String, WorkbenchProposedChange>>,
 }
 
 pub(super) enum Update {
@@ -333,6 +339,7 @@ impl Session {
             prompt_id: PROMPT - 1,
             evidence_server: None,
             permission_requests: BTreeSet::new(),
+            proposed_changes: BTreeMap::new(),
         }
     }
 
@@ -481,6 +488,7 @@ impl Session {
 
     pub fn prompt(&mut self, session: &str, content: Vec<String>) -> Option<Value> {
         self.prompt_id = self.prompt_id.checked_add(1)?;
+        self.proposed_changes.clear();
         Some(prompt(self.prompt_id, session, content))
     }
 
@@ -579,8 +587,17 @@ impl Session {
                             && frame.get("id").is_none()
                             && update["toolCallId"].as_str().is_some_and(valid_id) =>
                     {
-                        // Tool activity can arrive before answer text. Only the
-                        // correlated prompt reply can complete the turn.
+                        // A permission request can be a partial update of this tool call.
+                        // Retain only bounded live change material, never the entire frame.
+                        let id = update["toolCallId"]
+                            .as_str()
+                            .expect("validated tool call ID");
+                        if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+                            self.proposed_changes.remove(id);
+                        } else if let Some(content) = update.get("content") {
+                            self.remember_changes(id, content);
+                        }
+                        // Only the correlated prompt reply can complete the turn.
                         Update::ToolProgress
                     }
                     Some("current_mode_update") if !self.client.uses_full_access_bypass(mode) => {
@@ -618,7 +635,7 @@ impl Session {
                 }
             }
             "session/request_permission" if own_session && self.stage == Stage::Prompt => {
-                let Some(permission) = Permission::parse(frame) else {
+                let Some(mut permission) = Permission::parse(frame) else {
                     return Update::Lost;
                 };
                 if self.permission_requests.len() == MAX_PERMISSION_REQUESTS
@@ -628,11 +645,45 @@ impl Session {
                 {
                     return Update::Lost;
                 }
+                let call = &params["toolCall"];
+                if let Some(id) = call["toolCallId"].as_str()
+                    && let Some(path) = permission.path.as_deref()
+                    && let Some(paths) = self.proposed_changes.get_mut(id)
+                {
+                    let previous = paths.remove(path);
+                    if paths.is_empty() {
+                        self.proposed_changes.remove(id);
+                    }
+                    if call["content"].is_null() {
+                        permission.review = previous;
+                    }
+                }
                 Update::Permission(permission)
             }
             // Never service unknown calls or permission requests for other sessions.
             _ if frame.get("id").is_some() => Update::Lost,
             _ => Update::Ignore,
+        }
+    }
+
+    fn remember_changes(&mut self, id: &str, content: &Value) {
+        self.proposed_changes.remove(id);
+        let used = self
+            .proposed_changes
+            .values()
+            .map(BTreeMap::len)
+            .sum::<usize>();
+        let mut changes = BTreeMap::new();
+        for (path, review) in super::permission_material::acp_diffs(content) {
+            if !valid_id(path)
+                || used + changes.len() == MAX_PERMISSION_REQUESTS
+                || changes.insert(path.to_owned(), review).is_some()
+            {
+                return;
+            }
+        }
+        if !changes.is_empty() {
+            self.proposed_changes.insert(id.to_owned(), changes);
         }
     }
 }
@@ -887,6 +938,49 @@ fn picker_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_tool_update_can_supply_two_permissions_without_crossing_paths() {
+        let mut session = Session::new(Client::Copilot);
+        session.stage = Stage::Prompt;
+        session.vendor_id = Some("active".into());
+        session.prompt_id = PROMPT;
+        let mode = EditMode::AskBeforeEditing;
+        let cwd = Path::new(".");
+        let update = json!({"jsonrpc":"2.0","method":"session/update","params":{
+            "sessionId":"active","update":{"sessionUpdate":"tool_call_update","toolCallId":"shared",
+                "content":[{"type":"diff","path":"first.txt","oldText":"old a","newText":"new a"},
+                    {"type":"diff","path":"second.txt","oldText":"old b","newText":"new b"}]}}});
+        assert!(matches!(
+            session.update(&update, mode, cwd),
+            Update::ToolProgress
+        ));
+        let ask = |id, path, tool| {
+            json!({"jsonrpc":"2.0","id":id,"method":"session/request_permission","params":{
+            "sessionId":"active","toolCall":{"toolCallId":tool,"kind":"edit","locations":[{"path":path}]},
+            "options":[{"kind":"reject_once","optionId":"deny"}]}})
+        };
+        for (id, path, tool, expected) in [
+            (10, "second.txt", "different", None),
+            (11, "unknown.txt", "shared", None),
+            (12, "second.txt", "shared", Some("new b")),
+            (13, "first.txt", "shared", Some("new a")),
+            (14, "second.txt", "shared", None),
+        ] {
+            let Update::Permission(permission) = session.update(&ask(id, path, tool), mode, cwd)
+            else {
+                panic!("the request is still valid when no matching change is known");
+            };
+            assert_eq!(permission.path.as_deref(), Some(path));
+            assert_eq!(
+                permission
+                    .review
+                    .as_ref()
+                    .map(|review| review.sections[1].text.as_str()),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn copilot_launch_arguments_match_each_permission_mode() {

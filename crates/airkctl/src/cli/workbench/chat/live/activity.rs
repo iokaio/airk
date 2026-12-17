@@ -232,7 +232,7 @@ impl TurnActivity {
                 Observation::CommandLaunch { .. } => "Command started".into(),
                 Observation::CommandExit { termination, .. } => match termination {
                     Termination::Signal { number } => format!("Command ended on signal {number}"),
-                    Termination::Cancellation => "Command cancelled".into(),
+                    Termination::Cancellation => "Command interrupted".into(),
                     Termination::Timeout => "Command timed out".into(),
                     Termination::Unknown => "Command outcome unknown".into(),
                     Termination::Exit { code } => format!("Command exited with code {code}"),

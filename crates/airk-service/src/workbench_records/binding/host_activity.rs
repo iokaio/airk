@@ -10,6 +10,7 @@ impl Registry {
         handle: TurnHandle,
         process: Incarnation,
         observed: TimedHostActivity,
+        publication: Option<RevisionToken>,
     ) -> Result<Option<Capture>> {
         let outside = {
             let mut turns = self.turns()?;
@@ -130,7 +131,7 @@ impl Registry {
             HostObservation {
                 id,
                 at_ms: observed.observed_at_ms,
-                publication: None,
+                publication,
                 gaps,
                 event,
                 origin,

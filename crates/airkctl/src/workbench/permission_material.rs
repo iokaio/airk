@@ -51,22 +51,36 @@ pub(super) fn claude(action: &str, input: &Value) -> Option<WorkbenchProposedCha
 }
 
 pub(super) fn acp(path: &str, content: &Value) -> Option<WorkbenchProposedChange> {
-    let mut diffs = content
+    let mut matching = content
         .as_array()?
         .iter()
-        .filter(|item| item["type"] == "diff");
-    let diff = diffs.next()?;
-    if diffs.next().is_some() || diff["path"] != path {
+        .filter(|item| item["type"] == "diff" && item["path"] == path);
+    let diff = matching.next()?;
+    if matching.next().is_some() {
         return None;
     }
+    acp_diff(diff)
+}
+
+pub(super) fn acp_diffs(content: &Value) -> impl Iterator<Item = (&str, WorkbenchProposedChange)> {
+    content.as_array().into_iter().flatten().filter_map(|diff| {
+        if diff["type"] != "diff" {
+            return None;
+        }
+        Some((diff["path"].as_str()?, acp_diff(diff)?))
+    })
+}
+
+fn acp_diff(diff: &Value) -> Option<WorkbenchProposedChange> {
     let after = diff["newText"].as_str()?;
-    if let Some(before) = diff["oldText"].as_str() {
-        Some(bounded([(Label::Before, before), (Label::After, after)]))
+    let review = if let Some(before) = diff["oldText"].as_str() {
+        bounded([(Label::Before, before), (Label::After, after)])
     } else if diff["oldText"].is_null() {
-        Some(bounded([(Label::Content, after)]))
+        bounded([(Label::Content, after)])
     } else {
-        None
-    }
+        return None;
+    };
+    Some(review)
 }
 
 pub(super) fn patch(diff: &str) -> WorkbenchProposedChange {

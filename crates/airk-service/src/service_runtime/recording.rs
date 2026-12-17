@@ -1158,19 +1158,25 @@ impl LiveConnection {
                 binding,
                 observation,
             } => {
-                let handle = self
+                let turn = self
                     .owner
                     .turns
                     .lock()
                     .map_err(|_| Code::RecordingCapacity)?
                     .get(&binding.session_id)
                     .filter(|turn| turn.admits_activity(self.connection, binding))
-                    .map(|turn| turn.handle)
+                    .cloned()
                     .ok_or(mismatch)?;
+                let publication = turn.evidence.recording_publication(turn.recording_index);
                 let capture = self
                     .owner
                     .registry
-                    .append_process_activity(handle, binding.process_owner_id, observation)
+                    .append_process_activity(
+                        turn.handle,
+                        binding.process_owner_id,
+                        observation,
+                        publication,
+                    )
                     .map_err(|_| mismatch)?;
                 Ok(Reply::HostActivityAccepted { capture })
             }

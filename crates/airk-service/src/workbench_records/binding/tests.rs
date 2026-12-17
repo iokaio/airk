@@ -412,6 +412,11 @@ fn host_activity_checks_process_capture_and_recording_at_write_time() -> Result<
             Ok(rows)
         })
     };
+    let publication = RevisionToken {
+        incarnation: Incarnation::from_bytes([99; 16]),
+        generation: 3,
+        revision: Sha256Digest::from_bytes([97; 32]),
+    };
     let observe = |handle, process, activity| {
         registry.append_process_activity(
             handle,
@@ -420,6 +425,7 @@ fn host_activity_checks_process_capture_and_recording_at_write_time() -> Result<
                 observed_at_ms: 1,
                 activity,
             },
+            Some(publication),
         )
     };
     let statement = |text: &str| HostActivity::ClientOutput {
@@ -467,8 +473,29 @@ fn host_activity_checks_process_capture_and_recording_at_write_time() -> Result<
         )?,
         Some(Capture::Outline)
     );
+    observe(
+        handle,
+        bound.process_owner,
+        HostActivity::Exit {
+            termination: Termination::Cancellation,
+        },
+    )?;
     let saved = rows(handle)?;
-    assert_eq!(saved.len(), 2);
+    assert_eq!(saved.len(), 3);
+    assert!(saved.iter().all(|row| {
+        row.publication == Some(publication)
+            && row
+                .gaps
+                .iter()
+                .all(|gap| gap.kind != GapKind::RevisionUnavailable)
+    }));
+    assert!(matches!(
+        saved[2].event,
+        Observation::CommandExit {
+            termination: Termination::Cancellation,
+            ..
+        }
+    ));
     assert_eq!(
         saved[1].event,
         Observation::AgentStatement {
@@ -578,7 +605,8 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
                 registry.append_process_activity(
                     handle,
                     bound.process_owner,
-                    observation.clone()
+                    observation.clone(),
+                    None,
                 )?,
                 Some(Capture::Outline)
             );
@@ -607,7 +635,8 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
                         message: Some("token: abc123".into()),
                     },
                 }),
-            }
+            },
+            None,
         )?,
         Some(Capture::FullText),
     );
@@ -734,6 +763,7 @@ fn host_activity_reopens_url_guidance_and_masks_secrets() -> Result<()> {
                         decision,
                     }),
                 },
+                None,
             )?;
         }
     }

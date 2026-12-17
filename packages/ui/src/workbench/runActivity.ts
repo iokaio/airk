@@ -34,7 +34,7 @@ function eventOutcome(event: Observation): string | undefined {
       const termination = event.termination;
       if (termination.kind === 'exit') return termination.code === 0 ? 'Exited successfully' : 'Exited with status ' + termination.code;
       if (termination.kind === 'signal') return 'Stopped by a signal';
-      if (termination.kind === 'cancellation') return 'Cancelled';
+      if (termination.kind === 'cancellation') return 'Interrupted';
       if (termination.kind === 'timeout') return 'Timed out';
       return;
     }

@@ -672,7 +672,7 @@ fn trail_event(event: &airk_core::workbench_records::Observation) -> String {
             Termination::Exit { code: 0 } => "Command completed successfully".into(),
             Termination::Exit { .. } => "Command ended unsuccessfully".into(),
             Termination::Timeout => "Command timed out".into(),
-            Termination::Cancellation => "Command was cancelled".into(),
+            Termination::Cancellation => "Command was interrupted".into(),
             Termination::Signal { .. } => "Command was interrupted".into(),
             Termination::Unknown => "Command outcome could not be confirmed".into(),
         },

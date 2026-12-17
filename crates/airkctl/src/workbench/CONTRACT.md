@@ -183,8 +183,11 @@ prove in-root authority. Outside or unresolved write targets expose only
 refusal or cancellation. Before the choices, show the agent's exact change
 material on the request with that permission ID. The owner supplies at most
 64 KiB of UTF-8 text and discloses the shown and total byte counts when
-truncated. A request without change material says so and keeps its offered
-choices. Change material stays in live events and is excluded from the trail,
+truncated. For ACP, the owner's preview can also use the last content
+update for the matching tool call in the same session and prompt. The diff
+path must match the location on the permission request. Explicit content on
+the request takes precedence. A request without change material says so and
+keeps its offered choices. Change material stays in live events and is excluded from the trail,
 Activity and other saved records. Route a child's permission to the parent conversation
 and click with its child ID. The host relays an offered answer once. It records
 receipt of the request, answer accepted for relay, and resolution separately.
@@ -1118,18 +1121,23 @@ Under decision 62, an explicit read of a turn may return recording_address in th
 
 ### Private parent-process observations (decision 65)
 
-For a user-started turn, successful native process creation supplies the launch witness. Only text that the selected adapter attributes to the acknowledged assistant stream contributes to the output statement. The host reports the OS exit status observed while draining the exact process. Each fact uses the original private recording registration. The host collects at most one bounded statement, after the service acknowledges the launch with its admitted capture level. An unavailable recorder or a full queue cannot resend input to the agent. The browser, console and editor use this same host. [Recording admission and disclosure](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65)
+For a user-started turn, successful native process creation supplies the launch witness. Only text that the selected adapter attributes to the acknowledged assistant stream contributes to the output statement. The host reports the OS exit status observed before forced job termination. Each fact uses the original private recording registration. The host collects at most one bounded statement, after the service acknowledges the launch with its admitted capture level. An unavailable recorder or a full queue cannot resend input to the agent. The browser, console and editor use this same host. [Recording admission and disclosure](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65)
 
 After a successful terminal result, the host closes the agent's input and
-gives Copilot up to one second to exit. Other adapters use the ordinary
-250 ms drain budget. While a finished read-only Copilot process is closing,
+gives the process up to one second to exit. While a finished read-only
+Copilot process is closing,
 the conversation can queue one next Send. Its original claim and receipt
 are checked through normal admission after the previous job drains and
 its registration closes. Stop for the queued click, owner loss, or scope
 change cancels the queued Send before admission. A finished write turn retains its slot through job drain so its
-final folder snapshot cannot include the next turn's work. The host confirms the job drains and records the
-observed OS exit status. The deadline, explicit Stop, and owner loss
-can force job termination.
+final folder snapshot cannot include the next turn's work. The host confirms
+job drain before recording the observed exit. An explicit Stop or owner loss
+that interrupts the turn records cancellation. If cleanup forces exit before
+an OS status is observed, the record reports an unknown process outcome.
+During editor reload the broker gives the original host a bounded opportunity
+to drain and flush its receipt before releasing the window session. The editor
+restores the Workbench tab with a notice about interrupted work. A fresh
+owner opens a new conversation if the person sends another turn.
 
 ### Write-folder change witness (decision 88)
 

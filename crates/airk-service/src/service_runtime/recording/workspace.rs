@@ -103,7 +103,7 @@ impl LiveConnection {
         let settled = tokio::task::spawn_blocking(move || {
             owner
                 .registry
-                .append_process_activity(handle, process, observation)
+                .append_process_activity(handle, process, observation, None)
         })
         .await;
         match settled {

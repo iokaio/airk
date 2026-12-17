@@ -98,7 +98,10 @@ function describe(row:TrailEvent, writeFolder?:string|null):string {
     case 'workspace_change':return workspaceChangeSummary(event, writeFolder);
     case 'workspace_change_coverage':return workspaceCoverageSummary(event);
     case 'command_launch':return 'Command started';
-    case 'command_exit':return event.termination.kind==='exit'?'Command exited with code '+event.termination.code:'Command ended · '+event.termination.kind;
+    case 'command_exit':
+      if (event.termination.kind === 'exit') return 'Command exited with code ' + event.termination.code;
+      if (event.termination.kind === 'cancellation') return 'Command interrupted';
+      return 'Command ended · ' + event.termination.kind;
     case 'file_action':return {read:'Read',edit:'Edited',search:'Searched'}[event.action]+' · '+event.source.source_relative_path;
     case 'agent_statement':return 'Agent statement recorded';
     case 'mcp_read': {

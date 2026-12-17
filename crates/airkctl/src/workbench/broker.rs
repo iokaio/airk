@@ -1007,7 +1007,9 @@ impl Drop for Host {
                 .name("workbench-broker-drain".into())
                 .spawn(move || settle_host(child, until));
         } else {
-            settle_host(child, Instant::now());
+            // EOF closes the owner, but its host still needs the original
+            // window grant to flush interruption and drain records before it exits.
+            settle_host(child, Instant::now() + DEADLINE);
         }
     }
 }
