@@ -343,10 +343,26 @@ mod windows {
 /// A Darwin extended ACL can grant access independently of the mode bits.
 #[cfg(target_os = "macos")]
 pub(crate) fn require_no_extended_acl(file: &File) -> Result<()> {
+    require_darwin_acl(file, false)
+}
+
+/// A deny-only ACL, such as the default home-directory delete protection,
+/// does not provide any access beyond the mode bits.
+#[cfg(target_os = "macos")]
+pub fn require_no_granting_acl(file: &File) -> Result<()> {
+    require_darwin_acl(file, true)
+}
+
+#[cfg(target_os = "macos")]
+fn require_darwin_acl(file: &File, allow_denies: bool) -> Result<()> {
     use std::{ffi::c_void, os::fd::AsRawFd};
     unsafe extern "C" {
         fn acl_get_fd(fd: libc::c_int) -> *mut c_void;
         fn acl_free(acl: *mut c_void) -> libc::c_int;
+        fn acl_valid(acl: *mut c_void) -> libc::c_int;
+        fn acl_get_entry(acl: *mut c_void, id: libc::c_int, entry: *mut *mut c_void)
+        -> libc::c_int;
+        fn acl_get_tag_type(entry: *mut c_void, tag: *mut libc::c_int) -> libc::c_int;
     }
     // SAFETY: __error returns the calling thread's errno slot and the file
     // remains open. Clear errno so only this lookup can report ENOENT.
@@ -362,11 +378,39 @@ pub(crate) fn require_no_extended_acl(file: &File) -> Result<()> {
         );
         return Ok(());
     }
-    // SAFETY: libSystem documents 1 as the special ACL removal sentinel.
-    if acl.addr() != 1 {
-        unsafe { acl_free(acl) };
-    }
-    anyhow::bail!("secret path has an extended ACL")
+    ensure!(acl.addr() != 1, "cannot inspect ACL removal sentinel");
+    let checked = (|| -> Result<()> {
+        ensure!(allow_denies, "secret path has an extended ACL");
+        const FIRST_ENTRY: libc::c_int = 0;
+        const NEXT_ENTRY: libc::c_int = -1;
+        const EXTENDED_DENY: libc::c_int = 2;
+        // SAFETY: the ACL was returned by acl_get_fd and is freed below.
+        ensure!(unsafe { acl_valid(acl) } == 0, "malformed extended ACL");
+        let mut selector = FIRST_ENTRY;
+        loop {
+            let mut entry = std::ptr::null_mut();
+            // SAFETY: the ACL and writeable entry slot are live.
+            if unsafe { acl_get_entry(acl, selector, &mut entry) } != 0 {
+                let error = std::io::Error::last_os_error();
+                // On Darwin, EINVAL marks the end of a validated ACL.
+                ensure!(
+                    error.raw_os_error() == Some(libc::EINVAL),
+                    "cannot read extended ACL"
+                );
+                return Ok(());
+            }
+            let mut tag = 0;
+            // SAFETY: a successful entry lookup borrows the live ACL.
+            ensure!(
+                unsafe { acl_get_tag_type(entry, &mut tag) } == 0 && tag == EXTENDED_DENY,
+                "recovery path has a granting ACL"
+            );
+            selector = NEXT_ENTRY;
+        }
+    })();
+    // SAFETY: this allocation came from acl_get_fd, and no borrowed entry survives.
+    unsafe { acl_free(acl) };
+    checked
 }
 
 #[cfg(test)]

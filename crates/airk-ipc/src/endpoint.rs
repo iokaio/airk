@@ -20,6 +20,8 @@ mod handle_policy;
 pub(crate) use handle_policy::require_fixture_parent;
 #[cfg(target_os = "macos")]
 pub(crate) use handle_policy::require_no_extended_acl;
+#[cfg(target_os = "macos")]
+pub use handle_policy::require_no_granting_acl;
 #[cfg(windows)]
 pub use handle_policy::require_private_pending_metadata_handle;
 pub(crate) use handle_policy::require_secret_file_handle;

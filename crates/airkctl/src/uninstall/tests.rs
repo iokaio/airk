@@ -46,6 +46,29 @@ fn unix_uninstall_reports_the_native_process_failure() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn resume_accepts_the_retained_executable_mode_inside_private_custody() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = if let Some(home) = std::env::var_os("AIRK_TEST_PRIVATE_HOME") {
+        tempfile::tempdir_in(home).unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
+    // The Mac test run places this private fixture beneath the console user's
+    // home directory, with its default everyone-deny-delete ancestor ACL.
+    let recovery = temp.path().canonicalize().unwrap();
+    let image = recovery.join("airksvc");
+    std::fs::write(&image, b"retained executable").unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
+    custody::verify_retained_executable(&recovery, "airksvc").unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(custody::verify_retained_executable(&recovery, "airksvc").is_err());
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::hard_link(&image, recovery.join("another-link")).unwrap();
+    assert!(custody::verify_retained_executable(&recovery, "airksvc").is_err());
+}
+
 pub(super) fn verified() -> Verified {
     let cases: Value = serde_json::from_str(CASES).unwrap();
     let valid = &cases["records"][0];

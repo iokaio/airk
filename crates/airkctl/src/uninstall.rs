@@ -321,10 +321,8 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
     let recovery = folder.join("recovery-program");
     let executable = &installation.record.executables.airk;
     let service = recovery.join(&executable.path);
-    airk_ipc::endpoint::require_owner_private(&service)
-        .map_err(|error| recovery_error(failed(format!("{error:#}")), &path))?;
-    airk_ipc::private_record::require_regular_unlinked(&service)
-        .map_err(|error| recovery_error(failed(format!("{error:#}")), &path))?;
+    custody::verify_retained_executable(&recovery, &executable.path)
+        .map_err(|error| recovery_error(error, &path))?;
     if inventory.executables.airk != executable.path
         || std::fs::metadata(&service)
             .map_err(|error| failed(error.to_string()))?
