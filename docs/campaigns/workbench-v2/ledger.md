@@ -15975,3 +15975,26 @@ Next free issue UT-077, next free decision 160.
 
 Next: the Mac tests of 1.9.7 after the owner signs; their faults join this
 batch; then build 1.9.8 and repeat steps 4, 7, 9, 12 and 13 here.
+
+## 17 December 2026 — build 1.9.8 and its installed recheck on Windows and Ubuntu (coordinator generation 11)
+
+Build 1.9.8 from `68e629e0f` (version commit on `8b9074317`, read by me: only
+versions and regenerated asset hashes). Packages, hashes rechecked by me:
+Windows installer `f5792097…3963` (Authenticode valid, Ioka LLC), VSIX
+`4c91d3db…df53a`, Windows portable `30148630…b5503`, Linux
+`1e2b6ae6…723c8b`; the Mac pair built on the Neo (BUILD-OK, clean source at
+`68e629e0f`) waits for the owner's signing. The Mac tests of 1.9.7 never ran
+(not signed); they run on 1.9.8 instead.
+
+Installed recheck of 1.9.8 (`airk-191-sol2/artifacts/installed-1.9.8/report.md`,
+private), seven steps, all passed except one inventory point: the upgrade from
+1.9.7 on both systems; the visible Windows Remove everything with mixed and
+retired storage and a missing cache now shows its leftovers and exits 0
+(UT-070); the held-file failure says the removal stopped partway, and the
+restarted uninstaller finishes in its own window (UT-070, UT-074); the
+start-fresh text leads to a successful Setup at the first retry (UT-072);
+Ubuntu names its two kept empty folders (UT-071) and prints a `--resume`
+command that finishes the interrupted removal (UT-073). New: UT-077, the empty
+Windows `cache`, `data` and `logs` folders stay unnamed (minor). Windows runs
+1.9.8 with munarium; Ubuntu has 1.9.8 installed and stopped. Next free issue
+UT-078.
