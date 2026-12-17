@@ -63,6 +63,38 @@ or absent. After pasting the command, wait for the silent uninstaller to
 finish, then run Setup again. A partial replacement with an older package can
 still require that exact package until its published files can be verified.
 
+### Setup and removal after ordinary use in 1.9.0
+
+A Windows uninstaller can refuse AIRK's own CLI shortcut and its receipts.
+The old **AIRK Admin** Start menu shortcut can also remain after a Keep
+uninstall and a new installation. The revised Windows wrapper verifies the
+CLI shortcut and removes the old Start shortcut when it still matches this
+installation. A settled Keep uninstall allows fresh setup when both the
+data and state folders are gone. If one remains, Setup points to the
+original folder it needs.
+
+**Remove everything** can refuse after index retirement or when CLI and
+Management indexes use different storage layouts in the same data folder.
+The revised removal deletes verified storage and empty AIRK writer
+advisories. It finishes and lists unproved entries by path. See
+[decision 159](decisions.md).
+
+On macOS 26.5.1, the native login job may appear as a Service Management
+submission. The 1.9.0 setup and removal checks only recognized a job that
+listed its executable and plist paths. The revised checks also recognize
+a submitted job with independent proof from the installed app. They can
+unregister a verified enabled registration that has no loaded job.
+
+If a 1.9.0 Linux or macOS CLI uninstall is interrupted, open the newer
+Setup. When it verifies the original private request, inventory and
+service image, it prints a command to continue with the saved deletion
+choice. Close any open AIRK sessions before running it. Run Setup again
+after the removal finishes successfully.
+
+**Status.** Seen in installed 1.9.6 rehearsal and applicable to the affected
+1.9.0 paths. The source fixes need signed-package validation. A real Mac
+login still needs to verify the resident process and its restart behavior.
+
 ### Storage quotas for new plain indexes
 
 Indexes written by the current plain index writer, all platforms. An index can grow past the configured root or collection quota. In a WSL release check, a collection with a 1,282,387-byte limit published a 9,388,032-byte index. Disk-full protection and the hard maximum index size still apply.

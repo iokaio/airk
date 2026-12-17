@@ -74,8 +74,10 @@ pre-split installer flow described in the rest of this page
   admitted only for the pointer's installation and the record's exact image.
 - **`airk service uninstall --yes`** keeps indexes and settings for Windows
   installer-managed and portable installations. Add `--purge-indexes` to
-  delete owned index data, service state, cache and logs. The command starts
-  the setup role and exits. The operation's receipt reports completion.
+  delete owned index data, service state, cache and logs. On Linux and macOS
+  the command waits for removal and exits with an error if it fails. On
+  Windows it starts removal in the background and gives the receipt path
+  to check for the outcome.
 - **Windows installer** `installers/windows/airk-service.iss`: per user, no
   elevation, default `%LOCALAPPDATA%\AIRK Service\program` (`bin\airk.exe`,
   `service\airksvc.exe`, `notices\`), a data-location page (index data and state;
@@ -771,8 +773,11 @@ Resume an interrupted removal with its original request.
 Open Windows Settings, find **AIRK Service** under **Installed apps**, and
 uninstall it. Choose **Keep my indexes and settings (recommended)** to remove
 the program, its login registration and its PATH entry while keeping local
-data. Choose **Remove everything** to delete the service's indexes, settings,
-cache and logs as well. Both choices preserve your source files.
+data. Choose **Remove everything** to delete AIRK's verified indexes,
+settings, cache and logs. It lists any unverified index files or folders
+it leaves behind. A new installation can reuse the same data folder with
+an empty catalog. Setup keeps its receipts and verified program inventory
+for recovery. Both choices preserve your source files.
 
 The signed uninstaller can stop with “file in use” (`os error 32`). With Keep, indexes and settings survive, but setup can refuse with `kept_program_cleanup_incomplete`. The [recovery instructions](../../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) identify the leftover program files, Start-menu shortcut and registry entry. Leave the retained data at its original locations.
 
