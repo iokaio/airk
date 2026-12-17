@@ -251,7 +251,7 @@ fn recorded_approvals_do_not_block_settlement_for_an_indexed_turn() -> Result<()
 
         let rows = f.rows(handle)?;
         assert_eq!(rows[0].publication, Some(publication));
-        for (pair, decision_id) in rows[1..5].chunks_exact(2).zip([id(11), id(12)]) {
+        for (pair, decision_id) in rows[1..5].as_chunks::<2>().0.iter().zip([id(11), id(12)]) {
             for row in pair {
                 assert_eq!(row.witness.client, Some(client));
                 assert_eq!(row.publication, None);
