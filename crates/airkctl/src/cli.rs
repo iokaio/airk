@@ -3256,6 +3256,24 @@ fn installed(cx: &mut Context) -> Result<Box<crate::install::Verified>, u8> {
     Ok(verified)
 }
 
+fn report_uninstall(cx: &mut Context<'_, '_>, value: &serde_json::Value) -> u8 {
+    let receipt = value["receipt"]
+        .as_str()
+        .expect("uninstall result has receipt path");
+    if cfg!(windows) {
+        let _ = writeln!(
+            cx.io.stderr,
+            "AIRK removal continues in the background. Check the result in {receipt}."
+        );
+    } else {
+        let _ = writeln!(
+            cx.io.stderr,
+            "AIRK removal finished. See {receipt} for the result and any files kept."
+        );
+    }
+    json_line(cx, value)
+}
+
 fn start_service(cx: &mut Context, selection: Selection, runtime_dir: Option<PathBuf>) -> u8 {
     let verified = match installed(cx) {
         Ok(verified) => verified,
@@ -3820,7 +3838,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 return usage(cx, "service uninstall requires --yes to confirm removal");
             }
             match crate::uninstall::resume_started(purge_indexes) {
-                Ok(Some(value)) => return json_line(cx, &value),
+                Ok(Some(value)) => return report_uninstall(cx, &value),
                 Ok(None) => {}
                 Err(line) => return fail(cx, &line),
             }
@@ -3841,7 +3859,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 );
             };
             return match crate::uninstall::launch(&verified, deletion) {
-                Ok(value) => json_line(cx, &value),
+                Ok(value) => report_uninstall(cx, &value),
                 Err(line) => fail(cx, &line),
             };
         }

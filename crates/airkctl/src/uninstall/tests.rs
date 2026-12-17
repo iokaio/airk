@@ -4,6 +4,25 @@ use airk_core::install_record::{InstallPointer, InstallRecord};
 
 const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_records_2.json");
 
+#[cfg(unix)]
+#[test]
+fn unix_uninstall_reports_the_native_process_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let request = root.join("operation.json");
+    let receipt = root.join("receipt.json");
+    let operation = operation(
+        &verified(),
+        Incarnation::from_bytes([0x21; 16]),
+        Sha256Digest::from_bytes([0x22; 32]),
+        1_800_000_000_000,
+        IndexDeletion::Purge,
+    );
+    let started = spawn_setup(Path::new("/usr/bin/false"), &request).unwrap();
+    let result = started.finish(&operation, &request, &receipt).unwrap_err();
+    assert!(result.message.contains("exit status: 1"), "{result:?}");
+}
+
 pub(super) fn verified() -> Verified {
     let cases: Value = serde_json::from_str(CASES).unwrap();
     let valid = &cases["records"][0];

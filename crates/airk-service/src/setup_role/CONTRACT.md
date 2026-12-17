@@ -911,7 +911,10 @@ to finish before running Setup again. On Unix, Setup verifies the retained
 CLI removal request, inventory and exact service image in the user's private
 recovery directory. It gives a shell command that runs that image with the
 original request, including a 1.9.0 request admitted before expiry. The command
-preserves the saved deletion choice and locations. External index storage blocks purge until native retirement has
+preserves the saved deletion choice and locations. On Unix the CLI waits for
+native removal, verifies its successful receipt and reports failure with a
+nonzero exit. Windows dispatches the removal in the background and names
+the receipt to check. External index storage blocks purge until native retirement has
 finished and its guard is clear. A retained policy registration remains in the
 complete storage census and all source overlap checks.
 

@@ -12,6 +12,13 @@ impl RecoveryChild {
     pub(crate) fn id(&self) -> u32 {
         self.child.id()
     }
+    #[cfg(unix)]
+    pub(super) fn wait_for_result(&mut self) -> Result<std::process::ExitStatus, ErrorLine> {
+        self.child
+            .wait()
+            .map_err(|error| failed(format!("native uninstall result: {error}")))
+    }
+
     pub(crate) fn wait(&mut self, timeout: std::time::Duration) -> Result<bool, ErrorLine> {
         #[cfg(windows)]
         let observed = self

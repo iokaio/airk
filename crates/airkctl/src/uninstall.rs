@@ -116,14 +116,88 @@ fn write_operation(folder: &Path, operation: &SetupOperation) -> Result<PathBuf,
     Ok(path)
 }
 
-/// Start the verified `airk` as the `setup` role, detached, inheriting no
-/// handles and no terminal (`airk_process::detached`).
-fn spawn_setup(airk: &Path, operation: &Path) -> Result<u32, ErrorLine> {
+enum RemovalProcess {
+    #[cfg(windows)]
+    Dispatched(u32),
+    #[cfg(unix)]
+    Native(recovery_child::RecoveryChild),
+}
+
+impl RemovalProcess {
+    fn finish(
+        self,
+        _operation: &SetupOperation,
+        _request: &Path,
+        _receipt: &Path,
+    ) -> Result<u32, ErrorLine> {
+        match self {
+            #[cfg(windows)]
+            Self::Dispatched(id) => Ok(id),
+            #[cfg(unix)]
+            Self::Native(mut child) => {
+                let process = child.id();
+                let status = child
+                    .wait_for_result()
+                    .map_err(|line| recovery_unknown(line, _request))?;
+                if !status.success() {
+                    let details = _request.parent().and_then(|folder| {
+                        airk_ipc::private_record::read_private(folder, "error.txt", 16 * 1024)
+                            .ok()
+                            .flatten()
+                            .and_then(|text| String::from_utf8(text).ok())
+                    });
+                    let message = details.filter(|text| !text.trim().is_empty()).map_or_else(
+                        || format!("native uninstall failed: {status}"),
+                        |text| text.trim().into(),
+                    );
+                    return Err(recovery_error(failed(message), _request));
+                }
+                confirm_removal_receipt(_operation, _receipt)
+                    .map_err(|error| recovery_unknown(failed(format!("{error:#}")), _request))?;
+                Ok(process)
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn confirm_removal_receipt(operation: &SetupOperation, receipt: &Path) -> anyhow::Result<()> {
+    use airk_core::install_record::{MAX_SETUP_RECEIPT_BYTES, SetupPhase, SetupReceipt};
+    use anyhow::{Context, ensure};
+
+    let name = receipt
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("invalid receipt name")?;
+    let state = receipt.parent().context("removal receipt folder missing")?;
+    let bytes = airk_ipc::private_record::read_private(state, name, MAX_SETUP_RECEIPT_BYTES)?
+        .with_context(|| format!("native uninstall receipt missing at {}", receipt.display()))?;
+    let receipt = SetupReceipt::decode(&bytes)
+        .map_err(|error| anyhow::anyhow!("invalid native uninstall receipt: {}", error.code()))?;
+    let original = canonical(operation);
+    ensure!(
+        receipt.operation_id == operation.operation_id
+            && receipt.operation_sha256
+                == Sha256Digest::from_bytes(Sha256::digest(original).into())
+            && receipt.closed
+            && receipt.failure.is_none()
+            && receipt.reached(SetupPhase::Complete),
+        "native uninstall did not record a matching successful result"
+    );
+    Ok(())
+}
+
+/// Start the verified `airk` as the private setup role without a terminal.
+fn spawn_setup(airk: &Path, operation: &Path) -> Result<RemovalProcess, ErrorLine> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if airk_ipc::portable_fixture::selected().is_some() {
-        return recovery_child::fixture_removal(airk, operation);
+        return recovery_child::fixture_removal(airk, operation).map(RemovalProcess::Dispatched);
     }
-    recovery_child::launch(airk, operation).map(|child| child.id())
+    let child = recovery_child::launch(airk, operation)?;
+    #[cfg(windows)]
+    return Ok(RemovalProcess::Dispatched(child.id()));
+    #[cfg(unix)]
+    return Ok(RemovalProcess::Native(child));
 }
 
 /// Hand the uninstall of the verified installation to setup and return what
@@ -269,6 +343,7 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
     let receipt = Path::new(&operation.locations.state)
         .join("setup")
         .join(format!("{}.json", operation.operation_id));
+    let process = process.finish(operation, &path, &receipt)?;
     Ok(Some(pending(
         operation, &path, &recovery, process, &receipt,
     )))
@@ -414,18 +489,26 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
     let receipt = PathBuf::from(&verified.record.locations.state)
         .join("setup")
         .join(format!("{operation_id}.json"));
-    let mut result = pending(&operation, &path, &recovery, process, &receipt);
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if airk_ipc::portable_fixture::selected().is_some() {
-        return Ok(result);
+        return Ok(pending(
+            &operation,
+            &path,
+            &recovery,
+            process.finish(&operation, &path, &receipt)?,
+            &receipt,
+        ));
     }
-    // Inno runs this step after native completion. Other launchers use the
-    // retained CLI after handoff so removing the installed executable never
-    // waits for agent configuration I/O.
-    if !runs_inno
-        && let Err(line) =
-            recovery_child::launch_hook_cleanup(&recovery.join(&inventory.executables.airkctl))
-    {
+    // The retained CLI starts hook cleanup before native removal may retire
+    // its copy. Inno owns this step for its own uninstall.
+    let hooks = if runs_inno {
+        None
+    } else {
+        recovery_child::launch_hook_cleanup(&recovery.join(&inventory.executables.airkctl)).err()
+    };
+    let process = process.finish(&operation, &path, &receipt)?;
+    let mut result = pending(&operation, &path, &recovery, process, &receipt);
+    if let Some(line) = hooks {
         result["hooks"] = serde_json::json!({"skipped": line.message});
     }
     Ok(result)
@@ -573,7 +656,7 @@ fn spawn_inno(
     uninstaller: &Path,
     operation: &Path,
     recovery_image: &Path,
-) -> Result<u32, ErrorLine> {
+) -> Result<RemovalProcess, ErrorLine> {
     let arguments: Vec<std::ffi::OsString> = vec![
         "/VERYSILENT".into(),
         "/SUPPRESSMSGBOXES".into(),
@@ -584,7 +667,7 @@ fn spawn_inno(
     #[cfg(windows)]
     {
         airk_process::detached::spawn_detached(uninstaller, &arguments)
-            .map(|child| child.id())
+            .map(|child| RemovalProcess::Dispatched(child.id()))
             .map_err(|error| failed(format!("uninstaller launch: {error}")))
     }
     #[cfg(not(windows))]
