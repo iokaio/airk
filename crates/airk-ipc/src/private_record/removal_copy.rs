@@ -97,7 +97,10 @@ fn remove_file(root: &OpenedDirectory, relative: &str, entry: &InventoryFile) ->
         "invalid retained payload name"
     );
     let path = Path::new(relative);
-    let parent = open_descendant(root, path.parent().context("retained payload parent missing")?)?;
+    let parent = open_descendant(
+        root,
+        path.parent().context("retained payload parent missing")?,
+    )?;
     let name = path.file_name().context("retained payload name missing")?;
     #[cfg(windows)]
     let removed = parent.remove_file_if(name, |file, proof| {
