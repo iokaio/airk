@@ -16009,14 +16009,32 @@ The driver recorded UT-078 through UT-081 in the run table. The browser helper f
 
 ### 17 December 2026, Windows 1.9.8 edit and Stop checks
 
-The initial edit fixture inherited AIRK agent instructions. The driver moved the two disposable fixtures outside any repository and compared the edit baseline before repeating the terminal cases. Claude refusal passed. Codex could only deny an unresolved target again. UT-081 through UT-084 distinguish controls, fixture and answer accuracy. The assignment reserves UT-080 for Mac. Copilot Stop was visible on its own line. The project comparisons and settings restorations matched through t05clean. Graphical Read only cases and remaining browser sends are held for the next candidate. Next come the remaining terminal questions and project changes.
+The initial edit fixture inherited AIRK agent instructions. The driver moved the two disposable fixtures outside any repository and compared the edit baseline before repeating the terminal cases. Claude refusal passed. Codex could only deny an unresolved target again. UT-081, UT-082, UT-086 and UT-087 distinguish controls, fixture and answer accuracy. The assignment reserves UT-080 for Mac. Copilot Stop was visible on its own line. The project comparisons and settings restorations matched through t05clean. Graphical Read only cases and remaining browser sends are held for the next candidate. Next come the remaining terminal questions and project changes.
 
 ### 17 December 2026, Windows 1.9.8 driver handoff
 
-No cell has two passes. The run record gives both results per cell and the evidence keys. Claude and Codex answered the terminal source questions correctly. The literal F8 check and one real Copilot child succeeded. Only one terminal process was observed for the double confirmation. The saved successful outlines omit the reply and attachment text. Project changes and the stale-result warning worked in the observed cases. VS Code lacks the rename and deletion reviews. UT-085 and UT-086 cover the remaining display faults.
+No cell has two passes. The run record gives both results per cell and the evidence keys. Claude and Codex answered the terminal source questions correctly. The literal F8 check and one real Copilot child succeeded. Only one terminal process was observed for the double confirmation. The saved successful outlines omit the reply and attachment text. Project changes and the stale-result warning worked in the observed cases. VS Code lacks the rename and deletion reviews. UT-088 and UT-089 cover the remaining display faults.
 
 Signed-in subscriptions only. Count thirteen Sends including the browser interruption plus one child. The first run used ten Sends. No cross-checks beyond the allocated turns. The coordinator held remaining graphical cases for the next build. The next run needs the permission and browser helper fixes, an independent edit folder and the missing graphical and simultaneous cases.
 
 The private win198-scored2 evidence in the landing checkout includes the terminal screens and editor and browser pictures. All 13 score198 settings batches matched their original sizes, modes and SHA-256 values after use, including 22 final file checks against live settings. Both edit fixtures matched the eleven-file baseline. All munarium comparisons through final198 matched. The driver closed the private editor and terminal sessions, deleted the three disposable project registrations and retired their indexes. The catalog then listed only munarium. Only airksvc remained.
 
 All 963 private evidence entries had the verified human owner. The inherited-access check refused 106 paths in the unused runtime dependency tree and private VS Code Git askpass helpers. No ACL or owner changes. The PTY used the separately checked pty-libs tree. Service output, fixture, receipt and settings paths passed their separate checks.
+
+## 17 December 2026 — Mac installed tests of 1.9.8 and the 1.9.9 batch (coordinator generation 11)
+
+The owner signed the 1.9.8 Mac pair; the DMG (`b8c3d58f…2931`) has a valid
+Developer ID signature, Apple accepts its notarization and its ticket is
+stapled (checked by me). Mac tests (`airk-191-sol/artifacts/installed-1.9.8-mac/report.md`,
+private): the default install exits 0 (UT-057 fixed), indexing, lexical search
+and Workbench work, and a CLI uninstall with a Workbench open refuses, then
+finishes. The login job loops (UT-080). An interrupted removal cannot be
+resumed (UT-083) and the public uninstall refuses its own request file
+(UT-084). Steps 4 to 8 did not run; the Neo stays in this state as the first
+recovery test of 1.9.9. UT-085 (the `~/.local/bin` link not on PATH) waits.
+
+The issue numbers of the scored run were renumbered at landing so that the
+Mac findings keep UT-080, UT-083 and UT-084: the driver's UT-083 to UT-086 are
+UT-086 to UT-089. Decision 160 (the permission review field for UT-081) is
+written with the batch. The 1.9.9 batch holds UT-078 to UT-084. Next free
+issue UT-090, next free decision 160.
