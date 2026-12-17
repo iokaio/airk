@@ -8,7 +8,7 @@ import { requestLimitMessage, type ContextOverLimit } from '../../ui/src/workben
 import { agentReplacement, agentState, blockedPreviewMessage, conversationPermissionNotice, type ConversationActivity, type ConversationCommand, type ConversationTab } from '../../ui/src/workbench/conversation';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
-import { callProject } from './api';
+import { callProject, capturedBrowserTurn } from './api';
 import { AgentRecovery } from './AgentRecovery';
 import { workbench } from './graphicalWorkbench';
 import { useTurnActivity } from './TurnActivity';
@@ -25,6 +25,15 @@ import { appendEvent, emptyTranscript, streamTurn, turnSettled, withTurn, Workbe
 import { catalogMoved, checkProject, onCurrentSelection, ProjectRefusal, projectScopeKey } from './projectScope';
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotWarningText } from '../../ui/src/workbench/disposition';
+
+export type HeldBrowserTurn = {
+  address: BrowserTurnAddress;
+  projectName: string;
+  scope: string | undefined;
+  agent: string;
+  prompt: string;
+  api: Pick<ReturnType<typeof composerApi>, 'read' | 'stop'>;
+};
 
 export type OutgoingReview = {
   preview: BrowserPreview;
@@ -98,6 +107,8 @@ function withObservation(shown: Transcript, look: Look): Transcript {
 export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; visible: boolean;
   choice: { current: BrowserConversationChoice | undefined };
+  retainedTurn?: HeldBrowserTurn;
+  onTurn?(turn: HeldBrowserTurn, running: boolean): void;
   /** The conversation is on view. Agents are checked the first time it is. */
   shown: boolean; items: ContextItem[];
   /** The same items as the pages may draw them, and whether the folders of the project are read again. */
@@ -123,13 +134,14 @@ export function BrowserComposer(props: {
   const [tab, setTab] = useState<ConversationTab>('Conversation');
   const [curating, setCurating] = useState(false);
   const [history, setHistory] = useState<HistoryDraft[]>([]);
-  const sentPrompt = useRef('');
-  const sentAgent = useRef('Agent');
+  const retained = props.retainedTurn?.scope === (props.scopeKey ?? projectScopeKey(project)) ? props.retainedTurn : undefined;
+  const sentPrompt = useRef(retained?.prompt ?? '');
+  const sentAgent = useRef(props.retainedTurn?.agent ?? 'Agent');
   /** The agent of each earlier message, in the order of `history`. */
   const historyAgents = useRef<string[]>([]);
   const sentWork = useRef<{click:string;folder:string}>();
   const sentPacket = useRef<FrozenContext>(), sentScope = useRef<string>();
-  const historyScope = useRef<string>();
+  const historyScope = useRef(retained?.scope);
   const selectedScope = props.scopeKey ?? projectScopeKey(project);
   const liveScope = useRef(selectedScope);
   // A person who leaves a page and comes back is on another visit, also when the address is the same.
@@ -141,8 +153,8 @@ export function BrowserComposer(props: {
   const scopeEpoch = useRef(0);
   liveScope.current = selectedScope;
   const capturedTurn = useRef<string>();
-  const [conversation] = useState(browserId);
-  const [prompt, setPrompt] = useState('');
+  const [conversation] = useState(() => props.retainedTurn?.address.conversation_id ?? browserId());
+  const [prompt, setPrompt] = useState(retained?.prompt ?? '');
   const [includeBase, setIncludeBase] = useState(props.choice.current?.includeBase ?? true);
   const [activity, setActivity] = useState(props.choice.current?.activity ?? '');
   const selectedActivity = activityInstructions.find(row => row.name === activity);
@@ -169,7 +181,7 @@ export function BrowserComposer(props: {
   const [hint, setHint] = useState('');
   const [preview, setPreview] = useState<BrowserPreview>();
   const [snapshotWarnings, setSnapshotWarnings] = useState<WorkbenchSnapshotWarning[]>([]);
-  const [address, setAddress] = useState<BrowserTurnAddress>();
+  const [address, setAddress] = useState(props.retainedTurn?.address);
   const [transcript, setTranscript] = useState(emptyTranscript);
   const [checkingClients, setCheckingClients] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
@@ -181,7 +193,8 @@ export function BrowserComposer(props: {
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const locked = useRef(false), revision = useRef(0), mounted = useRef(true);
-  const currentTurn = useRef<BrowserTurnAddress>();
+  const currentTurn = useRef(props.retainedTurn?.address);
+  const sentTurn = useRef(props.retainedTurn);
   const stopping = useRef<BrowserTurnAddress>();
   const submittedPermissions = useRef(new Set<string>());
   /** Answers that may or may not have arrived, because the turn could not be read afterwards. */
@@ -204,6 +217,9 @@ export function BrowserComposer(props: {
   const phase = transcript.turn?.phase;
   const failure = transcript.turn?.agent_failure;
   const inFlight = Boolean(address && (failure ? !turnSettled(transcript.turn) : phase !== 'terminal'));
+  useLayoutEffect(() => {
+    if (sentTurn.current) props.onTurn?.(sentTurn.current, inFlight);
+  }, [address, inFlight]);
   const keptHistory = helpChat ? [] : history.filter(row=>row.choice==='keep');
   const historyBytes = keptHistory.reduce((size,row)=>size+textBytes(row.entry.text),0);
 
@@ -571,6 +587,7 @@ export function BrowserComposer(props: {
     const exact: BrowserTurnAddress = {
       owner_generation: preview.owner_generation, conversation_id: conversation, click_id: preview.click_id,
     };
+    const retainedApi = composerApi(project.id, capturedBrowserTurn(project.id, exact));
     const frozen = freezeContext(preview, exact), previewed = previewScope(preview);
     const workingDirectory = preview.binding.working_directory;
     const sendingEpoch = scopeEpoch.current, sendingRevision = revision.current;
@@ -607,6 +624,8 @@ export function BrowserComposer(props: {
       sentWork.current = sameScope && !helpChat ? {click:exact.click_id,folder:workingDirectory} : undefined;
       sentPrompt.current = sameScope ? prompt : '';
       sentAgent.current = agentDisplayName(client.id);
+      sentTurn.current = { address: exact, projectName: project.name, scope: historyScope.current,
+        agent: sentAgent.current, prompt: sentPrompt.current, api: retainedApi };
       setTranscript(emptyTranscript);
       submittedPermissions.current.clear();
       unconfirmedAnswers.current.clear();

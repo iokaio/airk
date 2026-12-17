@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
+import { agentMatrix, matrixClient } from '../../ui/test/fixtures/workbenchAgentMatrix.mjs';
 import { describe, indexes, namespace, project, query, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { CARD, CARD_BUTTON, CARD_LINE, CARD_SAYS, indexedFile, retryPath } from './workbenchFileFixture.mjs';
@@ -212,9 +213,15 @@ test('a message and evidence that wait are named before the project changes, and
   }, undefined, service.exchange);
 });
 
-test('an agent at work is named before the project changes', options, async () => {
-  const held = Promise.withResolvers();
-  const turns = turnService({ stream: async () => held.promise }), service = projects({ turns });
+for (const agent of agentMatrix) {
+test('a stream stays stoppable in its own project after Switch anyway · ' + agent.name, options, async () => {
+  const held = Promise.withResolvers(), checkingStop = Promise.withResolvers();
+  const reply = 'Private reply from Developer fixtures';
+  const turns = turnService({
+    clients: [matrixClient(agent, 'ask_before_editing')],
+    stream: async ({ event }) => { event({ kind: 'output', text: reply }); await held.promise; },
+    refuse: { 'workbench.turn.stop': () => checkingStop.promise },
+  }), service = projects({ turns });
   try {
     await withWorkbench(searchPage, async page => {
       const { browser, user } = page;
@@ -224,18 +231,38 @@ test('an agent at work is named before the project changes', options, async () =
       await user.press(PANE_BUTTON('Send'));
       await user.see(PANE_BUTTON('Stop'));
       await chooseProject(page, 'Payments desk');
-      await user.see(MAIN_SAYS('Codex is still working in Developer fixtures. Its answer will not show in Payments desk.'));
+      await user.see(MAIN_SAYS(agent.name + ' is still working in Developer fixtures. Its answer will not show in Payments desk.'));
       await user.press(MAIN_BUTTON('Stay here'));
       assert.ok(await browser.evaluate(PANE_BUTTON('Stop') + ' !== undefined'));
       assert.equal(turns.of('workbench.turn.stop').length, 0);
       await chooseProject(page, 'Payments desk');
+      await user.see(PANE_SAYS(reply));
       await user.press(MAIN_BUTTON('Switch anyway'));
       await user.see(`location.pathname === ${JSON.stringify(otherSearch)}`);
+      await user.see(MAIN_SAYS(agent.name + ' is still working in Developer fixtures'));
+      assert.equal(await browser.evaluate(PANE_SAYS(reply)), false);
+
+      await chooseProject(page, 'Developer fixtures');
+      await user.see(`location.pathname === ${JSON.stringify(searchPage)} && ${PANE_BUTTON('Stop')}`);
+      await user.see(PANE_SAYS(reply));
+      await chooseProject(page, 'Payments desk');
+      await user.press(MAIN_BUTTON('Switch anyway'));
+      await user.see(MAIN_BUTTON('Stop previous turn'));
+      await user.press(MAIN_BUTTON('Stop previous turn'));
+      await user.see(`${MAIN_BUTTON('Stop previous turn')}.disabled`);
+      checkingStop.resolve();
+      await user.see(MAIN_SAYS('The turn in Developer fixtures stopped.'));
+      assert.equal(await browser.evaluate(PANE_SAYS(reply)), false);
+      const stops = turns.calls.filter(call => call.operation === 'workbench.turn.stop');
+      assert.equal(stops.length, 1);
+      assert.ok(stops[0].path.endsWith('/' + project + '/call/workbench.turn.stop'));
     }, turns.answer, service.exchange);
   } finally {
+    checkingStop.resolve();
     held.resolve();
   }
 });
+}
 
 const path = retryPath;
 

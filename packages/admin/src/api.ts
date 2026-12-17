@@ -242,6 +242,22 @@ export async function callProject(project: string, operation: ProjectOperation, 
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
+/** Retain authority only for this address, and only for read/Stop during the same login. */
+export function capturedBrowserTurn(project: string, address: import('../../contracts-gen/i3').BrowserTurnAddress): import('./composerApi').ComposerCall {
+  const original = currentSession();
+  const lifetime = original?.kind === 'browser' && original.space === project ? original.lifetime : undefined;
+  return async (requestedProject, operation, request) => {
+    const session = currentSession();
+    if (requestedProject !== project || !lifetime || session?.kind !== 'browser' || session.lifetime !== lifetime
+      || (operation !== 'workbench.turn.read' && operation !== 'workbench.turn.stop') || request !== address) {
+      return { kind: 'no_session' };
+    }
+    const result = await postBrowserForSession(session, '/admin/api/v1/spaces/' + project + '/call/' + operation, address);
+    const current = currentSession();
+    return current?.kind === 'browser' && current.lifetime === lifetime ? result : { kind: 'no_session' };
+  };
+}
+
 export async function exportRetainedResult(project: string | undefined, request: unknown): Promise<CallResult> {
   if (project) return callProject(project, 'workbench.result.export', request);
   const session = currentSession();

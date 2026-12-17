@@ -8,6 +8,8 @@ export type BrowserSession = Readonly<{
   kind: 'browser';
   space: string;
   serviceInstance: string | null;
+  /** Retained across project navigation within this browser login. */
+  lifetime: object;
   previousExit?: PreviousServiceExit;
 }>;
 export type Session = BrowserSession | NativeUiSession;
@@ -59,7 +61,7 @@ export function adoptBrowserSpace(space: string, serviceInstance: string | null,
   stopNativeObservation = null;
   browserOpenedAt = Date.now();
   observeBrowserSignOut();
-  publish(Object.freeze({ kind: 'browser', space, serviceInstance, ...(previousExit && { previousExit }) }));
+  publish(Object.freeze({ kind: 'browser', space, serviceInstance, lifetime: {}, ...(previousExit && { previousExit }) }));
 }
 
 /** Move the project view within this tab's existing browser session. */

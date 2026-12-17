@@ -22,7 +22,7 @@ import { workbenchDestination, workbenchPath } from './browserProjectNavigation'
 import { conversationCollapsed, projectHolds, rememberConversation } from './projectSpace';
 import { currentSession, onSessionChange } from './session';
 import { CaseReview } from './CaseReview';
-import { BrowserComposer, type BrowserConversationChoice, type OutgoingReview } from './BrowserComposer';
+import { BrowserComposer, type BrowserConversationChoice, type HeldBrowserTurn, type OutgoingReview } from './BrowserComposer';
 import { FolderPicker } from './folderPicker';
 import { RunEvidenceReview } from './RunEvidenceReview';
 import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
@@ -112,6 +112,8 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   /** Changes each time that the person has the project read again. */
   refreshed: number; route: BrowserRoute; items: ContextItem[];
   conversationChoice: { current: BrowserConversationChoice | undefined };
+  retainedTurn?: HeldBrowserTurn;
+  onTurn?(turn: HeldBrowserTurn, running: boolean): void;
   onContext(item: ContextItem): ContextChange<ContextItem>; updateItem(item: ContextItem): ContextChange<ContextItem>; forgetRemoved(): number;
   /** Whether the person removed this item after `asked`, a time of `performance.now()`. */
   removedSince(key: string, asked: number): boolean;
@@ -995,6 +997,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     collapsed: beside && collapsed ? <span class="chat-closed"><button type="button" ref={chat} onClick={() => collapse(false)}>
       {(waiting.permission || waiting.draft) && <span class="dot" />}{waiting.permission ? 'Chat · permission requested' : waiting.draft ? 'Chat · draft' : 'Chat'}</button></span> : undefined,
     conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key="current" choice={props.conversationChoice}
+      retainedTurn={props.retainedTurn} onTurn={props.onTurn}
       reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
       reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
       collapse={() => collapse(true)} onWaiting={next => {
