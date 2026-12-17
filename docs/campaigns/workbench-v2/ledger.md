@@ -16010,3 +16010,13 @@ The driver recorded UT-078 through UT-081 in the run table. The browser helper f
 ### 17 December 2026, Windows 1.9.8 edit and Stop checks
 
 The initial edit fixture inherited AIRK agent instructions. The driver moved the two disposable fixtures outside any repository and compared the edit baseline before repeating the terminal cases. Claude refusal passed. Codex could only deny an unresolved target again. UT-081 through UT-084 distinguish controls, fixture and answer accuracy. The assignment reserves UT-080 for Mac. Copilot Stop was visible on its own line. The project comparisons and settings restorations matched through t05clean. Graphical Read only cases and remaining browser sends are held for the next candidate. Next come the remaining terminal questions and project changes.
+
+### 17 December 2026, Windows 1.9.8 driver handoff
+
+No cell has two passes. The run record gives both results per cell and the evidence keys. Claude and Codex answered the terminal source questions correctly. The literal F8 check and one real Copilot child succeeded. Only one terminal process was observed for the double confirmation. The saved successful outlines omit the reply and attachment text. Project changes and the stale-result warning worked in the observed cases. VS Code lacks the rename and deletion reviews. UT-085 and UT-086 cover the remaining display faults.
+
+Signed-in subscriptions only. Count thirteen Sends including the browser interruption plus one child. The first run used ten Sends. No cross-checks beyond the allocated turns. The coordinator held remaining graphical cases for the next build. The next run needs the permission and browser helper fixes, an independent edit folder and the missing graphical and simultaneous cases.
+
+The private win198-scored2 evidence in the landing checkout includes the terminal screens and editor and browser pictures. All 13 score198 settings batches matched their original sizes, modes and SHA-256 values after use, including 22 final file checks against live settings. Both edit fixtures matched the eleven-file baseline. All munarium comparisons through final198 matched. The driver closed the private editor and terminal sessions, deleted the three disposable project registrations and retired their indexes. The catalog then listed only munarium. Only airksvc remained.
+
+All 963 private evidence entries had the verified human owner. The inherited-access check refused 106 paths in the unused runtime dependency tree and private VS Code Git askpass helpers. No ACL or owner changes. The PTY used the separately checked pty-libs tree. Service output, fixture, receipt and settings paths passed their separate checks.
