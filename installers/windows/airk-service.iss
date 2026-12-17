@@ -373,11 +373,16 @@ begin
     (CompareText(Copy(Path, 1, Length(DefaultRoot) + 1), DefaultRoot + '\') = 0);
 end;
 
-// Write one airk-setup-operation/1 file into a fresh folder below the private
-// setup folder and return its path. Setup refuses anything but these
-// canonical bytes.
+procedure SaveOperationBackup(const Operation: String);
+begin
+  if not FileCopy(Operation, ExtractFileDir(Operation) + '\operation-request.json', True) then
+    RaiseException('AIRK could not retain its setup recovery request.');
+end;
+
+// Write one canonical airk-setup-operation/1 file below the private setup folder.
+// Discovery leaves the backup name free for the original admitted request.
 function WriteOperation(const Kind, Locations, InventorySha, DeleteIndexes: String;
-  Acknowledged, LoginStartup, Start: Boolean): String;
+  Acknowledged, LoginStartup, Start, Retain: Boolean): String;
 var
   Folder, Id, Text, AliasPathOption: String;
   Created: Int64;
@@ -405,8 +410,7 @@ begin
   Result := Folder + '\operation.json';
   if not SaveStringToFile(Result, Utf8Encode(Text), False) then
     RaiseException('AIRK could not write its setup operation ' + Result);
-  if not SaveStringToFile(Folder + '\operation-request.json', Utf8Encode(Text), False) then
-    RaiseException('AIRK could not retain its setup recovery request.');
+  if Retain then SaveOperationBackup(Result);
 end;
 
 function ReadText(const Path: String): String;
@@ -563,7 +567,7 @@ var
   Operation, Json: String;
 begin
   Operation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
-    False, False, False);
+    False, False, False, False);
   if RunSetup(PreflightImage(Operation), Operation, '--recovery-field matching-inno-request') <> 0 then
     RaiseException(SetupFailure(Operation));
   RecoveryOperation := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
@@ -1006,7 +1010,7 @@ var
   Operation: String;
 begin
   Operation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
-    False, True, True);
+    False, True, True, True);
   if RunSetup(PreflightImage(Operation), Operation, '--probe-cli-alias ' + Flags) <> 0 then
     RaiseException(SetupFailure(Operation));
   Result := Trim(ReadText(ExtractFileDir(Operation) + '\cli-alias-probe.txt'));
@@ -1282,7 +1286,7 @@ begin
       Exit;
     end;
     SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',
-      FreshInstall and Acknowledged, FreshInstall, True);
+      FreshInstall and Acknowledged, FreshInstall, True, True);
     if FreshInstall and (PredecessorResetToken <> '') then begin
       if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\predecessor-reset.txt',
         Utf8Encode(PredecessorResetToken), False) then
@@ -1863,7 +1867,7 @@ begin
         Operation := WriteOperation('uninstall',
           LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
             PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
-          '{#AirkInventorySHA}', Deletion, Purge, False, False);
+          '{#AirkInventorySHA}', Deletion, Purge, False, False, False);
       end;
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
       Image := RetainedInstalledImage(Operation);
@@ -1886,7 +1890,8 @@ begin
           Operation := Saved;
           Handoff := True;
           RemovalMayNeedResume := True;
-        end;
+        end else
+          SaveOperationBackup(Operation);
       end;
       UninstallOperationSHA := GetSHA256OfFile(Operation);
       AcquireWrapperLease(Image, Operation);

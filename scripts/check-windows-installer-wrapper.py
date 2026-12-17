@@ -30,6 +30,7 @@ CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
 STUB = r'''
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -120,8 +121,49 @@ class Stub {
    Scoped(SCENARIO_ROOT,(string)locations[role]);
   return value;
  }
+ static string ActiveRequest() {
+  string marker=Path.Combine(FIXTURE_ROOT,"fixture-active-request.txt");
+  return File.Exists(marker)?Scoped(FIXTURE_ROOT,File.ReadAllText(marker)):null;
+ }
+ static string RetainRequest(string path,string folder) {
+  string saved=Scoped(FIXTURE_ROOT,Path.Combine(folder,"operation-request.json"));
+  if (!File.Exists(saved)) File.Copy(path,saved);
+  if (!File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(saved))) throw new InvalidDataException("the original Inno recovery request changed");
+  return saved;
+ }
+ static string Digest(string file) {
+  using (var input=File.OpenRead(Scoped(FIXTURE_ROOT,file)))
+  using (var sha=SHA256.Create())
+   return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","").ToLowerInvariant();
+ }
+ static bool RetainedRemovalMatches(string active,string incomingFolder,Dictionary<string,object> original) {
+  string saved=Path.GetDirectoryName(active), outer=Path.GetDirectoryName(saved);
+  if (!Path.GetFileName(saved).StartsWith("airk-setup-") || !Path.GetFileName(outer).StartsWith("airk-setup-recovery-")) return false;
+  string inventory=(string)original["payload_inventory_sha256"];
+  return Digest(Path.Combine(saved,"payload-inventory.json"))==inventory
+      && Digest(Path.Combine(incomingFolder,"payload-inventory.json"))==inventory
+      && Digest(Path.Combine(outer,"airk-setup.exe"))==Digest(System.Reflection.Assembly.GetExecutingAssembly().Location);
+ }
+ static void Admit(string path,string folder) {
+  File.WriteAllText(Path.Combine(FIXTURE_ROOT,"fixture-active-request.txt"),RetainRequest(path,folder));
+ }
+ static bool IsRemoval(Dictionary<string,object> value) {
+  return (string)value["kind"]=="uninstall" || (string)value["kind"]=="purge";
+ }
+ static bool SameRequestScope(Dictionary<string,object> incoming,Dictionary<string,object> original) {
+  if ((string)incoming["requested_by"]!="inno" || (string)original["requested_by"]!="inno"
+      || IsRemoval(incoming)!=IsRemoval(original)
+      || (string)incoming["payload_inventory_sha256"]!=(string)original["payload_inventory_sha256"]) return false;
+  var selected=(Dictionary<string,object>)incoming["locations"];
+  var saved=(Dictionary<string,object>)original["locations"];
+  foreach (string role in new[]{"program","data","state","cache","logs"})
+   if ((string)selected[role]!=(string)saved[role]) return false;
+  return true;
+ }
  static string AuthorityFolder(Dictionary<string,object> value,string fallback) {
   string key=(string)value["operation_id"];
+  string active=ActiveRequest();
+  if (active!=null && (string)Operation(active)["operation_id"]==key) return Path.GetDirectoryName(active);
   foreach(string candidate in PrivateJson(FIXTURE_ROOT)) {
    if(Path.GetFileName(Path.GetDirectoryName(candidate))=="recovery-projection") continue;
    try {
@@ -150,6 +192,38 @@ class Stub {
     }
     projected=Lease();
    }
+   else if(field=="matching-inno-request" || field=="inno-removal-request") {
+    string active=ActiveRequest();
+    var original=active==null?null:Operation(active);
+    bool removing=IsRemoval(value);
+    bool matches=original!=null && SameRequestScope(value,original)
+     && (removing || !File.Exists(Path.Combine(Path.GetDirectoryName(active),"setup-settled")));
+    projected="";
+    if (field=="inno-removal-request") {
+     if (!removing || !matches) {
+      File.WriteAllText(Path.Combine(folder,"error.txt"),"The saved Inno uninstall names a different package or folders.");
+      return 96;
+     }
+     if (!RetainedRemovalMatches(active,folder,original)) {
+      File.WriteAllText(Path.Combine(folder,"error.txt"),"the verified saved uninstall request, image or inventory is missing");
+      return 96;
+     }
+     projected=active;
+    } else if (matches) {
+     try { projected=RetainRequest(active,folder); }
+     catch (InvalidDataException error) {
+      File.WriteAllText(Path.Combine(folder,"error.txt"),error.Message);
+      return 96;
+     }
+     var incomingOptions=(Dictionary<string,object>)value["options"];
+     var savedOptions=(Dictionary<string,object>)original["options"];
+     if (removing && (string)incomingOptions["delete_indexes"]!=(string)savedOptions["delete_indexes"]) {
+      File.WriteAllText(Path.Combine(folder,"error.txt"),"The active uninstall has a different deletion choice. Continue it with the exact request at "+projected+".");
+      return 96;
+     }
+    }
+   }
+   else if(field=="removal-pristine") projected=IsRemoval(value) && !File.Exists(Path.Combine(authority,"removal-started"))?"true":"false";
    else if(field=="completion-required") projected=File.Exists(Path.Combine(authority,"native-completed"))?"false":"true";
    else if(field=="placement-required") projected=(File.Exists(Path.Combine(authority,"native-completed")) || File.Exists(Path.Combine(authority,"native-placed")))?"false":"true";
    else if(field=="operation-id") projected=(string)value["operation_id"];
@@ -208,13 +282,23 @@ class Stub {
    File.WriteAllText(Path.Combine(folder,"plan.json"),"{\"kind\":\"install\",\"location_problems\":[],\"blockers\":"+blockers+"}",new UTF8Encoding(false));
    File.WriteAllText(Path.Combine(folder,"plan.txt"),predecessor?blocker:"Isolated inert fixture"); return 0;
   }
-  if (Array.IndexOf(args,"--prepare")>=0) return 0;
-  if (Array.IndexOf(args,"--seal-inno")>=0) return SEAL_EXIT;
-  if ((string)value["kind"]=="uninstall") {
-   string backup=Path.Combine(folder,"operation-request.json");
-   if (!File.Exists(backup)) File.Copy(op,backup);
+  if (Array.IndexOf(args,"--prepare")>=0) {
+   Admit(op,folder);
+   return 0;
+  }
+  if (Array.IndexOf(args,"--seal-inno")>=0) {
+   if (SEAL_EXIT==0) File.WriteAllText(Path.Combine(AuthorityFolder(value,folder),"setup-settled"),"settled");
+   return SEAL_EXIT;
+  }
+  if (IsRemoval(value)) {
    if (File.Exists(Path.Combine(folder,"refuse-unstarted-removal"))) {
     File.WriteAllText(Path.Combine(folder,"error.txt"),"removal_not_started: purge_refused: retire the separately stored project index");
+    return 96;
+   }
+   Admit(op,folder);
+   File.WriteAllText(Path.Combine(folder,"removal-started"),"removal started");
+   if (File.Exists(Path.Combine(FIXTURE_ROOT,"interrupt-uninstall"))) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"fixture purge interrupted after admission");
     return 96;
    }
    var options=(Dictionary<string,object>)value["options"];
@@ -502,7 +586,7 @@ def isolate_source(source, work, name):
         raise ValueError("fixture path cannot be encoded as an Inno constant")
     predecessor_app_id = "1A421FBD-1C33-47AD-9770-AE490F2737CF"
     source = source.replace(predecessor_app_id, str(uuid.uuid4()).upper())
-    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags") else "no")+"\nCreateUninstallRegKey=no")
+    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover") else "no")+"\nCreateUninstallRegKey=no")
     source = source[:source.index("[Icons]")] + source[source.index("[Code]"):]
     source = source.replace("{localappdata}", str(work / "private"))
     source = source.replace("UsePreviousAppDir=yes", "UsePreviousAppDir=no").replace("ChangesEnvironment=yes", "ChangesEnvironment=no")
@@ -716,6 +800,66 @@ def uninstall_flag_journey(work, program, purge):
     return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}]}
 
 
+def uninstall_discovery_journey(work, program, original):
+    """Resume an admitted purge without recovery flags or an installed service image."""
+    uninstaller, = program.glob("unins*.exe")
+    service = program / "service/airksvc.exe"
+    private = work / "private"
+    locations = json.loads(original.read_bytes())["locations"]
+    index = fixture_path(work, Path(locations["data"]) / "old-index")
+    state = fixture_path(work, Path(locations["state"]) / "old-record")
+    for path, text in ((index, "predecessor index"), (state, "predecessor record")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    source = work / "source.txt"
+    source.write_text("source", encoding="utf-8")
+
+    hold = private / "interrupt-uninstall"
+    hold.write_text("hold the admitted purge", encoding="utf-8")
+    interrupted = run_installer(
+        work, uninstaller, "/PURGE=1", "/ACKNOWLEDGE-RESET=1", f"/LOG={work / 'interrupted.log'}",
+    )
+    if interrupted.returncode == 0 or not uninstaller.is_file() or not service.is_file():
+        raise AssertionError("fixture purge did not stop after admission")
+    saved = fixture_path(work, Path((private / "fixture-active-request.txt").read_text(encoding="utf-8")))
+    raw = saved.read_bytes()
+    removal = json.loads(raw)
+    if removal["kind"] != "uninstall" or removal["options"]["delete_indexes"] != "purge":
+        raise AssertionError("interrupted uninstall did not retain its admitted purge")
+    if not index.is_file() or not state.is_file():
+        raise AssertionError("the interruption changed data before the retry")
+    hold.unlink()
+
+    conflict_log = work / "different-choice.log"
+    conflict = run_installer(work, uninstaller, f"/LOG={conflict_log}")
+    if conflict.returncode == 0 or "The active uninstall has a different deletion choice" not in conflict_log.read_text(encoding="utf-8"):
+        raise AssertionError("a Keep retry with the image present did not disclose the admitted purge")
+    if not service.is_file() or not index.is_file() or not state.is_file():
+        raise AssertionError("the different deletion choice changed the fixture")
+
+    service.unlink()
+    (program / "payload-inventory.json").unlink()
+    resumed = run_installer(work, uninstaller, f"/LOG={work / 'discovered.log'}")
+    if resumed.returncode != 0 or uninstaller.exists() or (program / "bin/airk.exe").exists():
+        raise AssertionError("parameterless discovery did not finish removing the fixture program")
+    projection, = private.rglob("recovery-inno-removal-request.txt")
+    if Path(projection.read_text(encoding="utf-8")) != saved:
+        raise AssertionError("parameterless discovery pointed to a different saved request")
+    provisional = json.loads(projection.with_name("operation.json").read_bytes())
+    if provisional["options"]["delete_indexes"] != "keep" or provisional["operation_id"] == removal["operation_id"]:
+        raise AssertionError("the retry did not exercise discovery from a fresh Keep request")
+    if saved.with_name("observed-complete.json").read_bytes() != raw:
+        raise AssertionError("parameterless discovery substituted its provisional choice for the saved purge")
+    if saved.with_name("observed-program-cleanup.json").read_bytes() != raw:
+        raise AssertionError("parameterless discovery did not finish the admitted purge")
+    if index.exists() or state.exists() or source.read_text(encoding="utf-8") != "source":
+        raise AssertionError("parameterless discovery failed to purge only the saved scope")
+    outcomes = [path.read_text(encoding="utf-8") for path in private.rglob("wrapper-outcome.txt")]
+    if "complete\noperation_sha256=" + hashlib.sha256(raw).hexdigest() + "\n" not in outcomes:
+        raise AssertionError("parameterless discovery did not report the original completed purge")
+    return {"discovered_operation": removal["operation_id"], "saved_deletion": "purge"}
+
+
 def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, compile_only=False):
     source_path=source_path or SOURCE
     source_bytes=source_path.read_bytes()
@@ -734,7 +878,12 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     source = source_bytes.decode("utf-8").replace("\r\n", "\n")
     source = isolate_source(source, work, name)
     (work / "private").mkdir()
-    source = replace_procedure(source, "AddOwnedUserPath", "  if not FileExists(ExtractFileDir(SetupOperation) + '\\resume-allowed') then RaiseException('inert PATH refusal');" if path_failure else "  Log('fixture: PATH untouched');")
+    allow_finalization = work / "private/allow-wrapper-finalization"
+    source = replace_procedure(
+        source, "AddOwnedUserPath",
+        f"  if not FileExists('{allow_finalization}') then RaiseException('inert PATH refusal');"
+        if path_failure else "  Log('fixture: PATH untouched');",
+    )
     source = replace_procedure(source, "RemoveOwnedUserPath", "  if not FileExists(ExtractFileDir(ExpandConstant('{param:AIRKOPERATION|}')) + '\\wrapper-removal-allowed') then RaiseException('inert removal PATH refusal');" if name=="uninstall-resume" else "  Log('fixture: PATH untouched');")
     if name in ("uninstall-handoff","uninstall-resume"):
         destination=str(work).replace("'","''")
@@ -768,6 +917,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     flags = ["/SKIPPATHALIASCHECK"] if name == "skip-path-alias-check" else []
     command = [*flags, "/DIR="+str(program),
                "/DATA="+str(work / "data \u00e9"), "/CACHE="+str(work / "cache \u65e5\u672c\u8a9e"), "/LOG="+str(work / "setup.log")]
+    if name == "uninstall-discover":
+        command = [argument for argument in command if not argument.startswith(("/DATA=", "/CACHE="))]
     if name == "predecessor-removal-required":
         canaries = {
             program / "service/airksvc.exe": b"predecessor image",
@@ -831,16 +982,31 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if len(operations)!=1: raise AssertionError("ambiguous original operation")
         original=operations[0].with_name("operation-request.json")
         retained=original.read_bytes()
-        events=original.with_name("phase-events.txt").read_text()
+        before = {path: path.read_text() for path in (work / "private").rglob("phase-events.txt")}
         original.with_name("resume-allowed").write_text("resume original")
-        resumed=run_installer(work, work / "fixture.exe", "/AIRKOPERATION="+str(original), "/LOG="+str(work / "resume.log"))
+        if name == "resume-finalization":
+            allow_finalization.write_text("finish the original wrapper", encoding="utf-8")
+            resume_flags = [argument for argument in command if not argument.startswith("/LOG=")]
+        else:
+            resume_flags = ["/AIRKOPERATION=" + str(original)]
+        resumed = run_installer(work, work / "fixture.exe", *resume_flags, "/LOG=" + str(work / "resume.log"))
         if resumed.returncode!=0: raise AssertionError("original operation resume failed: "+str(resumed.returncode))
         if original.read_bytes()!=retained: raise AssertionError("resume changed original request")
         if {json.loads(p.read_bytes())["operation_id"] for p in (work / "private").rglob("operation-request.json")}!={json.loads(p.read_bytes())["operation_id"] for p in requests}: raise AssertionError("resume created a new operation key")
         if any(p.read_bytes()!=raw for p,raw in initial_request_bytes.items()): raise AssertionError("resume changed an existing original or plan request")
         if any(p.read_bytes()!=retained for p in (work / "private").rglob("operation-request.json") if p not in initial_request_bytes): raise AssertionError("new producer projection changed original operation bytes")
-        after=original.with_name("phase-events.txt").read_text()
-        added=after[len(events):]
+        added = "".join(
+            path.read_text()[len(before.get(path, "")):]
+            for path in (work / "private").rglob("phase-events.txt")
+        )
+        if name == "resume-finalization":
+            projected, = [
+                path.read_text(encoding="utf-8")
+                for path in (work / "private").rglob("recovery-matching-inno-request.txt")
+                if path.stat().st_size
+            ]
+            if fixture_path(work, Path(projected)).read_bytes() != retained:
+                raise AssertionError("automatic finalization did not recover the admitted request")
         if name=="resume-finalization" and ("--prepare" in added or " --seal-inno" not in added or added.count("__airk_role")!=1):
             raise AssertionError("completed native operation was replayed instead of wrapper finalization")
         if name=="resume-native-completion" and ("--prepare" in added or "--seal-inno" not in added or added.count("__airk_role")!=2):
@@ -891,6 +1057,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                 raise AssertionError("an unstarted refusal advertised resume or changed the installation")
             refusal.unlink()
             reject_cleanup.write_text("inert cleanup refusal")
+        if name == "uninstall-resume":
+            reject_cleanup.write_text("inert cleanup refusal", encoding="utf-8")
         removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/LOG="+str(work / "uninstall.log"))
         if name=="uninstall-handoff":
             if removed.returncode==0 or not uninstallers[0].exists() or not (program / "service/airksvc.exe").exists():
@@ -928,6 +1096,10 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                                     "/AIRKRECOVERYIMAGE=" + str(retained_image), "/LOG=" + str(work / "uninstall-retry.log"))
         if name=="uninstall-resume":
             if removed.returncode==0 or not (program / "service/airksvc.exe").exists(): raise AssertionError("failed outer removal was not preserved")
+            log = (work / "uninstall.log").read_text(encoding="utf-8")
+            if "AIRK kept the user PATH after uninstall" not in log or "inert program cleanup refused" not in log:
+                raise AssertionError("late PATH failure did not warn and proceed to native cleanup")
+            reject_cleanup.unlink()
             retained_images=list((work / "private").rglob("airk-setup.exe"))
             retained_image=next(path for path in retained_images if path.parent.name not in {original.parent.parent.name})
             operation.with_name("wrapper-removal-allowed").write_text("finish original outer removal")
@@ -953,6 +1125,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         journey = populated_reinstall(work, program, command, original)
     if name in ("uninstall-keep-flags", "uninstall-purge-flags"):
         journey = uninstall_flag_journey(work, program, name == "uninstall-purge-flags")
+    if name == "uninstall-discover":
+        original, = (work / "private").rglob("observed-complete.json")
+        journey = uninstall_discovery_journey(work, program, original)
     images = list((work / "private").rglob("airk-setup.exe"))
     if not images or any(digest(image) != digest(payload / "service/airksvc.exe") for image in images):
         raise AssertionError("verified recovery image missing or changed")
@@ -998,7 +1173,7 @@ def main():
     scenarios = ("native-failure", "path-failure", "seal-failure", "unicode-success",
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
                  "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
-                 "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags")
+                 "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover")
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()

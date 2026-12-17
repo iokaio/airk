@@ -86,7 +86,8 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn('AliasPathOption := \',"skip_path_alias_check":true\';', writer)
         self.assertRegex(writer, r'delete_indexes[^\n]+DeleteIndexes[^\n]+AliasPathOption')
         self.assertIn("SaveStringToFile(Result, Utf8Encode(Text), False)", writer)
-        self.assertIn("operation-request.json', Utf8Encode(Text), False)", writer)
+        self.assertIn("if Retain then SaveOperationBackup(Result);", writer)
+        self.assertIn("FileCopy(Operation, ExtractFileDir(Operation) + '\\operation-request.json', True)", text)
 
         flags = text[text.index("function AliasFlags"):text.index("function ProbeAlias")]
         self.assertLess(flags.index("if SkipPathAliasCheck then"), flags.index("if WizardSilent then"))
@@ -236,7 +237,11 @@ class ServiceInstallerSource(unittest.TestCase):
                       "if not ChooseUninstallData(Purge) then Abort;"):
             self.assertLess(uninstall.index(guard), create)
         self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", uninstall)
-        self.assertIn("'{#AirkInventorySHA}', Deletion, Purge, False, False);", uninstall)
+        self.assertIn("'{#AirkInventorySHA}', Deletion, Purge, False, False, False);", uninstall)
+        self.assertLess(uninstall.index("--recovery-field matching-inno-request"),
+                        uninstall.index("SaveOperationBackup(Operation)"))
+        self.assertLess(uninstall.index("SaveOperationBackup(Operation)"),
+                        uninstall.index("AcquireWrapperLease(Image, Operation)"))
         flags = text[text.index("function UninstallFlag"):text.index("function ChooseUninstallData")]
         self.assertIn("if Result or (CompareText(Arg, Name + '=1') <> 0) then", flags)
 
@@ -358,7 +363,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(prepare.index("if not LoadPlan(Text)"), prepare.index("WriteOperation(PlacementKind"))
         self.assertIn("if NeedsAcknowledgement and not Acknowledged then", prepare)
         self.assertIn("SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',\n"
-                      "      FreshInstall and Acknowledged, FreshInstall, True);", prepare)
+                      "      FreshInstall and Acknowledged, FreshInstall, True, True);", prepare)
         self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperation(PlacementKind")),
                         prepare.index("SetupOperation, '--prepare' + AliasArguments"))
 

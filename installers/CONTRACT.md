@@ -121,6 +121,11 @@ Standalone Linux and macOS wrappers accept `--resume <absolute original operatio
 
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
+Windows Setup and the uninstaller leave the recovery backup name available
+while requesting same-package discovery. Native setup writes the exact admitted
+request there when it finds a match. When there is no match, a fresh uninstaller
+retains its own request before acquiring the wrapper lease and beginning removal.
+
 Windows removal resumes the exact original uninstaller and matching DAT with
 `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. With just `/AIRKOPERATION`, it uses
 the verified installed service image. When launched without recovery
