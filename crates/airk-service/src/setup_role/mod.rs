@@ -630,15 +630,23 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     }
     if !unix_plan {
         let (own_path, own_digest) = own_image()?;
-        authorize_image(
-            &operation,
-            &inventory,
-            existing.as_ref(),
+        if !recovery::authorize_newer_macos_removal(
+            &request.operation,
             request.mode,
+            existing.as_ref(),
+            owner.as_ref(),
             &own_path,
-            own_digest,
-            owner.is_some(),
-        )?;
+        )? {
+            authorize_image(
+                &operation,
+                &inventory,
+                existing.as_ref(),
+                request.mode,
+                &own_path,
+                own_digest,
+                owner.is_some(),
+            )?;
+        }
         if unix_outer && !inherited && request.mode == SetupMode::Complete {
             let owner = owner.as_ref().context(
                 "role_admission_refused: no exact original replacement owns this operation",
@@ -3522,6 +3530,16 @@ impl Setup {
                 at_unix_ms: (self.clock)(),
             });
         }
+        if plan::removes(self.operation.kind)
+            && plan::purges(self.operation.kind, &self.operation.options)
+            && self.receipt.failure.is_none()
+        {
+            let pointer = files::pointer_path()?;
+            let authority = pointer
+                .parent()
+                .context("installation authority parent missing")?;
+            self.leave(display_path(authority), leftovers::SETUP_AUTHORITY, false);
+        }
         self.receipt.closed = true;
         self.record(SetupPhase::Complete, "closed", "")?;
         if self.receipt.failure.is_some() {
@@ -3607,10 +3625,13 @@ impl Setup {
                         || "Run the AIRK uninstaller again.".into(),
                         |(active, _)| active.unfinished_guidance(),
                     );
-                #[cfg(windows)]
                 let guidance = match transaction::Owner::observe(&files::pointer_path()?)? {
                     Some(owner) if owner.active.operation.operation_id == removal => {
-                        owner.unfinished_refusal().to_string()
+                        #[cfg(windows)]
+                        let guidance = owner.unfinished_refusal().to_string();
+                        #[cfg(unix)]
+                        let guidance = owner.unfinished_guidance();
+                        guidance
                     }
                     _ => guidance,
                 };

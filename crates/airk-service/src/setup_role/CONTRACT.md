@@ -190,6 +190,16 @@ The state root may contain setup receipts. An admitted placing operation
 resumes under its original custody and exact inventory. The inventory version
 must equal the setup executable's build.
 
+A newer Mac disk image may complete an older, admitted CLI removal. Setup
+names the exact retained request and gives the command to resume it from the
+current signed disk image. The native worker checks the original operation,
+inventory, receipt, installation snapshots and roots, and verifies the
+retained executable's owner, mode, link count and digest. Mac recovery custody
+allows deny-only ACLs. The worker verifies its own Developer ID against the
+original installation and resumes the saved deletion choice. Placement and
+new removal still require their own pinned images. Linux continues through
+the verified retained executable. Inno uses its original uninstall handoff.
+
 ### Current-format in-place replacement
 
 After settlement, startup and replacement can recreate a missing cache or log
@@ -732,7 +742,9 @@ reported and left in place while removal continues.
   and resume the exact original operation. An interruption after the running
   image is deleted cannot resume; its receipt stays open. Windows leaves the
   Inno-tracked files to the Inno uninstaller. A purge removes owned index data,
-  state, cache and logs. The state folder keeps setup receipts, and locations
+  state, cache and logs. The result and receipt name the state setup folder
+  with its receipts and the former install pointer's parent with the retained
+  ownership, history and exclusion records needed for later setup. Locations
   containing the program or pointer folder are refused. A purge requires
   explicit reset consent, registered source separation and native ownership
   of the selected index storage. External or unproved index storage and

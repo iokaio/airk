@@ -104,7 +104,11 @@ image="$work/$airk_relative"
 # Native validates canonical original custody, admitted ownership and actual roots.
 # Its scalar output is data, never shell code; the wrapper does not decode I4.
 recovery_field() {
-    "$image" __airk_role setup --operation "$resume" --recovery-field "$1" 2>"$work/setup.err"
+    "$image" __airk_role setup --operation "$resume" --recovery-field "$1" 2>"$work/setup.err" || {
+        status=$?
+        [ ! -s "$work/setup.err" ] || /bin/cat "$work/setup.err" >&2
+        return "$status"
+    }
 }
 # Command substitution removes trailing LF; a success-only suffix preserves
 # the native scalar exactly, including any suffix already present in a root.
@@ -162,11 +166,13 @@ if [ -n "$resume" ]; then
     setup_kind=$recovery_kind
     recovery_requester=$(recovery_field requested-by) || fail 'original operation requester was refused.'
     case $recovery_kind in
-        install|repair|upgrade) [ "$recovery_requester" = "dmg" ] || fail 'this request belongs to a different installer.' ;;
+        install|repair|upgrade)
+            [ "$recovery_requester" = "dmg" ] || fail 'this request belongs to a different installer.'
+            [ "$(recovery_field inventory-sha256)" = "$inventory_sha256" ] || fail 'resume requires the exact original installer payload.' ;;
         uninstall|purge) [ "$recovery_requester" = airkctl ] || fail 'removal belongs to a different native owner.' ;;
         *) fail 'unsupported original operation kind.' ;;
     esac
-    [ "$(recovery_field inventory-sha256)" = "$inventory_sha256" ] || fail 'resume requires the exact original installer payload.'
+    # Native checked the exact saved removal and authorized this signed worker.
     recovery_location program || fail 'original program custody was refused.'
     recovery_location data || fail 'original data custody was refused.'
     recovery_location state || fail 'original state custody was refused.'

@@ -1025,7 +1025,7 @@ impl Owner {
         Ok(Some(owner))
     }
 
-    fn unfinished_guidance(&self) -> String {
+    pub(super) fn unfinished_guidance(&self) -> String {
         #[cfg(windows)]
         if self.active.operation.requested_by == "inno"
             && plan::removes(self.active.operation.kind)
@@ -1049,9 +1049,14 @@ impl Owner {
             );
             let scope = saved.saved_scope();
             let id = saved.operation.operation_id;
+            let location = if super::removal_copies::newer_macos_removal(saved) {
+                " from the folder containing Install AIRK.command in the current signed AIRK disk image"
+            } else {
+                ""
+            };
             return match continuation {
                 Ok(Some(command)) => format!(
-                    "AIRK uninstall {id} is not finished. {scope} Close any open AIRK sessions, then run this command to continue the saved removal.\n{command}\nWhen it finishes successfully, run Setup again."
+                    "AIRK uninstall {id} is not finished. {scope} Close any open AIRK sessions, then run this command{location} to continue the saved removal.\n{command}\nWhen it finishes successfully, run Setup again."
                 ),
                 Ok(None) => format!(
                     "AIRK uninstall {id} is not finished. {scope} Restore the private airk-setup-{id} recovery folder under this user's temporary directory, or under {} if it was created there, then reopen Setup for the recovery command.",
