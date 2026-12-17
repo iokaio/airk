@@ -312,18 +312,20 @@ for (const page of ['Records', 'Activity']) {
           record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'brief', text: note } } },
         } });
       }
-      if (tool === 'workbench_trail_sessions') {
-        const [index] = args.index_ids;
-        return toolResult({ schema: 'airk.workbench.trail-sessions/1', index_id: index,
-          sessions: index === importer.id ? [session] : [], next_after: null, scan_limited: false });
-      }
       if (tool === 'trail_query' && args.session === session) {
         return toolResult({ schema: 'airk.workbench.trail-query/1', result: {
           status: 'found', session_id: session, index_id: importer.id, events: [event], gaps: [], next_cursor: null,
         } });
       }
     }
-    await withEditorTurns(owner, async ({ browser, user, panel }) => {
+    await withEditorTurns(owner, async ({ browser, user, panel, airkctl }) => {
+      airkctl.oneShotJson = async (argv, { input }) => {
+        assert.deepEqual(argv, ['records', 'owner']);
+        assert.deepEqual(JSON.parse(input), { action: 'trail_sessions',
+          scope: { index_id: importer.id, roots: [importer.rootId] }, query: {} });
+        return { schema: 'airk.workbench.trail-sessions/1', index_id: importer.id,
+          sessions: [session], next_after: null, scan_limited: false };
+      };
       await readyChat(user);
       await user.type(MESSAGE_BOX, msg);
       await user.press(MENU_ENTRY(page));
@@ -2054,7 +2056,12 @@ for (const agent of agentMatrix) {
           await user.see(menu + '?.value === "ask_before_editing"');
           if (!isEdit) {
             assert.ok(await browser.evaluate(menu + '.querySelector("option[value=read_only]") !== null'), 'Read only is offered beside the saved editing level');
-            await chooseMatrixOption(browser, user, menu, 'read_only');
+            if (process.platform === 'win32') {
+              // Select the final choice in the open list. Committing the intermediate
+              // editing modes triggers a native permission review on every step.
+              await user.pick(menu, 'read_only');
+              await user.see(menu + '?.value === "read_only"');
+            } else await chooseMatrixOption(browser, user, menu, 'read_only');
             const folder = PANE_MENU('Working folder');
             const nextFolder = await browser.evaluate(`[...${folder}.options].find(option => !option.disabled && option.value && option.value !== ${folder}.value)?.value`);
             if (nextFolder) await chooseMatrixOption(browser, user, folder, nextFolder);

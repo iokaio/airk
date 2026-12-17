@@ -99,6 +99,7 @@
   ],
   "activationEvents": [
     "onStartupFinished",
+    "onWebviewPanel:airk.workbench2",
     "onMcpServerDefinitionProvider:airk.collections"
   ],
   "capabilities": {

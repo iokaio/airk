@@ -14,7 +14,8 @@ const fields = (value: unknown): Record<string, unknown> =>
     value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 export async function readProjectRecords(session: AirkctlSession, message: RecordReadMessage, project: ReviewProject,
-    selection: WindowSelection, liveScope: () => unknown, current: () => boolean): Promise<WorkbenchExportPage> {
+    selection: WindowSelection, liveScope: () => unknown, current: () => boolean,
+    owner?: Pick<Airkctl, 'oneShotJson'>): Promise<WorkbenchExportPage> {
     const readable = project.members.filter(member => member.roots.length).map(member => member.id);
     const wholeProjectRead = message.args.view === 'project_list' || message.tool === 'trail_query';
     if (!current() || selection.namespace !== project.namespace || selection.expected_catalog_revision !== project.revision
@@ -22,6 +23,21 @@ export async function readProjectRecords(session: AirkctlSession, message: Recor
         || !message.indexes.every(index => readable.includes(index) && selection.index_ids.includes(index))
         || (wholeProjectRead && message.indexes.length !== readable.length)) {
         throw Error('The project folders changed. Choose a project and try again.');
+    }
+    if (message.tool === 'workbench_trail_sessions') {
+        const index = message.indexes.length === 1 ? message.indexes[0] : undefined;
+        const roots = project.members.find(member => member.id === index)?.roots.map(root => root.id);
+        if (!owner || !index || !roots?.length) throw Error('Choose a readable folder in this project to find recorded sessions.');
+        // The existing owner operation carries the selected index and its admitted roots
+        // separately from the native roster query, which accepts only `after`.
+        const query = message.args.after === undefined ? {} : { after: message.args.after };
+        const request = { name: message.tool, arguments: query };
+        const response = await owner.oneShotJson(['records', 'owner'], {
+            input: JSON.stringify({ action: 'trail_sessions', scope: { index_id: index, roots }, query }),
+            timeoutMs: 30000,
+        });
+        if (!current()) throw Error('The project folders changed. Try again.');
+        return { request, response };
     }
     const transport = new AirkctlToolSession(session, { window: true, requireWindowScope: selection }, {
         windowReadScope: () => current() ? liveScope() : undefined,

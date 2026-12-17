@@ -29,7 +29,7 @@ export interface WorkbenchNativePort {
     feedbackSubmit?(reviewId: string, duplicateRiskDigest?: string): Promise<WorkbenchFeedbackResult>;
     feedbackDiscard?(): Promise<void>;
     isClosed?(): boolean;
-    close?(): void;
+    close?(): void | Promise<void>;
 }
 export interface ComposerDraft {
     readonly permission?: PermissionReview;

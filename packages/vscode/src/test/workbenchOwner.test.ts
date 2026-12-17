@@ -133,6 +133,24 @@ test('Workbench owner reuses the W4 session and closes without ending the window
     f.session.dispose();
 });
 
+test('closing waits for the occupied I2 owner lane before dispatching Close', async t => {
+    let markRead!: (owner: FakeOwner) => void;
+    const reading = new Promise<FakeOwner>(resolve => { markRead = resolve; });
+    const f = factory((request, owner) => {
+        if ('capabilities' in request) { markRead(owner); return undefined; }
+        return hostHandler(request);
+    });
+    t.after(() => f.session.dispose());
+    const check = assert.rejects(f.client.clients(), /owner closed/i);
+    const child = await reading;
+    const closing = f.client.close();
+    assert.deepEqual(Object.keys(child.requests.at(-1)!), ['capabilities']);
+    child.reply(child.requestIds.at(-1)!, hostHandler({ capabilities: {} }));
+    await Promise.all([check, closing]);
+    assert.deepEqual(Object.keys(child.requests.at(-1)!), ['close_owner']);
+    assert.equal(child.ended, false);
+});
+
 test('Workbench owner preserves agent status separately from unavailability', async t => {
     const checked: WorkbenchClientCapability = {
         adapter_id: 'grok', adapter_version: 'acp/1', available: true, billing: 'unknown',

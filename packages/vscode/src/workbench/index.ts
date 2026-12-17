@@ -4,7 +4,7 @@ import type { WorkReadClass, WorkbenchExportPage } from '../generated/i3';
 import { AirkctlCommandError, errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { desktopFallback } from '../airkctl/features/adminOpener';
-import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
+import { WORKBENCH_VIEW_TYPE, WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
 import { roleReviews, type RoleReview } from '../workbenchRecordIntents';
 import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { chooseWorkbenchExport } from './export';
@@ -19,6 +19,7 @@ import { resultWorkbenchDestinations } from '../management/impact/resultData';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     isOpen(): boolean;
+    prepareForReload(): Promise<void>;
     open(query?: string): Promise<void>;
     openFeedback(): Promise<void>;
     addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
@@ -257,13 +258,17 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             if (scopeRefusal && current()) window.refused(scopeRefusal);
         }
     };
-    const disposable = vscode.Disposable.from(panel,
+    const serializer = vscode.window.registerWebviewPanelSerializer?.(WORKBENCH_VIEW_TYPE, {
+        deserializeWebviewPanel: restored => panel.restore(restored),
+    });
+    const disposable = vscode.Disposable.from(panel, ...(serializer ? [serializer] : []),
         vscode.commands.registerCommand('airk.workbench2.exportRecords', exportRecords),
         vscode.commands.registerCommand('airk.workbench2.open', open),
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
     return Object.assign(disposable, {
         isOpen: () => panel.isOpen(),
+        prepareForReload: () => panel.prepareForReload(),
         open: (query?: string) => panel.open(query),
         openFeedback: () => panel.openFeedback(),
         addScreenEvidence: panel.addScreenEvidence.bind(panel),

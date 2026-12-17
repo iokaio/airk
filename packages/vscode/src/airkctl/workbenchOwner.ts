@@ -98,6 +98,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private feedbackSubmitting = false;
     private feedbackClosed?: () => void;
     private readonly listener: { dispose(): void };
+    private readonly ownerRequests = new Set<Promise<WorkbenchOwnerOutcome>>();
 
     constructor(private readonly session: AirkctlSession, private readonly workingDirectory: () => string,
         private readonly requestTimeoutMs = 30_000) {
@@ -286,7 +287,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         let outcome: WorkbenchOwnerOutcome;
         try {
             if (channel !== this.channel || !channel.current()) throw invalid('The Workbench owner is unavailable.');
-            outcome = await channel.request({ send: {
+            outcome = await this.exchange(channel, { send: {
                 conversation_id: pending.conversationId, click_id: pending.clickId, packet: pending.packet,
                 adapter_id: pending.binding.adapter_id, history: pending.binding.history, turn_kind: pending.binding.turn_kind,
                 edit_mode: pending.binding.effective_edit_mode, allow_subagents: false,
@@ -439,11 +440,18 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
     private async request(channel: WorkbenchOwnerChannel, request: WorkbenchOwnerRequest, timeoutMs = this.requestTimeoutMs) {
         if (channel !== this.channel || !channel.current()) throw invalid('The Workbench owner is unavailable.');
         try {
-            const outcome = await channel.request(request, timeoutMs);
+            const outcome = await this.exchange(channel, request, timeoutMs);
             if (this.closed) throw invalid('The Workbench owner closed.');
             return accepted(outcome);
         }
         catch (error) { throw this.mapError(error); }
+    }
+    private async exchange(channel: WorkbenchOwnerChannel, request: WorkbenchOwnerRequest, timeoutMs: number): Promise<WorkbenchOwnerOutcome> {
+        const pending = channel.request(request, timeoutMs);
+        // Feedback has its own broker lane and independent settlement.
+        if ('feedback_submit' in request) return pending;
+        this.ownerRequests.add(pending);
+        try { return await pending; } finally { this.ownerRequests.delete(pending); }
     }
     private mapError(error: unknown): unknown {
         if (error instanceof RequestOversizeError) return new WorkbenchRequestTooLargeError(error.bytes, MAX_REQUEST_FRAME_BYTES);
@@ -469,17 +477,22 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         }, Math.max(100, Math.floor(leaseMs * 2 / 3)));
         this.leaseTimer.unref();
     }
-    private closeChannel(channel: WorkbenchOwnerChannel): void {
-        if (channel.current()) void channel.request({ close_owner: {} }, this.requestTimeoutMs).catch(() => {});
+    private async closeChannel(channel: WorkbenchOwnerChannel): Promise<void> {
+        if (channel.current()) await channel.request({ close_owner: {} }, this.requestTimeoutMs).catch(() => {});
     }
-    close(): void {
-        if (this.closed) return;
+    private closing?: Promise<void>;
+    close(): Promise<void> {
+        if (this.closing) return this.closing;
         this.closed = true;
         this.feedbackClosed?.();
         this.listener.dispose();
         const channel = this.channel;
         this.reset();
-        if (channel) this.closeChannel(channel);
+        // I2 admits one ordinary owner request at a time. Keep its window
+        // grant alive long enough to finish the outstanding read and close.
+        return this.closing = channel
+            ? Promise.allSettled(this.ownerRequests).then(() => this.closeChannel(channel))
+            : Promise.resolve();
     }
 }
 

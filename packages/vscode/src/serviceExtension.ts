@@ -1493,7 +1493,13 @@ export class SplitExtension implements vscode.Disposable {
 }
 
 let active: SplitExtension | undefined;
-export function deactivate(): void { active?.dispose(); active = undefined; }
+let settleWorkbench: (() => Promise<void>) | undefined;
+export async function deactivate(): Promise<void> {
+    const extension = active, settle = settleWorkbench;
+    active = undefined;
+    settleWorkbench = undefined;
+    try { await settle?.(); } finally { extension?.dispose(); }
+}
 
 export async function activate(context: vscode.ExtensionContext): Promise<{ getServerDefinitions(): Promise<vscode.McpServerDefinition[]>; whenReady(): Promise<void>; workbenchOpen(): boolean; prepareForUpdate(): Promise<void> }> {
     setNativeExecutionGate(nativeExecutionSetting);
@@ -1516,6 +1522,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         next: async step => { const command = STEP_COMMANDS[step]; if (command) await vscode.commands.executeCommand(command); },
     }, root => management.openIndexSetup(root), (id, name) => extension.rememberWorkbenchProject(id, name));
     context.subscriptions.push(workbenchVscode,management);
+    let settling: Promise<void> | undefined;
+    const settle = () => settling ??= workbenchVscode.prepareForReload();
+    settleWorkbench = settle;
     extension.setupWindowFocusChanged(vscode.window.state?.focused ?? false);
     context.subscriptions.push(registerSetupSidebar(() => extension.sidebarStatus(),
         extension.setupChanged.event, visible => extension.setSetupVisible(visible)));
@@ -1612,6 +1621,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         getServerDefinitions: async () => { await ready; return extension.provideDefinitions(); },
         whenReady: () => ready,
         workbenchOpen: () => workbenchVscode.isOpen(),
-        prepareForUpdate: async () => { extension.dispose(); },
+        prepareForUpdate: async () => { try { await settle(); } finally { extension.dispose(); } },
     };
 }

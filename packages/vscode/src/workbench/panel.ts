@@ -308,6 +308,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private feedbackGeneration = 0;
     private activityGeneration = 0;
     private native?: WorkbenchNativePort;
+    private closingNative?: Promise<void>;
     private readonly listeners: vscode.Disposable[] = [];
 
     constructor(private readonly context: vscode.ExtensionContext, private readonly deps: WorkbenchSearchDependencies) {
@@ -446,9 +447,27 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private create(): void {
-        const panel = vscode.window.createWebviewPanel(WORKBENCH2_VIEW_TYPE_CONST, 'AIRK Workbench', vscode.ViewColumn.Active, {
+        this.attach(vscode.window.createWebviewPanel(WORKBENCH_VIEW_TYPE, 'AIRK Workbench', vscode.ViewColumn.Active, {
             enableScripts: true, enableCommandUris: false, retainContextWhenHidden: true, localResourceRoots: [],
-        });
+        }));
+    }
+
+    async restore(panel: vscode.WebviewPanel): Promise<void> {
+        if (this.panel || this.disposed) { panel.dispose(); return; }
+        panel.webview.options = { enableScripts: true, enableCommandUris: false, localResourceRoots: [] };
+        // The editor owns tab restoration. No query, approval, draft or turn token is serialized.
+        this.state = { ...this.state, notices: ['Workbench reloaded. A search or turn still running was interrupted. See Activity for recorded turns.'] };
+        this.attach(panel);
+        this.send();
+        void this.prepareWindow();
+    }
+
+    async prepareForReload(): Promise<void> {
+        this.cancelRead();
+        await this.closeNative();
+    }
+
+    private attach(panel: vscode.WebviewPanel): void {
         panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
         panel.webview.html = workbenchHtml(freshNonce(), currentAppearance());
         this.panel = panel;
@@ -1433,7 +1452,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 let result: unknown;
                 switch (message.type) {
                     case 'records.read':
-                        result = await readProjectRecords(this.deps.session, message, project, selection, () => owner.retryScope(), current);
+                        result = await readProjectRecords(this.deps.session, message, project, selection,
+                            () => owner.retryScope(), current, this.deps.recordOwner);
                         break;
                     case 'records.copy':
                         if (!this.deps.recordOwner) throw Error('The record export is unavailable.');
@@ -2577,13 +2597,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private selectedScope(): import('../generated/i2').SelectedScopeObservation | undefined {
         return this.deps.host.windowScope.selectedScopeObservation();
     }
-    private closeNative(): void {
+    private closeNative(): Promise<void> | undefined {
         clearTimeout(this.permissionTimer);
         const native = this.native;
-        native?.close?.();
         this.native = this.deps.native;
+        const closing = native?.close?.();
+        if (closing) this.closingNative = closing;
+        return this.closingNative;
     }
     dispose(): void { if (this.disposed) return; this.disposed = true; this.reviewSnapshotProvider?.dispose(); this.reviewSnapshots.clear(); this.tree.clear(); this.reviews.clear(); this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.impactTools.cancel(); this.closeNative(); for (const listener of this.listeners.splice(0)) listener.dispose(); this.panel?.dispose(); this.panel = undefined; }
 }
 
-const WORKBENCH2_VIEW_TYPE_CONST = 'airk.workbench2';
+export const WORKBENCH_VIEW_TYPE = 'airk.workbench2';

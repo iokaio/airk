@@ -971,6 +971,76 @@ test('editor recipe paging reads the exact native request and keeps full-text re
     assert.equal(resultStates.length, 3);
 });
 
+test('extension reload waits for the native owner and restores Workbench with an interruption notice', async () => {
+    const f = vscodeFixture();
+    let restore: ((panel: unknown, state: unknown) => Promise<void>) | undefined;
+    Object.assign(f.stub.window, { registerWebviewPanelSerializer(view: string, serializer: {
+        deserializeWebviewPanel(panel: unknown, state: unknown): Promise<void>;
+    }) {
+        assert.equal(view, 'airk.workbench2');
+        restore = serializer.deserializeWebviewPanel.bind(serializer);
+        return new Disposable();
+    } });
+    const { api, panelApi } = loadWithVscode(f.stub);
+    let finishClose!: () => void;
+    const ownership = new Promise<void>(resolve => { finishClose = resolve; });
+    let closing = false, settled = false;
+    const native = { close() { closing = true; return ownership; } };
+    const outgoing = new panelApi.WorkbenchSearchPanel(f.context, {
+        session: f.session, host: f.host, output: { appendLine() {} }, native,
+    });
+    await outgoing.open();
+    const shutdown = outgoing.prepareForReload().then(() => { settled = true; });
+    assert.equal(closing, true);
+    assert.equal(settled, false);
+    finishClose();
+    await shutdown;
+    assert.equal(settled, true);
+    outgoing.dispose();
+
+    const incoming = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
+    assert.ok(restore, 'Workbench registers a panel serializer');
+    const restoredPanel = f.panels[0];
+    restoredPanel.visible = true;
+    await restore(restoredPanel, undefined);
+    assert.equal(incoming.isOpen(), true);
+    assert.ok(f.posted.some(row => row.state?.notices?.some((notice: string) => /interrupted.*Activity/.test(notice))));
+    incoming.dispose();
+});
+
+test('recorded sessions use the chosen folder’s native owner request under a multi-project grant', async () => {
+    const f = vscodeFixture(), { recordsApi } = loadWithVscode(f.stub);
+    const [index, other] = indexIds as [string, string];
+    const root = 'src_' + '19'.repeat(16), after = 'cd'.repeat(16);
+    const project = { id: originProject, name: 'Harbor', namespace: 'ac'.repeat(16), revision: 7, binding: 'ab'.repeat(32),
+        members: [{ id: index, name: 'Harbor', roots: [{ id: root, path: '/harbor', missing: false }] }] };
+    const grant = { namespace: project.namespace, expected_catalog_revision: project.revision,
+        index_ids: [index, other], project_ids: [originProject, 'prj_' + '20'.repeat(16)] };
+    const message = { type: 'records.read', ticket: 'ad'.repeat(16), project: project.id, scope: project.binding,
+        indexes: [index], tool: 'workbench_trail_sessions', args: { after } };
+    const roster = { schema: 'airk.workbench.trail-sessions/1', index_id: index, sessions: [after], next_after: null, scan_limited: false };
+    let current = true, requests = 0;
+    let reply!: (value: unknown) => void;
+    const arrived = new Promise<unknown>(resolve => { reply = resolve; });
+    const owner = { async oneShotJson(args: readonly string[], { input }: { input: string }) {
+        ++requests;
+        assert.deepEqual(args, ['records', 'owner']);
+        assert.deepEqual(JSON.parse(input), { action: 'trail_sessions', scope: { index_id: index, roots: [root] }, query: { after } });
+        return arrived;
+    } };
+    const read = () => Reflect.apply(recordsApi.readProjectRecords, undefined, [
+        f.session, message, project, grant, () => grant, () => current, owner,
+    ]);
+    const response = read();
+    assert.equal(requests, 1, 'the roster uses the records owner before waiting for the page');
+    reply(roster);
+    assert.deepEqual((await response).response, roster);
+    const delayed = read();
+    current = false;
+    await assert.rejects(delayed, /folders changed/);
+    assert.deepEqual(f.invocations, []);
+});
+
 test('record import retains the owner-reviewed bytes and requires a check after an uncertain apply', async () => {
     const { recordsApi } = loadWithVscode(vscodeFixture().stub);
     const imports = new recordsApi.RecordImports();

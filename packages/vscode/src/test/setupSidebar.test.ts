@@ -276,7 +276,8 @@ async function inExtension(state: AirkctlState, verify: (host: {
             },
         },
     };
-    const mockRegistration = { ...disposable(), open: async () => { workbenchOpens++; }, isOpen: () => false };
+    const mockRegistration = { ...disposable(), open: async () => { workbenchOpens++; }, isOpen: () => false,
+        prepareForReload: async () => {} };
     const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = loader._load;
     loader._load = (name, ...args) => {
