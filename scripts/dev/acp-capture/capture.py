@@ -26,26 +26,32 @@ REFERENCE = b"reference sample\n"
 NEW = b"new sample\n"
 
 
-def read_stdout(pipe, inbox):
-    total = 0
-    while line := pipe.readline(MAX_FRAME + 1):
-        total += len(line)
-        if len(line) > MAX_FRAME or total > MAX_TRAFFIC:
-            inbox.put(RuntimeError("ACP capture limit reached"))
-            return
-        inbox.put(line)
-    inbox.put(None)
-
-
 class Capture:
     def __init__(self, child, output):
         self.child = child
         self.output = output
         self.inbox = queue.Queue(maxsize=32)
+        self.trace_lock = threading.Lock()
         self.deadline = time.monotonic() + 120
         threading.Thread(
-            target=read_stdout, args=(child.stdout, self.inbox), daemon=True,
+            target=self.read_stdout, daemon=True,
         ).start()
+
+    def read_stdout(self):
+        total = 0
+        try:
+            while line := self.child.stdout.readline(MAX_FRAME + 1):
+                total += len(line)
+                if len(line) > MAX_FRAME or total > MAX_TRAFFIC:
+                    raise RuntimeError("ACP capture limit reached")
+                decoded = line.decode("utf-8").rstrip("\r\n")
+                with self.trace_lock:
+                    self.record("agent", decoded)
+                self.inbox.put(decoded)
+        except (OSError, RuntimeError, UnicodeError) as error:
+            self.inbox.put(error)
+        else:
+            self.inbox.put(None)
 
     def record(self, direction, line):
         self.output.write(json.dumps({"direction": direction, "line": line}) + "\n")
@@ -53,9 +59,10 @@ class Capture:
 
     def send(self, frame):
         line = json.dumps({"jsonrpc": "2.0", **frame}, separators=(",", ":"))
-        self.child.stdin.write((line + "\n").encode("utf-8"))
-        self.child.stdin.flush()
-        self.record("client", line)
+        with self.trace_lock:
+            self.child.stdin.write((line + "\n").encode("utf-8"))
+            self.child.stdin.flush()
+            self.record("client", line)
 
     def read(self):
         raw = self.inbox.get(timeout=max(0, self.deadline - time.monotonic()))
@@ -63,9 +70,7 @@ class Capture:
             raise raw
         if raw is None:
             return None
-        line = raw.decode("utf-8").rstrip("\r\n")
-        self.record("agent", line)
-        frame = json.loads(line)
+        frame = json.loads(raw)
         if not isinstance(frame, dict) or frame.get("jsonrpc") != "2.0":
             raise RuntimeError("Invalid ACP message")
         return frame
@@ -161,6 +166,8 @@ def run(executable, package, scratch, output, separate):
         raise RuntimeError("Use a newly created empty scratch directory")
     if any((parent / ".git").exists() for parent in (scratch, *scratch.parents)):
         raise RuntimeError("The scratch directory must be outside a Git checkout")
+    if scratch.is_relative_to(package):
+        raise RuntimeError("The scratch directory must be separate from the installed package")
     if not output.is_relative_to(REPO / "artifacts"):
         raise RuntimeError("Put the private capture under this worktree's artifacts")
     with output.open("x", encoding="utf-8", newline="\n") as report:
