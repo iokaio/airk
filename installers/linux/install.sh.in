@@ -455,7 +455,7 @@ if ! run_setup "$image"; then
     if [ "$setup_kind" != install ]; then
         fail 'AIRK could not finish the replacement. Keep the reported recovery folder and follow the message above.'
     fi
-    fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
+    fail "AIRK Service files are installed, but setup did not complete. Run $(airk_shell_quote "$program/bin/airk") service status. Keep the reported recovery folder."
 fi
 fi
 show_completion "$folder" "$completion_required"

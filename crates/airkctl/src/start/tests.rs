@@ -5,6 +5,40 @@ use sha2::{Digest, Sha256};
 
 const CASES: &str = include_str!("../../../../fixtures/split/i4/setup_active_2.json");
 
+#[test]
+fn successful_start_names_only_missing_folders_that_it_recreated() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = |name| root.join(name).to_str().unwrap().to_owned();
+    let locations = airk_core::install_record::Locations {
+        program: path("program"),
+        state: path("state"),
+        data: path("data"),
+        cache: path("cache"),
+        logs: path("logs"),
+    };
+    let state = Path::new(&locations.state);
+    let cache = Path::new(&locations.cache);
+    let logs = Path::new(&locations.logs);
+    airk_ipc::endpoint::prepare_root(state).unwrap();
+    airk_ipc::endpoint::prepare_root(logs).unwrap();
+    let before = StartFolders::observe(&locations, state);
+    let unrelated = StartFolders::observe(&locations, &root);
+    airk_ipc::endpoint::prepare_root(cache).unwrap();
+
+    let mut text = Vec::new();
+    unrelated.report(true, &mut text);
+    assert!(text.is_empty());
+    before.report(true, &mut text);
+    assert_eq!(
+        String::from_utf8(text).unwrap(),
+        format!(
+            "AIRK recreated the missing cache folder: {}\n",
+            cache.display()
+        )
+    );
+}
+
 /// An unsettled setup beside the install pointer of a private fixture folder.
 fn unfinished(folder: &Path, case: &str, kind: OperationKind, requester: &str) -> ActiveSetup {
     let cases: serde_json::Value = serde_json::from_str(CASES).unwrap();

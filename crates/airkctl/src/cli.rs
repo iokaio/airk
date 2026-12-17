@@ -3282,8 +3282,12 @@ fn start_service(cx: &mut Context, selection: Selection, runtime_dir: Option<Pat
     let control = runtime_dir
         .or(selection.control)
         .unwrap_or_else(|| PathBuf::from(&verified.record.locations.state));
+    let folders = crate::start::StartFolders::observe(&verified.record.locations, &control);
     match crate::start::start(&verified.airk, &control, VERSION) {
-        Ok(started) => print_compact(cx, &started.health),
+        Ok(started) => {
+            folders.report(started.started, cx.io.stderr);
+            print_compact(cx, &started.health)
+        }
         Err(line) => fail(cx, &line),
     }
 }
@@ -3319,8 +3323,12 @@ fn lifecycle_service(
     let Some(verified) = verified.filter(|_| action == LifecycleAction::Restart) else {
         return print_compact(cx, &stopped.accepted);
     };
+    let folders = crate::start::StartFolders::observe(&verified.record.locations, &control);
     match crate::start::start(&verified.airk, &control, VERSION) {
-        Ok(started) => print_restart_health(cx, &started.health, stopped.instance),
+        Ok(started) => {
+            folders.report(started.started, cx.io.stderr);
+            print_restart_health(cx, &started.health, stopped.instance)
+        }
         Err(line) => fail_with_outcome_check(cx, line, Some(LIFECYCLE_CHECK)),
     }
 }

@@ -407,6 +407,17 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowSetupLeftovers\(SetupOperation\);")
         self.assertNotIn("MsgBox(FinalizationError", post_install)
 
+    def test_failed_unix_install_prints_the_placed_status_command(self):
+        wrappers = (
+            ("installers/linux/install.sh.in", "$program/bin/airk"),
+            ("installers/macos/Install AIRK.command.in", "$program/$airkctl_relative"),
+        )
+        for path, cli in wrappers:
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                failure = next(line for line in text.splitlines() if "AIRK Service files are installed, but setup did not complete" in line)
+                self.assertIn(f'$(airk_shell_quote "{cli}") service status', failure)
+
     def test_unix_wrappers_display_the_native_summary_on_completion(self):
         for path in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
             with self.subTest(path=path):

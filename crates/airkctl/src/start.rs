@@ -28,6 +28,55 @@ pub struct Started {
     pub started: bool,
 }
 
+pub(crate) struct StartFolders<'a>(Vec<(&'static str, &'a Path)>);
+
+impl<'a> StartFolders<'a> {
+    pub(crate) fn observe(
+        locations: &'a airk_core::install_record::Locations,
+        control: &Path,
+    ) -> Self {
+        let installed_state = Path::new(&locations.state);
+        if control != installed_state
+            && !control.canonicalize().is_ok_and(|selected| {
+                installed_state
+                    .canonicalize()
+                    .is_ok_and(|actual| selected == actual)
+            })
+        {
+            return Self(Vec::new());
+        }
+        Self(
+            [
+                ("cache", locations.cache.as_str()),
+                ("logs", locations.logs.as_str()),
+            ]
+            .into_iter()
+            .map(|(role, path)| (role, Path::new(path)))
+            .filter(|(_, path)| {
+                std::fs::symlink_metadata(path)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            })
+            .collect(),
+        )
+    }
+
+    pub(crate) fn report(self, started: bool, output: &mut dyn std::io::Write) {
+        if started {
+            for (role, path) in self.0 {
+                if let Ok(root) = airk_process::directory::OpenedDirectory::open(path)
+                    && airk_ipc::endpoint::require_private_directory_handle(root.as_file()).is_ok()
+                {
+                    let _ = writeln!(
+                        output,
+                        "AIRK recreated the missing {role} folder: {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn failed(message: impl Into<String>) -> ErrorLine {
     ErrorLine::new(
         ExitClass::ServiceMissing,
