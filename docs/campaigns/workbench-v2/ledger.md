@@ -16188,3 +16188,5 @@ tests passed; Windows 15 wrapper tests, 189 setup-role and 12 affected native
 tests, scoped Clippy and repository checks passed. I read the diff; no
 blocker. Landed by fast-forward. Next: the 1.9.10 scored run (running), then
 one 1.9.11 build with any of its faults and the Mac recheck on the held Neo.
+
+Owner, 17 December, after the 1.9.10 scored run (55 of 60 turns used): the user-test limit is now 100 turns in total.

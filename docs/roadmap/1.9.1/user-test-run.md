@@ -41,7 +41,7 @@ Compare the project guard records around indexing in M-02 and each connection, c
 
 ## Limits for agent turns
 
-The catalog would need about 85 agent turns. This run schedules 35 turns ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). On 17 December the owner raised the limit to 60 turns in total; 41 were used through the 1.9.9 run. Where this table differs from the catalog, follow the table. The agents change surfaces between scenarios, as [Agents and surfaces](#agents-and-surfaces) shows.
+The catalog would need about 85 agent turns. This run schedules 35 turns ([decision 143](../../campaigns/workbench-v2/decisions.md), 14 December 2026). On 17 December the owner raised the limit to 60 turns in total; 41 were used through the 1.9.9 run. Later that day, with 55 used through the 1.9.10 run, the owner raised it to 100. Where this table differs from the catalog, follow the table. The agents change surfaces between scenarios, as [Agents and surfaces](#agents-and-surfaces) shows.
 
 | Scenarios | Agents | Turns |
 | --- | --- | --- |
