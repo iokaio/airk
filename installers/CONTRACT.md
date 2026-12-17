@@ -90,8 +90,11 @@ both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
 refuses before native removal or changes to PATH or tracked program files.
 The exact admitted recovery request carries its original deletion scope.
 Before a fresh removal, setup checks open CLI sessions, the sign-in entry,
-and the program folder for foreign entries. Windows also checks its user
-PATH receipt before native removal. A late PATH conflict is reported and
+and the program folder for foreign entries. After successful setup or
+uninstall, Inno removes the old AIRK Admin Start menu shortcut when its
+target, arguments and description match the original AIRK shortcut for
+that program folder. Windows also checks its user PATH receipt before
+native removal. A late PATH conflict is reported and
 the receipt is preserved while program and Windows registration cleanup
 continue.
 

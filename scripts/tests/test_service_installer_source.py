@@ -200,11 +200,15 @@ class ServiceInstallerSource(unittest.TestCase):
             text,
         )
 
-    def test_in_place_setup_retires_only_the_matching_old_shortcut(self):
+    def test_setup_and_uninstall_retire_only_the_matching_old_shortcut(self):
         text = SCRIPT.read_text(encoding="utf-8")
         cleanup = text[text.index("procedure RetirePreviousManagementShortcut"):text.index("procedure CurStepChanged")]
-        self.assertIn("if (PlacementKind = 'install') or", cleanup)
-        self.assertIn(r"FileExists(ExpandConstant('{userprograms}\AIRK Management.lnk'))", cleanup)
+        install = text[text.index("procedure CurStepChanged"):text.index("procedure CurUninstallStepChanged")]
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertNotIn("PlacementKind", cleanup)
+        self.assertNotIn("AIRK Management.lnk", cleanup)
+        self.assertIn("RetirePreviousManagementShortcut;", install)
+        self.assertIn("RetirePreviousManagementShortcut;", uninstall)
         self.assertIn(r"Previous := ExpandConstant('{userprograms}\AIRK Admin.lnk');", cleanup)
         self.assertIn(r"CompareText(Shortcut.TargetPath, ExpandConstant('{app}\bin\airk.exe')) = 0", cleanup)
         self.assertIn("Shortcut.Arguments = 'open'", cleanup)

@@ -1650,11 +1650,9 @@ var
   Previous: String;
   Shell, Shortcut: Variant;
 begin
-  { In-place setup can leave the previous icon alongside the renamed one.
-    Remove it only when its name, target, arguments and description match
-    the old Inno shortcut for this installation. }
-  if (PlacementKind = 'install') or
-    (not FileExists(ExpandConstant('{userprograms}\AIRK Management.lnk'))) then Exit;
+  { A previous installation can leave its icon after Keep or an in-place
+    update. Remove it only when its target, arguments and description
+    match the old Inno shortcut for this program folder. }
   Previous := ExpandConstant('{userprograms}\AIRK Admin.lnk');
   if not FileExists(Previous) then Exit;
   try
@@ -1935,6 +1933,7 @@ begin
         removal. Refuse here, while Abort can still preserve recovery. }
       if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then
         RaiseException('AIRK Service program cleanup did not complete.' + #13#10 + SetupFailure(Backup));
+      RetirePreviousManagementShortcut;
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
