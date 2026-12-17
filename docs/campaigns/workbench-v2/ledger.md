@@ -16192,3 +16192,19 @@ one 1.9.11 build with any of its faults and the Mac recheck on the held Neo.
 Owner, 17 December, after the 1.9.10 scored run (55 of 60 turns used): the user-test limit is now 100 turns in total.
 
 Owner, 17 December: decision 163 approved (a real agent turn on a development build before every test build). Mac order: land Windows and Linux 1.9.11 first, then build the Mac; if UT-094 fails again, the owner signs another Mac build. Minor issues stay deferred; the rerun covers only the six combinations still missing a pass.
+
+## 17 December 2026 — 1.9.11 Workbench batch landed (coordinator generation 12)
+
+Sol (`airk-191-fix-b`, report `artifacts/scored-faults2/report.md`), merged as `87ab03170`:
+- `92ab6740c` UT-096 and UT-100: VS Code no longer adds `index_ids`, `project_ids` and `response_mode` to `trail_query` and `read_work`, which deny unknown fields.
+- `24bdd2b62` UT-099: agent decisions no longer carry the startup publication. Core requires none, so the 1.9.10 change for UT-025 refused the first approval and stopped the recording, for every client.
+- `725efaed4` UT-081: Copilot sends the proposed patch in `toolCall.rawInput.diff` of its permission request, not as ACP diff content. AIRK shows it when `fileName` matches the request.
+- `cf0af213c`: store-backed recording exchanges wait 6 s, not the UI-sized limit. This covers the read-only terminal Codex turn that lost its exit; the cause is reproduced, not proven, for that one installed turn.
+
+Each fix has a regression built from the installed run's recorded data or from the authorized Copilot ACP capture (3 prompts).
+
+The decision 163 gate passed on a private development service: one edit turn per agent showed the change before Allow once and saved the approval, edit, exit and complete settlement, with equal browser, VS Code and CLI reads; a read-only terminal Codex turn saved its exit. It took 7 turns, two of them reruns after harness faults. User-test turns used: 65 of 100.
+
+I read every diff; no blocker. New Minor UT-101 (deferred with UT-092): a retired external index keeps ten scaffold files that neither the retirement nor Remove everything names.
+
+Next: Windows and Linux 1.9.11 packages, a short installed recheck, the rerun of the six combinations still missing a pass, then the Mac.
