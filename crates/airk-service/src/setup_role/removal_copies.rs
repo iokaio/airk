@@ -19,6 +19,91 @@ fn folder(pointer: &Path, operation_id: Incarnation) -> Result<PathBuf> {
         .join(format!("airk-setup-{operation_id}")))
 }
 
+#[cfg(unix)]
+pub(super) fn retained_unix_command(
+    pointer: &Path,
+    active: &ActiveSetup,
+) -> Result<Option<String>> {
+    use airk_core::install_record::{
+        MAX_SETUP_OPERATION_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
+    };
+
+    let Target::Remove { installation } = &active.target else {
+        return Ok(None);
+    };
+    let operation = &active.operation;
+    if operation.requested_by != "airkctl" || active.stage == Stage::Settled {
+        return Ok(None);
+    }
+    let durable = folder(pointer, operation.operation_id)?;
+    let temporary = std::env::temp_dir().canonicalize()?.join(
+        durable
+            .file_name()
+            .context("removal recovery folder name missing")?,
+    );
+    for folder in [durable, temporary] {
+        let custody = match OpenedDirectory::open(&folder) {
+            Ok(custody) => custody,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        airk_ipc::endpoint::require_private_directory_handle(custody.as_file())?;
+        let mut request = None;
+        for name in ["operation-request.json", "operation.json"] {
+            if let Some(bytes) =
+                private_record::read_private_at(&custody, name, MAX_SETUP_OPERATION_BYTES)?
+            {
+                ensure!(
+                    files::digest_bytes(&bytes) == active.operation_sha256
+                        && SetupOperation::decode(&bytes, active.admitted_unix_ms)
+                            .is_ok_and(|saved| saved == *operation),
+                    "retained removal request changed"
+                );
+                request.get_or_insert_with(|| folder.join(name));
+            }
+        }
+        let request = request.context("retained removal request missing")?;
+        let raw = private_record::read_private_at(&custody, INVENTORY_FILE, MAX_INVENTORY_BYTES)?
+            .context("retained removal inventory missing")?;
+        let inventory = PayloadInventory::decode(&raw, operation.payload_inventory_sha256)?;
+        let record = &installation.record;
+        let executable = &record.executables.airk;
+        ensure!(
+            inventory.version == record.version
+                && inventory.signing.as_ref() == Some(&record.signing)
+                && inventory.executables.airk == executable.path
+                && inventory
+                    .files
+                    .get(&executable.path)
+                    .is_some_and(|entry| entry.bytes == executable.bytes
+                        && entry.sha256 == executable.sha256),
+            "retained removal inventory differs from the installation"
+        );
+        let image = folder.join("recovery-program").join(&executable.path);
+        let parent =
+            OpenedDirectory::open(image.parent().context("retained service parent missing")?)?;
+        airk_ipc::endpoint::require_private_directory_handle(parent.as_file())?;
+        let source =
+            parent.open_file(image.file_name().context("retained service name missing")?)?;
+        airk_ipc::endpoint::require_private_metadata_handle(&source)?;
+        ensure!(
+            files::digest_open_file(source)? == (executable.sha256, executable.bytes),
+            "retained removal image changed"
+        );
+        let quote = |path: &Path| {
+            path.to_str()
+                .map(Setup::posix_quote)
+                .context("non-UTF-8 recovery path")
+        };
+        return Ok(Some(format!(
+            "{} __airk_role setup --operation {}",
+            quote(&image)?,
+            quote(&request)?
+        )));
+    }
+    Ok(None)
+}
+
 pub(super) fn prune(pointer: &Path, operation: &SetupOperation) -> Result<Option<Leftover>> {
     if operation.requested_by != "airkctl" || !plan::removes(operation.kind) {
         return Ok(None);

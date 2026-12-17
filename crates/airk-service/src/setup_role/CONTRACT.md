@@ -907,7 +907,11 @@ PowerShell command even if the installed service image is still present.
 This also applies to a failed or expired admitted removal whose receipt
 cannot prove it stopped before drain. Startup guidance directs the user to
 Windows Setup for that verification. The user waits for the silent uninstaller
-to finish before running Setup again. External index storage blocks purge until native retirement has
+to finish before running Setup again. On Unix, Setup verifies the retained
+CLI removal request, inventory and exact service image in the user's private
+recovery directory. It gives a shell command that runs that image with the
+original request, including a 1.9.0 request admitted before expiry. The command
+preserves the saved deletion choice and locations. External index storage blocks purge until native retirement has
 finished and its guard is clear. A retained policy registration remains in the
 complete storage census and all source overlap checks.
 

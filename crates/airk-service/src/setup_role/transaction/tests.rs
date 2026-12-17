@@ -143,7 +143,9 @@ fn keep_settlement_with_deleted_data_and_state_allows_fresh_setup() -> Result<()
         None,
         None,
         None,
-    )?.active.clone();
+    )?
+    .active
+    .clone();
     active.stage = Stage::Settled;
     active.sequence = 4;
     write(&f.pointer.with_file_name(ACTIVE_FILE), &canonical(&active))?;
@@ -156,7 +158,8 @@ fn keep_settlement_with_deleted_data_and_state_allows_fresh_setup() -> Result<()
     let mut install = f.operation.clone();
     install.options.delete_indexes = IndexDeletion::Keep;
     assert!(Owner::kept_removal(&f.pointer, &install)?.is_none());
-    Owner::observe(&f.pointer)?.context("missing settled removal")?
+    Owner::observe(&f.pointer)?
+        .context("missing settled removal")?
         .verify_settled_for_setup(&f.pointer)?;
     Ok(())
 }
@@ -1095,6 +1098,78 @@ fn failed_prepared_unix_replacement_refuses_foreign_operation_takeover() -> Resu
         );
         assert!(supersede_abandoned(&f.pointer, &next, f.operation.created_unix_ms)?.is_none());
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unfinished_legacy_unix_removal_names_the_exact_saved_image_and_request() -> Result<()> {
+    let mut f = fixture(false)?;
+    let record = &mut f.original.record;
+    record.version = "1.9.0".into();
+    record.executables.airk.sha256 = files::digest_bytes(b"old setup image");
+    record.executables.airk.bytes = b"old setup image".len() as u64;
+    f.original.pointer.record_sha256 = files::digest_bytes(&canonical(record));
+    write(&f.pointer, &canonical(&f.original.pointer))?;
+    write(
+        &Path::new(&record.locations.program).join(RECORD_FILE),
+        &canonical(record),
+    )?;
+
+    let mut removal = f.operation.clone();
+    removal.kind = OperationKind::Uninstall;
+    removal.requested_by = "airkctl".into();
+    removal.options.delete_indexes = IndexDeletion::Purge;
+    removal.acknowledgements.index_reset = true;
+    let recovery = f
+        .pointer
+        .parent()
+        .unwrap()
+        .join("removal-operations")
+        .join(format!("airk-setup-{}", removal.operation_id));
+    let executable = recovery
+        .join("recovery-program")
+        .join(&record.executables.airk.path);
+    airk_ipc::endpoint::prepare_root(executable.parent().unwrap())?;
+    write(&executable, b"old setup image")?;
+    let inventory = serde_json::to_vec(&json!({
+        "schema": "airk-service-payload/1",
+        "version": "1.9.0",
+        "channel": record.channel,
+        "target": record.target,
+        "executables": {"airk": record.executables.airk.path, "airkctl": record.executables.airkctl.path},
+        "files": {
+            &record.executables.airk.path: {"sha256": record.executables.airk.sha256, "bytes": record.executables.airk.bytes},
+            &record.executables.airkctl.path: {"sha256": record.executables.airkctl.sha256, "bytes": record.executables.airkctl.bytes},
+        },
+        "admin_assets": record.admin_assets,
+        "signing": record.signing,
+    }))?;
+    removal.payload_inventory_sha256 = files::digest_bytes(&inventory);
+    write(&recovery.join("payload-inventory.json"), &inventory)?;
+    let original = recovery.join("operation.json");
+    write(&original, &canonical(&removal))?;
+    let installed = Installed {
+        pointer: f.original.pointer,
+        record: f.original.record,
+    };
+    let owner = Owner::admit(
+        &f.pointer,
+        &removal,
+        removal.created_unix_ms,
+        Some(&installed),
+        None,
+        None,
+        None,
+    )?;
+    let command = format!(
+        "'{}' __airk_role setup --operation '{}'",
+        executable.display(),
+        original.display()
+    );
+    assert!(owner.unfinished_guidance().contains(&command));
+    write(&executable, b"changed image")?;
+    assert!(!owner.unfinished_guidance().contains(&command));
     Ok(())
 }
 

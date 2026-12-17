@@ -1000,6 +1000,30 @@ impl Owner {
                 self.active.saved_scope()
             );
         }
+        #[cfg(unix)]
+        if self.active.operation.requested_by == "airkctl"
+            && plan::removes(self.active.operation.kind)
+        {
+            let saved = &self.active;
+            let continuation = super::removal_copies::retained_unix_command(
+                &self.folder.join("current.json"),
+                saved,
+            );
+            let scope = saved.saved_scope();
+            let id = saved.operation.operation_id;
+            return match continuation {
+                Ok(Some(command)) => format!(
+                    "AIRK uninstall {id} is not finished. {scope} Close any open AIRK sessions, then run this command to continue the saved removal.\n{command}\nWhen it finishes successfully, run Setup again."
+                ),
+                Ok(None) => format!(
+                    "AIRK uninstall {id} is not finished. {scope} Restore the private airk-setup-{id} recovery folder under this user's temporary directory, or under {} if it was created there, then reopen Setup for the recovery command.",
+                    self.folder.join("removal-operations").display()
+                ),
+                Err(error) => format!(
+                    "AIRK uninstall {id} is not finished. {scope} The original recovery files could not be verified: {error:#}. Restore the original private airk-setup-{id} recovery folder before reopening Setup."
+                ),
+            };
+        }
         self.active.unfinished_guidance()
     }
 
