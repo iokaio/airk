@@ -10612,6 +10612,76 @@ mod surface_closure {
         }
     }
 
+    #[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
+    #[tokio::test]
+    async fn editor_recorded_sessions_read_metadata_and_open_under_the_same_window_grant()
+    -> Result<()> {
+        use airk_core::workbench_records::{Client, TrailEvent};
+        use airk_service::workbench_records::{RecordScope, WriteResult};
+
+        let fixture = set_scope_fixture(false)?;
+        let _service = fixture.start().await?;
+        let owner = airk_service::workbench_records::bind(&fixture.control)?;
+        let clock = pipe::clock(&fixture.control).await?;
+        let project = fixture.projects[0];
+        let mut editor = AgentParitySession::start(&fixture)?;
+        for (member, indexes) in [
+            (fixture.indexes[0], &fixture.indexes[..1]),
+            (fixture.indexes[1], &fixture.indexes[..2]),
+        ] {
+            let mut event = TrailEvent::decode(
+                include_str!(
+                    "../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl"
+                )
+                .lines()
+                .next()
+                .context("independent trail fixture")?
+                .as_bytes(),
+            )?
+            .draft();
+            event.index_id = member;
+            event.witness.client = Some(Client::Codex);
+            let session = event.session_id;
+            let observed = event.observed_at_ms;
+            assert!(matches!(
+                owner.append(&RecordScope::new(member, []), event)?,
+                WriteResult::Accepted(_)
+            ));
+
+            let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+                "index_ids":indexes,"project_ids":[project]});
+            let grant = editor.call(json!({"scope_select":{"selection":selection}}))?;
+            assert_eq!(grant["status"], "scope", "{grant}");
+            let mut query =
+                json!({"session": session, "recording_index":member, "capture":"outline"});
+            for limit in [Some(1), None] {
+                if let Some(limit) = limit {
+                    query["limit"] = json!(limit);
+                } else {
+                    query.as_object_mut().unwrap().remove("limit");
+                }
+                let response = editor.call(json!({"invoke":{
+                    "argv":["tools","call","trail_query","--args",query.to_string(),
+                        "--require-window-scope",selection.to_string(),"--output","json"],
+                    "deadline_ms":30000
+                }}))?;
+                assert_eq!(response["exit_code"], 0, "{response}");
+                let body = body(&serde_json::from_str(
+                    response["stdout"].as_str().context("I2 stdout missing")?,
+                )?)?;
+                assert_eq!(body["result"]["index_id"], json!(member));
+                assert_eq!(body["result"]["session_id"], json!(session));
+                let rows = body["result"]["events"]
+                    .as_array()
+                    .context("trail events missing")?;
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["row"]["witness"]["client"], "codex");
+                assert_eq!(rows[0]["row"]["observed_at_ms"], observed);
+            }
+        }
+        fixture.assert_sources_unchanged()
+    }
+
     #[tokio::test]
     async fn cli_scope_select_accepts_a_set_without_index_arguments() -> Result<()> {
         let fixture = set_scope_fixture(false)?;

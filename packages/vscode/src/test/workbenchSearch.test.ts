@@ -1041,6 +1041,40 @@ test('recorded sessions use the chosen folder’s native owner request under a m
     assert.deepEqual(f.invocations, []);
 });
 
+test('recorded session metadata and row opening send the chosen index as a native trail selector', async () => {
+    const f = vscodeFixture(), { recordsApi } = loadWithVscode(f.stub);
+    const [first, second] = indexIds as [string, string];
+    const session = 'cd'.repeat(16);
+    for (const indexes of [[first], [first, second]]) {
+        const chosen = indexes.at(-1)!;
+        const project = { id: originProject, name: 'Harbor', namespace: 'ac'.repeat(16), revision: 7, binding: 'ab'.repeat(32),
+            members: indexes.map((id, offset) => ({ id, name: 'Folder ' + offset,
+                roots: [{ id: 'src_' + '19'.repeat(16), path: '/folder/' + offset, missing: false }] })) };
+        const grant = { namespace: project.namespace, expected_catalog_revision: project.revision,
+            index_ids: indexes, project_ids: [project.id] };
+        const observed: unknown[] = [];
+        f.session.invoke = async (argv: readonly string[]) => {
+            assert.deepEqual(argv.slice(0, 4), ['tools', 'call', 'trail_query', '--args']);
+            assert.deepEqual(JSON.parse(argv[argv.indexOf('--require-window-scope') + 1]), grant);
+            observed.push(JSON.parse(argv[4]));
+            return { exitCode: 0, class: 'success', stdout: '{}', stderr: '' };
+        };
+        for (const limit of [1, undefined]) {
+            const args = { session, recording_index: chosen, capture: 'outline', ...(limit && { limit }) };
+            const message = { type: 'records.read', ticket: 'ad'.repeat(16), project: project.id, scope: project.binding,
+                indexes, tool: 'trail_query', args };
+            const page = await Reflect.apply(recordsApi.readProjectRecords, undefined,
+                [f.session, message, project, grant, () => grant, () => true]);
+            assert.deepEqual(page.request.arguments, args);
+        }
+        assert.deepEqual(observed, [
+            { session, recording_index: chosen, capture: 'outline', limit: 1 },
+            { session, recording_index: chosen, capture: 'outline' },
+        ]);
+    }
+});
+
+
 test('record import retains the owner-reviewed bytes and requires a check after an uncertain apply', async () => {
     const { recordsApi } = loadWithVscode(vscodeFixture().stub);
     const imports = new recordsApi.RecordImports();

@@ -42,8 +42,8 @@ export async function readProjectRecords(session: AirkctlSession, message: Recor
     const transport = new AirkctlToolSession(session, { window: true, requireWindowScope: selection }, {
         windowReadScope: () => current() ? liveScope() : undefined,
     });
-    const request = { name: message.tool, arguments: { ...message.args, index_ids: message.indexes,
-        project_ids: [project.id], response_mode: 'full' } };
+    // Scope travels in the session grant. The records owner parses only operation arguments.
+    const request = { name: message.tool, arguments: message.args };
     try {
         const response = await transport.request('tools/call', request, 30000);
         if (!current()) throw Error('The project folders changed. Try again.');
