@@ -157,15 +157,16 @@ STARTS = {
         "and awaited; exact original operation/I4 Active owner must be observed "
         "before detached removal or Inno handoff (setup/R10 contracts)",
     ("crates/airkctl/src/uninstall.rs", "spawn_inno"):
-        "external: detached C10-verified Inno uninstaller with matching finalized "
-        "EXE/DAT custody, exact admitted original operation and retained native "
-        "recovery image; returns pending, wrapper owns tracked cleanup and lease",
+        "external: detached C10-verified Inno uninstaller with exact admitted "
+        "original operation and retained native recovery image; create suspended "
+        "under finalized EXE/DAT custody and release it before the wrapper runs",
     ("crates/airkctl/src/uninstall/recovery_child.rs", "spawn_private"):
         "one-shot: verified airksvc setup Complete for the original request, or "
         "verified retained airk CLI hook cleanup after removal admission and handoff; "
         "setup observation never kills admitted effects on timeout (I2/R10)",
-    ("crates/airk-process/src/detached.rs", "spawn_detached_at"):
-        "primitive: detached Windows process start that inherits no handles",
+    ("crates/airk-process/src/detached.rs", "spawn_detached_with"):
+        "primitive: detached Windows process start that inherits no handles; "
+        "Inno callers release custody while the exact child is suspended",
     ("crates/airk-process/src/detached.rs", "spawn_detached_fixture"):
         "fixture only: Windows debug replacement service with stderr captured "
         "in its authenticated disposable installation root",
@@ -237,7 +238,7 @@ SELF = re.compile(r"\bcurrent_exe\s*\(")
 # Windows and POSIX calls, and the OS-manager invocation builder.
 START = re.compile(
     r"\bCommand::new\s*\(|\.spawn\s*\(\s*\)|\bspawn_provider\s*\(|\bProviderCommand\s*\{"
-    r"|\bnative_process::spawn\s*\(|\brun_limited\s*\(|\bspawn_detached\s*\("
+    r"|\bnative_process::spawn\s*\(|\brun_limited\s*\(|\bspawn_detached(?:_releasing)?\s*\("
     r"|\bspawn_guarded(?:_with_stderr|_io|_command|_pipe)?\s*\(|\bspawn_admitted_command\s*\("
     r"|\bCreateProcess(?:AsUser)?W\s*\("
     r"|\bShellExecute(?:Ex)?W\s*\(|\bposix_spawnp?\s*\(|\bfork\s*\(\s*\)"

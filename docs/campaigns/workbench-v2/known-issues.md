@@ -95,6 +95,10 @@ after the removal finishes successfully.
 1.9.0 paths. The source fixes need signed-package validation. A real Mac
 login still needs to verify the resident process and its restart behavior.
 
+The published 1.9.0 Linux installer can refuse with `install_file_malformed`
+after a newer purge removes folders that its retained-setup check still
+expects to find. Installing an older version after a newer one is unsupported.
+
 ### Storage quotas for new plain indexes
 
 Indexes written by the current plain index writer, all platforms. An index can grow past the configured root or collection quota. In a WSL release check, a collection with a 1,282,387-byte limit published a 9,388,032-byte index. Disk-full protection and the hard maximum index size still apply.

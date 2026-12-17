@@ -2261,6 +2261,18 @@ fn partial_installation_purge_can_retry_after_the_held_advisory_is_released() ->
     fs::create_dir(&inside)?;
     let inside = inside.join("source.txt");
     fs::write(&inside, b"inside source")?;
+    let inside_source = airk_core::service::ProjectRegistration::new(
+        inside.parent().unwrap().to_str().unwrap().into(),
+        data.join("unused-storage").to_str().unwrap().into(),
+        "inside-source".into(),
+    )?;
+    let mut registry = airk_store::service::registry::ServiceRegistry::open(
+        &control,
+        Incarnation::from_bytes([0x75; 16]),
+    )?;
+    let overlap = registry.register(&inside_source).unwrap_err();
+    assert!(format!("{overlap:#}").contains("source roots must be disjoint"));
+    drop(registry);
     let beside = f.pointer.with_file_name("management").join("original.txt");
 
     let mut options = fs::OpenOptions::new();

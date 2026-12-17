@@ -1540,6 +1540,19 @@ async fn interactive_uninstall_review_projects_the_saved_purge_from_a_keep_probe
         files::read_installation()?.is_some(),
         "review must not remove AIRK"
     );
+
+    journey.use_wrapper("saved-choice-wrong-package")?;
+    journey.request = journey.request.with_file_name("operation.json");
+    let mut mismatch = probe;
+    mismatch.payload_inventory_sha256 = files::digest_bytes(b"other package");
+    let error = journey
+        .run(
+            &mismatch,
+            SetupMode::RecoveryField(RecoveryField::MatchingInnoRemoval),
+        )
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("still owns setup"));
     Ok(())
 }
 

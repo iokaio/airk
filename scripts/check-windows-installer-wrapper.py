@@ -199,6 +199,11 @@ class Stub {
     bool matches=original!=null && SameRequestScope(value,original)
      && (removing || !File.Exists(Path.Combine(Path.GetDirectoryName(active),"setup-settled")));
     projected="";
+    if (field=="matching-inno-removal" && original!=null && IsRemoval(original) && !matches
+        && !File.Exists(Path.Combine(Path.GetDirectoryName(active),"setup-settled"))) {
+     File.WriteAllText(Path.Combine(folder,"error.txt"),"The saved uninstall still owns setup.");
+     return 96;
+    }
     if (field=="inno-removal-request") {
      if (!removing || !matches) {
       File.WriteAllText(Path.Combine(folder,"error.txt"),"The saved Inno uninstall names a different package or folders.");

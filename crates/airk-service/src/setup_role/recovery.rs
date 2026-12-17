@@ -268,6 +268,12 @@ fn matching_inno_request(
         || original.locations != incoming.locations
         || original.payload_inventory_sha256 != incoming.payload_inventory_sha256
     {
+        if confirm_existing_choice && active.stage != Stage::Settled && plan::removes(original.kind)
+        {
+            let owner =
+                transaction::Owner::observe(&pointer)?.context("original uninstall disappeared")?;
+            return Err(owner.unfinished_refusal());
+        }
         return Ok(String::new());
     }
     let folder = request

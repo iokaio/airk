@@ -73,9 +73,9 @@ current-format Inno uninstall. Native setup clears a verified original
 handoff and empty directories identified by the original verified inventory,
 without reset consent. Foreign content or missing custody blocks reuse, and
 both installer modes lead with the location or custody problem.
-Windows removes the original empty data, cache and log folders after a
-settled purge when it can verify and remove the exact directory. If the
-directories contain preserved files, the result names those files.
+A settled purge removes the verified original data, cache and log folders
+when empty. Linux and macOS also remove verified empty program directories.
+If the directories contain preserved files, the result names those files.
 The result also names the state setup folder that retains the receipts and
 program inventories used to verify the original installation and removal.
 A settled uninstall still allows a new installation after the old folders
@@ -87,13 +87,18 @@ uninstall commands point to the uninstaller named by the retained handoff.
 Native setup removes the matching EXE and DAT and reports the cleanup.
 Unrecognized files and registrations still block reuse.
 
-The Windows uninstall confirmation says the next window asks about indexes and
-settings. That window offers **Keep my indexes and settings (recommended)** and
-**Remove everything**. Silent uninstall keeps local data by default. Pass
+On a first Windows uninstall, the confirmation leads to **Keep my indexes
+and settings (recommended)** and **Remove everything**. If the uninstaller
+finds a verified saved removal, it names that saved choice and asks whether
+to continue. Silent uninstall keeps local data by default. Pass
 both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
 refuses before native removal or changes to PATH or tracked program files.
 The exact admitted recovery request carries its original deletion scope.
-Before a fresh removal, setup checks open CLI sessions, the sign-in entry,
+A CLI handoff completes native admission before it opens the verified EXE
+and DAT for launch. The CLI keeps that pair pinned through process creation,
+then releases the pins before the uninstaller starts executing. Resumes use
+the same launch. A refused CLI admission reports recovery-copy cleanup after
+the native child has exited. Before a fresh removal, setup checks open CLI sessions, the sign-in entry,
 and the program folder for foreign entries. A Windows CLI alias, its usage
 note and their ownership receipts are admitted only when their app paths,
 current installation ID and exact content match. The preflight names the

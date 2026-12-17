@@ -368,9 +368,13 @@ before disposition. A replacement is preserved. Unix uses original dirfds
 for approved tracked names and never follows renamed roots or symlinked
 ancestors. It does not claim atomic content comparison plus unlink against
 arbitrary uncooperative same-user writers; current wrappers honor the native
-transaction fence. Empty Unix program roots/directories are preserved and
-reported because no equally strong identity-bound directory removal has been
-qualified. No pathname-removal fallback invents continuity evidence.
+transaction fence. A Unix purge removes verified empty program inventory
+directories and the original empty program root. Setup retains the original
+directory handle, opens the named child relative to its protected parent,
+checks the live identity and device, and uses empty-directory removal on
+that parent. This excludes files, links and nonempty directories. The POSIX
+operation does not make an atomic identity-and-unlink claim. Unix Keep
+preserves the empty program root.
 
 A fresh Linux installer or macOS disk image can reuse the program folder
 after removal. Plan and Prepare check the entire directory tree within
@@ -612,7 +616,9 @@ reported and left in place while removal continues.
   Before placement or removal,
   every process running exactly an installed image (except this one) must
   exit by itself within 15 s (`installation_files_in_use`); nothing is
-  terminated. Re-observed until `placed` (or `login_unregistered`) is durable.
+  terminated. The refusal begins with the open program paths and process
+  numbers, asks the user to close the AIRK terminals and retry, and then
+  gives advice about VS Code and the required extension version. Re-observed until `placed` (or `login_unregistered`) is durable.
   Process observation (`legacy_processes`) counts as unobserved only a
   process that could be this user's: on Windows an `OpenProcess` denial (5,
   another account) or invalid parameter (87, exited) is not a miss, nor is a
@@ -991,11 +997,11 @@ the writer. The existing startup custody refusal remains mandatory.
 
 ## Platform placement of removal/seal helpers
 
-The removal directory-order snapshot is compiled only on Windows, alongside
-its exact-handle empty-directory cleanup consumer. All hosts still inspect
-and remove the same proven file-entry tuples and retain the original root
-identity validation. Unix preserves unsupported empty-root removal as an
-explicit leftover; a path recheck is never substituted for an atomic proof.
+All hosts remove the same verified file-entry tuples and retain the original
+root identity checks. Windows uses exact-handle disposition for empty
+directories. A Unix purge uses the protected-parent check described above.
+After settlement, purge removes verified empty data, cache and log roots.
+The result locates the retained setup receipts and inventories under state.
 
 transaction::completed_for is private Windows-only reconciliation for the
 Inno final sealer, its only production caller. Its full settled-owner, root,
