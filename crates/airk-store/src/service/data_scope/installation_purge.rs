@@ -110,6 +110,9 @@ impl PurgeScope<'_> {
                 continue;
             }
             if depth < 16
+                && child_path
+                    .to_str()
+                    .is_some_and(|text| text.len() <= 4096 && !text.chars().any(char::is_control))
                 && let Ok(child) = root.open_dir(&name)
                 && child.identity()?.0 == self.device
                 && (self

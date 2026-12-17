@@ -364,6 +364,38 @@ mod tests {
         }
         Ok((root, data, first, second))
     }
+    #[cfg(unix)]
+    #[test]
+    fn purge_preserves_uncertifiable_directory_names_and_finishes() -> Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (_root, data, control, _second) = fixture()?;
+        let namespace = Incarnation::from_bytes([1; 16]);
+        drop(super::super::registry::ServiceRegistry::open(
+            &control, namespace,
+        )?);
+        bind(&data, &control, namespace)?;
+        let unusual = [
+            b"control-\x07".as_slice(),
+            // APFS rejects non-UTF-8 names at creation.
+            #[cfg(target_os = "linux")]
+            b"invalid-\xff".as_slice(),
+        ]
+        .map(|name| data.join(std::ffi::OsStr::from_bytes(name)));
+        for folder in &unusual {
+            fs::create_dir(folder)?;
+            fs::write(folder.join("source.txt"), b"keep this")?;
+        }
+        let root = fs::File::open(&data)?;
+        let report = purge_installation_storage(&root, &data, Some(&control))?;
+        for folder in &unusual {
+            assert!(report.preserved.contains(folder), "{:?}", report.preserved);
+            assert_eq!(fs::read(folder.join("source.txt"))?, b"keep this");
+        }
+        assert!(!data.join(OWNER).exists());
+        Ok(())
+    }
+
     #[test]
     fn saved_binding_probe_is_read_only_and_never_calls_freshness_ownership_proof() -> Result<()> {
         let (_root, data, first, second) = fixture()?;
