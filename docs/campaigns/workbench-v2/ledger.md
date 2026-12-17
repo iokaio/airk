@@ -16061,3 +16061,54 @@ Known and not from this batch: the full Admin and VS Code package suites fail
 fail on the base too. They matter for the final qualification. UT-090 (no
 helper relaunch after an active-turn crash) waits. Next free issue UT-091,
 next free decision 161.
+
+## 17 December 2026 — Installed 1.9.9 rechecks and scored run (coordinator generation 12)
+
+Generation 12 (Claude Opus 5.5, session `2231d863…`) took over at 08:12 MST
+under nonce `4c66bbda…`. Driver records `fix/1.9.1-scored-run2` (5 commits
+to `77ce9311b`) landed by fast-forward. Its issues UT-091 to UT-094 are
+renumbered UT-095 to UT-098, because UT-091 to UT-094 were reserved for the
+installed findings below.
+
+Windows and Ubuntu recheck on 1.9.9 (Sol line, `airk-191-sol2/artifacts/installed-1.9.9/report.md`):
+all five steps pass; UT-077 closed; the Ubuntu login unit exits 0 with no
+restarts. The Windows `AIRK Service` root itself is not named as a leftover
+(UT-092, Minor, deferred).
+
+Mac Neo on 1.9.9 (`airk-191-sol/artifacts/installed-1.9.9-mac/report.md`,
+evidence in `~/airk-builds/private-199/test/`): the held 1.9.8 removal could
+not be finished through any command 1.9.9 offered (UT-091) and needed an
+authorized file reset. Steps 2 to 6 passed: login job stable (UT-080),
+interrupted removal resumed (UT-083), retired-index purge (UT-055), partial
+removal resumed, upgrade from 1.9.0 with missing storage (UT-053). Step 7
+found a release blocker, UT-094: a 1.9.0 uninstall stopped by an open session
+cannot be finished by 1.9.9 setup or the 1.9.0 CLI. Step 8 failed for the same
+reason; the Neo is held in that state for 1.9.10. Every complete purge kept
+`install-pointer` unnamed, and the published 1.9.0 installer then refuses to
+install (UT-093; the refusal is a known downgrade issue). The archives of
+moved leftovers are kept in the test folder; no record was deleted.
+
+Scored run on 1.9.9 (Astra, 18 Sends, six per agent; 16 munarium and 16
+settings comparisons equal): confirmed fixed UT-078, UT-079, UT-082 (two
+existing files) and UT-086. Reopened UT-025 (saved record says exit 1 after a
+settled turn) and UT-081 (Copilot approvals still lack the proposed change).
+New Majors UT-095 (project switch during a reply loses Stop), UT-096 (VS Code
+Find recorded sessions refused, then `unknown field index_ids`) and UT-097
+(window reload during a reply leaves no settlement or interruption notice);
+UT-098 is an agent quotation slip. UT-087 is closed as an agent answer.
+A-20 concurrency, new-file approval, VS Code UT-028 and owner trust remain
+unrun. Milestone 2 stays open.
+
+1.9.10 batch (decision 143's one batch): Sol `fff89586c`, `2d06bdb4a`,
+`bf1c246cb` on `17b08ec46` fix UT-094, UT-091, UT-093 (naming) and name the
+file in a purge unlink error. Cause of UT-094: the retained 1.9.0 removal
+executable is mode 0755 and recovery applied the 0600 metadata rule. Decision
+161 records the newer-Mac-worker rule. Neo: 1,151 service and 2 integration,
+801 store and 88 integration, 15 shell tests, Clippy and format. I read the
+diff; no blocker. Windows and WSL validation runs now. UT-025, UT-081 and
+UT-095 to UT-097 join the batch before build 1.9.10.
+
+Neo space: removed the obsolete build trees `private-196/{src,runtime,196.bundle}`,
+`private-197/{src,197.bundle}` and `private-198/src`, keeping logs, scripts and
+test evidence; free space rose from 26,014,980 to 40,640,432 KiB. Next free
+issue UT-099, next free decision 162.
