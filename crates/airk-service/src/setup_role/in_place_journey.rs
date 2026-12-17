@@ -323,6 +323,7 @@ fn seed_installed(
         readiness: None,
         owner: None,
         purge_control: None,
+        purged_data_root: None,
         takeover: None,
     };
     let original = seeded.candidate_image()?;
@@ -1484,6 +1485,101 @@ fn finish_with_fixture_inno(journey: &ReinstallJourney) -> Result<()> {
             )
         },
     )
+}
+
+#[tokio::test]
+async fn windows_wrapper_lifecycle_with_alias_and_mixed_index_history() -> Result<()> {
+    let fixture = fixture(false)?;
+    seed_installed(&fixture, "1.9.0", &[])?;
+    let history = transaction::tests::seed_mixed_index_history(&fixture)?;
+    let mut journey = ReinstallJourney::with_fixture(fixture)?;
+
+    for (id, kind, wrapper) in [
+        (201, OperationKind::Upgrade, "legacy-upgrade"),
+        (202, OperationKind::Repair, "same-version-repair"),
+    ] {
+        journey.use_wrapper(wrapper)?;
+        let operation = journey.operation(id, kind);
+        journey
+            .run(
+                &operation,
+                SetupMode::RecoveryField(RecoveryField::WrapperLeaseHeld),
+            )
+            .await?;
+        journey.run(&operation, SetupMode::Plan).await?;
+        journey.install(&operation).await?;
+        assert!(history.advisory.is_file() && history.management.is_dir());
+    }
+
+    journey.use_wrapper("keep-mixed-history")?;
+    let keep = journey.operation(203, OperationKind::Uninstall);
+    journey
+        .run(
+            &keep,
+            SetupMode::RecoveryField(RecoveryField::MatchingInnoRequest),
+        )
+        .await?;
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.finish_removal(&keep).await?;
+
+    journey.use_wrapper("reuse-kept-history")?;
+    let install = journey.operation(204, OperationKind::Install);
+    journey
+        .run(
+            &install,
+            SetupMode::RecoveryField(RecoveryField::WrapperLeaseHeld),
+        )
+        .await?;
+    journey.run(&install, SetupMode::Plan).await?;
+    let installed = journey.install(&install).await?;
+    assert!(history.advisory.is_file() && history.management.is_dir());
+    let root = airk_process::directory::OpenedDirectory::open(journey.program())?;
+    let home = home().context("fixture home")?;
+    let cli = journey
+        .program()
+        .join(&installed.record.executables.airkctl.path);
+    let id = installed.record.install_id;
+    shortcuts::install(&root, &home, &cli, id, "rk", |_| Ok(()))?;
+    shortcuts::write_note(&root, &home, &cli, id, Some("rk"))?;
+    drop(root);
+
+    journey.use_wrapper("purge-mixed-history")?;
+    let mut purge = journey.operation(205, OperationKind::Uninstall);
+    purge.acknowledgements.index_reset = true;
+    purge.options.delete_indexes = IndexDeletion::Purge;
+    journey
+        .run(
+            &purge,
+            SetupMode::RecoveryField(RecoveryField::MatchingInnoRequest),
+        )
+        .await?;
+    journey.run(&purge, SetupMode::Complete).await?;
+    journey.finish_removal(&purge).await?;
+    let receipt =
+        files::read_receipt(&history.control, &purge.operation_id)?.context("purge receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|item| item.item == display_path(&history.foreign))
+    );
+    assert!(!history.management.exists() && !history.advisory.exists());
+    assert!(!history.data.join("collections-1.4").exists());
+    assert_eq!(fs::read(&history.foreign)?, b"keep foreign file");
+
+    journey.use_wrapper("reuse-after-purge")?;
+    let install = journey.operation(206, OperationKind::Install);
+    journey
+        .run(
+            &install,
+            SetupMode::RecoveryField(RecoveryField::WrapperLeaseHeld),
+        )
+        .await?;
+    journey.run(&install, SetupMode::Plan).await?;
+    journey.install(&install).await?;
+    assert_eq!(fs::read(history.foreign)?, b"keep foreign file");
+    Ok(())
 }
 
 #[tokio::test]
@@ -3592,6 +3688,7 @@ async fn check_retained_unix_plan(prepared: bool) -> Result<()> {
         readiness: None,
         owner: None,
         purge_control: None,
+        purged_data_root: None,
         takeover: None,
     };
     assert!(transaction::Owner::load(&fixture.pointer, &preparation.operation)?.is_none());
@@ -3739,6 +3836,7 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         readiness: None,
         owner: None,
         purge_control: None,
+        purged_data_root: None,
         takeover: None,
     };
     for (host, requester, installer, program, executable, reason, code) in [

@@ -412,6 +412,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         readiness: None,
         owner: None,
         purge_control: None,
+        purged_data_root: None,
         takeover: None,
     };
     let blocker = setup
@@ -1424,6 +1425,7 @@ fn windows_purge_admits_a_record_with_noncanonical_control_path() -> Result<()> 
         readiness: None,
         owner: Some(owner),
         purge_control: None,
+        purged_data_root: None,
         takeover: None,
     };
     setup.bind_purge_control()?;
@@ -2115,6 +2117,89 @@ fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<(
         fs::read(source.join("private.txt"))?,
         b"preserve excluded source"
     );
+    Ok(())
+}
+
+pub(in crate::setup_role) struct MixedIndexHistory {
+    pub control: PathBuf,
+    pub data: PathBuf,
+    pub advisory: PathBuf,
+    pub management: PathBuf,
+    pub foreign: PathBuf,
+}
+
+pub(in crate::setup_role) fn seed_mixed_index_history(f: &Fixture) -> Result<MixedIndexHistory> {
+    use airk_core::service::ProjectRegistration;
+    use airk_store::service::{collection::Collection, data_scope, registry::ServiceRegistry};
+
+    let locations = &f.original.record.locations;
+    let control = data_scope::canonical_location(Path::new(&locations.state))?;
+    let data = data_scope::canonical_location(Path::new(&locations.data))?;
+    let namespace = Incarnation::from_bytes([0x75; 16]);
+    let mut registry = ServiceRegistry::open(&control, namespace)?;
+    let install = |registry: &mut ServiceRegistry, storage: &Path, name: &str| {
+        let source = data_scope::canonical_location(&f.pointer.with_file_name(name))?;
+        fs::create_dir(&source)?;
+        fs::write(source.join("original.txt"), b"keep source")?;
+        let registration = ProjectRegistration::new(
+            source.to_str().unwrap().into(),
+            storage.to_str().unwrap().into(),
+            name.into(),
+        )?;
+        registry.register(&registration)?;
+        let mut lease = airk_store::service::ProjectLease::acquire(&control, registration.binding)?;
+        registry.admit_worker(&mut lease)?;
+        registry.record_watch_roots(&lease, &[])?;
+        data_scope::bind(storage, &control, namespace)?;
+        let collection = Collection::initialize(storage, &registration.root, name, namespace)?;
+        let store = collection.selected_store()?;
+        drop(store.lock()?);
+        Ok::<_, anyhow::Error>(())
+    };
+    install(&mut registry, &data, "cli")?;
+    let advisory = data.join("collections-1.4/.writer-locks/retired");
+    fs::write(&advisory, b"")?;
+    let management = data.join("management");
+    install(&mut registry, &management, "management")?;
+    let foreign = data.join("from-somewhere-else.txt");
+    fs::write(&foreign, b"keep foreign file")?;
+    Ok(MixedIndexHistory {
+        control,
+        data,
+        advisory,
+        management,
+        foreign,
+    })
+}
+
+#[test]
+fn purge_admits_a_cli_store_with_retired_advisories_and_management_storage() -> Result<()> {
+    use airk_store::service::data_scope;
+    let f = fixture(false)?;
+    let MixedIndexHistory {
+        control,
+        data,
+        advisory,
+        management,
+        foreign,
+    } = seed_mixed_index_history(&f)?;
+    super::super::Setup::validate_purge_locations(&f.original.record.locations, Some(&control))?;
+    assert!(advisory.is_file(), "preflight removed the advisory");
+    assert_eq!(fs::read(&foreign)?, b"keep foreign file");
+    let pin = OpenedDirectory::open(&data)?;
+    let report = data_scope::purge_installation_storage(pin.as_file(), &data, Some(&control))?;
+    assert!(report.removed > 0);
+    assert_eq!(report.preserved, [foreign.clone()]);
+    assert!(!advisory.exists());
+    assert!(!management.exists());
+    assert!(!data.join("collections-1.4").exists());
+    assert_eq!(fs::read(foreign)?, b"keep foreign file");
+    for name in ["cli", "management"] {
+        assert_eq!(
+            fs::read(f.pointer.with_file_name(name).join("original.txt"))?,
+            b"keep source"
+        );
+    }
     Ok(())
 }
 

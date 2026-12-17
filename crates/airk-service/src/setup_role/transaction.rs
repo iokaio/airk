@@ -804,6 +804,33 @@ pub(super) struct Owner {
     held: Vec<OpenedDirectory>,
 }
 
+/// The original settled purge can leave unrelated files in its bound data
+/// directory. The next install can use that directory without adopting them.
+pub(super) fn purged_data_root(
+    pointer: &Path,
+    operation: &SetupOperation,
+) -> Result<Option<RootIdentity>> {
+    if operation.kind != airk_core::install_record::OperationKind::Install
+        || optional(pointer, MAX_POINTER_BYTES)?.is_some()
+    {
+        return Ok(None);
+    }
+    let Some(owner) = Owner::observe_where(pointer, |active| {
+        active.stage == Stage::Settled
+            && matches!(active.target, Target::Remove { .. })
+            && plan::purges(active.operation.kind, &active.operation.options)
+            && active.operation.locations.data == operation.locations.data
+    })?
+    else {
+        return Ok(None);
+    };
+    owner.verify_settled_for_setup(pointer)?;
+    Ok(match &owner.active.selected_roots.data.initial {
+        RootObservation::Present { identity } => Some(identity.clone()),
+        RootObservation::Absent => None,
+    })
+}
+
 fn settled_keep_data_absent(active: &ActiveSetup) -> Result<bool> {
     let locations = &active.operation.locations;
     Ok(active.kept_installation().is_some()

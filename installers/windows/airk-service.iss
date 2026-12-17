@@ -1934,6 +1934,16 @@ begin
       if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then
         RaiseException('AIRK Service program cleanup did not complete.' + #13#10 + SetupFailure(Backup));
       RetirePreviousManagementShortcut;
+      if UninstallSilent then begin
+        Saved := ReadSetupNotice(ExtractFileDir(Backup) + '\leftovers-summary.txt');
+        if Saved <> '' then Log(Saved);
+      end else begin
+        try
+          ShowSetupLeftovers(Backup);
+        except
+          Log('AIRK could not show the uninstall report: ' + GetExceptionMessage);
+        end;
+      end;
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except

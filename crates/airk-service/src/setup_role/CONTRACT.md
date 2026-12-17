@@ -915,8 +915,13 @@ preserves the saved deletion choice and locations. On Unix the CLI waits for
 native removal, verifies its successful receipt and reports failure with a
 nonzero exit. Windows dispatches the removal in the background and names
 the receipt to check. External index storage blocks purge until native retirement has
-finished and its guard is clear. A retained policy registration remains in the
-complete storage census and all source overlap checks.
+finished and its guard is clear. A retained policy registration remains in
+all source overlap checks. Within the admitted data root, Remove everything
+retires storage with a saved owner for the same catalog namespace and removes
+empty, regular writer advisories with valid collection names, including those
+left by retired indexes. Unproved entries remain in place and the result lists
+their paths. Setup can reuse the same verified data-directory object after a
+settled purge. It opens a fresh catalog and leaves the unproved files alone.
 
 Windows Inno calls `--finish-inno-removal` before committing its tracked
 cleanup. Inno 6.7.1 can release its launching uninstaller with success

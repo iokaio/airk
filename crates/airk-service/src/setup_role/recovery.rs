@@ -191,6 +191,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         readiness: None,
         owner,
         purge_control: None,
+        purged_data_root: None,
         takeover: None,
         receipt,
     })

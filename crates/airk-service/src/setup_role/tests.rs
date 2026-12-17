@@ -1226,6 +1226,7 @@ mod unix_reinstall {
             readiness: None,
             owner: None,
             purge_control: None,
+            purged_data_root: None,
             takeover: None,
         })
     }

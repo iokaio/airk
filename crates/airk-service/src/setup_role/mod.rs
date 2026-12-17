@@ -536,6 +536,11 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     } else {
         None
     };
+    let purged_data_root = if predecessor.is_none() {
+        transaction::purged_data_root(&pointer_path, &operation)?
+    } else {
+        None
+    };
     let adopting_active = kept
         .as_ref()
         .is_some_and(transaction::KeptRemoval::is_active);
@@ -657,6 +662,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         readiness: None,
         owner,
         purge_control: None,
+        purged_data_root,
         takeover,
     };
     if matches!(
@@ -1317,6 +1323,8 @@ struct Setup {
     owner: Option<transaction::Owner>,
     /// Canonical state directory bound to the admitted purge operation's pinned root.
     purge_control: Option<PathBuf>,
+    /// Prior purge authority for reusing this exact data-directory object.
+    purged_data_root: Option<airk_core::install_record::setup_recovery::RootIdentity>,
     /// An abandoned owner of another operation this setup takes over (Plan:
     /// what would be taken over).
     takeover: Option<transaction::Abandoned>,
@@ -1579,6 +1587,13 @@ impl Setup {
             }
             let acceptable = match role {
                 "data" | "state" | "cache" | "logs" if adopting_kept_data => true,
+                "data" if self.purged_data_root.is_some() => {
+                    let live = airk_process::directory::OpenedDirectory::open(&path)?;
+                    self.purged_data_root.as_ref().is_some_and(|original| {
+                        transaction::native(&live)
+                            .is_ok_and(|identity| original.matches_live(&identity))
+                    })
+                }
                 "program" if reusable_program => true,
                 // Placed files are this payload's; nothing else may be there.
                 "program"
@@ -2973,21 +2988,14 @@ impl Setup {
         control: Option<&Path>,
     ) -> Result<()> {
         use airk_host::user_paths::canonical_location;
-        use airk_store::service::{data_scope, registry::ServiceRegistry};
+        use airk_store::service::registry::ServiceRegistry;
 
         let data = Path::new(&install_locations.data);
         let state = match control {
             Some(state) if state.join("service-1.4.sqlite3").try_exists()? => state,
-            _ => {
-                ensure!(
-                    files::absent_or_empty(data)?,
-                    "purge_refused: index storage has no completed catalog ownership proof"
-                );
-                return Ok(());
-            }
+            _ => return Ok(()),
         };
         let registry = ServiceRegistry::open_saved(state)?;
-        let namespace = registry.incarnation()?;
         let registrations = registry
             .bindings()?
             .into_iter()
@@ -3008,7 +3016,6 @@ impl Setup {
             })
             .collect::<Result<Vec<_>>>()?;
         let data = canonical_location(data)?;
-        let mut storage_roots = std::collections::BTreeSet::new();
         for registration in &registrations {
             let storage = canonical_location(Path::new(&registration.data_root))?;
             let external = !storage.starts_with(&data);
@@ -3042,9 +3049,6 @@ impl Setup {
                     display_path(&storage)
                 );
             }
-            if !external && storage.try_exists()? {
-                storage_roots.insert(storage);
-            }
             for source in registry.retained_source_roots(registration.binding)? {
                 let source = canonical_location(Path::new(&source))?;
                 ensure!(
@@ -3055,28 +3059,6 @@ impl Setup {
                     "purge_refused: a registered source overlaps an installation location: {}",
                     display_path(&source)
                 );
-            }
-        }
-        if !files::absent_or_empty(&data)? {
-            if !storage_roots.contains(&data) {
-                for entry in std::fs::read_dir(&data)? {
-                    let entry = entry?;
-                    let path = entry.path();
-                    files::no_links(&path)?;
-                    ensure!(
-                        storage_roots.contains(&path),
-                        "purge_refused: unproved index storage was preserved: {}",
-                        display_path(&path)
-                    );
-                }
-            }
-            for storage in storage_roots {
-                data_scope::validate_clean_break_storage(
-                    &storage,
-                    state,
-                    namespace,
-                    &registrations,
-                )?;
             }
         }
         Ok(())
@@ -3143,12 +3125,44 @@ impl Setup {
                         }
                     }
                 }
-                let keep = if role == "state" {
-                    &["setup"][..]
+                if role == "data" {
+                    let data = airk_host::user_paths::canonical_location(Path::new(location))?;
+                    for path in &protected {
+                        let path = airk_host::user_paths::canonical_location(path)?;
+                        ensure!(
+                            !path.starts_with(&data),
+                            "purge_refused: {} contains {}",
+                            display_path(&data),
+                            display_path(&path)
+                        );
+                    }
+                    let control = match self.purge_control.as_deref() {
+                        Some(control) if control.join("service-1.4.sqlite3").try_exists()? => {
+                            Some(control)
+                        }
+                        _ => None,
+                    };
+                    let report = airk_store::service::data_scope::purge_installation_storage(
+                        held.as_file(),
+                        &data,
+                        control,
+                    )?;
+                    removed += report.removed;
+                    for path in report.preserved {
+                        self.leave(
+                            display_path(&path),
+                            "index storage or file ownership could not be proved; preserved",
+                            false,
+                        );
+                    }
                 } else {
-                    &[][..]
-                };
-                removed += effects::purge_held(&held, Path::new(location), &protected, keep)?;
+                    let keep = if role == "state" {
+                        &["setup"][..]
+                    } else {
+                        &[][..]
+                    };
+                    removed += effects::purge_held(&held, Path::new(location), &protected, keep)?;
+                }
             }
         }
         self.owner

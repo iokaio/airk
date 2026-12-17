@@ -17,7 +17,11 @@ const MAX_BYTES: u64 = 16384;
 
 pub use crate::store_fs::canonical_location;
 
+#[cfg(any(unix, windows))]
+mod installation_purge;
 mod setup;
+#[cfg(any(unix, windows))]
+pub use installation_purge::{InstallationStoragePurge, purge_installation_storage};
 #[cfg(any(unix, windows))]
 pub(crate) use setup::bound_from_existing_setup;
 pub(crate) use setup::initial_owner_bytes;

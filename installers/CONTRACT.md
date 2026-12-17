@@ -101,8 +101,9 @@ native removal. A late PATH conflict is reported and
 the receipt is preserved while program and Windows registration cleanup
 continue.
 
-Setup publishes a fresh install ID. Setup started after a purge uses an empty
-catalog. After a keep-data uninstall, Windows Setup and portable setup can
+Setup publishes a fresh install ID. Remove everything reports any unproved
+index storage left within the old data folder. Setup can use the same verified
+folder with an empty catalog. After a keep-data uninstall, Windows Setup and portable setup can
 reuse the selected kept data, state, cache and logs roots. Native setup
 validates the removal receipt, existing native formats and root identities
 before using the stored catalog and index publications without reindexing.
