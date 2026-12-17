@@ -1662,22 +1662,47 @@ impl Owner {
             let pin = self
                 .pinned_root("program")?
                 .context("original program root missing")?;
-            let expected = pin.identity()?;
-            let parent = OpenedDirectory::open(path.parent().context("program parent missing")?)?;
-            let mut retained = Vec::new();
-            for held in &self.held {
-                if held.identity()? != expected {
-                    retained.push(held.clone());
-                }
-            }
-            self.held = retained;
-            drop(pin);
-            parent.remove_child_if_matches(
-                path.file_name().context("program name missing")?,
-                expected,
-            )?;
-            Ok(())
+            self.remove_bound_empty_directory(path, pin)
         }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn remove_empty_purged_root(&mut self, role: &str, path: &Path) -> Result<()> {
+        ensure!(
+            self.active.stage == Stage::Settled
+                && matches!(self.active.target, Target::Remove { .. })
+                && plan::purges(self.active.operation.kind, &self.active.operation.options)
+                && matches!(role, "data" | "cache" | "logs")
+                && plan::roles(&self.active.operation.locations)
+                    .iter()
+                    .any(|(name, selected)| *name == role && selected == path),
+            "setup_owner_refused: empty folder cleanup requires the settled purge"
+        );
+        if let Some(pin) = self.pinned_root(role)?
+            && std::fs::read_dir(path)?.next().transpose()?.is_none()
+        {
+            self.remove_bound_empty_directory(path, pin)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn remove_bound_empty_directory(&mut self, path: &Path, pin: OpenedDirectory) -> Result<()> {
+        let expected = pin.identity()?;
+        let parent = OpenedDirectory::open(path.parent().context("directory parent missing")?)?;
+        let mut retained = Vec::new();
+        for held in &self.held {
+            if held.identity()? != expected {
+                retained.push(held.clone());
+            }
+        }
+        self.held = retained;
+        drop(pin);
+        parent.remove_child_if_matches(
+            path.file_name().context("directory name missing")?,
+            expected,
+        )?;
+        Ok(())
     }
 
     pub fn settle(&mut self, receipt: &SetupReceipt) -> Result<()> {

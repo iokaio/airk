@@ -1104,6 +1104,10 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         // Report publication follows settlement so a diagnostic failure cannot
         // rewrite the completed native transaction as a failed one.
         if setup.receipt.failure.is_none() {
+            #[cfg(windows)]
+            if removing && plan::purges(setup.operation.kind, &setup.operation.options) {
+                setup.retire_empty_purge_roots()?;
+            }
             if removing
                 && setup
                     .owner
@@ -3169,6 +3173,11 @@ impl Setup {
             .as_mut()
             .context("setup owner missing")?
             .revalidate()?;
+        self.leave(
+            display_path(&self.state().join("setup")),
+            "AIRK kept the receipts and retained inventories used to verify setup and removal",
+            false,
+        );
         self.record(
             SetupPhase::DataPurged,
             "purged",
@@ -3355,6 +3364,44 @@ impl Setup {
             context.install_id,
             intent.alias.as_deref(),
         )
+    }
+
+    #[cfg(windows)]
+    fn retire_empty_purge_roots(&mut self) -> Result<()> {
+        let retained = self.operation.locations.clone();
+        let mut report_changed = false;
+        for (role, location) in [
+            ("data", &retained.data),
+            ("cache", &retained.cache),
+            ("logs", &retained.logs),
+        ] {
+            let path = Path::new(location);
+            if self
+                .receipt
+                .leftovers
+                .iter()
+                .any(|item| item.item == *location)
+            {
+                continue;
+            }
+            if let Err(error) = self
+                .owner
+                .as_mut()
+                .context("purge owner missing")?
+                .remove_empty_purged_root(role, path)
+            {
+                report_changed = true;
+                self.leave(
+                    display_path(path),
+                    format!("could not remove the empty {role} folder: {error:#}"),
+                    false,
+                );
+            }
+        }
+        if report_changed {
+            self.save_receipt()?;
+        }
+        Ok(())
     }
 
     fn close(&mut self) -> Result<()> {

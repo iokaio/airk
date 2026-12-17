@@ -4264,6 +4264,44 @@ async fn check_folder_starting_state(role: &str, remake: bool, expected: &str) -
     Ok(())
 }
 
+#[tokio::test]
+async fn settled_windows_purge_retires_empty_roots_and_names_setup_custody() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(231, OperationKind::Install))
+        .await?;
+    let purge = journey.purge(232).await?;
+    journey.finish_removal(&purge).await?;
+    for location in [
+        &purge.locations.data,
+        &purge.locations.cache,
+        &purge.locations.logs,
+    ] {
+        assert!(
+            !Path::new(location).try_exists()?,
+            "empty purge root remains: {location}"
+        );
+    }
+    let state = Path::new(&purge.locations.state);
+    let receipt =
+        files::read_receipt(state, &purge.operation_id)?.context("purge receipt missing")?;
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|item| item.item == display_path(&state.join("setup"))
+                && item.reason.contains("verify setup"))
+    );
+    assert!(
+        transaction::Owner::settled_inno_removal(
+            &journey.fixture.pointer,
+            &purge.locations.program
+        )?
+        .is_some()
+    );
+    Ok(())
+}
+
 async fn check_setup_after_removed_roots(purge: bool) -> Result<()> {
     let journey = ReinstallJourney::new()?;
     journey
