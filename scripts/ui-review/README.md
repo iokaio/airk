@@ -346,3 +346,22 @@ returns an enabled snapshot. In the launcher's cleanup, call
 and the exact owned scratch root. The driver compares delivery to the native
 export without logging the user's prior clipboard, and the launcher
 restores plain text only if it still sees the fixture export.
+
+## Owner-authorized real-turn gate
+
+Use this Windows development gate when a real subscription turn is authorized. The native I4 runner stages its own debug client, service, state, catalog, loopback port and test project outside Git. The project contains only gate.txt and reference.txt. The fixture cannot select the installed AIRK. It ends the service and removes the fixture after each run. Code and Chromium run in their own profiles. The native debug console companion uses real installed agents only in the explicitly selected gate with verified private vendor profiles. All other fixture modes keep their existing behavior.
+
+Build the CLI companion and combined_reads runner with the test-i4-fixture feature, using the normal checked Cargo target. Compile the extension using its maintained Node compile command. Take the runner executable path from Cargo's JSON artifact output. The paired service is the airksvc.exe built by that runner.
+
+    cargo build -p airkctl --example i4_console --features test-i4-fixture --locked --offline --timings
+    cargo test -p airk-cli --test combined_reads --features test-i4-fixture --locked --offline --timings --no-run --message-format=json
+
+Use the verified human's private source-scratch child and a fresh receipt path under ignored artifacts. Pass the installed Playwright Chromium executable, not the system default browser. Invoke from the checked Windows shell with an independently verified human SID.
+
+    scripts/ui-review/invoke-real-turn-gate.ps1 -Agent claude -Runner <combined_reads.exe> -Client <i4_console.exe> -Service <airksvc.exe> -Chromium <playwright-chromium.exe> -Code <Code.exe> -Scratch <private-scratch-child> -Receipt <private-absolute-receipt.json> -HumanSid <human-SID>
+
+Without -Send, the browser stops at the outgoing preview. With -Send, the three browser cases are claude, codex and copilot; the terminal case is codex-console and needs -Send. A .send marker records each attempt before Send. Run each case once using the same receipt directory and distinct paths, then compare the receipts. Use -HarnessRetest only for an authorized harness retest. It also has its own path and counts toward the assignment's turn budget. Commands fail if a review or saved result is incomplete. No signed package is built here.
+
+The gate uses the signed-in subscription and a private per-run copy of the required Claude or Codex subscription credentials. It selects Haiku for Claude, a small available Codex model at low effort, and the native MAI Code 2 flag for Copilot. Use -CodexModel when the default is unavailable for the subscription. The real profile settings are read only to compare hashes, and the native gate removes vendor credential environment variables. The live review and native read receipts contain the inert proposed edit and private diagnostic information; keep them out of Git.
+
+For each edit, the gate verifies the target and proposed new text before Allow once, then checks the actual file, recorded permission prompt and answer, exit, recorded file change and complete coverage. It compares the complete returned rows from Browser Activity, the scoped Code extension host read and the CLI. The read-only console leg verifies successful process settlement, the saved exit and unchanged files; it has no writable coverage to report.

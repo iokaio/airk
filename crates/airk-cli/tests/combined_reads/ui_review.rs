@@ -9,7 +9,8 @@ use std::os::windows::process::CommandExt;
 fn capture_ui_review() -> Result<()> {
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select the review Node runtime")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (install, fixture) = review_fixture(None)?;
+    let real_turn = std::env::var("AIRK_VERIFY_REAL_TURN").ok();
+    let (install, fixture) = review_fixture_for(None, real_turn.is_some())?;
     let service = install.start()?;
     let capture = (|| -> Result<()> {
         let installed = service.installation();
@@ -27,9 +28,19 @@ fn capture_ui_review() -> Result<()> {
         )
         .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
         let mut driver = fixture_child_command(node);
+        if let Some(agent) = &real_turn {
+            ensure!(
+                matches!(
+                    agent.as_str(),
+                    "claude" | "codex" | "copilot" | "codex-console"
+                ),
+                "invalid real-turn gate agent"
+            );
+            driver.env("AIRK_VERIFY_GATE_INDEX", fixture.indexes[2].to_string());
+        }
         let editor_activity = std::env::var("AIRK_WORKBENCH_SWEEP")
             .is_ok_and(|modes| modes.split(',').any(|mode| mode == "activity"));
-        if host_controls || editor_activity {
+        if real_turn.is_none() && (host_controls || editor_activity) {
             use airk_core::workbench_records::{Client, Gap, GapKind, TrailEvent};
             use airk_service::workbench_records::{RecordScope, WriteResult, bind};
             let owner = bind(&installed.control)?;
@@ -248,12 +259,19 @@ fn decision_80_real_full_access_acp() -> Result<()> {
 }
 
 fn review_fixture(client: Option<std::ffi::OsString>) -> Result<(I4Fixture, Fixture)> {
+    review_fixture_for(client, false)
+}
+
+fn review_fixture_for(
+    client: Option<std::ffi::OsString>,
+    real_turn_source: bool,
+) -> Result<(I4Fixture, Fixture)> {
     let client = client
         .or_else(|| std::env::var_os("AIRK_TEST_I4_AIRKCTL"))
         .context("select the matching CLI")?;
     let mut install =
         I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
-    let fixture = Fixture::prepare_topology(
+    let fixture = Fixture::prepare_review_topology(
         RuntimeTopology {
             dedicated_is_indexed: true,
             count: 3,
@@ -264,6 +282,7 @@ fn review_fixture(client: Option<std::ffi::OsString>) -> Result<(I4Fixture, Fixt
             agent_code: true,
         },
         Some((&install.airk, &install.control)),
+        real_turn_source,
     )?;
     install.set_source_git_owner(fixture.owner.path());
     // The console picker opens the selected project's defaults on F2.

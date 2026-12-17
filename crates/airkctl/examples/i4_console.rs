@@ -29,7 +29,31 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
         (root.starts_with(&temporary) || temporary == root.join("tmp")) && root.ends_with("i4"),
         "the console fixture requires a disposable I4 installation under the test TEMP"
     );
-    let live_acp = airkctl::capture_i4_console_live_acp()?;
+    let real_turn = std::env::var_os("AIRK_VERIFY_I4_REAL_VENDOR").as_deref() == Some("1".as_ref());
+    if real_turn {
+        let private = root.join("gate-profile");
+        for profile in [
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "COPILOT_HOME",
+        ] {
+            let path = std::env::var_os(profile).with_context(|| format!("missing {profile}"))?;
+            let path = Path::new(&path).canonicalize()?;
+            ensure!(
+                path.starts_with(&private),
+                "{profile} is outside the disposable vendor profile"
+            );
+            airk_ipc::endpoint::require_existing_root(&path)?;
+        }
+    }
+    let live_acp = if real_turn {
+        None
+    } else {
+        airkctl::capture_i4_console_live_acp()?
+    };
     let root = airk_process::user_folders::select_i4_fixture_root(root, |root| {
         let pointer = root.join("install-pointer/current.json");
         let Discovery::Verified(pair) = read(&pointer, |signing, images| {
@@ -48,6 +72,19 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
     })?;
     let profile = root.join("tmp").canonicalize()?;
     let mut argv: Vec<_> = std::env::args_os().collect();
+    if real_turn && argv.get(1).is_some_and(|arg| arg == "--test-browser-entry") {
+        ensure!(
+            matches!(&argv[2..], [command, web, project, _, runtime, state]
+                if command == "workbench" && web == "--web" && project == "--project"
+                    && runtime == "--service-runtime-dir" && Path::new(state).canonicalize().ok().as_ref() == Some(&root.join("state").canonicalize()?)),
+            "the real browser turn requires the verified fixture control"
+        );
+        ensure!(
+            airkctl::admin::enable_fixture_browser_entry(),
+            "the private browser entry requires a pipe"
+        );
+        argv.remove(1);
+    }
     let held = argv
         .get(1)
         .is_some_and(|arg| arg == "--fixture-hold-interrupt");
@@ -104,7 +141,9 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
             )
         },
         || -> anyhow::Result<std::process::ExitCode> {
-            airkctl::bind_i4_console_fixture_vendor(live_acp)?;
+            if !real_turn {
+                airkctl::bind_i4_console_fixture_vendor(live_acp)?;
+            }
             let mut io = airkctl::cli::Io {
                 stdin: &mut std::io::stdin(),
                 stdout: &mut std::io::stdout().lock(),

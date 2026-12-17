@@ -175,7 +175,10 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         }
       };
       if (modes.has('activity')) await check('Open a native recorded session with its agent and date', async () => {
-        const session = process.env.AIRK_HOST_CONTROL_TRAIL_SESSION;
+        const gateSession = process.env.AIRK_VERIFY_GATE_SESSION;
+        const session = gateSession ?? process.env.AIRK_HOST_CONTROL_TRAIL_SESSION;
+        const agent = process.env.AIRK_VERIFY_TRAIL_AGENT ?? 'Codex';
+        assert.ok(['Codex', 'Claude Code', 'GitHub Copilot'].includes(agent));
         assert.match(session, /^[a-f0-9]{32}$/);
         const started = Number(process.env.AIRK_VERIFY_TRAIL_STARTED_MS);
         assert.ok(Number.isSafeInteger(started) && started > 0);
@@ -185,12 +188,16 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         await click(exact('main button', 'Find recorded sessions'));
         const roster = one('table[aria-label="Recorded sessions"]');
         const date = 'new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(' + started + ')';
-        await visible(roster + '?.innerText.includes("Codex") && ' + roster + '?.innerText.includes(' + date + ')',
+        await visible(roster + '?.innerText.includes(' + q(agent) + ') && ' + roster + '?.innerText.includes(' + date + ')',
           'native first event agent and date');
         await click(exact('table[aria-label="Recorded sessions"] button', 'Session 1'));
         await visible(one('[aria-label="Activity timeline"]') + '?.innerText.includes("Command started")',
           'native recorded session activity');
-        checks.push({ control: 'Open a native recorded session with its agent and date', session });
+        const native = gateSession ? JSON.parse(await until(
+          () => readFile(join(batch, 'native-trail.json'), 'utf8').catch(cause => {
+            if (cause.code !== 'ENOENT') throw cause;
+          }), 'native editor trail receipt', 10000)) : undefined;
+        checks.push({ control: 'Open a native recorded session with its agent and date', session, agent, native });
       });
       await verifyEditorControls(modes, { ui, observe, click, fill, visible, until, check, receipt: checks });
       if (checks.some(check => check.error)) throw Error('The Code Workbench control sweep recorded failed operations.');
