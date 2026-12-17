@@ -169,7 +169,10 @@ recovery_location() {
 }
 
 lease_wrapper() {
-    held=$("$image" __airk_role setup --operation "$1" --recovery-field wrapper-lease-held 2>"$work/setup.err") || fail 'the original wrapper lease could not be reviewed.'
+    held=$("$image" __airk_role setup --operation "$1" --recovery-field wrapper-lease-held 2>"$work/setup.err") || {
+        [ ! -s "$work/setup.err" ] || cat -- "$work/setup.err" >&2
+        fail 'the original wrapper lease could not be reviewed.'
+    }
     case $held in
         true)
             # Use the original command lookup only after native lease verification.

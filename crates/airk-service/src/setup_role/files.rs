@@ -188,11 +188,51 @@ fn pointer_folder() -> Result<PathBuf> {
 pub(crate) fn lock() -> Result<PrivateLock> {
     let folder = pointer_folder()?;
     airk_ipc::endpoint::prepare_root(&folder)?;
-    private_record::lock(
-        &folder,
-        LOCK_FILE,
-        "installation_in_progress: another AIRK Service setup or uninstall is running for this user",
-    )
+    setup_lock(&folder, std::thread::sleep)
+}
+
+fn setup_lock(folder: &Path, mut pause: impl FnMut(std::time::Duration)) -> Result<PrivateLock> {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match private_record::lock(
+            folder,
+            LOCK_FILE,
+            "installation_in_progress: another AIRK Service setup or uninstall is running for this user",
+        ) {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ) && Instant::now() < deadline =>
+            {
+                pause(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn wrapper_setup_waits_for_a_brief_install_lock() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let root = temp.path().canonicalize()?.join("install-pointer");
+        airk_ipc::endpoint::prepare_root(&root)?;
+        let mut held = Some(private_record::lock(&root, LOCK_FILE, "fixture holds setup")?);
+        let mut pauses = 0;
+        let lock = setup_lock(&root, |_| {
+            pauses += 1;
+            drop(held.take());
+        })?;
+        assert_eq!(pauses, 1);
+        drop(lock);
+        Ok(())
+    }
 }
 
 /// The installation the pointer names, verified as the `airk` reader

@@ -124,7 +124,7 @@ C7's `admin-assets.json` producer lands.
    mode it runs from `<program>/<executables.airk>`; for a removal with an
    installation at the same locations, it is that record's `airk`.
 4. One operation per user at a time: the owner-private lock
-   `install-pointer/install.lock` beside the fixed pointer
+   `install-pointer/install.lock` beside the fixed pointer (waits up to five seconds on native lock contention)
    (`installation_in_progress`).
 
 Single use: the operation file (and its folder's inventory and plan copies)
