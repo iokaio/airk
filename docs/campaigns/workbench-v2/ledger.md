@@ -16145,3 +16145,46 @@ Owner, 17 December: the user-test limit is now 60 turns in total (41 used).
 Next: build 1.9.10, Mac recovery of the held Neo and steps 7 and 8, a short
 Windows and Ubuntu recheck, then the scored rerun of the failed and
 incomplete cells (about 12 turns).
+
+## 17 December 2026 — Installed 1.9.10 rechecks and the UT-094 fix (coordinator generation 12)
+
+Build 1.9.10 from `46c00bdce` (Sol, report `airk-191-fix-b/artifacts/test-build-1.9.10/report.md`):
+Windows installer `58f5d440…adb8` (Authenticode valid, Ioka LLC), VSIX
+`7f12b812…740e`, Windows portable `5cf1634c…2654`, Linux `f853fe94…0dd5`;
+Mac DMG `8b7a0af8…8d13`, signed and notarized by the owner on the Neo. I
+rechecked every hash and the Mac signature, notarization and staple.
+
+Mac (report `airk-191-sol/artifacts/installed-1.9.10-mac/report.md`): steps 2,
+3 and 5 passed (purge disclosure and interrupted resume, the named
+immutable-file error and saved purge, the index-preserving upgrade from 1.9.0
+with 13 stable login-job samples). UT-091 closed: setup now refuses and prints
+the exact disk-image resume command. Steps 1 and 4 failed: UT-094 reopened (the
+resume stops at the login-startup step). Step 6 was skipped so that a fresh
+stopped 1.9.0 removal (`383e22d8…`, Admitted, login startup off, no job) stays
+held on the Neo for the 1.9.11 recheck. Neo space: I removed an old Cargo
+target (`p7-native-20261104…/target-r2`, 24.4 GB) and `private-199/src`:
+20,808,492 to 48,446,212 KiB free.
+
+Windows and Ubuntu (report `airk-191-sol2/artifacts/installed-1.9.10/report.md`):
+upgrade, extension 1.9.10, reinstall, Windows sign-in task, Ubuntu upgrade
+and login unit, Ubuntu partial purge, printed resume and reinstall passed. The
+Windows purge names `install-pointer` and why it stays (UT-093 closed on
+Windows); the outer `AIRK Service` root is still unnamed (UT-092, deferred).
+The test's chmod fixture hit a temporary write first, so Linux did not prove
+the existing-file delete message; the Mac step 3 did. The leftover test index
+score199 was retired through the CLI before the purge: the retirement
+settled, but ten scaffold files stay in its external folder and neither the
+retirement nor Remove everything names them. New Minor issue, numbered after
+the scored run's issues and deferred with UT-092.
+
+UT-094 second fix (Sol, `46ff85cfb`, report
+`airk-191-fix-b/artifacts/ut094-login/report.md`, decision 162): the newer
+worker proves an opted-out placement and an absent launchd job itself; the
+old bundle runs only already-authorized calls at Prepared; a legacy Submitted
+job refuses with a System Settings action and the exact resume command. The
+Neo baseline reproduced the installed refusal; final Neo Clippy, format, six
+Unix removal journeys (one ignored), three session-wait and nine installer
+tests passed; Windows 15 wrapper tests, 189 setup-role and 12 affected native
+tests, scoped Clippy and repository checks passed. I read the diff; no
+blocker. Landed by fast-forward. Next: the 1.9.10 scored run (running), then
+one 1.9.11 build with any of its faults and the Mac recheck on the held Neo.
