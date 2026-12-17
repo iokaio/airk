@@ -223,7 +223,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertRegex(
             override,
             r"(?m)^ConfirmUninstall=Uninstall %1\?%n%n"
-            r"The next window asks whether to keep or remove your indexes and settings\.$",
+            r"The next window confirms what happens to your indexes and settings\.$",
         )
 
     def test_uninstall_choice_defaults_to_keep_and_precedes_native_setup(self):
@@ -237,17 +237,38 @@ class ServiceInstallerSource(unittest.TestCase):
         uninstall = text[text.index("procedure CurUninstallStepChanged"):]
         create = uninstall.index("Operation := WriteOperation('uninstall'")
         for guard in ("Purge := UninstallFlag('/PURGE')",
-                      "if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')",
-                      "if not ChooseUninstallData(Purge) then Abort;"):
+                      "if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')"):
             self.assertLess(uninstall.index(guard), create)
+        self.assertLess(uninstall.index("ChooseUninstallData(Purge)"),
+                        uninstall.index("RunSetup(Image, Operation, '')"))
         self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", uninstall)
         self.assertIn("'{#AirkInventorySHA}', Deletion, Purge, False, False, False);", uninstall)
-        self.assertLess(uninstall.index("--recovery-field matching-inno-request"),
+        self.assertLess(uninstall.index("Field := 'matching-inno-request'"),
                         uninstall.index("SaveOperationBackup(Operation)"))
         self.assertLess(uninstall.index("SaveOperationBackup(Operation)"),
                         uninstall.index("AcquireWrapperLease(Image, Operation)"))
         flags = text[text.index("function UninstallFlag"):text.index("function ChooseUninstallData")]
         self.assertIn("if Result or (CompareText(Arg, Name + '=1') <> 0) then", flags)
+
+    def test_cli_inno_admission_finishes_before_pair_custody(self):
+        cli = (ROOT / "crates/airkctl/src/uninstall.rs").read_text(encoding="utf-8")
+        fresh = cli[cli.index("pub fn launch("):cli.index("\nfn uses_inno")]
+        self.assertLess(fresh.index("admit_removal("), fresh.index("custody::inno("))
+        self.assertIn("spawn_detached_releasing", cli)
+        self.assertNotIn("drop(inno); // Inno opens", cli)
+
+    def test_interactive_uninstall_confirms_the_saved_choice_before_offering_a_new_choice(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertIn("Field := 'matching-inno-removal'", uninstall)
+        discovery = uninstall.index("'--recovery-field ' + Field")
+        chooser = uninstall.index("ChooseUninstallData(Purge)")
+        self.assertLess(discovery, chooser)
+        self.assertIn("if Handoff and not UninstallSilent then", uninstall)
+        self.assertIn("--recovery-field delete-indexes", text)
+        self.assertIn("Continue the previous AIRK uninstall with its saved choice:", text)
+        self.assertLess(uninstall.index("ConfirmSavedUninstall(Image, Operation)"),
+                        uninstall.index("CheckOwnedUserPathRemoval"))
 
     def test_same_package_setup_discovers_original_operation_before_placement(self):
         text = SCRIPT.read_text(encoding="utf-8")

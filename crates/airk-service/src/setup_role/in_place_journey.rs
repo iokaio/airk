@@ -1488,6 +1488,62 @@ fn finish_with_fixture_inno(journey: &ReinstallJourney) -> Result<()> {
 }
 
 #[tokio::test]
+async fn interactive_uninstall_review_projects_the_saved_purge_from_a_keep_probe() -> Result<()> {
+    let mut journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(207, OperationKind::Install))
+        .await?;
+    let mut purge = journey.operation(208, OperationKind::Uninstall);
+    purge.acknowledgements.index_reset = true;
+    purge.options.delete_indexes = IndexDeletion::Purge;
+    assert!(transaction::Owner::load(&journey.fixture.pointer, &purge)?.is_none());
+    let mut owner = transaction::Owner::admit(
+        &journey.fixture.pointer,
+        &purge,
+        purge.created_unix_ms,
+        Some(&installed),
+        None,
+        None,
+        None,
+    )?;
+    owner.advance(Stage::Prepared)?;
+    drop(owner);
+
+    journey.use_wrapper("saved-choice")?;
+    let backup = journey.request.clone();
+    journey.request = backup.with_file_name("operation.json");
+    let probe = journey.operation(209, OperationKind::Uninstall);
+    assert_eq!(probe.options.delete_indexes, IndexDeletion::Keep);
+    journey
+        .run(
+            &probe,
+            SetupMode::RecoveryField(RecoveryField::MatchingInnoRemoval),
+        )
+        .await?;
+    assert_eq!(fs::read(&backup)?, canonical(&purge));
+    journey.request = backup;
+    journey
+        .run(
+            &purge,
+            SetupMode::RecoveryField(RecoveryField::DeleteIndexes),
+        )
+        .await?;
+    assert_eq!(
+        fs::read_to_string(
+            journey
+                .request
+                .with_file_name("recovery-delete-indexes.txt")
+        )?,
+        "purge"
+    );
+    assert!(
+        files::read_installation()?.is_some(),
+        "review must not remove AIRK"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn windows_wrapper_lifecycle_with_alias_and_mixed_index_history() -> Result<()> {
     let fixture = fixture(false)?;
     seed_installed(&fixture, "1.9.0", &[])?;

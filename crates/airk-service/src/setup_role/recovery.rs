@@ -19,7 +19,9 @@ pub enum RecoveryField {
     PlacementRequired,
     CompletionRequired,
     MatchingInnoRequest,
+    MatchingInnoRemoval,
     InnoRemovalRequest,
+    DeleteIndexes,
     RemovalPristine,
     WrapperLockName,
     WrapperLockHandle,
@@ -43,6 +45,8 @@ impl std::str::FromStr for RecoveryField {
             "placement-required" => Self::PlacementRequired,
             "completion-required" => Self::CompletionRequired,
             "matching-inno-request" => Self::MatchingInnoRequest,
+            "matching-inno-removal" => Self::MatchingInnoRemoval,
+            "delete-indexes" => Self::DeleteIndexes,
             "inno-removal-request" => Self::InnoRemovalRequest,
             "removal-pristine" => Self::RemovalPristine,
             "wrapper-lock-name" => Self::WrapperLockName,
@@ -69,6 +73,8 @@ impl RecoveryField {
             Self::PlacementRequired => "placement-required",
             Self::CompletionRequired => "completion-required",
             Self::MatchingInnoRequest => "matching-inno-request",
+            Self::MatchingInnoRemoval => "matching-inno-removal",
+            Self::DeleteIndexes => "delete-indexes",
             Self::InnoRemovalRequest => "inno-removal-request",
             Self::RemovalPristine => "removal-pristine",
             Self::WrapperLockName => "wrapper-lock-name",
@@ -229,7 +235,11 @@ fn completed(setup: &mut Setup) -> Result<bool> {
 
 /// Recreate the original request from its admitted owner, under a fresh
 /// wrapper folder that already holds the exact original package inventory.
-fn matching_inno_request(request: &SetupRequest, clock: Clock) -> Result<String> {
+fn matching_inno_request(
+    request: &SetupRequest,
+    clock: Clock,
+    confirm_existing_choice: bool,
+) -> Result<String> {
     ensure!(cfg!(windows), "Inno recovery requires Windows");
     let incoming = SetupOperation::decode(&files::read_operation(&request.operation)?, clock())
         .map_err(|error| anyhow::anyhow!("setup_operation_refused: {}", error.code()))?;
@@ -243,8 +253,17 @@ fn matching_inno_request(request: &SetupRequest, clock: Clock) -> Result<String>
     };
     let original = &active.operation;
     let removing = plan::removes(incoming.kind);
+    ensure!(
+        !confirm_existing_choice || removing,
+        "an Inno uninstall request is required"
+    );
+    let cli_inno = confirm_existing_choice
+        && original.requested_by == "airkctl"
+        && matches!(&active.target,
+            airk_core::install_record::setup_recovery::active::Target::Remove { installation }
+            if installation.record.installed_by.installer == airk_core::install_record::Installer::Inno);
     if (active.stage == Stage::Settled && !removing)
-        || original.requested_by != "inno"
+        || (original.requested_by != "inno" && !cli_inno)
         || plan::removes(original.kind) != removing
         || original.locations != incoming.locations
         || original.payload_inventory_sha256 != incoming.payload_inventory_sha256
@@ -282,7 +301,10 @@ fn matching_inno_request(request: &SetupRequest, clock: Clock) -> Result<String>
         }
     }
     let path = folder.join(name);
-    if removing && incoming.options.delete_indexes != original.options.delete_indexes {
+    if removing
+        && !confirm_existing_choice
+        && incoming.options.delete_indexes != original.options.delete_indexes
+    {
         bail!(
             "The active uninstall has a different deletion choice. {} Continue it with the exact request at {}.",
             active.saved_scope(),
@@ -342,14 +364,18 @@ fn inno_removal_request(request: &SetupRequest, clock: Clock) -> Result<String> 
 
 pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -> Result<()> {
     let _lock = files::lock()?;
-    if field == RecoveryField::MatchingInnoRequest {
-        let path = matching_inno_request(request, clock)?;
+    if matches!(
+        field,
+        RecoveryField::MatchingInnoRequest | RecoveryField::MatchingInnoRemoval
+    ) {
+        let path =
+            matching_inno_request(request, clock, field == RecoveryField::MatchingInnoRemoval)?;
         files::write_owner_file(
             request
                 .operation
                 .parent()
                 .context("operation folder missing")?,
-            "recovery-matching-inno-request.txt",
+            &format!("recovery-{}.txt", field.name()),
             path.as_bytes(),
         )?;
         return Ok(());
@@ -408,9 +434,12 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             }
         }
         RecoveryField::CompletionRequired => (!completed(&mut setup)?).to_string(),
-        RecoveryField::MatchingInnoRequest | RecoveryField::InnoRemovalRequest => {
+        RecoveryField::MatchingInnoRequest
+        | RecoveryField::MatchingInnoRemoval
+        | RecoveryField::InnoRemovalRequest => {
             unreachable!("resolved before exact-operation review")
         }
+        RecoveryField::DeleteIndexes => scalar(setup.operation.options.delete_indexes)?,
         RecoveryField::RemovalPristine => (plan::removes(setup.operation.kind)
             && setup
                 .owner

@@ -49,7 +49,7 @@ UninstallDisplayIcon={app}\service\airksvc.exe
 LicenseFile={#AirkPayload}\notices\LICENSE
 
 [Messages]
-ConfirmUninstall=Uninstall %1?%n%nThe next window asks whether to keep or remove your indexes and settings.
+ConfirmUninstall=Uninstall %1?%n%nThe next window confirms what happens to your indexes and settings.
 
 [Dirs]
 ; Native Prepare may create the private program root before Inno places files.
@@ -1840,19 +1840,33 @@ begin
   end;
 end;
 
+function ConfirmSavedUninstall(const Image, Operation: String): Boolean;
+var
+  Projection, Choice: String;
+begin
+  Projection := PrivateProjectionOperation(Operation);
+  if RunSetup(Image, Projection, '--recovery-field delete-indexes') <> 0 then
+    RaiseException(SetupFailure(Projection));
+  Choice := ReadText(ExtractFileDir(Projection) + '\recovery-delete-indexes.txt');
+  if Choice = 'keep' then Choice := 'Keep my indexes and settings'
+  else if Choice = 'purge' then Choice := 'Remove everything'
+  else RaiseException('Invalid saved uninstall choice.');
+  Result := MsgBox('Continue the previous AIRK uninstall with its saved choice: ' +
+    Choice + '?' + #13#10 + #13#10 + 'Your source files stay in place.', mbConfirmation, MB_YESNO) = IDYES;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine: String;
-  Handoff, Purge, RemovalMayNeedResume, DiscoverRemoval: Boolean;
+  Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine, Field: String;
+  Handoff, Purge, RemovalMayNeedResume, DiscoverRemoval, Cancelled: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
     Operation := ExpandConstant('{param:AIRKOPERATION|}');
     Handoff := Operation <> '';
     Purge := False;
+    Cancelled := False;
     RemovalMayNeedResume := Handoff;
     DiscoverRemoval := (not Handoff) and (RetainedUninstallInventory <> '');
-    if (not UninstallSilent) and (not Handoff) and (not DiscoverRemoval) then
-      if not ChooseUninstallData(Purge) then Abort;
     try
       if UninstallSilent then begin
         Purge := UninstallFlag('/PURGE');
@@ -1881,18 +1895,40 @@ begin
         Handoff := True;
         RemovalMayNeedResume := True;
       end else if not Handoff then begin
-        if RunSetup(Image, Operation, '--recovery-field matching-inno-request') <> 0 then
+        if UninstallSilent then Field := 'matching-inno-request' else Field := 'matching-inno-removal';
+        if RunSetup(Image, Operation, '--recovery-field ' + Field) <> 0 then
           RaiseException(SetupFailure(Operation));
-        Saved := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
+        Saved := ReadText(ExtractFileDir(Operation) + '\recovery-' + Field + '.txt');
         if Saved <> '' then begin
           Operation := Saved;
           Handoff := True;
           RemovalMayNeedResume := True;
-        end else
+        end else begin
+          if not UninstallSilent then begin
+            if not ChooseUninstallData(Purge) then begin
+              Cancelled := True;
+              Abort;
+            end;
+            if Purge then begin
+              Saved := ExtractFileDir(Operation) + '\payload-inventory.json';
+              Operation := WriteOperation('uninstall',
+                LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
+                  PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
+                '{#AirkInventorySHA}', 'purge', True, False, False, False);
+              if not FileCopy(Saved, ExtractFileDir(Operation) + '\payload-inventory.json', True) then
+                RaiseException('AIRK could not retain its original uninstall inventory.');
+            end;
+          end;
           SaveOperationBackup(Operation);
+        end;
       end;
       UninstallOperationSHA := GetSHA256OfFile(Operation);
       AcquireWrapperLease(Image, Operation);
+      if Handoff and not UninstallSilent then
+        if not ConfirmSavedUninstall(Image, Operation) then begin
+          Cancelled := True;
+          Abort;
+        end;
       CompletionRequired := 'true';
       Pristine := 'true';
       if Handoff then begin
@@ -1947,6 +1983,7 @@ begin
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
+      if Cancelled then Abort;
       Failure := GetExceptionMessage;
       if RemovalMayNeedResume and (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
         Failure := Failure + #13#10 + #13#10 + 'Preserve the original uninstaller EXE and DAT. Resume with:' + #13#10 +

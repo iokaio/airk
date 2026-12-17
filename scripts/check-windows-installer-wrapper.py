@@ -192,7 +192,7 @@ class Stub {
     }
     projected=Lease();
    }
-   else if(field=="matching-inno-request" || field=="inno-removal-request") {
+   else if(field=="matching-inno-request" || field=="matching-inno-removal" || field=="inno-removal-request") {
     string active=ActiveRequest();
     var original=active==null?null:Operation(active);
     bool removing=IsRemoval(value);
@@ -217,12 +217,13 @@ class Stub {
      }
      var incomingOptions=(Dictionary<string,object>)value["options"];
      var savedOptions=(Dictionary<string,object>)original["options"];
-     if (removing && (string)incomingOptions["delete_indexes"]!=(string)savedOptions["delete_indexes"]) {
+     if (field=="matching-inno-request" && removing && (string)incomingOptions["delete_indexes"]!=(string)savedOptions["delete_indexes"]) {
       File.WriteAllText(Path.Combine(folder,"error.txt"),"The active uninstall has a different deletion choice. Continue it with the exact request at "+projected+".");
       return 96;
      }
     }
    }
+   else if(field=="delete-indexes") projected=(string)((Dictionary<string,object>)value["options"])["delete_indexes"];
    else if(field=="removal-pristine") projected=IsRemoval(value) && !File.Exists(Path.Combine(authority,"removal-started"))?"true":"false";
    else if(field=="completion-required") projected=File.Exists(Path.Combine(authority,"native-completed"))?"false":"true";
    else if(field=="placement-required") projected=(File.Exists(Path.Combine(authority,"native-completed")) || File.Exists(Path.Combine(authority,"native-placed")))?"false":"true";
