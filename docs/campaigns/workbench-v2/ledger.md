@@ -15941,3 +15941,37 @@ in parallel tests whose sites were not traced.
 Next: build 1.9.7 (all packages, and the Mac pair on the Neo, signed by the
 owner), then repeat the failed and unreached installed steps on Windows, WSL
 Ubuntu and the Mac Neo.
+
+## 17 December 2026 — installed 1.9.7 on Windows and Ubuntu; 1.9.8 fix batch landed (coordinator generation 11)
+
+Installed tests of 1.9.7 (`69e468ff5`, Windows installer SHA-256
+`8bd3ee48…0f64`, Linux archive `d000b0e8…22b61`) ran 15 steps on this
+workstation as the verified human `TYAI\tdotn` and in WSL `Ubuntu` as `tyler`
+UID 1000. Report: `airk-191-sol2/artifacts/installed-1.9.7/report.md`
+(private). Passed: the upgrade from 1.9.6 on both systems, Keep with open
+VS Code and terminal sessions, Cancel at both uninstall prompts, removal of
+real 1.9.0 leftovers, the CLI uninstall with the `rk` shortcut, repair right
+after a start, a removal resumed with `--resume` after its worker was killed,
+a purge with an open file on Ubuntu, and the 1.9.0 upgrade with one missing
+index storage. The issue statuses are in `user-test-run.md`.
+
+Faults: UT-070 (blocker, the visible Windows uninstaller failed with “Could not
+call proc” after a successful removal with leftovers: `ShowSetupNotice` used
+`WizardForm`, which the uninstaller lacks; the native receipt had closed and
+the printed command finished the removal), UT-071 to UT-074 (smaller texts and
+the empty Ubuntu parents). UT-075 and UT-076 wait until after 1.9.1. The Mac
+tests of 1.9.7 wait for the owner's signing.
+
+Sol fixed UT-070 to UT-074 in `dbce65472`, `ab7c47987` and `babca2bb6`
+(`fix/1.9.1-installed-faults2`), each with a test that failed before the fix;
+the new inert wrapper scenario `uninstall-visible-leftovers` reproduced the
+exact installed failure. Sol reports: Windows 1,869 native tests passed
+(`airk-service`, `airkctl`), 16 of 16 wrapper scenarios, 48 installer source
+tests, Clippy, format and repository checks; Ubuntu 1,564 of 1,565 with only
+UT-069 failing. One compiled source case that deletes a synthetic recovery
+folder was not run; its code did not change. I read the whole diff (decision
+143) and found no fault; `fix/1.9.1-fixes` was fast-forwarded to `babca2bb6`.
+Next free issue UT-077, next free decision 160.
+
+Next: the Mac tests of 1.9.7 after the owner signs; their faults join this
+batch; then build 1.9.8 and repeat steps 4, 7, 9, 12 and 13 here.
