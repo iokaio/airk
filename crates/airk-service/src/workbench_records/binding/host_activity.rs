@@ -126,6 +126,11 @@ impl Registry {
             HostActivity::TreeDrained { .. } => unreachable!("settled above"),
         };
         let id = correlate(handle.session(), b"host-process-observation", &key)?;
+        // A decision observes a permission exchange, independent of the indexed publication.
+        let publication = match event {
+            Observation::AgentDecision(_) => None,
+            _ => publication,
+        };
         let result = self.append_host_at_capture(
             handle,
             HostObservation {
