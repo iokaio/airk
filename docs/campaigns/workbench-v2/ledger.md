@@ -16190,3 +16190,5 @@ blocker. Landed by fast-forward. Next: the 1.9.10 scored run (running), then
 one 1.9.11 build with any of its faults and the Mac recheck on the held Neo.
 
 Owner, 17 December, after the 1.9.10 scored run (55 of 60 turns used): the user-test limit is now 100 turns in total.
+
+Owner, 17 December: decision 163 approved (a real agent turn on a development build before every test build). Mac order: land Windows and Linux 1.9.11 first, then build the Mac; if UT-094 fails again, the owner signs another Mac build. Minor issues stay deferred; the rerun covers only the six combinations still missing a pass.
