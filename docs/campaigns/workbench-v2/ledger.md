@@ -16002,3 +16002,7 @@ UT-078.
 ## 17 December 2026 — Windows 1.9.8 scored run, step 5
 
 The driver verified TYAI\tdotn against session 2 Explorer and the token owner (S-1-5-21-3678370870-3858642417-826968105-1002). No AIRK MCP tools were available. The old evidence parent failed the inheritance check, so the driver used the matching guards in the landing checkout. The service was stopped at entry. Starting its sign-in task restored 1.9.8. It reported that the previous instance ended without a record. The one munarium index returned generation 32. In a private editor window with only a tracked file open, the project picker and a typed search returned 32 matches, including the definition on lines 52–74 (V-before and V-results). Sending still needs a local workspace folder. The nine pairs of scenarios and issue rechecks remain. No turns spent in this batch.
+
+### Windows 1.9.8, first two surfaces and editor approval
+
+The driver recorded UT-078 through UT-081 in the run table. The browser helper failed in evidence preparation. Its own status control did not recover. The coordinator reserved later browser sends and both graphical Read only paths for the next build. VS Code reached both Claude edit requests with a private disposable workspace and no trust prompt interaction. Both changed files were restored. Claude settings returned to the original SHA-256 and Copilot settings matched before switching clients. Project comparisons through v04 matched. Continue terminal and editor edits, Stop and the no-turn checks.
