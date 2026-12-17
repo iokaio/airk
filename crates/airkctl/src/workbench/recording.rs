@@ -297,6 +297,10 @@ enum Command {
     WorkspaceBaseline(wire::HostActivityBinding, sync::SyncSender<bool>),
 }
 
+// Trail writes and address reads can wait for the store's 5 s SQLite busy timeout.
+// Keep this distinct from the host's short wait for a UI reply.
+const RECORD_STORE_WAIT: Duration = Duration::from_secs(6);
+
 /// Decision 88: the baseline is capped at 3 s in the service.
 const WORKSPACE_BASELINE_WAIT: Duration = Duration::from_millis(3500);
 /// Settlement is capped at 10 s, plus the background hasher's stop.
@@ -1078,7 +1082,10 @@ impl State {
                 let _ = reply.send(result);
             }
             Command::Address(request, reply) => {
-                let address = match self.exchange(channel, request).await? {
+                let address = match self
+                    .exchange_for(channel, request, RECORD_STORE_WAIT)
+                    .await?
+                {
                     Reply::TurnRegistered {
                         session_id,
                         recording_index: Some(index_id),
@@ -1154,7 +1161,7 @@ impl State {
                 {
                     WORKSPACE_SETTLE_WAIT
                 } else {
-                    LIMIT
+                    RECORD_STORE_WAIT
                 };
                 let outcome = match self
                     .exchange_for(
@@ -1476,6 +1483,80 @@ mod tests {
             anyhow::bail!("missing native recording request");
         };
         Ok(*request)
+    }
+
+    #[tokio::test]
+    async fn readonly_turn_keeps_its_exit_after_a_slow_statement_ack() -> anyhow::Result<()> {
+        use airk_core::{agent_assist::receipt::Termination, workbench_records::Capture};
+        use airk_ipc::endpoint::{Listener, connect};
+        use wire::HostActivity;
+
+        let address = format!(
+            r"\\.\pipe\airk-1.4-wb-recording-readonly-{}",
+            new_id().map_err(anyhow::Error::msg)?
+        );
+        let mut listener = Listener::bind(&address)?;
+        let (client, service) = tokio::try_join!(connect(&address), listener.accept())?;
+        let relay = fixture_relay(Channel::new(client), 6);
+        let mut server = Channel::new(service);
+        let termination = Termination::Exit { code: 0 };
+        let observations = [
+            HostActivity::Launch,
+            HostActivity::ClientOutput {
+                statement: None,
+                truncated: false,
+            },
+            HostActivity::Exit { termination },
+            HostActivity::TreeDrained { confirmed: true },
+        ];
+
+        for expected in observations {
+            let (send, ack) = sync::sync_channel(1);
+            relay.sender.try_send(Command::Activity(
+                relay.binding,
+                wire::TimedHostActivity {
+                    observed_at_ms: 42,
+                    activity: expected.clone(),
+                },
+                send,
+            ))?;
+            let request = fixture_request(&mut server).await?;
+            let Request::ReportHostActivity {
+                binding,
+                observation,
+            } = request.request
+            else {
+                anyhow::bail!("missing read-only recording fact");
+            };
+            assert_eq!(binding, relay.binding);
+            assert_eq!(observation.activity, expected);
+            if matches!(expected, HostActivity::ClientOutput { .. }) {
+                // The statement was committed but its reply arrived after a UI-sized wait.
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(1)).await;
+                tokio::task::yield_now().await;
+                tokio::time::resume();
+            }
+            let capture =
+                (!matches!(expected, HostActivity::TreeDrained { .. })).then_some(Capture::Outline);
+            server
+                .write(&ReplyFrame::new(
+                    request.id,
+                    Reply::HostActivityAccepted { capture },
+                ))
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "recording connection closed before the read-only turn settled: {error}"
+                    )
+                })?;
+            assert_eq!(
+                tokio::task::spawn_blocking(move || ack.recv_timeout(Duration::from_secs(5)))
+                    .await??,
+                Ok(capture),
+            );
+        }
+        Ok(())
     }
 
     async fn respond_to_call(
