@@ -121,7 +121,6 @@ fn unix(
     Ok(true)
 }
 
-#[cfg(windows)]
 pub(crate) fn open_folder(root: &OpenedDirectory, relative: &str) -> Result<OpenedDirectory> {
     let (parent, name) = parent(root, relative)?;
     let child = parent.open_child(OsStr::new(&name))?;
@@ -129,18 +128,59 @@ pub(crate) fn open_folder(root: &OpenedDirectory, relative: &str) -> Result<Open
     Ok(child)
 }
 
-#[cfg(windows)]
 pub(crate) fn remove_folder(
     root: &OpenedDirectory,
     relative: &str,
     expected: airk_process::directory::ObjectIdentity,
 ) -> Result<()> {
     let (parent, name) = parent(root, relative)?;
-    parent.remove_child_if_matches(OsStr::new(&name), expected)?;
+    remove_verified_empty_child(&parent, OsStr::new(&name), expected)
+}
+
+/// The caller owns setup exclusion and the parent. On Unix, recheck the
+/// live child identity and remove only an empty directory relative to that
+/// parent. POSIX does not provide atomic directory disposition by handle.
+pub(crate) fn remove_verified_empty_child(
+    parent: &OpenedDirectory,
+    name: &OsStr,
+    expected: airk_process::directory::ObjectIdentity,
+) -> Result<()> {
+    #[cfg(windows)]
+    parent.remove_child_if_matches(name, expected)?;
+    #[cfg(unix)]
+    {
+        use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+        airk_ipc::endpoint::require_protected_parent_handle(parent.as_file())?;
+        let child = parent.open_child(name)?;
+        airk_ipc::endpoint::require_private_directory_handle(child.as_file())?;
+        let actual = child.identity()?;
+        let airk_process::directory::ObjectIdentity::Unix { device, .. } = actual else {
+            anyhow::bail!("unrecognized Unix directory identity");
+        };
+        ensure!(
+            actual == expected
+                && matches!(parent.identity()?, airk_process::directory::ObjectIdentity::Unix { device: parent_device, .. } if parent_device == device),
+            "directory removal identity changed"
+        );
+        let name = std::ffi::CString::new(name.as_bytes())?;
+        // SAFETY: the parent and child descriptors are live, and name is a
+        // validated single component. AT_REMOVEDIR refuses files, links and
+        // nonempty directories without traversing any of them.
+        if unsafe {
+            libc::unlinkat(
+                parent.as_file().as_raw_fd(),
+                name.as_ptr(),
+                libc::AT_REMOVEDIR,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        parent.sync_all()?;
+    }
     Ok(())
 }
 
-#[cfg(windows)]
 pub(crate) fn empty_folder(root: &OpenedDirectory, relative: &str) -> Result<()> {
     let expected = open_folder(root, relative)?.identity()?;
     remove_folder(root, relative, expected)

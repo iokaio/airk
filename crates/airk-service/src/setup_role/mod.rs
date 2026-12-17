@@ -1109,7 +1109,6 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         // Report publication follows settlement so a diagnostic failure cannot
         // rewrite the completed native transaction as a failed one.
         if setup.receipt.failure.is_none() {
-            #[cfg(windows)]
             if removing && plan::purges(setup.operation.kind, &setup.operation.options) {
                 setup.retire_empty_purge_roots()?;
             }
@@ -2871,7 +2870,6 @@ impl Setup {
         if !full_proof {
             self.leave(program.display().to_string(),"unproven legacy inventory: only exact I4 executables retired; support files/inventory preserved for original-installer recovery",false);
         }
-        #[cfg(windows)]
         let order = entries
             .iter()
             .map(|(name, _, _)| name.clone())
@@ -2906,9 +2904,10 @@ impl Setup {
                 ),
             }
         }
-        #[cfg(windows)]
-        for folder in plan::program_folders(&order) {
-            let _ = effects::program_files::empty_folder(&program_pin, &folder);
+        if cfg!(windows) || plan::purges(self.operation.kind, &self.operation.options) {
+            for folder in plan::program_folders(&order) {
+                let _ = effects::program_files::empty_folder(&program_pin, &folder);
+            }
         }
         drop(program_pin);
         if let Err(error) = self
@@ -3371,7 +3370,6 @@ impl Setup {
         )
     }
 
-    #[cfg(windows)]
     fn retire_empty_purge_roots(&mut self) -> Result<()> {
         let retained = self.operation.locations.clone();
         let mut report_changed = false;

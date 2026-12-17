@@ -756,6 +756,49 @@ fn removal_keeps_other_root_ids_and_uses_only_a_qualified_program_root_dispositi
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn unix_settled_purge_removes_empty_owned_roots_and_keeps_a_replacement() -> Result<()> {
+    let f = fixture(false)?;
+    let mut operation = f.operation.clone();
+    operation.kind = OperationKind::Uninstall;
+    operation.options.delete_indexes = IndexDeletion::Purge;
+    operation.acknowledgements.index_reset = true;
+    let installed = Installed {
+        pointer: f.original.pointer,
+        record: f.original.record,
+    };
+    let mut owner = Owner::admit(
+        &f.pointer,
+        &operation,
+        operation.created_unix_ms,
+        Some(&installed),
+        None,
+        None,
+        None,
+    )?;
+    owner.advance(Stage::Prepared)?;
+    fs::remove_file(&f.pointer)?;
+    let roots = &operation.locations;
+    fs::remove_file(Path::new(&roots.program).join(RECORD_FILE))?;
+    owner.advance(Stage::RemovalApplied)?;
+    owner.remove_program_root(Path::new(&roots.program))?;
+    assert!(!Path::new(&roots.program).exists());
+
+    owner.active.stage = Stage::Settled;
+    let log = Path::new(&roots.logs);
+    fs::rename(log, log.with_file_name("original-logs"))?;
+    airk_ipc::endpoint::prepare_root(log)?;
+    assert!(owner.remove_empty_purged_root("logs", log).is_err());
+    assert!(log.is_dir());
+    for (role, path) in [("data", &roots.data), ("cache", &roots.cache)] {
+        owner.remove_empty_purged_root(role, Path::new(path))?;
+        assert!(!Path::new(path).exists(), "{path}");
+    }
+    assert!(Path::new(&roots.state).is_dir());
+    Ok(())
+}
+
 #[test]
 fn os_management_refuses_unsettled_and_wrong_operation_or_stage() -> Result<()> {
     let mut f = fixture(false)?;
@@ -2200,6 +2243,61 @@ fn purge_admits_a_cli_store_with_retired_advisories_and_management_storage() -> 
             b"keep source"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn partial_installation_purge_can_retry_after_the_held_advisory_is_released() -> Result<()> {
+    use airk_store::service::data_scope;
+    let f = fixture(false)?;
+    let MixedIndexHistory {
+        control,
+        data,
+        advisory,
+        management,
+        foreign,
+    } = seed_mixed_index_history(&f)?;
+    let inside = data.join("source-folder");
+    fs::create_dir(&inside)?;
+    let inside = inside.join("source.txt");
+    fs::write(&inside, b"inside source")?;
+    let beside = f.pointer.with_file_name("management").join("original.txt");
+
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let held = options.open(&advisory)?;
+    #[cfg(unix)]
+    held.try_lock()?;
+
+    let pin = OpenedDirectory::open(&data)?;
+    let first = data_scope::purge_installation_storage(pin.as_file(), &data, Some(&control));
+    assert!(first.is_err(), "the held owned advisory must stop disposal");
+    assert!(
+        !management.exists(),
+        "some verified storage was already removed"
+    );
+    assert!(advisory.exists());
+    assert_eq!(fs::read(&inside)?, b"inside source");
+    assert_eq!(fs::read(&beside)?, b"keep source");
+    drop(held);
+
+    let report = data_scope::purge_installation_storage(pin.as_file(), &data, Some(&control))?;
+    assert!(report.preserved.contains(&foreign));
+    assert!(
+        report
+            .preserved
+            .contains(&inside.parent().unwrap().to_path_buf())
+    );
+    assert!(!advisory.exists());
+    assert!(!data.join("collections-1.4").exists());
+    assert_eq!(fs::read(inside)?, b"inside source");
+    assert_eq!(fs::read(beside)?, b"keep source");
     Ok(())
 }
 

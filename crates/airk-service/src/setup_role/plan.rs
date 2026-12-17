@@ -523,7 +523,6 @@ pub(crate) fn program_removal(listed: &BTreeSet<String>, own: &str) -> Vec<Strin
 
 /// The folders holding `files` (program-relative), deepest first; each is
 /// removed only when it is empty.
-#[cfg(any(windows, test))]
 pub(crate) fn program_folders(files: &[String]) -> Vec<String> {
     let mut folders = BTreeSet::new();
     for file in files {

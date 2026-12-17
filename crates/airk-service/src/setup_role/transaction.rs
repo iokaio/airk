@@ -1651,22 +1651,16 @@ impl Owner {
             "setup_owner_refused: program removal is not admitted"
         );
         #[cfg(unix)]
-        {
-            let _ = path;
-            bail!(
-                "program_root_preserved: no qualified atomic identity-bound Unix directory removal; empty owned directories are retained"
-            )
-        }
-        #[cfg(windows)]
-        {
-            let pin = self
-                .pinned_root("program")?
-                .context("original program root missing")?;
-            self.remove_bound_empty_directory(path, pin)
-        }
+        ensure!(
+            plan::purges(self.active.operation.kind, &self.active.operation.options),
+            "program_root_preserved: empty Unix directories are retained for Keep"
+        );
+        let pin = self
+            .pinned_root("program")?
+            .context("original program root missing")?;
+        self.remove_bound_empty_directory(path, pin)
     }
 
-    #[cfg(windows)]
     pub(super) fn remove_empty_purged_root(&mut self, role: &str, path: &Path) -> Result<()> {
         ensure!(
             self.active.stage == Stage::Settled
@@ -1686,23 +1680,25 @@ impl Owner {
         Ok(())
     }
 
-    #[cfg(windows)]
     fn remove_bound_empty_directory(&mut self, path: &Path, pin: OpenedDirectory) -> Result<()> {
         let expected = pin.identity()?;
         let parent = OpenedDirectory::open(path.parent().context("directory parent missing")?)?;
-        let mut retained = Vec::new();
-        for held in &self.held {
-            if held.identity()? != expected {
-                retained.push(held.clone());
+        #[cfg(windows)]
+        {
+            let mut retained = Vec::new();
+            for held in &self.held {
+                if held.identity()? != expected {
+                    retained.push(held.clone());
+                }
             }
+            self.held = retained;
+            drop(pin);
         }
-        self.held = retained;
-        drop(pin);
-        parent.remove_child_if_matches(
+        super::effects::program_files::remove_verified_empty_child(
+            &parent,
             path.file_name().context("directory name missing")?,
             expected,
-        )?;
-        Ok(())
+        )
     }
 
     pub fn settle(&mut self, receipt: &SetupReceipt) -> Result<()> {
