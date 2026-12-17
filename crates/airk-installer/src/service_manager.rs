@@ -1684,14 +1684,58 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
             "gui/{}/io.iokaio.airk.service.{channel}",
             crate::local_ipc::current_user()?
         );
-        let observe = || -> Result<Option<String>> {
+        let plist = CString::new(format!("io.iokaio.airk.service.{channel}.plist"))?;
+        let native_bundle = CString::new(bundle.to_str().context("non-UTF-8 Mac bundle")?)?;
+        let registration = |operation| {
+            let mut observed = -1;
+            let mut error = 0;
+            // SAFETY: live terminated inputs and exact initialized native outputs.
+            let result = unsafe {
+                airk_macos_login(
+                    operation,
+                    1,
+                    plist.as_ptr(),
+                    native_bundle.as_ptr(),
+                    &mut observed,
+                    &mut error,
+                )
+            };
+            match result {
+                0 => {}
+                -1 => bail!("login_startup_unsupported: macOS 13 or later required"),
+                -2 => bail!("login_startup_identity_mismatch: exact signed bundle/plist required"),
+                -5 => bail!(
+                    "login_startup_consent_required: approve AIRK in System Settings Login Items"
+                ),
+                _ => bail!(
+                    "login_startup_failed: SMAppService returned {result}, native error {error}"
+                ),
+            }
+            Ok(match observed {
+                0 => MacLoginState::NotRegistered,
+                1 => MacLoginState::Enabled,
+                2 => MacLoginState::RequiresApproval,
+                3 => MacLoginState::NotFound,
+                _ => bail!("unknown SMAppService state"),
+            })
+        };
+        let observe = || -> Result<bool> {
             let (present, text) = airk_host::native_command::execute_native_observation(
                 Path::new("/bin/launchctl"),
                 &["print", &target],
             )?;
             if present {
-                verify_split_mac_job(&text, &main, bundle, channel)?;
-                Ok(Some(text))
+                verify_split_mac_job(&text, &main, bundle, channel, |pid| {
+                    if let Some(pid) = pid {
+                        let main = main.canonicalize()?;
+                        return Ok(airk_process::unix_peer::UnixPeer::open(pid).is_ok_and(
+                            |peer| peer.image_path() == main && peer.image_is_current(),
+                        ));
+                    }
+                    // The native bridge proves the calling bundle, image and plist
+                    // before reading the exact SMAppService registration.
+                    Ok(registration(0)? == MacLoginState::Enabled)
+                })?;
             } else {
                 ensure!(
                     text.contains(&format!(
@@ -1699,60 +1743,37 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
                     )),
                     "login_startup_ownership_unproven: launchd absence unverified"
                 );
-                Ok(None)
             }
+            Ok(present)
         };
-        let _prior = observe()?;
-        let plist = CString::new(format!("io.iokaio.airk.service.{channel}.plist"))?;
-        let native_bundle = CString::new(bundle.to_str().context("non-UTF-8 Mac bundle")?)?;
-        let mut observed = -1;
-        let mut error = 0;
-        // SAFETY: live terminated inputs and exact initialized native outputs.
-        let result = unsafe {
-            airk_macos_login(
-                operation,
-                1,
-                plist.as_ptr(),
-                native_bundle.as_ptr(),
-                &mut observed,
-                &mut error,
-            )
-        };
-        match result {
-            0 => {}
-            -1 => bail!("login_startup_unsupported: macOS 13 or later required"),
-            -2 => bail!("login_startup_identity_mismatch: exact signed bundle/plist required"),
-            -5 => {
-                bail!("login_startup_consent_required: approve AIRK in System Settings Login Items")
-            }
-            _ => {
-                bail!("login_startup_failed: SMAppService returned {result}, native error {error}")
-            }
-        }
-        if observed == 1 {
-            ensure!(
-                observe()?.is_some(),
-                "login_startup_ownership_unproven: enabled registration has no exact launchd job"
-            );
-        }
-        if observed == 0 {
-            ensure!(
-                observe()?.is_none(),
-                "login_startup_ownership_unproven: launchd job remains after unregister"
-            );
-        }
-        Ok(match observed {
-            0 => MacLoginState::NotRegistered,
-            1 => MacLoginState::Enabled,
-            2 => MacLoginState::RequiresApproval,
-            3 => MacLoginState::NotFound,
-            _ => bail!("unknown SMAppService state"),
-        })
+        reconcile_split_mac_registration(operation, observe, registration)
     }
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn verify_split_mac_job(text: &str, main: &Path, bundle: &Path, channel: &str) -> Result<()> {
+fn reconcile_split_mac_registration(
+    operation: i32,
+    observe: impl Fn() -> Result<bool>,
+    registration: impl Fn(i32) -> Result<MacLoginState>,
+) -> Result<MacLoginState> {
+    observe()?;
+    let state = registration(operation)?;
+    let present = observe()?;
+    ensure!(
+        state != MacLoginState::NotRegistered || !present,
+        "login_startup_ownership_unproven: launchd job remains after unregister"
+    );
+    Ok(state)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn verify_split_mac_job(
+    text: &str,
+    main: &Path,
+    bundle: &Path,
+    channel: &str,
+    witness: impl FnOnce(Option<u32>) -> Result<bool>,
+) -> Result<()> {
     ensure!(
         matches!(channel, "stable" | "preview"),
         "invalid Mac channel"
@@ -1768,11 +1789,12 @@ fn verify_split_mac_job(text: &str, main: &Path, bundle: &Path, channel: &str) -
     let plist = PathBuf::from(format!(
         "{bundle}/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"
     ));
-    crate::runtime_install::macos_login::verify_job_scope(
+    crate::runtime_install::macos_login::verify_job_scope_with_registration(
         text,
         main,
         &plist,
         &["airksvc", "__airk_role", "service-login-current"],
+        witness,
     )
 }
 

@@ -180,25 +180,93 @@ fn a_pre_split_windows_registration_is_owned_for_removal_but_never_launched() ->
     Ok(())
 }
 
+// macOS 26.5.1 launchctl print from the installed 1.9.6 login job.
+const SUBMITTED_LOGIN_JOB: &str = "gui/501/io.iokaio.airk.service.stable = {
+    active count = 1
+    path = (submitted by smd.89060)
+    type = Submitted
+    managed_by = com.apple.xpc.ServiceManagement
+    state = running
+    program identifier = Contents/MacOS/airksvc (mode: 2)
+    parent bundle identifier = io.iokaio.airk.service
+    parent bundle version = 1.9.6
+    arguments = {
+        airksvc
+        __airk_role
+        service-login-current
+    }
+    pid = 35637
+    immediate reason = speculative
+}";
+
+#[test]
+fn split_mac_submitted_login_job_has_a_verified_bundle_witness() -> Result<()> {
+    let bundle = Path::new("/Applications/AIRK.app");
+    let main = Path::new("/Applications/AIRK.app/Contents/MacOS/airksvc");
+    let running = |pid| Ok(pid == Some(35637));
+    verify_split_mac_job(SUBMITTED_LOGIN_JOB, main, bundle, "stable", running)?;
+    assert!(
+        verify_split_mac_job(SUBMITTED_LOGIN_JOB, main, bundle, "stable", |_| Ok(false)).is_err()
+    );
+    assert!(verify_split_mac_job(SUBMITTED_LOGIN_JOB, main, bundle, "preview", running).is_err());
+    let foreign = SUBMITTED_LOGIN_JOB.replace("io.iokaio.airk.service\n", "another.bundle\n");
+    assert!(verify_split_mac_job(&foreign, main, bundle, "stable", running).is_err());
+    let idle = SUBMITTED_LOGIN_JOB.replace("    pid = 35637\n", "");
+    verify_split_mac_job(&idle, main, bundle, "stable", |pid| Ok(pid.is_none()))?;
+    Ok(())
+}
+
+#[test]
+fn split_mac_can_unregister_a_verified_registration_without_a_loaded_job() -> Result<()> {
+    let state = std::cell::Cell::new(MacLoginState::Enabled);
+    let registration = |operation| {
+        if operation == 2 {
+            state.set(MacLoginState::NotRegistered);
+        }
+        Ok(state.get())
+    };
+    assert_eq!(
+        reconcile_split_mac_registration(0, || Ok(false), registration)?,
+        MacLoginState::Enabled
+    );
+    assert_eq!(
+        reconcile_split_mac_registration(2, || Ok(false), registration)?,
+        MacLoginState::NotRegistered
+    );
+    assert!(reconcile_split_mac_registration(2, || Ok(true), registration).is_err());
+    Ok(())
+}
+
 #[test]
 fn split_mac_job_requires_exact_static_role_and_placed_bundle() {
     let main = Path::new("/Applications/AIRK.app/Contents/MacOS/airksvc");
     let bundle = Path::new("/Applications/AIRK.app");
     let text = "job = {\n\tprogram = /Applications/AIRK.app/Contents/MacOS/airksvc\n\tpath = /Applications/AIRK.app/Contents/Library/LaunchAgents/io.iokaio.airk.service.stable.plist\n\targuments = {\n\t\tairksvc\n\t\t__airk_role\n\t\tservice-login-current\n\t}\n}\n";
-    verify_split_mac_job(text, main, bundle, "stable").unwrap();
+    let no_witness = |_| Ok(false);
+    verify_split_mac_job(text, main, bundle, "stable", no_witness).unwrap();
     assert!(
         verify_split_mac_job(
             &text.replace("service-login-current", "login-serve"),
             main,
             bundle,
-            "stable"
+            "stable",
+            no_witness,
         )
         .is_err()
     );
-    assert!(verify_split_mac_job(text, Path::new("/other/airk"), bundle, "stable").is_err());
+    assert!(
+        verify_split_mac_job(text, Path::new("/other/airk"), bundle, "stable", no_witness).is_err()
+    );
     let previous = Path::new("/Applications/AIRK.app/Contents/MacOS/airk");
     assert!(
-        verify_split_mac_job(&text.replace("airksvc", "airk"), previous, bundle, "stable").is_err()
+        verify_split_mac_job(
+            &text.replace("airksvc", "airk"),
+            previous,
+            bundle,
+            "stable",
+            no_witness,
+        )
+        .is_err()
     );
-    assert!(verify_split_mac_job(text, main, bundle, "preview").is_err());
+    assert!(verify_split_mac_job(text, main, bundle, "preview", no_witness).is_err());
 }

@@ -812,8 +812,13 @@ owner and original receipt/roots; ordinary service mutations acquire install.loc
 and refuse any unsettled owner. Status cannot authorize mutation. The same
 SMAppService Objective-C bridge validates the exact split plist dictionary;
 legacy managed plists keep their original branch. RequiresApproval is reported
-as consent-required; registration never claims Enabled from API success alone. Transaction-owned
-login authorization reconciles the pointer in its retained authority directory;
+as consent-required. Setup accepts the Service Management `Submitted` observation
+only for the expected channel, bundle identifier, executable identifier and role
+arguments, with either the current user's running process at the exact installed
+image or, for an idle job, an enabled registration read by that signed bundle.
+A verified enabled registration can remain unloaded until login, and removal
+can unregister it in that state. Transaction-owned login authorization reconciles
+the pointer in its retained authority directory;
 it never substitutes the process-global pointer for that captured owner.
 
 

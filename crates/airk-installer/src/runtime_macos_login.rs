@@ -104,6 +104,16 @@ pub(crate) fn verify_job_scope(
     plist: &Path,
     expected_arguments: &[&str],
 ) -> Result<()> {
+    verify_job_scope_with_registration(text, main, plist, expected_arguments, |_| Ok(false))
+}
+
+pub(crate) fn verify_job_scope_with_registration(
+    text: &str,
+    main: &Path,
+    plist: &Path,
+    expected_arguments: &[&str],
+    witness: impl FnOnce(Option<u32>) -> Result<bool>,
+) -> Result<()> {
     ensure!(
         text.len() <= 65_536,
         "Mac launchd observation exceeds budget"
@@ -111,6 +121,7 @@ pub(crate) fn verify_job_scope(
     let mut depth = 0isize;
     let mut program = None;
     let mut origin = None;
+    let mut submitted = std::collections::BTreeMap::new();
     let mut arguments = Vec::new();
     let mut in_arguments = false;
     let mut arguments_seen = false;
@@ -131,6 +142,16 @@ pub(crate) fn verify_job_scope(
                 ensure!(!arguments_seen, "duplicate Mac job arguments");
                 arguments_seen = true;
                 in_arguments = true;
+            } else if let Some((key, value)) = value.split_once(" = ")
+                && matches!(
+                    key,
+                    "type" | "managed_by" | "program identifier" | "parent bundle identifier"
+                )
+            {
+                ensure!(
+                    submitted.insert(key, value).is_none(),
+                    "duplicate Mac job {key}"
+                );
             }
         } else if in_arguments && depth == 2 && value != "}" {
             ensure!(
@@ -154,11 +175,32 @@ pub(crate) fn verify_job_scope(
             "unsupported Mac job observation structure"
         );
     }
+    let placed = program.as_deref() == main.to_str() && origin.as_deref() == plist.to_str();
+    let service_management = || {
+        let submitted_by = origin
+            .as_deref()
+            .and_then(|value| value.strip_prefix("(submitted by smd."))
+            .and_then(|value| value.strip_suffix(')'));
+        let label = plist.file_stem().and_then(|value| value.to_str());
+        let observed_label = text
+            .lines()
+            .next()
+            .and_then(|value| value.trim().strip_suffix(" = {"))
+            .and_then(|value| value.rsplit_once('/').map(|(_, label)| label));
+        program.is_none()
+            && label.is_some()
+            && observed_label == label
+            && submitted_by
+                .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()))
+            && submitted.get("type") == Some(&"Submitted")
+            && submitted.get("managed_by") == Some(&"com.apple.xpc.ServiceManagement")
+            && submitted.get("program identifier") == Some(&"Contents/MacOS/airksvc (mode: 2)")
+            && submitted.get("parent bundle identifier") == Some(&"io.iokaio.airk.service")
+    };
     ensure!(
         depth == 0
-            && program.as_deref() == main.to_str()
-            && origin.as_deref() == plist.to_str()
-            && arguments == expected_arguments,
+            && arguments == expected_arguments
+            && (placed || (service_management() && witness(job_pid(text)?)?)),
         "Mac job origin/program/arguments differ from captured ownership"
     );
     Ok(())
