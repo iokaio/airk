@@ -735,8 +735,10 @@ impl KeptRemoval {
                 && kept.roots.state.matches_live(&selected.state)
             {
                 bail!(
-                    "kept_data_unverified: the original data folder at {path} is missing. Restore the original folder and retry setup. To start fresh, delete the retained state folder at {} and retry. This loses your saved settings.",
-                    paths.state
+                    "kept_data_unverified: the original data folder at {path} is missing. Restore the original folder and retry setup. To start fresh, move the retained state folder at {} aside. Also move the cache folder at {} and the logs folder at {} aside if they exist. Then retry Setup with the same locations. This loses your saved settings.",
+                    paths.state,
+                    paths.cache,
+                    paths.logs
                 );
             }
             ensure!(

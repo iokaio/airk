@@ -655,7 +655,7 @@ pub(crate) fn purge_held(
 }
 
 #[cfg(unix)]
-mod rooted_purge;
+pub(super) mod rooted_purge;
 
 #[cfg(test)]
 mod session_wait_tests {

@@ -4777,6 +4777,10 @@ async fn kept_reinstall_names_the_disappeared_data_folder_and_recovery_step() ->
     journey.finish_removal(&keep).await?;
     let data = Path::new(&keep.locations.data);
     fs::rename(data, data.with_extension("previous"))?;
+    let cache = Path::new(&keep.locations.cache);
+    let logs = Path::new(&keep.locations.logs);
+    write(&cache.join("kept-cache.txt"), b"old cache")?;
+    write(&logs.join("kept-log.txt"), b"old logs")?;
     let install = journey.operation(117, OperationKind::Install);
     for mode in [SetupMode::Plan, SetupMode::Prepare] {
         let error = journey
@@ -4790,11 +4794,28 @@ async fn kept_reinstall_names_the_disappeared_data_folder_and_recovery_step() ->
                 && error.contains("Restore")
                 && error.contains(&keep.locations.data)
                 && error.contains(&keep.locations.state)
+                && error.contains(&keep.locations.cache)
+                && error.contains(&keep.locations.logs)
+                && error.contains("move")
                 && error.contains("start fresh")
                 && error.contains("loses your saved settings"),
             "{error}"
         );
     }
+    // Follow the displayed instructions and keep the same paths in Setup.
+    for path in [Path::new(&keep.locations.state), cache, logs] {
+        fs::rename(path, path.with_extension("previous"))?;
+    }
+    journey.run(&install, SetupMode::Plan).await?;
+    journey.install(&install).await?;
+    assert_eq!(
+        fs::read(logs.with_extension("previous").join("kept-log.txt"))?,
+        b"old logs"
+    );
+    assert_eq!(
+        fs::read(cache.with_extension("previous").join("kept-cache.txt"))?,
+        b"old cache"
+    );
     Ok(())
 }
 

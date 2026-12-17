@@ -3435,6 +3435,15 @@ impl Setup {
                 );
             }
         }
+        #[cfg(unix)]
+        for parent in effects::rooted_purge::empty_default_parents(&retained) {
+            report_changed = true;
+            self.leave(
+                display_path(&parent),
+                "empty parent folder kept because no record proves AIRK created it",
+                false,
+            );
+        }
         if report_changed {
             self.save_receipt()?;
         }

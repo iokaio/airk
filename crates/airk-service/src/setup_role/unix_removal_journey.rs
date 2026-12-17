@@ -76,7 +76,17 @@ async fn remove_from_exact_fixture_request() -> Result<()> {
 
 #[test]
 fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client() -> Result<()> {
-    for blocked in [false, true] {
+    unix_removal_under_cli(&[false, true], false)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_purge_reports_unproven_empty_default_parents() -> Result<()> {
+    unix_removal_under_cli(&[false], true)
+}
+
+fn unix_removal_under_cli(blocked_states: &[bool], default_parents: bool) -> Result<()> {
+    for &blocked in blocked_states {
         let mut fixture = fixture(false)?;
         let mut record = fixture.original.record;
         record.version = VERSION.into();
@@ -104,6 +114,19 @@ fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client
         }
         let (service, client) = record.signing.portable_executables();
         let program = Path::new(&record.locations.program);
+        let parent = program.parent().context("fixture program parent")?;
+        let data_base = parent.join("xdg-data");
+        let cache_base = parent.join("xdg-cache");
+        let data_parent = data_base.join("airk");
+        let cache_parent = cache_base.join("airk");
+        if default_parents {
+            let data = data_parent.join("indexes");
+            let cache = cache_parent.join("service");
+            airk_ipc::endpoint::prepare_root(&data)?;
+            airk_ipc::endpoint::prepare_root(&cache)?;
+            record.locations.data = display_path(&data);
+            record.locations.cache = display_path(&cache);
+        }
         let setup_image = std::env::current_exe()?.canonicalize()?;
         let ctl_image = program.join(client);
         airk_ipc::endpoint::prepare_root(ctl_image.parent().context("fixture client parent")?)?;
@@ -164,6 +187,7 @@ fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client
         write(&fixture.pointer, &canonical(&fixture.original.pointer))?;
 
         let mut operation = fixture.operation;
+        operation.locations = record.locations.clone();
         operation.kind = OperationKind::Uninstall;
         operation.operation_id = Incarnation::from_bytes([0x93; 16]);
         operation.requested_by = "airkctl".into();
@@ -200,6 +224,14 @@ fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client
             AUTHORITY.into(),
             display_path(fixture.pointer.parent().unwrap()),
         );
+        if default_parents {
+            invocation
+                .env
+                .insert("XDG_DATA_HOME".into(), display_path(&data_base));
+            invocation
+                .env
+                .insert("XDG_CACHE_HOME".into(), display_path(&cache_base));
+        }
         let result = bounded_command::execute_with_timeout(&invocation, Duration::from_secs(50));
         let other_id = if let Some(other) = &mut other {
             let id = other.id();
@@ -234,6 +266,19 @@ fn unix_removal_waits_for_other_cli_processes_but_completes_under_its_own_client
                     .context("completed fixture receipt")?;
             assert!(receipt.closed && receipt.failure.is_none());
             assert!(!fixture.pointer.exists());
+            if default_parents {
+                for parent in [data_parent, cache_parent] {
+                    assert!(fs::read_dir(&parent)?.next().is_none());
+                    assert!(
+                        receipt.leftovers.iter().any(|item| {
+                            item.item == display_path(&parent)
+                                && item.reason.contains("no record proves AIRK created")
+                        }),
+                        "{parent:?}: {:?}",
+                        receipt.leftovers
+                    );
+                }
+            }
         }
     }
     Ok(())

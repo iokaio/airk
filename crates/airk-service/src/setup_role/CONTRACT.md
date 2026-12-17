@@ -1009,6 +1009,9 @@ All hosts remove the same verified file-entry tuples and retain the original
 root identity checks. Windows uses exact-handle disposition for empty
 directories. A Unix purge uses the protected-parent check described above.
 After settlement, purge removes verified empty data, cache and log roots.
+Unix reports an empty default data, cache or log parent when its creation
+is unproved. The selected-root and staging-parent identities record which
+objects setup used. They grant no authority to remove the parent.
 The result locates the retained setup receipts and inventories under state.
 
 transaction::completed_for is private Windows-only reconciliation for the
