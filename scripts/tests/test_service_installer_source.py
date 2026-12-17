@@ -270,6 +270,12 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(uninstall.index("ConfirmSavedUninstall(Image, Operation)"),
                         uninstall.index("CheckOwnedUserPathRemoval"))
 
+    def test_static_recovery_dialogs_explain_how_to_copy_the_command(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("Press Ctrl+C to copy the whole dialog.", text)
+        self.assertIn("MsgBox(RecoveryDialogText(Text", text)
+        self.assertIn("MsgBox(RecoveryDialogText(Failure)", text)
+
     def test_same_package_setup_discovers_original_operation_before_placement(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
@@ -366,7 +372,7 @@ class ServiceInstallerSource(unittest.TestCase):
         plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]
         self.assertIn(r"Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');", plan)
         gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
-        self.assertRegex(gui, r"if not Result then begin\s+MsgBox\(Text")
+        self.assertRegex(gui, r"if not Result then begin\s+MsgBox\(RecoveryDialogText\(Text")
         silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertRegex(silent, r"if not LoadPlan\(Text\) then begin\s+Result := Text;")
         uninstall = text[text.index("procedure CurUninstallStepChanged"):]

@@ -402,7 +402,7 @@ fn session_wait(open: &[String], incomplete: Option<&str>, expired: bool) -> Ses
         (true, None, _) => SessionWait::Done,
         (_, _, false) => SessionWait::Observe,
         (false, _, true) => SessionWait::Refuse(format!(
-            "installation_files_in_use: programs still use AIRK; update the AIRK extension in VS Code (an extension older than 1.8.30 does not release AIRK during setup) or close VS Code, end open airk sessions, and retry: {}",
+            "installation_files_in_use: AIRK is still open: {}. Close those AIRK terminals, then try again. If VS Code is holding a session open, close VS Code or update the AIRK extension to version 1.8.30 or later so it can release AIRK during setup.",
             open.join(", ")
         )),
         (true, Some(detail), true) => {
@@ -646,9 +646,16 @@ mod session_wait_tests {
                 panic!("a running image at the deadline is refused");
             };
             assert!(
-                message.starts_with("installation_files_in_use:") && message.contains("process 7"),
+                message.starts_with(
+                    "installation_files_in_use: AIRK is still open: airk.exe (process 7)."
+                ),
                 "{message}"
             );
+            let close = message
+                .find("Close those AIRK terminals, then try again")
+                .unwrap();
+            let extension = message.find("1.8.30").unwrap();
+            assert!(close < extension, "{message}");
         }
     }
 }

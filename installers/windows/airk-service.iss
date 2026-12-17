@@ -434,10 +434,18 @@ begin
     RaiseException('AIRK setup could not start: ' + SysErrorMessage(Result));
 end;
 
+function RecoveryDialogText(const Text: String): String;
+begin
+  Result := Text;
+  if (Pos('/AIRKOPERATION=', Text) > 0) and (Pos('Press Ctrl+C', Text) = 0) then
+    Result := Text + #13#10 + #13#10 + 'Press Ctrl+C to copy the whole dialog.';
+end;
+
 function SetupFailure(const Operation: String): String;
 begin
   Result := Trim(ReadText(ExtractFileDir(Operation) + '\error.txt'));
   if Result = '' then Result := 'AIRK setup failed without a message.';
+  Result := RecoveryDialogText(Result);
 end;
 
 
@@ -1143,7 +1151,7 @@ begin
         PlanProgressPage.Hide;
       end;
       if not Result then begin
-        MsgBox(Text + #13#10 + #13#10 + 'Resolve the items above (choose other folders on this page, or update the AIRK extension or close VS Code), then click Next.',
+        MsgBox(RecoveryDialogText(Text + #13#10 + #13#10 + 'Resolve the items above, then click Next.'),
           mbError, MB_OK);
         Result := False;
         Exit;
@@ -1992,7 +2000,7 @@ begin
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + Failure + #10), False);
       Log(Failure);
-      if not UninstallSilent then MsgBox(Failure, mbError, MB_OK);
+      if not UninstallSilent then MsgBox(RecoveryDialogText(Failure), mbError, MB_OK);
       { Abort stops Inno's tracked-file removal (pinned Inno 6.7.1). }
       Abort;
     end;
