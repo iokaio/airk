@@ -645,17 +645,91 @@ impl Scope {
         tool: &str,
         arguments: Map<String, Value>,
     ) -> Result<ControlResponse, ErrorLine> {
+        self.tool_in_window(tool, arguments, self.window, &self.lease)
+    }
+
+    fn tool_in_window(
+        &self,
+        tool: &str,
+        arguments: Map<String, Value>,
+        window_id: Incarnation,
+        lease: &WindowLease,
+    ) -> Result<ControlResponse, ErrorLine> {
         self.request(ControlMethod::ToolsCall {
             tool: tool.into(),
             arguments,
             selection: ToolSelection::Window {
-                window_id: self.window,
-                lease: self.lease.clone(),
+                window_id,
+                lease: lease.clone(),
             },
             response_mode: ToolResponseMode::Full,
             usage_client: ClientFamily::Cli,
             read_attempt: None,
         })
+    }
+
+    /// Read a listed record under a one-index grant without changing the
+    /// console's selection. Both grants use the original catalog revision.
+    pub(super) fn listed_record(
+        &self,
+        index: IndexId,
+        arguments: Map<String, Value>,
+    ) -> Result<ControlResponse, ErrorLine> {
+        use airk_core::workbench_records::reads::READ_WORK_TOOL;
+
+        let grant = self.grant.as_ref().ok_or_else(return_changed)?;
+        if !grant.selection.index_ids.contains(&index) {
+            return Err(return_changed());
+        }
+        self.live_read_grant()?;
+        if grant.selection.index_ids.as_slice() == [index] {
+            return self.tool(READ_WORK_TOOL, arguments);
+        }
+
+        let response = self.request(ControlMethod::WindowOpen {
+            label: "Workbench record".into(),
+            owner_pid: std::process::id(),
+        })?;
+        let ControlResponse::WindowOpened {
+            window_id,
+            lease,
+            service_instance,
+            ..
+        } = response
+        else {
+            return Err(crate::service::refusal(&response));
+        };
+        let result = (|| {
+            if service_instance != self.instance {
+                return Err(return_changed());
+            }
+            let selection = WindowScopeSelection {
+                index_ids: vec![index],
+                ..grant.selection.clone()
+            };
+            let response = self.request(ControlMethod::WindowScopeGrant {
+                window_id,
+                lease: lease.clone(),
+                selection,
+            })?;
+            match response {
+                ControlResponse::WindowScopeGranted {
+                    catalog_revision, ..
+                } if catalog_revision == grant.selection.expected_catalog_revision => {
+                    self.tool_in_window(READ_WORK_TOOL, arguments, window_id, &lease)
+                }
+                ControlResponse::WindowScopeGranted { .. } => Err(return_changed()),
+                other => Err(crate::service::refusal(&other)),
+            }
+        })();
+        let closed = self.request(ControlMethod::WindowClose { window_id, lease });
+        let result = result?;
+        let closed = closed?;
+        if !matches!(closed, ControlResponse::WindowClosed {}) {
+            return Err(crate::service::refusal(&closed));
+        }
+        self.live_read_grant()?;
+        Ok(result)
     }
 
     pub(super) fn release_help(

@@ -258,8 +258,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await browser.call('Network.enable', { maxTotalBufferSize: 16 * 1024 * 1024 });
     if (isConsole) {
       assert.ok(doSend, 'There is no console preflight mode');
+      const otherIndex = process.env.AIRK_VERIFY_GATE_OTHER_INDEX;
+      assert.match(otherIndex ?? '', /^idx_[a-f0-9]{32}$/);
+      assert.notEqual(otherIndex, index);
       await exec(process.env.AIRK_TEST_BROWSER_PYTHON, ['-B', new URL('real-turn-console.py', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/, ''),
-        client, control, workspace, project, receipt + '.console', receipt + '.send'], { cwd: workspace, env: environment, timeout: 120000, windowsHide: true });
+        client, control, workspace, project, index, otherIndex, receipt + '.console', receipt + '.send'], { cwd: workspace, env: environment, timeout: 120000, windowsHide: true });
       evidence.turns = 1;
       await browser.call('Page.navigate', { url: entry.href });
       await browser.observed('location.origin === ' + labels(entry.origin) + ' && !!document.querySelector("main")');

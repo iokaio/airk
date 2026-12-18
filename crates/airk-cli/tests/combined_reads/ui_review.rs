@@ -11,6 +11,10 @@ fn capture_ui_review() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let real_turn = std::env::var("AIRK_VERIFY_REAL_TURN").ok();
     let (install, fixture) = review_fixture_for(None, real_turn.is_some())?;
+    let terminal_gate = real_turn.as_deref() == Some("codex-console");
+    if terminal_gate {
+        seed_terminal_gate(&fixture)?;
+    }
     let service = install.start()?;
     let capture = (|| -> Result<()> {
         let installed = service.installation();
@@ -37,6 +41,12 @@ fn capture_ui_review() -> Result<()> {
                 "invalid real-turn gate agent"
             );
             driver.env("AIRK_VERIFY_GATE_INDEX", fixture.indexes[2].to_string());
+            if terminal_gate {
+                driver.env(
+                    "AIRK_VERIFY_GATE_OTHER_INDEX",
+                    fixture.indexes[1].to_string(),
+                );
+            }
         }
         let editor_activity = std::env::var("AIRK_WORKBENCH_SWEEP")
             .is_ok_and(|modes| modes.split(',').any(|mode| mode == "activity"));
@@ -256,6 +266,52 @@ fn decision_80_real_full_access_acp() -> Result<()> {
     })();
     service.shutdown()?;
     outcome
+}
+
+/// Give the private terminal gate a second readable member and one saved
+/// record that belongs to that member, away from the turn's default index.
+fn seed_terminal_gate(fixture: &Fixture) -> Result<()> {
+    use airk_core::workbench_records::{RecordBody, RecordDraft};
+    use airk_service::workbench_records::{RecordScope, WriteResult, bind};
+
+    let project = fixture.projects[2];
+    let index = fixture.indexes[1];
+    let sql = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+    let tx = sql.unchecked_transaction()?;
+    let source: String = tx.query_row(
+        "SELECT id FROM index_sources WHERE index_id=?1 AND owner=1",
+        [index.to_string()],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
+        params![project.to_string(), index.to_string()],
+    )?;
+    tx.execute(
+        "INSERT INTO project_index_scopes VALUES(?1,?2,?3,'subtree','')",
+        params![project.to_string(), index.to_string(), source],
+    )?;
+    tx.commit()?;
+    let recipe = serde_json::from_value(json!({
+        "title":"Second member gate search","capture":"full_text",
+        "inputs":{"query":"fixture record content"}
+    }))?;
+    let repo = bind(&fixture.control)?;
+    ensure!(
+        matches!(
+            repo.save_record(
+                &RecordScope::new(index, [source.parse()?]),
+                RecordDraft {
+                    id: Incarnation::from_bytes([0xc1; 16]).try_into()?,
+                    index_id: index,
+                    body: RecordBody::SavedQuery { recipe },
+                }
+            )?,
+            WriteResult::Accepted(_)
+        ),
+        "the terminal gate needs one saved record on its second member"
+    );
+    Ok(())
 }
 
 fn review_fixture(client: Option<std::ffi::OsString>) -> Result<(I4Fixture, Fixture)> {

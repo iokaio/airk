@@ -10,10 +10,10 @@ import time
 import win32con
 import win32console
 
-from console import cells, fixture_client_image, key, submit_typed, wait_for
+from console import cells, fixture_client_image, key, submit_typed, type_and_observe, wait_for
 
 
-def run(cli, control, workspace, project, receipt, send_marker):
+def run(cli, control, workspace, project, index, other_index, receipt, send_marker):
     image = fixture_client_image(cli, Path(control).resolve(strict=True).parent)
     width, height = 120, 36
     console = win32console.GetStdHandle(win32console.STD_ERROR_HANDLE)
@@ -21,9 +21,10 @@ def run(cli, control, workspace, project, receipt, send_marker):
     console.SetConsoleScreenBufferSize(win32console.PyCOORDType(width, height))
     console.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, width - 1, height - 1))
     output = Path(receipt)
-    review = settled = last_frame = None
+    review = settled = records = opened = last_frame = None
     args = [image, "--service-runtime-dir", control, "workbench", "--console",
-            "--project", project, "--adapter", "codex", "--edit-mode", "read-only",
+            "--project", project, "--index", index, "--index", other_index,
+            "--adapter", "codex", "--edit-mode", "read-only",
             "--output", "json"]
     with output.with_suffix(".jsonl").open("xb") as traffic:
         child = subprocess.Popen(args, cwd=workspace, stdout=traffic)
@@ -38,7 +39,8 @@ def run(cli, control, workspace, project, receipt, send_marker):
             raise AssertionError("The console did not produce one exact Send challenge")
         with Path(send_marker).open("x", encoding="utf-8") as pending:
             pending.write("codex-console\n")
-        submit_typed(child, width, "SEND " + challenge[1])
+        type_and_observe(child, width, "SEND " + challenge[1])
+        key(win32con.VK_RETURN)
         deadline = time.monotonic() + 70
         while time.monotonic() < deadline:
             frame = cells(width, height)
@@ -51,6 +53,12 @@ def run(cli, control, workspace, project, receipt, send_marker):
             time.sleep(0.05)
         if settled is None:
             raise TimeoutError("Read-only terminal turn did not complete and show the fixture answer")
+        submit_typed(child, width, "/records")
+        records = wait_for(child, width, lambda frame:
+                           "1  Second member gate search" in frame and "Enter /record followed" in frame)
+        submit_typed(child, width, "/record 1")
+        opened = wait_for(child, width, lambda frame:
+                          "Second member gate search" in frame and "Citations: 0" in frame)
         key(win32con.VK_F10)
         if child.wait(timeout=12):
             raise RuntimeError("The private terminal did not shut down cleanly")
@@ -60,7 +68,8 @@ def run(cli, control, workspace, project, receipt, send_marker):
             child.kill()
             child.wait(timeout=10)
         record = json.dumps({"review": re.sub(r"(SEND )[a-f0-9]{8}", r"\1[challenge]", review or ""),
-                           "settled": settled, "last_frame": re.sub(r"(SEND )[a-f0-9]{8}", r"\1[challenge]", last_frame or ""),
+                           "settled": settled, "records": records, "opened": opened,
+                           "last_frame": re.sub(r"(SEND )[a-f0-9]{8}", r"\1[challenge]", last_frame or ""),
                            "exit": child.returncode}, ensure_ascii=False)
         with output.open("x", encoding="utf-8") as stream:
             stream.write(record + "\n")

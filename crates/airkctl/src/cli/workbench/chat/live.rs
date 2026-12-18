@@ -1714,24 +1714,18 @@ impl Chat {
             "/client" if !arg.is_empty() => self.select_client(cx, arg),
             "/records" => self.read_records(cx, arg),
             "/record" => {
-                let reference = if let Some((class, id)) = arg.split_once(' ') {
-                    serde_json::json!({"class": class, "id": id})
+                if let Some((class, id)) = arg.split_once(' ') {
+                    self.read_args(
+                        cx,
+                        READ_WORK_TOOL,
+                        native_arguments(serde_json::json!({"ref":{"class":class,"id":id}}))?,
+                    )
                 } else {
-                    let (index, selected) = self.record_choice(arg)?;
-                    self.scope.live_read_grant()?;
-                    if self.indexes.as_slice() != [index] {
-                        return Err(owner_error(
-                            "usage",
-                            "Choose the record's folder in Projects and scope, then browse the records again.",
-                        ));
-                    }
-                    serde_json::to_value(selected).map_err(|_| output_error())?
-                };
-                self.read_args(
-                    cx,
-                    READ_WORK_TOOL,
-                    native_arguments(serde_json::json!({"ref":reference}))?,
-                )
+                    let (index, reference) = self.record_choice(arg)?;
+                    let arguments = native_arguments(serde_json::json!({"ref":reference}))?;
+                    let response = self.scope.listed_record(index, arguments)?;
+                    self.show_read(cx, READ_WORK_TOOL, response).map(drop)
+                }
             }
             "/turn-activity" => self.turn_activity(cx, arg),
             "/trail" => self.trail(cx, arg),

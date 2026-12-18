@@ -2633,3 +2633,162 @@ fn console_search_accepts_ten_scored_candidates_and_rejects_eleven() {
     result["_meta"][key]["eligible_count"] = json!(11);
     assert!(load().with_scoring(&result).is_none());
 }
+
+#[tokio::test]
+async fn numbered_record_opens_the_listed_index_in_a_multi_index_console() -> anyhow::Result<()> {
+    const OTHER: &str = "idx_99999999999999999999999999999999";
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
+    let reference = json!({"class":"saved_query","id":"ab".repeat(16)});
+    let server = async move {
+        let original = Incarnation::from_bytes([2; 16]);
+        let narrowed = Incarnation::from_bytes([6; 16]);
+        let lease = airk_core::service::WindowLease::from_bytes([7; 32]);
+        let mut seen = Vec::new();
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut finished => break,
+                stream = listener.accept() => stream?,
+            };
+            let wait = Duration::from_secs(4);
+            let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let row = json!({"title":"The selected saved search","decision_owner":null,
+                "citations":[],"locator":null,"full_text":null});
+            let response = match request.method {
+                ControlMethod::ToolsCall {
+                    tool,
+                    selection:
+                        ToolSelection::Window {
+                            window_id,
+                            lease: active,
+                        },
+                    arguments,
+                    ..
+                } => {
+                    let body = match tool.as_str() {
+                        "airk_query_scope" => {
+                            assert_eq!(window_id, original);
+                            let mut selection = observation(Change::None)["selection"].clone();
+                            selection["index_ids"] = json!([INDEX, OTHER]);
+                            json!({"schema":"airk.query-scope/1","view":"indexes","selection":selection})
+                        }
+                        "read_work"
+                            if arguments.get("view").and_then(Value::as_str)
+                                == Some("project_list") =>
+                        {
+                            assert_eq!(window_id, original);
+                            seen.push("list");
+                            json!({"schema":"airk.workbench.read-work-list/2","result":{
+                                "project_id":PROJECT,"disclosure":"titles_only","next_cursor":null,
+                                "records":[{"status":"found","index_id":OTHER,"ref":reference,
+                                    "owner":null,"saved_at_ms":1797325920000u64,"record":row}]
+                            }})
+                        }
+                        "read_work" => {
+                            assert_eq!(window_id, narrowed);
+                            assert_eq!(active, lease);
+                            assert_eq!(Value::Object(arguments), json!({"ref":reference}));
+                            seen.push("detail");
+                            json!({"schema":"airk.workbench.read-work/1","result":{
+                                "status":"found","view":"detail","ref":reference,"disclosure":"titles_only",
+                                "record":row,"references":[],"next_cursor":null
+                            }})
+                        }
+                        _ => anyhow::bail!("unexpected tool {tool}"),
+                    };
+                    ControlResponse::ToolResult {
+                        result: json!({"isError":false,"structuredContent":body}),
+                    }
+                }
+                ControlMethod::WindowOpen { .. } => ControlResponse::WindowOpened {
+                    window_id: narrowed,
+                    lease: lease.clone(),
+                    ttl_ms: 30000,
+                    service_instance: Incarnation::from_bytes([1; 16]),
+                },
+                ControlMethod::WindowScopeGrant {
+                    window_id,
+                    selection,
+                    lease: active,
+                } => {
+                    assert_eq!(window_id, narrowed);
+                    assert_eq!(active, lease);
+                    assert_eq!(selection.project_ids[0].to_string(), PROJECT);
+                    assert_eq!(selection.index_ids, vec![OTHER.parse()?]);
+                    ControlResponse::WindowScopeGranted {
+                        scope_identity: Sha256Digest::from_bytes([8; 32]),
+                        catalog_revision: selection.expected_catalog_revision,
+                        expires_at_ms: 30000,
+                    }
+                }
+                ControlMethod::WindowClose { window_id, .. } => {
+                    if window_id == narrowed {
+                        seen.push("close detail");
+                    }
+                    ControlResponse::WindowClosed {}
+                }
+                other => anyhow::bail!(
+                    "unexpected record request: {}",
+                    serde_json::to_string(&other)?
+                ),
+            };
+            write_message(&mut stream, &response, wait).await?;
+        }
+        anyhow::ensure!(
+            seen == ["list", "detail", "close detail"],
+            "unexpected reads: {seen:?}"
+        );
+        Ok::<(), anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.active = None;
+        chat.indexes = vec![INDEX.parse()?, OTHER.parse()?];
+        let observed: SelectedScopeObservation =
+            serde_json::from_value(observation(Change::None)["selection"].clone())?;
+        chat.scope.fixture_grant(
+            WindowScopeSelection {
+                namespace: Incarnation::from_bytes([1; 16]),
+                expected_catalog_revision: observed.selection.catalog_revision,
+                index_ids: chat.indexes.clone(),
+                project_ids: vec![PROJECT.parse()?],
+            },
+            observed.selection.scope_identity,
+        );
+        let mut stdin = std::io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        chat.line(&mut cx, "/records".into(), |_| unreachable!())
+            .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+        chat.line(&mut cx, "/record 1".into(), |_| unreachable!())
+            .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+        assert!(String::from_utf8(stderr)?.contains("The selected saved search"));
+        drop(chat);
+        let _ = done.send(());
+        Ok(())
+    });
+    let (server, client) = tokio::join!(server, client);
+    server?;
+    client?
+}
