@@ -16247,3 +16247,10 @@ The owner made the Mac 1.9.0 upgrade (UT-104) a known issue.
 The Mac 1.9.11 tests passed steps 1 and 2: UT-094 is fixed on an installed Mac. Step 3 found UT-104, and steps 4 and 5 were skipped.
 
 The final UI audit is running with seven read-only seats; none is Claude Code. Six have reported. Grok and Copilot found no blockers. Astra claims 11, Sol 10, agy1 3 and agy3 1; these are claims from the source, not yet confirmed. Next: Grok merges the claims and checks each one against the source. Confirmed blockers go to one Sol batch, and the rest are deferred with reasons. Then come the 1.9.12 build, qualification and the owner's checklist.
+## 17 December 2026 — final UI audit and its fixes landed (coordinator generation 13)
+
+The seven read-only audit seats each reported on `bf00e953f`: Sol, Astra, Grok, Copilot and three Antigravity seats, none of them Claude Code. Grok merged their 26 distinct claims against `552d432fd` and confirmed 6 release blockers; it judged the other 20 not blocking or rejected (`artifacts/ui-audit-final/merged.md` in `airk-191-fix-a`). Sol fixed the six with failing-first tests (`artifacts/audit-fixes/report.md`). Results:
+- browser 34, VS Code 16 and native 224 tests passed;
+- real turns on a development build passed with Codex and Copilot only. No Claude Code turn ran (decision 164); the owner was told.
+
+Grok reviewed the fixes and found no blocker. They landed by fast-forward to `b00593c26` and are recorded as UT-105 to UT-110 (closed). Next: the 1.9.12 build (`landing-tools/build-1912.md`), the Mac pair (one try), local qualification and the owner's checklist.
