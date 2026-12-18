@@ -68,3 +68,39 @@ test-group = "native-service"
 [[profile.ci.overrides]]
 filter = 'package(airk-cli) & (binary(native_read_retry) | binary(legacy_native) | binary(pdf_worker) | binary(unix_guardian) | binary(native_worker_storage))'
 test-group = "native-service"
+
+# The 18 December 2026 owner decision applies to Windows source qualification.
+# Preserve CI's existing groups and weights ahead of the inherited defaults.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "windows")'
+filter = 'package(airk-cli) & kind(test)'
+test-group = "@global"
+threads-required = 1
+
+[test-groups.windows-cli-fixtures]
+max-threads = 2
+
+# The 18 December 2026 owner decision preserves the exclusive CI weight for
+# real inference, Git proofs, and the whole-index status read on Windows.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "windows")'
+filter = '''package(airk-cli) & kind(test) & (
+    (binary(i4_fixture) & test(=isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit))
+    | (binary(tools) & test(=airkctl_agents_connect_list_repair_remove_on_a_live_service))
+    | (binary(combined_reads) & test(=combined_reads::management_evidence::management_evidence_reads_the_same_owned_i4_publication))
+)'''
+threads-required = "num-test-threads"
+
+# The 18 December 2026 owner decision keeps CI's single-slot CLI binaries
+# exclusive within the shared Windows group by reserving both group slots.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "windows")'
+filter = 'package(airk-cli) & kind(test) & (binary(native_read_retry) | binary(legacy_native) | binary(pdf_worker) | binary(unix_guardian) | binary(native_worker_storage))'
+threads-required = 2
+
+# The 18 December 2026 owner decision caps the Windows default CLI fixtures.
+# They compete for native process and I/O capacity under short wire deadlines.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "windows")'
+filter = 'package(airk-cli) & kind(test)'
+test-group = "windows-cli-fixtures"
