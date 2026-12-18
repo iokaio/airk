@@ -1544,6 +1544,7 @@ impl Fixture {
         )
     }
 
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     fn seed_catalog(seed: FixtureSeed, topology: FixtureTopology) -> Result<Self> {
         Self::seed_review_catalog(seed, topology, false)
     }
