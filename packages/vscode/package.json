@@ -1,8 +1,8 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "AIRK 1.9.12 local CPU search. Claude Code, Codex, GitHub Copilot, Grok, Antigravity. AIRK Light and Dark palettes. Install from VSIX. Signed/notarized Mac (Arm/Intel). https://airk.ioka.io/index.html",
-  "version": "1.9.12",
+  "description": "AIRK 1.9.13 local CPU search. Claude Code, Codex, GitHub Copilot, Grok, Antigravity. AIRK Light and Dark palettes. Install from VSIX. Signed/notarized Mac (Arm/Intel). https://airk.ioka.io/index.html",
+  "version": "1.9.13",
   "icon": "images/icon.png",
   "galleryBanner": {
     "color": "#112e3c",

@@ -24,11 +24,11 @@ AIRK 1.9 introduces **AIRK Workbench**: check an agent's work against cited evid
 - **Six agent tools over MCP** for Claude Code, Codex, GitHub Copilot and other MCP clients, including `read_document` for whole documents.
 - **Safer setup and upgrades.** Upgrades keep your indexes, an uninstall can keep your data, and setup can reuse it once program cleanup succeeds.
 
-[Full 1.9.12 release notes](https://github.com/iokaio/airk/blob/v1.9.12/docs/releases/release-1.9.12.md)
+[Full 1.9.12 release notes](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/releases/release-1.9.12.md)
 
 ## Install the VS Code extension from a VSIX
 
-Download [airk-1.9.12.vsix](https://github.com/iokaio/airk/releases/download/v1.9.12/airk-1.9.12.vsix). In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the downloaded file. You can also run `code --install-extension airk-1.9.12.vsix` from the download folder. The same VSIX works on every supported platform.
+Use the supplied `airk-1.9.13.vsix`. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the supplied file. You can also run `code --install-extension airk-1.9.13.vsix` from the folder containing the VSIX. The same VSIX works on every supported platform.
 
 ## What AIRK does
 
@@ -82,7 +82,7 @@ Workbench never signs in for you. A CLI that is not signed in shows as unavailab
 
 Agents can also call AIRK directly. Run **AIRK: Connect Coding Agent…**, choose a client and review its folder, configuration entry and user-level activity recording hooks. Choose **Connect**, then reconnect the client if AIRK changed its entry. Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. Because there is no token, any local program that can reach that address can read the indexes this installation serves. An agent reads the scope in its entry or the saved workspace default; it cannot widen its own scope.
 
-The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/v1.9.12/docs/product/setup/agent-integration.md)
+The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/product/setup/agent-integration.md)
 
 ## Manage AIRK from VS Code
 
@@ -104,7 +104,7 @@ Indexing and scoring run on the CPU on every platform. The service embeds MiniLM
 
 ## Code and documents in one index
 
-AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/v1.9.12/docs/product/indexing/document-indexing.md)
+AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/product/indexing/document-indexing.md)
 
 Results identify the indexed revision and source hash. Unsaved edits, pending indexing, skipped extraction and parser limits can affect what is available. Code references are candidates, not complete language understanding or impact analysis.
 
@@ -115,7 +115,7 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 - The release canary tested model search on hosted Intel macOS. Physical Intel hardware and a per-release Intel install lifecycle remain outside that coverage.
 - The signed Windows uninstaller can leave program files locked. Indexes and settings survive. If setup reports `kept_program_cleanup_incomplete`, follow the [Windows uninstall recovery instructions](https://github.com/iokaio/airk/blob/main/docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
 
-The complete list is in the [known issues](https://github.com/iokaio/airk/blob/v1.9.12/docs/campaigns/workbench-v2/known-issues.md).
+The complete list is in the [known issues](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/campaigns/workbench-v2/known-issues.md).
 
 ## Privacy
 
@@ -123,4 +123,4 @@ AIRK does not use a remote inference service. When you send evidence to a coding
 
 AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is an independent local indexing and retrieval engine, licensed under Apache-2.0.
 
-[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/v1.9.12/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/v1.9.12/docs/releases/release-1.9.12.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/v1.9.12/docs/product/setup/service-installation.md)
+[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/releases/release-1.9.12.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/f004c8dd4893dc9189e42a74be1e407c3dcc8b1c/docs/product/setup/service-installation.md)

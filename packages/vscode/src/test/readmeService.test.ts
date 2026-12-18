@@ -27,7 +27,7 @@ test('the 1.9 listing explains manual VSIX installation and the shared editor vi
     assert.match(README, /Extensions\*\*, then \*\*…\*\* and \*\*Install from VSIX…\*\*/);
     const { version } = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     assert.ok(README.includes(`code --install-extension airk-${version}.vsix`));
-    assert.ok(README.includes(`/releases/download/v${version}/airk-${version}.vsix`));
+    assert.ok(README.includes(`Use the supplied \`airk-${version}.vsix\``));
     assert.match(README, /applies across Workbench, Management and Help/);
     assert.match(README, /indexes in a selected index set/);
     for (const client of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Antigravity']) {
