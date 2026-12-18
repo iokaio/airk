@@ -1885,6 +1885,7 @@ test('Tool activity reads again when terminal recording settles', options, async
     owner.pushEvent({ kind: 'turn', turn: owner.turn() });
     await waitUntil(() => panel.posted.at(-1).state.composer.turn?.stop_status === 'stopping',
       'terminal result arrived while the recorder was still saving');
+    await user.see(`${MESSAGE_BOX}?.disabled === true`);
     saved = true;
     completed(owner);
     await user.see(PANE_BUTTON('Show all 2 events'));

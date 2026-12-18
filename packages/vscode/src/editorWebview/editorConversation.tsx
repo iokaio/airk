@@ -39,7 +39,7 @@ export function turnInFlight(c: ComposerState): boolean {
   if (c.sending) return true;
   const turn = c.turn;
   if (!turn) return !!c.unconfirmed;
-  return turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal';
+  return turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal' || turn.stop_status === 'stopping';
 }
 
 async function copyText(text: string): Promise<string> {
