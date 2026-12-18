@@ -309,11 +309,11 @@ mod tests {
                 assert_eq!(editor.composer, "retained draft");
             } else {
                 assert_eq!(
-                    Event::poll(false, Some(&mut editor.composer), || Ok(None)).unwrap(),
+                    Event::poll(false, Some(&mut editor.composer), None, || Ok(None)).unwrap(),
                     Event::Idle
                 );
                 assert_eq!(
-                    Event::poll(false, Some(&mut editor.composer), || Ok(Some(
+                    Event::poll(false, Some(&mut editor.composer), None, || Ok(Some(
                         Input::Command
                     )))
                     .unwrap(),

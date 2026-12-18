@@ -697,7 +697,7 @@ mod burst_tests {
         }
         console.queue_text(&mut text);
         assert_eq!(
-            Event::poll(false, Some(&mut composer), || Ok(console
+            Event::poll(false, Some(&mut composer), None, || Ok(console
                 .events
                 .pop_front()))
             .unwrap(),
@@ -825,7 +825,7 @@ mod typed_ahead_tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             let composer = (!editor.pasted).then_some(&mut editor.composer);
-            match Event::poll(false, composer, || terminal.read()).unwrap() {
+            match Event::poll(false, composer, None, || terminal.read()).unwrap() {
                 Event::Run(line) => return format!("run {line}"),
                 Event::Key(Input::Enter) => return format!("preview {}", editor.composer),
                 Event::Key(Input::Paste { text, .. }) => return format!("paste {text}"),

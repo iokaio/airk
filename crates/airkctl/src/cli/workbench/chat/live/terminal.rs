@@ -77,7 +77,10 @@ fn a_refused_command_waits_alone_and_never_joins_the_next_one() {
         }
     };
     let run = |editor: &mut Editor| {
-        Event::poll(false, Some(&mut editor.composer), || Ok(Some(Input::Enter))).unwrap()
+        Event::poll(false, Some(&mut editor.composer), None, || {
+            Ok(Some(Input::Enter))
+        })
+        .unwrap()
     };
 
     let mut editor = refused();
@@ -253,7 +256,7 @@ fn previewing_the_same_paste_clears_flags_so_enter_runs_the_next_command() {
     editor.composer = "/find relay".into();
     let composer = (!editor.pasted).then_some(&mut editor.composer);
     assert_eq!(
-        Event::poll(false, composer, || Ok(Some(Input::Enter))).unwrap(),
+        Event::poll(false, composer, None, || Ok(Some(Input::Enter))).unwrap(),
         Event::Run("/find relay".into())
     );
     assert!(!editor.pasted && !editor.limited);
@@ -331,19 +334,19 @@ impl Terminal {
 fn enter_submits_a_typed_command_but_leaves_pasted_or_plain_text_for_preview() {
     let mut typed = "/search orchard".to_owned();
     assert_eq!(
-        Event::poll(false, Some(&mut typed), || Ok(Some(Input::Enter))).unwrap(),
+        Event::poll(false, Some(&mut typed), None, || Ok(Some(Input::Enter))).unwrap(),
         Event::Run("/search orchard".into()),
     );
     assert!(typed.is_empty());
 
     let mut prose = "Search the orchard notes".to_owned();
     assert_eq!(
-        Event::poll(false, Some(&mut prose), || Ok(Some(Input::Enter))).unwrap(),
+        Event::poll(false, Some(&mut prose), None, || Ok(Some(Input::Enter))).unwrap(),
         Event::Key(Input::Enter),
     );
     assert_eq!(prose, "Search the orchard notes");
     assert_eq!(
-        Event::poll(false, None, || Ok(Some(Input::Enter))).unwrap(),
+        Event::poll(false, None, None, || Ok(Some(Input::Enter))).unwrap(),
         Event::Key(Input::Enter),
     );
 }
@@ -376,6 +379,7 @@ impl Event {
     pub fn poll(
         refresh_due: bool,
         composer: Option<&mut String>,
+        confirmation: Option<airk_core::identity::Incarnation>,
         read: impl FnOnce() -> Result<Option<Input>, ErrorLine>,
     ) -> Result<Self, ErrorLine> {
         // Leave the terminal queue untouched while the service observes scope.
@@ -385,7 +389,11 @@ impl Event {
         Ok(match (read()?, composer) {
             // Physical F2 submits once, even if its admission check refuses.
             (Some(Input::Command), Some(text)) => Self::Run(std::mem::take(text)),
-            (Some(Input::Enter), Some(text)) if super::typed_slash_command(text) => {
+            (Some(Input::Enter), Some(text))
+                if super::typed_slash_command(text)
+                    || confirmation
+                        .is_some_and(|code| super::matches_confirmation(&code, text)) =>
+            {
                 Self::Run(std::mem::take(text))
             }
             (Some(key), _) => Self::Key(key),
@@ -583,7 +591,7 @@ mod tests {
         let mut queue: VecDeque<_> = "/exc".chars().map(Input::Character).collect();
         let mut text = String::new();
         let poll = |refresh, text: &mut String, queue: &mut VecDeque<Input>| {
-            Event::poll(refresh, Some(text), || Ok(queue.pop_front())).unwrap()
+            Event::poll(refresh, Some(text), None, || Ok(queue.pop_front())).unwrap()
         };
         while let Event::Key(Input::Character(ch)) = poll(false, &mut text, &mut queue) {
             text.push(ch);
@@ -1038,4 +1046,27 @@ mod tests {
         assert!(frame.contains("Rows 7–7 of 7") && frame.contains("four") && frame.contains("> "));
         assert!(!frame.contains('│'));
     }
+}
+
+#[test]
+fn typing_the_pending_send_code_then_enter_submits_it_once() {
+    let challenge = airk_core::identity::Incarnation::from_bytes([7; 16]);
+    let mut editor = Editor::default();
+    for ch in "SEND 07070707".chars() {
+        editor
+            .returned
+            .edit(&mut editor.composer, &Input::Character(ch));
+    }
+    let event = Event::poll(false, Some(&mut editor.composer), Some(challenge), || {
+        Ok(Some(Input::Enter))
+    })
+    .unwrap();
+    assert_eq!(event, Event::Run("SEND 07070707".into()));
+    assert!(editor.composer.is_empty());
+
+    let event = Event::poll(false, Some(&mut editor.composer), Some(challenge), || {
+        Ok(Some(Input::Enter))
+    })
+    .unwrap();
+    assert_eq!(event, Event::Key(Input::Enter), "empty Enter still cancels");
 }

@@ -640,7 +640,11 @@ impl Chat {
                 display.screen(view, header, body, selected)
             };
             if filter.is_none() && case_note.is_none() {
-                screen.footer = terminal::COMMAND_FOOTER;
+                screen.footer = if self.confirmation.is_some() {
+                    "Type SEND code then Enter or F2 · Empty Enter cancels"
+                } else {
+                    terminal::COMMAND_FOOTER
+                };
             }
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
             if raw && view == PAGE_TITLES.search && palette.is_none() {
@@ -715,7 +719,8 @@ impl Chat {
             // Keys already buffered at a Search replacement were entered against
             // the previous display. Keep their text, but do not run its numbers.
             search_replaced = search_replaced && terminal.has_pending_input()?;
-            let event = terminal::Event::poll(refresh, composer, || terminal.read())?;
+            let event =
+                terminal::Event::poll(refresh, composer, self.confirmation, || terminal.read())?;
             let mut catalog_refreshed = false;
             if event.checks_scope() {
                 let notice = match &event {
@@ -1488,7 +1493,7 @@ impl Chat {
                 let challenge = id()?;
                 console_write(writeln!(
                     cx.io.stderr,
-                    "Type SEND {} to confirm this preview, or press Enter to cancel.",
+                    "Type SEND {} and press Enter or F2 to confirm this preview. Empty Enter cancels.",
                     challenge_text(&challenge)
                 ))?;
                 self.confirmation = Some(challenge);
@@ -3367,7 +3372,11 @@ fn append_activity(activity: &mut String, text: &str) {
 fn consume_confirmation(pending: &mut Option<Incarnation>, line: &str) -> Option<bool> {
     pending
         .take()
-        .map(|challenge| line == format!("SEND {}", challenge_text(&challenge)))
+        .map(|challenge| matches_confirmation(&challenge, line))
+}
+
+fn matches_confirmation(challenge: &Incarnation, line: &str) -> bool {
+    line.strip_prefix("SEND ") == Some(challenge_text(challenge).as_str())
 }
 
 fn challenge_text(challenge: &Incarnation) -> String {
