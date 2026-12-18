@@ -76,7 +76,7 @@ const codeOf = (error: unknown): string | undefined => {
 };
 /** The turn goes on, or nobody can say that it ended. */
 const turnRunning = ({ turn, unconfirmed, lost }: ComposerState): boolean => !lost && (!!unconfirmed
-    || !!turn && (turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal'));
+    || !!turn && (turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal' || turn.stop_status === 'stopping'));
 const instructionOf = (base: boolean, activity: string): Pick<ComposerState, 'includeBase' | 'activity' | 'helpChat' | 'skillName' | 'skillText'> => {
     const helpChat = activity === 'Help chat';
     const skill = helpChat ? null : visibleInstruction(base, activityInstructions.find(row => row.name === activity));
@@ -2118,10 +2118,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private maybeReadTurnActivity(turn: import('../generated/i2').WorkbenchTurnSnapshot): void {
         if (this.state.composer.earlierScope || !turn.recording_address) return;
-        const key = turn.receipt.click_id + ':' + (turn.phase === 'terminal' ? 'terminal' : 'live');
+        const finished = turn.phase === 'terminal' && turn.stop_status !== 'stopping';
+        const key = turn.receipt.click_id + ':' + (finished ? 'terminal' : 'live');
         if (this.activityAutoRead === key) return;
         // A read that is still pending belongs to its own turn. It holds up neither the next turn nor the last read of an ended one.
-        if (turn.phase !== 'terminal' && this.state.turnActivity?.click === turn.receipt.click_id) return;
+        if (!finished && this.state.turnActivity?.click === turn.receipt.click_id) return;
         this.activityAutoRead = key;
         void this.readTurnActivity();
     }

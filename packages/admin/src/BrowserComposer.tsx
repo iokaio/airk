@@ -216,7 +216,7 @@ export function BrowserComposer(props: {
   const goneAgent = helper && clientId && !client ? agentDisplayName(clientId) : '';
   const phase = transcript.turn?.phase;
   const failure = transcript.turn?.agent_failure;
-  const inFlight = Boolean(address && (failure ? !turnSettled(transcript.turn) : phase !== 'terminal'));
+  const inFlight = Boolean(address && (failure ? !turnSettled(transcript.turn) : phase !== 'terminal' || transcript.turn?.stop_status === 'stopping'));
   useLayoutEffect(() => {
     if (sentTurn.current) props.onTurn?.(sentTurn.current, inFlight);
   }, [address, inFlight]);
@@ -468,7 +468,7 @@ export function BrowserComposer(props: {
       }
       const shouldContinue = (turn: WorkbenchTurnSnapshot) => turn.agent_failure
         ? !turnSettled(turn) && turn.stop_status !== 'stop_unconfirmed'
-        : turn.phase !== 'terminal' && turn.phase !== 'uncertain';
+        : turn.phase === 'terminal' ? turn.stop_status === 'stopping' : turn.phase !== 'uncertain';
       if (!shouldContinue(result.turn)) return;
       await streamTurn(project.id, address, result.turn.receipt.owner_id, stop.signal, event => {
         const at = ++order.current;
@@ -759,7 +759,7 @@ export function BrowserComposer(props: {
   useLayoutEffect(() => { props.onWaiting?.({ draft: waitingDraft, permission: waitingPermission, message: waitingMessage, items: waitingItems, runningAgent }); }, [waitingDraft, waitingPermission, waitingMessage, waitingItems, runningAgent]);
 
   const recorded = useTurnActivity({ project, address: address && transcript.turn && sameScope ? address : undefined, sent: () => ({ packet: sentPacket.current, readScope: sentScope.current }),
-    scope: selectedScope, state: observe + '/' + phase, progress: transcript.through, running: inFlight });
+    scope: selectedScope, state: observe + '/' + phase + '/' + transcript.turn?.stop_status, progress: transcript.through, running: inFlight });
   const toolActivity: ConversationActivity | undefined = address && transcript.turn && sameScope ? {
     rows: recorded.page?.rows, more: recorded.more, notices: recorded.page?.notices ?? [], notice: recorded.notice, sent: recorded.sent,
     reading: recorded.reading, read: recorded.read,

@@ -1873,6 +1873,32 @@ for (const [pending, pressed] of [['the first read', false], ['a Refresh', true]
   });
 }
 
+test('Tool activity reads again when terminal recording settles', options, async () => {
+  const owner = ownerChannel(), sessionId = 'ses_' + '11'.repeat(16);
+  owner.state.recordingAddress = { index_id: exporter.id, session_id: sessionId };
+  let saved = false;
+  await withEditorTurns(owner, async ({ browser, panel, user }) => {
+    await readyChat(user);
+    await sendTurn(owner, user, 1, msg);
+    await user.see(PANE_BUTTON('Show 1 event'));
+    Object.assign(owner.state, { phase: 'terminal', terminal: 'completed', stop: 'stopping' });
+    owner.pushEvent({ kind: 'turn', turn: owner.turn() });
+    await waitUntil(() => panel.posted.at(-1).state.composer.turn?.stop_status === 'stopping',
+      'terminal result arrived while the recorder was still saving');
+    saved = true;
+    completed(owner);
+    await user.see(PANE_BUTTON('Show all 2 events'));
+    assert.match(await browser.evaluate(LATEST + '.innerText'), /Command exited with code 9/);
+  }, {
+    answer: tool => {
+      if (tool !== 'trail_query') return undefined;
+      const events = [exitEvent(owner, sessionId, 1)];
+      if (saved) events.push(exitEvent(owner, sessionId, 9));
+      return trailPage({ indexId: exporter.id, sessionId, events });
+    },
+  });
+});
+
 test('27b. a new turn reads its own Tool activity while the read of the turn before it is still pending', options, async () => {
   const release = Promise.withResolvers(), first = 'ses_' + '11'.repeat(16), second = 'ses_' + '12'.repeat(16);
   const owner = ownerChannel(), asked = [];

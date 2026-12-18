@@ -362,6 +362,80 @@ test('Latest follows the turn: later pages are read, new events appear by themse
   }
 });
 
+test('B04 Copilot shows the saved tail after the turn reports completion', options, async () => {
+  // Sanitized from the 1.9.11 B04 trail. The live panel had rows 1–5; the
+  // statement, exit, edits and coverage were present in the saved trail.
+  const complete = Promise.withResolvers(), firstTerminalRead = Promise.withResolvers();
+  const writeFolder = 'C:/fixture/Edit';
+  let tailSaved = false;
+  const service = recordedService({
+    trail: (_body, clickId) => {
+      const execution = 'b0'.repeat(16);
+      const rows = [
+        { kind: 'command_launch', execution_id: execution, command_text: 'copilot' },
+        ...['b1', 'b2'].flatMap(id => [
+          { kind: 'agent_decision', decision_id: id.repeat(16),
+            decision: { stage: 'prompt', text: 'Edit file', choices: ['deny', 'allow'], labels: ['Deny', 'Allow once'] } },
+          { kind: 'agent_decision', decision_id: id.repeat(16),
+            decision: { stage: 'resolved', answer: 'allow', outcome: 'answered' } },
+        ]),
+        { kind: 'agent_statement', statement_text: 'Both edits are complete.' },
+        { kind: 'command_exit', execution_id: execution, termination: { kind: 'exit', code: 0 } },
+        ...['docs.py', 'test_docs.py'].map(file => ({
+          kind: 'workspace_change', path: writeFolder + '/scripts/' + file,
+          change: 'modified', source_root_id: indexes[0].rootId, lines: { added: 1, removed: 1 },
+          before_sha256: '01'.repeat(32), after_sha256: '02'.repeat(32),
+          before_unavailable: null, sensitive: false,
+        })),
+        { kind: 'workspace_change_coverage', write_folder: writeFolder, source_root_id: indexes[0].rootId,
+          complete: true, observed: 'write_folder_only', limits: [],
+          window: { baseline_started_ms: 1796659200000, settled_ms: 1796659210000 },
+          counts: { added: 0, compared: 11, ignored: 0, links_not_followed: 0, listed: 2, modified: 2,
+            removed: 0, unlisted: 0, unreadable: 0 } },
+      ].map((event, index) => {
+        const published = [0, 5, 6].includes(index);
+        const row = trailEvent(String(index + 1).padStart(32, '0'), index + 1, clickId, event,
+          published ? indexes[0].publication.token : null);
+        if (!published) row.row.gaps.push({ kind: 'revision_unavailable' });
+        if (index === 5) Object.assign(row.row, { witness: { kind: 'client_stream' }, status: 'asserted' });
+        return { ...row, withheld_text: false };
+      });
+      if (service.state.phase === 'terminal') firstTerminalRead.resolve();
+      return trailPage(tailSaved ? rows : rows.slice(0, 5));
+    },
+    async stream({ event }) {
+      await complete.promise;
+      Object.assign(service.state, { phase: 'terminal', terminal: 'completed', stop: 'stopping' });
+      const turn = async () => (await service.answer('workbench.turn.read')).turn;
+      await event({ kind: 'turn', turn: await turn() });
+      await firstTerminalRead.promise;
+      tailSaved = true;
+      service.state.stop = 'stopped';
+      await event({ kind: 'turn', turn: await turn() });
+    },
+  });
+  try {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.see(PANE_SAYS('Type a message.'));
+      await startTurn(user);
+      await user.see(PANE_BUTTON('Show all 5 events'));
+      complete.resolve();
+      await user.see(PANE_BUTTON('Show all 10 events'));
+      await user.press(PANE_BUTTON('Show all 10 events'));
+      const rows = await browser.evaluate('[...' + EVENTS + '.querySelectorAll("li")].map(row => row.innerText)');
+      assert.equal(rows.length, 10);
+      assert.match(rows[5], /Agent statement recorded/);
+      assert.match(rows[6], /Command exited with code 0/);
+      assert.match(rows[7], /Modified · scripts\/docs\.py/);
+      assert.match(rows[8], /Modified · scripts\/test_docs\.py/);
+      assert.match(rows[9], /0 added, 2 modified, 0 removed/);
+    }, service.answer, service.exchange);
+  } finally {
+    complete.resolve();
+    firstTerminalRead.resolve();
+  }
+});
+
 test('a turn with more events than the page reads says so, and a turn without a recording offers nothing to press', options, async () => {
   let recorded = true, page = 0;
   const service = recordedService({ trail: (_body, clickId) => {

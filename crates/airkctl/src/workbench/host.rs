@@ -1874,6 +1874,10 @@ impl Turn {
             if !recording_live {
                 if flushed && recorder.close(recorded) {
                     self.recorded = Ok(None);
+                    if self.snapshot.stop_status != StopStatus::Stopped {
+                        self.snapshot.stop_status = StopStatus::Stopped;
+                        self.changed();
+                    }
                 }
             } else {
                 recorder.observe(
@@ -2194,8 +2198,12 @@ impl Turn {
                 self.link = None;
                 self.child_job = None;
                 self.drain_deadline = None;
-                self.snapshot.stop_status = StopStatus::Stopped;
-                self.changed();
+                // Publish Stopped after the recorder acknowledges the final
+                // observations. Live readers use that state for their last read.
+                if !matches!(self.recorded, Ok(Some(_))) {
+                    self.snapshot.stop_status = StopStatus::Stopped;
+                    self.changed();
+                }
             } else if now >= deadline && self.snapshot.stop_status != StopStatus::StopUnconfirmed {
                 self.snapshot.stop_status = StopStatus::StopUnconfirmed;
                 self.changed();
@@ -3166,6 +3174,8 @@ impl Turn {
                 self.drain_deadline = Some(now + limit);
                 self.snapshot.stop_status = StopStatus::Stopping;
             }
+        } else if matches!(self.recorded, Ok(Some(_))) {
+            self.snapshot.stop_status = StopStatus::Stopping;
         } else {
             self.snapshot.stop_status = StopStatus::Stopped;
         }

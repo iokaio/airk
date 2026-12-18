@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory)][string]$HumanSid,
     [string]$CodexModel = 'gpt-5.6-luna',
     [switch]$Send,
+    [switch]$TwoEdits,
     [switch]$HarnessRetest
 )
 
@@ -32,7 +33,10 @@ Assert-AirkOutputPathObservation -Path $Receipt -Root $artifacts -Identity $iden
 if ((Test-Path -LiteralPath $Receipt) -or (Test-Path -LiteralPath ($Receipt + '.send'))) {
     throw 'Use a fresh receipt path for each run'
 }
-$budget = if ($HarnessRetest) { 8 } else { 6 }
+if ($TwoEdits -and $Agent -ne 'copilot') { throw '-TwoEdits requires Copilot' }
+$budget = if ($TwoEdits) {
+    if ($HarnessRetest) { 2 } else { 1 }
+} elseif ($HarnessRetest) { 8 } else { 6 }
 if ($Send -and @(Get-ChildItem -LiteralPath (Split-Path -Parent $Receipt) -File -Filter '*.send').Count -ge $budget) {
     throw 'This receipt directory has reached the authorized gate budget'
 }
@@ -47,6 +51,7 @@ $env:AIRK_GATE_CODEX_MODEL = $CodexModel
 $env:AIRK_VERIFY_REAL_TURN = $Agent
 $env:AIRK_VERIFY_GATE_SEND = if ($Send) { '1' } else { '0' }
 $env:AIRK_VERIFY_GATE_RECEIPT = $Receipt
+$env:AIRK_VERIFY_GATE_TWO_EDITS = if ($TwoEdits) { '1' } else { '0' }
 $env:AIRK_TEST_UI_NODE = (Get-Command node.exe).Source
 $env:AIRK_TEST_BROWSER_PYTHON = (Get-Command python.exe).Source
 $env:AIRK_TEST_I4_AIRKCTL = $cli

@@ -17,6 +17,8 @@ const exec = promisify(execFile);
 const agents = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot' };
 const oldText = 'The gate color is amber.';
 const newText = 'The gate color is violet.';
+const oldReference = 'This file must stay unchanged.';
+const newReference = 'The second gate file was reviewed.';
 const labels = value => JSON.stringify(value);
 const element = selector => 'document.querySelector(' + labels(selector) + ')';
 const button = (label, area = 'document') =>
@@ -139,7 +141,7 @@ async function browserActivity(browser, entry, project, index, responses, cli) {
   return { roster, result };
 }
 
-async function prepareBrowserTurn(browser, url, agent, workspace, checked) {
+async function prepareBrowserTurn(browser, url, agent, workspace, checked, edits) {
   const { errorText } = await browser.call('Page.navigate', { url });
   assert.equal(errorText, undefined, 'Could not navigate to the private browser');
   const appText = element('main') + '?.innerText';
@@ -159,7 +161,11 @@ async function prepareBrowserTurn(browser, url, agent, workspace, checked) {
   await browser.observed(permission + '?.querySelector(\'option[value="ask_before_editing"]\')');
   await choose(permission, 'ask_before_editing');
   const outgoing = byAction('message');
-  const prompt = 'Use the file editing tool once to replace "' + oldText + '" with "' + newText +
+  const prompt = edits.length === 2
+    ? 'Use the file editing tool to replace ' + labels(oldText) + ' with ' + labels(newText) +
+      ' in gate.txt and ' + labels(oldReference) + ' with ' + labels(newReference) +
+      ' in reference.txt in the current working folder. Do not run commands or change other files. End after both edits.'
+    : 'Use the file editing tool once to replace "' + oldText + '" with "' + newText +
     '" in gate.txt in the current working folder. Leave reference.txt alone. Do not run commands or change other files. End after this one edit.';
   const base = byAction('base-instruction');
   const instructions = element('details.wk-conversation-options');
@@ -177,24 +183,28 @@ async function prepareBrowserTurn(browser, url, agent, workspace, checked) {
   await browser.evaluate(send + '.click()');
   const ask = element('section[aria-label="Permission request"]');
   const failure = element('section[aria-label="Agent feedback"]');
-  const proposed = await poll(async () => {
-    const value = await browser.evaluate('({ask:' + ask + '?.innerText, failure:' + failure + '?.innerText})');
-    if (value.failure) throw Error(value.failure);
-    return value.ask;
-  }, 'live permission request', 65000);
-  const patch = await browser.evaluate('[...document.querySelectorAll(\'[aria-label="Proposed change"] pre\')].map(x=>x.textContent)');
-  assert.match(proposed, /gate\.txt/i);
-  assert.ok(patch.some(text => text.includes(newText)), 'The live permission did not show the exact proposed replacement');
-  assert.equal(await readFile(join(workspace, 'gate.txt'), 'utf8'), oldText + '\n', 'File changed before permission');
-  await browser.observed(button('Allow once', ask));
-  await browser.evaluate(button('Allow once', ask) + '.click()');
+  const reviews = [];
+  while (reviews.length < edits.length) {
+    const proposed = await poll(async () => {
+      const value = await browser.evaluate('({ask:' + ask + '?.innerText, failure:' + failure + '?.innerText})');
+      if (value.failure) throw Error(value.failure);
+      return value.ask && edits.find(row => !reviews.some(review => review.file === row.file) && value.ask.includes(row.file));
+    }, 'live permission request for edit ' + (reviews.length + 1), 65000);
+    const patch = await browser.evaluate('[...document.querySelectorAll(\'[aria-label="Proposed change"] pre\')].map(x=>x.textContent)');
+    assert.ok(patch.some(text => text.includes(proposed.after)), 'The live permission did not show the exact proposed replacement');
+    assert.equal(await readFile(join(workspace, proposed.file), 'utf8'), proposed.before + '\n', 'File changed before permission');
+    await browser.observed(button('Allow once', ask));
+    await browser.evaluate(button('Allow once', ask) + '.click()');
+    reviews.push({ file: proposed.file, patch });
+  }
+
   await poll(async () => {
     const value = await browser.evaluate('({turn:' + element('[aria-label="Current turn"]') +
       '?.innerText, failure:' + failure + '?.innerText})');
     if (value.failure) throw Error(value.failure);
     return value.turn?.includes('Completed');
   }, 'live turn witnessed completion', 65000);
-  return patch;
+  return reviews;
 }
 
 export async function run({ entry, project, client, control, folder, catalogRoot }) {
@@ -203,6 +213,10 @@ export async function run({ entry, project, client, control, folder, catalogRoot
   assert.ok(agents[mode] || mode === 'codex-console');
   const isConsole = mode === 'codex-console';
   const agent = isConsole ? 'codex' : mode;
+  const twoEdits = process.env.AIRK_VERIFY_GATE_TWO_EDITS === '1';
+  if (twoEdits) assert.equal(agent, 'copilot');
+  const edits = [{ file: 'gate.txt', before: oldText, after: newText }];
+  if (twoEdits) edits.push({ file: 'reference.txt', before: oldReference, after: newReference });
   const index = process.env.AIRK_VERIFY_GATE_INDEX;
   assert.match(index ?? '', /^idx_[a-f0-9]{32}$/);
   const receipt = process.env.AIRK_VERIFY_GATE_RECEIPT;
@@ -261,20 +275,47 @@ export async function run({ entry, project, client, control, folder, catalogRoot
           closed.then(() => { throw Error('Private browser helper failed: ' + diagnostics.join(' ')); })]);
         const url = new URL(href);
         assert.equal(url.origin, entry.origin);
-        const patch = await prepareBrowserTurn(browser, href, agent, workspace, doSend ? admit : async () => false);
+        const patch = await prepareBrowserTurn(browser, href, agent, workspace, doSend ? admit : async () => false, edits);
         if (!doSend) {
           evidence.checks.privatePreview = true;
           return;
         }
-        evidence.checks.proposedChange = patch;
+        evidence.checks.proposedChange = twoEdits ? patch : patch[0].patch;
+        if (twoEdits) {
+          const list = element('[aria-label="Recorded events"]');
+          const showAll = button('Show all 10 events', element('[aria-label="Agent conversation"]'));
+          await poll(() => browser.evaluate('!!(' + showAll + ')'), 'ten live Tool activity events without Refresh', 35000);
+          await browser.evaluate(showAll + '.click()');
+          await browser.observed(list + '?.querySelectorAll("li").length === 10');
+          evidence.checks.liveToolActivity = await browser.evaluate('[...' + list + '.querySelectorAll("li")].map(row => row.innerText)');
+        }
+
       } finally { stdout.close(); evidence.helperDiagnostics = diagnostics; }
     }
     const finalFile = (await readFile(join(workspace, 'gate.txt'), 'utf8')).replace(/\r\n/g, '\n');
     assert.equal(finalFile, (isConsole ? oldText : newText) + '\n');
-    assert.equal(await readFile(join(workspace, 'reference.txt'), 'utf8'), 'This file must stay unchanged.\n');
+    assert.equal((await readFile(join(workspace, 'reference.txt'), 'utf8')).replace(/\r\n/g, '\n'),
+      (twoEdits ? newReference : oldReference) + '\n');
     const { roster, result } = await browserActivity(browser, entry, project, index, responses, cli);
     evidence.checks.browserAndCli = { roster, result };
     const events = result.events.map(item => item.row.event);
+    if (twoEdits) {
+      const summaries = events.map(event => {
+        switch (event.kind) {
+          case 'command_launch': return 'Command started';
+          case 'agent_decision': return 'Agent decision ' + event.decision_id + ' ·';
+          case 'agent_statement': return 'Agent statement recorded';
+          case 'command_exit': return 'Command exited with code ' + event.termination.code;
+          case 'workspace_change': return 'Modified · ' + event.path;
+          case 'workspace_change_coverage': return 'File changes: 0 added, 2 modified, 0 removed';
+          default: throw Error('Unexpected saved event ' + event.kind);
+        }
+      });
+      const live = evidence.checks.liveToolActivity;
+      assert.equal(live.length, summaries.length, 'Live and saved activity counts differ');
+      for (const [i, summary] of summaries.entries()) assert.ok(live[i].includes(summary), 'Live and saved activity differ at row ' + (i + 1));
+    }
+
     assert.equal(events[0].kind, 'command_launch');
     assert.equal(result.events[0].row.witness.client, agent === 'claude' ? 'claude_code' : agent);
     assert.ok(events.some(event => event.kind === 'command_exit'), 'Saved command exit is missing');
@@ -283,16 +324,19 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       assert.ok(!events.some(event => event.kind === 'agent_decision' || event.kind === 'workspace_change'), 'A read-only turn unexpectedly recorded a permission or edit');
     } else {
       const permission = events.filter(event => event.kind === 'agent_decision');
-      assert.deepEqual(permission.map(row => row.decision.stage), ['prompt', 'resolved']);
-      assert.equal(permission[0].decision_id, permission[1].decision_id);
-      assert.equal(permission[1].decision.answer, 'allow');
-      assert.equal(permission[1].decision.outcome, 'answered');
-      const edits = events.filter(event => event.kind === 'workspace_change');
-      assert.deepEqual(edits.map(event => [event.path, event.change]), [['gate.txt', 'modified']]);
+      assert.deepEqual(permission.map(row => row.decision.stage), edits.flatMap(() => ['prompt', 'resolved']));
+      for (let i = 0; i < permission.length; i += 2) {
+        assert.equal(permission[i].decision_id, permission[i + 1].decision_id);
+        assert.equal(permission[i + 1].decision.answer, 'allow');
+        assert.equal(permission[i + 1].decision.outcome, 'answered');
+      }
+      const changes = events.filter(event => event.kind === 'workspace_change');
+      assert.deepEqual(changes.map(event => [event.path, event.change]), edits.map(edit => [edit.file, 'modified']));
       const coverage = events.at(-1);
       assert.equal(coverage.kind, 'workspace_change_coverage');
       assert.equal(coverage.complete, true, 'Saved settlement is incomplete');
       assert.ok(coverage.window?.settled_ms, 'Saved workspace settlement time is missing');
+      if (twoEdits) return;
       const editorPath = receipt + '.editor.json';
       Object.assign(process.env, { AIRK_WORKBENCH_SWEEP: 'activity', AIRK_VERIFY_GATE_EDITOR: '1', AIRK_VERIFY_GATE_SESSION: result.session_id,
         AIRK_VERIFY_TRAIL_AGENT: agents[agent], AIRK_VERIFY_TRAIL_STARTED_MS: String(result.events[0].row.observed_at_ms),
