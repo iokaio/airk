@@ -16254,3 +16254,44 @@ The seven read-only audit seats each reported on `bf00e953f`: Sol, Astra, Grok, 
 - real turns on a development build passed with Codex and Copilot only. No Claude Code turn ran (decision 164); the owner was told.
 
 Grok reviewed the fixes and found no blocker. They landed by fast-forward to `b00593c26` and are recorded as UT-105 to UT-110 (closed). Next: the 1.9.12 build (`landing-tools/build-1912.md`), the Mac pair (one try), local qualification and the owner's checklist.
+
+## 17–18 December 2026 — 1.9.12 to 1.9.14 qualification, UT-111 fix and private builds (coordinator generations 13 to 15)
+
+Each run's exact commands, selectors, Cargo target, incremental setting, timings and receipts are in the report named on its line. "Worktree" means a lane folder under `C:\Users\tdotn\orca\workspaces\airk`. Windows runs used `TYAI\tdotn` (SID …-1002), Ubuntu used `tyler` 1000, and the Neo used UID 501 = console, checked in every batch.
+
+**1.9.12 candidate.** `48d34972c` (tree `b7e5031e…`). Packages: Windows installer `ba942132…1945`, VSIX `33b5c860…abcd3`, portable `e6fa40ae…2a5a`, Linux `26410c89…861f`, all in `airk-191-fix-b/artifacts/test-build-1.9.12/report.md`. Mac DMG `30f98e61…4dc3`, owner-signed and notarized (Ioka LLC 5PX7D99PXA). Neo cleanup: four old AIRK DMGs detached and `private-196` to `private-1910` and `sol-1910` removed; later five 1.8-era checkouts were removed (25.23 GB, `airk-191-fix-a/artifacts/qual-1.9.12-mac/report.md`).
+
+**Windows source, step 1.**
+- On `48d34972c` (`airk-191-sol/artifacts/qual-1.9.12-win/report.md`): failures were Nextest 114, Admin 17, VS Code 15 and Python 4. Alone, 0 native, 2 Admin, 15 VS Code and 1 Python repeated. Four test-only fixes followed (`f27af160e`, `2ff7a15b4`, `07e3c84ad`, `dbe767bb3`). Grok found no blocker, and they landed by fast-forward to `dbe767bb3`.
+- Rerun on `53584a69d` (`…/qual-1.9.12-win-r2/report.md`): Nextest 6,389 passed, 134 failed, 105 skipped, and none repeated alone; a WSL run competed for the PC. Admin 966/0, VS Code 947/0, Python 1,461/0.
+
+**Linux.**
+- Docker container on `48d34972c` (`airk-191-sol2/artifacts/qual-1.9.12-linux/report.md`): `--cpus 2 --memory 7g`, ext4 named volume. Nextest 6,061 passed, 42 failed, 74 skipped; all 42 repeated alone. About 35 came from the naming boundary refusing the container's overlay root, which is the environment. Clippy's `seed_catalog` dead-code finding was fixed in `dbe767bb3`. The doctest command selected 0.
+- Final WSL Ubuntu run on `ce73136fd` (`…/qual-1.9.12-linux-final/report.md`), CPUs 0–1: Clippy passed. Nextest 6,102 passed, 1 failed, 74 skipped. The one failure was the `airkctl` uninstall resume runtime-directory check, a test fault: the fixture's custody folder was 0755. It was fixed in `e738a96da` (red then green on Ubuntu, `uninstall-diagnosis.md`). The workspace has no doctests.
+- WSL memory: user scope cannot cap memory (cgroup v1; system scope needs elevation). Coordinator ruling: no elevation; the CPU cap holds and peak memory was sampled at 4.68 GiB. The capped Docker run on `48d34972c` is the memory-capped evidence, and no product code changed between the two commits. Together they form Linux qualification.
+
+**Mac.** Nextest on `48d34972c` (`airk-191-fix-a/artifacts/qual-1.9.12-mac/report.md`): 6,026 passed, 58 failed, 69 skipped. 45 passed alone. Ten source-policy and watch failures were the environment: `GIT_CONFIG_GLOBAL=/dev/null` in the ad hoc shell. The bundled-model case was product fault UT-111. Catalog parity and permanent-trim passed on the Neo in the UT-111 fix run.
+
+**Installed 1.9.12, Windows and Ubuntu** (`airk-191-fix-b/artifacts/installed-1.9.12/report.md`).
+- Passed: the 1.9.11 Keep uninstall after retiring `score1911`, Ubuntu runtime checks, lifecycle (on an isolated retry), teardown, the owner's install with munarium Ready, and the headless VSIX check.
+- Windows `check-publication-faults.py` failed twice because of a harness race: automatic model setup wrote `vector-policy.json` between inspect and configure. AIRK behaved correctly. Harness-only fix `38b68cccb` (one real kill and recovery on 1.9.12, 58.4 s).
+- The integrated 4.7 tombstone expectation was stale; test fix `53584a69d`.
+- Grok found no blocker; landed `53584a69d`. Installed scoring median: 3.79 s on 1.9.12 against 1.29 s on 1.9.11. 1.9.11 kept no scored evidence, so the two are not comparable. Model 10-pair time was about 0.73 s on both.
+
+**Owner rulings, 17 December.**
+- (a) The Linux qualification container may use root for image setup and UID 10001 for build and test writes, in that container only.
+- (b) Both Mac runtime checks were skipped by owner decision, and the Neo's AIRK was left alone.
+- (c) The owner's reinstall here is 1.9.12. It was later replaced: this PC now runs 1.9.13 with munarium Ready, and Ubuntu has 1.9.13 stopped and empty.
+- (d) "Keep 1.9.12": the built packages stay the candidate, with no rebuild. Decision 166 later superseded this.
+- "I approve in advance. Get it released." With it, "Release without it": the owner's hand checklist is waived, and its items are listed in the release record as not done by the owner.
+- Release documentation `ce73136fd` landed.
+
+**UT-111 and decision 166.** Owner, 18 December: "Fix first". Fix `bc1b9cf35` (`airk-191-fix-a/artifacts/mem-floor-1913/report.md`) changes only the 8 GiB rows (3,104 → 3,616 MiB). The regression failed first and then passed. Neo kernel 607/0 and three CLI cases passed (time scale 4, regular Git config), and Clippy passed on Windows and on the Neo. Grok found no blocker in `bc1b9cf35` or `e738a96da`. They landed as `f004c8dd4`, with `e738a96da` cherry-picked and its sign-off kept. Open: Windows kernel `source_watch::tests::permanent_watch_policy_prunes_denies_and_reports_unknown_names_and_ignore_controls` fails alone in `airk-191-fix-a` and passed in both full `airk-191-sol` runs. To confirm in the decision 167 rerun.
+
+**1.9.13, private** (`a921910d4`, `airk-191-fix-b/artifacts/test-build-1.9.13/report.md`): Windows installer `cfe07a6b…8f92`, VSIX `07ee661c…3eb45`, Linux `57069704…a719`. The short installed check passed (`…/installed-1.9.13/report.md`). The in-place Windows upgrade kept installation ID `caa91e87…`, munarium and `score1910`. Scored searches took 3.98, 4.14, 3.14 and 2.28 s, against 5.10, 4.37, 3.21 and 2.38 s on 1.9.12. Both runtime checks passed on Windows and Ubuntu, each with one real kill. The headless VSIX check passed. The 202 s launcher wait was PowerShell waiting for the service child, not AIRK.
+
+**1.9.14, for the owner's review** (`c252108b1`, `…/test-build-1.9.14/report.md`): Windows installer `airk-service-1.9.14-x86_64-pc-windows-msvc-installer.exe`, 347,814,488 bytes, `1080db8c…a9de`, Authenticode valid (Ioka LLC, timestamped). Mac DMG `587aa7a5…8d91`, signed by the owner on the Neo. The setup first refused for UT-104. The owner turned AIRK off in Login Items, and the printed 1.9.11 recovery then completed. On the Neo, UT-111 is validated (`airk-191-fix-a/artifacts/installed-1.9.14-mac/report.md`). The limit was 3,616 MiB. Both projects finished model setup and indexing on the first attempt and reached Ready in 71.8 s and 127.4 s, with ten scored hits each. Startup at sign-in was restored and verified read-only. New Minors, deferred: UT-112 (Admin login request 503) and UT-113 (stale wait sample).
+
+**Windows quiet-PC run on `c252108b1`** (`airk-191-sol/artifacts/qual-1.9.14-win/report.md`): the five quick gates and Clippy passed. Nextest 6,404 passed, 120 failed, 105 skipped, and none of the 120 failed alone. Admin 965/1/5, and the one passes alone. VS Code 947/0/2, Python 1,461/0/32. The census found no competing process and about 1% CPU. The failures were airk-cli fixture readiness deadlines while the suite competed with itself. Owner chose decision 167 (test groups). Worker `ctx_d5899d62cc7a` builds it on `fix/1.9.1-nextest-groups`; Grok review and one full Windows rerun follow.
+
+**State.** `fix/1.9.1-fixes` = origin = `c252108b1`. No PR, merge or publication until the owner reports that his 1.9.14 review passed (decision 166). Generation 15 took over at 08:22 MST on 18 December (nonce `a54bd107…`).
