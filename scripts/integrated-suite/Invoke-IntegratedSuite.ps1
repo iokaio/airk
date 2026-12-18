@@ -1022,6 +1022,49 @@ function Remove-SmokeSet([string]$Name, [string[]]$Indexes, [string]$Prefix = '4
     })
 }
 
+function Wait-RetiredSmokeIndex([string]$IndexId, $Retirement) {
+    $arguments = @('library','list','--all','--output','json')
+    if ($WhatIf) {
+        Run-Native '4.7-retired' $cli $arguments $empty | Out-Null
+        return
+    }
+    # The registry contract deletes the definition after cleanup is acknowledged.
+    # A tombstone can be visible before that point.
+    $deadlineMs = 120000
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $sample = 0
+    $status = $null
+    while ($clock.ElapsedMilliseconds -lt $deadlineMs) {
+        $sample++
+        $seconds = [int][Math]::Max(1, [Math]::Ceiling(($deadlineMs - $clock.ElapsedMilliseconds) / 1000))
+        $status = Run-Native ('4.7-retirement-poll-{0:D4}' -f $sample) $cli $arguments $empty {
+            param($response)
+            $pages = @(Read-CatalogPages $response)
+            $first = $pages[0].page
+            Require ($first.namespace -ceq $Retirement.key.namespace -and
+                $first.revision -ge $Retirement.catalog_revision) 'Catalog does not include the applied fixture retirement.'
+            $matches = @(foreach ($entry in $pages) {
+                Require ($entry.page.items -is [array]) 'Expected a complete index roster.'
+                foreach ($item in $entry.page.items) {
+                    Require ($item.kind -ceq 'index' -and $item.value.id -cmatch '^idx_[a-f0-9]{32}$' -and
+                        $item.value.tombstone -is [bool]) 'Expected an index definition in the index roster.'
+                    if ($item.value.id -ceq $IndexId) { $item.value }
+                }
+            })
+            Require ($matches.Count -eq 0 -or ($matches.Count -eq 1 -and $matches[0].tombstone)) 'The retired fixture index is still active or ambiguous.'
+            @{ absent = $matches.Count -eq 0; revision = $first.revision }
+        } $seconds
+        Need-Pass $status
+        if ($status.data.absent) { break }
+        $remainingMs = [Math]::Max(0, $deadlineMs - $clock.ElapsedMilliseconds)
+        Start-Sleep -Milliseconds ([Math]::Min(1000 * $PollSeconds, $remainingMs))
+    }
+    Need-Pass (Observe '4.7-retired' 'Verify the settled retirement removed the fixture index definition' {
+        Require ($status.data.absent -eq $true) 'Fixture retirement did not settle within 120 seconds.'
+        @{ index_id = $IndexId; catalog_revision = $status.data.revision; polls = $sample }
+    })
+}
+
 function Review-IndexSet {
     $catalog = Run-Native '4.7-catalog' $cli @('library','list','--all','--output','json') $empty {
         param($s) Read-IndexCatalog $s
@@ -1071,13 +1114,20 @@ function Review-IndexSet {
         if ($WhatIf -or $owned.data.id) {
             $retireId = if ($WhatIf) { '<run-owned index>' } else { $owned.data.id }
             Remove-SmokeSet $smokeName @($retireId) '4.7-auto-set-cleanup'
-            Need-Pass (Air '4.7-retire' @('library','retire','--index',$retireId,'--yes','--confirm',$smokeName))
-            Need-Pass (Run-Native '4.7-tombstone' $cli @('library','list','--all','--output','json') $empty {
-                param($response)
-                $pages = @(Read-CatalogPages $response)
-                $matches = @($pages.page.items.value | Where-Object { $_.id -eq $retireId })
-                Require ($matches.Count -eq 1 -and $matches[0].tombstone) 'fixture_tombstone_missing'
-            })
+            $retirement = Air '4.7-retire' @('library','retire','--index',$retireId,'--yes','--confirm',$smokeName) $empty {
+                param($d)
+                $steps = @($d.steps)
+                $preview = $steps[0].preview
+                $applied = $steps[1].receipt
+                Require ($d.status -ceq 'catalog_change' -and $steps.Count -eq 2 -and
+                    $steps[0].status -ceq 'catalog_preview' -and $steps[1].status -ceq 'catalog_applied' -and
+                    $preview.operation.operation -ceq 'retire_index' -and $preview.operation.id -ceq $retireId -and
+                    $preview.request_digest -and $applied.request_digest -ceq $preview.request_digest -and
+                    $applied.key.namespace -and $applied.catalog_revision -eq $preview.next_revision) 'The retirement receipt does not match the fixture index.'
+            }
+            Need-Pass $retirement
+            $appliedRetirement = if (!$WhatIf) { $retirement.data.steps[1].receipt }
+            Wait-RetiredSmokeIndex $retireId $appliedRetirement
         }
     }
 }

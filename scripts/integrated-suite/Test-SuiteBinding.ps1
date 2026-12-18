@@ -103,3 +103,65 @@ Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_m
     if ($receipts.Count) { throw 'Present sets and unproven absence cannot produce a conditional delete receipt.' }
     Write-Host 'Smoke-set cleanup controls passed.'
 }
+
+# Exercise retirement against recorded catalog shapes without starting an install.
+& {
+    $runner = Join-Path $PSScriptRoot 'Invoke-IntegratedSuite.ps1'
+    $syntax = [Management.Automation.Language.Parser]::ParseFile($runner, [ref]$null, [ref]$null)
+    $functions = 'Wait-RetiredSmokeIndex','Read-CatalogPages','Read-Json','Assert-Exit','Require'
+    foreach ($fn in $syntax.EndBlock.Statements | Where-Object { $_.Name -in $functions }) {
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+
+    $whatIf = $false
+    $pollSeconds = 0
+    $indexId = 'idx_' + 'a' * 32
+    $other = @{kind='index'; value=@{id=('idx_' + 'b' * 32); tombstone=$false}}
+    $tombstone = @{kind='index'; value=@{id=$indexId; tombstone=$true}}
+    $active = @{kind='index'; value=@{id=$indexId; tombstone=$false}}
+    $retirement = @{key=@{namespace='n'}; catalog_revision=12}
+    $pages = [Collections.Generic.Queue[object]]::new()
+    $settled = [Collections.Generic.List[object]]::new()
+
+    function Catalog-At([object[]]$items, [int]$revision = 12, [string]$namespace = 'n') {
+        @{status='catalog_list'; pages=@(@{status='catalog_page'; page=@{
+            namespace=$namespace; revision=$revision; items=$items; continuation=$null
+        }})}
+    }
+    function Run-Native($id, $exe, $words, $directory, $validate, $seconds) {
+        if ($id -notlike '4.7-retirement-poll-*' -or ($words -join ' ') -ne 'library list --all --output json' -or $seconds -gt 120) {
+            throw "Unexpected retirement observation $id"
+        }
+        $data = & $validate @{exit_code=0; stdout=($pages.Dequeue() | ConvertTo-Json -Depth 10 -Compress)}
+        @{verdict='PASS'; data=$data}
+    }
+    function Observe($id, $command, $check) {
+        if ($id -cne '4.7-retired') { throw "Unexpected retirement verdict $id" }
+        $settled.Add((& $check))
+        @{verdict='PASS'}
+    }
+    function Need-Pass($step) { if ($step.verdict -ne 'PASS') { throw 'Retirement observation failed' } }
+
+    $pages.Enqueue((Catalog-At @($other)))
+    Wait-RetiredSmokeIndex $indexId $retirement
+    $pages.Enqueue((Catalog-At @($other, $tombstone)))
+    $pages.Enqueue((Catalog-At @($other)))
+    Wait-RetiredSmokeIndex $indexId $retirement
+    if ($settled.Count -ne 2 -or $settled[0].polls -ne 1 -or $settled[1].polls -ne 2 -or
+        $settled[1].index_id -ne $indexId -or $settled[1].catalog_revision -ne 12 -or $pages.Count) {
+        throw 'The settled retirement must prove the exact index absent after fully reading the catalog.'
+    }
+
+    $pages.Enqueue((Catalog-At @($other, $active)))
+    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'fixture index is still active or ambiguous'
+    $pages.Enqueue((Catalog-At @($other) 11))
+    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'does not include the applied fixture retirement'
+    $pages.Enqueue((Catalog-At @($other) 12 'other'))
+    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'does not include the applied fixture retirement'
+    $malformed = Catalog-At @($other)
+    $malformed.pages[0].page.Remove('items')
+    $pages.Enqueue($malformed)
+    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'Expected a complete index roster'
+    if ($settled.Count -ne 2 -or $pages.Count) { throw 'Unproven absence cannot settle retirement.' }
+    Write-Host 'Smoke-index retirement controls passed (6 cases).'
+}
