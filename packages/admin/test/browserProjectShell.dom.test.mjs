@@ -732,7 +732,8 @@ test('project Overview keeps navigation while reading the last observed indexing
       const main = 'document.querySelector("main")';
       await user.see(main + '.innerText.includes("Checking recent jobs")');
       assert.equal(await browser.evaluate(main + '.innerText.includes("Payout export")'), true);
-      assert.equal(await browser.evaluate(main + '.querySelector("a[href$=\\\"/workbench/search\\\"]")?.textContent'), 'Open Workbench');
+      const openWorkbench = '[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === "Open Workbench")';
+      await user.see(openWorkbench + '?.disabled === false');
       waiting.resolve();
       const shown = await browser.evaluate('new Date(' + at + ').toLocaleString()');
       await user.see(main + '.innerText.includes(' + JSON.stringify(shown) + ')');
@@ -743,6 +744,10 @@ test('project Overview keeps navigation while reading the last observed indexing
       if (directory && (!scenes || scenes.includes('project-overview'))) {
         (await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-overview' })).forEach(path => t.diagnostic(path));
       }
+      const documentStart = await browser.evaluate('performance.timeOrigin');
+      await user.press(openWorkbench);
+      await user.see('location.pathname === ' + JSON.stringify(projectBase + '/workbench/search'));
+      assert.equal(await browser.evaluate('performance.timeOrigin'), documentStart);
     } finally {
       waiting.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
@@ -833,14 +838,17 @@ test('project logs keeps the index and job in a reloaded bookmark with delayed l
       assert.match(rendered, /Older entries are outside this view/);
       assert.doesNotMatch(rendered, /Indexing stopped|includes older entries/);
       assert.equal(fixture.requests.filter(frame => frame.operation === 'logs.project_recent').length, 1);
-      const back = '[...document.querySelectorAll("main a")].find(node => node.textContent.trim() === "Back to Payout demo")';
-      await user.see(back);
-      assert.equal(await browser.evaluate(back + '.getAttribute("href")'), projectBase + '/manage/overview');
+      const back = '[...document.querySelectorAll("main button")].find(node => node.textContent.trim() === "Back to Payout demo")';
+      await user.see(back + '?.disabled === false');
       const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
       const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
       if (directory && (!scenes || scenes.includes('logs-more'))) {
         (await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'logs-more' })).forEach(path => t.diagnostic(path));
       }
+      const documentStart = await browser.evaluate('performance.timeOrigin');
+      await user.press(back);
+      await user.see('location.pathname === ' + JSON.stringify(projectBase + '/manage/overview'));
+      assert.equal(await browser.evaluate('performance.timeOrigin'), documentStart);
     } finally {
       lookup.resolve(); reading.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
