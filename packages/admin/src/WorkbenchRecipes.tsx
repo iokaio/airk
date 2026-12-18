@@ -187,7 +187,7 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
   const [preview, setPreview] = useState<WorkbenchExportPage>();
   const [receipt, setReceipt] = useState<WorkbenchExportPage>();
   const [records, setRecords] = useState<{ address: RecordAddress; title: string }[]>([]);
-  const [selected, select] = useState<{ address: RecordAddress; title: string; inputs: Record<string, unknown> }>();
+  const [selected, select] = useState<{ address: RecordAddress; title: string; inputs: Record<string, unknown>; plan?: Record<string, unknown> }>();
   const [results, setResults] = useState<{ rows: EvidenceRow[]; citations: SearchCitation[] }>();
   const [listed, setListed] = useState(false);
   const [cursor, setCursor] = useState<string>();
@@ -362,8 +362,12 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
     checkReading(epoch);
     const inputs = fields(saved?.recipe).inputs;
     if (!inputs) throw Error('This record has no retained inputs.');
-    select({ address, title: name, inputs: fields(inputs) });
-    if (address.ref.class === 'reusable_read_plan') await prepare(prepareReusable(inputs as ReusableReadPlanInputs));
+    const plan = address.ref.class === 'reusable_read_plan'
+      ? preparedPlan((await read('airk_parse', prepareReusable(inputs as ReusableReadPlanInputs))).payload)
+      : undefined;
+    checkReading(epoch);
+    setGuideOutcome(undefined);
+    select({ address, title: name, inputs: fields(inputs), plan });
   }
 
   async function runSearch(inputs: Record<string, unknown>) {
@@ -521,8 +525,11 @@ function Recipes({ project, index, query, allowTransfer, add, active, importRequ
               {selected.inputs.exclude_path_prefix ? <p>Skip {string(selected.inputs.exclude_path_prefix)}</p> : null}
               <button type="button" onClick={() => void act(() => runSearch(selected.inputs))}>Run saved search</button>
 
-            </> : planFacts && <><ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
-              <button type="button" onClick={() => plan && void act(() => runGuide(plan, 'saved'))}>Run reviewed guide</button>
+            </> : selected.plan && <><ol>{readPlanFacts(selected.plan).steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
+              <button type="button" onClick={() => {
+                const reviewed = selected.plan;
+                if (reviewed) void act(() => runGuide(reviewed, 'saved'));
+              }}>Run reviewed guide</button>
               {guideOutcome?.source === 'saved' && <WorkbenchGuideOutcome {...guideOutcome} folder={folderName} sources={sources} />}
             </>}
             <button type="button" onClick={() => void act(async () => {

@@ -74,10 +74,14 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     } } } }] });
   const operations = [];
   let namedList = false, loseImport = false, applied = false, guideRecordingOff = true;
-  let savedPlan;
+  let savedPlan, listGuide = false;
+  const executedPlans = [];
+  const savedGuideRef = { class: 'reusable_read_plan', id: '71'.repeat(16) };
   const plan = { schema: 'airk.parse.plan/1', digest: '11'.repeat(32), tier: 'text',
     path_prefix: '', steps: [{ id: 'retry-search', tool: 'search', args: { query: 'retry policy' } }],
     budgets: { calls: 1, seconds: 5 }, output: { view: 'raw', max_bytes: 2048 } };
+  const maintenancePlan = { ...plan, digest: '12'.repeat(32),
+    steps: [{ id: 'maintenance-search', tool: 'search', args: { query: 'maintenance window' } }] };
   const observation = { selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision },
     schema: 1, qualifier: 'selected_subset', fingerprint: 'b3'.repeat(32),
     members: [{ index_id: indexes[0].id, memberships: [{ project_id: project }], source_root_ids: [indexes[0].rootId] }] };
@@ -109,11 +113,12 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     } else if (operation === 'search.call' && request.method.tools_call.tool === 'airk_parse') {
       const args = request.method.tools_call.arguments;
       const executed = args.mode === 'execute';
-      if (executed) assert.equal(args.expected_digest, plan.digest);
+      const chosen = args.plan?.steps[0]?.id === 'maintenance-search' ? maintenancePlan : plan;
+      if (executed) executedPlans.push(args.plan);
       const payload = fixtureSearchPacket('search', [indexes[0]]).members[0].result.structuredContent;
       reply = { status: 'tool_result', result: { isError: false, structuredContent: {
-        schema: 'airk.workbench.result/1', status: executed ? 'complete' : 'prepared', plan, executed, scope_observation: observation,
-        ...(executed && { steps: [{ id: 'retry-search', status: 'complete',
+        schema: 'airk.workbench.result/1', status: executed ? 'complete' : 'prepared', plan: chosen, executed, scope_observation: observation,
+        ...(executed && { steps: [{ id: chosen.steps[0].id, status: 'complete',
           result: { structuredContent: { ...payload, publication: indexes[0].publication, scope_observation: observation } } }] }),
       } } };
     } else if (operation === 'search.call' && request.method.tools_call.tool === 'airk_read_file') {
@@ -129,7 +134,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
       reply = { status: 'tool_result', result: { isError: false, structuredContent: {
         schema: 'airk.workbench.read-work-list/1', result: {
           project_id: project, index_id: indexes[0].id, disclosure: 'titles_only', next_cursor: null,
-          records: [{ ref, record: { title: namedList ? 'Payout settlement dates' : 'Contents from the retired index', full_text: null } }],
+          records: listGuide ? [{ ref: savedGuideRef, record: { title: 'Saved maintenance guide', full_text: null } }] : [{ ref, record: { title: namedList ? 'Payout settlement dates' : 'Contents from the retired index', full_text: null } }],
         },
       } } };
     }
@@ -157,7 +162,15 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
         reply = { status: 'applied', result: { items: [{ key, class: 'saved_query', outcome: 'imported' }] } };
       }
     }
-    if (operation === 'workbench.record.details') {
+    if (operation === 'workbench.record.details' && request.ref.id === savedGuideRef.id) {
+      const { schema, digest, ...inputs } = maintenancePlan;
+      reply = { schema: 'airk.workbench.read-work/1', result: {
+        status: 'found', view: 'detail', disclosure: 'full_text', ref: savedGuideRef, references: [], next_cursor: null,
+        record: { title: 'Saved maintenance guide', full_text: {
+          body: { class: 'reusable_read_plan', recipe: { inputs } },
+        } },
+      } };
+    } else if (operation === 'workbench.record.details') {
       assert.deepEqual(request, { index_id: indexes[0].id, ref });
       reply = { schema: 'airk.workbench.read-work/1', result: {
         status: 'found', view: 'detail', disclosure: 'full_text', ref, references: [], next_cursor: null,
@@ -288,6 +301,20 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await user.press(sources + '.querySelector("button")');
   await user.see(sources + '?.querySelector("pre")');
   await captureReview(t, browser, origin, 'guide-source');
+
+  const recipeButton = label => '[...(' + area + ').querySelectorAll("button")].find(button => button.checkVisibility() && button.textContent === ' + JSON.stringify(label) + ')';
+  listGuide = true;
+  await list();
+  await user.press(recipeButton('Saved maintenance guide'));
+  await user.see(detail + '?.innerText.includes("Search for matching passages")');
+  await user.press(guideButton('Preview workflow guide'));
+  await user.see(guideButton('Run reviewed plan'));
+  assert.match(await browser.evaluate(detail + '.querySelector("h3").innerText'), /Saved maintenance guide/);
+  await user.press(recipeButton('Run reviewed guide'));
+  await user.see(detail + '.querySelector(\'[aria-label="Workflow guide outcome"]\')');
+  assert.deepEqual(executedPlans.map(({ digest, steps }) => [digest, steps[0].args.query]),
+    [[plan.digest, 'retry policy'], [maintenancePlan.digest, 'maintenance window']]);
+
 });
 
 test('Evidence adds a late page to its own answer, and reads with the current project after a refresh', {
