@@ -24,6 +24,46 @@ fn request() -> ControlRequest {
 }
 
 #[tokio::test(start_paused = true)]
+async fn ordinary_health_delivers_a_response_after_the_old_five_second_budget() -> Result<()> {
+    let (mut client, mut peer) = tokio::io::duplex(4096);
+    let request = ControlRequest {
+        method: ControlMethod::Health,
+        ..request()
+    };
+    let task = tokio::spawn(async move {
+        exchange_once(
+            &mut client,
+            &request,
+            request.method.request_frame_budget(),
+            request.method.response_frame_budget(),
+            response_budget(&request.method),
+            None,
+        )
+        .await
+    });
+    let received: ControlRequest = local_ipc::read_message(&mut peer, Duration::from_secs(1))
+        .await?
+        .unwrap();
+    assert!(matches!(received.method, ControlMethod::Health));
+    tokio::time::advance(Duration::from_secs(6)).await;
+    // A slow peer replies only after the old frame deadline has elapsed.
+    tokio::task::yield_now().await;
+    let sent = local_ipc::write_message(
+        &mut peer,
+        &ControlResponse::Failure {
+            code: "slow_reply".into(),
+        },
+        Duration::from_secs(1),
+    )
+    .await;
+    assert!(matches!(
+        task.await??,
+        ControlResponse::Failure { code } if code == "slow_reply"
+    ));
+    sent
+}
+
+#[tokio::test(start_paused = true)]
 async fn screen_context_reply_can_arrive_at_the_scoring_limit() -> Result<()> {
     use airk_core::workbench_scoring::{ContextScoring, ReadRefusal, Request};
 
@@ -315,6 +355,75 @@ async fn a_closed_service_response_preserves_the_disconnect_class() -> Result<()
     assert_eq!(
         error.downcast_ref::<std::io::Error>().unwrap().kind(),
         std::io::ErrorKind::UnexpectedEof
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn health_response_limits_and_the_original_caller_deadline_are_both_enforced() -> Result<()> {
+    for (allowance, caller, elapsed, delivered) in [
+        (STARTUP_HEALTH_RESPONSE, 90, 45, true),
+        (STARTUP_HEALTH_RESPONSE, 90, 61, false),
+        (STARTUP_HEALTH_RESPONSE, 20, 21, false),
+        (response_budget(&ControlMethod::Health), 90, 31, false),
+    ] {
+        let (mut client, mut peer) = tokio::io::duplex(4096);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(caller);
+        let task = tokio::spawn(async move {
+            let request = ControlRequest {
+                method: ControlMethod::Health,
+                ..request()
+            };
+            exchange_once(
+                &mut client,
+                &request,
+                request.method.request_frame_budget(),
+                request.method.response_frame_budget(),
+                allowance,
+                Some(deadline),
+            )
+            .await
+        });
+        let received: ControlRequest = local_ipc::read_message(&mut peer, Duration::from_secs(1))
+            .await?
+            .unwrap();
+        assert!(matches!(received.method, ControlMethod::Health));
+        tokio::time::advance(Duration::from_secs(elapsed)).await;
+        tokio::task::yield_now().await;
+        if delivered {
+            local_ipc::write_message(
+                &mut peer,
+                &ControlResponse::Failure {
+                    code: "slow_reply".into(),
+                },
+                Duration::from_secs(1),
+            )
+            .await?;
+            assert!(
+                matches!(task.await??, ControlResponse::Failure { code } if code == "slow_reply")
+            );
+        } else {
+            let Err(error) = task.await? else {
+                anyhow::bail!("Health read exceeded its response allowance");
+            };
+            assert!(
+                error
+                    .downcast_ref::<local_ipc::FrameReadTimeout>()
+                    .is_some()
+            );
+        }
+        let duplicate: Option<ControlRequest> =
+            local_ipc::read_message(&mut peer, Duration::from_secs(1)).await?;
+        assert!(duplicate.is_none());
+    }
+    assert_eq!(
+        response_budget(&ControlMethod::Health),
+        Duration::from_secs(30)
+    );
+    assert_eq!(STARTUP_HEALTH_RESPONSE, Duration::from_secs(60));
+    assert_eq!(
+        response_budget(&ControlMethod::Shutdown),
+        Duration::from_secs(5)
     );
     Ok(())
 }

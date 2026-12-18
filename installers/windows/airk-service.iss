@@ -1699,6 +1699,8 @@ begin
       { The same operation and retained image complete after placed-image checks. }
       InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
       if (RecoveryOperation = '') or RecoveryCompletion then begin
+        if StartAfterSetup and not WizardSilent then
+          WizardForm.StatusLabel.Caption := 'Finishing setup and checking whether AIRK Service is ready...';
         if RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0 then
           RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
             SetupCompletionFailure(SetupOperation));

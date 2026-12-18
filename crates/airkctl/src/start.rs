@@ -3,22 +3,23 @@
 //! §3.10.2 and §5.7): start the install record's verified `airk` image as the
 //! private `service-detached` role, admitted by an owner-private single-use
 //! start request, and wait for its `Health` as the service's own on-demand
-//! start does (every 100 ms, at most 60 s).
+//! start does.
 use crate::contract::{ErrorLine, ExitClass};
 use airk_core::{
     identity::Incarnation,
     install_record::{
         MAX_START_REQUEST_LIFETIME_MS, START_REQUEST_SCHEMA, StartMode, StartRequest, canonical,
     },
-    service::{ControlMethod, ControlResponse},
+    service::ControlResponse,
 };
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use tokio::time::Instant;
 
 /// How long the started service has to answer `Health`.
-pub const READINESS: Duration = Duration::from_secs(60);
+pub const READINESS: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(100);
 
 /// The outcome of a start: the service's `Health`, and whether this call
@@ -118,14 +119,62 @@ fn now_unix_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// The running service's `Health`, `None` when no service answers, or the
-/// refusal (for example another version) that must stop the start.
-fn health(control: &Path, version: &str) -> Result<Option<ControlResponse>, ErrorLine> {
-    match crate::service::request(control, ControlMethod::Health, version) {
+async fn health(
+    control: &Path,
+    version: &str,
+    deadline: Option<Instant>,
+) -> Result<Option<ControlResponse>, ErrorLine> {
+    let result = airk_ipc::control::startup_health(control, version, deadline).await;
+    health_reply(result, deadline.is_some())
+}
+
+fn health_reply(
+    result: anyhow::Result<ControlResponse>,
+    retry_read_timeout: bool,
+) -> Result<Option<ControlResponse>, ErrorLine> {
+    match result {
         Ok(response @ ControlResponse::Health { .. }) => Ok(Some(response)),
         Ok(other) => Err(crate::service::refusal(&other)),
-        Err(line) if line.class == ExitClass::ServiceMissing => Ok(None),
-        Err(line) => Err(line),
+        Err(error)
+            if retry_read_timeout
+                && error
+                    .downcast_ref::<airk_ipc::endpoint::FrameReadTimeout>()
+                    .is_some() =>
+        {
+            Ok(None)
+        }
+        Err(error) => {
+            let line = crate::service::request_error(error);
+            if line.class == ExitClass::ServiceMissing {
+                Ok(None)
+            } else {
+                Err(line)
+            }
+        }
+    }
+}
+
+async fn wait_for_health<F, Fut>(
+    deadline: Instant,
+    mut probe: F,
+    mut check_child: impl FnMut() -> Result<(), ErrorLine>,
+) -> Result<Option<ControlResponse>, ErrorLine>
+where
+    F: FnMut(Instant) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<ControlResponse>, ErrorLine>>,
+{
+    loop {
+        check_child()?;
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        if let Some(health) = probe(deadline).await? {
+            return Ok((Instant::now() < deadline).then_some(health));
+        }
+        let now = Instant::now();
+        if now < deadline {
+            tokio::time::sleep_until(deadline.min(now + POLL)).await;
+        }
     }
 }
 
@@ -248,7 +297,9 @@ pub fn start_with(
     version: &str,
     mode: StartMode,
 ) -> Result<Started, ErrorLine> {
-    if let Some(health) = health(control, version)? {
+    let runtime = crate::service::request_runtime()?;
+    // A preflight read timeout is a failure and never permits launch.
+    if let Some(health) = runtime.block_on(health(control, version, None))? {
         return Ok(Started {
             health,
             started: false,
@@ -266,30 +317,33 @@ pub fn start_with(
         }
     };
     let deadline = Instant::now() + READINESS;
-    let outcome = loop {
-        match health(control, version) {
-            Ok(Some(health)) => break Ok(health),
-            Ok(None) => {}
-            Err(line) => break Err(line),
-        }
-        if let Some(status) = launched.exited() {
-            let pointer = crate::install::pointer_path().ok();
-            break Err(exited(&status, mode, pointer.as_deref(), control));
-        }
-        if Instant::now() >= deadline {
-            launched.stop();
-            break Err(failed(
-                "the AIRK service did not become ready within 60 seconds",
-            ));
-        }
-        std::thread::sleep(POLL);
-    };
+    let outcome = runtime.block_on(wait_for_health(
+        deadline,
+        |until| health(control, version, Some(until)),
+        || {
+            if let Some(status) = launched.exited() {
+                let pointer = crate::install::pointer_path().ok();
+                return Err(exited(&status, mode, pointer.as_deref(), control));
+            }
+            Ok(())
+        },
+    ));
+    if matches!(outcome, Ok(None)) {
+        launched.stop();
+    }
     // The role consumes the request; one that is still present was never used.
     let _ = std::fs::remove_file(&request);
-    outcome.map(|health| Started {
-        health,
-        started: true,
-    })
+    outcome?
+        .map(|health| Started {
+            health,
+            started: true,
+        })
+        .ok_or_else(|| {
+            failed(format!(
+                "the AIRK service did not become ready within {} seconds",
+                READINESS.as_secs()
+            ))
+        })
 }
 
 #[cfg(test)]

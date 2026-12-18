@@ -18,6 +18,13 @@ The Windows integration client built with both debug assertions and
 `workbench --web`, with stdout attached to a pipe. A Workbench fixture may
 pass `--project <id>` followed by `--service-runtime-dir <absolute-state-path>`.
 
+Service start probes native Health once before launch. A read timeout during
+that probe fails the start. After one detached launch, readiness shares a
+90-second monotonic deadline and re-probes Health after a frame read timeout
+only while the launch is alive and time remains. Each Health response has at
+most 60 seconds within the original deadline. Incompatible identity, native
+refusals and other transport failures retain their existing handling.
+
 Service status carries the native Health observation unchanged. When Health includes `previous_exit`, text status also reports the previous instance, last retained log time, and any recorded PID and verified exit status. The owner-wide service logs carry the same diagnostic.
 The explicit directory selects the target through the normal native control
 path when the test client runs outside the installed pair. The helper retains

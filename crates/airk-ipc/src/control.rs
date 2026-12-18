@@ -8,6 +8,8 @@ use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCO
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, time::Duration};
 
+const STARTUP_HEALTH_RESPONSE: Duration = Duration::from_secs(60);
+
 pub async fn registry_busy_retry<F, Fut>(request: F) -> Result<ControlResponse>
 where
     F: FnMut() -> Fut,
@@ -66,7 +68,7 @@ pub async fn request_once(
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
     Ok(
-        request_once_inner(root, method, version, expected_instance, None, false)
+        request_once_inner(root, method, version, expected_instance, None, false, None)
             .await?
             .0,
     )
@@ -87,6 +89,27 @@ pub async fn request_once_before(
         expected_instance,
         Some(deadline),
         false,
+        None,
+    )
+    .await?
+    .0)
+}
+
+/// Send one read-only Health probe during start, including the probe before launch.
+/// A post-launch probe shares the start operation's original readiness deadline.
+pub async fn startup_health(
+    root: &Path,
+    version: &str,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<ControlResponse> {
+    Ok(request_once_inner(
+        root,
+        ControlMethod::Health,
+        version,
+        None,
+        deadline,
+        false,
+        Some(STARTUP_HEALTH_RESPONSE),
     )
     .await?
     .0)
@@ -99,7 +122,8 @@ pub async fn request_once_attested(
     method: ControlMethod,
     version: &str,
 ) -> Result<(ControlResponse, local_ipc::NativePeer)> {
-    let (response, peer) = request_once_inner(root, method, version, None, None, true).await?;
+    let (response, peer) =
+        request_once_inner(root, method, version, None, None, true, None).await?;
     Ok((
         response,
         peer.context("native service witness unavailable")?,
@@ -110,7 +134,8 @@ pub async fn request_once_attested(
 pub fn response_budget(method: &ControlMethod) -> Duration {
     if matches!(
         method,
-        ControlMethod::ObserveUpgradeCheckpoint { .. }
+        ControlMethod::Health
+            | ControlMethod::ObserveUpgradeCheckpoint { .. }
             | ControlMethod::WorkbenchRecordsOwner { .. }
     ) {
         Duration::from_secs(30)
@@ -176,8 +201,9 @@ async fn request_once_inner(
     expected_instance: Option<airk_core::identity::Incarnation>,
     caller_deadline: Option<tokio::time::Instant>,
     attest_peer: bool,
+    response_override: Option<Duration>,
 ) -> Result<(ControlResponse, Option<local_ipc::NativePeer>)> {
-    let response_deadline = response_budget(&method);
+    let response_deadline = response_override.unwrap_or_else(|| response_budget(&method));
     let original_deadline = native_deadline(&method)?;
     let original_deadline = original_deadline.into_iter().chain(caller_deadline).min();
     ensure!(
@@ -256,6 +282,7 @@ async fn exchange_once<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     response_deadline: Duration,
     original_deadline: Option<tokio::time::Instant>,
 ) -> Result<ControlResponse> {
+    let health = matches!(request.method, ControlMethod::Health);
     let exchange = async {
         if let Some(deadline) = original_deadline {
             // Encoding is synchronous. Recheck after it and before the first
@@ -291,21 +318,32 @@ async fn exchange_once<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 !remaining.is_zero(),
                 "Original native read deadline exhausted before response"
             );
-            remaining
+            if health {
+                remaining.min(response_deadline)
+            } else {
+                remaining
+            }
         } else {
             response_deadline
         };
-        local_ipc::read_message_limited(stream, read_budget, response_budget)
-            .await?
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "service disconnected before control response",
-                )
-                .into()
-            })
+        let response =
+            local_ipc::read_message_limited(stream, read_budget, response_budget).await?;
+        // Preserve the typed frame timeout when the Health read uses the last of the caller's
+        // budget. A frame ready after the deadline still cannot satisfy the caller.
+        if health
+            && original_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+        {
+            return Err(local_ipc::FrameReadTimeout.into());
+        }
+        response.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "service disconnected before control response",
+            )
+            .into()
+        })
     };
-    if let Some(deadline) = original_deadline {
+    if let Some(deadline) = original_deadline.filter(|_| !health) {
         tokio::time::timeout_at(deadline, exchange)
             .await
             .context("Original native read deadline exhausted in exchange")?

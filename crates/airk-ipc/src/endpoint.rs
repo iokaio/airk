@@ -347,6 +347,18 @@ pub fn remove_exited_endpoint(root: &Path, role: &str) -> Result<()> {
     Ok(())
 }
 
+/// The peer did not deliver a complete native frame within its read budget.
+#[derive(Debug)]
+pub struct FrameReadTimeout;
+
+impl std::fmt::Display for FrameReadTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("native frame read deadline exceeded")
+    }
+}
+
+impl std::error::Error for FrameReadTimeout {}
+
 /// One deadline covers a whole frame, including a peer that trickles its bytes.
 pub async fn read_message<S: AsyncRead + Unpin, T: DeserializeOwned>(
     stream: &mut S,
@@ -390,7 +402,7 @@ pub async fn read_message_sized<S: AsyncRead + Unpin, T: DeserializeOwned>(
         Ok(Some((serde_json::from_slice(&payload)?, bytes)))
     })
     .await
-    .context("native frame read deadline exceeded")?
+    .context(FrameReadTimeout)?
 }
 
 pub async fn write_message<S: AsyncWrite + Unpin, T: Serialize>(

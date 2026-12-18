@@ -612,7 +612,8 @@ reported and left in place while removal continues.
 
 - `drain`: for the operation's and the existing record's control roots, a
   `Health` from this user's service whose reported image SHA-256 is the
-  existing record's or the payload's `airk`, then `Shutdown` fenced to its
+  existing record's or the payload's `airk`. The Health response has 30 seconds
+  and a timeout fails the drain. `Shutdown` is then fenced to its
   instance and the exit of its process (90 s, the service's worst stop of about
   60.25 s with margin; service_runtime CONTRACT.md "Stop and upgrade wait"). First, when installed images
   exist and the step places or removes files, setup writes the I4
@@ -700,8 +701,13 @@ reported and left in place while removal continues.
   and archives that proof under the installation lock before a different
   operation is admitted. Read-only review leaves the original owner intact.
 - `start`: the installed `airk --output json service start` (U94, one
-  start implementation). A failure is recorded and reported when the receipt
-  closes (`service_not_healthy`, non-zero exit), never hidden.
+  start implementation). The CLI bounds post-launch readiness at 90 seconds.
+  It can re-probe read-only Health within that deadline after a native frame
+  read timeout while its child lives. A preflight timeout fails start before
+  launch. A failure is recorded and reported when the receipt closes
+  (`service_not_healthy`, non-zero exit), and the original setup request can
+  resume at the unsettled stage. The Windows wizard shows the readiness check
+  while finishing setup when startup was requested.
 - `retire_legacy_trust` (local trust plan C, 23 November 2026; phase
   `legacy_trust_retired`), before the start for placing kinds and in place of
   the old trust removal for removing kinds: `http_endpoint::legacy_trust::retire`

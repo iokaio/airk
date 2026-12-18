@@ -114,3 +114,187 @@ fn a_start_that_an_unfinished_upgrade_refuses_says_what_to_do() {
         assert_eq!(line(StartMode::Explicit, &control).message, ended, "{case}");
     }
 }
+
+#[test]
+fn health_preflight_timeout_and_other_fatal_responses_keep_their_refusals() {
+    let timeout = || anyhow::Error::new(airk_ipc::endpoint::FrameReadTimeout);
+    let Err(line) = health_reply(Err(timeout()), false) else {
+        panic!("a preflight read timeout was accepted");
+    };
+    assert_eq!(line.code, "service_transport");
+    assert!(line.message.contains("native frame read deadline exceeded"));
+    assert!(matches!(health_reply(Err(timeout()), true), Ok(None)));
+    for (error, code) in [
+        (
+            anyhow::anyhow!("incompatible native service identity"),
+            "service_rebind_required",
+        ),
+        (anyhow::anyhow!("invalid native JSON"), "service_transport"),
+        (
+            anyhow::anyhow!("Original native read connect deadline exceeded"),
+            "service_transport",
+        ),
+        (
+            anyhow::anyhow!("Original native read write deadline exceeded"),
+            "service_transport",
+        ),
+    ] {
+        let Err(line) = health_reply(Err(error), true) else {
+            panic!("a fatal transport failure was accepted");
+        };
+        assert_eq!(line.code, code);
+    }
+    let refusal = ControlResponse::Failure {
+        code: "installation_in_progress".into(),
+    };
+    let Err(line) = health_reply(Ok(refusal), true) else {
+        panic!("a native refusal was accepted");
+    };
+    assert_eq!(line.code, "installation_in_progress");
+}
+
+#[cfg(windows)]
+mod readiness {
+    use super::*;
+    use airk_core::{
+        service::{BrokerStatus, PROTOCOL_VERSION, QueryAllowance, ServiceHealth},
+        service_logs::LogTelemetry,
+    };
+    use std::cell::Cell;
+
+    fn ready() -> ControlResponse {
+        let instance = Incarnation::from_bytes([1; 16]);
+        ControlResponse::Health {
+            observation: Box::new(ServiceHealth {
+                catalog_clock: None,
+                storage_formats: None,
+                build: None,
+                build_error: None,
+                logs: LogTelemetry {
+                    available: false,
+                    dropped_records: 0,
+                    write_failures: 0,
+                },
+                previous_exit: None,
+                version: "test".into(),
+                protocol: PROTOCOL_VERSION,
+                instance,
+                process_id: 1,
+                executable_sha256: "0".repeat(64),
+                runtime_sha256: None,
+                user: "test".into(),
+                uptime_ms: 0,
+                policy: BrokerStatus {
+                    service: instance,
+                    accepting: true,
+                    projects: 0,
+                    draining_projects: 0,
+                    pending_connections: 0,
+                    allocated: QueryAllowance {
+                        concurrent_queries: 0,
+                        response_bytes: 0,
+                    },
+                    active_queries: 0,
+                    reserved_response_bytes: 0,
+                },
+            }),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_start_recovers_by_probing_again_with_the_same_deadline() {
+        let began = Instant::now();
+        let deadline = began + READINESS;
+        let probes = Cell::new(0);
+        let outcome = wait_for_health(
+            deadline,
+            |until| {
+                assert_eq!(until, deadline);
+                let attempt = probes.get();
+                probes.set(attempt + 1);
+                async move {
+                    if attempt == 0 {
+                        tokio::time::advance(Duration::from_secs(60)).await;
+                        health_reply(Err(airk_ipc::endpoint::FrameReadTimeout.into()), true)
+                    } else {
+                        tokio::time::advance(Duration::from_secs(20)).await;
+                        health_reply(Ok(ready()), true)
+                    }
+                }
+            },
+            || Ok(()),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(outcome, Some(ControlResponse::Health { .. })));
+        assert_eq!(probes.get(), 2);
+        assert!(Instant::now() >= began + Duration::from_secs(80));
+        assert!(Instant::now() < deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readiness_cannot_admit_another_probe_at_the_ninety_second_limit() {
+        assert_eq!(READINESS, Duration::from_secs(90));
+        let deadline = Instant::now() + READINESS;
+        let attempts = Cell::new(0);
+        let outcome = wait_for_health(
+            deadline,
+            |until| {
+                assert_eq!(until, deadline);
+                attempts.set(attempts.get() + 1);
+                async move {
+                    let elapsed = (until - Instant::now()).min(Duration::from_secs(60));
+                    tokio::time::advance(elapsed).await;
+                    health_reply(Err(airk_ipc::endpoint::FrameReadTimeout.into()), true)
+                }
+            },
+            || Ok(()),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.is_none());
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readiness_stops_after_child_exit_or_fatal_health_error() {
+        for child_exited in [true, false] {
+            let deadline = Instant::now() + READINESS;
+            let probes = Cell::new(0);
+            let Err(line) = wait_for_health(
+                deadline,
+                |_| {
+                    probes.set(probes.get() + 1);
+                    async {
+                        if child_exited {
+                            health_reply(Err(airk_ipc::endpoint::FrameReadTimeout.into()), true)
+                        } else {
+                            health_reply(Ok(ControlResponse::Incompatible { protocol: 0 }), true)
+                        }
+                    }
+                },
+                || {
+                    if child_exited && probes.get() == 1 {
+                        Err(failed("child exited"))
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+            .await
+            else {
+                panic!("readiness accepted a fatal error");
+            };
+            assert_eq!(probes.get(), 1);
+            assert_eq!(
+                line.code,
+                if child_exited {
+                    "service_start_failed"
+                } else {
+                    "service_protocol_incompatible"
+                }
+            );
+        }
+    }
+}

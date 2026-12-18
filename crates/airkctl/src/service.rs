@@ -39,18 +39,7 @@ pub(crate) fn request_fenced_until(
     expected_instance: Option<airk_core::identity::Incarnation>,
     deadline: Option<std::time::Instant>,
 ) -> Result<ControlResponse, ErrorLine> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| {
-            ErrorLine::new(
-                ExitClass::Internal,
-                "internal",
-                false,
-                &format!("async runtime: {error}"),
-            )
-        })?;
-    runtime
+    request_runtime()?
         .block_on(async {
             match deadline {
                 Some(until) => {
@@ -69,50 +58,66 @@ pub(crate) fn request_fenced_until(
                 }
             }
         })
+        .map_err(request_error)
+}
+
+pub(crate) fn request_runtime() -> Result<tokio::runtime::Runtime, ErrorLine> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .map_err(|error| {
-            if error
-                .chain()
-                .any(|cause| cause.to_string() == IDENTITY_REFUSAL)
-            {
-                return ErrorLine::new(
-                    ExitClass::IncompatiblePair,
-                    "service_rebind_required",
-                    false,
-                    "The AIRK service is another version, protocol or user than this airk.",
-                );
-            }
-            use std::io::ErrorKind;
-            match error.chain().find_map(|cause| {
-                cause
-                    .downcast_ref::<std::io::Error>()
-                    .map(std::io::Error::kind)
-            }) {
-                Some(ErrorKind::NotFound | ErrorKind::ConnectionRefused) => ErrorLine::new(
-                    ExitClass::ServiceMissing,
-                    "service_unavailable",
-                    true,
-                    "The AIRK service is not running for this runtime directory.",
-                ),
-                Some(
-                    ErrorKind::UnexpectedEof
-                    | ErrorKind::BrokenPipe
-                    | ErrorKind::ConnectionReset
-                    | ErrorKind::ConnectionAborted
-                    | ErrorKind::NotConnected,
-                ) => ErrorLine::new(
-                    ExitClass::ServiceMissing,
-                    "service_channel_disconnected",
-                    true,
-                    "The AIRK service connection closed before it answered.",
-                ),
-                _ => ErrorLine::new(
-                    ExitClass::Internal,
-                    "service_transport",
-                    false,
-                    &format!("The AIRK service request failed: {error:#}"),
-                ),
-            }
+            ErrorLine::new(
+                ExitClass::Internal,
+                "internal",
+                false,
+                &format!("async runtime: {error}"),
+            )
         })
+}
+
+pub(crate) fn request_error(error: anyhow::Error) -> ErrorLine {
+    if error
+        .chain()
+        .any(|cause| cause.to_string() == IDENTITY_REFUSAL)
+    {
+        return ErrorLine::new(
+            ExitClass::IncompatiblePair,
+            "service_rebind_required",
+            false,
+            "The AIRK service is another version, protocol or user than this airk.",
+        );
+    }
+    use std::io::ErrorKind;
+    match error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+    }) {
+        Some(ErrorKind::NotFound | ErrorKind::ConnectionRefused) => ErrorLine::new(
+            ExitClass::ServiceMissing,
+            "service_unavailable",
+            true,
+            "The AIRK service is not running for this runtime directory.",
+        ),
+        Some(
+            ErrorKind::UnexpectedEof
+            | ErrorKind::BrokenPipe
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::NotConnected,
+        ) => ErrorLine::new(
+            ExitClass::ServiceMissing,
+            "service_channel_disconnected",
+            true,
+            "The AIRK service connection closed before it answered.",
+        ),
+        _ => ErrorLine::new(
+            ExitClass::Internal,
+            "service_transport",
+            false,
+            &format!("The AIRK service request failed: {error:#}"),
+        ),
+    }
 }
 
 /// The I2 error line for an answer that is not the expected success: a typed

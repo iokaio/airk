@@ -279,6 +279,11 @@ async fn exchange(
                 bail!("service_drain_unproven: the control endpoint did not answer within 5 s")
             }
         };
+    let reply_timeout = if matches!(method, ControlMethod::Health) {
+        airk_ipc::control::response_budget(&method)
+    } else {
+        Duration::from_secs(10)
+    };
     let (request_budget, response_budget) = (
         method.request_frame_budget(),
         method.response_frame_budget(),
@@ -294,7 +299,7 @@ async fn exchange(
         request_budget,
     )
     .await?;
-    crate::local_ipc::read_message_limited(&mut stream, Duration::from_secs(10), response_budget)
+    crate::local_ipc::read_message_limited(&mut stream, reply_timeout, response_budget)
         .await?
         .context("service disconnected before its control response")
         .map(Some)

@@ -101,6 +101,13 @@ The same-user local transport between `airk` and its clients:
   hold a decoded request to its method's budget. The service's baseline-gate policy stays in
   `airk-cli` (group G2).
 
+Ordinary native Health has a 30-second response budget. The start client's
+read-only Health probes, including preflight, have a 60-second response
+budget. When a caller supplies an earlier monotonic deadline, connect, write
+and read stay within it and Health also keeps its per-response limit. A
+native frame read timeout is distinct from a connect or write timeout, a
+disconnection, a decode failure and an incompatible identity.
+
 The native I1 response budget for registry observations is eight seconds,
 including the six-second registry reply budget and time for dispatch and
 delivery. A typed `registry_busy` response includes the minimum retry delay.
