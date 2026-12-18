@@ -50,10 +50,12 @@ fn unix_uninstall_reports_the_native_process_failure() {
 #[test]
 fn resume_accepts_the_retained_executable_mode_inside_private_custody() {
     use std::os::unix::fs::PermissionsExt;
+    let mut fixture = tempfile::Builder::new();
+    fixture.permissions(std::fs::Permissions::from_mode(0o700));
     let temp = if let Some(home) = std::env::var_os("AIRK_TEST_PRIVATE_HOME") {
-        tempfile::tempdir_in(home).unwrap()
+        fixture.tempdir_in(home).unwrap()
     } else {
-        tempfile::tempdir().unwrap()
+        fixture.tempdir().unwrap()
     };
     // The Mac test run places this private fixture beneath the console user's
     // home directory, with its default everyone-deny-delete ancestor ACL.
