@@ -24,15 +24,19 @@ const decision = (number, title, folder, cites = [folder]) => ({ id: String(numb
 
 function airk(pages, { unlisted = [], before = async () => {}, refuse = () => false } = {}) {
   const asked = [];
-  return { asked, answer: async (tool, args) => {
+  return { asked, answer: async (tool, args, argv) => {
     if (tool === 'airk_query_scope' && args.view === 'indexes') {
       const reply = readReply(tool, args);
       reply.structuredContent.items = reply.structuredContent.items.filter(row => !unlisted.some(index => index.id === row.index_id));
       return toolResult(reply.structuredContent);
     }
     if (tool !== 'read_work') return undefined;
-    assert.deepEqual([args.view, args.project_id, args.project_ids], ['project_list', project, [project]]);
-    const folders = args.index_ids;
+    assert.deepEqual([args.view, args.project_id], ['project_list', project]);
+    assert.equal('project_ids' in args || 'index_ids' in args, false);
+    const grantAt = argv.indexOf('--require-window-scope');
+    assert.ok(grantAt >= 0, 'the project list requires the current Window scope');
+    const { index_ids: folders, project_ids } = JSON.parse(argv[grantAt + 1]);
+    assert.deepEqual(project_ids, [project]);
     asked.push({ folders, cursor: args.cursor });
     const call = asked.length;
     await before(call);
@@ -47,10 +51,10 @@ function airk(pages, { unlisted = [], before = async () => {}, refuse = () => fa
   } };
 }
 
-const withRecords = (exercise, answer) => withEditor(async window => {
+const withRecords = (exercise, answer, scopeIndexes) => withEditor(async window => {
   await window.user.see(`${folder}?.querySelector('option[value="${exporter.id}"]')`);
   await exercise(window);
-}, { answer, project: 'Records' });
+}, { answer, project: 'Records', scopeIndexes });
 
 
 for (const result of ['saved', 'unconfirmed']) {
@@ -88,11 +92,11 @@ for (const result of ['saved', 'unconfirmed']) {
         await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Search')`);
         await user.press(`[...document.querySelectorAll('nav a')].find(node => node.innerText.trim() === 'Records')`);
         assert.equal(await browser.evaluate(has(notice)), false);
-      }, (tool, args) => tool === 'read_work' && args.view === 'detail'
+      }, (tool, args, argv) => tool === 'read_work' && args.view === 'detail'
         ? toolResult({ schema: 'airk.workbench.read-work/1', result: { status: 'found', ref: args.ref, view: 'detail',
           disclosure: 'full_text', references: [], next_cursor: null,
           record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'review_note', text: 'Review note' } } },
-        } }) : answer(tool, args));
+        } }) : answer(tool, args, argv));
     } finally { finish.resolve(); }
   });
 }
@@ -135,11 +139,11 @@ async function withSlowExport(exercise) {
       await user.press(button('Save record'));
       await asked.promise;
       await exercise({ ...window, output, exports, openExport, chosen, started, written, file: { scheme: 'file', fsPath: output } });
-    }, (tool, args) => tool === 'read_work' && args.view === 'detail'
+    }, (tool, args, argv) => tool === 'read_work' && args.view === 'detail'
       ? toolResult({ schema: 'airk.workbench.read-work/1', result: { status: 'found', ref: args.ref, view: 'detail',
         disclosure: 'full_text', references: [], next_cursor: null,
         record: { full_text: { saved_at_ms: 1796925600000, body: { class: 'review_note', text: 'Review note' } } },
-      } }) : answer(tool, args));
+      } }) : answer(tool, args, argv));
   } finally { chosen.resolve(undefined); written.resolve(); }
 }
 
@@ -307,8 +311,8 @@ test('each row says when its record was saved, so notes of the same type can be 
     const local = await browser.evaluate(`${JSON.stringify([...times.values()])}.map(value => new Date(value).toLocaleString())`);
     assert.deepEqual(await browser.evaluate(saved), [...local, '—'], 'a record without a time says so, and the others differ');
     await captureScene(browser, 'editor-records-saved');
-  }, async (tool, args) => {
-    const reply = await answer(tool, args);
+  }, async (tool, args, argv) => {
+    const reply = await answer(tool, args, argv);
     if (tool !== 'read_work') return reply;
     for (const row of reply.structuredContent.result.records) {
       const at = times.get(row.ref?.id);
@@ -343,7 +347,7 @@ test('a folder that the window cannot read is not asked for, and the decisions o
     await user.see(only('Keep the payout date'));
     assert.deepEqual(asked, [{ folders: [exporter.id, payments.id], cursor: undefined }]);
     await user.see(has('1 record was withheld because a source is outside this project.'));
-  }, answer);
+  }, answer, [exporter.id, payments.id]);
 });
 
 test('a project list refusal retries the same admitted folders', options, async () => {

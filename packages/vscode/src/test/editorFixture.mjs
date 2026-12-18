@@ -161,12 +161,12 @@ const ready = { kind: 'ready', version: '1.9.1', capabilities: [], disabled: [],
 
 /**
  * Opens the Workbench in a window that searches the project, and runs `exercise` with a person on its page.
- * `answer(tool, arguments)` and `control(method)` see each AIRK read first, and `owner(request)` each request to the
+ * `answer(tool, arguments, argv)` and `control(method)` see each AIRK read first, and `owner(request)` each request to the
  * agent helper. They can wait before they answer. `live` connects the window to a private service instead: its
  * `connect(load)` gives the session, made with the extension's own modules, and `scope` what the window searches.
  */
 export async function withEditor(exercise, { answer = () => undefined, control = () => undefined, owner, choose, folders = [workspace], trusted = true,
-  git, searched = true, select, live, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
+  git, searched = true, scopeIndexes, select, live, state = ready, project: opened, size = { width: 1280, height: 800 }, setup } = {}) {
   const appearance = { mode: 'dark' }, stub = vscodeStub({ folders: folders.map(local), trusted, appearance, choose, git });
   const { registerWorkbenchVscode, WindowScope, libraryCommands } = loadExtension(stub.vscode);
   // The session measures each request before it goes out, so a test meets the same limit as a window does.
@@ -192,7 +192,7 @@ export async function withEditor(exercise, { answer = () => undefined, control =
       assert.deepEqual(argv.slice(0, 2), ['tools', 'call'], 'the Workbench makes only tool calls');
       const tool = argv[2], args = JSON.parse(argv[argv.indexOf('--args') + 1]);
       reads.push({ tool, args });
-      const reply = await answer(tool, args) ?? readReply(tool, args);
+      const reply = await answer(tool, args, argv) ?? readReply(tool, args);
       if (signal?.aborted) throw Error('The read was cancelled.');
       return reply.class ? reply : { class: 'success', exitCode: 0, stdout: JSON.stringify(local(reply)), stderr: '' };
     },
@@ -213,7 +213,7 @@ export async function withEditor(exercise, { answer = () => undefined, control =
     await scope.applySearchScope(live.scope);
   } else if (searched) {
     await scope.readSearchScope();
-    await scope.applyManagementSelection({ project_ids: [project] }, { namespace, revision });
+    await scope.applyManagementSelection({ project_ids: [project], index_ids: scopeIndexes }, { namespace, revision });
   }
   const host = { windowScope: scope, trusted: () => trusted, ensureWorkspaceScope: async () => {} };
   const airkctl = { session, state, checkForCommand: async () => airkctl.state };
