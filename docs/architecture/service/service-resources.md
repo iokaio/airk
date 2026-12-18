@@ -27,7 +27,9 @@ With local inference and the default Balanced memory policy, the automatic
 ceiling can grow to fit gte scoring and one minimum background job alongside
 the encoder, service and ordinary query reserve. The floor includes a second
 scorer lane from eight logical CPUs onward and must fit within half of known
-memory. The ordinary preset budget determines encoder threads and query reserves at startup. Where that budget already fit a scorer lane, background jobs can use
+memory. When the ordinary query reserve budgets only one project, the service
+includes the second resident slot in the floor if the extra 512 MiB fits within
+that guard. This gives an 8 GiB, six-CPU host a 3,616 MiB limit. The ordinary preset budget determines encoder threads and query reserves at startup. Where that budget already fit a scorer lane, background jobs can use
 the added capacity while optional compute holds a reservation.
 
 Default and override admission limits never exceed a known effective machine/cgroup memory ceiling. A smaller machine may run health/control while deferring project work rather than manufacturing headroom.

@@ -337,8 +337,16 @@ impl Resources {
         let scorer_floor = first_lane
             + WORK_BYTES
             + u64::from(cpus >= GTE_SECOND_LANE_MIN_CPUS) * GTE_EXTRA_LANE_BYTES;
-        // A warm scorer must fit alongside one minimum job and the ordinary
-        // query reserve. The scorer fitting by itself does not guarantee that.
+        // The resident cap permits two workers even when the ordinary query
+        // reserve budgets only one. Keep the query-reserve floor if the extra
+        // worker would take it above the half-memory guard.
+        let scorer_floor = if query_reserve_slots == 1
+            && memory.is_some_and(|total| scorer_floor + RESIDENT_BYTES <= total / 2)
+        {
+            scorer_floor + RESIDENT_BYTES
+        } else {
+            scorer_floor
+        };
         let limit = if cfg!(feature = "local-inference")
             && configuration.memory_bytes.is_none()
             && configuration.preset == ResourcePreset::Balanced
@@ -1243,6 +1251,50 @@ mod tests {
 
         let smaller = Resources::new(ResourceConfiguration::default(), 3, Some(6 << 30))?;
         assert_eq!(smaller.snapshot().memory_limit_bytes, 2 << 30);
+        Ok(())
+    }
+
+    #[cfg(feature = "local-inference")]
+    #[test]
+    fn small_balanced_host_grants_both_residents_work_with_warm_scorer() -> Result<()> {
+        let mut resources = Resources::new(ResourceConfiguration::default(), 6, Some(8 << 30))?;
+        let _scorer = resources.reserve_optional(
+            Incarnation::from_bytes([33; 16]),
+            1280 << 20,
+            Some(4 << 30),
+        )?;
+        let first = identity(1);
+        let second = identity(2);
+        resources.resident_started(first)?;
+        resources.resident_started(second)?;
+        let now = Instant::now();
+        resources.pending(first.project, first.project, JobKind::ModelSetup, now)?;
+        resources.pending(second.project, second.project, JobKind::ModelSetup, now)?;
+        let snapshot = resources.snapshot();
+        assert_eq!(snapshot.resident_limit, 2);
+        assert_eq!(snapshot.resident_workers, 2);
+        assert_eq!(snapshot.query_headroom_bytes, 0);
+        assert_eq!(snapshot.memory_reserved_bytes, 2848 << 20);
+
+        let grant = resources
+            .next(now)?
+            .expect("two resident projects and the warm scorer must leave room for a job");
+        assert_eq!(snapshot.memory_limit_bytes, 3616 << 20);
+        assert_eq!(grant.identity, first);
+        assert_eq!(grant.job, first.project);
+        assert_eq!(grant.working_memory_bytes, 768 << 20);
+        assert!(resources.next(now)?.is_none());
+
+        resources.finished(first, grant.id)?;
+        let grant = resources
+            .next(now)?
+            .expect("the second project can run after the first releases its grant");
+        assert_eq!(grant.identity, second);
+        assert_eq!(grant.job, second.project);
+        assert_eq!(grant.working_memory_bytes, 768 << 20);
+        resources.finished(second, grant.id)?;
+        assert_eq!(resources.snapshot().memory_reserved_bytes, 2848 << 20);
+        assert!(resources.next(now)?.is_none());
         Ok(())
     }
 

@@ -24,9 +24,12 @@ No shared model is charged per project. The built-in scoring session runs on CPU
 With local inference and the default Balanced memory policy, the automatic
 limit can grow to fit the scorer, service, encoder, ordinary query reserve
 and one minimum background job together. The floor includes a second scorer
-lane from eight logical CPUs onward. The increase requires known total memory
-and the floor must fit within half of it. The original preset budget
-determines encoder threads and query reserves at startup. Where
+lane from eight logical CPUs onward. When the ordinary query reserve budgets
+one resident, the floor includes the second resident slot if the extra 512 MiB
+fits within the half-memory guard. If only the query-reserve floor fits, that
+floor still applies. The increase requires known total memory, and the selected
+floor must fit within half of it. The original preset budget determines encoder
+threads and query reserves at startup. Where
 that budget could already admit the first scorer lane, background work gains
 the added headroom only while optional compute holds a reservation. Other
 presets and explicit memory limits keep their original admission rules.
