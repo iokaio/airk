@@ -911,7 +911,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       <section class="wk-card wk-task" hidden={!plain || current !== 'activity'}>
         <div class="row-actions">{([['Run activity', false], ['Impact and agent facts', true]] as const).map(([label, value]) =>
           <button key={label} type="button" aria-pressed={facts === value} onClick={() => {
-            window.history.replaceState(null, '', workbenchPath(project.id, 'activity') + (value ? WORKBENCH_REVIEW_ANCHOR : ''));
+            window.history.replaceState(window.history.state, '', workbenchPath(project.id, 'activity') + (value ? WORKBENCH_REVIEW_ANCHOR : ''));
             setImpactMode('changes');
             setFacts(value);
           }}>{label}</button>)}</div>

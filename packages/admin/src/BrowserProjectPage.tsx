@@ -125,7 +125,12 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const readAgain = () => { setFoldersCheck('checking'); setReload(value => value + 1); };
   const [projectList, setProjectList] = useState<{ status: 'loading' | 'ready' | 'error'; projects: KnownProject[] }>({ status: 'loading', projects: [] });
   const [listReload, setListReload] = useState(0);
-  const [switchTarget, setSwitchTarget] = useState<KnownProject>();
+  type SwitchTarget = KnownProject & { historyOffset?: number };
+  const [switchTarget, setSwitchTarget] = useState<SwitchTarget>();
+  const historyPosition = useRef(0);
+  const returning = useRef<SwitchTarget>();
+  const approvedHistory = useRef<number>();
+  const latest = useRef<{ projects: KnownProject[]; pending: boolean }>({ projects: [], pending: false });
   const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
   const [turns, setTurns] = useState<Record<string, HeldBrowserTurn>>({});
   function retainTurn(project: string, turn: HeldBrowserTurn, running: boolean) {
@@ -138,6 +143,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     });
   }
   const [saves, setSaves] = useState(0);
+  latest.current = { projects: projectList.projects, pending: !!(waiting.runningAgent || waiting.message || waiting.items || saves) };
   useEffect(() => watchUnsettledSaves(setSaves), []);
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
@@ -290,13 +296,38 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }, []);
 
   useLayoutEffect(() => {
-    window.history.replaceState({ ...window.history.state, workbenchProject: props.route.space }, '');
+    window.history.replaceState({ ...window.history.state, workbenchProject: props.route.space, workbenchPosition: historyPosition.current }, '');
     const open = (event?: PopStateEvent) => {
       const found = parseBrowserPath(window.location.pathname), session = currentSession();
       if (!found || found.space === 'service' || session?.kind !== 'browser') return;
       // Only a Workbench navigation can switch the project in this tab's history.
       if (found.space !== session.space && event?.state?.workbenchProject !== found.space) return;
+      const position = event?.state?.workbenchPosition ?? historyPosition.current;
+      if (returning.current && position === historyPosition.current && found.space === session.space) {
+        setSwitchTarget(returning.current);
+        returning.current = undefined;
+        return;
+      }
+      const approved = approvedHistory.current === position;
+      approvedHistory.current = undefined;
+      if (found.space !== session.space && latest.current.pending && !approved) {
+        const historyOffset = position - historyPosition.current;
+        const target = latest.current.projects.find(row => row.id === found.space) ?? { id: found.space, name: 'the other project' };
+        // The browser has moved its cursor already. Return to the current
+        // entry so the decision leaves both Back and Forward intact.
+        if (historyOffset) {
+          returning.current = { ...target, historyOffset };
+          window.history.go(-historyOffset);
+        } else {
+          window.history.replaceState({ workbenchProject: session.space, workbenchPosition: historyPosition.current }, '',
+            workbenchPath(session.space, 'search'));
+          setSwitchTarget(target);
+        }
+        return;
+      }
       if (!selectBrowserProject(found.space)) return;
+      historyPosition.current = position;
+      if (found.space !== session.space) setSwitchTarget(undefined);
       if (found.area === 'workbench' && found.view === 'search' && window.location.hash === LOCAL_SCORING_ANCHOR) {
         window.location.replace(browserPath({ space: 'service', area: 'manage', view: 'scoring' }));
         return;
@@ -335,12 +366,19 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return () => window.removeEventListener('keydown', focus);
   }, [route.space]);
 
+  function writeHistory(space: string, url: string, replace = false) {
+    if (!replace) ++historyPosition.current;
+    const state = { workbenchProject: space, workbenchPosition: historyPosition.current };
+    if (replace) window.history.replaceState(state, '', url);
+    else window.history.pushState(state, '', url);
+  }
+
   function openPage(next: BrowserRoute, nextLogIndex?: string) {
     if (next.space !== route.space && !selectBrowserProject(next.space)) return;
     const path = browserPath(next);
     const logs = next.area === 'manage' && next.view === 'logs';
     const url = logs && nextLogIndex ? managementBookmark(path, { index: nextLogIndex }) : path;
-    if (url !== window.location.pathname + window.location.hash) window.history.pushState({ workbenchProject: next.space }, '', url);
+    if (url !== window.location.pathname + window.location.hash) writeHistory(next.space, url);
     if (logs) setLogBookmark(previous => ({ index: nextLogIndex, seq: previous.seq + 1 }));
     setRoute(next);
     setSetup(undefined);
@@ -405,7 +443,12 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             waitingText,
             <span class="row-actions">
               <a href={switchHref} target="_blank" rel="noopener" onClick={() => setSwitchTarget(undefined)}>Open {switchTarget.name} in a new tab</a>
-              <button type="button" onClick={() => openPage({ space: switchTarget.id, area: 'workbench', view: 'search' })}>
+              <button type="button" onClick={() => {
+                if (switchTarget.historyOffset) {
+                  approvedHistory.current = historyPosition.current + switchTarget.historyOffset;
+                  window.history.go(switchTarget.historyOffset);
+                } else openPage({ space: switchTarget.id, area: 'workbench', view: 'search' });
+              }}>
                 {waiting.runningAgent ? 'Switch anyway' : 'Switch and discard'}
               </button>
               <button type="button" onClick={() => { setSwitchTarget(undefined); projectSelect.current?.focus(); }}>
@@ -450,7 +493,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'agent-settings' })}>Policy settings</button>
             <ProjectScoringLink project={space} />
             {project.state === 'unindexed' ? <span>Index a folder before opening Workbench.</span>
-              : <a class="admin-action secondary" href={workbenchPath(space, 'search')}>Open Workbench</a>}
+              : <button type="button" class="secondary" onClick={() => navigate('search')}>Open Workbench</button>}
           </div>
         </section>);
   const setupView = setup ? <section class="wk-card" aria-label="Index setup">
@@ -471,8 +514,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       const next = new URLSearchParams(params);
       if (report) next.set('report', '1');
       const url = managementBookmark(browserPath({ space, area: 'manage', view: 'help' }), next);
-      if (replace) window.history.replaceState({ workbenchProject: space }, '', url);
-      else window.history.pushState({ workbenchProject: space }, '', url);
+      writeHistory(space, url, replace);
       setHelp(previous => ({ params: next, seq: previous.seq + 1 }));
     }}
     destinations={{ ...browserHelpDestinations(space), report: project ? { open: () => {
@@ -488,7 +530,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     : route.view === 'help' ? { title: 'Help', content: helpPage }
     : !project ? undefined
     : route.view === 'logs' ? { title: 'Logs', content: <>
-      <p><a href={browserPath({ space, area: 'manage', view: 'overview' })}>Back to {project.name}</a></p>
+      <p><button type="button" class="wk-link" onClick={() => openPage({ space, area: 'manage', view: 'overview' })}>Back to {project.name}</button></p>
       <Logs key={space + ':' + lastScope.current + ':' + refreshed + ':' + logBookmark.seq}
         project={project} initialIndexId={logBookmark.index} target={{ job: logBookmark.job }} />
     </> }
@@ -529,7 +571,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           if (!targetId || targetId === space) return;
           const target = options.find(entry => entry.id === targetId);
           if (!target) return;
-          if (project && (waiting.runningAgent || waiting.message || waiting.items > 0 || saves)) {
+          if (project && latest.current.pending) {
             event.currentTarget.value = space;
             setSwitchTarget(target);
             return;

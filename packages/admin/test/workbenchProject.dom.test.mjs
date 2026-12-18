@@ -714,3 +714,47 @@ test('a file opened from Context says when the version of the item is gone, and 
     await user.see(CARD_SAYS('// Rewritten.'));
   }, file.answer);
 });
+
+test('A1 Back and Forward ask before switching a project with a draft', options, async () => {
+  const service = projects();
+  await withWorkbench(searchPage, async page => {
+    const { browser, user } = page;
+    await user.see(PROJECT + '?.options.length === 2');
+    await chooseProject(page, 'Payments desk');
+    await user.see(CHOSEN + " === 'Payments desk'");
+    await user.type(MESSAGE_BOX, message);
+    await browser.evaluate('history.back()');
+    await user.see(MAIN_BUTTON('Switch and discard'));
+    assert.equal(await browser.evaluate('location.pathname'), otherSearch);
+    await user.press(MAIN_BUTTON('Stay here'));
+    assert.equal(await browser.evaluate(MESSAGE_BOX + '?.value'), message);
+
+    await browser.evaluate('history.back()');
+    await user.see(MAIN_BUTTON('Switch and discard'));
+    await user.press(MAIN_BUTTON('Switch and discard'));
+    await user.see(CHOSEN + " === 'Developer fixtures'");
+    await user.type(MESSAGE_BOX, 'Keep my second draft.');
+    await browser.evaluate('history.forward()');
+    await user.see(MAIN_BUTTON('Switch and discard'));
+    assert.equal(await browser.evaluate('location.pathname'), searchPage);
+    await user.press(MAIN_BUTTON('Stay here'));
+    assert.equal(await browser.evaluate(MESSAGE_BOX + '?.value'), 'Keep my second draft.');
+  }, undefined, service.exchange);
+});
+
+for (const visitLogs of [false, true]) {
+  test('A4 retains the Workbench draft through ' + (visitLogs ? 'Logs Back to project' : 'Open Workbench'), options, async () => {
+    await withWorkbench(searchPage, async ({ browser, user }) => {
+      await user.type(MESSAGE_BOX, message);
+      await addPassages(user);
+      await user.press(MENU_ENTRY('Management'));
+      if (visitLogs) {
+        await user.press(MAIN_BUTTON('Project logs'));
+        await user.press('(' + MAIN_LINK('Back to Developer fixtures') + ' || ' + MAIN_BUTTON('Back to Developer fixtures') + ')');
+      }
+      await user.press('(' + MAIN_LINK('Open Workbench') + ' || ' + MAIN_BUTTON('Open Workbench') + ')');
+      await user.see(MESSAGE_BOX + '?.value === ' + JSON.stringify(message) + ' && ' + COUNT(1));
+      assert.equal(await browser.evaluate('location.pathname'), searchPage);
+    });
+  });
+}
