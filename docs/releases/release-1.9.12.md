@@ -23,7 +23,8 @@ VS Code lists recorded sessions with their agent and date and opens the selected
 
 - The browser helper can start an account-backed Copilot turn from Preview without interrupting live replies.
 - Workbench reads the proposed changes supplied by the Copilot ACP client. For a Codex request covering several files, the approval applies to the whole request, and Workbench shows the affected files and their changes. A path that cannot be resolved inside the write folder blocks approval.
-- A completed Copilot edit turn retains its approval prompts and answers. A read-only terminal Codex turn retains its exit and settlement.
+- A completed Copilot edit turn shows the approvals, exit and edits in live Tool activity and in the saved record. A read-only terminal Codex turn retains its exit and settlement.
+- Browser navigation between projects keeps the draft. The browser and VS Code run the guide selected in Records. In the terminal, Enter submits a typed Send confirmation, and a numbered record opens across the selected indexes.
 - Windows Setup recognizes its own CLI shortcut files during removal. It reports files kept during removal without interrupting a completed uninstall. On Unix, the uninstall command reports the outcome, and a stopped removal can print the command to resume it.
 
 ## Upgrade and compatibility
@@ -32,7 +33,7 @@ VS Code lists recorded sessions with their agent and date and opens the selected
 - On removal, **Keep** preserves indexes and settings. **Remove everything** removes storage whose ownership AIRK can verify. Review the outcome for paths that remain.
 - Downgrades are unsupported. In particular, the 1.9.0 Linux installer can refuse the setup records that a newer purge leaves for recovery.
 - VS Code 1.140 or later and a separately installed compatible AIRK Service are required. To install the universal VSIX, open **Extensions → … → Install from VSIX…**, or run `code --install-extension airk-1.9.12.vsix` from its download folder.
-- Workbench agent sessions on Linux require kernel 6.5 or newer. macOS installers require macOS 13.3 or later.<sup>1</sup>
+- Workbench agent sessions on Linux require kernel 6.5 or newer. macOS installers require macOS 13.3 or later.
 
 ## Platforms and packages
 
@@ -49,9 +50,11 @@ Use the [downloads page](https://airk.ioka.io/) for platform instructions. Check
 
 - **Recovery messages.** The Linux installer can print the interruption command twice with different recovery folders. On Windows, the displayed recovery command for an unfinished 1.9.0 removal can start an older uninstaller that cannot accept it. Run Setup again in that Windows case.
 - **Removal leftovers.** The Windows result can omit the AIRK Service parent folder even when it names the folders inside. Index retirement can leave empty scaffolding in an external storage directory and omit it from the result.
+- **Upgrading a default Mac installation of 1.9.0.** Setup can stop with “AIRK is still open” (UT-104).<sup>1</sup>
 - **macOS command path.** A new Terminal may not find `airk` after a default installation. The Mac installer README gives the link location under `~/.local/bin`.
 - **Browser helper exit.** If the helper ends during a turn, **Check turn status** can retry the old helper without restoring live replies.
-- **VS Code project selection.** A window selection that includes a folder outside the selected project can be refused without a corrective step on screen. Review the selected project and checked folders together before applying.
+- **VS Code project selection.** A window selection that includes a folder outside the selected project can be refused without a corrective step on screen. An earlier folder notice may also stay visible after you discard a draft and switch projects. Review the current selection before applying.
+- **Terminal notices.** Some permission or child-agent notices can appear on the same line as the preceding reply.
 - **Storage and memory.** New plain indexes can exceed configured storage quotas. In memory-constrained Linux environments, the service can count reclaimable file cache as memory in use. The known-issues list gives workarounds.
 - **Intel Mac qualification.** Current testing uses Apple silicon for local installation journeys. See the known-issues list for the earlier hosted Intel coverage.
 
@@ -63,4 +66,4 @@ The scored Workbench run recorded two accepted scenarios for each combination of
 
 [Implementation plan](../roadmap/1.9.1/impl-plan.md) · [Findings tracker](../roadmap/1.9.1/findings-tracker.md) · [User test run](../roadmap/1.9.1/user-test-run.md)
 
-<sup>1</sup> If you have installed 1.9.0 on a Mac with the default login startup, the upgrade can stop with “AIRK is still open” because the 1.9.0 login item keeps restarting the AIRK service. Turn off AIRK in System Settings > General > Login Items & Extensions and run the installer again, and [open an issue](https://github.com/iokaio/airk/issues) if it still stops, as this workaround has yet to be tested end to end.
+<sup>1</sup> If you have installed 1.9.0 on a Mac with the default login startup, the upgrade can stop with “AIRK is still open” because the 1.9.0 login item keeps restarting the AIRK service. Turn off AIRK in System Settings > General > Login Items & Extensions and try the installer again (this workaround has not been tested end to end), then [open an issue](https://github.com/iokaio/airk/issues) if it still stops.
