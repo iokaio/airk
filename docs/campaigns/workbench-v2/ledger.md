@@ -16235,3 +16235,15 @@ Next:
 - Action 6, the final candidate.
 Owner, 17 December, after the Mac signing: "Except for this coordinator, replace all Claude Code agents with Antigravity. We've burned out our Claude Code tokens and we're running on costly paid usage credits." Then: "Instead of you reviewing code, assign a Grok agent to do it." Recorded as decision 164. No Claude Code worker was running at the time; the only live worker was the Mac tester (Codex Sol). The plan, run plan and current assignment now name Antigravity for the checker and the fix partner, Antigravity in place of the two Claude audit seats, and a Grok seat for code review.
 Owner, 17 December (decision 165): the delivery evidence for Claude Code and Codex is accepted, so all nine combinations pass and **milestone 2 is met**; UT-103 is fixed before release, confirmed by one Copilot turn in Chrome. Goal: less Claude Code spend, release as soon as possible. Next: Sol's final source batch (UT-103 under decision 163, release text, UT-069) → Grok review → land → seven-seat UI audit → final build 1.9.12 with the Mac → local qualification and the owner's checklist → stop for the owner's yes before any PR.
+## 17 December 2026 — final source batch landed (coordinator generation 13)
+
+Sol's final batch was reviewed by Grok (decision 164), with no blocker (report `artifacts/code-review-final/report.md` in `airk-191-fix-a`). It landed by fast-forward to `2de6e52fb`:
+- `62df0833f`: UT-069. The POSIX fixture answers `http_endpoint`.
+- `8c50fe833` and `2de6e52fb`: UT-103. Live Tool activity refreshes after the recorder settles, and the editor keeps its turn controls locked until recording settles. A regression is built from the recorded B04 events. One real Copilot turn on a development build showed all ten events live, and Activity matched the CLI.
+- `11458e613`: the public 1.9.12 release notes, with the Mac 1.9.0 footnote. The VS Code README's private-build sentence and its test assertion are removed.
+
+The owner made the Mac 1.9.0 upgrade (UT-104) a known issue.
+
+The Mac 1.9.11 tests passed steps 1 and 2: UT-094 is fixed on an installed Mac. Step 3 found UT-104, and steps 4 and 5 were skipped.
+
+The final UI audit is running with seven read-only seats; none is Claude Code. Six have reported. Grok and Copilot found no blockers. Astra claims 11, Sol 10, agy1 3 and agy3 1; these are claims from the source, not yet confirmed. Next: Grok merges the claims and checks each one against the source. Confirmed blockers go to one Sol batch, and the rest are deferred with reasons. Then come the 1.9.12 build, qualification and the owner's checklist.
