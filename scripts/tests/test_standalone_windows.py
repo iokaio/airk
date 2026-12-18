@@ -161,12 +161,43 @@ class WindowsInstallerContracts(unittest.TestCase):
         hook = "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"
         confirmed = script[script.index(hook):]
         self.assertIn("if CurUninstallStep = usUninstall then begin", confirmed)
-        for guard in ("if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')", "if not ChooseUninstallData(Purge) then Abort;"):
-            for action in ("WriteOperation('uninstall'", "AcquireWrapperLease(", "RemoveAgentHooks;",
-                           "RunSetup(Image, Operation", "RemoveOwnedUserPath;"):
-                self.assertLess(confirmed.index(guard), confirmed.index(action))
-        failure = confirmed[confirmed.index("except"):]
-        self.assertLess(failure.index("MsgBox("), failure.index("Abort;"))
+        prepare = confirmed.index("Operation := WriteOperation('uninstall'")
+        silent = confirmed[:prepare]
+        self.assertRegex(
+            silent,
+            r"if UninstallSilent then begin\s+Purge := UninstallFlag\('/PURGE'\);\s+"
+            r"if Purge <> UninstallFlag\('/ACKNOWLEDGE-RESET'\) then\s+RaiseException",
+        )
+
+        # Read-only discovery uses a private request to tell a fresh uninstall
+        # from a saved one. Only the chosen branch may reach native removal.
+        discovery = confirmed.index("'--recovery-field ' + Field")
+        fresh = confirmed.index("if not ChooseUninstallData(Purge) then begin")
+        lease = confirmed.index("AcquireWrapperLease(Image, Operation)")
+        resume = confirmed.index("if Handoff and not UninstallSilent then")
+        self.assertLess(prepare, discovery)
+        self.assertLess(discovery, fresh)
+        self.assertLess(fresh, lease)
+        self.assertLess(lease, resume)
+        self.assertRegex(
+            confirmed[fresh:lease],
+            r"if not ChooseUninstallData\(Purge\) then begin\s+Cancelled := True;\s+Abort;\s+end;",
+        )
+        self.assertRegex(
+            confirmed[resume:],
+            r"if Handoff and not UninstallSilent then\s+"
+            r"if not ConfirmSavedUninstall\(Image, Operation\) then begin\s+Cancelled := True;\s+Abort;\s+end;",
+        )
+        actions = [confirmed.index(action) for action in (
+            "CheckOwnedUserPathRemoval;", "RunSetup(Image, Operation, '')",
+            "RemoveAgentHooks;", "RemoveOwnedUserPath;", "'--finish-inno-removal'",
+        )]
+        self.assertEqual(actions, sorted(actions))
+        self.assertLess(resume, actions[0])
+
+        failure = confirmed[confirmed.index("if Cancelled then begin"):confirmed.index("if CurUninstallStep = usDone")]
+        self.assertRegex(failure, r"if Cancelled then begin\s+DiscardCancelledUninstallFolder;\s+Abort;\s+end;")
+        self.assertLess(failure.index("MsgBox(RecoveryDialogText(Failure)"), failure.rindex("Abort;"))
 
     def test_path_dedup_does_not_expand_untyped_registry_values(self):
         script = windows.SERVICE_SCRIPT.read_text()
