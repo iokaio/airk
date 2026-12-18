@@ -116,7 +116,7 @@ On Windows, use `Get-Command airk -All` or `where.exe airk` to check which comma
 
 Setup returns a nonzero process exit status if installation cannot finish, the service is not ready or a command-path update fails. On Windows, exit 11 means setup could not finish and kept the local recovery material. Review the setup message and keep those files until you resolve the failure.
 
-To install the optional extension from a terminal, run `code --install-extension airk-1.9.13.vsix` from the folder containing the VSIX.
+To install the optional extension from a terminal, run `code --install-extension airk-1.9.14.vsix` from the folder containing the VSIX.
 
 ## upgrade-airk
 title: How do I upgrade AIRK?

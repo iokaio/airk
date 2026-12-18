@@ -28,7 +28,7 @@ AIRK 1.9 introduces **AIRK Workbench**: check an agent's work against cited evid
 
 ## Install the VS Code extension from a VSIX
 
-Use the supplied `airk-1.9.13.vsix`. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the supplied file. You can also run `code --install-extension airk-1.9.13.vsix` from the folder containing the VSIX. The same VSIX works on every supported platform.
+Use the supplied `airk-1.9.14.vsix`. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the supplied file. You can also run `code --install-extension airk-1.9.14.vsix` from the folder containing the VSIX. The same VSIX works on every supported platform.
 
 ## What AIRK does
 
