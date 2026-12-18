@@ -1,6 +1,6 @@
 # AIRK 1.9.12
 
-**Release draft.** This release focuses on the first Workbench journey, from installing AIRK Service and indexing a folder to reviewing an agent’s work. AIRK indexes and searches locally. The agent you choose runs through its own CLI and account.
+AIRK 1.9.12 focuses on the first Workbench journey, from installing AIRK Service and indexing a folder to reviewing an agent’s work. AIRK indexes and searches locally. The agent you choose runs through its own CLI and account.
 
 ## Publication
 
