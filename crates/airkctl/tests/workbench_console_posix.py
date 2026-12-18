@@ -91,6 +91,8 @@ def response_for(field):
             policy=dict(service=INSTANCE, accepting=True, projects=1, draining_projects=0,
                         pending_connections=0, allocated=dict(concurrent_queries=0, response_bytes=0),
                         active_queries=0, reserved_response_bytes=0)))
+    elif method == "http_endpoint":
+        response = dict(status=method, endpoint=None)
     elif method == "window_open":
         response = dict(status="window_opened", window_id=WINDOW, lease=LEASE,
                         ttl_ms=30000, service_instance=INSTANCE)
