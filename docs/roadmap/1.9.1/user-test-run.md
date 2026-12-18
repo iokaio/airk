@@ -12,8 +12,9 @@ This is the plan and record for the first run of the [user testing procedure](..
 | --- | --- |
 | Coordinator | Claude Opus 5.5 |
 | Driver, and reviewer 1 | Codex on `gpt-6.3-astra`, in a fresh seat. If it is not available, `gpt-6.2-astra`, recorded here. |
-| Checker, and reviewer 2 | Claude Code on `claude-fable-5-2`, in a fresh seat |
-| Fix pair | Codex on `gpt-6.2-sol` with Claude Code on `claude-opus-5-5`, in fresh seats and their own worktree |
+| Checker, and reviewer 2 | Antigravity (`agy`), in a fresh seat, from 17 December 2026 ([decision 164](../../campaigns/workbench-v2/decisions.md)). Before that, Claude Code on `claude-fable-5-2`. |
+| Fix pair | Codex on `gpt-6.2-sol` with Antigravity (`agy`), in fresh seats and their own worktree. Until 17 December 2026 the partner was Claude Code on `claude-opus-5-5`. |
+| Code review | A Grok seat reviews each fix diff before landing, from 17 December 2026 (decision 164). The coordinator rules on its findings. |
 | Agents under test | Claude Code, Codex and GitHub Copilot CLIs, at the versions installed when the candidate is frozen |
 
 The driver and the checker wrote none of the 1.9.1 code, so they review it without defending their own work. The fix pair's models did write parts of it, so its fixes always go to the checker for review. Lane B writes the project protection tool early, on 14 December 2026, because it was free. The coordinator reviews it before its first real record.

@@ -16233,3 +16233,4 @@ Next:
 - The Mac 1.9.11 build, which the owner signs, then the UT-094 recheck on the held Neo removal `383e22d8…`.
 - The owner's decisions on delivery evidence and UT-103.
 - Action 6, the final candidate.
+Owner, 17 December, after the Mac signing: "Except for this coordinator, replace all Claude Code agents with Antigravity. We've burned out our Claude Code tokens and we're running on costly paid usage credits." Then: "Instead of you reviewing code, assign a Grok agent to do it." Recorded as decision 164. No Claude Code worker was running at the time; the only live worker was the Mac tester (Codex Sol). The plan, run plan and current assignment now name Antigravity for the checker and the fix partner, Antigravity in place of the two Claude audit seats, and a Grok seat for code review.
