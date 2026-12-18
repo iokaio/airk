@@ -158,6 +158,14 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
         fixture.assert_alive()
         fixture.register("faults", source, data)
         fixture.rpc({"configure_watch": {"project": fixture.projects["faults"]["binding"], "enabled": False}})
+        if fixture.named_index_scope:
+            # Model setup persists settings even with source watching off. Use the
+            # terminal receipt before configure captures a fresh settings digest.
+            try:
+                fixture.job("faults", "setup-model")
+            except AssertionError as error:
+                raise AssertionError("Initial model setup did not settle before the vector configuration review") from error
+            print("Initial model setup settled for faults.", flush=True)
         fixture.configure("faults", {"operation": "vectors", "enabled": False})
         fixture.configure("faults", {"operation": "usage", "mode": "disabled"})
         fixture.job("faults", "index")
