@@ -138,7 +138,7 @@ impl ScanLimits {
 mod documents;
 pub use documents::docx_main_text_matches;
 pub mod inventory;
-pub mod ocr;
+mod ocr;
 pub mod pdf_slot;
 pub mod pdf_worker;
 mod prose;

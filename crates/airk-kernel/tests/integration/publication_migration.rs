@@ -1,40 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Obsolete snapshots are rejected; full rebuild never migrates OCR or evidence.
 use airk_core::{Artifact, Chunk, DocumentLocation, Snapshot};
-use airk_ingest::ocr::OcrProvenance;
 use airk_kernel::Kernel;
 use airk_store::FileStore;
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn ocr_artifact(path: &str, source: &[u8]) -> Result<Artifact> {
-    let provenance = OcrProvenance {
-        schema: 1,
-        source_sha256: sha(source),
-        tesseract_sha256: sha(
-            b"original fictional executable identity; no executable is installed",
+fn ocr_artifact(path: &str, source: &[u8]) -> Artifact {
+    let content_hash = sha(source);
+    // Freeze the original compact JSON field order because the method digest
+    // covers these exact bytes, independently of the retained OCR reader.
+    let status = format!(
+        concat!(
+            r#"{{"schema":1,"source_sha256":"{source}","tesseract_sha256":"{executable}","#,
+            r#""renderer_sha256":null,"traineddata_sha256":{{"eng":"{traineddata}"}},"language":"eng","#,
+            r#""first_page":2,"last_page":2,"pages_with_text":1,"dpi":150,"#,
+            r#""coverage":"Original migration fixture, not OCR quality evidence"}}"#,
         ),
-        renderer_sha256: None,
-        traineddata_sha256: BTreeMap::from([(
-            "eng".into(),
-            sha(b"original fictional trained data identity"),
-        )]),
-        language: "eng".into(),
-        first_page: 2,
-        last_page: 2,
-        pages_with_text: 1,
-        dpi: 150,
-        coverage: "Original migration fixture, not OCR quality evidence".into(),
-    };
-    let status = serde_json::to_string(&provenance)?;
-    Ok(Artifact {
+        source = content_hash,
+        executable = sha(b"original fictional executable identity; no executable is installed"),
+        traineddata = sha(b"original fictional trained data identity"),
+    );
+    Artifact {
         path: path.into(),
-        content_hash: sha(source),
+        content_hash,
         bytes: source.len(),
         chunks: vec![Chunk {
             start_line: 1,
@@ -47,7 +41,7 @@ fn ocr_artifact(path: &str, source: &[u8]) -> Result<Artifact> {
         parse_status: status,
         facts: vec![],
         retained: None,
-    })
+    }
 }
 
 fn save_legacy(
@@ -57,7 +51,7 @@ fn save_legacy(
     bytes: &[u8],
 ) -> Result<Vec<u8>> {
     let mut snapshot = Snapshot::empty(root.canonicalize()?.to_string_lossy().into_owned());
-    // Original obsolete fixture: OCR must be explicitly rerun after a rebuild.
+    // Preserve the obsolete extractor identity when constructing the fixture.
     snapshot.extractor_version = "native-facts/7".into();
     snapshot.generation = 11;
     snapshot.storage_format = 1;
@@ -80,7 +74,7 @@ fn obsolete_json_ocr_is_rejected_without_migrating_derived_evidence() -> Result<
     let source = b"\x89PNG\r\n\x1a\noriginal binary fixture\0";
     fs::write(root.path().join("scan.png"), source)?;
     let store = FileStore::new(data.path().join("collections-1.2/default"));
-    let artifact = ocr_artifact("scan.png", source)?;
+    let artifact = ocr_artifact("scan.png", source);
     let original_legacy_bytes = save_legacy(root.path(), &store, &artifact, source)?;
     let original_head = store.expected_head()?;
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
@@ -103,7 +97,7 @@ fn malformed_legacy_ocr_and_corrupt_retained_output_never_advance_pointer() -> R
         let source = b"\x89PNG\r\n\0original fixture";
         fs::write(root.path().join("scan.png"), source)?;
         let store = FileStore::new(data.path().join("collections-1.2/default"));
-        let mut artifact = ocr_artifact("scan.png", source)?;
+        let mut artifact = ocr_artifact("scan.png", source);
         if !corrupt_object {
             artifact.extraction_method.push_str("invalid");
         }
@@ -144,7 +138,7 @@ fn obsolete_ocr_rejection_preserves_alias_configuration_and_original_source() ->
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     kernel.add_root("docs", alias.path())?;
     let store = FileStore::new(data.path().join("collections-1.2/default"));
-    let artifact = ocr_artifact("@docs/scan.png", source)?;
+    let artifact = ocr_artifact("@docs/scan.png", source);
     let encoded = save_legacy(root.path(), &store, &artifact, source)?;
     let mut snapshot: Snapshot = serde_json::from_slice(&encoded)?;
     snapshot.roots = kernel.configured_roots()?;
