@@ -99,6 +99,83 @@ fn native_fixture(repo: &FixtureRepository) -> Result<WorkRecord> {
     Ok(note)
 }
 
+#[test]
+fn retained_v1_review_note_reopens_and_exports_its_original_citation() -> Result<()> {
+    use crate::service::workbench_records::RecordScope;
+    use airk_core::workbench_records::RECORD_SCHEMA;
+
+    let payload =
+        include_str!("../../../../../airk-core/tests/fixtures/workbench_records/record-v1.jsonl")
+            .lines()
+            .next()
+            .context("retained review note")?;
+    let row = WorkRecord::decode(payload.as_bytes())?;
+    let digest = payload_digest(RECORD_SCHEMA, payload.as_bytes());
+    let (_temp, control) = installation();
+    {
+        let writer = bind_fixture(&control);
+        let (db, _pin) = writer.connect(true)?.context("fixture record store")?;
+        db.execute(
+            "INSERT INTO wb_record (index_id,id,class,payload_json,payload_sha256) VALUES (?1,?2,'review_note',?3,?4)",
+            rusqlite::params![
+                row.index_id.to_string(),
+                row.id.to_string(),
+                payload.as_bytes(),
+                digest.as_bytes().as_slice()
+            ],
+        )?;
+    }
+
+    let mut reader = bind_fixture(&control);
+    reader.clock = || Ok(NOW);
+    let mut scope = test_export_scope(false)?;
+    let root = scope.members[0].scope[0].source_root_id;
+    let Lookup::Found(reopened) =
+        reader.read_record(&RecordScope::new(row.index_id, [root]), row.id)?
+    else {
+        anyhow::bail!("retained review note was not found");
+    };
+    let mut expected: Value = serde_json::from_str(payload)?;
+    assert_eq!(serde_json::to_value(reopened)?, expected);
+
+    let classes = vec![RecordClass::ReviewNote];
+    let exported = reader.export_scoped(&scope, classes.clone(), None)?;
+    let decoded = Bundle::decode(&exported.bundle.encode()?)?;
+    let mut items = decoded.items();
+    let (item, _) = items.next().context("one exported review note")?;
+    assert!(items.next().is_none());
+    assert!(decoded.omissions().is_empty());
+
+    let fields = expected.as_object_mut().context("retained row fields")?;
+    let schema = fields.remove("schema").context("retained row schema")?;
+    let id = fields.remove("id").context("retained record ID")?;
+    fields.remove("index_id");
+    let locator = expected["body"]["references"][0]["locator"]
+        .as_object_mut()
+        .context("retained citation")?;
+    locator.remove("index_id");
+    locator.remove("source_root_id");
+    locator.insert(
+        "root_scope".into(),
+        json!(scope.members[0].origin.roots[0].root_scope),
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&item.bytes()?)?,
+        json!({"origin_scope":OWNER, "kind":"record", "id":id,
+               "source_schema":schema, "payload":expected})
+    );
+
+    scope.members[0].scope[0].path = "other".into();
+    let withheld = reader.export_scoped(&scope, classes, None)?;
+    assert!(withheld.bundle.items().next().is_none());
+    assert_eq!(
+        serde_json::to_value(withheld.bundle.omissions())?,
+        json!([{"origin_scope":OWNER, "kind":"record", "id":id, "class":"review_note",
+                "citations":[{"ordinal":0,"reason":"outside_scope"}]}])
+    );
+    Ok(())
+}
+
 fn classes() -> Vec<RecordClass> {
     vec![RecordClass::Activity, RecordClass::ReviewNote]
 }
