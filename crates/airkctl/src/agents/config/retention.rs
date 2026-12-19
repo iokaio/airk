@@ -11,6 +11,10 @@ use std::{
     path::{Path, PathBuf},
 };
 mod platform;
+#[cfg(windows)]
+mod project_windows;
+#[cfg(windows)]
+mod shared;
 pub(in crate::agents) use platform::publish as exchange_retaining_original;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,12 +333,28 @@ fn admit(
         let directory = root.open_child(OsStr::new(&name)).map_err(refused)?;
         airk_ipc::endpoint::require_private_directory_handle(directory.as_file())
             .map_err(refused)?;
-        let receipt = Receipt::decode(&metadata(
-            &directory,
-            &entry.path().join("receipt.json"),
-            "receipt.json",
-        )?)
-        .map_err(refused)?;
+        let path = entry.path();
+        let encoded =
+            metadata(&directory, &path.join("receipt.json"), "receipt.json").map_err(|error| {
+                refused(format!(
+                    "{error}. Inspect {} before retrying.",
+                    display_recovery_path(&path).display()
+                ))
+            })?;
+        #[cfg(windows)]
+        if let Some(length) = shared::admit_copy(&directory, &path, &encoded, marker, transaction)?
+        {
+            bytes = bytes
+                .checked_add(length)
+                .ok_or_else(|| recovery_capacity(root_path))?;
+            continue;
+        }
+        let receipt = Receipt::decode(&encoded).map_err(|error| {
+            refused(format!(
+                "{error}. Inspect {} before retrying.",
+                display_recovery_path(&path).display()
+            ))
+        })?;
         receipt
             .validate_binding(marker, transaction, &receipt.target_basename)
             .map_err(refused)?;
@@ -433,7 +453,16 @@ fn open_archive(
     parent_path: &Path,
     available: u64,
     eligibility: &Eligibility,
+    project: bool,
 ) -> Result<ArchiveRoot> {
+    #[cfg(windows)]
+    let directory = if project {
+        project_windows::archive_directory
+    } else {
+        directory
+    };
+    #[cfg(not(windows))]
+    let _ = project;
     let (airk, airk_path, _) = directory(parent, parent_path, ".airk")?;
     let (edits, edits_path, new_edits) = directory(&airk, &airk_path, "agent-edits")?;
     let (root, root_path, new_root) = if new_edits {
@@ -536,6 +565,8 @@ pub(super) struct ExistingEdit {
     before: String,
     permissions: fs::Permissions,
     archive: ArchiveRoot,
+    #[cfg(windows)]
+    shared_security: Option<Vec<u8>>,
 }
 impl ExistingEdit {
     pub fn before(&self) -> &str {
@@ -562,11 +593,17 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
     {
         return Err(refused("target parent binding changed"));
     }
-    airk_ipc::endpoint::require_protected_parent_handle(parent.as_file())
-        .map_err(recovery_copy_unavailable)?;
-    #[cfg(windows)]
-    airk_ipc::endpoint::require_private_directory_handle(parent.as_file())
-        .map_err(recovery_copy_unavailable)?;
+    let private_parent = || {
+        airk_ipc::endpoint::require_protected_parent_handle(parent.as_file())
+            .map_err(recovery_copy_unavailable)?;
+        #[cfg(windows)]
+        airk_ipc::endpoint::require_private_directory_handle(parent.as_file())
+            .map_err(recovery_copy_unavailable)?;
+        Ok::<_, EditFailure>(())
+    };
+    if user_level || !cfg!(windows) {
+        private_parent()?;
+    }
     let target_name = path
         .file_name()
         .ok_or_else(|| refused("invalid target basename"))?
@@ -579,11 +616,32 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
             .ok_or_else(|| refused("non-UTF-8 target basename"))?,
     )
     .map_err(refused)?;
+    #[cfg(windows)]
+    let (mut source, shared_security) = if !user_level {
+        let file = project_windows::open_source(&parent, &target_name, &target_path, false)
+            .map_err(refused)?;
+        let private = private_parent().is_ok()
+            && airk_ipc::endpoint::require_private_metadata_handle(&file).is_ok();
+        #[cfg(test)]
+        let private = private && !tests::force_shared_project_mode();
+        let security = if private {
+            None
+        } else {
+            project_windows::require_project_parent(&parent, &parent_path)
+                .map_err(recovery_copy_unavailable)?;
+            Some(project_windows::source_security(&file).map_err(recovery_copy_unavailable)?)
+        };
+        (file, security)
+    } else {
+        let file = platform::open_file(&parent, &target_name, &target_path, false, true)
+            .map_err(refused)?;
+        airk_ipc::endpoint::require_private_metadata_handle(&file)
+            .map_err(recovery_copy_unavailable)?;
+        (file, None)
+    };
+    #[cfg(not(windows))]
     let mut source =
         platform::open_file(&parent, &target_name, &target_path, false, true).map_err(refused)?;
-    #[cfg(windows)]
-    airk_ipc::endpoint::require_private_metadata_handle(&source)
-        .map_err(recovery_copy_unavailable)?;
     if source.metadata().map_err(refused)?.len() > MAX_INPUT_BYTES {
         return Err(refused("configuration exceeds original input bound"));
     }
@@ -593,7 +651,7 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
     platform::flush_directory(&parent, &parent_path).map_err(recovery_copy_unavailable)?;
     let eligibility =
         Eligibility::review(&parent_path, user_level).map_err(recovery_copy_unavailable)?;
-    let archive = open_archive(&parent, &parent_path, available, &eligibility)?;
+    let archive = open_archive(&parent, &parent_path, available, &eligibility, !user_level)?;
     archive.revalidate(&eligibility)?;
     let permissions = source.metadata().map_err(refused)?.permissions();
     let (original, bytes) = capture(&mut source).map_err(refused)?;
@@ -614,10 +672,16 @@ pub(super) fn review(path: &Path, user_level: bool) -> Result<ExistingEdit> {
         before,
         permissions,
         archive,
+        #[cfg(windows)]
+        shared_security,
     })
 }
 
 pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if let Some(security) = &context.shared_security {
+        return shared::publish(&context, security, after, operation);
+    }
     let ExistingEdit {
         parent,
         parent_path,
@@ -629,6 +693,8 @@ pub(super) fn replace(context: ExistingEdit, after: &str, operation: Operation) 
         before,
         permissions,
         archive,
+        #[cfg(windows)]
+            shared_security: _,
     } = context;
     archive.revalidate(&eligibility)?;
     if OpenedDirectory::open(&parent_path)

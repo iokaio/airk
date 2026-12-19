@@ -29,7 +29,8 @@ fields in `hooks` (decision 146).
 ## Retained existing-file publication
 
 The approved [D8 decision](../../../../../docs/split/contracts.md#313-approved-d8-decision-retaining-displaced-agent-configuration)
-selects retention of displaced objects. The contract landed before its writer.
+selects retention of displaced objects. Decisions 171 and 172 of 18 December
+2026 make one exception for shared Windows project files, described below.
 `io`, `eligibility`, `retention` and its native adapter now consume the Rust
 record owner. Existing-file edits use one retained publication; absent-file
 creation keeps the original no-clobber behavior. The service never writes
@@ -45,9 +46,10 @@ explicitly selected inside an archive. Never modify user ignore files, adopt
 an unmarked subtree or treat a same-user directory mode as an indexing fence.
 
 Admission opens/pins the actual parent and checks handle-based privacy and
-mutation policy. On Windows the parent and source file must already be
-owner-private; no ACL is changed to qualify them. Write-capable source and
-directory handles establish permissions before reading original bytes. Native
+mutation policy. Windows user-level edits and private project replacements
+require an owner-private parent and source. No ACL is changed to qualify them.
+Write-capable source and directory handles establish permissions before
+reading original bytes. Native
 volume, Git/package and retention-root ownership, capacity and pending-state
 checks also precede source reads. No-op edits may initialize the private
 ownership marker but create no transaction or copy.
@@ -132,7 +134,7 @@ unqualified until its platform checks. Unrecognized volumes refuse. NTFS
 alternate streams currently require manual editing rather than silently
 bypassing source/retained byte accounting.
 
-The writer syncs prepared data and its prepared receipt, persists/syncs started,
+The displaced-object writer syncs prepared data and its receipt, records start,
 attempts publication once, observes every role even on failure, and syncs data,
 directories and the final observation. Windows uses zero ReplaceFile flags;
 Unix uses descriptor-relative exchange/swap. Never fall back to overwrite
@@ -149,6 +151,50 @@ live endpoint URL; under U110 it enrolls no connection, so its errors name
 none. Existing repair/remove action shapes keep complete error strings and
 partial outcomes.
 
+## Shared Windows project files
+
+The Windows project writer covers Claude Code `.mcp.json`, Codex
+`.codex/config.toml` and GitHub Copilot `.vscode/mcp.json`. Connect installs
+hooks only at user level. Project repair and removal use the same file writer.
+Absent files keep their no-clobber creation path.
+
+When the existing parent or file is shared, AIRK checks ownership and access
+masks on open handles. Ordinary inherited Modify and read grants, including
+unresolved SIDs, are allowed. Foreign ACL control, ownership control and
+directory child-deletion authority refuse the edit. The parent and target
+must belong to the invoking user. System-owned ancestors are permitted.
+AIRK checks each pinned ancestor binding with a relative NTFS open and
+refuses reparse points, aliases, extra data streams and unsupported volumes.
+A shared, user-owned `.airk` may contain other state. Its `agent-edits`
+subtree must still be private and pass the existing marker and exclusion
+checks. AIRK supplies a protected owner-only DACL at creation for new
+project archive directories, the backup and its receipt.
+
+After preparing the edit, AIRK opens the reviewed basename relative to the
+pinned parent with no read, write or delete sharing. It checks the file ID,
+original bytes, owner, DACL and name binding again. A busy or changed target
+refuses the write. While holding the exclusive handle AIRK creates a fresh
+transaction under the same locked `v1` archive with the same capacity limits,
+Git checks and ingest exclusions. It writes the original bytes to `before`,
+flushes the copy, pending receipt and directories, rereads the copy and
+rechecks the target. AIRK writes and sets the length through the same live
+handle, flushes and verifies the byte result, file ID, permissions and
+bindings, then flushes and checks the completed receipt. It never replaces
+the live object or edits its ACL on this path.
+
+This transaction contains only `before` and `receipt.json`. Its separate
+compact JSON schema `airk.agent-config-locked-copy/1` binds the root marker,
+transaction ID, target basename, operation, original snapshot, distinct
+backup identity, proposed snapshot on the original ID and a completion
+flag. The existing byte and receipt limits apply. Admission verifies the
+completed record and the private copy against the recorded ID, size and
+digest. Missing, damaged or incomplete records block further edits.
+A failed write or completion reports an unknown outcome and the recovery
+path. A crash can leave a partial file. Inspect both files, restore manually
+if needed and discard the numbered folder only after review. AIRK never
+replays a pending transaction. Flush verification is local API evidence,
+without power-loss qualification.
+
 ## Versioned private bytes
 
 The reserved layout is
@@ -157,7 +203,7 @@ The reserved layout is
 directory identity and target parent identity. Its fixed name is `owner.json`.
 Never alter an existing `.airk` owner, permissions or unrelated contents.
 
-The transaction owns only fixed names: `receipt.json`, `prepared`, and on
+The displaced-object transaction owns only fixed names: `receipt.json`, `prepared`, and on
 Windows `before`. Receipt schema `airk.agent-config-edit/1` binds the transaction
 ID, owner, root/parent identities, exact target basename, operation, original
 and prepared object identities/lengths/SHA-256, primitive, state, sequence and
@@ -187,7 +233,7 @@ The optional unsigned 32-bit native error preserves a Win32 error or positive
 Unix errno, interpreted using the recorded primitive. Error codes alone never
 establish publication or lack of effects.
 
-## States and reconciliation
+## Displaced-object states and reconciliation
 
 - `prepared`, sequence 0: no post-observations; the future writer must sync
   proposal bytes and this receipt before advancing.
@@ -255,7 +301,7 @@ original canonical-path failures or establishes unrun platform qualification.
 T0 selector, for the primary Cargo owner:
 
 ```console
-cargo nextest run --profile ci -p airkctl --lib --locked --timings -E 'test(retained_edit_) | test(config_retained_) | test(late_config_publication_)'
+cargo nextest run --profile ci -p airkctl --lib --locked --timings -E 'test(config_shared_windows_) | test(retained_edit_) | test(config_retained_) | test(late_config_publication_)'
 ```
 
 Run scoped Clippy before the test batch. Actual retained-object identity,
@@ -266,11 +312,12 @@ transport and platform evidence. Scoped tests do not establish a release.
 
 ## Final-plan D04 manual recovery decision (15 November 2026)
 
-Automatic editing still requires the complete displaced file and recovery path
-(including unrelated server secrets and concurrent edits) to satisfy every
-existing retention fence. U110's token-free fields do not make a shared parent
-eligible. No privacy, source exclusion, no-clobber, concurrent-change, capacity,
-durability or uncertain-outcome check is relaxed; no ACL is changed.
+Decisions 171 and 172 supersede the private-parent and displaced-object
+requirements for [shared Windows project files](#shared-windows-project-files).
+All other retained edits still require the complete displaced file and
+recovery path, including unrelated secrets and concurrent edits, to satisfy
+every existing retention fence. U110's token-free fields do not establish
+eligibility. AIRK leaves existing ACLs unchanged.
 
 Core `agent_manual` owns the inert `AgentManualEntry` projection: `client`,
 `scope`, exact `file`, `format` (`json` or `toml`) and complete `text`. The CLI

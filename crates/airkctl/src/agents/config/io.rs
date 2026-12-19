@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The file layer: bounded reads, project-folder checks and atomic,
-//! compare-and-swap replacement, as the invoking user (the service never
+//! The file layer: bounded reads, project-folder checks and retained
+//! publication as the invoking user (the service never
 //! writes agent files). Linked configuration files and redirected
 //! configuration folders are refused, never followed (agentConfig.ts
 //! `readJsonConfig`, agentConfigHealth.ts `directoryProblem`).
@@ -228,8 +228,8 @@ pub(crate) struct EditOutcome {
     pub recovery: Option<PathBuf>,
 }
 
-/// Edit as the invoking user. Existing-file publication retains the actual
-/// displaced object; known conflicts and uncertainty preserve every artifact.
+/// Edit as the invoking user. Shared Windows project edits retain a private
+/// byte copy. Other existing-file edits retain the displaced object.
 pub(crate) fn edit_file_for(
     operation: super::edit_record::Operation,
     path: &Path,

@@ -861,3 +861,362 @@ fn recovery_path_display_handles_drive_and_unc_prefixes() {
         Path::new(&over_limit)
     );
 }
+
+#[cfg(windows)]
+thread_local! {
+    static DAMAGE_BACKUP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static INTERRUPT_SHARED_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FORCE_SHARED_PROJECT_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(windows)]
+pub(super) fn observe_locked_backup(path: &Path, backup: &File) {
+    if DAMAGE_BACKUP.with(|flag| flag.replace(false)) {
+        // The source must already be exclusively open, even before mutation.
+        let error = fs::OpenOptions::new().write(true).open(path).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32));
+        backup.set_len(0).unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_backup_verification_precedes_any_live_write() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join(".mcp.json");
+    fs::write(&path, "original").unwrap();
+    DAMAGE_BACKUP.with(|flag| flag.set(true));
+    let run = || {
+        with_shared_project_mode(|| {
+            io::edit_file_for(Operation::Connect, &path, Some(root), false, |_| {
+                Ok("new".into())
+            })
+        })
+    };
+    let error = run().unwrap_err();
+    assert_eq!(error.kind, EditFailureKind::RecoveryCopyUnavailable);
+    assert!(
+        error.to_string().contains("verify the private backup"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+    assert!(run().unwrap_err().to_string().contains("Do not replay"));
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+}
+
+#[cfg(windows)]
+pub(super) fn interrupt_shared_write() -> bool {
+    INTERRUPT_SHARED_WRITE.with(|flag| flag.replace(false))
+}
+
+#[cfg(windows)]
+pub(super) fn force_shared_project_mode() -> bool {
+    FORCE_SHARED_PROJECT_MODE.with(std::cell::Cell::get)
+}
+
+#[cfg(windows)]
+fn with_shared_project_mode<T>(run: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FORCE_SHARED_PROJECT_MODE.with(|force| force.set(false));
+        }
+    }
+    FORCE_SHARED_PROJECT_MODE.with(|force| assert!(!force.replace(true)));
+    let _reset = Reset;
+    run()
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_edits_locked_object_and_keeps_private_copy_out_of_git() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    fs::remove_file(root.join("package.json")).unwrap();
+    fs::create_dir(root.join(".airk")).unwrap();
+    fs::write(root.join(".airk/keep"), b"unrelated AIRK state").unwrap();
+    fs::write(
+        root.join(".gitignore"),
+        ".airk/*\n!.airk/agent-edits/\n!.airk/agent-edits/**\n",
+    )
+    .unwrap();
+    let path = root.join(".mcp.json");
+    let original = br#"{"mcpServers":{"own":{"command":"fixture"}},"unknown":"original value"}"#;
+    let next = r#"{"mcpServers":{"own":{"command":"fixture"}}}"#;
+    fs::write(&path, original).unwrap();
+    let identity = platform::identity(&File::open(&path).unwrap()).unwrap();
+    let recovery = with_shared_project_mode(|| {
+        assert!(force_shared_project_mode());
+        io::edit_file_for(Operation::Connect, &path, Some(root), false, |seen| {
+            assert_eq!(seen.unwrap().as_bytes(), original);
+            Ok(next.into())
+        })
+    })
+    .unwrap()
+    .recovery
+    .unwrap();
+    assert_eq!(
+        platform::identity(&File::open(&path).unwrap()).unwrap(),
+        identity,
+        "a shared project edit must keep the live file identity"
+    );
+    let copy = File::open(&recovery).unwrap();
+    airk_ipc::endpoint::require_private_metadata_handle(&copy).unwrap();
+    assert_ne!(platform::identity(&copy).unwrap(), identity);
+    assert_eq!(fs::read(&recovery).unwrap(), original);
+    assert_eq!(fs::read(&path).unwrap(), next.as_bytes());
+    assert_eq!(
+        fs::read(root.join(".airk/keep")).unwrap(),
+        b"unrelated AIRK state"
+    );
+    drop(copy);
+
+    fixture.git(&["add", "-A"]);
+    let index = std::process::Command::new(super::super::eligibility::git_program(root).unwrap())
+        .args(["ls-files", "-z", "--cached"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(index.status.success());
+    assert_eq!(
+        index.stdout,
+        b".gitignore\0.mcp.json\0empty-excludes\0payload/main.js\0"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_refuses_busy_and_stale_targets() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join(".mcp.json");
+    fs::write(&path, b"original").unwrap();
+    let run = || {
+        with_shared_project_mode(|| {
+            io::edit_file_for(Operation::Repair, &path, Some(root), false, |_| {
+                Ok("edit".into())
+            })
+        })
+    };
+    let open = File::open(&path).unwrap();
+    let busy = run().unwrap_err();
+    assert_eq!(busy.kind, EditFailureKind::Refused);
+    assert!(busy.to_string().contains("exclusive"), "{busy}");
+    drop(open);
+    let concurrent = path.clone();
+    let stale = io::with_before_publish(
+        move |_| fs::write(concurrent, b"concurrent bytes").unwrap(),
+        run,
+    )
+    .unwrap_err();
+    assert_eq!(stale.kind, EditFailureKind::Refused);
+    assert!(stale.to_string().contains("changed"));
+    assert_eq!(fs::read(&path).unwrap(), b"concurrent bytes");
+    assert_eq!(
+        fs::read_dir(root.join(".airk/agent-edits/v1"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_refuses_linked_source_before_callback() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    let path = root.join(".mcp.json");
+    let alias = root.join("alias");
+    fs::write(&path, b"original").unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    let error = with_shared_project_mode(|| {
+        io::edit_file_for(Operation::Repair, &path, Some(root), false, |_| {
+            panic!("linked source must refuse before reading the proposal")
+        })
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("link"), "{error}");
+    assert_eq!(fs::read(&alias).unwrap(), b"original");
+    assert!(!root.join(".airk").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_connect_preserves_all_three_project_formats() {
+    use super::super::{Agent, Scope, connect_scoped};
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    let fixture = Editable::new();
+    let root = fixture.path();
+    fs::remove_file(root.join("package.json")).unwrap();
+    let url = "http://127.0.0.1:62133/mcp";
+    for (agent, relative, original, untouched) in [
+        (
+            Agent::Claude,
+            ".mcp.json",
+            r#"{"mcpServers":{"local":{"command":"keep"}},"other":42}"#,
+            r#""local":{"command":"keep"}"#,
+        ),
+        (
+            Agent::Codex,
+            ".codex/config.toml",
+            "# keep this\n[mcp_servers.local]\ncommand = \"keep\"\n",
+            "command = \"keep\"",
+        ),
+        (
+            Agent::Copilot,
+            ".vscode/mcp.json",
+            r#"{"servers":{"local":{"command":"keep"}},"other":42}"#,
+            r#""local":{"command":"keep"}"#,
+        ),
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, original).unwrap();
+        let attributes = || {
+            let file = File::open(&path).unwrap();
+            (
+                platform::identity(&file).unwrap(),
+                project_windows::source_security(&file).unwrap(),
+            )
+        };
+        let initial = attributes();
+        let connect = || {
+            with_shared_project_mode(|| {
+                io::preflight_edit(&path, false)?;
+                io::edit_file_for(Operation::Connect, &path, Some(root), true, |source| {
+                    connect_scoped(agent, Scope::Project, source, "airk", url, None)
+                })
+            })
+        };
+        let copy = connect().unwrap().recovery.unwrap();
+        assert_eq!(attributes(), initial);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), original);
+        let current = fs::read_to_string(&path).unwrap();
+        for field in [
+            url,
+            untouched,
+            if agent == Agent::Codex {
+                "# keep this"
+            } else {
+                r#""other":42"#
+            },
+        ] {
+            assert!(current.contains(field), "{agent:?} missing {field}");
+        }
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(copy.with_file_name("receipt.json")).unwrap())
+                .unwrap();
+        assert_eq!(receipt["schema"], "airk.agent-config-locked-copy/1");
+        assert_eq!(receipt["complete"], true);
+        assert_eq!(receipt["operation"], "connect");
+        assert_eq!(
+            receipt["target_basename"],
+            path.file_name().unwrap().to_str().unwrap()
+        );
+        assert!(!connect().unwrap().changed);
+        fs::write(&copy, "damaged backup").unwrap();
+        let refused = connect().unwrap_err();
+        assert!(refused.to_string().contains("Do not replay"), "{refused}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), current);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_interruption_requires_manual_recovery_and_blocks_replay() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    for partial in [true, false] {
+        let fixture = Editable::new();
+        let root = fixture.path();
+        let path = root.join(".mcp.json");
+        fs::write(&path, "original").unwrap();
+        let run = || {
+            with_shared_project_mode(|| {
+                io::edit_file_for(Operation::Connect, &path, Some(root), false, |_| {
+                    Ok("new".into())
+                })
+            })
+        };
+        let error = if partial {
+            INTERRUPT_SHARED_WRITE.with(|flag| flag.set(true));
+            run()
+        } else {
+            with_final_record_failure(run)
+        }
+        .unwrap_err();
+        assert_eq!(error.kind, EditFailureKind::OutcomeUnknown);
+        let directory = fs::read_dir(root.join(".airk/agent-edits/v1"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        let copy = directory.join("before");
+        let shown = display_recovery_path(&copy).display().to_string();
+        assert!(error.to_string().contains(&shown), "{error}");
+        assert_eq!(fs::read(&copy).unwrap(), b"original");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            if partial { "neiginal" } else { "new" }
+        );
+        let retry = run().unwrap_err();
+        assert!(retry.to_string().contains(&shown), "{retry}");
+        assert_eq!(fs::read(&copy).unwrap(), b"original");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            if partial { "neiginal" } else { "new" }
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn config_shared_windows_refuses_same_bytes_replacement_and_late_alias() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    for link in [false, true] {
+        let fixture = Editable::new();
+        let root = fixture.path();
+        let path = root.join(".mcp.json");
+        fs::write(&path, "original").unwrap();
+        let error = io::with_before_publish(
+            move |current| {
+                let alias = current.with_file_name("kept");
+                if link {
+                    fs::hard_link(current, alias).unwrap();
+                } else {
+                    fs::rename(current, alias).unwrap();
+                    fs::write(current, "original").unwrap();
+                }
+            },
+            || {
+                with_shared_project_mode(|| {
+                    io::edit_file_for(Operation::Connect, &path, Some(root), false, |_| {
+                        Ok("proposal".into())
+                    })
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, EditFailureKind::Refused);
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read(root.join("kept")).unwrap(), b"original");
+    }
+}

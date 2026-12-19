@@ -66,7 +66,7 @@ pub(super) enum NativeIdentity {
 }
 
 impl NativeIdentity {
-    fn same_volume(&self, other: &Self) -> bool {
+    pub(super) fn same_volume(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Unix { device: a, .. }, Self::Unix { device: b, .. }) => a == b,
             (
