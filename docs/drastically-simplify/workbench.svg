@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="690" viewBox="0 0 1200 690" role="img" aria-labelledby="title description">
+<title id="title">Proposed VS Code Workbench beside model.rs</title>
+<desc id="description">The editor highlights the request budget rule. The AIRK sidebar links the boundary test, implementation, caller and contract, with a warning that no tests ran.</desc>
+<rect width="1200" height="690" fill="#1f2024"/>
+<rect width="1200" height="47" fill="#18191e"/>
+<rect x="0" y="47" width="60" height="610" fill="#191b20"/>
+<rect x="60" y="47" width="664" height="48" fill="#16181b"/>
+<rect x="60" y="47" width="189" height="48" fill="#1f2024"/>
+<rect x="60" y="47" width="189" height="3" fill="#6faef4"/>
+<rect x="724" y="47" width="476" height="610" fill="#15181d"/>
+<path d="M724 47V657M60 47V657" stroke="#3c424d"/>
+<g font-family="Arial, sans-serif" font-size="18" fill="#deE4ed">
+  <path d="M16 18l6-4 14 13V11l7 3v20l-7 3V21L22 34l-6-4 9-6Z" fill="#58a6ff"/>
+  <text x="70" y="30" font-size="16">File    Edit    Selection    View    Go</text>
+  <rect x="393" y="7" width="418" height="33" rx="7" fill="#272b32" stroke="#494e56"/>
+  <text x="602" y="29" text-anchor="middle" font-size="17">airk — Visual Studio Code</text>
+  <text x="1172" y="30" text-anchor="end" font-size="15" fill="#80e3ca" letter-spacing="1.5" font-weight="bold">PROPOSED WORKBENCH</text>
+  <text x="85" y="78" font-weight="bold" fill="#f6ad7e">R</text><text x="113" y="78">model.rs</text><text x="215" y="78">×</text>
+  <text x="82" y="126" font-size="17" fill="#bac2ce">airk-service  ›  src  ›  service_runtime  ›  workbench_scoring  ›  model.rs</text>
+  <g fill="none" stroke="#acb7c5" stroke-width="2" stroke-linejoin="round">
+    <path d="M17 69h17l7 7v19H17Zm17 0v8h7M24 63h19l4 5v20"/>
+    <circle cx="28" cy="137" r="10"/><path d="M35 145l9 9"/>
+    <circle cx="23" cy="191" r="4"/><circle cx="23" cy="217" r="4"/><circle cx="39" cy="195" r="4"/>
+    <path d="M23 195v18m0-4q16 0 16-10"/>
+  </g>
+  <rect x="0" y="240" width="3" height="51" fill="#8ee8d2"/>
+  <path d="M15 278l15-29 15 29H33l-3-7-3 7Z" fill="#83e6d0"/>
+  <rect x="61" y="194" width="662" height="266" fill="#20333b"/>
+  <rect x="61" y="228" width="662" height="34" fill="#284754"/>
+  <g font-family="Consolas, monospace" font-size="19">
+    <g fill="#a5b4bf" text-anchor="end">
+      <text x="110" y="184">49</text><text x="110" y="218">50</text><text x="110" y="252">51</text>
+      <text x="110" y="320">52</text><text x="110" y="354">53</text>
+      <text x="110" y="388">54</text><text x="110" y="422">55</text><text x="110" y="456">56</text>
+    </g>
+    <text x="134" y="218"><tspan fill="#d8a6ff">fn </tspan><tspan fill="#ffdb9f">request_budget</tspan>(pairs: &amp;[GtePair]) -&gt; Duration {</text>
+    <text x="175" y="252"><tspan fill="#d8a6ff">if </tspan>pairs.iter().any(|pair|</text>
+    <text x="215" y="286">pair.input_ids.len() &gt; <tspan fill="#94e9c9">256</tspan>) {</text>
+    <text x="215" y="320" fill="#a1caff">MAX_SCORING_BUDGET</text>
+    <text x="175" y="354">} <tspan fill="#d8a6ff">else</tspan> {</text>
+    <text x="215" y="388">Duration::from_secs(<tspan fill="#94e9c9">6</tspan>)</text>
+    <text x="175" y="422">}</text>
+    <text x="134" y="456">}</text>
+  </g>
+  <text x="749" y="82" font-size="16" font-weight="bold" letter-spacing="1.2">AIRK WORKBENCH</text>
+  <text x="1169" y="82" text-anchor="end" font-size="20">···   ×</text>
+  <rect x="747" y="103" width="430" height="46" rx="5" fill="#262c34" stroke="#76b7ff" stroke-width="1.5"/>
+  <circle cx="769" cy="124" r="7" stroke="#b2c1d0" stroke-width="2" fill="none"/>
+  <path d="M774 129l7 7" stroke="#b2c1d0" stroke-width="2"/>
+  <text x="792" y="133" font-family="Consolas, monospace" font-size="21">request_budget</text>
+  <text x="750" y="181" fill="#8ce9cf" font-size="17">airk  ·  7aae15e3e  ·  Saved files checked</text>
+  <rect x="747" y="204" width="430" height="81" rx="5" fill="#253e53"/>
+  <rect x="747" y="204" width="4" height="81" fill="#91c8ff"/>
+  <text x="765" y="233" font-weight="bold">Definition</text><text x="1159" y="233" text-anchor="end" fill="#aad4ff">model.rs:50</text>
+  <text x="765" y="264" fill="#e4edf5">One long pair extends the entire request.</text>
+  <text x="765" y="320" font-weight="bold">Caller</text><text x="1159" y="320" text-anchor="end" fill="#91c8ff">model.rs:138</text>
+  <text x="765" y="351" fill="#cad4df" font-family="Consolas, monospace">select_deadline(request_budget(&amp;pairs))</text>
+  <path d="M749 372H1176M749 459H1176" stroke="#363e49"/>
+  <text x="765" y="406" font-weight="bold">Boundary test</text><text x="1159" y="406" text-anchor="end" fill="#91c8ff">model.rs:374</text>
+  <text x="765" y="437" fill="#ffda94">256 and 257 tokens  ·  Test not run</text>
+  <text x="765" y="493" font-weight="bold">Contract</text><text x="1159" y="493" text-anchor="end" fill="#91c8ff">scoring-contract.md:17</text>
+  <text x="765" y="524" fill="#cad4df">6 or 12 seconds after input truncation</text>
+  <rect x="748" y="564" width="429" height="47" rx="5" fill="#146799"/>
+  <text x="962" y="595" text-anchor="middle" font-weight="bold" fill="#fff">Preview 4 citations</text>
+  <text x="962" y="638" text-anchor="middle" font-size="16" fill="#b0bfcd">One folder searched. Nothing sent.</text>
+  <rect y="657" width="1200" height="33" fill="#17577c"/>
+  <text x="23" y="680" font-size="16" fill="white">airk    /    Rust</text>
+  <text x="1176" y="680" text-anchor="end" font-size="16" fill="white">Ln 51, Col 5  ·  Spaces: 4  ·  UTF-8  ·  LF</text>
+</g>
+</svg>

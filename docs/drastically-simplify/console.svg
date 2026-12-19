@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title description">
+<title id="title">Proposed AIRK console output for request_budget</title>
+<desc id="description">One command returns a definition, a caller, a boundary test, and a reference to the scoring contract. The source checks are distinct from test execution.</desc>
+<rect width="1200" height="650" fill="#101923"/>
+<rect width="1200" height="59" fill="#223041"/>
+<path d="M27 19l10 10-10 10m15 0h13" stroke="#9df0d9" stroke-width="3" fill="none"/>
+<g font-family="Arial, sans-serif" fill="#e5edf7" font-size="18" font-weight="bold">
+  <text x="72" y="36">PowerShell</text>
+  <path d="M220 22v15m-7-7h14" stroke="#bfcddd" stroke-width="2"/>
+  <text x="1160" y="36" text-anchor="end" font-size="16" fill="#8de5d1" letter-spacing="2">PROPOSED CONSOLE</text>
+</g>
+<g font-family="Consolas, monospace" font-size="23" fill="#e7eef6">
+  <text x="36" y="110" fill="#9cbbcf">PS D:\work\airk&gt;</text>
+  <text x="266" y="110" font-weight="bold">airk map request_budget</text>
+  <text x="36" y="156" fill="#83e4cd">airk  /  7aae15e3e  /  1 folder searched  /  saved files checked</text>
+  <path d="M36 179H1164" stroke="#36495a"/>
+  <text x="36" y="219" fill="#a8c4db">crates/airk-service/src/service_runtime/workbench_scoring/</text>
+  <g fill="#78dfc4" font-weight="bold">
+    <text x="36" y="267">Definition</text>
+    <text x="36" y="311">Caller</text>
+    <text x="36" y="355">Test</text>
+    <text x="36" y="445">Contract</text>
+  </g>
+  <g fill="#a2c8ff">
+    <text x="210" y="267">model.rs:50</text>
+    <text x="210" y="311">model.rs:138</text>
+    <text x="210" y="355">model.rs:374</text>
+    <text x="210" y="445">docs/campaigns/workbench-v2/scoring-contract.md:17</text>
+  </g>
+  <text x="416" y="267">fn request_budget(pairs: &amp;[GtePair])</text>
+  <text x="416" y="311">select_deadline(request_budget(&amp;pairs))</text>
+  <text x="416" y="355">gte_request_budget_uses_the_longest_compiled_pair</text>
+  <text x="416" y="392" fill="#ffc782">256 tokens → 6 s    257 tokens → 12 s</text>
+  <text x="210" y="482" fill="#c8d7e6">The longest compiled pair sets the budget for the whole request.</text>
+  <path d="M36 510H1164" stroke="#36495a"/>
+  <text x="36" y="552" fill="#ffc782">Test located, never run by this command. Other folders were outside scope.</text>
+  <text x="36" y="609" fill="#9cbbcf">PS D:\work\airk&gt;</text>
+  <rect x="267" y="588" width="12" height="25" fill="#bce8dd"/>
+</g>
+</svg>
