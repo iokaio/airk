@@ -16308,3 +16308,55 @@ Sol's `597995a86` (`fix/1.9.1-nextest-groups`, `.config/nextest.toml` only) puts
 - Read-only diagnosis of the four (`…/nextest-groups-win/residual-diagnosis.md`, Sol): kernel Verify is a product deadline-handling gap (UT-114). CLI Verify is probably the same; its inner cause is unproven. The publication case is quota-lock contention at the direct fixture's 2 s budget; native jobs have 30 s and deferral. Usage is the intended best-effort loss. Owner chose "Known issue" (decision 168): the four are Windows qualification exceptions, UT-114 is fixed after 1.9.1, and there is no rebuild or rerun. Windows source qualification for 1.9.15 therefore rests on the 1.9.14 quiet-PC run (gates, Clippy, Admin, VS Code, Python), this grouped Nextest run and these exceptions.
 - Owner drop: `D:\airkinstallers\Windows\1.9.14\` holds the signed installer (`1080db8c…a9de`) and a 1.9.14 VSIX that the coordinator built from `c252108b1`: `scripts/build-local-vsix.ps1 -ForceBuild` in `airk-191-fix-b`, exit 0, 35 s, 127 entries, 1,440,497 bytes, `8dc93b7e…676e`, receipt `artifacts/local-vsix/20261218-103701/receipt.json`.
 - Owner, 18 December: switch the coordinator to a Sol instance (decision 169). Generation 15 hands over to a Codex `gpt-6.2-sol` session as generation 16 by the succession protocol.
+
+## 18 December 2026 — Windows 1.9.14 owner upgrade failed (UT-115)
+
+The owner ran the signed private 1.9.14 installer on a Windows laptop with 1.9.0 installed. Setup reported that the service files were installed, then returned `service_not_healthy` because a native reply frame exceeded its read deadline. The dialog offered recovery with the exact original installer and saved request. The screenshot establishes a failed setup completion. Service liveness, the cause of the timeout, index readiness and the resume result are unverified. [UT-115](../../roadmap/1.9.1/user-test-run.md#issues)
+
+Source inspection traced the notice from Inno post-install completion through the installed CLI service start and native reply read. Correlate the failed setup receipt, service startup diagnostics and original-request resume outcome. Reproduce the upgrade on disposable Windows state before changing the startup path. Qualify one reviewed correction batch against the original upgrade and the resume path. This failure holds the release. Decisions 166 and 168 still govern approval and the earlier Windows exceptions.
+
+### UT-115 recovery and private 1.9.15 order
+
+The owner resumed the same 1.9.14 request on the laptop. The CLI and service both showed 1.9.14, installation complete, no pending lifecycle, and a closed, successful setup receipt. This proves recovery. The cause of the first slow reply and index readiness remain unknown. The owner will test the next installer. Decision 170 authorizes the timing change and a Windows installer only. No installation on the build host or publication.
+
+Coordinator generation 17 verified TYAI\tdotn with user, default owner and interactive Explorer SID S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP unavailable. Sol dispatch ctx_54a33e38d7c5 owns the warm airk-191-fix-b target from 470bf209a. Initial free bytes C 977735364608 and D 1934442950656. No competing Cargo owner. Reserve up to 120 GiB on C including Cargo, fixtures, caches, temporary files and packaging, 1 GiB on D for the signed copy, with floors of 100 and 200 GiB respectively. Retain the signed installer and receipts, retire disposable staging after verification. Require focused slow-start and failure checks and independent Grok review before packaging.
+
+### Laptop extension findings during UT-115 work
+
+The 1.9.14 extension skipped one project configuration during its check (UT-116). The screenshot did not identify the file or cause. In a separate action, Claude Code Connect failed before writing the configuration (UT-117). The project parent had both explicit and inherited Modify grants outside the protected set. The CLI rejects that parent before preparing its recovery copy. No permission or configuration changes. Keep both findings separate from the signed Windows installer work.
+
+### Decision 171 adds UT-117 to the private Windows installer
+
+The owner held 1.9.15 for shared project editing. Sol ctx_c03384f2993f owns the configuration changes in airk-191-sol from 470bf209a. C 975350108160 and D 1934437171200 free bytes at admission, 120 GiB C and 1 GiB D already reserved, up to 90 GiB extra C for this lane including caches and temporary files. Preserve the 100 GiB C and 200 GiB D floors. The UT-115 producer has the Cargo turn first. Review both changes before one build. The owner will run the installer.
+
+### UT-115 check and UT-117 recovery decision
+
+A delayed Health reply on the old code reproduced the native frame deadline error. On 340c3f346 scoped Clippy passed and Windows Nextest passed 20 selected tests (1,912 skipped), including slow success, the deadline, fatal responses, child exit and original-request resume. Evidence in airk-191-fix-b/artifacts/test-build-1.9.15/receipts. This reproduces the timeout mechanism only. The laptop delay is unexplained. Grok ctx_965f981db9d4 reviews the change.
+
+The owner chose decision 172 after reviewing the risk of a shared source retaining its broad permissions when moved. The Windows shared-file path must use a private byte backup and locked editing. An interrupted write may need manual restoration. Existing private-file behavior stays in place.
+
+The owner clarified that UT-117 covers every agent CLI Connect action. The supported project writers are Claude Code, Codex and GitHub Copilot under U91. Require evidence for each. Discovery-only agents keep their existing scope. Grok found no release blockers for UT-115. Track child exit during an in-flight probe and transport classification at the deadline as follow-ups. The installed upgrade remains for the owner to test.
+
+### Implementation and review assignments
+
+Sol stopped UT-117 after the baseline failed on changed file identity (1 selected, 638 skipped). The compiler census was clear. GPT-6.3 Astra high, ctx_62a1de4c1ea8, took over the unstaged test, binding and helper draft on fix/1.9.1-shared-config. Antigravity reviews the implementation under decision 174. Grok approved the 1.9.15 version synchronization commit 7aae15e3e with no blockers. The reviewer checked lockfiles, Admin integrity and version-only generated changes.
+
+### UT-117 approved for integration
+
+Astra 0df3f367e implements the locked shared-file writer and private byte backup. Scoped Clippy and 86 selected Windows tests passed (559 skipped) on the 1.9.14 base. Claude Code, Codex and GitHub Copilot paths ran with real local NTFS files, synthetic permission records and a test selector. No live user profile, real group grant or laptop was exercised. Evidence in airk-191-sol/artifacts/ut117/astra.md.
+
+Antigravity ctx_977cd106343a reported zero blockers (artifacts/review-ut117/report.md). Deferred findings concern an internal call bypassing normal CLI path canonicalization on substituted drives, error ordering before parent validation, a final directory flush after updating an existing receipt, and incomplete transaction error details. Production CLI input is canonical, early failures do not mutate files, and an incomplete receipt blocks replay. No claim of power-loss qualification.
+
+Astra ctx_4e08b5b5bd0d owns the warm airk-191-fix-b target for integration on 7aae15e3e, combined validation and one signed service installer. Compiler census clear. C 961902338048 and D 1934428606464 free bytes before integration. The UT-117 working reservation is released. The existing 120 GiB C build and 1 GiB D delivery reservations remain in force with 100 and 200 GiB floors. No installation or release authorized.
+
+Decision 175 directs the coordinator to push the fix branch after verifying the installer copy and then suspend 1.9.x. The simplification proposal and its mockups belong on feat/1.10-trim and are outside this candidate.
+
+The combined candidate is 1dae9dd21fb673a9e7ad45da07ef05e85bd7c03b. The eight integrated UT-117 files matched the independently reviewed 0df3f367e exactly, with the human DCO trailer verified. The local fix branch fast-forwarded to that commit. Combined Clippy, Windows Nextest (110 passed, 2,214 skipped), 37 Inno source tests, version and repository checks passed. Receipts in airk-191-fix-b/artifacts/test-build-1.9.15/receipts/combined-*. The release gates remain unclaimed. Decisions 168 and 175 govern the Windows exceptions and suspension.
+
+### 1.9.15 Windows installer delivered for owner testing
+
+Astra ctx_4e08b5b5bd0d built only the signed Windows service installer at clean 1dae9dd21. The local wrapper exited 0 in 1,109.24 s with four jobs, incremental 1 and target C:\Users\tdotn\AppData\Local\airk-191-fix-b\target. Build identity and commands are in airk-191-fix-b/artifacts/test-build-1.9.15/receipts/combined-installer.json and artifacts/local-service-installer/20261218-173312/receipt.json. Combined Nextest took 178.729 s with the worktree target, incremental 1. No VSIX or other platform package was produced.
+
+The coordinator copied airk-service-1.9.15-x86_64-pc-windows-msvc-installer.exe to D:\airkinstallers\Windows\1.9.15. Both files were owner-checked and have valid timestamped Ioka LLC signatures, version 1.9.15, 347,806,048 bytes and SHA-256 2d5e0075a42d632dbb2ca60ed681acc1401fa167f27e9afa2cd468450569aa89 matching the build receipt. After the copy C had 942016610304 free bytes and D had 1934080409600. The retained owner drop replaces the D reservation. No installation or upgrade was run on this host. Owner testing of UT-115 and UT-117 remains open. Suspend 1.9.x after the authorized backup push.
+
+The signed installer verification receipt combined-verified-installer.json matches the delivered SHA-256 and enumerates 777 payload files. The embedded MiniLM smoke repeated exactly at 384 dimensions and the GTE logit was 3.264596700668335. A preliminary check against the standalone download-cache layout had reported a missing manifest. The embedded runtime and its sealed payload passed independent checks.
