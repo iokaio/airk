@@ -456,3 +456,151 @@ The target feature list for T04d is frozen. T04d may plan against it now. It edi
 Owner decisions E1–E9 are combined with T04b D1–D6 into one request. They cover search modes, the execution receipt, status and readiness, embedding control, index engine identity, saved vector configuration, admission, diagnostics and calibration.
 
 No Cargo ran. T04b and T04c implementation waits for that decision.
+## Decision 177 recorded · T04b implementation started
+
+The owner accepted D1–D6 and E1–E8 and chose to drop E9 ("Accept all, drop E9."). Decision 177 records this in docs/campaigns/workbench-v2/decisions.md. Signed-off commit 756e8aad0 lands the decision together with the earlier coordinator ledger, plan and assignment updates; the repository check passed (7,247 files).
+
+The T04b worktree fast-forwarded from 9c9dfc8c4 to 756e8aad0. It is clean, with no foreign-owned files. The earlier T04b inventory seats had exited, so a fresh Sol lead started on the GTE removal candidate:
+- Seat: Codex gpt-6.2-sol, high effort, dispatch ctx_8a2d31de20e4, Task task_cd736297e0ec.
+- Brief: T04/T04b/lead/implementation-task.md, 3C58665B…2A74.
+- Cargo: the lead is the only owner of trim-t00-baseline\target until it reports, offline with incremental off. Disk reservation: 40 GiB on C:, which had 1,232 GiB free.
+- Capacity at start: Codex 46% weekly, Antigravity Gemini 42% weekly, Grok 22% weekly.
+
+When the candidate freezes, a fresh Antigravity reviewer reviews it and the lead corrects all confirmed findings in one batch. T04c implementation and the T04a PDF-worker slice wait for T04b to land, following the main.rs writer order. One pair is active.
+## T04a PDF worker slice started beside T04b
+
+T04a now runs as the second pair, under the plan's two-pair default. Its main.rs change touches only the `dispatch_pdf_worker` hunk, which does not overlap T04b's scoring lines. The coordinator therefore lets both slices edit in parallel and lands T04b first, then T04a, then T04c.
+
+Before the start, the extraction worktree's uncommitted diff was checked against commit 1101935c2: all 6 paths were blob-identical. The diff was then discarded and the worktree fast-forwarded to 756e8aad0. It is clean, with 0 foreign-owned files.
+
+Seat: Codex gpt-6.2-sol at high effort, dispatch ctx_ec2d755b8f3a, Task task_1d70f46fdaf0. Brief: T04/T04a/lead/pdf-worker-task.md, 030EF024…D4D1.
+
+The slice runs no Cargo. Its native checks wait until T04b releases the shared target. Grok reviews at freeze.
+
+T04d stays planning-only until C5 lands, so its edits do not sit unlanded.
+## T04a PDF worker candidate frozen; Grok review started
+
+Lead ctx_ec2d755b8f3a froze 35 changed paths at 756e8aad0. The worker, the parser slot, OCR reuse and the re-export are removed, and the main.rs change is a single hunk.
+
+Frozen files (owners and hashes verified):
+- patch: 55871D50…6940
+- manifest: BC8E4D03…844E
+- receipt: 43CDDBED…EE6B
+
+The lead's checks:
+- Pinned rustfmt, `git diff --check`, the I2/I3/workbench contract drift checks and the Help check passed.
+- A search found no live Rust caller.
+- No Cargo ran.
+- scripts/check-repo.ps1 fails on the two `extract_inner` rows in scripts/check-self-spawn.py, which name the deleted worker.
+
+Grok reviewer started: ctx_021f8018c027 (task_280c94af04ce), grok-4.7 high, brief review/pdf-worker-review-task.md 6A888961…2ACB.
+
+Coordinator dispositions:
+- **Gate-breaking config rows.** T04d is not active, so the T04a lead takes the rows that make a check fail in the one correction batch: check-self-spawn.py, the `pdf_worker` binary in .config/nextest.toml, the process-topology row and its tests, and boundary exceptions. Stale prose and the installed-suite PDF journey stay with T04d.
+- **pdf-extract.** `pdf-extract` and its `lopdf` closure join the C5 dependency removal set; T04c owns manifests and the lock.
+- **Stale PDF and OCR references in MCP Help and other surfaces.** MCP Help, the `pdf-child` role admission row and its fixture, and the VS Code README go to the coordinator's shared pass.
+- **PDF-positive transport expectations (finding).** crates/airk-cli/tests/combined_reads/management_evidence.rs and fixtures/split/agent_document/contract.json still expect PDFs to be indexed, and they predate the landed PDF exclusion (9c9dfc8c4). They are probably failing now. Confirm them natively when the target is free. They become a T04a follow-up after T04b lands, because they share the combined-reads tests T04b is changing.
+- **Core values left in place.** `PublicationReason::Ocr`, `OcrTextFacts` and the Core search-filter values stay. Removing them needs a contract decision; the worker retirement does not.
+## T04a PDF worker review and correction batch
+
+The Grok review (ctx_021f8018c027) is review/pdf-worker-review.md, SHA-256 946D1573…2092. It found that the worktree diff matches the frozen patch byte for byte, with 35 paths.
+
+- **Behaviour.** There is no Rust behaviour blocker and no Core, wire, schema or digest change. The normal path (an unsupported PDF next to text and malformed Office) and the riskiest path (owner drain or cancel with no PDF slot) both still meet their original requirements.
+- **Removed tests.** All 22 removal reasons hold, and no surviving requirement lost its only test.
+- **Native selectors.** All 28 exist and are independent of the implementation.
+- **Findings.** Two, both marked deferred:
+  1. The check-self-spawn roster still names the deleted PDF worker.
+  2. The cli-parity.md:27 sentence still describes a live PDF child.
+
+Coordinator ruling: both findings go to the T04a lead in one batch. Finding 1 is reassigned from T04d because the repository gate must pass before landing and T04d is inactive. The batch also removes `--test pdf_worker` from docs/development/macos-build.md:62. The other stale references stay with T04d or the shared pass, as listed in the review.
+
+The first lead had exited, so the batch went to a fresh Sol seat in the same worktree: ctx_484ec58e4837 (task_d4082339ab65), medium effort, kept open for later corrections. Its brief is lead/pdf-worker-correction-task.md, A82E3BC8…C53D.
+
+Process note: start each lead with keep-open, so corrections stay with the same seat.
+T04a r2 correction frozen. The lead's r2 receipt has 37 paths, full patch 05054909…4683 and delta C6DFFC01…CC50. The delta contains only the three ruled edits. The lead's self-spawn, repository and whitespace checks passed. Grok's delta check was reopened on the same reviewer seat: ctx_60b6694acce6, follow-up of ctx_021f8018c027. The 28 native selectors are still waiting for the T04b target to be released.
+
+Grok accepted T04a r2 (review/pdf-worker-r2-review.md, 485B2F65…3F43). The worktree diff matches the r2 patch, the delta contains only the three correction files, and both check-self-spawn.py and check-repo.ps1 exited 0. Source review of T04a is closed. Before landing, the coordinator runs Clippy and the 28 native selectors on trim-t00-baseline\target once T04b releases it, then rebases the main.rs hunk after T04b lands.
+
+The T04b lead asked whether it could close transport acceptance without positive MCP parity. The coordinator agreed: the landed T02 Trim state already refuses MCP find_code with scoped_read_unavailable and search_passages with UNKNOWN_TOOL (trim_t02_windows.rs:45-50). Acceptance is therefore model-free owner pipe, CLI and Admin parity plus the live MCP refusals with no scoring metadata. Positive MCP parity is deferred to T15, which owns MCP routing.
+
+## T04b candidate frozen; Antigravity review and T04a native run started
+
+The T04b lead (ctx_8a2d31de20e4) froze 183 changed paths at 756e8aad0. The coordinator verified the hashes and owners of these files:
+- patch 8A8B331E…F1A2, 5.3 MB, including the regenerated sealed Admin assets
+- manifest 3570C47F…3D4F
+- receipt 65CFBD4F…5C2F
+
+The receipt covers D1–D6:
+- **D1:** IPC decodes the removed requests as typed unknown variants.
+- **D2:** independent digest vectors, and the old keys still produce `unknown_key` and `settings_unknown_key`.
+- **D3:** Admin returns 404 `admin_operation_unknown` and `admin_not_found`.
+- **D4:** `airk scoring` exits 5 with `unsupported_capability`.
+- **D5:** ordinary budget values.
+- **D6:** an empty scorer asset list in the bundled inventory.
+
+The lead's acceptance evidence:
+- **Parity:** model-free find_code and passage parity across the owner pipe, CLI and authenticated Admin, with an empty model cache and the exact MCP refusals.
+- **Units:** 121 of 124 focused units passed, and their 3 corrections pass 3 of 3.
+- **Clients:** 57 Admin and UI tests, 136 VS Code tests plus 4 entry checks, and 6 Chromium cases.
+- **Unproven:** no single end-to-end run combines cancellation with the live memory snapshot.
+
+The lead's Rust and contract checks ran with CARGO_INCREMENTAL=0. The lead released trim-t00-baseline\target with no compilers left. A 73-byte settings fixture and some empty task Temp directories remain because a policy blocked their deletion; they need cleanup. The receipt lists the stale GTE references that belong to T04d.
+
+Antigravity reviewer started: gemini-4-neon at high effort, keep-open, dispatch ctx_05e889ccdfe9 (task_759c8efbbfd2), brief review/implementation-review-task.md 16537CD8…C38A. The review covers D1–D6, refusals, sibling callers, generated outputs and the extra regeneration drift, the settings digest, the move of the I4 fixture scratch out of Temp, and the test removals.
+
+The coordinator owns the target now. The T04a worktree diff matches the reviewed r2 patch (05054909…4683). Clippy (airk-ingest, airk-kernel, airk-supervisor and airk-cli, all targets, no default features) and the 28 selectors are running into T04/T04a/native-pdf-worker with TMP set to target\tmp\t04a-pdf-worker.
+## Shared target reused stale workspace crates across worktrees
+
+The first T04a Clippy run failed in 7.2 s. airk-ipc in the T04a worktree could not find `airk_core::workbench_scoring` or `ControlMethod::WorkbenchScoring`. Cargo had not rechecked airk-core: it reused the airk-core artifact the T04b lead had built from trim-t04b-scoring.
+
+The cause is how Cargo decides freshness. Its unit hash for workspace path packages does not depend on the checkout location, and freshness is judged by file modification times. The T04a worktree's files predate the T04b build, so its crates looked up to date. The failed log is kept as T04/T04a/native-pdf-worker/clippy-stale-shared-target.log.
+
+Remedy applied:
+- Added the standard Cargo CACHEDIR.TAG, which the warm target lacked and without which `cargo clean` refuses to run.
+- Ran `cargo clean -p` for the 19 workspace members. This removed 5,723 files (27.6 GiB). The 4.1 GiB of external dependency builds remain.
+- Reran Clippy and the 28 selectors.
+
+Rule from now on: whenever the shared target moves to a different worktree, clean the workspace members first.
+
+Effect on earlier evidence:
+- T04b's own evidence is unaffected. Its worktree files were rewritten at the fast-forward, after the previous build.
+- The OCR landing evidence (1101935c2) ran in the main checkout after a different worktree had used the target. Its changed files were recompiled. This clean rebuild of T04a, which includes 1101935c2, revalidates the ingest and Kernel code.
+T04a native result: Clippy passed after the clean member rebuild, with all targets, no default features and -D warnings, in 114.0 s. All 6 Nextest invocations then exited 96 before any test ran. .config/nextest.toml lines 69 and 98 still name the deleted pdf_worker binary, and Nextest rejects a binary() filter that matches nothing. The Grok review had classed these lines as stale but harmless, which was wrong. They are gate-breaking, so correction r3 went to the kept-open lead ctx_484ec58e4837. That correction removes only the binary(pdf_worker) term. The 28 selectors rerun after r3.
+
+T04a r3 is frozen: 38 paths; patch 91AAE3A1…08B2, delta FF43D9D1…FD0E, manifest 34555CD1…E1CF, receipt 6E7F1B5F…B92E. The worktree matches the patch. The delta is exactly the two binary(pdf_worker) terms in .config/nextest.toml (ci override and Windows default override). The coordinator self-reviewed this delta, since it removes only config terms that name the deleted binary; whether Nextest now loads the config is checked directly by the selector run. The 28 selectors are rerunning. The refused r2 logs are kept as *-r2-config-refused.*.
+
+## T04a PDF worker retirement landed locally
+
+All 28 native selectors passed on r3, with the patch at 91AAE3A1…08B2:
+
+| Selector group | Passed | Skipped | Time (s) |
+| --- | --- | --- | --- |
+| ingest lib | 14 | 307 | 64.5 |
+| observations_v2 | 2 | 3 | 10.8 |
+| Kernel integration | 8 | 204 | 85.9 |
+| Kernel lib | 1 | 288 | 18.2 |
+| read_document | 1 | 2 | 4.9 |
+| Supervisor lib | 2 | 99 | 114 |
+
+The run settings were:
+- `--profile ci`, `--no-default-features`, `--locked`, `--offline` and `--timings`.
+- Target trim-t00-baseline\target, after the workspace-member clean.
+- CARGO_INCREMENTAL=0.
+
+The earlier Clippy run passed, and the run left 0 compilers, 0 incremental entries and 0 temp entries.
+
+On the main checkout, `git apply --check` and the apply both exited 0. All 38 paths matched the manifest's candidate SHA-256. `git diff --check` was clean, and the repository check passed on 7,247 files.
+
+The work is committed locally, signed off, as 879d51d6b "Trim: retire the PDF worker": 38 files, 170 insertions and 2,212 deletions. Nothing was pushed. The T04a worktree had the same 38 paths, blob-identical to the commit; it was reset and fast-forwarded to 879d51d6b and is clean. The receipt is at T04/T04a/native-pdf-worker/settlement.json.
+
+T04a landed before T04b because T04b is still in review and the main.rs hunks do not overlap. A three-way probe against the T04b candidate found:
+- main.rs merges cleanly;
+- README.md and docs/drastically-simplify/removal-inventory.md each have one documentation conflict.
+
+The T04b lead rebases onto 879d51d6b in its correction batch.
+
+Still open for T04a:
+- PDF-positive combined_reads management_evidence expectations, to be handled after T04b lands;
+- the coordinator's shared pass on MCP Help, role admission and the VS Code README;
+- T04d stale script and journey references;
+- pdf-extract, which moves to C5.
