@@ -4,7 +4,7 @@
 
 Read `docs/ai/README.md` first. The pages under `docs/ai/` are written for AI agents: they are short, mark each claim as current, plan or historical, and link to the authoritative contracts, decisions and code. Many other documents in this repository are dated records of past work; `docs/ai/current-and-historical.md` says which.
 
-Source version 1.8.219 on branch `feat/workbench2`. Version 1.9.0 is reserved and unreleased.
+The source is at 1.9.15, a private test build. The [Trim proposal](docs/drastically-simplify.md) for AIRK 1.10.0 is under owner review.
 
 ## Start here
 
@@ -21,12 +21,13 @@ Source version 1.8.219 on branch `feat/workbench2`. Version 1.9.0 is reserved an
 - [CLI reference](docs/cli-reference.md): every `airk` command, generated from the parser
 - [Architecture guide](docs/architecture/airk-architecture.md): components, dependency direction, contract map and glossary
 - [Workbench v2 decisions](docs/campaigns/workbench-v2/decisions.md): the numbered decisions that define the current product
-- [Workbench v2 implementation plan](docs/campaigns/workbench-v2/implementation-plan.md): the active work and its phases
+- [Workbench v2 implementation plan](docs/campaigns/workbench-v2/implementation-plan.md) records the 1.9 delivery.
+- [Trim implementation plan](docs/trim-plan.md) proposes the 1.10.0 work packages and review process.
 - [Release index](docs/releases/README.md): one record per version
 
 ## Contributing
 
-- [AGENTS.md](AGENTS.md): standing rules for any agent that changes this repository; identical to `CLAUDE.md`
+- [AGENTS.md](AGENTS.md) contains the standing rules for every agent working in this repository.
 - [Current assignment](docs/campaigns/agent-current-work.md): the active campaign, its scope and authority
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, validation matrix and commit requirements
 

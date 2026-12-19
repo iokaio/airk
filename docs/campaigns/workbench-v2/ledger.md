@@ -16360,3 +16360,91 @@ Astra ctx_4e08b5b5bd0d built only the signed Windows service installer at clean 
 The coordinator copied airk-service-1.9.15-x86_64-pc-windows-msvc-installer.exe to D:\airkinstallers\Windows\1.9.15. Both files were owner-checked and have valid timestamped Ioka LLC signatures, version 1.9.15, 347,806,048 bytes and SHA-256 2d5e0075a42d632dbb2ca60ed681acc1401fa167f27e9afa2cd468450569aa89 matching the build receipt. After the copy C had 942016610304 free bytes and D had 1934080409600. The retained owner drop replaces the D reservation. No installation or upgrade was run on this host. Owner testing of UT-115 and UT-117 remains open. Suspend 1.9.x after the authorized backup push.
 
 The signed installer verification receipt combined-verified-installer.json matches the delivered SHA-256 and enumerates 777 payload files. The embedded MiniLM smoke repeated exactly at 384 dimensions and the GTE logit was 3.264596700668335. A preliminary check against the standalone download-cache layout had reported a missing manifest. The embedded runtime and its sealed payload passed independent checks.
+
+## 18 December 2026 — 1.10.0 product planning after decision 175
+
+On `feat/1.10-trim` at `819d11d97`, the owner requested the revised [simplification plan](../../drastically-simplify.md). Internal installers start at 1.9.201 and advance per installer. The plan proposes deterministic project profiles, Office requirements, search controls, optional skills, two installation routes and staged removal of the models and agent host. The owner requested a screen inventory only. No mock, product, installer or release work ran.
+
+The Windows shell matched active Explorer session 2 as TYAI\tdotn, SID and default owner S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP was absent from tool discovery, so source and fixture inspection used local reads. Self-review checked the Payments workbook, linked code and vendor setup references. The saved plan matched the draft. `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 7,097 public files with 72 existing Help gaps, four pending and zero errors. `git diff --check` passed. These are documentation checks only. Next discuss minimum profile fields, link evidence and result order before implementation or new mockups.
+
+## 18 December 2026 — 1.10.0 design studies
+
+The owner requested the ten planned views, replacement of the initial three studies and a PNG for every SVG. The [gallery](../../drastically-simplify/README.md) covers 32 states including the console. The [drawing tools](../../../scripts/design-screens/README.md#airk-110-proposal) reproduce the assets. Same Windows session and SID as the planning entry, with the output guard before and after writes. This work supersedes the earlier instruction to defer mockups.
+
+Self-review inspected the rendered states and corrected selection contrast and menu state. All 32 saved SVGs matched the generator and each 2160 × 1440 PNG matched the pixel signature of a fresh RSVG render. All pairs are linked. These are illustrative studies. The app, client integrations and installer were not exercised. Next review the Payments workflow and proposed screen states with the owner.
+
+## 18 December 2026 — Proposed 1.10 CLI
+
+The owner requested a powerful scriptable CLI, retained installer choice of `rk`, direct use by coding agents and MCP access. The owner explicitly allowed replacing the 1.9 command surface. The [CLI proposal](../../drastically-simplify.md#cli-for-people-scripts-and-coding-agents) separates five everyday reads from administration, with automation, typed MCP calls, migration notes and installer checks. Command names, output schemas and review behavior remain proposals pending contract decisions.
+
+Same verified Windows human, SID and owner as the preceding planning entry. Self-review checked the existing parser, installer alias handling and exit classes. Five JSON inputs or replies and the PowerShell example parsed, local anchors resolved and whitespace passed. No CLI, installer, mock or wire behavior changed. Next review the five verbs, scope selection and automation contract before implementation.
+
+## 18 December 2026 — Service web UI and offline Help proposal
+
+The owner confirmed Workbench belongs in the local service web UI as well as VS Code. The [revised plan](../../drastically-simplify.md#the-local-service-web-ui) retains Workbench, Admin and Help in the standalone installation, specifies `airk open` and offline `airk help`, and retires browser agent turns. Implementation and runtime qualification remain future work.
+
+The Windows execution guard verified the same human SID and owner as above. Self-review covered [nine new browser studies](../../drastically-simplify/README.md#browser-workbench), including the first-run Admin route. All nine have the three navigation destinations and matching pixel signatures on a fresh render. The 41 SVGs match their generator and all pairs are linked. Next review the standalone path from first folder to search, evidence and Help.
+
+## 18 December 2026 — Project profile and agent interaction design
+
+On the same verified Windows account, SID and default owner as the earlier planning entry, reviewed the session map owner, contract, tests and Payments sources. The [profile design](../../drastically-simplify.md#build-a-project-profile-from-indexed-evidence) proposes on-demand structural claims, progressive detail and independent freshness checks. The [agent walkthrough](../../drastically-simplify.md#how-an-agent-would-use-the-profile) separates the v1 writer, candidate patch, document and consumer fixture. The interaction options leave execution in the client. The initial 4 KiB target, added selectors and priorities are proposals.
+
+Documentation self-review checked the six proposed MCP reads, 32 local anchors, table and code fence structure, and whitespace. No native, model, agent, installer or runtime work was performed. Next assess the starting budget and evidence rules on the approved forward evaluation projects before fixing the profile contract.
+
+## 18 December 2026 — Searching mixed repository and folder trees
+
+The same verified Windows account, SID and default owner as above were used for this planning update. Reviewed the current marker discovery, catalog path predicates and combined read scope. The [proposal](../../drastically-simplify.md#search-selected-repositories-and-subfolders) separates repository boundaries from recursive folder selections. The [CLI examples](../../drastically-simplify.md#search-and-save-locations-from-the-cli) cover discovery, exclusion, saved groups and filtered reads across one or several roots.
+
+Documentation self-review resolved 42 plan anchors, checked tables, fences and whitespace and parsed the PowerShell pagination example. No runtime commands from the proposal were executed. Next review how exclusions and changed repository boundaries can preserve reviewed grants, then test the mixed tree across CLI, both Workbenches and MCP during implementation.
+
+## 18 December 2026 — Location, group and appearance studies
+
+Verified TYAI\tdotn and Windows SID S-1-5-21-3678370870-3858642417-826968105-1002 against the desktop session and default owner. Used the guarded renderer. The [gallery](../../drastically-simplify/README.md#locations-and-groups) now includes the Work tree, Payouts group, matching CLI and browser examples, host appearance menus and compact dark and light layouts. Self-review found two stale citation overlays after the Workbench header changed. Regenerated both and verified the remaining pairs. All 50 SVGs match the generator, have gallery links and match the pixels of their 2160 × 1440 PNG renders. Checked plan anchors, tables, fences and the example PowerShell syntax. These are static designs. No product or installer behavior was tested.
+
+Next review which features belong in the first internal installer and how the proposed location rules interact with grant changes. No implementation decision or release authorization is implied.
+
+## 18 December 2026 — Final design review applied to the 1.10 proposal
+
+On feat/1.10-trim, the same Windows human TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner were verified against the desktop session. Used the checked shell and guarded renderer. The [shorter product plan](../../drastically-simplify.md) now links nine design specifications. Added index freshness independent of source verification, three Workbench tabs, staged recognition rules, a compact briefing, proposed read_source transition, explicit agent startup, the migration matrix, initial engineering budgets and revised [installer milestones](../../drastically-simplify/implementation-plan.md). Saved queries and supplied-path review stay in the pilot list. The original asset paths remain stable.
+
+Self-review of the [63 studies](../../drastically-simplify/README.md) covered the new flows and removed the folder count from a failed connection. Verified each SVG against its generator and gallery links, 2160 × 1440 geometry and pixel equality with the rendered PNG. Checked local links, table and fence structure, one PowerShell example and two JSON replies. No product behavior, installer, model, agent session, migration or performance target was exercised. Next use the [acceptance scenarios](../../drastically-simplify/acceptance-criteria.md) to prepare the baseline and record pending contracts before implementation. No implementation, commit or publication is implied.
+
+## 18 December 2026 — Trim implementation plan for owner review
+
+The Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner. Used the checked output guard. AIRK MCP was unavailable in this session. Read the live design and assigned workflow sources locally. The [Trim draft](../../trim-plan.md) assigns the proposed Sol coordination and Sol lead / Antigravity review pairs on feat/1.10-trim. Decision 175 keeps the 1.9 repair assignment suspended. The existing shared local HTTP session needs a contract decision before claiming enforced per-connection scope.
+
+Documentation self-review walked first startup without the revised untracked inputs, a T07 handoff with a pending correction and installer renumbering after a repair. Checked 18 ordered packages, 75 local links including 51 anchors, table structure and whitespace. No chain, Run, dispatch, implementation, build or publication started. Next action belongs to the owner reviewing the draft. Only a subsequent execution assignment starts the coordinator procedure.
+
+## 18 December 2026 — Shared MCP availability in the trim design
+
+The checked shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the Windows desktop session. AIRK MCP was unavailable for this session. Used local inspection and the guarded renderer on feat/1.10-trim.
+
+The owner selected [one shared availability policy and client defaults](../../drastically-simplify/mcp-and-skills.md#shared-mcp-availability) for the proposed 1.10 product. This resolves the previous design question. The shared loopback session cannot identify a client by its selected group. Apply the same policy to MCP and equivalent HTTP tool routes. [Trim work packages](../../trim-plan.md#shared-mcp-availability) retain the contract, storage and security review. Off for new and unreviewed migrated folders is a proposed default. No current gateway behavior changed.
+
+Documentation self-review covered the Work and Payouts selection, revision and revocation examples, upgrade, CLI and mock flows. Verified 18 ordered packages and 79 trim links, the product links and examples, and all [65 gallery pairs](../../drastically-simplify/README.md) against source, dimensions and rendered pixels. Compared the 17 skills in [the peer repository](https://github.com/iokaio/peer-skills-and-workflows-iokaio/tree/5f6588bfbe25a1ee09442bffdfa0078e36258898/skills) at matching local and remote HEAD. Additional skill candidates remain recommendations for owner review. No skill installation, agent dispatch, implementation, live access test or installer run. The next action is owner review of the proposals.
+
+## 18 December 2026 — Standalone skills and a proposed Install all action
+
+On feat/1.10-trim the Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the interactive desktop. Used the checked shell and guarded renderer. AIRK MCP remained unavailable in this session.
+
+The owner accepted the [eleven-skill design](../../drastically-simplify/skills.md) for a user with one agent. Each guide can stand alone. The first five have priority. [T15 and T16](../../trim-plan.md#t16-delivery-and-review) distinguish on-demand Help from optional local installation. The proposed bulk action selects every available skill for one reviewed destination, preserves edits and never changes MCP access. The implementation team’s tools remain outside the product. The bulk installation design and future native contracts remain for review.
+
+Documentation self-review covered the six published client guides, the CLI examples, clean and mixed profiles, and all nine changed screens. Verified all 71 [SVG and PNG pairs](../../drastically-simplify/README.md) against the generator and rendered pixels. Matched 11 names and five recommendations, the Help JSON example, 199 supporting locations, 87 trim links and all 18 work packages. No skill was installed. No live agent, product feature, installer or client integration was tested. Next action is owner review of the revised design and installation proposal. No execution chain or implementation assignment started.
+
+## 18 December 2026 — Required distribution formats and upgrade guidance
+
+The checked Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the desktop session on feat/1.10-trim. Used guarded edits and local source inspection. AIRK MCP was unavailable in this session.
+
+The owner requires a self-contained offline VSIX, independent standalone installer and zero-install portable ZIP for every supported platform. The [release matrix](../../drastically-simplify/installation-and-migration.md#required-packages) covers twelve combinations on the current four targets. [Trim delivery](../../trim-plan.md#required-release-packages) carries the checks through T17. Added instructions for existing VSIX users, both upgrade orders, ZIP replacement and rollback. The existing Linux portable tarball and registered portable setup require changes. Direct launch, isolated portable data and an explicit import into new storage are design proposals pending implementation and contract review.
+
+Documentation self-review checked the four targets, three formats, seven installation scenarios, both walkthroughs, 203 supporting locations, 98 implementation links and 18 ordered packages. No distribution artifact was built, installed or upgraded. Next action is owner review of the revised plans. Execution, publication and release remain separate assignments.
+
+## 18 December 2026 — Trim assignment and planning handoff
+
+On `feat/1.10-trim` at `819d11d97`, the checked Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the interactive session. AIRK MCP was unavailable in this session. Used local inspection and guarded edits.
+
+[AGENTS.md](../../../AGENTS.md) holds the standing rules. The [Trim assignment](../agent-current-work.md) directs agents to [the plan](../../drastically-simplify.md) and [implementation sequence](../../trim-plan.md) for owner review. The [archive through 1.9.15](../../history/campaigns/agent-assignments-through-1.9.15.md) retains the earlier instructions as history. Previous budgets, purchased credits, data grants and ownership exceptions confer no Trim permission. Planning requires no new spending. Obtain specific approval before any uncovered charge.
+
+Documentation self-review compared the archived entries with the original after link relocation. Checked 880 local references including 270 fragments across 20 documents, the 165 expected planning paths, the renderer syntax and all 71 linked SVG and PNG pairs with 2160 × 1440 PNG dimensions. Native and VSIX sources remain at 1.9.15. No product build, installer, implementation Run or worker dispatch.
+
+The owner authorized the planning commit and a single push to `origin/feat/1.10-trim`, then a fresh GPT-6.2 Sol session in this checkout. Verify the pushed revision before opening the session. The next action is owner review. Wait for an explicit execution assignment before T00 or succession.

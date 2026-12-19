@@ -1,40 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title description">
-<title id="title">Proposed AIRK console output for request_budget</title>
-<desc id="description">One command returns a definition, a caller, a boundary test, and a reference to the scoring contract. The source checks are distinct from test execution.</desc>
-<rect width="1200" height="650" fill="#101923"/>
-<rect width="1200" height="59" fill="#223041"/>
-<path d="M27 19l10 10-10 10m15 0h13" stroke="#9df0d9" stroke-width="3" fill="none"/>
-<g font-family="Arial, sans-serif" fill="#e5edf7" font-size="18" font-weight="bold">
-  <text x="72" y="36">PowerShell</text>
-  <path d="M220 22v15m-7-7h14" stroke="#bfcddd" stroke-width="2"/>
-  <text x="1160" y="36" text-anchor="end" font-size="16" fill="#8de5d1" letter-spacing="2">PROPOSED CONSOLE</text>
-</g>
-<g font-family="Consolas, monospace" font-size="23" fill="#e7eef6">
-  <text x="36" y="110" fill="#9cbbcf">PS D:\work\airk&gt;</text>
-  <text x="266" y="110" font-weight="bold">airk map request_budget</text>
-  <text x="36" y="156" fill="#83e4cd">airk  /  7aae15e3e  /  1 folder searched  /  saved files checked</text>
-  <path d="M36 179H1164" stroke="#36495a"/>
-  <text x="36" y="219" fill="#a8c4db">crates/airk-service/src/service_runtime/workbench_scoring/</text>
-  <g fill="#78dfc4" font-weight="bold">
-    <text x="36" y="267">Definition</text>
-    <text x="36" y="311">Caller</text>
-    <text x="36" y="355">Test</text>
-    <text x="36" y="445">Contract</text>
-  </g>
-  <g fill="#a2c8ff">
-    <text x="210" y="267">model.rs:50</text>
-    <text x="210" y="311">model.rs:138</text>
-    <text x="210" y="355">model.rs:374</text>
-    <text x="210" y="445">docs/campaigns/workbench-v2/scoring-contract.md:17</text>
-  </g>
-  <text x="416" y="267">fn request_budget(pairs: &amp;[GtePair])</text>
-  <text x="416" y="311">select_deadline(request_budget(&amp;pairs))</text>
-  <text x="416" y="355">gte_request_budget_uses_the_longest_compiled_pair</text>
-  <text x="416" y="392" fill="#ffc782">256 tokens → 6 s    257 tokens → 12 s</text>
-  <text x="210" y="482" fill="#c8d7e6">The longest compiled pair sets the budget for the whole request.</text>
-  <path d="M36 510H1164" stroke="#36495a"/>
-  <text x="36" y="552" fill="#ffc782">Test located, never run by this command. Other folders were outside scope.</text>
-  <text x="36" y="609" fill="#9cbbcf">PS D:\work\airk&gt;</text>
-  <rect x="267" y="588" width="12" height="25" fill="#bce8dd"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Console</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, console view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#101923" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="61" rx="0" fill="#223041" stroke="none" stroke-width="1"/>
+<rect x="17" y="11" width="306" height="50" rx="8" fill="#101923" stroke="none" stroke-width="1"/>
+<text x="42" y="44" font-family="Consolas, monospace" font-size="24" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">&gt;_</text>
+<text x="92" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">PowerShell</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(279 26) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h14M12 5v14" transform="translate(344 24) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M6 9l6 6 6-6" transform="translate(387 24) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1400" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">─       □       ×</text>
+<text x="61" y="135" font-family="Consolas, monospace" font-size="23" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work\payments&gt;</text>
+<text x="335" y="135" font-family="Consolas, monospace" font-size="23" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">airk map settlement_date --in group:Payments</text>
+<text x="61" y="210" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Payments   /   Index current   /   4 sources verified</text>
+<rect x="61" y="244" width="1310" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="61" y="306" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">1  Observed</text>
+<text x="391" y="306" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">exporter/src/csv.rs:87–89</text>
+<text x="1263" y="306" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">8ab71e2</text>
+<text x="391" y="344" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Column two uses payout.submitted_at.date().</text>
+<text x="61" y="417" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#91c4ff" text-anchor="start" xml:space="preserve">2  Documented</text>
+<text x="391" y="417" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">payments/Payments.xlsx  ·  Payouts!D18</text>
+<text x="1263" y="417" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">73be801</text>
+<text x="391" y="455" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Settlement date means the bank posting date.</text>
+<text x="61" y="528" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#c7aeff" text-anchor="start" xml:space="preserve">3  Source check</text>
+<text x="391" y="528" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">exporter/checks/test_csv_export.py:27</text>
+<text x="1263" y="528" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">8ab71e2</text>
+<text x="391" y="566" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Checks the source spelling. Test not run.</text>
+<text x="61" y="639" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#ffcb7d" text-anchor="start" xml:space="preserve">4  Inferred consumer</text>
+<text x="391" y="639" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">importer/tests/payout.rs:31</text>
+<text x="1263" y="639" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">35c80bd</text>
+<text x="391" y="677" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">The importer fixture expects submission date.</text>
+<rect x="61" y="737" width="1310" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="61" y="797" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#ffcb7d" text-anchor="start" xml:space="preserve">Open question   Will the importer accept a changed v1 export?</text>
+<text x="61" y="848" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">More results    airk map settlement_date --in group:Payments --continue p_7Bk2</text>
+<text x="61" y="918" font-family="Consolas, monospace" font-size="23" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work\payments&gt;</text>
+<rect x="336" y="896" width="12" height="26" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
 </svg>

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Service and diagnostics</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, diagnostics view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<rect x="409" y="64" width="94" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Agent setup</text>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="122" y="140" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Service and diagnostics</text>
+<text x="122" y="172" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Local settings for this account</text>
+<rect x="122" y="211" width="1196" height="265" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M3 3h18v7H3ZM3 14h18v7H3ZM7 6v1m0 10v1" transform="translate(154 243) scale(1.1250)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="198" y="265" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">AIRK Service</text>
+<rect x="358" y="242" width="92" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="404.0" y="261" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Running</text>
+<text x="475" y="264" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Service and CLI   1.9.207</text>
+<rect x="1121" y="235" width="159" height="40" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="1200.5" y="261.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Stop service</text>
+<rect x="154" y="297" width="1125" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="154" y="344" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Start at sign-in</text>
+<text x="456" y="344" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Otherwise, start AIRK from Admin or the CLI.</text>
+<rect x="1233" y="326" width="42" height="24" rx="12" fill="#6b808b" stroke="none" stroke-width="1"/>
+<circle cx="1245" cy="338" r="9" fill="#ffffff"/>
+<text x="154" y="422" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Keep running for agents</text>
+<text x="456" y="422" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">MCP is available on this computer while the service runs.</text>
+<rect x="1233" y="404" width="42" height="24" rx="12" fill="#006c60" stroke="none" stroke-width="1"/>
+<circle cx="1263" cy="416" r="9" fill="#ffffff"/>
+<text x="122" y="540" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Index health</text>
+<rect x="122" y="565" width="1196" height="228" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="154" y="610" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Exporter</text>
+<rect x="327" y="589" width="83" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="368.5" y="608" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Ready</text>
+<text x="464" y="610" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">8ab71e2</text>
+<text x="628" y="610" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Index current. Sources verified.</text>
+<path d="M9 5l7 7-7 7" transform="translate(1119 595) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1144" y="610" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Refresh now</text>
+<rect x="153" y="641" width="1129" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="154" y="686" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Importer</text>
+<rect x="327" y="665" width="83" height="28" rx="14" fill="#fff1d8" stroke="none" stroke-width="1"/>
+<text x="368.5" y="684" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#905008" text-anchor="middle" xml:space="preserve">Partial</text>
+<text x="464" y="686" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">35c80bd</text>
+<text x="628" y="686" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Text ready. Code links are still building.</text>
+<path d="M9 5l7 7-7 7" transform="translate(1119 671) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1144" y="686" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">View progress</text>
+<rect x="153" y="717" width="1129" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="154" y="762" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Specs</text>
+<rect x="327" y="741" width="83" height="28" rx="14" fill="#ffe8e8" stroke="none" stroke-width="1"/>
+<text x="368.5" y="760" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#b43439" text-anchor="middle" xml:space="preserve">Failed</text>
+<text x="464" y="762" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">73be801</text>
+<text x="628" y="762" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Source moved. Previous index retained.</text>
+<path d="M9 5l7 7-7 7" transform="translate(1119 747) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1144" y="762" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Locate folder</text>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(122 848) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="147" y="863" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Read and export 1.9 records</text>
+<path d="M8 8h13v13H8ZM16 5V3H3v13h2" transform="translate(1107 848) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1132" y="863" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Copy diagnostics</text>
+</svg>

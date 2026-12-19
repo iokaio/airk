@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Install and repair</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, shortcut view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#e6eef1" stroke="none" stroke-width="1"/>
+<rect x="187" y="57" width="1084" height="865" rx="18" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="178" y="47" width="1084" height="865" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<rect x="178" y="47" width="1084" height="79" rx="11" fill="#112e3b" stroke="none" stroke-width="1"/>
+<rect x="178" y="111" width="1084" height="15" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(217 73) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="262" y="94" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK Setup</text>
+<text x="1190" y="94" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#d7e2e8" text-anchor="end" xml:space="preserve">Windows   /   1.10.0</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(1212 77) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="226" y="197" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Choose a command shortcut</text>
+<text x="226" y="229" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">The local service and command line work with or without VS Code.</text>
+<rect x="226" y="274" width="988" height="127" rx="8" fill="#f3f7f8" stroke="#cfdee2" stroke-width="1"/>
+<path d="M12 2 2 7v10l10 5 10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5" transform="translate(252 310) scale(1.5833)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="319" y="319" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">AIRK service and CLI</text>
+<text x="319" y="359" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">C:\Users\Alex\AppData\Local\AIRK</text>
+<rect x="1007" y="316" width="180" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="1097.0" y="335" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Publisher verified</text>
+<text x="227" y="453" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Command line</text>
+<text x="496" y="453" font-family="Consolas, monospace" font-size="19" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">airk</text>
+<text x="647" y="453" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Always installed</text>
+<rect x="226" y="484" width="988" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="227" y="535" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Shortcut</text>
+<circle cx="506" cy="529" r="10" fill="#006c60"/>
+<circle cx="506" cy="529" r="8" fill="#ffffff"/>
+<circle cx="506" cy="529" r="5" fill="#006c60"/>
+<text x="530" y="535" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">rk</text>
+<rect x="641" y="515" width="106" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="694.0" y="534" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Available</text>
+<circle cx="506" cy="595" r="10" fill="#6b808b"/>
+<circle cx="506" cy="595" r="8" fill="#ffffff"/>
+<text x="530" y="601" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Custom name</text>
+<rect x="681" y="573" width="255" height="44" rx="6" fill="#f3f7f8" stroke="#cfdee2" stroke-width="1"/>
+<text x="699" y="601" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Enter a name</text>
+<circle cx="506" cy="662" r="10" fill="#6b808b"/>
+<circle cx="506" cy="662" r="8" fill="#ffffff"/>
+<text x="530" y="668" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">No shortcut</text>
+<rect x="226" y="724" width="988" height="48" rx="7" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(240 738) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="272" y="754" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">After setup, open a new terminal and run rk version or airk version.</text>
+<rect x="179" y="804" width="1082" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(228 852) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="253" y="867" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Installation details</text>
+<rect x="812" y="838" width="143" height="46" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="883.5" y="867.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Cancel</text>
+<rect x="971" y="838" width="242" height="46" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<text x="1092.0" y="867.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Install</text>
+</svg>

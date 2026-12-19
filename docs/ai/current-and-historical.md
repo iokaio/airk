@@ -9,7 +9,7 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 | `crates/**/CONTRACT.md` | Current, authoritative | The owner of a component's behavior. Prefer it over any prose elsewhere |
 | [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) | Current policy | Binding on contributors |
 | [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | 1.9 delivery record | Decisions, implementation plan and [open issues](../campaigns/workbench-v2/known-issues.md) |
-| [docs/campaigns/agent-current-work.md](../campaigns/agent-current-work.md) | Active | The current assignment at the top; earlier entries below it are history |
+| [docs/campaigns/agent-current-work.md](../campaigns/agent-current-work.md) | Active | Check the scope and authority before acting. [Earlier assignments through 1.9.15](../history/campaigns/agent-assignments-through-1.9.15.md) are archived. |
 | [docs/cli-reference.md](../cli-reference.md) | Current, generated | Exact commands of the source build |
 | [docs/product/](../product/), [docs/architecture/](../architecture/airk-architecture.md), [docs/development/](../development/) | Current in intent, uneven in fact | Many pages open with dated notices and keep text from earlier versions. Check the date in the page and confirm against a contract or the decisions |
 | [docs/releases/](../releases/README.md) | Dated | Each record is true of its version. Most versions were local candidates, not published releases |
@@ -20,6 +20,7 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 
 | Campaign | Status | Entry record |
 | --- | --- | --- |
+| Trim | AIRK 1.10.0 proposal under owner review | [Product plan](../drastically-simplify.md) · [Implementation plan](../trim-plan.md) |
 | Workbench v2 | Delivered Workbench in 1.9.0 on 13 December 2026 | [Implementation plan](../campaigns/workbench-v2/implementation-plan.md) |
 | Bearing | **Historical.** Closed as a failure, 1 December 2026 | [FAILURE.md](../history/campaigns/bearing/FAILURE.md) |
 | Arbiter | **Historical.** Closed 29 November 2026; legacy stack removed 4 December 2026 | [Overview](../history/campaigns/arbiter/README.md) |

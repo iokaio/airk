@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Folders and Admin</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, admin empty view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="44" rx="0" fill="#e8eef1" stroke="none" stroke-width="1"/>
+<path fill="#278dda" d="M14 15l5-4 11 9V9l6-2 7 4v22l-7 4-6-2V24L19 33l-5-4 8-7Zm16 7 6 5V17Z"/>
+<text x="66" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">File    Edit    Selection    View    Go    Run    Terminal</text>
+<rect x="496" y="6" width="490" height="32" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(618 14) scale(0.6250)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="754" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#4c6471" text-anchor="middle" xml:space="preserve">Payments — Visual Studio Code</text>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1175 13) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1207 13) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1239 13) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1300" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">─       □       ×</text>
+<rect x="0" y="44" width="56" height="888" rx="0" fill="#e8eef1" stroke="none" stroke-width="1"/>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(15 62) scale(1.0833)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(15 117) scale(1.0833)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(15 172) scale(1.0833)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z" transform="translate(15 227) scale(1.0833)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="0" y="267" width="3" height="52" rx="0" fill="#006c60" stroke="none" stroke-width="1"/>
+<path transform="translate(14 278) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#006c60"/>
+<path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7" transform="translate(14 875) scale(1.1250)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="318" y="44" width="1122" height="44" rx="0" fill="#e8eef1" stroke="none" stroke-width="1"/>
+<rect x="318" y="44" width="204" height="44" rx="0" fill="#ffffff" stroke="none" stroke-width="1"/>
+<rect x="318" y="44" width="204" height="3" rx="0" fill="#235faa" stroke="none" stroke-width="1"/>
+<path transform="translate(334 56) scale(0.66)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#006c60"/>
+<text x="364" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">AIRK Admin</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(490 57) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="550" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">payments-spec.md</text>
+<rect x="0" y="932" width="1440" height="28" rx="0" fill="#e8eef1" stroke="none" stroke-width="1"/>
+<rect x="0" y="932" width="1440" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(17 938) scale(0.6667)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="41" y="952" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">main      •      Payments</text>
+<text x="1414" y="952" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">AIRK Admin</text>
+<g transform="translate(318 88)">
+<rect x="0" y="0" width="1122" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Folders</text>
+<rect x="173" y="64" width="64" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Agent setup</text>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(905 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="935" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow editor</text>
+<path d="M6 9l6 6 6-6" transform="translate(1046 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1080 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(-262 -44)">
+<rect x="0" y="0" width="262" height="888" rx="0" fill="#f4f7f9" stroke="none" stroke-width="1"/>
+<rect x="261" y="0" width="1" height="888" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="20" y="29" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">AIRK</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(220 12) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M6 9l6 6 6-6" transform="translate(12 59) scale(0.6667)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="36" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">INDEXED FOLDERS</text>
+<path d="M5 12h14M12 5v14" transform="translate(20 101) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="45" y="116" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Add folder</text>
+<rect x="16" y="244" width="228" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(12 266) scale(0.6667)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="36" y="279" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">SAVED GROUPS</text>
+<path d="M5 12h14M12 5v14" transform="translate(220 263) scale(0.7917)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="16" y="350" width="228" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z" transform="translate(20 375) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="45" y="390" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Open Admin</text>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(20 418) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="45" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Open Workbench</text>
+<circle cx="27" cy="854" r="4" fill="#006c60"/>
+<text x="43" y="860" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Service running</text>
+</g>
+<text x="44" y="132" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Indexed folders</text>
+<text x="44" y="164" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Only approved folders are searchable. Your source files stay untouched.</text>
+<rect x="44" y="221" width="1034" height="447" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<rect x="525" y="292" width="72" height="72" rx="18" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(541 308) scale(1.6667)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="561" y="418" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Add your first folder</text>
+<text x="561" y="457" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#4c6471" text-anchor="middle" xml:space="preserve">New folders stay off for MCP until you choose to share them.</text>
+<rect x="465" y="500" width="192" height="54" rx="10" fill="none" stroke="#235faa" stroke-width="2"/>
+<rect x="469" y="504" width="184" height="46" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M5 12h14M12 5v14" transform="translate(483 518.0) scale(0.7500)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="573.0" y="533.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Add folder</text>
+<rect x="44" y="788" width="1034" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<circle cx="53" cy="824" r="4" fill="#006c60"/>
+<text x="69" y="830" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Local service running</text>
+<text x="285" y="830" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Start at sign-in is off</text>
+<path d="M3 3h18v7H3ZM3 14h18v7H3ZM7 6v1m0 10v1" transform="translate(917 815) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="942" y="830" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Diagnostics</text>
+</g>
+</svg>

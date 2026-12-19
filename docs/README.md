@@ -52,6 +52,7 @@ The folders under `campaigns/` and `history/campaigns/` use the names the work w
 
 | Name | What it was | Status |
 | --- | --- | --- |
+| [Trim](drastically-simplify.md) | Proposed AIRK 1.10.0 with deterministic search, a smaller Workbench and optional agent skills. [Screens and specifications](drastically-simplify/README.md) · [Implementation plan](trim-plan.md) | Planning and owner review |
 | [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision. The service embeds MiniLM for indexing and gte for offline scoring on every platform. [Workbench decisions](campaigns/workbench-v2/decisions.md) | Delivered in 1.9.0 on 13 December 2026 |
 | [Bearing](history/campaigns/bearing/FAILURE.md) | Putting one relevant repository fact into an agent's context through agent hooks | Closed as a failure, 1 December 2026 |
 | [Arbiter](history/campaigns/arbiter/README.md) | Optional local models that rerank and gather evidence, with the agent-cost studies that tested them | Closed 29 November 2026; the legacy model stack was removed on 4 December 2026 |
