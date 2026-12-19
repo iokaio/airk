@@ -359,24 +359,24 @@ Tests: `connection_setup_contract_tests::begin_side_catalog_admission_pending_is
 catalog-control `catalog_admission::tests::begin_side_transients_are_typed_and_delivery_still_refuses`
 and `worker_start_during_a_census_fence_is_admission_pending`.
 
-## Browser Workbench Send admission
+## Browser Workbench turn retirement
 
-The browser helper relay retains the ready packet and its complete
-publication binding under the project grant used for Preview. Confirm
-observes every selected member again through that live grant before asking
-the native host to hold admission. It uses the canonical combined file
-listing with one result per index so the observation remains scoped to
-admitted paths. The grant nonce stays fixed across observations because it
-contributes to publication authority. The native host compares both
-bindings when it holds the claim. Under decision 69, a changed or unobserved
-publication returns the affected indexes and their snapshot statuses. The
-person can send the reviewed packet or refresh the preview. A refreshed
-preview retains included evidence and reports status against its recorded
-publication. The relay checks the live scope while writing. Scope or
-authority changes and mismatched packets still refuse. The handoff sends
-exactly the frozen attachment. Dropping a grant dispatches each worker
-revocation through the native catalog control owner.
-[Native Workbench admission](../../../airkctl/src/contract/CONTRACT.md#workbench-lifecycle)
+The admitted browser Prepare, Confirm, Read, Stop and turn permission
+decision requests return `workbench_agent_turns_retired` before helper
+lookup, publication inspection, or recording. The loopback service
+installs no project Workbench event source. A well-formed, admitted
+project event request receives the existing `not_yet_served` response.
+The service keeps generic management events and the existing I3
+admission, decoding and response envelopes.
+
+Project scope, recipe and disposition dispatch independently of the
+helper. Capabilities, profiles and feedback still use the project-pinned
+helper registration. Scope drop still revokes the selection through the
+native catalog control owner. The private recording listener retains its
+Windows case witness and native peer/owner checks. Its browser-helper
+peer custody can still be established, with no browser turn claim issuer.
+Shutdown continues to close the helper registry and drain the ordinary
+service paths.
 
 ## Corpus status and diagnostics (Workbench decision 38)
 

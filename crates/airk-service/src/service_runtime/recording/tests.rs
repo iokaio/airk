@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use airk_core::identity::Sha256Digest;
 use airk_core::{
     catalog_management::CatalogSource,
     index_catalog::{Membership, PathScope, QueryProjectId, ScopeAtom},
@@ -171,111 +172,6 @@ fn recording_refuses_membership_from_another_catalog_revision() {
         },
     );
     assert!(result.is_err());
-}
-
-#[test]
-fn browser_recording_requires_the_exact_admitted_indexes_and_admin_project() {
-    use airk_core::{
-        combined_reads::{MemberAvailability, ResolvedMember},
-        scoped_reads::ScopeSelectionObservation,
-    };
-    let selection = selection(&[2]);
-    let instance = Incarnation::from_bytes([7; 16]);
-    let digest = Sha256Digest::from_bytes([8; 32]);
-    let reference = SelectionScopeRef {
-        owner: SelectionOwnerKind::Admin,
-        scope_identity: digest,
-        catalog_revision: selection.expected_catalog_revision,
-        service_instance: instance,
-        grant_nonce: Incarnation::from_bytes([9; 16]),
-    };
-    let resolved = ResolvedSelection {
-        project_ids: vec![project(2)],
-        members: vec![ResolvedMember {
-            index_id: index(1),
-            memberships: Vec::new(),
-            scope: Vec::new(),
-        }],
-        selection: ScopeSelectionObservation {
-            owner: reference.owner,
-            scope_identity: digest,
-            catalog_revision: reference.catalog_revision,
-        },
-        member_availability: MemberAvailability::Report,
-    };
-    let check = |reference: &SelectionScopeRef,
-                 requested: &WindowScopeSelection,
-                 project_id,
-                 scope| {
-        check_browser_recording_scope(instance, project_id, reference, &resolved, requested, scope)
-    };
-    assert_eq!(check(&reference, &selection, project(2), digest), Ok(()));
-    assert_eq!(
-        check(&reference, &selection, project(3), digest),
-        Err(Code::RecordingScopeStale)
-    );
-    assert_eq!(
-        check(
-            &reference,
-            &selection,
-            project(2),
-            Sha256Digest::from_bytes([10; 32])
-        ),
-        Err(Code::RecordingScopeStale)
-    );
-    let mut wrong = reference;
-    wrong.service_instance = Incarnation::from_bytes([11; 16]);
-    assert_eq!(
-        check(&wrong, &selection, project(2), digest),
-        Err(Code::RecordingScopeStale)
-    );
-    wrong = reference;
-    wrong.owner = SelectionOwnerKind::Window;
-    assert_eq!(
-        check(&wrong, &selection, project(2), digest),
-        Err(Code::RecordingScopeStale)
-    );
-    wrong = reference;
-    wrong.catalog_revision = CatalogRevision::try_from(14).unwrap();
-    assert_eq!(
-        check(&wrong, &selection, project(2), digest),
-        Err(Code::RecordingScopeStale)
-    );
-    let mut multi_index = selection.clone();
-    multi_index.index_ids.push(index(2));
-    assert_eq!(
-        check(&reference, &multi_index, project(2), digest),
-        Err(Code::RecordingScopeStale)
-    );
-    let mut both = resolved;
-    both.members.push(ResolvedMember {
-        index_id: index(2),
-        memberships: Vec::new(),
-        scope: Vec::new(),
-    });
-    assert_eq!(
-        check_browser_recording_scope(
-            instance,
-            project(2),
-            &reference,
-            &both,
-            &multi_index,
-            digest
-        ),
-        Ok(())
-    );
-    multi_index.index_ids.push(index(2));
-    assert_eq!(
-        check_browser_recording_scope(
-            instance,
-            project(2),
-            &reference,
-            &both,
-            &multi_index,
-            digest
-        ),
-        Err(Code::RecordingScopeStale)
-    );
 }
 
 #[test]

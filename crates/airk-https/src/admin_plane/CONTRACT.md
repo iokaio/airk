@@ -28,9 +28,7 @@ server state and leaves Bearer access, MCP, other profiles and running
 work intact. Repeating the request with a still-valid cookie only repeats the
 expiry header.
 
-The
-registered helper supplies project-scoped turn observations. Browser durable
-trail observations still need an admitted record provider.
+Browser durable trail reads still need an admitted record provider.
 
 Supply the actual listener Host and Origin facts and the same-account
 peer proof to the I3 decision for every served route. Apply the retained
@@ -61,23 +59,14 @@ goes only to observation or its matching receipt read. A public handle
 does not authorize an HTTP request. Scope and custody do not follow
 a tab, cookie, or elapsed login timer.
 
-A user-started helper registers one authenticated connection and
-`hello.owner_id` per project. Use the matching live registration for
-reads, Send and Stop. Relay the project's draft to that helper using the
-generated `WorkbenchPrepareTurn` owner frame with verified A2 scope.
-The helper's `Host::preview` freezes through Core, retains the preview
-and returns `TurnPrepared`. Relay the preview to the page. On click-only
-confirmation, recheck A2 and send the private claim-by-preview frame
-`WorkbenchAdmissionControl::Prepared` followed by Send on the retained
-connection. The claim and leases stay on the native side. Two project tabs observe the same
-owner. Closing a tab releases its stream. The helper owns and drains
-its agent jobs on Stop, helper exit or private connection loss. Service
-replacement and helper EOF invalidate that registration and its private
-event cursor domain. A reconnect only observes, and another project
-cannot use the helper by supplying its IDs. When the browser receives a
-resync reason, it marks the transcript gap and shows the reason. An explicit
-turn-status check may open a new observation stream and deduplicates retained
-events by their sequence. Recovery does not reissue Send, Stop or a permission answer.
+A user-started helper retains one authenticated connection and
+`hello.owner_id` per project for capabilities, profiles and feedback.
+Production returns `workbench_agent_turns_retired` for admitted Prepare,
+Confirm, Read, Stop and turn permission decisions before reaching that
+helper. The project event decoder and peer admission remain. The service
+supplies no Workbench event source, so an admitted, well-formed project
+stream request returns `not_yet_served`. Generic management events and the
+delivery guards remain active.
 
 The retired page credentials and leases remain historical. Keep the private native Admin channel, its
 existing I1/I2 wire, deadlines, request custody and canonical dispatch.
@@ -109,31 +98,11 @@ action accepts confirmation, executable paths, credential data or repositories.
 
 ## Browser permission answers under decision 24
 
-The user accepts that a same-account program, including the agent, can
-submit a browser permission answer. Apply the normal project-scoped I3
-POST admission with the exact Host and Origin, same-account socket peer
-and retained process proof. These checks establish local admission.
-
-`POST /admin/api/v1/spaces/<project>/call/workbench.permission.decide`
-takes a closed object with `owner_generation`, `conversation_id`,
-`click_id`, `permission_id` and `choice_id`. Use the live helper
-registered for the URL's project and require its generation and an
-admitted conversation and click to match. Relay a single generated
-`DecidePermission` owner request on that retained connection. The host
-owns the pending permission, the offered options, expiry and the
-one-answer transition shared with the VS Code and terminal owners.
-
-Return `permission_relayed` with the matching permission ID after the
-host confirms delivery through the adapter writer. A missing, replaced
-or foreign helper or turn, or an expired, stopped, already answered or
-unknown permission, returns `workbench_permission_stale` without
-disclosing the offer. A current permission with an unoffered option
-returns `workbench_permission_choice_refused`. If delivery cannot be
-confirmed, report `workbench_permission_relay_unavailable` and observe
-the original turn. A disconnect, reconnect, stream replay or lost
-response cannot synthesize or retry an answer. The browser sends the
-request only from an explicit option activation and never auto-approves.
-[Host permission contract](../../../airkctl/src/workbench/CONTRACT.md#turn-and-approval)
+The closed I3 permission-answer frame and its Host, Origin, session and
+peer admission checks remain. Production returns
+`workbench_agent_turns_retired` for an admitted frame before any owner lookup
+or permission relay. The settings review and feedback paths use their own
+admitted operations.
 
 ### Workbench passage display
 

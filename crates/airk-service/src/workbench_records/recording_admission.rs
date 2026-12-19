@@ -274,7 +274,8 @@ impl Admission {
         )
     }
 
-    /// Only the service's retained-helper relay may call this issuer.
+    // Retained protocol cases exercise the former browser issuer without a runtime entry point.
+    #[cfg(test)]
     pub fn authorize_browser(
         &mut self,
         generation: Incarnation,

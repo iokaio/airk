@@ -1363,6 +1363,7 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
     use airk_core::{
         identity::Incarnation,
         index_catalog::QueryProjectId,
+        service::{JobKind, JobState},
         workbench_records::{Authority, RecordBody, RecordDraft, WorkbenchId},
     };
     use airk_service::workbench_records::{RecordScope, WriteResult};
@@ -1459,19 +1460,12 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
         assert!(String::from_utf8_lossy(&response.body).contains("/admin/assets/app."));
     }
 
-    let call_at = |space: QueryProjectId,
-                   operation: &str,
-                   body: Value,
-                   host: &str,
-                   origin: &str,
-                   site: &str,
-                   marker: &str| {
-        let target = format!("/admin/api/v1/spaces/{space}/call/{operation}");
+    let post = |target: &str, body: Value, host: &str, origin: &str, site: &str, marker: &str| {
         exchange(
             port,
             http_request(
                 "POST",
-                &target,
+                target,
                 &[
                     ("Host", host),
                     ("Origin", origin),
@@ -1482,6 +1476,23 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
                 ],
                 &body.to_string(),
             ),
+        )
+    };
+
+    let call_at = |space: QueryProjectId,
+                   operation: &str,
+                   body: Value,
+                   authority: &str,
+                   from: &str,
+                   site: &str,
+                   marker: &str| {
+        post(
+            &format!("/admin/api/v1/spaces/{space}/call/{operation}"),
+            body,
+            authority,
+            from,
+            site,
+            marker,
         )
     };
     let call = |operation: &str, body: Value| {
@@ -1573,6 +1584,109 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
     }
 
     let generation = Incarnation::from_bytes([0x71; 16]);
+    let conversation = Incarnation::from_bytes([0x74; 16]);
+    let click = Incarnation::from_bytes([0x75; 16]);
+    let address =
+        json!({"owner_generation":generation, "conversation_id":conversation, "click_id":click});
+    let selected = summary_request["selection"].clone();
+    let scoped = call("workbench.scope", selected.clone())?;
+    assert_eq!(scoped.status, 200, "{}", scoped.json());
+    let scope_result = scoped.json();
+    let read_scope = scope_result["result"]["selection"]["scope_identity"]
+        .as_str()
+        .context("admitted browser scope identity")?;
+    let draft = json!({
+        "selection":selected, "conversation_id":conversation,
+        "draft":{"revision":click,"read_scope_id":read_scope,"destination":"local fixture",
+            "prompt":"This retired request must not leave Admin.", "history":[],"skill":null,
+            "context_enabled":false,"attachment_budget_bytes":null,"evidence":[]},
+        "viewed_revision":click, "adapter_id":"codex", "working_directory":source.path(),
+        "history":{"kind":"fresh"}, "turn_kind":"read_only", "edit_mode":"read_only"
+    });
+    let mut permission = address.clone();
+    permission["permission_id"] = json!(Incarnation::from_bytes([0x76; 16]));
+    permission["choice_id"] = json!("deny");
+    let retired = [
+        ("workbench.prepare_turn", draft),
+        (
+            "workbench.admission.claim",
+            json!({"conversation_id":conversation,"click_id":click}),
+        ),
+        ("workbench.turn.read", address.clone()),
+        ("workbench.turn.stop", address),
+        ("workbench.permission.decide", permission),
+    ];
+    let check_retired = || -> Result<()> {
+        for (operation, request) in &retired {
+            let reply = call(operation, request.clone())?;
+            let envelope = reply.json();
+            assert_eq!(reply.status, 409, "{operation}: {envelope}");
+            assert_eq!(envelope["schema"], "airk-admin/1");
+            assert_eq!(envelope["ok"], false);
+            assert_eq!(envelope["error"]["class"], "refused");
+            assert_eq!(envelope["error"]["code"], "workbench_agent_turns_retired");
+            assert_eq!(envelope["error"]["retryable"], false);
+            assert_eq!(
+                envelope["error"]["native"],
+                json!({
+                    "status":"failure", "code":"workbench_agent_turns_retired"
+                })
+            );
+            assert!(envelope.get("result").is_none());
+        }
+        let events = post(
+            &format!("/admin/api/v1/spaces/{project}/events"),
+            json!({"workbench":{"scope":{"kind":"turn","conversation_id":conversation,"click_id":click}}}),
+            &host,
+            &origin,
+            "same-origin",
+            "1",
+        )?;
+        assert_eq!(events.status, 503, "{}", events.json());
+        assert_eq!(events.json()["error"]["class"], "unavailable");
+        assert_eq!(events.code(), "not_yet_served");
+        assert!(
+            !events
+                .header("content-type")
+                .unwrap_or_default()
+                .contains("ndjson")
+        );
+        assert!(events.json().get("result").is_none());
+        Ok(())
+    };
+    let roster = || -> Result<Value> {
+        let reply = call(
+            "search.call",
+            json!({
+                "selection":selected,
+                "method":{"tools_call":{"tool":"workbench_trail_sessions","arguments":{},
+                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+            }),
+        )?;
+        assert_eq!(reply.status, 200, "{}", reply.json());
+        let roster = reply.json()["result"]["result"]["structuredContent"].clone();
+        assert_eq!(roster["schema"], "airk.workbench.trail-sessions/1");
+        assert_eq!(roster["index_id"], json!(scope.index_id));
+        assert_eq!(roster["sessions"], json!([]));
+        assert_eq!(roster["next_after"], Value::Null);
+        assert_eq!(roster["scan_limited"], false);
+        Ok(roster)
+    };
+    let before = roster()?;
+    check_retired()?;
+    let malformed = call("workbench.prepare_turn", json!({}))?;
+    assert_eq!(malformed.code(), "admin_malformed_request");
+    let foreign = call_at(
+        project,
+        retired[0].0,
+        retired[0].1.clone(),
+        &host,
+        "http://localhost:1",
+        "same-origin",
+        "1",
+    )?;
+    assert_eq!(foreign.code(), "admin_origin_refused");
+
     let control = service.control.clone();
     let folder = source.path().canonicalize()?;
     let (closed, stop_helper) = tokio::sync::oneshot::channel();
@@ -1648,17 +1762,49 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
             "1",
         )?;
         assert_eq!(refused.code(), "workbench_helper_unavailable");
-        let crossed_permission = call(
-            "workbench.permission.decide",
-            json!({
-                "owner_generation":Incarnation::from_bytes([0x73; 16]),
-                "conversation_id":Incarnation::from_bytes([0x74; 16]),
-                "click_id":Incarnation::from_bytes([0x75; 16]),
-                "permission_id":Incarnation::from_bytes([0x76; 16]),
-                "choice_id":"allow"
+        // The retained helper responds only to Hello and capabilities.
+        // A turn frame sent to it would fail this fixture.
+        check_retired()?;
+        assert_eq!(roster()?, before);
+        let after = call("search.call", summary_request.clone())?;
+        assert_eq!(after.status, 200, "{}", after.json());
+        assert_eq!(
+            after
+                .json()
+                .pointer("/result/result/structuredContent/result"),
+            Some(work),
+            "the scoped record read changed after retired calls"
+        );
+
+        let binding = service.project.binding;
+        assert!(matches!(
+            service.request(ControlMethod::Pause {
+                project: binding,
+                paused: true
             }),
-        )?;
-        assert_eq!(crossed_permission.code(), "workbench_permission_stale");
+            ControlResponse::Registered { .. }
+        ));
+        let ControlResponse::Job { job } = service.request(ControlMethod::Enqueue {
+            project: binding,
+            caller: Incarnation::from_bytes([0x77; 16]),
+            key: service.key(),
+            kind: JobKind::Index,
+        }) else {
+            anyhow::bail!("fixture cancellation job was not accepted");
+        };
+        assert_eq!(job.state, JobState::Pending);
+        let ControlResponse::Job { job: canceled } =
+            service.request(ControlMethod::CancelPending { id: job.id })
+        else {
+            anyhow::bail!("fixture cancellation was refused");
+        };
+        assert_eq!(canceled.id, job.id);
+        assert_eq!(canceled.state, JobState::Canceled);
+        assert!(matches!(
+            service.request(ControlMethod::Job { id: job.id }),
+            ControlResponse::Job { job: observed }
+                if observed.state == JobState::Canceled && observed.id == job.id
+        ));
         if std::env::var_os("AIRK_TEST_BROWSER_INSPECT").is_some() {
             eprintln!(
                 "Browser fixture {origin}{shell} index={} record={record}",

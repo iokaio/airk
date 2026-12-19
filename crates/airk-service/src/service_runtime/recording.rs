@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native service endpoint for live recording. No generic control method routes here.
 use super::{
-    State,
-    browser_workbench::{RecordingHelper, Scope as BrowserScope},
-    unix_ms,
-    workbench_reads::whole_membership_roots,
+    State, browser_workbench::RecordingHelper, unix_ms, workbench_reads::whole_membership_roots,
 };
 use crate::workbench_records::{
     binding::{
@@ -18,10 +15,8 @@ use airk_core::{
     catalog_management::{
         CatalogDetail, CatalogEntity, CatalogItem, CatalogKind, CatalogPage, CatalogPageRequest,
     },
-    combined_reads::ResolvedSelection,
-    identity::{Incarnation, Sha256Digest},
+    identity::Incarnation,
     index_catalog::{CatalogRevision, IndexId, MAX_SELECTION, QueryProjectId, SourceRootId},
-    scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::WindowScopeSelection,
     workbench_records::{Client, WorkbenchId},
 };
@@ -60,8 +55,6 @@ mod hook_policy;
 mod workspace;
 
 const FIRST: Duration = Duration::from_secs(2);
-// Recording is optional and must leave time for Send under the 1C claim.
-const BROWSER_RECORDING_BUDGET: Duration = Duration::from_secs(2);
 type HostRequest = (Request, Witness, oneshot::Sender<bool>);
 
 pub(super) struct Recording {
@@ -422,46 +415,7 @@ impl Recording {
         })
         .await
         .map_err(|_| Code::RecordingCapacity)??;
-        self.deliver_challenge(connection, id, claim, None).await
-    }
-
-    pub(super) async fn authorize_browser(
-        self: &Arc<Self>,
-        helper: RecordingHelper,
-        scope: Arc<BrowserScope>,
-        selection: WindowScopeSelection,
-        authorization: wire::Authorization,
-    ) -> Result<Reply, Code> {
-        let wire::Authorization::Prepared { read_scope_id, .. } = authorization else {
-            return Err(Code::RecordingBindingMismatch);
-        };
-        let id = fresh().map_err(|_| Code::RecordingCapacity)?;
-        let generation = helper.generation;
-        let issuer = ProcessIdentity::from_peer(&helper.peer);
-        let deadline = Instant::now() + BROWSER_RECORDING_BUDGET;
-        let worker = self.clone();
-        // Resolve the retained roots away from the admission mutex. If the
-        // lookup times out, there is no recording reservation to settle.
-        let grant = tokio::time::timeout_at(
-            deadline.into(),
-            tokio::task::spawn_blocking(move || {
-                worker.browser_grant(helper, scope, &selection, read_scope_id, deadline)
-            }),
-        )
-        .await
-        .map_err(|_| Code::RecordingChallengeExpired)?
-        .map_err(|_| Code::RecordingCapacity)??;
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(Code::RecordingChallengeExpired);
-        }
-        let (connection, claim) = self
-            .admission
-            .try_lock()
-            .map_err(|_| Code::RecordingCapacity)?
-            .authorize_browser(generation, issuer, authorization, id, now, |_| Ok(grant))?;
-        self.deliver_challenge(connection, id, claim, Some(deadline))
-            .await
+        self.deliver_challenge(connection, id, claim).await
     }
 
     async fn deliver_challenge(
@@ -469,47 +423,24 @@ impl Recording {
         connection: Incarnation,
         id: Incarnation,
         claim: wire::Claim,
-        deadline: Option<Instant>,
     ) -> Result<Reply, Code> {
-        let wait = deadline.map_or(wire::HOOK_TIMEOUT, |until| {
-            until
-                .saturating_duration_since(Instant::now())
-                .min(wire::HOOK_TIMEOUT)
-        });
-        let accepted = !wait.is_zero()
-            && self
-                .ask_host(
-                    connection,
-                    Request::TurnChallenge {
-                        challenge_id: id,
-                        claim_id: claim.claim_id,
-                        conversation_id: claim.conversation_id,
-                        click_id: claim.click_id,
-                    },
-                    Witness::default(),
-                    wait,
-                )
-                .await;
-        if let Some(deadline) = deadline {
-            let owner = self.clone();
-            let settle = tokio::task::spawn_blocking(move || {
-                let mut admission = owner
-                    .admission
-                    .lock()
-                    .map_err(|_| Code::RecordingCapacity)?;
-                let now = Instant::now();
-                admission.settle_delivery(id, accepted && now < deadline, now)
-            });
-            tokio::time::timeout_at(deadline.into(), settle)
-                .await
-                .map_err(|_| Code::RecordingChallengeExpired)?
-                .map_err(|_| Code::RecordingCapacity)??;
-        } else {
-            self.admission
-                .lock()
-                .map_err(|_| Code::RecordingCapacity)?
-                .settle_delivery(id, accepted, Instant::now())?;
-        }
+        let accepted = self
+            .ask_host(
+                connection,
+                Request::TurnChallenge {
+                    challenge_id: id,
+                    claim_id: claim.claim_id,
+                    conversation_id: claim.conversation_id,
+                    click_id: claim.click_id,
+                },
+                Witness::default(),
+                wire::HOOK_TIMEOUT,
+            )
+            .await;
+        self.admission
+            .lock()
+            .map_err(|_| Code::RecordingCapacity)?
+            .settle_delivery(id, accepted, Instant::now())?;
         Ok(Reply::Authorized {})
     }
 
@@ -562,50 +493,6 @@ impl Recording {
                                         current.selection_ref == grant.selection_ref
                                     })
                             })
-                    })
-            }),
-        })
-    }
-
-    fn browser_grant(
-        &self,
-        helper: RecordingHelper,
-        scope: Arc<BrowserScope>,
-        selection: &WindowScopeSelection,
-        read_scope: Sha256Digest,
-        deadline: Instant,
-    ) -> Result<LiveGrant, Code> {
-        use std::sync::atomic::Ordering;
-
-        let stale = Code::RecordingScopeStale;
-        let state = self.state.upgrade().ok_or(stale)?;
-        check_browser_recording_scope(
-            state.instance,
-            helper.project,
-            &scope.reference,
-            &scope.resolved,
-            selection,
-            read_scope,
-        )?;
-        if !helper.live() || state.draining.load(Ordering::Acquire) || !scope.recording_live() {
-            return Err(stale);
-        }
-        let members = read_recording_members(
-            &state.control_root,
-            selection,
-            scope.reference.catalog_revision,
-            deadline,
-        )?;
-        let state = self.state.clone();
-        Ok(LiveGrant {
-            members,
-            window_selection: selection.clone(),
-            selection: scope.recording_selection(),
-            owner_live: Box::new(move || {
-                helper.live()
-                    && state.upgrade().is_some_and(|state| {
-                        !state.draining.load(Ordering::Acquire)
-                            && state.instance == scope.reference.service_instance
                     })
             }),
         })
@@ -1217,40 +1104,6 @@ fn hook_client(client: Client) -> Option<HookClient> {
         Client::Copilot => Some(HookClient::Copilot),
         Client::Grok | Client::Antigravity => None,
     }
-}
-
-fn check_browser_recording_scope(
-    instance: Incarnation,
-    project: airk_core::index_catalog::QueryProjectId,
-    reference: &SelectionScopeRef,
-    resolved: &ResolvedSelection,
-    selection: &WindowScopeSelection,
-    read_scope: Sha256Digest,
-) -> Result<(), Code> {
-    let stale = Code::RecordingScopeStale;
-    let selected: BTreeSet<_> = selection.index_ids.iter().copied().collect();
-    let resolved_indexes: BTreeSet<_> = resolved
-        .members
-        .iter()
-        .map(|member| member.index_id)
-        .collect();
-    if reference.service_instance != instance
-        || reference.owner != SelectionOwnerKind::Admin
-        || reference.scope_identity != read_scope
-        || reference.catalog_revision != selection.expected_catalog_revision
-        || resolved.selection.owner != reference.owner
-        || resolved.selection.scope_identity != reference.scope_identity
-        || resolved.selection.catalog_revision != reference.catalog_revision
-        || selection.project_ids != [project]
-        || resolved.project_ids != [project]
-        || selected.is_empty()
-        || selected.len() != selection.index_ids.len()
-        || selected.len() != resolved.members.len()
-        || selected != resolved_indexes
-    {
-        return Err(stale);
-    }
-    Ok(())
 }
 
 type RecordingMember = (IndexId, BTreeMap<SourceRootId, PathBuf>);

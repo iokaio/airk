@@ -1921,9 +1921,8 @@ async fn run_resident(
             open_reads::listing(&state, true).await
         })
     }));
-    let admin = admin
-        .with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()))
-        .with_browser_event_source(browser_workbench::event_source(reader_state.clone()));
+    let admin =
+        admin.with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state
