@@ -184,9 +184,13 @@ fn payload(source: &Source) -> ExtractionPayload {
             },
             start_line: index + 1,
             end_line: index + 1,
-            location: DocumentLocation::Lines {
-                start: index + 1,
-                end: index + 1,
+            location: if source.language == "pdf" {
+                DocumentLocation::Page { number: index + 1 }
+            } else {
+                DocumentLocation::Lines {
+                    start: index + 1,
+                    end: index + 1,
+                }
             },
             region: None,
         });
@@ -1094,6 +1098,44 @@ fn symbols_and_outline_come_from_the_stored_payload() -> Result<()> {
     )?;
     assert_eq!(outline.outline.len(), 1);
     assert_eq!(outline.outline[0].name, "Guide");
+    Ok(())
+}
+
+#[test]
+fn reopened_pdf_citation_preserves_the_original_page_and_source_identity() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let saved_revision = fixture.read()?.token()?;
+    let Fixture {
+        _directory,
+        store,
+        scope,
+        writer,
+        ..
+    } = fixture;
+    drop(writer);
+
+    let read = store.current_read(&scope)?;
+    read.require_token(&saved_revision)?;
+    let candidates = read.lexical_search(&query("notes", 1))?;
+    assert!(!candidates.incomplete);
+    assert_eq!(candidates.manifest_digest, read.head().lexical_commit);
+    assert_eq!(candidates.values.len(), 1);
+    let citation = &candidates.values[0].citation;
+    let path = "docs/guide.pdf";
+    let original_hash = "a1d37f66eeac0d026ff6c9974db10bbd64045697579efaeaaa50fde118da31ea";
+    assert_eq!(citation.path, path);
+    assert_eq!(citation.content_hash, original_hash);
+    assert_eq!((citation.start_line, citation.end_line), (2, 2));
+    assert_eq!(citation.location, DocumentLocation::Page { number: 2 });
+
+    let compact = read.artifact(path)?.expect("saved PDF artifact");
+    let retained = read.load_retained(&compact)?;
+    assert_eq!(retained.content_hash, original_hash);
+    assert_eq!(
+        retained.chunks[1].location,
+        DocumentLocation::Page { number: 2 }
+    );
+    assert_eq!(retained.chunks[1].text, "alpha notes here");
     Ok(())
 }
 
