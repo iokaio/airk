@@ -1,3 +1,12 @@
+# Trim native lexical reads
+
+`plain_writer.rs` rebuilds a fresh model-free index from the tracked synthetic
+Payments writer and workbook. It checks their independent original citations,
+lexical tie order, limits, skipped legacy input and a saved writer update.
+`node_search_compatibility.rs` checks search after selection revocation.
+`current_foundation.rs` already covers an updater process exiting at the
+prepared, applying and committed boundaries and checks the surviving reads.
+
 # Unfiltered project search compatibility
 
 `node_search_compatibility.rs` compares complete JSON response bytes from two

@@ -18,6 +18,10 @@ A present selector must be a string. An empty or whitespace-only path, a
 malformed root ID, or a null selector returns `invalid_input` before the
 service submits a query.
 
+Ranked lexical ties use indexed path, source chunk order and stable evidence
+identity before the candidate limit. The Kernel rechecks the pinned reader
+before sending evidence and definition pointers together.
+
 ## Deferred nomination from an exact lexical miss
 
 An ordinary external Search can nominate a small exact-file lexical miss

@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn selected(owner: &Kernel) -> Result<Kernel> {
+fn selected(owner: &Kernel, subtree: &str) -> Result<Kernel> {
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
     let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
     let root = owner.root().to_string_lossy().into_owned();
@@ -41,7 +41,7 @@ fn selected(owner: &Kernel) -> Result<Kernel> {
             ScopeAtom {
                 source_root_id: source,
                 kind: PathScope::Subtree,
-                path: String::new(),
+                path: subtree.into(),
             },
         )],
         sources: vec![SourceDescriptor {
@@ -53,6 +53,84 @@ fn selected(owner: &Kernel) -> Result<Kernel> {
         policy_epoch: 0,
         policy_digest: None,
     })
+}
+
+#[test]
+fn lexical_search_refuses_revoked_session_and_preserves_owner_read() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let publication = tempfile::tempdir()?;
+    fs::create_dir(source.path().join("allowed"))?;
+    fs::write(
+        source.path().join("allowed/in-scope.txt"),
+        b"scope sentinel",
+    )?;
+    fs::write(source.path().join("outside.txt"), b"scope sentinel")?;
+    let owner =
+        Kernel::open_service_collection(source.path(), Some(publication.path().into()), "default")?;
+    owner.configure_vectors(false)?;
+    owner.index()?;
+    let reader = selected(&owner, "allowed")?.for_scoped_read_request()?;
+    let query = SearchQuery {
+        text: "sentinel".into(),
+        path_prefix: None,
+        limit: 10,
+        max_bytes: 4096,
+    };
+    let initial = reader.search_response(&query, CurrentSearchMode::Lexical, None)?;
+    assert_eq!(initial.hits.len(), 1);
+    assert_eq!(initial.hits[0].citation.path, "allowed/in-scope.txt");
+
+    let in_node = |path: &str| {
+        reader.search_response_in_node(
+            &query,
+            CurrentSearchMode::Lexical,
+            None,
+            &SearchFilters::default(),
+            false,
+            &airk_core::SearchNodeFilter {
+                exact_path: Some(path.into()),
+                source_root_id: None,
+            },
+        )
+    };
+    assert_eq!(in_node("allowed/in-scope.txt")?.evidence.hits.len(), 1);
+    assert!(in_node("outside.txt").is_err());
+    let miss = SearchQuery {
+        text: "unmatchedneedle".into(),
+        path_prefix: Some("allowed/in-scope.txt".into()),
+        ..query.clone()
+    };
+    let control = reader.search_response(&miss, CurrentSearchMode::Lexical, None)?;
+    assert!(control.hits.is_empty());
+    assert!(!control.truncated);
+
+    let checkpoint_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = checkpoint_called.clone();
+    let revoker = reader.clone();
+    let revoked = reader.clone().with_lexical_nomination_checkpoint(move || {
+        observed.store(true, std::sync::atomic::Ordering::Relaxed);
+        revoker.revoke_scoped_reads();
+        anyhow::bail!("test stopped optional nomination")
+    });
+    let reply = revoked.search_response(&miss, CurrentSearchMode::Lexical, None);
+    assert!(
+        checkpoint_called.load(std::sync::atomic::Ordering::Relaxed),
+        "the lexical miss must reach the checkpoint after response assembly"
+    );
+    let refusal = reply.expect_err("delivery must refuse the revoked reader");
+    assert!(
+        refusal.is::<airk_core::scoped_reads::ScopeReadRefused>(),
+        "{refusal:#}"
+    );
+
+    assert!(
+        reader
+            .search_response(&query, CurrentSearchMode::Lexical, None)
+            .is_err()
+    );
+    let protected = owner.search_response(&query, CurrentSearchMode::Lexical, None)?;
+    assert_eq!(protected.hits.len(), 2);
+    Ok(())
 }
 
 fn create_new(path: &Path, data: &[u8]) -> Result<()> {
@@ -91,7 +169,7 @@ fn unfiltered_search_matches_base_wire_bytes() -> Result<()> {
         owner.configure_vectors(false)?;
         owner.index()?;
     }
-    let reader = selected(&owner)?;
+    let reader = selected(&owner, "")?;
     for (name, mode, limit, automatic) in [
         ("explicit-lexical", CurrentSearchMode::Lexical, 1, false),
         ("default-policy", CurrentSearchMode::Default, 2, false),

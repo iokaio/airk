@@ -511,7 +511,7 @@ impl IndexReader {
             .map(serde_json::to_string)
             .transpose()?;
         let order = if query.ranked {
-            "bm25(fts), c.stable_id"
+            "bm25(fts), f.path, c.ordinal, c.stable_id"
         } else {
             "c.stable_id"
         };

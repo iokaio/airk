@@ -609,6 +609,9 @@ impl Kernel {
         if node.is_none() && definitions.is_empty() {
             let _ = self.nominate_lexical_search_miss(&read, query, filters, &response);
         }
+        // Navigation and diagnostics run after evidence assembly. Check that
+        // the pinned reader is still authorized before returning either result.
+        read.token()?;
         Ok(super::SearchWithDefinitionsResponse {
             evidence: response,
             definitions,

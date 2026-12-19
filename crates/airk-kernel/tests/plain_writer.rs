@@ -462,6 +462,143 @@ fn a_document_stores_its_extraction_and_no_source() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn trim_payments_lexical_read_preserves_independent_witnesses() -> Result<()> {
+    use airk_core::{DocumentLocation, SearchQuery, search_execution::ServedMode};
+    use airk_kernel::current::CurrentSearchMode;
+
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let writer = "exporter/src/csv.rs";
+    let workbook = "payments/Payments.xlsx";
+    fs::create_dir_all(root.path().join("exporter/src"))?;
+    fs::create_dir_all(root.path().join("payments"))?;
+    let writer_bytes =
+        include_bytes!("../../../fixtures/workbench-v2/workspace/exporter/src/csv.rs");
+    let workbook_bytes =
+        include_bytes!("../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx");
+    fs::write(root.path().join(writer), writer_bytes)?;
+    fs::write(root.path().join(workbook), workbook_bytes)?;
+    for path in ["b.txt", "a.txt"] {
+        fs::write(root.path().join(path), b"Shared tie needle.")?;
+    }
+
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    kernel.configure_vectors(false)?;
+    let report = kernel.index()?;
+    let query = |text: &str, prefix: Option<&str>, limit, max_bytes| SearchQuery {
+        text: text.into(),
+        path_prefix: prefix.map(str::to_owned),
+        limit,
+        max_bytes,
+    };
+    let search =
+        |query: &SearchQuery| kernel.search_response(query, CurrentSearchMode::Lexical, None);
+
+    let code_query = query("submitted_at", Some("exporter/"), 10, 4096);
+    let code = search(&code_query)?;
+    assert_eq!(code.generation, report.generation);
+    assert_eq!(
+        code.execution
+            .as_ref()
+            .context("execution receipt")?
+            .served_mode,
+        ServedMode::Lexical
+    );
+    assert!(code.hits.iter().any(|hit| {
+        hit.citation.path == writer
+            && hit.citation.content_hash == sha256_hex(writer_bytes)
+            && matches!(hit.citation.location, DocumentLocation::Lines { start, end } if start <= 89 && end >= 89)
+            && hit.text.contains("row.push(payout.submitted_at.date().to_string());")
+    }));
+
+    let sheet_query = query("bank posts payout", Some("payments/"), 10, 4096);
+    let sheet = search(&sheet_query)?;
+    assert_eq!(sheet.generation, code.generation);
+    assert_eq!(sheet.hits.len(), 1);
+    let hit = &sheet.hits[0];
+    assert_eq!(hit.citation.path, workbook);
+    assert_eq!(hit.citation.content_hash, sha256_hex(workbook_bytes));
+    assert_eq!(
+        hit.citation.location,
+        DocumentLocation::WorksheetRow {
+            sheet: "Payouts".into(),
+            row: 18,
+        }
+    );
+    assert!(hit.text.contains("the date the bank posts the payout"));
+    let cell_request = serde_json::from_value(serde_json::json!({
+        "path": workbook,
+        "sheet": "Payouts",
+        "range": "D18:D18"
+    }))?;
+    let cell = kernel.read_document(
+        &cell_request,
+        std::time::Instant::now() + airk_core::agent_assist::document::TIME_LIMIT,
+    )?;
+    assert!(!cell.truncated);
+    assert_eq!(cell.locations.len(), 1);
+    assert_eq!(cell.locations[0].cell.as_deref(), Some("D18"));
+    assert_eq!(cell.locations[0].location, hit.citation.location);
+    assert_eq!(
+        cell.locations[0].text,
+        "Settlement date: the date the bank posts the payout."
+    );
+
+    let equal = query("needle", None, 2, 4096);
+    let ranked = search(&equal)?;
+    assert!(!ranked.truncated);
+    assert_eq!(
+        ranked
+            .hits
+            .iter()
+            .map(|hit| hit.citation.path.as_str())
+            .collect::<Vec<_>>(),
+        ["a.txt", "b.txt"]
+    );
+    assert_eq!(
+        serde_json::to_vec(&ranked)?,
+        serde_json::to_vec(&search(&equal)?)?
+    );
+    let limited = search(&query("needle", None, 1, 4096))?;
+    assert!(limited.truncated);
+    assert_eq!(limited.hits.len(), 1);
+    assert_eq!(limited.hits[0].citation.path, "a.txt");
+    let packed = search(&query("needle", None, 2, 5))?;
+    assert!(packed.truncated);
+    assert!(packed.hits.iter().map(|hit| hit.text.len()).sum::<usize>() <= 5);
+    for mode in [CurrentSearchMode::Vector, CurrentSearchMode::Hybrid] {
+        assert!(kernel.search_response(&equal, mode, None).is_err());
+    }
+
+    let changed = String::from_utf8(writer_bytes.to_vec())?.replace("submitted_at", "posted_at");
+    fs::write(root.path().join(writer), &changed)?;
+    let saved = kernel.index_paths(&[writer.into()])?;
+    assert!(saved.generation > code.generation);
+    assert!(search(&code_query)?.hits.is_empty());
+    let refreshed = search(&query("posted_at", Some("exporter/"), 10, 4096))?;
+    assert_eq!(refreshed.generation, saved.generation);
+    assert!(refreshed.hits.iter().any(|hit| {
+        hit.citation.path == writer && hit.citation.content_hash == sha256_hex(changed.as_bytes())
+    }));
+    let retained = search(&sheet_query)?;
+    assert_eq!(retained.generation, refreshed.generation);
+    assert_eq!(
+        retained.hits[0].citation.content_hash,
+        hit.citation.content_hash
+    );
+
+    fs::write(root.path().join("legacy.doc"), b"\0legacyofficeonly\0")?;
+    let skipped = kernel.index_paths(&["legacy.doc".into()])?;
+    assert!(skipped.skipped.iter().any(|skip| skip.path == "legacy.doc"));
+    assert!(
+        search(&query("legacyofficeonly", None, 10, 4096))?
+            .hits
+            .is_empty()
+    );
+    Ok(())
+}
+
 /// One cold index of a private source copy, timed; runs only when
 /// `AIRK_PLAIN_TIMING_ROOT` and `AIRK_PLAIN_TIMING_STATE` name the folders.
 #[test]

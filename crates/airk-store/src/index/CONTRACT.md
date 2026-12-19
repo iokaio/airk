@@ -48,7 +48,8 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
   refreshes alone do not publish.
 - Lexical: chunk terms are the caller's normalized, prefixed terms. A query
   matches chunks containing every term; `ranked` orders by BM25 (lower is
-  better) then stable id, unranked by stable id.
+  better), then indexed path, source chunk order and stable id. Unranked
+  reads order by stable id. Ties are resolved before the result limit.
 - Vectors: `configure_vectors` with a new pipeline starts an empty
   generation, deletes units and rows, and returns files with vectors to
   pending; `None` turns vectors off. `commit_vectors` writes new rows past the
