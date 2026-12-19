@@ -6,7 +6,7 @@ import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { query } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
-import { NAME_OF, TITLE_BAR, NAV_ITEMS, MENU_ENTRY, CURRENT_ENTRIES, MAIN_HEADING, DARK_SWITCH, SEARCH_BOXES, SEARCH_BOX, MAIN_BUTTON, MESSAGE_BOX, withWorkbench } from './workbenchFixture.mjs';
+import { NAME_OF, TITLE_BAR, NAV_ITEMS, MENU_ENTRY, CURRENT_ENTRIES, MAIN_HEADING, DARK_SWITCH, SEARCH_BOXES, SEARCH_BOX, MAIN_BUTTON, withWorkbench } from './workbenchFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 
@@ -29,8 +29,6 @@ const MANAGEMENT_LINKS = [
   ['Settings', '/admin/spaces/service/manage/agents#agents?view=workspaces'],
 ];
 
-const DRAFT_MESSAGE = 'Which setting controls the payout date?';
-
 test('the Workbench shell keeps the seven destinations, state and Back without reloading', options, () =>
   withWorkbench(projectBase + '/workbench/search', async ({ browser, fixture, user }) => {
     await user.see(`${MAIN_HEADING} === 'Search'`);
@@ -52,7 +50,7 @@ test('the Workbench shell keeps the seven destinations, state and Back without r
     assert.deepEqual(await browser.evaluate(`${NAV_ITEMS}.map(node => node.innerText.trim())`), MENU_ENTRIES);
     await width(1280);
 
-    // 2. Type a search, run it, add one result (Context shows its count), and type a message.
+    // 2. Type a search, run it, add one result (Context shows its count),.
     await browser.evaluate('window.sameDocument = true');
     assert.equal(await browser.evaluate(`${SEARCH_BOXES}.length`), 1, 'Search page has one visible search box');
     await user.type(SEARCH_BOX, query);
@@ -60,7 +58,6 @@ test('the Workbench shell keeps the seven destinations, state and Back without r
     await user.see(`document.querySelector('main')?.innerText.includes('src/csv.rs')`);
     await user.press(MAIN_BUTTON('+ Add to context'));
     await user.see(`/^Context\\s*1$/.test(${MENU_ENTRY('Context')}?.innerText?.replace(/\\s+/g, ' ').trim() ?? '')`);
-    await user.type(MESSAGE_BOX, DRAFT_MESSAGE);
 
     const describesBefore = fixture.requests.filter(call => call.operation === 'project.describe').length;
 
@@ -86,12 +83,17 @@ test('the Workbench shell keeps the seven destinations, state and Back without r
       assert.equal(await browser.evaluate('window.sameDocument'), true, `Back to ${name} did not reload`);
     }
 
-    // On return to Search, the search text, result list, Context count and message are all still there.
+    // On return to Search, the search text, result list, and Context count are all still there.
     assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query);
     assert.equal(await browser.evaluate(`document.querySelector('main')?.innerText.includes('src/csv.rs')`), true);
     assert.match(await browser.evaluate(`${MENU_ENTRY('Context')}.innerText.replace(/\\s+/g, ' ').trim()`), /^Context\s*1$/);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), DRAFT_MESSAGE);
     assert.equal(fixture.requests.filter(call => call.operation === 'project.describe').length, describesBefore);
+    assert.ok(fixture.requests.some(call => call.operation === 'project.describe'));
+    assert.ok(fixture.requests.some(call => call.operation === 'search.call' && call.path.includes('/spaces/')));
+    const turnOperations = /^workbench\.(?:capabilities|prepare_turn|admission\.claim|turn\.|permission\.|feedback|skills\.)/;
+    assert.deepEqual(fixture.requests.filter(call => turnOperations.test(call.operation)
+      || /^\/admin\/api\/v1\/spaces\/prj_[0-9a-f]{32}\/events$/.test(call.path)), []);
+    assert.equal(await browser.evaluate('document.querySelector("#project-chat") === null'), true);
   }));
 
 test('the project Management page lists every installation Management page in a new tab', options, () =>
@@ -125,7 +127,6 @@ test('Ctrl+K returns to Search from other project pages and focuses the one sear
     await user.see(`${MAIN_HEADING} === 'Search'`);
     await browser.evaluate('window.sameDocument = true');
     await user.type(SEARCH_BOX, query);
-    await user.type(MESSAGE_BOX, DRAFT_MESSAGE);
 
     for (const [name, expectedPath, expectedHeading] of [
       ['Evidence', projectBase + '/workbench/evidence', 'Evidence'],
@@ -141,6 +142,5 @@ test('Ctrl+K returns to Search from other project pages and focuses the one sear
       await user.see(`document.activeElement === ${SEARCH_BOX}`);
       assert.equal(await browser.evaluate('window.sameDocument'), true, `Ctrl+K from ${name} did not reload`);
       assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), DRAFT_MESSAGE);
     }
   }));

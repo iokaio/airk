@@ -469,7 +469,7 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [aw]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx
 [ae]: ../../../packages/admin/src/WorkbenchEvidenceScreen.tsx
 [ai]: ../../../packages/admin/src/impact/BrowserImpact.tsx
-[ac]: ../../../packages/admin/src/BrowserComposer.tsx
+[ac]: https://github.com/iokaio/airk/blob/a0944e8dc3aaf59d7a97da45ce7a86ac5356daa6/packages/admin/src/BrowserComposer.tsx
 [ax]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ComposerContext.tsx
 [rec]: ../../../packages/admin/src/ProjectRecords.tsx
 [tr]: ../../../packages/admin/src/WorkbenchRecordTransfer.tsx

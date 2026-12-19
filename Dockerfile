@@ -367,7 +367,6 @@ COPY fixtures/workbench-v2/workspace/qa-exports/runs/retest-exit-zero.md ./fixtu
 COPY packages/admin/src/AgentProfiles.tsx ./packages/admin/src/AgentProfiles.tsx
 COPY packages/admin/src/AgentRecovery.tsx ./packages/admin/src/AgentRecovery.tsx
 COPY packages/admin/src/AgentTrailSessions.tsx ./packages/admin/src/AgentTrailSessions.tsx
-COPY packages/admin/src/BrowserComposer.tsx ./packages/admin/src/BrowserComposer.tsx
 COPY packages/admin/src/BrowserFeedback.tsx ./packages/admin/src/BrowserFeedback.tsx
 COPY packages/admin/src/browserProjectNavigation.ts ./packages/admin/src/browserProjectNavigation.ts
 COPY packages/admin/src/BrowserProjectPage.tsx ./packages/admin/src/BrowserProjectPage.tsx
@@ -381,8 +380,6 @@ COPY packages/admin/src/bundledHelpView.tsx ./packages/admin/src/bundledHelpView
 COPY packages/admin/src/CaseReview.tsx ./packages/admin/src/CaseReview.tsx
 COPY packages/admin/src/CatalogObservation.tsx ./packages/admin/src/CatalogObservation.tsx
 COPY packages/admin/src/CatalogProjectSettings.tsx ./packages/admin/src/CatalogProjectSettings.tsx
-COPY packages/admin/src/composeEvents.ts ./packages/admin/src/composeEvents.ts
-COPY packages/admin/src/composerApi.ts ./packages/admin/src/composerApi.ts
 COPY packages/admin/src/EditorialReview.tsx ./packages/admin/src/EditorialReview.tsx
 COPY packages/admin/src/graphicalWorkbench.ts ./packages/admin/src/graphicalWorkbench.ts
 COPY packages/admin/src/help.css ./packages/admin/src/help.css
@@ -401,6 +398,7 @@ COPY packages/admin/src/RecordedActivity.tsx ./packages/admin/src/RecordedActivi
 COPY packages/admin/src/RecordsPage.tsx ./packages/admin/src/RecordsPage.tsx
 COPY packages/admin/src/projectScope.ts ./packages/admin/src/projectScope.ts
 COPY packages/admin/src/projectSpace.ts ./packages/admin/src/projectSpace.ts
+COPY packages/admin/src/projectWorkbenchReads.ts ./packages/admin/src/projectWorkbenchReads.ts
 COPY packages/admin/src/recordBrowser.ts ./packages/admin/src/recordBrowser.ts
 COPY packages/admin/src/recordReads.ts ./packages/admin/src/recordReads.ts
 COPY packages/admin/src/recordSettings.tsx ./packages/admin/src/recordSettings.tsx
@@ -410,7 +408,6 @@ COPY packages/admin/src/service.tsx ./packages/admin/src/service.tsx
 COPY packages/admin/src/serviceHelp.tsx ./packages/admin/src/serviceHelp.tsx
 COPY packages/admin/src/settings.tsx ./packages/admin/src/settings.tsx
 COPY packages/admin/src/settingsWorkspace.ts ./packages/admin/src/settingsWorkspace.ts
-COPY packages/admin/src/TurnActivity.tsx ./packages/admin/src/TurnActivity.tsx
 COPY packages/admin/src/verificationPlan.tsx ./packages/admin/src/verificationPlan.tsx
 COPY packages/admin/src/WorkbenchEvidenceScreen.tsx ./packages/admin/src/WorkbenchEvidenceScreen.tsx
 COPY packages/admin/src/WorkbenchExportControls.tsx ./packages/admin/src/WorkbenchExportControls.tsx

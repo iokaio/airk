@@ -5,16 +5,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
-import { agentMatrix, matrixClient } from '../../ui/test/fixtures/workbenchAgentMatrix.mjs';
 import { describe, indexes, namespace, project, query, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
 import { CARD, CARD_BUTTON, CARD_LINE, CARD_SAYS, indexedFile, retryPath } from './workbenchFileFixture.mjs';
-import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_MENU, PANE_SAYS, passages, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
-import { addPassages, searchPage, turnService } from './workbenchTurnFixture.mjs';
+import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, NAME_OF, passages, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
+import { addPassages, searchPage } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 90_000 };
 const other = 'prj_' + '20'.repeat(16), otherSearch = '/admin/spaces/' + other + '/workbench/search';
-const message = 'Where is the retry limit?';
 
 const SHOWN = `[...document.querySelectorAll('body *')].filter(node => node.checkVisibility())`;
 const MENU = `[...document.querySelectorAll('aside[aria-label="Workbench menu"] *')].filter(node => node.checkVisibility())`;
@@ -41,7 +39,7 @@ async function chooseProject({ browser, user }, name) {
 }
 
 /** Two projects, each on its own page of the catalogue. `hold` delays the second page; `refuse` drops the list once. */
-function projects({ hold, refuse = 0, turns } = {}) {
+function projects({ hold, refuse = 0 } = {}) {
   const lists = [];
   const exchange = async call => {
     const { operation, body, path } = call;
@@ -58,7 +56,6 @@ function projects({ hold, refuse = 0, turns } = {}) {
         items: [second ? item(other, 'Payments desk') : item(project, 'Developer fixtures')],
         continuation: second ? null : { namespace, revision: 7, after: project } } } } };
     }
-    return turns?.exchange(call);
   };
   return { lists, exchange };
 }
@@ -96,95 +93,27 @@ test('the project menu names every project while its list loads, and changes at 
   }
 });
 
-test('browser project changes keep the chosen agent and re-read the conversation permission', options, async () => {
-  const service = projects();
-  const agent = PANE_MENU('Agent'), permission = PANE_MENU('Permission');
-  let saved = 'full_access', revision = 'first', foldersChanged = false;
-  let installed = ['codex', 'claude'];
-  const reads = [];
-  const review = (agent, draft) => ({
-    policy: { agent, settings_revision: revision, saved_level: saved, full_access_acknowledged: revision === 'first' },
-    requested: { level: draft ?? saved, source: draft ? 'draft' : 'saved' },
-    effective: draft ?? saved, warning: 'Fixture warning', acknowledgement_required: false,
-  });
-  await withWorkbench(searchPage, async page => {
-    const { browser, user } = page;
-    await user.see(`[...(${PROJECT}?.options ?? [])].length === 2 && ${agent}?.value === 'codex'`);
-    await user.choose(agent, 'claude');
-    await user.choose(permission, 'ask_before_editing');
-    await user.see(`${permission}?.value === 'ask_before_editing'`);
-    for (const name of ['Payments desk', 'Developer fixtures']) {
-      await chooseProject(page, name);
-      if (name === 'Developer fixtures') await user.press(MAIN_BUTTON('Switch and discard'));
-      await user.see(`${CHOSEN} === ${JSON.stringify(name)} && ${agent}?.value === 'claude' && ${permission}?.value === 'ask_before_editing' && !${permission}.disabled`);
-      assert.deepEqual(reads.at(-1), { agent: 'claude', draft: 'ask_before_editing' });
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), '');
-      if (name === 'Payments desk') await user.type(MESSAGE_BOX, message);
-    }
-    await user.choose(permission, 'automatic');
-    await user.see(`${permission}?.value === 'automatic'`);
-    revision = 'second';
-    saved = 'ask_before_editing';
-    foldersChanged = true;
-    await user.press(MENU_ENTRY('Management'));
-    await user.press(MAIN_BUTTON('Refresh project'));
-    await user.press(MENU_ENTRY('Search'));
-    await user.see(PANE_SAYS('Permission changed. Now using Ask before editing.'));
-    assert.equal(await browser.evaluate(`${permission}.value`), 'ask_before_editing');
-    assert.deepEqual(reads.at(-1), { agent: 'claude', draft: 'ask_before_editing' });
-
-    installed = ['codex'];
-    revision = 'third';
-    saved = 'full_access';
-    await user.press(PANE_BUTTON('Refresh agents'));
-    await user.see(PANE_SAYS('Claude Code is no longer available. Choose an agent.'));
-    await user.choose(agent, 'codex');
-    await user.see(PANE_SAYS('Claude Code is no longer available. You chose Codex.'));
-    assert.equal(await browser.evaluate(`${permission}.value`), 'ask_before_editing');
-    assert.deepEqual(reads.at(-1), { agent: 'codex', draft: 'ask_before_editing' });
-
-    const instructions = 'document.querySelector(".wk-conversation-options > summary")';
-    await user.press(instructions);
-    await user.choose(PANE_MENU('Activity skill'), 'Help chat');
-    await chooseProject(page, 'Payments desk');
-    await user.see(`${CHOSEN} === 'Payments desk' && ${agent}?.value === 'codex' && ${permission}?.value === 'read_only'`);
-  }, (operation, body) => {
-    if (operation === 'project.describe' && foldersChanged) return describe(indexes.slice(1, 2), { catalog_revision: 8 });
-    if (operation === 'workbench.capabilities') return { status: 'capabilities', owner_generation: 'aa'.repeat(16),
-      clients: installed.map(id => ({ adapter_id: id, adapter_version: '1', available: true,
-        executable: 'C:\\fixture\\' + id + '.exe', destination: id, edit_modes: ['full_access', 'automatic', 'ask_before_editing'],
-        write_root_enforced: false, status_label: 'Ready', permission: review(id) })) };
-    if (operation === 'workbench.permission.review') {
-      reads.push(body);
-      return review(body.agent, body.draft);
-    }
-  }, service.exchange);
-});
-
 test('a project list that cannot be read says so beside the menu, and only that read is repeated', options, async () => {
   const service = projects({ refuse: 1 });
   await withWorkbench(searchPage, async ({ browser, user }) => {
     await user.see(SIDE_SAYS('The other projects could not be listed.'));
     assert.equal(await browser.evaluate(CHOSEN), 'Developer fixtures');
-    await user.type(MESSAGE_BOX, message);
     await user.press(SIDE('Try again'));
     await user.see(`[...${PROJECT}.options].length === 2`);
     assert.equal(await browser.evaluate(SIDE_SAYS('could not be listed')), false);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
     assert.equal(service.lists.length, 3, 'one refused page, then both pages');
   }, undefined, service.exchange);
 });
 
-test('a message and evidence that wait are named before the project changes, and the person decides', options, async () => {
+test('selected evidence is named before the project changes, and the person decides', options, async () => {
   const service = projects();
   await withWorkbench(searchPage, async page => {
     const { browser, user } = page;
     await user.see(`[...(${PROJECT}?.options ?? [])].length === 2`);
-    await user.type(MESSAGE_BOX, message);
     await addPassages(user);
 
     await chooseProject(page, 'Payments desk');
-    await user.see(MAIN_SAYS('Your message and 1 item belong to Developer fixtures. Open Payments desk in a new tab, or switch and discard them.'));
+    await user.see(MAIN_SAYS('1 item belongs to Developer fixtures. Open Payments desk in a new tab, or switch and discard it.'));
     assert.equal(await browser.evaluate('location.pathname'), searchPage);
     assert.equal(await browser.evaluate(CHOSEN), 'Developer fixtures', 'the menu names the project on view');
     assert.deepEqual(await browser.evaluate(`(() => { const link = ${MAIN_LINK('Open Payments desk in a new tab')}; return [link.pathname, link.target, link.rel]; })()`),
@@ -197,72 +126,17 @@ test('a message and evidence that wait are named before the project changes, and
     }
 
     await user.press(MAIN_BUTTON('Stay here'));
-    await user.see(`!${MAIN_SAYS('belong to Developer fixtures')}`);
+    await user.see(`!${MAIN_SAYS('belongs to Developer fixtures')}`);
     assert.equal(await browser.evaluate(`document.activeElement === ${PROJECT}`), true);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
     assert.equal(await browser.evaluate(COUNT(1)), true);
     assert.equal(await browser.evaluate(`${ROWS}.length`), 2);
 
     await chooseProject(page, 'Payments desk');
     await user.press(MAIN_BUTTON('Switch and discard'));
     await user.see(`location.pathname === ${JSON.stringify(otherSearch)} && ${CHOSEN} === 'Payments desk'`);
-    await user.see(`${MESSAGE_BOX}?.value === ''`);
     assert.equal(await browser.evaluate(COUNT(1)), false);
-    assert.equal(await browser.evaluate(`JSON.stringify([...Array(localStorage.length)].map((_, at) => localStorage.getItem(localStorage.key(at)))).includes(${JSON.stringify(message)})`), false,
-      'the message is not stored');
   }, undefined, service.exchange);
 });
-
-for (const agent of agentMatrix) {
-test('a stream stays stoppable in its own project after Switch anyway · ' + agent.name, options, async () => {
-  const held = Promise.withResolvers(), checkingStop = Promise.withResolvers();
-  const reply = 'Private reply from Developer fixtures';
-  const turns = turnService({
-    clients: [matrixClient(agent, 'ask_before_editing')],
-    stream: async ({ event }) => { event({ kind: 'output', text: reply }); await held.promise; },
-    refuse: { 'workbench.turn.stop': () => checkingStop.promise },
-  }), service = projects({ turns });
-  try {
-    await withWorkbench(searchPage, async page => {
-      const { browser, user } = page;
-      await user.see(`[...(${PROJECT}?.options ?? [])].length === 2`);
-      await user.type(MESSAGE_BOX, message);
-      await user.press(PANE_BUTTON('Preview outgoing turn'));
-      await user.press(PANE_BUTTON('Send'));
-      await user.see(PANE_BUTTON('Stop'));
-      await chooseProject(page, 'Payments desk');
-      await user.see(MAIN_SAYS(agent.name + ' is still working in Developer fixtures. Its answer will not show in Payments desk.'));
-      await user.press(MAIN_BUTTON('Stay here'));
-      assert.ok(await browser.evaluate(PANE_BUTTON('Stop') + ' !== undefined'));
-      assert.equal(turns.of('workbench.turn.stop').length, 0);
-      await chooseProject(page, 'Payments desk');
-      await user.see(PANE_SAYS(reply));
-      await user.press(MAIN_BUTTON('Switch anyway'));
-      await user.see(`location.pathname === ${JSON.stringify(otherSearch)}`);
-      await user.see(MAIN_SAYS(agent.name + ' is still working in Developer fixtures'));
-      assert.equal(await browser.evaluate(PANE_SAYS(reply)), false);
-
-      await chooseProject(page, 'Developer fixtures');
-      await user.see(`location.pathname === ${JSON.stringify(searchPage)} && ${PANE_BUTTON('Stop')}`);
-      await user.see(PANE_SAYS(reply));
-      await chooseProject(page, 'Payments desk');
-      await user.press(MAIN_BUTTON('Switch anyway'));
-      await user.see(MAIN_BUTTON('Stop previous turn'));
-      await user.press(MAIN_BUTTON('Stop previous turn'));
-      await user.see(`${MAIN_BUTTON('Stop previous turn')}.disabled`);
-      checkingStop.resolve();
-      await user.see(MAIN_SAYS('The turn in Developer fixtures stopped.'));
-      assert.equal(await browser.evaluate(PANE_SAYS(reply)), false);
-      const stops = turns.calls.filter(call => call.operation === 'workbench.turn.stop');
-      assert.equal(stops.length, 1);
-      assert.ok(stops[0].path.endsWith('/' + project + '/call/workbench.turn.stop'));
-    }, turns.answer, service.exchange);
-  } finally {
-    checkingStop.resolve();
-    held.resolve();
-  }
-});
-}
 
 const path = retryPath;
 
@@ -277,7 +151,6 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
   const listing = Promise.withResolvers(), file = indexedFile({ listing: listing.promise, before: refuseFirstReads() });
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
-      await user.type(MESSAGE_BOX, message);
       await user.type(SEARCH_BOX, query);
       await user.key('Enter');
       await user.see(`${ROWS}.length === 2`);
@@ -326,12 +199,10 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
       await user.see(`${COUNT(1)} && ${CARD_SAYS('Lines 3–4 are in context.')}`);
       assert.deepEqual(file.asked.slice(3), [[3, 4]]);
       // "pub const RETRY_LIMIT: u32 = 3;" and "pub const RETRY_WAIT: u64 = 500;", each with its line break.
-      await user.see(PANE_SAYS('65 bytes of selected text'));
 
       await user.press(CARD_BUTTON('Close'));
       await user.see(`!${CARD}`);
       assert.equal(await browser.evaluate(`document.activeElement === ${SIDE(path)}`), true);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
       await user.press(SIDE('Hide files'));
       await user.see(`${SIDE('Browse files')} && !${SIDE('Exporter')}`);
     }, file.answer);
@@ -342,18 +213,16 @@ test('Browse files lists the files of an index, opens one in view, and adds the 
 
 test('Jobs and logs in the tree opens the logs of that index', options, async () => {
   await withWorkbench(searchPage, async ({ browser, user }) => {
-    await user.type(MESSAGE_BOX, message);
     await user.press(SIDE('Browse files'));
     await user.press(SIDE('Importer'));
     await user.press(`[...${SIDE('Importer')}.closest('details').querySelectorAll('button[aria-label="Jobs and logs"]')].find(node => node.checkVisibility())`);
     await user.see(`${MAIN_HEADING} === 'Logs' && [...document.querySelectorAll('main select')].some(node => node.checkVisibility() && node.selectedOptions[0]?.textContent.includes('Importer'))`);
     await user.press(MENU_ENTRY('Search'));
     await user.see(`${MAIN_HEADING} === 'Search'`);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
   });
 });
 
-test('Find unindexed folders names each one, and indexing it keeps the question, the results, the message and the evidence', options, async () => {
+test('Find unindexed folders names each one, and indexing it keeps the question, the results and the evidence', options, async () => {
   const gate = Promise.withResolvers();
   let indexed = false, asked = 0;
   const answer = async (operation, body) => {
@@ -364,7 +233,6 @@ test('Find unindexed folders names each one, and indexing it keeps the question,
   };
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
-      await user.type(MESSAGE_BOX, message);
       await addPassages(user);
       await user.press(SIDE('Browse files'));
       await user.press(SIDE('Find unindexed folders…'));
@@ -383,13 +251,11 @@ test('Find unindexed folders names each one, and indexing it keeps the question,
 
       await user.press(MAIN_BUTTON('Index this folder'));
       await user.see(`${MAIN_HEADING} === 'Add a folder' && [...document.querySelectorAll('main input')].some(node => node.checkVisibility() && node.value === 'C:\\\\workbench-fixture\\\\payments')`);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
 
       indexed = true;
       await user.press(MAIN_BUTTON('Return to project'));
       await user.see(`${MAIN_HEADING} === 'Search' && ${SIDE_SAYS('3 indexed folders')}`);
       assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), query);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
       assert.equal(await browser.evaluate(COUNT(1)), true, 'evidence from a folder that is still in the project stays');
       assert.equal(await browser.evaluate(MAIN_SAYS('is not indexed')), false);
     }, answer);
@@ -401,16 +267,13 @@ test('Find unindexed folders names each one, and indexing it keeps the question,
 test('evidence from a folder that left the project is removed, and the page says so', options, async () => {
   let left = false;
   await withWorkbench(searchPage, async ({ browser, user }) => {
-    await user.type(MESSAGE_BOX, message);
     await addPassages(user, ['Exporter', 'Importer']);
     left = true;
     await user.press(MENU_ENTRY('Management'));
     await user.press(MAIN_BUTTON('Refresh project'));
-    await user.see(MAIN_SAYS('The folders of this project changed. Removed: Exporter. Your message was kept; 1 context item from the old folders was removed. Search again.'));
+    await user.see(MAIN_SAYS('The folders of this project changed. Removed: Exporter. 1 context item from the old folders was removed. Search again.'));
     assert.equal(await browser.evaluate(COUNT(1)), true);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX} === undefined || ${MESSAGE_BOX}.value === ${JSON.stringify(message)}`), true);
     await user.press(MENU_ENTRY('Search'));
-    await user.see(`${MESSAGE_BOX}?.value === ${JSON.stringify(message)}`);
   }, operation => left && operation === 'project.describe' ? describe(indexes.slice(1, 2), { catalog_revision: 8 }) : undefined);
 });
 
@@ -476,18 +339,6 @@ test('an index with no indexing at work keeps the reason that the search gave', 
       assert.equal(await browser.evaluate(`!${MAIN_LINK('View progress')}`), true, label);
     }, unpublished(() => { answered++; return progress(); }));
   }
-});
-
-test('an address of an earlier conversation says that it was not saved here, and starts a new one', options, async () => {
-  await withWorkbench(projectBase + '/workbench/compose/' + '3e'.repeat(16), async ({ browser, user }) => {
-    await user.see(MAIN_SAYS('This conversation was not saved in this browser. Records has what AIRK kept of it.'));
-    assert.equal(await browser.evaluate(MAIN_HEADING), 'Search');
-    await user.type(MESSAGE_BOX, message);
-    await user.press(MAIN_LINK('Open Records'));
-    await user.see(`${MAIN_HEADING} === 'Records' && location.pathname === ${JSON.stringify(projectBase + '/workbench/records')}`);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
-    assert.equal(await browser.evaluate(MAIN_SAYS('was not saved in this browser')), false);
-  });
 });
 
 test('a file longer than 200 lines loads 200 at a time, and each line keeps its number', options, async () => {
@@ -715,37 +566,32 @@ test('a file opened from Context says when the version of the item is gone, and 
   }, file.answer);
 });
 
-test('A1 Back and Forward ask before switching a project with a draft', options, async () => {
+test('A1 Back and Forward ask before switching a project with selected evidence', options, async () => {
   const service = projects();
   await withWorkbench(searchPage, async page => {
     const { browser, user } = page;
     await user.see(PROJECT + '?.options.length === 2');
-    await chooseProject(page, 'Payments desk');
-    await user.see(CHOSEN + " === 'Payments desk'");
-    await user.type(MESSAGE_BOX, message);
+    for (const name of ['Payments desk', 'Developer fixtures', 'Payments desk']) {
+      await chooseProject(page, name);
+      await user.see(CHOSEN + ' === ' + JSON.stringify(name));
+    }
     await browser.evaluate('history.back()');
-    await user.see(MAIN_BUTTON('Switch and discard'));
-    assert.equal(await browser.evaluate('location.pathname'), otherSearch);
-    await user.press(MAIN_BUTTON('Stay here'));
-    assert.equal(await browser.evaluate(MESSAGE_BOX + '?.value'), message);
-
-    await browser.evaluate('history.back()');
-    await user.see(MAIN_BUTTON('Switch and discard'));
-    await user.press(MAIN_BUTTON('Switch and discard'));
     await user.see(CHOSEN + " === 'Developer fixtures'");
-    await user.type(MESSAGE_BOX, 'Keep my second draft.');
-    await browser.evaluate('history.forward()');
-    await user.see(MAIN_BUTTON('Switch and discard'));
-    assert.equal(await browser.evaluate('location.pathname'), searchPage);
-    await user.press(MAIN_BUTTON('Stay here'));
-    assert.equal(await browser.evaluate(MESSAGE_BOX + '?.value'), 'Keep my second draft.');
+    await addPassages(user);
+
+    for (const direction of ['back', 'forward']) {
+      await browser.evaluate('history.' + direction + '()');
+      await user.see(MAIN_BUTTON('Switch and discard'));
+      assert.equal(await browser.evaluate('location.pathname'), searchPage);
+      await user.press(MAIN_BUTTON('Stay here'));
+      assert.equal(await browser.evaluate(COUNT(1)), true);
+    }
   }, undefined, service.exchange);
 });
 
 for (const visitLogs of [false, true]) {
-  test('A4 retains the Workbench draft through ' + (visitLogs ? 'Logs Back to project' : 'Open Workbench'), options, async () => {
+  test('A4 retains selected evidence through ' + (visitLogs ? 'Logs Back to project' : 'Open Workbench'), options, async () => {
     await withWorkbench(searchPage, async ({ browser, user }) => {
-      await user.type(MESSAGE_BOX, message);
       await addPassages(user);
       await user.press(MENU_ENTRY('Management'));
       if (visitLogs) {
@@ -753,7 +599,7 @@ for (const visitLogs of [false, true]) {
         await user.press('(' + MAIN_LINK('Back to Developer fixtures') + ' || ' + MAIN_BUTTON('Back to Developer fixtures') + ')');
       }
       await user.press('(' + MAIN_LINK('Open Workbench') + ' || ' + MAIN_BUTTON('Open Workbench') + ')');
-      await user.see(MESSAGE_BOX + '?.value === ' + JSON.stringify(message) + ' && ' + COUNT(1));
+      await user.see(COUNT(1));
       assert.equal(await browser.evaluate('location.pathname'), searchPage);
     });
   });

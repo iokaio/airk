@@ -88,15 +88,15 @@ test('every project bookmark opens in the one Workbench page with its entry mark
       ['manage/recovery', 'Management', 'Service and recovery'],
       ['manage/service', 'Management', 'Service and recovery'],
       ['manage/usage', 'Management', 'Manage this installation'],
-      ['manage/search', 'Search', 'Agent conversation', 'workbench/search'],
-      ['workbench/search', 'Search', 'Agent conversation'],
+      ['manage/search', 'Search', 'Search', 'workbench/search'],
+      ['workbench/search', 'Search', 'Search'],
       ['workbench/evidence', 'Evidence', 'Find evidence'],
       ['workbench/context', 'Context', 'No evidence in this draft'],
       ['workbench/activity', 'Activity', 'Run activity'],
       ['workbench/records', 'Records', 'New review'],
       ['workbench/records/' + record, 'Records', 'Filter titles on this page'],
-      ['workbench/compose', 'Search', 'Agent conversation'],
-      ['workbench/compose/' + record, 'Search', 'Agent conversation'],
+      ['workbench/compose', 'Search', 'Search', 'workbench/search'],
+      ['workbench/compose/' + record, 'Search', 'Search', 'workbench/search'],
     ];
     const fixture = await projectShellFixture(files);
     let browser;

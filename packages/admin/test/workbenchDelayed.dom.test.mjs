@@ -9,14 +9,13 @@ import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { describe, indexes, namespace, passages, project, query, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { CARD, CARD_BUTTON, CARD_SAYS, indexedFile, retryPath } from './workbenchFileFixture.mjs';
 import {
-  DARK_SWITCH, MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF,
-  PANE_BUTTON, PANE_SAYS, SEARCH_BOX, withWorkbench,
+  DARK_SWITCH, MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, NAME_OF,
+  SEARCH_BOX, withWorkbench,
 } from './workbenchFixture.mjs';
-import { addPassages, searchPage, turnService, withTurns } from './workbenchTurnFixture.mjs';
+import { addPassages, searchPage } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 90_000 };
 const other = 'prj_' + '20'.repeat(16);
-const message = 'Where is the retry limit?';
 
 const MENU = `[...document.querySelectorAll('aside[aria-label="Workbench menu"] *')].filter(node => node.checkVisibility())`;
 const PROJECT = `(${MENU}.find(node => node.matches('select') && ${NAME_OF}(node) === 'Project'))`;
@@ -27,7 +26,6 @@ const SIDE_SAYS = text => `document.querySelector('aside[aria-label="Workbench m
 const MAIN_SAYS = text => `document.querySelector('main').innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`;
 const MAIN_FIELD = name => `([...document.querySelectorAll('main input')].find(node => node.checkVisibility() && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
 const ROWS = `([...document.querySelectorAll('main ul[aria-label="Search results"] > li')].filter(node => node.checkVisibility()))`;
-const REVIEW = `document.querySelector('main section[aria-label="Outgoing message"]')`;
 const COUNT = number => `/\\b${number}$/.test(${MENU_ENTRY('Context')}?.innerText.trim() ?? '')`;
 
 test('the first project.describe shows loading, keeps Help and the appearance switch usable, and settles on arrival', options, async () => {
@@ -63,66 +61,6 @@ test('the first project.describe shows loading, keeps Help and the appearance sw
   }
 });
 
-test('a delayed workbench.prepare_turn keeps Search usable, drops its review if the person moved to another page, and settles when staying', options, async () => {
-  let held;
-  const service = turnService({
-    alter: reply => held ? held.promise.then(() => reply) : reply,
-  });
-  try {
-    await withTurns(service, async ({ browser, user }) => {
-      await addPassages(user);
-      await user.type(MESSAGE_BOX, message);
-
-      held = Promise.withResolvers();
-      await user.press(PANE_BUTTON('Preview outgoing turn'));
-      await user.see(`!!${PANE_BUTTON('Preparing preview…')} && ${PANE_BUTTON('Preparing preview…')}.disabled === true`);
-      // Search and navigation stay usable while the preview is prepared.
-      await user.type(SEARCH_BOX, 'still typing');
-      assert.equal(await browser.evaluate(`${SEARCH_BOX}.value`), 'still typing');
-
-      // Moving to Records before the reply arrives means the late preview must not take over the page.
-      await user.press(MENU_ENTRY('Records'));
-      await user.see(`${MAIN_HEADING} === 'Records'`);
-      const done = held;
-      held = undefined;
-      done.resolve();
-      await user.see(`!${PANE_BUTTON('Preparing preview…')}`);
-      assert.equal(await browser.evaluate(MAIN_HEADING), 'Records');
-      assert.equal(await browser.evaluate(`!${REVIEW}`), true, 'a late preview must not open over Records');
-      await user.see(PANE_SAYS('You left the page before the preview was ready. Preview this turn again.'));
-      assert.equal(await browser.evaluate(`${PANE_BUTTON('Send')}.disabled`), true, 'nothing goes out that nobody reviewed');
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
-
-      // Coming back before the reply arrives is another visit. The person saw another page meanwhile.
-      await user.press(MENU_ENTRY('Search'));
-      await user.see(`${MAIN_HEADING} === 'Search'`);
-      held = Promise.withResolvers();
-      await user.press(PANE_BUTTON('Preview outgoing turn'));
-      await user.see(`!!${PANE_BUTTON('Preparing preview…')}`);
-      await user.press(MENU_ENTRY('Records'));
-      await user.see(`${MAIN_HEADING} === 'Records'`);
-      await user.press(MENU_ENTRY('Search'));
-      await user.see(`${MAIN_HEADING} === 'Search'`);
-      held.resolve();
-      await user.see(`!${PANE_BUTTON('Preparing preview…')}`);
-      await user.see(PANE_SAYS('You left the page before the preview was ready. Preview this turn again.'));
-      assert.equal(await browser.evaluate(MAIN_HEADING), 'Search');
-      assert.equal(await browser.evaluate(`!${REVIEW} && ${PANE_BUTTON('Send')}.disabled`), true);
-
-      // Returning to Search and staying settles into the review once the delayed reply arrives.
-      await user.press(MENU_ENTRY('Search'));
-      await user.see(`${MAIN_HEADING} === 'Search'`);
-      held = Promise.withResolvers();
-      await user.press(PANE_BUTTON('Preview outgoing turn'));
-      await user.see(`!!${PANE_BUTTON('Preparing preview…')}`);
-      held.resolve();
-      await user.see(`${MAIN_HEADING} === 'Review outgoing message' && !!${REVIEW} && ${PANE_BUTTON('Send')}.disabled === false`);
-    });
-  } finally {
-    held?.resolve();
-  }
-});
-
 test('a delayed passage open shows it is opening, keeps the rest of the page usable, ignores a late reply after a new search, and settles on reply', options, async () => {
   let holdRead;
   let reads = 0;
@@ -135,9 +73,6 @@ test('a delayed passage open shows it is opening, keeps the rest of the page usa
       holdRead = Promise.withResolvers();
       await user.press(`${ROWS}[0].querySelector('.wk-result-title')`);
       await user.see(`${ROWS}[0].querySelector('.wk-result-title').disabled === true && /opening|loading/i.test(${ROWS}[0].innerText)`);
-      // Message box stays usable while the passage loads.
-      await user.type(MESSAGE_BOX, message);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
 
       // Moving on to a new search drops the late passage reply.
       await user.choose(`document.querySelector('main select[aria-label="Scope"]')`, indexes[1].id);
@@ -178,7 +113,7 @@ test('a delayed passage open shows it is opening, keeps the rest of the page usa
 
 const filePath = retryPath;
 
-test('a delayed file open shows loading, keeps Search and Message usable, ignores a late reply after Close, and settles on reply', options, async () => {
+test('a delayed file open shows loading, keeps Search usable, ignores a late reply after Close, and settles on reply', options, async () => {
   let gate = Promise.withResolvers();
   const file = indexedFile({ before: kind => kind === 'info' ? gate?.promise : undefined });
   try {
@@ -187,9 +122,6 @@ test('a delayed file open shows loading, keeps Search and Message usable, ignore
       await user.press(SIDE('Exporter'));
       await user.press(SIDE(filePath));
       await user.see(`${CARD_SAYS('Loading file…')}`);
-      // Search and Message remain usable while the file loads.
-      await user.type(MESSAGE_BOX, message);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
 
       // Closing before the reply arrives drops the late open.
       await user.press(CARD_BUTTON('Close'));
@@ -209,15 +141,15 @@ test('a delayed file open shows loading, keeps Search and Message usable, ignore
       gate.resolve();
       await user.see(`${CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;')} && document.activeElement === ${CARD}.querySelector('h2')`);
 
-      // A file that arrives while the person writes does not take the keyboard from the message.
+      // A file that arrives while the person writes does not take the keyboard from Search.
       await user.press(CARD_BUTTON('Close'));
       gate = Promise.withResolvers();
       await user.press(SIDE(filePath));
       await user.see(`${CARD_SAYS('Loading file…')}`);
-      await user.type(MESSAGE_BOX, 'Meanwhile');
+      await user.type(SEARCH_BOX, 'Meanwhile');
       gate.resolve();
       await user.see(CARD_SAYS('pub const RETRY_LIMIT: u32 = 3;'));
-      assert.equal(await browser.evaluate(`document.activeElement === ${MESSAGE_BOX}`), true);
+      assert.equal(await browser.evaluate(`document.activeElement === ${SEARCH_BOX}`), true);
     }, file.answer);
   } finally {
     gate?.resolve();
@@ -241,9 +173,6 @@ test('delayed adding of file lines shows progress, keeps the page usable, and fi
       addGate = Promise.withResolvers();
       await user.press(CARD_BUTTON('+ Add lines to context'));
       await user.see(`${CARD_SAYS('Adding lines…')}`);
-      // Message stays usable while lines are read.
-      await user.type(MESSAGE_BOX, message);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
 
       // The person asked for lines 3 and 4. A new range is the next question, so it does not cancel that add.
       await user.type(MAIN_FIELD('From line'), '6');
@@ -392,78 +321,22 @@ test('file lines that arrive after the same lines were removed stay removed, and
   }
 });
 
-test('a delayed workbench.turn.read shows checking, keeps Search and Stop usable, ignores a late reply after Stop, and settles on reply', options, async () => {
-  const firstRead = Promise.withResolvers();
-  const secondRead = Promise.withResolvers();
-  const streamHeld = Promise.withResolvers();
-  // The conversation and its Tool activity both read the turn, in no fixed order. Every read that starts in a stage waits for it.
-  let stage = firstRead;
-  const service = turnService({ stream: async () => streamHeld.promise });
-  try {
-    await withWorkbench(searchPage, async ({ browser, user }) => {
-      await user.type(MESSAGE_BOX, message);
-      await user.press(PANE_BUTTON('Preview outgoing turn'));
-      await user.press(PANE_BUTTON('Send'));
-      await user.see(PANE_SAYS('Checking turn status…'));
-      // Search and Stop stay usable while the initial turn read is pending.
-      await user.type(SEARCH_BOX, query);
-      await user.key('Enter');
-      await user.see(`${ROWS}.length === 2`);
-      assert.equal(await browser.evaluate(`${PANE_BUTTON('Stop')}.disabled`), false);
-
-      stage = undefined;
-      firstRead.resolve();
-      await user.see(PANE_SAYS('Responding'));
-
-      // Pressing Check turn status shows that it is checking while that turn read is pending.
-      stage = secondRead;
-      await user.press(PANE_BUTTON('Check turn status'));
-      await user.see(`(${PANE_BUTTON('Check turn status')}?.disabled === true || !!${PANE_BUTTON('Checking…')} || ${PANE_SAYS('Checking turn status…')})`);
-      // Stopping moves on; when the stale running turn read arrives later, the stopped state stays.
-      stage = undefined;
-      await user.press(PANE_BUTTON('Stop'));
-      await user.see(PANE_SAYS('Stopped'));
-      secondRead.resolve();
-      await user.see(`!${PANE_BUTTON('Stop')}`);
-      assert.equal(await browser.evaluate(PANE_SAYS('Stopped')), true);
-      assert.equal(await browser.evaluate(PANE_SAYS('Responding')), false);
-    }, service.answer, async call => {
-      if (call.operation === 'workbench.turn.read') {
-        const held = stage;
-        await held?.promise;
-        if (held === secondRead) {
-          return { envelope: { result: { turn: { phase: 'running', receipt: { owner_id: 'aa'.repeat(16), conversation_id: call.body.conversation_id, click_id: call.body.click_id } }, events: [], gap: false } } };
-        }
-      }
-      return service.exchange(call);
-    });
-  } finally {
-    firstRead.resolve();
-    secondRead.resolve();
-    streamHeld.resolve();
-  }
-});
-
-test('Try again on a failed project list shows loading, keeps the message and Search usable, and settles on reply', options, async () => {
+test('Try again on a failed project list shows loading, keeps Search usable, and settles on reply', options, async () => {
   let refuse = 1;
   const retryGate = Promise.withResolvers();
   try {
     await withWorkbench(searchPage, async ({ browser, user }) => {
       await user.see(SIDE_SAYS('The other projects could not be listed.'));
-      await user.type(MESSAGE_BOX, message);
 
       await user.press(SIDE('Try again'));
       await user.see(`${SIDE_SAYS('Loading projects…')} && !${SIDE_SAYS('could not be listed')}`);
-      // Search and Message remain usable while Try again waits.
       await user.type(SEARCH_BOX, query);
       await user.key('Enter');
       await user.see(`${ROWS}.length === 2`);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
 
       retryGate.resolve();
       await user.see(`[...${PROJECT}.options].some(option => option.textContent.trim() === 'Payments desk')`);
       assert.equal(await browser.evaluate(SIDE_SAYS('Loading projects…')), false);
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
     }, undefined, async ({ operation, body }) => {
       if (operation === 'catalog.page' && body.catalog_page.request.kind === 'projects') {
         if (refuse-- > 0) return { status: 503, envelope: { ok: false, error: { class: 'unavailable', code: 'service_unavailable', retryable: true } } };

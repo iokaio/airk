@@ -5,8 +5,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult } from '../../ui/src/resultPresenter';
 import { fields, string } from '../../ui/src/workbench/search';
-import { callProject, observeBrowserIndexStatus, observeBrowserScoring, observedInstance } from './api';
-import { composerApi } from './composerApi';
+import { observeBrowserIndexStatus, observeBrowserScoring, observedInstance } from './api';
 import { setupReadiness, type SetupFacts } from '../../ui/src/setupReadiness';
 import { CopyButton } from './agents';
 import { indexActivity, statusBody } from './indexStatus';
@@ -156,7 +155,7 @@ export function Overview(props: {
       };
       setSetupSample(previous => ({ index: focusedIndex, facts: { ...(previous?.index === focusedIndex ? previous.facts : {}), ...facts } }));
     });
-    void projectsForIndex(focusedIndex, check).then(async projects => {
+    void projectsForIndex(focusedIndex, check).then(projects => {
       const containing = (projects.find(project => project.id === rememberedProject()) ?? projects[0])?.id;
       if (!live) return;
       const setFacts = (facts: Partial<SetupFacts>) => {
@@ -164,11 +163,6 @@ export function Overview(props: {
           facts: { ...(previous?.index === focusedIndex ? previous.facts : {}), ...facts } }));
       };
       setFacts({ projectHasIndex: Boolean(containing), projectId: containing });
-      if (containing) {
-        const capabilities = await composerApi(containing, callProject).capabilities();
-        setFacts({ helperRunning: capabilities !== null,
-          agentReady: capabilities?.clients.some(client => client.modes.length > 0) ? 'ready' : undefined });
-      }
     }).catch(() => { /* An incomplete project read cannot establish that the index has no project. */ });
     return () => { live = false; };
   }, [visible, focusedIndex, setupRevision]);
@@ -179,7 +173,7 @@ export function Overview(props: {
     indexCount: indexesBusy || indexFailed || !kept ? undefined : rows.length,
     scoringVerified,
     ...(setupSample?.index === focusedIndex ? setupSample.facts : {}),
-  });
+  }).filter(row => row.id !== 'R11');
   const required = setupRows.filter(row => !row.optional);
   const next = required.find(row => row.state === 'next');
   const ready = required.every(row => row.state === 'done');

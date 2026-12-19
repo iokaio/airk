@@ -12,7 +12,7 @@ export function workbenchPath(space: string, id: WorkbenchDestinationId): string
 
 export function workbenchDestination(route: BrowserRoute | undefined): WorkbenchDestinationId {
   if (!route) return 'search';
-  if (route.area === 'workbench') return route.view === 'compose' ? 'search' : route.view;
+  if (route.area === 'workbench') return route.view;
   if (route.view === 'help') return 'help';
   if (route.view === 'agents') return 'activity';
   return 'management';

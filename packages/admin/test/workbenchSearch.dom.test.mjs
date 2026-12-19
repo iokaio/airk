@@ -863,9 +863,6 @@ test('records open from clean storage, keep newer details, and Activity keeps th
   assert.equal(await browser.evaluate(policyReceipt + '.open'), false);
   assert.equal(await browser.evaluate('JSON.parse(' + policyReceipt + '.querySelector("pre").textContent).result.document.entries[0].key'), policyKey);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Apply"))'), false);
-  await go(projectBase + '/workbench/compose');
-  await user.see('document.body.innerText.includes("Agent chat in the browser needs the Workbench helper.")');
-
   await go(projectBase + '/workbench/activity');
   const activity = 'document.querySelector(\'section[aria-label="Run activity"]\')';
   const sessions = activity + '?.querySelector(\'table[aria-label="Recorded sessions"]\')';

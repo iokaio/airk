@@ -86,7 +86,7 @@ Run A-01, A-04 and A-05 before the other agent scenarios, so that all nine combi
 
 - **Before the candidate.** Page tests with a stand-in agent cover an answer, an approved edit, a refused edit and Stop for each of the nine combinations. They use no agent turns. They show that AIRK handles each agent on each surface, and they do not prove that the real agent behaves the same way.
 
-Each cell needs both its surface test and the matching case in [`agent_matrix_native_outcomes`](../../../crates/airkctl/src/workbench/host/tests.rs). For [browser](../../../packages/admin/test/workbenchTurn.dom.test.mjs) and [VS Code](../../../packages/vscode/src/test/workbenchDelayed.dom.test.mjs), prefix the cell text with `Agent matrix: `. Both use Chromium. The [terminal](../../../crates/airkctl/src/cli/workbench/chat/live/tests.rs) and native tests run on Windows.
+Each cell needs both its surface test and the matching case in [`agent_matrix_native_outcomes`](../../../crates/airkctl/src/workbench/host/tests.rs). For [browser](https://github.com/iokaio/airk/blob/a0944e8dc3aaf59d7a97da45ce7a86ac5356daa6/packages/admin/test/workbenchTurn.dom.test.mjs) and [VS Code](../../../packages/vscode/src/test/workbenchDelayed.dom.test.mjs), prefix the cell text with `Agent matrix: `. Both use Chromium. The [terminal](../../../crates/airkctl/src/cli/workbench/chat/live/tests.rs) and native tests run on Windows.
 
 | Surface | Agent | Answer | Approved edit | Refused edit | Stop |
 | --- | --- | --- | --- | --- | --- |

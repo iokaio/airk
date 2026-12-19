@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { callProject } from './api';
 import { listProjects, type KnownProject } from './projectSpace';
 import { browserPath } from './browserRoutes';
-import { composerApi } from './composerApi';
+import { projectHelperCapabilities } from './projectWorkbenchReads';
 
 export function AdminAgentProfiles({ onAgents }: { onAgents(): void }): JSX.Element {
   const [projects, setProjects] = useState<KnownProject[]>([]);
@@ -38,7 +37,7 @@ export function AdminAgentProfiles({ onAgents }: { onAgents(): void }): JSX.Elem
     setError('');
     setCopyNotice('');
     try {
-      const value = await composerApi(id, callProject).capabilities();
+      const value = await projectHelperCapabilities(id);
       if (ticket !== sequence.current) return;
       setHelper(value ? 'available' : 'unavailable');
     } catch {

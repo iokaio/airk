@@ -124,6 +124,17 @@ class WorkbenchRouteCoverageTests(unittest.TestCase):
             "Admitted Workbench view needs a browser screen or pending row: evidence",
         ])
 
+    def test_compatibility_alias_requires_admission_and_a_live_destination(self):
+        self.assertEqual(GATE.browser_route_errors({"search", "compose"}, ["search"], [],
+                                                  ["compose/search"]), [])
+        self.assertEqual(GATE.browser_route_errors({"search", "compose"}, ["search"], [],
+                                                  ["compose/evidence"]), [
+            "Browser alias has no bound destination: compose/evidence",
+        ])
+        self.assertEqual(GATE.browser_route_errors({"search"}, ["search"], [], ["compose/search"]), [
+            "Browser alias is not natively admitted: compose",
+        ])
+
     def test_bound_screen_requires_native_admission(self):
         self.assertEqual(GATE.browser_route_errors({"search"}, ["search", "evidence"], []), [
             "Bound browser screen is not natively admitted: evidence",

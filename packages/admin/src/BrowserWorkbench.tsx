@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-// One project in the browser. Search and the conversation stay in the page while another page is on
-// view, so a search, its results and a message in progress are still there on the way back.
-import { contextScoringLines } from '../../vscode/src/scoringPresentation';
+// A project keeps its search and results while another page is on view.
 import { Fragment, type JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
 import { projectTree } from '../../ui/src/workbench/projectTree';
 import { browserTreeNodes, type TreeFile as IndexedFile, type TreePage as FilePage, type TreeSearch } from './browserProjectTree';
-import { contextItem, withheldReason, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { CONTEXT_FULL, type ContextChange } from '../../ui/src/workbench/contextList';
-import { contextNotice, excerptNotice, forgottenNotice, initialContextView, originalLocation, pinNotice, type ContextOverLimit } from '../../ui/src/workbench/contextPage';
-import { reviewRows } from '../../ui/src/workbench/searchPage';
+import { contextNotice, excerptNotice, forgottenNotice, initialContextView, originalLocation, pinNotice } from '../../ui/src/workbench/contextPage';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
 import { array, fields, indexedVersion, OPEN_CURRENT_VERSION, publicationNotice, relativePath, string, type WriteAccess } from '../../ui/src/workbench/search';
 import { workbenchPresentation, workbenchReadFailure, workbenchReadProblem } from './WorkbenchPresentation';
 import type { ReadFailure } from '../../vscode/src/explorerErrors';
-import { browserPath, RECORD_SETTINGS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { RECORD_SETTINGS, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { workbenchDestination, workbenchPath } from './browserProjectNavigation';
-import { conversationCollapsed, projectHolds, rememberConversation } from './projectSpace';
+import { projectHolds } from './projectSpace';
 import { currentSession, onSessionChange } from './session';
 import { CaseReview } from './CaseReview';
-import { BrowserComposer, type BrowserConversationChoice, type HeldBrowserTurn, type OutgoingReview } from './BrowserComposer';
 import { FolderPicker } from './folderPicker';
 import { RunEvidenceReview } from './RunEvidenceReview';
-import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
+import { runLabels, type RunFlow } from '../../ui/src/workbench/runReview';
 import { EditorialReview } from './EditorialReview';
 import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../ui/src/workbench/editorialReview';
 import { WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
@@ -98,7 +94,6 @@ const HELD_REASONS = {
   unchecked: 'AIRK could not read the folders of this project. Refresh the project, then add it again.',
 } as const;
 
-
 /** Why AIRK does not know whether an original file still matches its indexed copy. */
 function notCompared(verification: unknown): string {
   const states = array(fields(verification).sources).map(source => string(fields(source).state));
@@ -111,13 +106,9 @@ function notCompared(verification: unknown): string {
 export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   /** Changes each time that the person has the project read again. */
   refreshed: number; route: BrowserRoute; items: ContextItem[];
-  conversationChoice: { current: BrowserConversationChoice | undefined };
-  retainedTurn?: HeldBrowserTurn;
-  onTurn?(turn: HeldBrowserTurn, running: boolean): void;
   onContext(item: ContextItem): ContextChange<ContextItem>; updateItem(item: ContextItem): ContextChange<ContextItem>; forgetRemoved(): number;
   /** Whether the person removed this item after `asked`, a time of `performance.now()`. */
   removedSince(key: string, asked: number): boolean;
-  onWaiting?(waiting: { message: boolean; items: number; runningAgent?: string }): void;
   /** Excerpts stay hidden while the folders of the project are read again, and after that failed. */
   foldersCheck?: 'checking' | 'failed';
   open(route: BrowserRoute, logIndex?: string): void; navigate(id: WorkbenchDestinationId): void;
@@ -127,28 +118,14 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   other?: { title: string; content: JSX.Element };
   focusSearch: number; mainRef(node: HTMLElement | null): void }): JSX.Element {
   const { project, route, foldersCheck } = props;
-  /** The items as the pages may draw them. What is sent or saved comes from `props.items`. */
+  /** The items as the pages may draw them. What is saved comes from `props.items`. */
   const shownItems = useMemo(() => foldersCheck ? props.items.map((item): ContextItem => ({ ...item, withheld: 'project' })) : props.items, [props.items, foldersCheck]);
   const current = workbenchDestination(route), onSearch = current === 'search';
-  const [outgoing, setOutgoing] = useState<OutgoingReview>();
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const wasReviewing = useRef(false);
-  const [focusAfterReview, setFocusAfterReview] = useState(0);
   const [contextView, showContext] = useState(initialContextView);
   const [attached, setAttached] = useState(true);
-  const [overLimit, setOverLimit] = useState<ContextOverLimit>();
   const contextHeading = useRef<HTMLElement | null>(null), contextEntries = useRef(new Map<string, HTMLElement>());
   /** What takes the keyboard on the Context page once it is drawn: an item, or the heading. */
   const [contextFocus, focusContext] = useState<{ key?: string }>();
-  const [collapsed, setCollapsed] = useState(conversationCollapsed);
-  const [waiting, setWaiting] = useState({ draft: false, permission: false });
-  const pane = useRef<HTMLDivElement>(null), chat = useRef<HTMLButtonElement>(null), moveFocus = useRef(false);
-  /** The person's own choice is remembered. Opening for a permission request or for the selection is not. */
-  function collapse(next: boolean) {
-    rememberConversation(next);
-    moveFocus.current = true;
-    setCollapsed(next);
-  }
   const [command, issue] = useState<SearchCommand>();
   const [result, setResult] = useState<WorkbenchSearchResult>();
   const [review, setReview] = useState<OpenReview>();
@@ -156,12 +133,11 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   const [reviewShown, showReview] = useState(false);
   const [caseActivity, setCaseActivity] = useState<JSX.Element>();
   const [recordType, setRecordType] = useState<{ type: 'review_note' | 'decision'; sequence: number }>();
-  const [turnReport,setTurnReport] = useState<TurnReport>();
   const [reviewOwner,setReviewOwner] = useState('');
   const [facts, setFacts] = useState(() =>
     current === 'activity' && [WORKBENCH_REVIEW_ANCHOR, '#review/impact', '#review/tests'].includes(window.location.hash));
   const [impactMode, setImpactMode] = useState(() => reviewMode(window.location.hash));
-  const [access, setAccess] = useState<WriteAccess>({folder:'',enforced:false,readOnly:false});
+  const access: WriteAccess = { folder: '', enforced: false, readOnly: false };
   /** Impact is read inside Evidence. It keeps its inputs while the person is back on the page. */
   const [evidenceImpact, setEvidenceImpact] = useState<'shown' | 'hidden'>();
   const [filesOpen, openFiles] = useState(false);
@@ -216,9 +192,9 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       setFileView(undefined);
       setUnindexed(undefined);
       setFindingFolders(false);
-      setOutgoing(undefined);
-      showContext(initialContextView);setOverLimit(undefined);
-      setCaseActivity(undefined);setTurnReport(undefined);setEvidenceImpact(undefined);
+
+      showContext(initialContextView);
+      setCaseActivity(undefined);setEvidenceImpact(undefined);
     };
     reset();
     return onSessionChange(() => {
@@ -238,32 +214,21 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     if (!contextFocus) return;
     (contextFocus.key && contextEntries.current.get(contextFocus.key) || contextHeading.current)?.focus();
   }, [contextFocus]);
-  // The measure was of another list.
-  useLayoutEffect(() => { setOverLimit(shown => shown && { ...shown, changed: true }); }, [props.items]);
   // A page opened from the menu, from a link or with Back starts on that page, not in a review of it.
   useLayoutEffect(() => {
-    setOutgoing(undefined);showReview(false);
+    showReview(false);
     const hash = window.location.hash;
     setFacts(current === 'activity' && [WORKBENCH_REVIEW_ANCHOR, '#review/impact', '#review/tests'].includes(hash));
     setImpactMode(reviewMode(hash));
   }, [route]);
   useLayoutEffect(() => {
-    const open = Boolean(outgoing && route.area === 'workbench' && !props.setup);
-    if (open && !wasReviewing.current) headingRef.current?.focus();
-    wasReviewing.current = open;
-  }, [outgoing, route.area, props.setup]);
-  useLayoutEffect(() => {
-    if (!focusAfterReview) return;
-    searchBox.current?.focus();
-  }, [focusAfterReview]);
-  useLayoutEffect(() => {
     if (!props.focusSearch) return;
-    setOutgoing(undefined);
+
     searchBox.current?.focus();
     searchBox.current?.select();
   }, [props.focusSearch]);
   function toSearch(tree?: TreeSearch) {
-    setOutgoing(undefined);
+
     props.navigate('search');
     if (tree) issue({ sequence: ++sequence.current, tree });
   }
@@ -272,7 +237,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     const key = reviewKey(next), previous = reviewHistory[key];
     const selected = next.kind === 'editorial' && previous?.kind === 'editorial' && previous.step === 'decision' ? previous : next;
     retainReview(prior => ({ ...prior, [key]: selected }));
-    setOutgoing(undefined);setReview(selected);showReview(true);
+    setReview(selected);showReview(true);
   }
   function findDecisions() {
     setRecordType(previous => ({ type: 'decision', sequence: (previous?.sequence ?? 0) + 1 }));
@@ -319,7 +284,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   }
   const setRemoved = (item: ContextItem, removed: boolean): ContextItem => ({ ...item, evidence: { ...item.evidence, removed } });
   function toContext(key?: string) {
-    setOutgoing(undefined);
+
     props.navigate('context');
     focusContext({ key });
   }
@@ -643,52 +608,13 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   }, { directFiles: true });
   const valid = project.revision !== null && project.state !== 'unindexed';
   const inWorkbench = route.area === 'workbench' && !props.setup;
-  const showingOutgoing = Boolean(inWorkbench && outgoing && outgoing.preview.outcome.status === 'ready');
-  const shown = review && reviewShown && inWorkbench && !showingOutgoing && reviewPage(review) === current ? review : undefined;
+  const shown = review && reviewShown && inWorkbench && reviewPage(review) === current ? review : undefined;
   const reviewing = shown?.kind === 'run' ? runLabels[shown.flow] : shown?.kind === 'editorial' ? reviewLabels(shown.flow,shown.step) : undefined;
   const owner = shown?.kind === 'editorial' && reviewOwner ? reviewOwner : undefined;
   const ownerName = shown?.kind === 'editorial' && shown.flow === 'architecture' && shown.step === 'decision' ? owner?.split(' · ')[0].trim() : undefined;
-  /** What fills the page beside the conversation. A preview opens only over the place where it was asked for. */
-  const place = JSON.stringify([route, !!props.setup, shown?.kind, reviewing]);
-  const title = props.setup ? 'Add a folder' : props.other?.title ?? (showingOutgoing ? 'Review outgoing message'
-    : shown?.kind === 'case' ? 'Review a witnessed test case'
+  const title = props.setup ? 'Add a folder' : props.other?.title ?? (shown?.kind === 'case' ? 'Review a witnessed test case'
     : reviewing ? reviewing.page + (ownerName ? ' for ' + ownerName : '') : pageTitle(current));
-  const plain = inWorkbench && !showingOutgoing && !shown;
-  const outgoingView = showingOutgoing && outgoing && outgoing.preview.outcome.status === 'ready' ? (() => {
-    const { preview } = outgoing;
-    if (preview.outcome.status !== 'ready') return null;
-    const { receipt, attachment_utf8 } = preview.outcome;
-    const byId = new Map(outgoing.items.map(item => [item.evidence.id, item]));
-    const { excerpts, omissions, attached } = reviewRows({
-      attachment: attachment_utf8, included: receipt.included_item_ids, omissions: receipt.omissions, warnings: preview.evidence_warnings,
-      items: outgoing.items, live: props.items, source: sourceName,
-      restore: item => updateItem(setRemoved(item, false)),
-    });
-    return workbench.Review({
-      stale: outgoing.stale,
-      message: outgoing.prompt,
-      history: outgoing.history.map(row => ({ role: row.entry.role === 'user' ? 'You' : 'Assistant', text: row.entry.text })),
-      scoringLines: contextScoringLines(preview.screen_context_scoring, id => byId.get(id)?.title),
-      bytes: receipt.attachment_bytes,
-      budget: receipt.attachment_budget_bytes,
-      excerpts: foldersCheck ? excerpts.map(row => ({ ...row, text: withheldReason({ withheld: 'project' }) })) : excerpts,
-      prepared: attached || foldersCheck ? undefined : attachment_utf8,
-      omissions,
-      details: <details>
-        <summary>Details</summary>
-        <dl class="reviewed">
-          <dt>Packet ID</dt><dd><code>{receipt.packet_id}</code></dd>
-          <dt>Digest</dt><dd><code>{receipt.packet_sha256}</code></dd>
-          <dt>Draft revision</dt><dd><code>{receipt.draft_revision}</code></dd>
-          {attached?.map((row, at) => row.revision && <Fragment key={at}><dt>{row.title}</dt><dd>{indexedVersion(row.revision)}</dd></Fragment>)}
-        </dl>
-        {outgoing.instruction ? <><h3>Outgoing instructions</h3><pre>{outgoing.instruction.text}</pre></> : null}
-        {!foldersCheck && workbenchPresentation.TechnicalDetails({ value: preview, filename: 'airk-outgoing-preview.json', label: 'Prepared message as JSON' })}
-      </details>,
-      editSelection: () => { showContext(initialContextView); toContext(); },
-      back: () => { toSearch(); setFocusAfterReview(n => n + 1); },
-    });
-  })() : null;
+  const plain = inWorkbench && !shown;
   const unindexedBanner = unindexed ? (
     unindexed.loading
       ? workbench.Notice('Looking for unindexed folders in ' + unindexed.workspace + '…', <button type="button" class="wk-link" onClick={closeUnindexed}>Close</button>)
@@ -839,7 +765,7 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
   }
   const contextPage = workbench.ContextPage({
     items: shownItems, view: contextView, show: showContext, attached, attach: setAttached, limit: 4096,
-    over: overLimit, closeOver: () => setOverLimit(undefined), source: sourceName,
+    closeOver: () => showContext(initialContextView), source: sourceName,
     open: item => {
       const { origin, lines } = item.evidence;
       if ('index_id' in origin) openCited('context', { path: origin.source_relative_path, indexedPath: item.indexedPath ?? origin.source_relative_path, origin, hash: item.sourceHash }, lines ?? undefined);
@@ -865,17 +791,17 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
     headingRef: node => { contextHeading.current = node; },
     itemRef: (key, node) => { if (node) contextEntries.current.set(key, node); else contextEntries.current.delete(key); },
   });
-  // The keys keep the search and its results when the page beside them in the document changes.
+  // The keys keep the Search results while another page is shown.
   const work = <>
     {props.setup}
     {!props.setup && props.other && <Fragment key="other">{props.other.content}</Fragment>}
     {valid ? <Fragment key="project">
-      {outgoingView}
       {Object.entries(reviewHistory).map(([key, form]) => <div class="wk-review-work" key={key} hidden={shown !== form}>
         {form.kind === 'run' && <RunEvidenceReview flow={form.flow} project={project} items={admittedReviewItems(project, shownItems)}
-          report={turnReport?.scope===props.scopeKey?turnReport:undefined} openRecord={openSavedRecord} add={showSource} update={updateItem} search={()=>toSearch()}/>}
-        {form.kind === 'case' && <CaseReview active={shown === form} project={project} items={admittedReviewItems(project, shownItems)} search={()=>toSearch()}
-          report={setCaseActivity} openRecord={openSavedRecord} findDecisions={findDecisions} add={showSource} update={updateItem}/>}
+          openRecord={openSavedRecord} add={showSource} update={updateItem} search={()=>toSearch()}/>}
+        {form.kind === 'case' && <><CaseReview active={shown === form} project={project} items={admittedReviewItems(project, shownItems)} search={()=>toSearch()}
+          report={setCaseActivity} openRecord={openSavedRecord} findDecisions={findDecisions} add={showSource} update={updateItem}/>
+          {shown === form && caseActivity}</>}
         {form.kind === 'editorial' && <EditorialReview project={project} flow={form.flow} step={form.step}
           ownerChanged={setReviewOwner} openRecord={openSavedRecord} items={admittedReviewItems(project, shownItems)} update={updateItem} add={showSource} search={()=>toSearch()}
           next={()=>openReview({ ...form, step: 'decision' })}/>}
@@ -956,61 +882,22 @@ export function BrowserWorkbench(props: { scopeKey: string; project: KnownSpace;
       <AddFolderCard project={project.name} add={()=>props.showIndexes()} manage={()=>props.navigate('management')}/>
     </>}
   </>;
-  const beside = route.area === 'workbench' && (valid || project.state === 'unindexed');
-  useLayoutEffect(() => {
-    if (!waiting.permission) return;
-    moveFocus.current = document.activeElement === chat.current;
-    setCollapsed(false);
-  }, [waiting.permission]);
-  useLayoutEffect(() => {
-    if (!moveFocus.current) return;
-    moveFocus.current = false;
-    if (collapsed) chat.current?.focus();
-    else pane.current?.querySelector<HTMLElement>('.wk-agent-heading button')?.focus();
-  }, [collapsed]);
-  const earlierConversation = route.area === 'workbench' && route.view === 'compose' && Boolean(route.record);
-  const pageNotice = (props.notice || earlierConversation || notAdded.length) ? <>
+  const pageNotice = (props.notice || notAdded.length) ? <>
     {props.notice}
     {notAdded.map(text => <Fragment key={text}>{workbench.Notice(<span role="alert">{text}</span>,
       <button type="button" class="wk-link" onClick={() => setNotAdded(prior => prior.filter(row => row !== text))}>Close</button>)}</Fragment>)}
-    {earlierConversation && workbench.Notice(
-      'This conversation was not saved in this browser. Records has what AIRK kept of it.',
-      <a href={workbenchPath(project.id, 'records')} onClick={event => {
-        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        setOutgoing(undefined);
-        props.navigate('records');
-      }}>Open Records</a>,
-    )}
   </> : undefined;
   return <>{workbench.Page({
-    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, headingRef: node => { headingRef.current = node; }, notice: pageNotice,
-    current: showingOutgoing ? 'context' : current,
+    project: props.projectMenu, folders: props.folders, title, mainRef: props.mainRef, notice: pageNotice,
+    current,
     counts: { context: props.items.filter(item=>!item.evidence.removed).length },
     link: id => workbenchPath(project.id, id),
-    navigate: id => { setOutgoing(undefined); props.navigate(id); },
+    navigate: props.navigate,
     files: <><button type="button" data-help-action="browse-files" aria-expanded={filesOpen} onClick={()=>openFiles(!filesOpen)}>{filesOpen ? 'Hide files' : 'Browse files'}</button>
       {filesOpen && workbench.Tree(tree)}
       {filesOpen && <button type="button" class="wk-find-folders" data-help-action="find-unindexed-folders" onClick={() => setFindingFolders(true)}>Find unindexed folders…</button>}
       {filesOpen && watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,
-    work, beside,
-    collapsed: beside && collapsed ? <span class="chat-closed"><button type="button" ref={chat} onClick={() => collapse(false)}>
-      {(waiting.permission || waiting.draft) && <span class="dot" />}{waiting.permission ? 'Chat · permission requested' : waiting.draft ? 'Chat · draft' : 'Chat'}</button></span> : undefined,
-    conversation: <div ref={pane} hidden={!beside || collapsed}><BrowserComposer key="current" choice={props.conversationChoice}
-      retainedTurn={props.retainedTurn} onTurn={props.onTurn}
-      reportTurn={setTurnReport} caseActivity={shown?.kind==='case' ? caseActivity : undefined}
-      reviewSummary={owner && shown?.kind === 'editorial' ? (shown.flow==='architecture'?'Decision owner · ':'Evidence note · ')+owner : undefined}
-      collapse={() => collapse(true)} onWaiting={next => {
-        setWaiting({ draft: next.draft, permission: next.permission });
-        props.onWaiting?.({ message: next.message, items: next.items, runningAgent: next.runningAgent });
-      }}
-      attached={attached} onAttach={setAttached} viewEvidence={() => { showContext(initialContextView); toContext(); }}
-      openItem={key => { showContext(initialContextView); toContext(key); }}
-      onOverLimit={over => { setOverLimit(over); if (over) { showContext(initialContextView); toContext(); } }}
-      quiet={plain && current === 'context' && !fileView && workbench.contextOwnsPrimary(props.items, contextView)} scopeKey={props.scopeKey} project={project} reportAccess={setAccess}
-      reviewOpen={showingOutgoing} onReview={setOutgoing} shown={beside}
-      openAgents={()=>{window.open(browserPath({space:'service',area:'manage',view:'agents'}),'_blank','noopener');}} openProfiles={()=>props.open({space:project.id,area:'manage',view:'agent-settings'})}
-      place={place} visible={valid || project.state === 'unindexed'} items={props.items} shownItems={shownItems} foldersCheck={foldersCheck}/></div>,
+    work, beside: false,
   })}
   {findingFolders && <FolderPicker
     title="Find unindexed folders"

@@ -12,7 +12,7 @@ import { callProject } from '../api';
 import { body } from '../operations';
 import { catalogMoved, onCurrentSelection, refusalCode } from '../projectScope';
 import { composerIndexes, projectSelection } from '../projectSpace';
-import { composerApi } from '../composerApi';
+import { projectScopeIdentity } from '../projectWorkbenchReads';
 import { screenContextItem, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import type { KnownSpace } from '../recordBrowser';
 import { currentSession } from '../session';
@@ -183,14 +183,13 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             const method = body.searchCall(tool, args, 'full');
             const operation: ScreenOperation | undefined = review ? 'review_changes'
                 : covering ? 'covering_tests' : related ? 'related_code' : screen === 'map' ? 'session_map' : undefined;
-            const api = composerApi(project.id, callProject);
             const indexes = composerIndexes(project).map(index => index.id).sort();
             const answered = await onCurrentSelection(projectSelection(project, ids), async selection => {
-                const readScope = await api.scopeIdentity(selection);
+                const readScope = await projectScopeIdentity(project.id, selection);
                 if (!current()) return undefined;
                 const scope = operation && onContext && ids.every(id => indexes.includes(id))
                     ? JSON.stringify(indexes) === JSON.stringify(ids) ? readScope
-                        : await api.scopeIdentity({ ...projectSelection(project, indexes), expected_catalog_revision: selection.expected_catalog_revision }).catch(() => undefined)
+                        : await projectScopeIdentity(project.id, { ...projectSelection(project, indexes), expected_catalog_revision: selection.expected_catalog_revision }).catch(() => undefined)
                     : undefined;
                 if (!current()) return undefined;
                 const request = { selection, method };
@@ -200,7 +199,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
                     seen = { request, reply };
                     throw Error(code);
                 }
-                return { selection, readScope, scope, request, reply, after: screen === 'trail' ? await api.scopeIdentity(selection) : readScope };
+                return { selection, readScope, scope, request, reply, after: screen === 'trail' ? await projectScopeIdentity(project.id, selection) : readScope };
             });
             if (!answered || !current()) return;
             const { selection, readScope, scope, request, reply } = answered;

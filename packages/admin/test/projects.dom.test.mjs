@@ -25,6 +25,17 @@ const named = (scope, name) => `[...document.querySelectorAll(${JSON.stringify(s
 const button = name => named('main button', name);
 const control = name => named('main button, main a', name);
 const menu = name => named('nav button', name);
+const otherSearch = `window.otherTab.document.querySelector('input[type="search"][aria-label="Search this project"]')`;
+const otherTabText = 'window.otherTab.document.body.innerText';
+
+async function enterOtherQuery(browser, query) {
+  await browser.evaluate(`(() => {
+    const field = ${otherSearch};
+    field.value = ${JSON.stringify(query)};
+    field.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
+  })()`);
+}
+
 test('browser sign-out stays open after lost or refused replies and ends only after confirmation', options, async t => {
   const seen = [];
   let dropReply = false;
@@ -45,19 +56,13 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       userGesture: true, returnByValue: true,
     });
     assert.equal(opened.result.value, true);
-    const otherTabText = 'window.otherTab.document.body.innerText';
-    await see(otherTabText + '.includes("Payout demo")');
-    const draft = 'window.otherTab.document.querySelector("textarea[data-help-action=\\"message\\"]")';
-    await see('!!' + draft);
-    await browser.evaluate(`(() => {
-      const field = ${draft};
-      field.value = 'Unsent project message';
-      field.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
-      window.oldSignOut = Date.now();
-    })()`);
+    const query = 'payout date';
+    await see(otherSearch + ' && !' + otherSearch + '.disabled');
+    await enterOtherQuery(browser, query);
+    await see(otherSearch + '?.value === ' + JSON.stringify(query));
+    await browser.evaluate('window.oldSignOut = Date.now()');
     assert.equal(await browser.evaluate('document.querySelector("#browser-sign-out-note").innerText'),
-      'Signing out ends access in every AIRK tab in this browser and clears unsent messages. Run airk open to open AIRK again. '
-      + 'An agent that is already working keeps running. Answer its permission questions or stop it before you sign out.');
+      'Signing out ends access in every AIRK tab in this browser. Run airk open to open AIRK again.');
     const unconfirmed = () => see('document.querySelector("#browser-sign-out-note [role=alert]")?.innerText.includes("could not confirm sign-out")');
     dropReply = true;
     await press(signOut);
@@ -66,6 +71,7 @@ test('browser sign-out stays open after lost or refused replies and ends only af
     // The handler is idempotent. Count the next two explicitly held requests.
     const lostAttempts = seen.length;
     assert.ok(lostAttempts >= 1);
+    assert.equal(await browser.evaluate(otherSearch + '?.value'), query);
     dropReply = false;
     for (const status of [403, 204]) {
       if (status === 204) {
@@ -83,15 +89,21 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       await see(signOut + '?.disabled && ' + signOut + '?.innerText.includes("Signing out")');
       assert.equal(await browser.evaluate('!!document.querySelector(\'main[aria-label="Admin workspace"]\')'), true);
       reply.writeHead(status).end();
-      if (status === 403) await unconfirmed();
+      if (status === 403) {
+        await unconfirmed();
+        assert.equal(await browser.evaluate(otherSearch + '?.value'), query);
+      }
     }
     await see(shows('You signed out'));
     await see(otherTabText + '.includes("You signed out")');
-    assert.equal(await browser.evaluate(otherTabText + '.includes("Payout demo") || !!' + draft), false);
+    assert.equal(await browser.evaluate(otherSearch + ' === null'), true);
+    assert.equal(await browser.evaluate(otherTabText + '.includes("Payout demo")'), false);
     // Reload stands in for a freshly authenticated tab. The fixture starts it with a valid session.
     await browser.evaluate('window.otherTab.location.reload(); true');
-    await see(otherTabText + '.includes("Payout demo") && !!' + draft);
-    assert.equal(await browser.evaluate(draft + '.value'), '');
+    await see(otherTabText + '.includes("Payout demo") && ' + otherSearch + '?.value === ""');
+    const newQuery = 'export settings';
+    await enterOtherQuery(browser, newQuery);
+    await see(otherSearch + '?.value === ' + JSON.stringify(newQuery));
     await browser.evaluate(`new Promise(resolve => {
       const name = 'airk-browser-sign-out';
       const sender = new BroadcastChannel(name);
@@ -100,6 +112,7 @@ test('browser sign-out stays open after lost or refused replies and ends only af
       sender.postMessage({ kind: 'signed_out', startedAt: window.oldSignOut });
     })`);
     assert.equal(await browser.evaluate(otherTabText + '.includes("Payout demo")'), true);
+    assert.equal(await browser.evaluate(otherSearch + '?.value'), newQuery);
     const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
     const scenes = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
     if (directory && (!scenes || scenes.includes('gate-signout'))) {
@@ -114,7 +127,7 @@ test('browser sign-out stays open after lost or refused replies and ends only af
   }
 });
 
-test('a Workbench tab that misses sign-out clears its draft at the next refused request', options, async () => {
+test('a Workbench tab that misses sign-out clears its Search at the next refused request', options, async () => {
   let signedOut = false;
   let refused = 0;
   const fixture = await projectShellFixture(files, {
@@ -136,23 +149,19 @@ test('a Workbench tab that misses sign-out clears its draft at the next refused 
       userGesture: true, returnByValue: true,
     });
     assert.equal(opened.result.value, true);
-    const draft = 'window.otherTab.document.querySelector("textarea[data-help-action=\\"message\\"]")';
-    const otherTabTextForMissedLogout = 'window.otherTab.document.body.innerText';
-    await see('!!' + draft);
-    await browser.evaluate(`(() => {
-      const draft = ${draft};
-      draft.value = 'Unsent message in an idle tab';
-      draft.dispatchEvent(new window.otherTab.Event('input', { bubbles: true }));
-      BroadcastChannel.prototype.postMessage = () => {};
-    })()`);
+    const query = 'local receipt';
+    await see(otherSearch + ' && !' + otherSearch + '.disabled');
+    await enterOtherQuery(browser, query);
+    await see(otherSearch + '?.value === ' + JSON.stringify(query));
+    await browser.evaluate('BroadcastChannel.prototype.postMessage = () => {}');
     await press('document.querySelector(".sign-out")');
     await see(shows('You signed out'));
-    assert.equal(await browser.evaluate(draft + '.value'), 'Unsent message in an idle tab');
+    assert.equal(await browser.evaluate(otherSearch + '?.value'), query);
     await browser.evaluate(`window.otherTab.dispatchEvent(
       new window.otherTab.PageTransitionEvent('pageshow', { persisted: true }))`);
-    await see('!' + draft);
+    await see(otherSearch + ' === null');
     assert.ok(refused > 0);
-    assert.equal(await browser.evaluate(otherTabTextForMissedLogout + '.includes("Payout demo")'), false);
+    assert.equal(await browser.evaluate(otherTabText + '.includes("Payout demo")'), false);
   } finally {
     try { await browser?.close(); } finally { await fixture.close(); }
   }

@@ -49,7 +49,7 @@ async function start(): Promise<void> {
     || route.space === 'service' && from !== null && projectId(from)
   );
   const anchor = searchAnchor || evidenceAnchor || workspaceAnchor || jobsAnchor || onceAnchor || managementAnchor ? hash : '';
-  const address = path + anchor;
+  const address = browserPath(route) + anchor;
   if (pathname + search + hash !== address) window.history.replaceState(null, '', address);
   root.className = '';
   root.replaceChildren();

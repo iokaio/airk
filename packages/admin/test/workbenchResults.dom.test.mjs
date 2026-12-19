@@ -7,7 +7,7 @@ import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { describe, indexes, project, query as fixtureQuery, respond, settlement, worksheet } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { projectBase } from './projectShellFixture.mjs';
-import { MENU_ENTRY, MESSAGE_BOX, NAME_OF, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
+import { MENU_ENTRY, NAME_OF, SEARCH_BOX, withWorkbench } from './workbenchFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 90_000 };
 const searchPage = projectBase + '/workbench/search';
@@ -54,8 +54,7 @@ function service({ search = passages, read = (_request, reply) => reply } = {}) 
   } };
 }
 
-// The conversation has its own buttons, so these look only at the search beside it.
-const WORK = `[...document.querySelectorAll('main *')].filter(node => node.checkVisibility() && !node.closest('[aria-label="Agent conversation"]'))`;
+const WORK = `[...document.querySelectorAll('main *')].filter(node => node.checkVisibility())`;
 const BUTTON = name => `(${WORK}.find(node => node.matches('button') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
 const MENU = name => `(${WORK}.find(node => node.matches('select') && ${NAME_OF}(node) === ${JSON.stringify(name)}))`;
 const ROWS = `([...document.querySelectorAll('main ul[aria-label="Search results"] > li')].filter(node => node.checkVisibility()))`;
@@ -89,7 +88,6 @@ test('Search starts with one box and asks for passages, and the page stays usabl
     await user.key('Enter');
     await user.see(SAYS('Searching 2 indexes…'));
     assert.equal(await browser.evaluate(`${BUTTON('Searching…')}.disabled`), true);
-    await user.type(MESSAGE_BOX, 'While I wait');
     await user.press(MENU_ENTRY('Records'));
     await user.see(`location.pathname.endsWith('/workbench/records')`);
     await user.press(MENU_ENTRY('Search'));
@@ -516,15 +514,16 @@ test('the keyboard comes back to the control after a slow open or add, unless th
       gate.resolve();
       await user.see(`${IN_ROW(4, '✓ In context · Remove')} && ${focused(IN_ROW(4, '✓ In context · Remove'))}`);
 
-      // The person writes a message meanwhile, and the answers do not take the keyboard away.
+      // The person moves to Search while each response is pending.
       for (const [at, control, reply, shown] of [
         [6, file(6), gone, 'Could not open this passage.'], [8, '+ Add to context', gone, 'Could not add this passage.'], [10, file(10), undefined, 'Indexed passage'],
       ]) {
         await start(IN_ROW(at, control));
-        await user.type(MESSAGE_BOX, 'Meanwhile');
+        await user.press(SEARCH_BOX);
+        await user.see(focused(SEARCH_BOX));
         gate.resolve(reply);
         await user.see(`${ROW_TEXT(at)}.includes(${JSON.stringify(shown)})`);
-        assert.equal(await browser.evaluate(focused(MESSAGE_BOX)), true, shown);
+        assert.equal(await browser.evaluate(focused(SEARCH_BOX)), true, shown);
       }
     }, answer);
   } finally { gate?.resolve(); }

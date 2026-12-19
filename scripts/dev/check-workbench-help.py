@@ -59,14 +59,22 @@ def admitted_browser_views(root):
     return set(views)
 
 
-def browser_route_errors(admitted, bound, pending):
+def browser_route_errors(admitted, bound, pending, aliases=()):
     bound = set(bound)
+    alias_pairs = [alias.split("/", 1) for alias in aliases]
+    alias_sources = {source for source, _ in alias_pairs}
     pending_screens = [row for row in pending if row["kind"] == "browser_screen"]
     pending = {row["id"] for row in pending_screens}
     return [
         *(f"Bound browser screen is not natively admitted: {view}" for view in sorted(bound - admitted)),
         *(f"Admitted Workbench view needs a browser screen or pending row: {view}"
-          for view in sorted(admitted - bound - pending)),
+          for view in sorted(admitted - bound - pending - alias_sources)),
+        *(f"Browser alias is not natively admitted: {source}" for source in sorted(alias_sources - admitted)),
+        *(f"Browser alias is also a screen or pending: {source}" for source in sorted(alias_sources & (bound | pending))),
+        *(f"Browser alias has no bound destination: {source}/{target}"
+          for source, target in sorted(alias_pairs) if target not in bound),
+        *(f"Duplicate browser alias: {source}"
+          for source, count in sorted(Counter(source for source, _ in alias_pairs).items()) if count > 1),
         *(f"Pending browser screen is already bound: {view}" for view in sorted(pending & bound)),
         *(f"Pending browser screen is not natively admitted: {view}" for view in sorted(pending - admitted)),
         *(f"Pending browser screen must be owned by WP-16: {row['id']}"
@@ -117,6 +125,10 @@ def production_roster(root, native):
     browser_routes = "packages/admin/src/browserRoutes.ts"
     screen_types = source_matches(root, browser_routes, r"area: 'workbench'; view: ([^;}\n]+)")
     browser_screens = re.findall(r"'([^']+)'", " ".join(screen_types))
+    route_source = (root / browser_routes).read_text(encoding="utf-8")
+    browser_aliases = [f"{source}/{target}" for source, target in re.findall(
+        r"^  if \(view === '([a-z-]+)'[^\n]+\) return \{ space, area, view: '([a-z-]+)' \};$",
+        route_source, flags=re.MULTILINE)]
     manage_types, = source_matches(root, browser_routes, r"MANAGE_VIEWS = \[([\s\S]+?)\] as const;")
     browser_manage = re.findall(r"'([^']+)'", manage_types)
     project_events, = source_matches(root, browser_contract, r'if rest == "(events)" \{')
@@ -164,7 +176,7 @@ def production_roster(root, native):
         "management_operation": management_operations, "management_action": management_actions,
         "host_request": host, "record_class": records, "record_read": read_schemas,
         "record_owner": record_owner, "browser_route": event_routes, "browser_event": browser_events,
-        "browser_screen": browser_screens, "browser_management": browser_manage,
+        "browser_screen": browser_screens, "browser_alias": browser_aliases, "browser_management": browser_manage,
         "browser_action": sorted(set(browser_actions)), "browser_menu": browser_menu,
         "browser_operation": sorted(set(browser_ops)), "mcp_tool": public_mcp, "cli_command": cli,
     }
@@ -229,7 +241,7 @@ def run_check(root, require_complete=False):
     anchors = renderer.Markdown(manifest["topics"]).anchors
     production = production_roster(root, native)
     errors = browser_route_errors(admitted_browser_views(root), production["browser_screen"],
-                                  fixture["pending"])
+                                  fixture["pending"], production["browser_alias"])
     errors += compare_coverage(fixture["expected"], fixture["pending"], production,
                                manifest, native, anchors, fixture["gaps"])
     for topic, expected in fixture["instruction_sections"].items():

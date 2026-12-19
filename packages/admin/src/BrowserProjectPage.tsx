@@ -6,10 +6,7 @@ import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRAR
 import { useBrowserFeedback } from './BrowserFeedback';
 import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
-import type { BrowserConversationChoice, HeldBrowserTurn } from './BrowserComposer';
-import type { WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
-import { turnSettled } from './composeEvents';
-import { unsettledSaveLine, waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProjectScope, lastObservedIndexing, listProjects, projectHolds, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
 import { adoptProject, holdProject, PROJECT_UNCONFIRMED, projectChanges, projectScopeKey, type ProjectCheck } from './projectScope';
 import { contextItems, contextScopeNotice, type ContextChange } from '../../ui/src/workbench/contextList';
@@ -57,53 +54,6 @@ async function locationStamps(project: KnownSpace) {
   return result;
 }
 
-function PreviousTurn({ turn }: { turn: HeldBrowserTurn }): JSX.Element {
-  const [snapshot, setSnapshot] = useState<WorkbenchTurnSnapshot>();
-  const [stopping, setStopping] = useState(false);
-  const [problem, setProblem] = useState('');
-  const observed = useRef(0);
-  const settled = turnSettled(snapshot);
-
-  useEffect(() => {
-    if (settled) return;
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined;
-    async function check() {
-      const ticket = ++observed.current;
-      try {
-        const result = await turn.api.read(turn.address);
-        if (!live) return;
-        if (ticket === observed.current) setSnapshot(previous => turnSettled(previous) ? previous : result.turn);
-        if (!turnSettled(result.turn)) timer = setTimeout(() => void check(), 1000);
-      } catch {
-        if (live && ticket === observed.current) setProblem('AIRK could not check the previous turn.');
-      }
-    }
-    void check();
-    return () => { live = false; clearTimeout(timer); };
-  }, [turn, settled]);
-
-  async function stop() {
-    if (stopping) return;
-    setStopping(true);
-    setProblem('');
-    const ticket = ++observed.current;
-    try {
-      const result = await turn.api.stop(turn.address);
-      if (ticket === observed.current || turnSettled(result.turn)) setSnapshot(result.turn);
-    } catch {
-      setProblem('Stop could not be confirmed. Press Stop previous turn again.');
-    } finally {
-      setStopping(false);
-    }
-  }
-
-  const text = settled
-    ? (snapshot?.terminal_kind === 'cancelled' ? 'The turn in ' + turn.projectName + ' stopped.' : 'The turn in ' + turn.projectName + ' ended.')
-    : turn.agent + ' is still working in ' + turn.projectName + '.';
-  return <>{workbench.Notice(<span role="status">{text}{problem && !settled ? ' ' + problem : ''}</span>, settled ? undefined :
-    <button type="button" disabled={stopping || snapshot?.stop_status === 'stopping' && !problem} onClick={() => void stop()}>Stop previous turn</button>)}</>;
-}
-
 export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element {
   const [route, setRoute] = useState(() => currentPage(props.route));
   const [items, setItems] = useState<ContextItem[]>([]);
@@ -131,28 +81,14 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const returning = useRef<SwitchTarget>();
   const approvedHistory = useRef<number>();
   const latest = useRef<{ projects: KnownProject[]; pending: boolean }>({ projects: [], pending: false });
-  const [waiting, setWaiting] = useState<{ message: boolean; items: number; runningAgent?: string }>({ message: false, items: 0 });
-  const [turns, setTurns] = useState<Record<string, HeldBrowserTurn>>({});
-  function retainTurn(project: string, turn: HeldBrowserTurn, running: boolean) {
-    setTurns(previous => {
-      if (running) return previous[project] === turn ? previous : { ...previous, [project]: turn };
-      if (previous[project] !== turn) return previous;
-      const next = { ...previous };
-      delete next[project];
-      return next;
-    });
-  }
   const [saves, setSaves] = useState(0);
-  latest.current = { projects: projectList.projects, pending: !!(waiting.runningAgent || waiting.message || waiting.items || saves) };
+  latest.current = { projects: projectList.projects, pending: items.some(item => !item.evidence.removed) || saves > 0 };
   useEffect(() => watchUnsettledSaves(setSaves), []);
-  const waitingRef = useRef(waiting);
-  waitingRef.current = waiting;
   const [logBookmark, setLogBookmark] = useState<{ index?: string; job?: string; seq: number }>({ seq: 0 });
   const [help, setHelp] = useState(() => ({ params: managementBookmarkParams('help', window.location.hash), seq: 0 }));
   const [report, setReport] = useState(() => managementBookmarkParams('help', window.location.hash).get('report') === '1');
   const sequence = useRef(0);
   const lastScope = useRef<string>();
-  const conversationChoice = useRef<BrowserConversationChoice>();
   /** The project on view. It stays the same object while its folders are the same, and then only its revision and names change. */
   const held = useRef<KnownSpace>(), release = useRef<() => void>();
   const [, redraw] = useState(0);
@@ -169,11 +105,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     else if (session?.kind === 'browser') setSignedOut(false);
     lastScope.current = undefined;
     held.current = undefined;
-    if (!session) {
-      conversationChoice.current = undefined;
-      setTurns({});
-    }
-    setWaiting({ message: false, items: 0 });
     removedAt.current.clear();
     changeItems([]);
     setRemovedNotice('');
@@ -203,7 +134,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (!removed) gone[place === undefined ? 'screens' : place === 'file_gone' ? 'paths' : 'folders']++;
       return false;
     }));
-    setRemovedNotice(contextScopeNotice('project', gone, waitingRef.current.message, projectChanges(before, project)));
+    setRemovedNotice(contextScopeNotice('project', gone, false, projectChanges(before, project)));
   }
   /**
    * Reads the project and takes it into the page. The newest read counts, and an earlier one ends as that one does.
@@ -409,8 +340,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   };
 
   const space = route.space;
-  const previousTurns = Object.entries(turns).filter(([id]) => id !== space).map(([id, turn]) =>
-    <PreviousTurn key={id + '/' + turn.address.click_id} turn={turn} />);
   const project = observation?.id === space && observation.state !== 'not_found' ? observation : undefined;
   const [indexing, setIndexing] = useState<{ project: KnownSpace; at?: number; failed?: boolean }>();
   const [indexingAttempt, checkIndexing] = useState(0);
@@ -433,11 +362,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const hidden = items.some(item => !item.evidence.removed);
   const reloadProject = <button type="button" class="secondary" onClick={readAgain}>{hidden || problem === PROJECT_UNCONFIRMED ? 'Check again' : 'Reload project'}</button>;
   const switchHref = switchTarget ? workbenchPath(switchTarget.id, 'search') : '';
-  const waitingText = switchTarget && project ? (
-    waiting.runningAgent
-      ? [saves && unsettledSaveLine(saves, project.name), `${waiting.runningAgent} is still working in ${project.name}. Its answer will not show in ${switchTarget.name}.`].filter(Boolean).join(' ')
-      : waitingDraftLine({ message: waiting.message, items: waiting.items, saves, project: project.name, next: switchTarget.name })
-  ) : undefined;
+  const waitingText = switchTarget && project ? waitingDraftLine({
+    message: false, items: items.filter(item => !item.evidence.removed).length, saves,
+    project: project.name, next: switchTarget.name,
+  }) : undefined;
   const scopeNotice = project && (problem || project.state === 'partial' || changed || project.truncated || removedNotice || (switchTarget && waitingText)) ? <>
           {switchTarget && waitingText && workbench.Notice(
             waitingText,
@@ -449,7 +377,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
                   window.history.go(switchTarget.historyOffset);
                 } else openPage({ space: switchTarget.id, area: 'workbench', view: 'search' });
               }}>
-                {waiting.runningAgent ? 'Switch anyway' : 'Switch and discard'}
+                Switch and discard
               </button>
               <button type="button" onClick={() => { setSwitchTarget(undefined); projectSelect.current?.focus(); }}>
                 Stay here
@@ -594,11 +522,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     <p>Run <code>airk open</code> to open AIRK again.</p>
   </main>;
   if (project) {
-    return <BrowserWorkbench key={project.id} conversationChoice={conversationChoice} scopeKey={lastScope.current!} refreshed={refreshed}
-      notice={previousTurns.length ? <>{scopeNotice}{previousTurns}</> : scopeNotice} route={route} project={project} items={items}
-      retainedTurn={turns[project.id]} onTurn={(turn, running) => retainTurn(project.id, turn, running)}
+    return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} refreshed={refreshed}
+      notice={scopeNotice} route={route} project={project} items={items}
       projectMenu={menu(project.name)} folders={folders} other={other} setup={setupView} focusSearch={focusSearch} mainRef={mainRef}
-      onWaiting={setWaiting} foldersCheck={foldersCheck}
+      foldersCheck={foldersCheck}
       onContext={keepExcerpt} updateItem={updateItem} forgetRemoved={forgetRemoved}
       removedSince={(key, asked) => (removedAt.current.get(key) ?? -1) > asked}
       open={openPage} navigate={navigate} showIndexes={chooseIndex} showExistingIndex={id => {
@@ -608,7 +535,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   return <>{workbench.Page({
     project: menu(missing || problem ? 'Project unavailable' : 'Loading…'), folders, current: workbenchDestination(route),
     title: other?.title ?? (missing ? 'Project not found' : WORKBENCH_DESTINATIONS.find(entry => entry.id === workbenchDestination(route))!.label), link: id => workbenchPath(space, id), navigate, beside: false, mainRef,
-    notice: <>{previousTurns}</>,
     work: other?.content ?? <section class="wk-card">
       {missing ? <p><a href={PROJECTS}>Choose a project</a></p>
         : problem ? <><p role="alert">{problem}</p>{reloadProject}</>

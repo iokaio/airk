@@ -363,7 +363,7 @@
     {"kind":"browser_menu","id":"help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
     {"kind":"browser_menu","id":"management","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"browser_menu","id":"records","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
-    {"kind":"browser_screen","id":"compose","topic":"workbench-conversation","section":"authorize-one-turn"},
+    {"kind":"browser_alias","id":"compose/search","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"browser_screen","id":"context","topic":"workbench-context","section":"add-or-pin-a-result"},
     {"kind":"browser_screen","id":"records","topic":"workbench-read-record","section":"check-record-access-and-provenance"}
   ],

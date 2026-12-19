@@ -27,7 +27,7 @@ const screens = [
   ['Selected index', 'ready', manage + 'index-library?index=', 'Projects using this index'],
   ['Folder defaults', 'ready', manage + 'agents#agents?view=workspaces', 'Management'],
   ...['manage/overview', 'manage/agents', 'manage/logs', 'manage/agent-settings', 'manage/index-library',
-    'workbench/search', 'workbench/records', 'workbench/compose']
+    'workbench/search', 'workbench/records']
     .map(view => ['Project ' + view, 'ready', projectBase + '/' + view, 'Payout demo']),
   ['Project not found', 'missing', projectBase + '/workbench/search', 'not found'],
   ['Project with no readable index', 'unindexed', projectBase + '/workbench/search', 'Payout demo'],

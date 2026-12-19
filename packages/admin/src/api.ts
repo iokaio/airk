@@ -5,7 +5,6 @@ import type { ApiResult } from '../../ui/src/apiPort';
 import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionLifetime';
 import { projectId, type Operation } from './operations';
 import { currentSession, dropSession, type BrowserSession, type Session } from './session';
-import type { ComposerOperation } from './composerApi';
 import { createPreparedMutations, preparationAdmissionRefused, preparationOf, preparationScope, preparedUnresolved, preparesMutation } from './preparedMutations';
 export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recoverPreparedResult } from './preparedMutations';
 
@@ -231,7 +230,8 @@ export async function observeBrowserScoring(): Promise<CallResult> {
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
-type ProjectOperation = 'project.describe' | 'search.call' | 'logs.project_recent' | 'workbench.record.details' | 'workbench.record.recipe' | 'workbench.record.disposition' | 'workbench.result.export' | 'workbench.feedback' | 'workbench.skills.list' | 'workbench.skills.change' | ComposerOperation;
+type ProjectOperation = 'project.describe' | 'search.call' | 'logs.project_recent' | 'workbench.record.details' | 'workbench.record.recipe' | 'workbench.record.disposition' | 'workbench.result.export' | 'workbench.feedback' | 'workbench.skills.list'
+  | 'workbench.capabilities' | 'workbench.scope' | 'workbench.permission.review';
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser' || !projectId(project)) return { kind: 'no_session' };
@@ -240,22 +240,6 @@ export async function callProject(project: string, operation: ProjectOperation, 
   if (session.space !== project && !checkingWorkbench) return { kind: 'no_session' };
   const result = await postBrowserForSession(session, '/admin/api/v1/spaces/' + project + '/call/' + operation, request);
   return currentSession() === session ? result : { kind: 'no_session' };
-}
-
-/** Retain authority only for this address, and only for read/Stop during the same login. */
-export function capturedBrowserTurn(project: string, address: import('../../contracts-gen/i3').BrowserTurnAddress): import('./composerApi').ComposerCall {
-  const original = currentSession();
-  const lifetime = original?.kind === 'browser' && original.space === project ? original.lifetime : undefined;
-  return async (requestedProject, operation, request) => {
-    const session = currentSession();
-    if (requestedProject !== project || !lifetime || session?.kind !== 'browser' || session.lifetime !== lifetime
-      || (operation !== 'workbench.turn.read' && operation !== 'workbench.turn.stop') || request !== address) {
-      return { kind: 'no_session' };
-    }
-    const result = await postBrowserForSession(session, '/admin/api/v1/spaces/' + project + '/call/' + operation, address);
-    const current = currentSession();
-    return current?.kind === 'browser' && current.lifetime === lifetime ? result : { kind: 'no_session' };
-  };
 }
 
 export async function exportRetainedResult(project: string | undefined, request: unknown): Promise<CallResult> {

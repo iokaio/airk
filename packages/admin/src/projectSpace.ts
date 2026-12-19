@@ -92,15 +92,6 @@ export function rememberProject(id: string): void {
   try { localStorage.setItem(LAST_PROJECT, id); } catch { /* The menu then opens the Projects page. */ }
 }
 
-const CONVERSATION = 'airk.browser.conversation';
-/** Whether this person keeps the agent conversation collapsed. Only this choice is stored. */
-export function conversationCollapsed(): boolean {
-  try { return localStorage.getItem(CONVERSATION) === 'collapsed'; } catch { return false; }
-}
-export function rememberConversation(collapsed: boolean): void {
-  try { localStorage.setItem(CONVERSATION, collapsed ? 'collapsed' : 'open'); } catch { /* The choice then lasts until the page is closed. */ }
-}
-
 export type KnownProject = { id: string; name: string };
 type ProjectCatalogIdentity = { namespace?: string; revision: number | null };
 

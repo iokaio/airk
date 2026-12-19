@@ -6,25 +6,23 @@ import test from 'node:test';
 import { captureScene } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { exporterText, indexes } from '../../ui/test/fixtures/workbenchSearch.mjs';
-import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, MESSAGE_BOX, NAME_OF, PANE_BUTTON, PANE_SAYS, SEARCH_BOX } from './workbenchFixture.mjs';
+import { MAIN_BUTTON, MAIN_HEADING, MENU_ENTRY, NAME_OF, SEARCH_BOX } from './workbenchFixture.mjs';
 import { addPassages, livingCatalog, turnService, withTurns } from './workbenchTurnFixture.mjs';
 
 const options = { skip: browserSkip, timeout: 120_000 };
-const message = 'Which row writes the date?';
 const MAIN_SAYS = text => `document.querySelector('main').innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`;
 const ROWS = `([...document.querySelectorAll('main ul[aria-label="Search results"] > li')].filter(node => node.checkVisibility()))`;
 const COUNT = number => `/\\b${number}$/.test(${MENU_ENTRY('Context')}?.innerText.trim() ?? '')`;
 const EDITED = 'a project was renamed or added elsewhere';
 const CHANGED = 'The folders of this project changed.';
 /** Nothing on the page speaks of a change, of a worker or of a code. */
-const QUIET = `!/changed|worker|unavailable|_[a-z]+_/i.test([...document.querySelectorAll('main [role=alert], main [role=status], main .wk-notice, #project-chat [role=alert]')]
+const QUIET = `!/changed|worker|unavailable|_[a-z]+_/i.test([...document.querySelectorAll('main [role=alert], main [role=status], main .wk-notice')]
   .filter(node => node.checkVisibility()).map(node => node.innerText).join(' '))`;
 
 for (const refuseRead of ['scoped_read_unavailable', 'catalog_revision_changed']) {
   test(`after a change to another project, search, open and add go on by themselves (${refuseRead})`, options, async () => {
     const catalog = livingCatalog(turnService(), { refuseRead });
     await withTurns(catalog.service, async ({ browser, user }) => {
-      await user.type(MESSAGE_BOX, message);
       await addPassages(user, ['Exporter']);
       const before = await browser.evaluate(`${ROWS}.length`);
 
@@ -41,7 +39,6 @@ for (const refuseRead of ['scoped_read_unavailable', 'catalog_revision_changed']
       await user.see(`${ROWS}.length >= 2 && !${MAIN_SAYS('Searching')}`);
       assert.equal(await browser.evaluate(QUIET), true);
       assert.equal(await browser.evaluate(COUNT(2)), true, 'the Context stays');
-      assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
       assert.equal(await browser.evaluate(`${SEARCH_BOX}.value.includes('payout')`), true);
     });
   });
@@ -64,46 +61,17 @@ test('several requests that another project stopped share one read of the projec
   });
 });
 
-test('a preview goes on after a change to another project, and a refused Send asks the person again', options, async () => {
-  const catalog = livingCatalog();
-  await withTurns(catalog.service, async ({ browser, user }) => {
-    await addPassages(user, ['Exporter']);
-    await user.type(MESSAGE_BOX, message);
-    catalog.otherProjectChanges();
-    await user.press(PANE_BUTTON('Preview outgoing turn'));
-    await user.see(`${MAIN_SAYS('Included evidence')} && ${PANE_BUTTON('Send')}?.disabled === false`);
-    assert.equal(await browser.evaluate(QUIET), true);
-
-    catalog.otherProjectChanges();
-    await user.press(PANE_BUTTON('Send'));
-    await user.see(PANE_SAYS('Nothing was sent. The list of projects in AIRK changed after the preview, and the folders of this project are the same. Check the new preview, then press Send.'));
-    await user.see(`${MAIN_SAYS('Included evidence')} && ${PANE_BUTTON('Send')}?.disabled === false`);
-    await captureScene(browser, 'browser-send-refused-other-project');
-    assert.equal(catalog.sent('workbench.admission.claim').length, 0, 'the refused Send was not repeated');
-    assert.equal(catalog.sent('workbench.prepare_turn').length, 2);
-    await user.press(PANE_BUTTON('Send'));
-    await user.see(PANE_SAYS('Responding'));
-    assert.equal(catalog.sent('workbench.admission.claim').length, 1);
-
-    // The turn keeps its activity after one more change.
-    catalog.otherProjectChanges();
-    await user.see(`!${PANE_SAYS('different scope')} && !${PANE_SAYS('Nothing was sent')}`);
-  });
-});
-
-test('a change to this project names what was added and removed, and keeps the message and the search words', options, async () => {
+test('a change to this project names what was added and removed, and keeps the search words', options, async () => {
   const catalog = livingCatalog();
   await withTurns(catalog.service, async ({ browser, user }) => {
     await addPassages(user, ['Exporter', 'Importer']);
-    await user.type(MESSAGE_BOX, message);
     Object.assign(catalog.state, { revision: 8, folders: indexes.slice(1, 3) });
     const searches = catalog.sent('airk_read_file').length;
     await user.press(`${ROWS}[0].querySelector('.wk-result-name, button')`);
-    await user.see(MAIN_SAYS(`${CHANGED} Added: Payments. Removed: Exporter. Your message was kept; 1 context item from the old folders was removed. Search again.`));
+    await user.see(MAIN_SAYS(`${CHANGED} Added: Payments. Removed: Exporter. 1 context item from the old folders was removed. Search again.`));
     await captureScene(browser, 'browser-project-changed');
     assert.equal(catalog.sent('airk_read_file').length, searches, 'the refused read was not repeated in the new folders');
     assert.equal(await browser.evaluate(COUNT(1)), true);
-    assert.equal(await browser.evaluate(`${MESSAGE_BOX}.value`), message);
     assert.equal(await browser.evaluate(`${SEARCH_BOX}.value.length > 0`), true);
     await user.choose(`[...document.querySelectorAll('main select')].find(node => ${NAME_OF}(node) === 'Scope')`, indexes[1].id);
     await user.press(SEARCH_BOX);
@@ -120,23 +88,6 @@ test('a smaller included folder is a change of this project, also when its folde
     await user.press(`${ROWS}[0].querySelector('.wk-result-name, button')`);
     await user.see(MAIN_SAYS(`${CHANGED} Changed: Exporter. 1 context item was removed because the project no longer includes its file. Search again.`));
     assert.equal(await browser.evaluate(COUNT(1)), true);
-  });
-});
-
-test('a preview on view closes when the folders of its project change, and nothing is sent', options, async () => {
-  const catalog = livingCatalog();
-  await withTurns(catalog.service, async ({ browser, user }) => {
-    await addPassages(user, ['Exporter', 'Importer']);
-    await user.type(MESSAGE_BOX, message);
-    await user.press(PANE_BUTTON('Preview outgoing turn'));
-    await user.see(`${MAIN_SAYS('Included evidence')} && ${PANE_BUTTON('Send')}?.disabled === false`);
-    Object.assign(catalog.state, { revision: 8, folders: indexes.slice(1, 2) });
-    await user.press(PANE_BUTTON('Send'));
-    await user.see(MAIN_SAYS(`${CHANGED} Removed: Exporter. Your message was kept; 1 context item from the old folders was removed.`));
-    await user.see(PANE_SAYS('The folders of this project changed. Preview again before you send.'));
-    assert.equal(await browser.evaluate(MAIN_SAYS('Included evidence')), false);
-    assert.equal(catalog.sent('workbench.admission.claim').length, 0);
-    assert.equal(catalog.sent('workbench.prepare_turn').length, 1, 'the page does not prepare a message for other folders by itself');
   });
 });
 

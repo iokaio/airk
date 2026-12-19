@@ -11,7 +11,7 @@ export type ManageView = typeof MANAGE_VIEWS[number];
 export type BrowserRoute =
   | { space: string; area: 'manage'; view: ManageView }
   | { space: string; area: 'workbench'; view: 'search' | 'evidence' | 'context' | 'activity' }
-  | { space: string; area: 'workbench'; view: 'compose' | 'records'; record?: string };
+  | { space: string; area: 'workbench'; view: 'records'; record?: string };
 
 export const LOCAL_SCORING_ANCHOR = '#local-scoring';
 export const WORKBENCH_REVIEW_ANCHOR = '#review/changes';
@@ -59,7 +59,9 @@ export function parseBrowserPath(path: string): BrowserRoute | undefined {
   }
   if (!projectId(space) || area !== 'workbench') return undefined;
   if ((view === 'search' || view === 'evidence' || view === 'context' || view === 'activity') && !record) return { space, area, view };
-  if ((view === 'compose' || view === 'records') && (record === undefined || recordId(record))) {
+  // Older conversation bookmarks open the current project Search page.
+  if (view === 'compose' && (record === undefined || recordId(record))) return { space, area, view: 'search' };
+  if (view === 'records' && (record === undefined || recordId(record))) {
     return { space, area, view, ...(record ? { record } : {}) };
   }
   return undefined;
