@@ -2,7 +2,7 @@
 
 **AIRK is a local, deterministic indexing and retrieval service.** It helps developers, architects and AI coding agents understand projects, find relevant evidence and discover what a change might affect. AIRK works without AI models, cloud services, accounts or subscriptions.
 
-This is the product plan for `feat/1.10-trim`, revised 18 December 2026 from the simplification proposal at `819d11d97`. [Decision 175](campaigns/workbench-v2/decisions.md) paused the 1.9.x repair campaign after the private 1.9.15 installer. The next internal installer is **1.9.201**. Each subsequent internal installer advances by one patch number, including corrections. **1.10.0** is the public release target. The three [distribution formats](#required-distributions) are mandatory. The screens, commands, tool changes and performance targets remain proposals. No 1.10 build or qualification is implied.
+This is the product plan for `feat/1.10-trim`, revised 19 December 2026 from the simplification proposal at `819d11d97`. [Decision 175](campaigns/workbench-v2/decisions.md) paused the 1.9.x repair campaign after the private 1.9.15 installer. The next internal installer is **1.9.201**. Each subsequent internal installer advances by one patch number, including corrections. **1.10.0** is the public release target. The three [distribution formats](#required-distributions) are mandatory. The screens, commands, tool changes and performance targets remain proposals. No 1.10 build or qualification is implied.
 
 This page sets the product direction and release scope. The [detailed specifications](#detailed-specifications) explain the proposed behavior and how to test it. [Browse all 71 designs](drastically-simplify/README.md) or [jump to the installer sequence](#internal-installer-sequence).
 
@@ -122,7 +122,7 @@ rk read Payments.xlsx --in Specs --sheet Payouts --range D18
 
 ## Agent setup, skills and plugins
 
-Keep six read-only MCP tools in the target catalog. Propose `project_overview`, `search`, `map_change`, `related_code`, `read_source` and `airk_help`. Transition existing `read_document` clients under the reviewed compatibility policy. One agent can use AIRK without other skills, an orchestrator or a second model. Its host controls execution. MCP never writes to the client.
+Keep six read-only MCP tools in the target catalog. Propose `project_overview`, `search`, `map_change`, `related_code`, `read_source` and `airk_help`. Move supported document callers to `read_source` under the reviewed contract. One agent can use AIRK without other skills, an orchestrator or a second model. Its host controls execution. MCP never writes to the client.
 
 **Choose what every agent can search.** [Admin → Folders](drastically-simplify/browser-access.png) controls which indexed folders and subfolders are available through MCP and the equivalent local HTTP reads. Any local process that can reach those endpoints shares that limit. Keep sensitive folders off. Users can still search their own indexes in Workbench.
 
@@ -146,17 +146,17 @@ Use active-file orientation, a user-reviewed Markdown handoff, citation reopenin
 
 ## Release scope
 
-- **Keep** local indexing, deterministic retrieval, exact evidence, authorized legacy record access and export, offline Help and a shared implementation across clients.
+- **Keep** local indexing, deterministic retrieval, exact evidence, offline Help and a shared implementation across clients.
 - **Retire** the embedded models, vector indexing, reranking, PDF indexing, OCR, agent launching, conversations, automatic context injection, hooks and autonomous background analysis. Keep normal indexing and explicitly enabled file watching. Preserve recovery and never modify source files.
 - **Ship all three [required distributions](#required-distributions)** on every supported platform. Verify fresh setup, coexistence, version upgrades and recovery before release.
-- **Protect upgrades.** Show the [shortcut choice](drastically-simplify/shortcut.png) and [upgrade review](drastically-simplify/migration.png) before switching. Rebuild in separate storage with consent. Keep the old binaries and data together for rollback. Cleanup requires a separate choice.
+- **Rebuild every index.** [Decision 176](campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) limits 1.9.x support to replacing the installed program. Approve source folders and build fresh indexes. Leave existing data alone unless cleanup is explicitly authorized.
 - **Evaluate later** [saved searches and supplied path lists](drastically-simplify/search-and-locations.md#later-pilots), optional plugin packaging and broader inference. These experiments do not hold up 1.10.0. Keep Git execution, automatic skill installation, model routing and agent orchestration outside the product.
 
 ## Internal installer sequence
 
 | Private build | Main result to verify |
 | --- | --- |
-| 1.9.201 | Reduced native service and CLI, deterministic search, installer, `rk` and rollback |
+| 1.9.201 | Reduced native service and CLI, deterministic search, installer replacement, `rk` and fresh rebuild |
 | 1.9.202 | Incremental refresh, freshness, repository discovery and subfolder selection |
 | 1.9.203 | Saved groups, filters, ordering, pagination and scripting |
 | 1.9.204 | Deterministic profile and compact agent briefing |
@@ -164,7 +164,7 @@ Use active-file orientation, a user-reviewed Markdown handoff, citation reopenin
 | 1.9.206 | Browser Workbench, Admin and offline Help |
 | 1.9.207 | VS Code, appearance, shared views, offline VSIX, standalone reuse and portable ZIP |
 | 1.9.208 | MCP, on-demand guides, optional skill installation and real client checks |
-| 1.9.209 onward | Owner findings, performance, migration and qualification of every package on every target |
+| 1.9.209 onward | Owner findings, performance, rebuild and qualification of every package on every target |
 
 Each correction takes the next available number and shifts subsequent targets. Reserve **1.10.0** for the qualified public release. [Implementation sequence](drastically-simplify/implementation-plan.md) describes the evidence and open decisions for each step.
 

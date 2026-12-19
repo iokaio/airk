@@ -30,7 +30,7 @@ Keep **Refresh** beside these controls. Show [index freshness separately from so
 | Page | What the user can do |
 | --- | --- |
 | [Workbench](browser-workbench.png) | Choose an approved folder or group, open its project overview, Find or Map change, sort, filter, continue, inspect a source and select citations to preview or copy. |
-| [Admin](browser-admin.png) | Approve and group folders, configure indexing, exclusions, watching and storage, manage the local service, diagnose failures, connect an agent and export old records. **Open Workbench** carries the selected scope across. |
+| [Admin](browser-admin.png) | Approve and group folders, configure indexing, exclusions, watching and storage, manage the local service, diagnose failures, connect an agent and rebuild indexes. **Open Workbench** carries the selected scope across. |
 | [Help](browser-help.png) | Search the bundled manual, read guides and command references, copy examples and return to the current investigation. |
 
 **Agent availability in Admin.** In both hosts open **Folders → Available to AI agents**. The [folder list](admin.png) shows the switch. [Manage exceptions](browser-access.png) previews the shared effect of enabling a folder or excluding subfolders. State that any local process reaching the agent endpoints can read the available material. In **Agent setup**, show **Default search location** beside the client, explain that it is a starting point and link back to the shared settings. [Help](mcp-and-skills.md#shared-mcp-availability) explains direct CLI and filesystem access separately.
@@ -120,10 +120,10 @@ Try    rk help folder add
 
 | # | View | What the mock must communicate |
 | --- | --- | --- |
-| 1 | [Install and repair](install.png) | Show the native pair found, versions, proposed location and action. Show the [shortcut selector](shortcut.png) and [upgrade review](migration.png). Show offline setup from the VSIX alone, reuse of an existing installation, a stopped service, an incompatible version and interrupted installation. Link existing-VSIX and upgrade instructions before setup starts. |
+| 1 | [Install and repair](install.png) | Show the native pair found, versions, proposed location and action. Show the [shortcut selector](shortcut.png) and [replacement steps](installation-and-migration.md#upgrade-a-19-installation). Show offline setup from the VSIX alone, reuse of an existing installation, a stopped service, an incompatible version and interrupted installation. Link existing-VSIX and upgrade instructions before setup starts. |
 | 2 | [Folders and full Admin](admin.png) | Show the compact Activity Bar folder list beside the large Admin tab. Include an empty start, several roots, status, refresh, watching, exclusions, storage, removal and **Open Workbench**. |
 | 3 | [Approve a folder](approve.png) | Show exact path, exclusions, storage estimate, watching and pending query. Include ambiguous roots, an excluded folder, cancellation and early text availability. |
-| 4 | [Service and diagnostics](diagnostics.png) | Show start, stop, sign-in, MCP availability, indexed revision, failed or partial work, actionable repair and access to legacy export. |
+| 4 | [Service and diagnostics](diagnostics.png) | Show start, stop, sign-in, MCP availability, indexed revision, failed or partial work, actionable repair and fresh rebuild progress. |
 | 5 | [Agent integration and Help](agents.png) | Show the short note, client selector, default search location, shared availability link, catalog, manual and agent-assisted examples, connection test, conflicts and removal. |
 | 6 | [Project overview](overview.png) | Show a compact stack summary and expandable components, neighbors, tests and guidance. Open an inferred relationship to expose its sources and freshness. |
 | 7 | [Workbench results](workbench.png) | Show the active editor beside the Secondary Side Bar, Where, freshness, **Overview**, **Find** and **Map change**, four distinct results, page size and **More**. Include loading, no matches, partial coverage and expired continuation. |

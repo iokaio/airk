@@ -10,7 +10,7 @@ The numbers below describe an uninterrupted sequence. A corrective installer tak
 
 | Target | Deliverable and owner check |
 | --- | --- |
-| **1.9.201** | **Reduced foundation.** Install the verified service and CLI offline, select `rk`, approve one folder and search deterministic text without models, PDF, OCR or an agent host. Run `doctor`. Design the shared setup lock and prove direct startup from an extracted portable runtime without registration. Withhold agent routes until the shared policy is enforceable. Exercise the [upgrade matrix](installation-and-migration.md#migration-matrix), old record export, interrupted setup and rollback. |
+| **1.9.201** | **Reduced foundation.** Install the verified service and CLI offline, select `rk`, approve one folder and search deterministic text without models, PDF, OCR or an agent host. Run `doctor`. Design the shared setup lock and prove direct startup from an extracted portable runtime without registration. Withhold agent routes until the shared policy is enforceable. Exercise [installer replacement](installation-and-migration.md#upgrade-a-19-installation), fresh indexing and interrupted setup recovery. |
 | **1.9.202** | **Freshness and locations.** Reconcile saved changes incrementally with watching on and off. Detect a new test with unchanged HEAD. Distinguish verified hits from incomplete discovery. Detect nested Git boundaries, list ordinary folders, and restrict reads to one or several locations. |
 | **1.9.203** | **Search and scripting.** Save and edit the mixed Payouts group. Sort, filter, continue and reproduce citations with both launchers. Exercise structured output, typed failures, strict mode, PowerShell pagination and read-only batches for the available reads. |
 | **1.9.204** | **Project profile.** Check a mixed stack, a document collection and the nested Work tree. Verify supported recognizers, source pointers, reproducibility, gaps and the 4 KiB briefing target. Compare text, JSON and Markdown. |
@@ -23,8 +23,8 @@ The numbers below describe an uninterrupted sequence. A corrective installer tak
 
 ### Before the first candidate
 
-- Capture a baseline with the existing product and the [smaller deterministic read](removal-inventory.md#safe-cutover). Establish representative datasets and measurements before deleting anything. Do not postpone performance measurement until qualification.
-- Agree which commands and tool versions need transition support. Record the state, recovery and generated contract decisions for the first build. Trace every removal to tested surviving behavior or evidence of disuse.
+- Use the reviewed Payments source evidence for the [smaller deterministic read](removal-inventory.md#safe-cutover). Measure the reduced product on representative data. Do not postpone performance measurement until qualification.
+- Retire legacy-only commands and tool routes under [decision 176](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110). Record the state, recovery and generated contract decisions for the first build. Trace every removal to tested surviving behavior or evidence of disuse.
 - Keep prototype work and installer numbering distinct. A new installer consumes the next internal version. A failed test on an unchanged installer does not.
 
 ### Decisions before dependent work
@@ -33,9 +33,9 @@ The numbers below describe an uninterrupted sequence. A corrective installer tak
 | --- | --- |
 | Location selection and saved groups | How positive subtree grants restrict exclusions and repository boundaries. A removed boundary cannot silently widen access. Review persisted identities before saving them. |
 | Scripting and profile | Typed errors, continuation, refresh outcomes, verification semantics, rule versions, briefing size and supported inputs. Generate client types from the Rust owner. |
-| Agent reads | Keep [one shared limit](mcp-and-skills.md#shared-mcp-availability) and a default search location per client. Review policy storage, upgrade behavior, cache invalidation and compatible legacy routes before enabling any access. |
+| Agent reads | Keep [one shared limit](mcp-and-skills.md#shared-mcp-availability) and a default search location per client. Review policy storage, upgrade behavior, cache invalidation and all exposed routes before enabling any access. |
 | Skill distribution | Agree the release catalog, Help guide contract, supported personal destinations, verified package identity, local management boundary, ownership records and recovery. Keep skill activation optional. |
-| Agent transition | Capability negotiation, tool names and compatibility window, citation selectors, client-specific limits and package ownership. |
-| Distribution | Confirm target coverage, signing, offline payload verification, ZIP permissions, portable state isolation, disk budgets, migration fixtures and rollback. Resolve packaging failures before release. |
+| Agent transition | Capability negotiation, tool names and versions, citation selectors, client-specific limits and package ownership. |
+| Distribution | Confirm target coverage, signing, offline payload verification, ZIP permissions, portable state isolation, disk budgets, installer replacement, rebuild and recovery. Resolve packaging failures before release. |
 
 Keep [saved searches and path-list review](search-and-locations.md#later-pilots), plugins and broader architectural inference off this sequence unless the owner promotes them after evaluation.

@@ -1,8 +1,8 @@
 # Current agent assignment
 
-**AIRK 1.10.0 · Trim · `feat/1.10-trim` · 18 December 2026**
+**AIRK 1.10.0 · Trim · `feat/1.10-trim` · 19 December 2026**
 
-**Planning and owner review only.** Continue the requested design, documentation and mock revisions. Wait for an explicit execution assignment before starting a Run, enabling succession, dispatching workers, changing product behavior or building an installer.
+**T02 is active on Windows.** [Decision 176](workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) closes T01’s remaining compatibility work. Resume the existing Trim Run from the [ledger](trim/ledger.md). The owner authorized both T02 pairs and assigned the Astra coordinator ongoing dispatch, instructions, review, corrections and integration through the Trim plan. Reuse the existing Run. Proceed within the recorded cost, machine, data and publication limits.
 
 [Decision 175](workbench-v2/decisions.md) suspended 1.9.x after the signed 1.9.15 owner delivery. Never resume the old coordinator chain for Trim. Follow the [standing rules](../../AGENTS.md) and the owner's latest instructions for this branch.
 
@@ -12,25 +12,27 @@
 | --- | --- |
 | Product requirements and proposed experience | [The plan](../drastically-simplify.md), its [specifications](../drastically-simplify.md#detailed-specifications) and [mock gallery](../drastically-simplify/README.md) |
 | Implementation sequence, ownership and acceptance | [Trim implementation plan](../trim-plan.md), starting with [Start or resume](../trim-plan.md#start-or-resume) |
-| Progress, contracts and evidence | Use the [existing ledger](workbench-v2/ledger.md) for Trim entries and [decision record](workbench-v2/decisions.md) for contract decisions. Check the current package and live checkout before acting. |
+| Progress, contracts and evidence | Use the [Trim ledger](trim/ledger.md) for Trim entries and [decision record](workbench-v2/decisions.md) for contract decisions. Check the current package and live checkout before acting. |
 
 Keep the reviewed plan, linked specifications, mocks and generator together. They may include uncommitted files. Verify the exact inputs before creating a worktree or handing off work. The branch name or HEAD alone cannot identify the reviewed design.
 
 ## Authority and costs
 
-- The owner authorized one push of the reviewed planning work to `origin/feat/1.10-trim`, followed by a fresh GPT-6.2 Sol session for owner review. This grants no ongoing push permission. Keep subsequent work local unless the owner extends the scope. A PR, merge, deployment, publication or announcement each needs explicit authorization.
+- The owner authorized one push of the current branch to share the plan and mocks on 19 December. This grants no ongoing push permission. Keep subsequent work local unless the owner extends the scope. A PR, merge, deployment, publication or announcement each needs explicit authorization.
 - **No new spending is required for planning.** Earlier test budgets, purchased-credit permissions and vendor data grants do not carry over. For authorized execution, check [subscription and launcher status](../history/campaigns/bearing/subscription-dispatch.md#check-once-per-launch-environment), allowed data and coverage before using a seat. Use included capacity within that authority. Before using purchased credits, making a metered call or incurring another charge, check for a current Trim approval covering that cost. If none exists, explain the purpose and expected cost and obtain approval. Record the ceiling and actual usage in the ledger. Continue independent work within scope.
 - Keep credentials, private study material, indexed sources, live state and transcripts out of worker checkouts and packets. Confirm what each provider may receive before sharing. Forward evaluation uses only munarium, askthefiles and ServiceWire. Payments and Work are synthetic regression cases.
 
 ## When the owner assigns execution
 
-1. Record the authorized increment, machines, data, spending, build and Git scope. Follow the [coordinator procedure](../trim-plan.md#run-a-package). Use one Codex GPT 6.2 Sol coordinator in Orca with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). A successor inherits only the remaining authorized work.
-2. Begin Trim at T00. On resume, reconcile the current package and pending reviews first. Pair a fresh Codex GPT 6.2 Sol lead with a fresh Google Antigravity reviewer for each package. The lead owns edits and corrections. Antigravity independently reviews the frozen change and fixtures read-only. The coordinator verifies the combined result and integrates within authority.
-3. Keep development coordination outside the product. The [release scope](../drastically-simplify.md#release-scope) retires model-based retrieval and agent launching. The [AIRK skills](../drastically-simplify/skills.md) must work with one agent. Keep applicable predecessor checks through the T04 validation transition, including migration and rollback.
+1. Record the authorized increment, machines, data, spending, build and Git scope. Follow the [coordinator procedure](../trim-plan.md#run-a-package). Use one Codex GPT-6.3 Astra high coordinator in Orca with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). A successor inherits only the remaining authorized work.
+2. On resume, reconcile the current package and pending reviews first. Use the [parallel assignments](../trim-plan.md#parallel-assignments) for T02 onward. Pair each fresh Codex GPT 6.2 Sol lead with a fresh independent reviewer. Grok and Google Antigravity each cover half the assignments. The lead owns edits and corrections. The reviewer checks the frozen change and fixtures read-only. The coordinator verifies the combined result and integrates within authority.
+3. Keep development coordination outside the product. The [release scope](../drastically-simplify.md#release-scope) retires model-based retrieval and agent launching. The [AIRK skills](../drastically-simplify/skills.md) must work with one agent. Reuse the 1.9.15 installer replacement path. Rebuild every index from approved sources. Drop 1.9.x data migration, legacy PDF reads and backward compatibility checks.
 4. Begin private installers at **1.9.201**. Each new candidate, including a correction, consumes the next number. Retesting identical bytes keeps the number. Reserve **1.10.0** for the separately authorized public release.
 5. Require a self-contained offline VSIX, an independent standalone installer and a zero-install portable ZIP for every supported OS and architecture. Verify all [required packages](../drastically-simplify/installation-and-migration.md#required-packages) and [upgrade scenarios](../drastically-simplify/acceptance-criteria.md#distribution-and-upgrade-checks) at T17. Any missing or unverified combination blocks release.
 
 ## Build targets and private state
+
+This workstation is dedicated to Trim. No installed AIRK copy or installed state here needs preservation. Leave retired services stopped. Use isolated state for tests. Keep installer replacement separate from data deletion and protect source folders, research inputs and unrelated files.
 
 Apply [disk and fixture protections](../../AGENTS.md#disk-space-and-fixture-retention) on each volume. These limits apply when work is authorized. They grant no host access or cleanup exception.
 

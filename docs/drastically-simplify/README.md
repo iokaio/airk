@@ -87,7 +87,7 @@ The extension includes the shared installer. The user can review the pair and th
 | --- | --- | --- |
 | First install | [SVG](install.svg) | [PNG](install.png) |
 | Native shortcut choice · rk, custom or none | [SVG](shortcut.svg) | [PNG](shortcut.png) |
-| Upgrade, separate rebuild and rollback review | [SVG](migration.svg) | [PNG](migration.png) |
+| Historical upgrade study, superseded by [decision 176](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) | [SVG](migration.svg) | [PNG](migration.png) |
 | Reuse the standalone pair | [SVG](reuse.svg) | [PNG](reuse.png) |
 | Start a stopped service | [SVG](stopped.svg) | [PNG](stopped.png) |
 | Incompatible versions | [SVG](upgrade.svg) | [PNG](upgrade.png) |
@@ -119,7 +119,7 @@ Keep the pending search while the user checks the root, indexing exclusions, sto
 
 ## Service and diagnostics
 
-Show where work stopped and put recovery beside the affected folder. The legacy export remains available.
+Show where work stopped and put recovery beside the affected folder. Legacy export controls in earlier studies are out of scope.
 
 ![Service and diagnostics — Running service and index health](diagnostics.png)
 

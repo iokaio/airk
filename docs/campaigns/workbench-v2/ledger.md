@@ -1,6 +1,6 @@
 # Workbench ledger
 
-This ledger records Workbench v2's actual progress: decisions, verified identities, dispatches, validation and receipts. The [implementation plan](implementation-plan.md) owns the work; the [current assignment](../agent-current-work.md) owns seats, spending and branch scope. Add new entries at the end. Bearing's history remains in the [Bearing ledger](../../history/campaigns/bearing/ledger.md).
+This ledger records Workbench v2's actual progress: decisions, verified identities, dispatches, validation and receipts. The [implementation plan](implementation-plan.md) owns the work; the [current assignment](../agent-current-work.md) owns seats, spending and branch scope. Record Trim execution in the [Trim ledger](../trim/ledger.md). Bearing's history remains in the [Bearing ledger](../../history/campaigns/bearing/ledger.md).
 
 ## 1 December 2026 — Workbench assignment and execution terms
 
@@ -16448,3 +16448,5 @@ On `feat/1.10-trim` at `819d11d97`, the checked Windows shell verified TYAI\tdot
 Documentation self-review compared the archived entries with the original after link relocation. Checked 880 local references including 270 fragments across 20 documents, the 165 expected planning paths, the renderer syntax and all 71 linked SVG and PNG pairs with 2160 × 1440 PNG dimensions. Native and VSIX sources remain at 1.9.15. No product build, installer, implementation Run or worker dispatch.
 
 The owner authorized the planning commit and a single push to `origin/feat/1.10-trim`, then a fresh GPT-6.2 Sol session in this checkout. Verify the pushed revision before opening the session. The next action is owner review. Wait for an explicit execution assignment before T00 or succession.
+
+Execution from T00 onward continues in the [Trim ledger](../trim/ledger.md).

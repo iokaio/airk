@@ -46,7 +46,7 @@ Usage   rk <command> [arguments] [options]
   verify      Does this citation still match the saved source?
 
 Browser       open     Launch Workbench, Admin or Help
-Manage        folder   group   index   job   service   doctor   records
+Manage        folder   group   index   job   service   doctor
 Automate      batch    mcp     skills
 Discover      help     version   completion
 
@@ -171,7 +171,6 @@ Keep administration available without VS Code. The verbs below are the complete 
 | `service` | `status`, `start`, `stop`, `restart`, `logs`, `settings` and `repair`. Settings show current values. Set `--login on` or `--keep-running on` for sign-in or persistent MCP operation, and `off` to disable either. Respect a saved Stop. Installer-owned repair uses the verified native path. |
 | `open [page]` | [Open the service web UI](product-design.md#opening-the-browser-from-the-cli). Choose `workbench`, `admin`, `diagnostics` or `help`. Use `--url` to print the local address without launching a browser. |
 | `doctor` | Diagnose the matched pair, actual shortcut, service, effective scope, storage and index readiness. `--request <id>` looks up the receipt for an uncertain operation. No automatic repairs. |
-| `records` | `list`, `show <id>` and `export <id>` preserve authorized 1.9 records and trails. Export goes to standard output. No new agent history. |
 | `help`, `version`, `completion` | [Offline Help](product-design.md#offline-help) covers commands, topics, free-text searches, `--all` and `--json`. `help --web` opens the browser manual. `version --json` reports local capabilities even when stopped. `completion <shell>` prints a script for PowerShell, Bash, Zsh or Fish without editing a profile. |
 
 **First run in a terminal.** A person reviews the source, estimated storage, exclusions, watching and exact change before applying it. The same native catalog review used by Admin governs the CLI. Adding a folder from a noninteractive stream never counts as consent.
@@ -354,7 +353,7 @@ printf '%s\n' '{"target":"settlement_date"}' | airk mcp call map_change --in gro
 
 ### Replacing the 1.9 CLI
 
-Publish the [migration guide](browser-migration.png) in offline Help and the release notes before retiring any syntax. Reuse one native implementation. Provide a targeted diagnostic for each recognized retired command. An incompatible invocation exits 2 before any side effect, preserves machine-readable failure for supported script entry points and identifies its replacement. Never interpret a legacy option as a different operation. Test historical command lines, aliases and exit-handling scripts.
+The table helps users rewrite scripts. AIRK 1.10 has no 1.9 compatibility mode. Unsupported input must fail before any side effect. Preserve typed failures for supported script entry points.
 
 ```text
 $ rk map
@@ -373,11 +372,11 @@ Favor a clean public interface. The [current parser](../../crates/airkctl/src/cl
 | `related`, `tests`, `relationships`, `imports` | `map <target> --focus tests`, `map <target> --focus trace` or `overview --focus dependencies`. Retain supporting native facts through detail and the relevant reads. |
 | `outline`, `info`, `read-document`, citation operations | `read` with selectors, `read --ref` and `verify`. The user opens locations in their editor. |
 | `library`, projects, scope selection, configuration and jobs | `folder`, `group`, `--in`, `index`, `service` and `job`. Keep the [reviewed catalog operations](../../crates/airkctl/src/cli/library.rs) underneath. |
-| `tools list/help/call` and agent connection setup | `mcp tools/describe/call` and reviewed `mcp` setup. Export old activity records separately. |
-| Interactive consoles, agent turns, hooks, model and scoring commands | Retire these workflows. Preserve old record reads, removal guidance and recovery duties. |
+| `tools list/help/call` and agent connection setup | `mcp tools/describe/call` and reviewed `mcp` setup. |
+| Interactive consoles, agent turns, hooks, model and scoring commands | Retire these workflows. Keep removal guidance and recovery for supported operations. |
 | `--output json`, raw native results and service RPC scripts | Use the proposed `--json` contract and named operations. Publish field mappings and identify unsupported cases before cutover. Never pass arbitrary RPC through MCP. |
 
-During the announced transition, retired invocations should return actionable migration help and a nonzero status. Do not silently reinterpret old flags, data or write requests. Keep old matched binaries and old data available for rollback. Before retiring a command, account for real consumers, including the VSIX session, setup, cleanup, recovery and scripts.
+Do not silently reinterpret old flags or write requests. Check active VSIX, setup, cleanup and recovery consumers before removing code.
 
 Use the [refresh and compatibility checks](acceptance-criteria.md#required-scenarios) for new and upgraded installations. Saved search and supplied path lists are [future pilots](search-and-locations.md#later-pilots). Omit them from the shipped command catalog and generated Help.
 
