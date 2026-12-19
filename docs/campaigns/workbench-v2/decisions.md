@@ -184,3 +184,28 @@ This amends the terminal entry in decisions 18 and 19. Decision 18's parity and 
 **Accepted by the owner on 19 December 2026.** The owner reports no production use of 1.9.x. Maintaining its readers, data conversion and rollback would delay the reduced product. The only required transition is installer replacement of an existing 1.9.x installation. Reuse the implementation from 1.9.15.
 
 Rebuild every index from approved sources when moving to 1.10.x. Users incur a full indexing pass. Trim need not open old indexes, serve old PDF citations, transfer saved records or support old commands and clients. This supersedes the original Trim migration requirements. It leaves source protection, consent, installation recovery and the [package matrix](../../drastically-simplify/installation-and-migration.md#required-packages) in force. No installed AIRK state on the development workstation needs preservation. This grants no permission to delete user sources or unrelated files.
+
+## Decision 177 · Remove GTE scoring, local inference and vector search in Trim
+
+**Accepted by the owner on 19 December 2026:** "Accept all, drop E9." The proposal is the coordinator's T04b and T04c reconciliations in the Trim Run. Decision 176 makes old clients, commands and indexes unsupported.
+
+GTE scoring (T04b):
+- **D1.** Delete `ControlMethod::WorkbenchScoring`, `ControlResponse::WorkbenchScoring`, `WorkbenchContextScoring` and the 15-second Screen-context budget. Old callers get the existing typed unknown-method refusal.
+- **D2.** Remove the two `workbench.scoring.*` settings keys and accept the change to the resolved settings digest. Old files still load with a non-fatal `unknown_key` problem. Applying a removed key still refuses with `settings_unknown_key`.
+- **D3.** Remove Admin I3 `workbench.scoring_status`, `manage/scoring` and their schema roots. Regenerate from the Rust owner and update Admin and VS Code in the same candidate.
+- **D4.** Remove `airk scoring` and the search-scoring metadata, and update the CLI golden and Help.
+- **D5.** Remove the GTE scorer floor. `OptionalReservation` stays for the recording hasher.
+- **D6.** Remove the scoring verification flags and the scorer member of the model smoke report.
+
+Local inference and vectors (T04c):
+- **E1.** Lexical is the only search mode. The `vector` and `hybrid` modes and the semantic flag are removed, and requesting a removed mode gets a typed refusal.
+- **E2.** The search execution receipt drops the semantic incomplete reasons and the embedding-unavailable text. Served mode is always lexical, and the receipt is versioned.
+- **E3.** Status and readiness drop `SemanticReadiness`, the vector status fields, the default-search policy and `vector_engine_reindex_required`. The affected shapes are versioned.
+- **E4.** Delete `EmbeddingStatus`, `StartEmbedding` and `StopEmbedding`. Callers get the same refusal as in D1.
+- **E5.** A new retrieval-engine identity with no vector object kinds. Old markers are refused and rebuilt fresh under Decision 176.
+- **E6.** On a 1.10 open, a derived reset ignores and reports saved vector configuration and model assets. It never deletes them except by an explicit purge.
+- **E7.** One admission formula, together with D5. The Balanced limit becomes the ordinary limit, and `inference_threads_limit` leaves the resource snapshot.
+- **E8.** `--verify-model-smoke` and `--verify-bundled-models` are retired. T04d replaces their receipts with model-free proof.
+- **E9.** Native tokenizer usage calibration is retired and the `tokenizers` dependency is removed. Calibration keeps only its remote-tokenization path.
+
+The features and dependencies removed are `local-inference`, `bundled-model`, `gte-model-tests`, Candle, `tokenizers`, `diskann` and `diskann-vector`. The `airk-inference` crate is removed only after each live caller has a reviewed surviving owner. Persisted provider completion or exclusion witnesses are not covered by this decision; if implementation finds one, it comes back for a decision. Source protection, consent, installation recovery and the package matrix remain in force.
