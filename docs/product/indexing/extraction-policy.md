@@ -35,7 +35,7 @@ Agent Lean is the new-collection default from 1.2.3; it was opt-in in 1.2.0–1.
 
 For qualified common grammar profiles, detail is selected before rich syntax evidence is built. Essential still parses and walks the source, but captures only cheap written definition/signature spans for semantic planning. It does not build optional code facts, scope/documentation metadata or continuity fingerprints. Balanced retains generic call evidence alongside declarations, imports, structural facts, recognized framework call/annotation cues and declaration continuity. Detailed keeps the existing supported evidence. The qualified shared path covers Rust, Python, JavaScript, TypeScript/TSX, Go, Java, C/C++, C#, Bash, PowerShell, Lua, Swift, Kotlin, JSON, YAML, TOML and CSS; this optimization does not expand those adapters' language understanding.
 
-Essential Markdown, instruction Markdown and plain text collect heading spans without date, quantity, modality or requirement classification. PDF and PPTX apply that selected prose work after native text extraction. Qualified Markdown/code children in composite hosts receive the parent detail, with child coordinates and native locations preserved. Detailed document continuity uses a separate unit-only pass that does not repeat factual classification. DOCX/XLSX, repaired PHP/Ruby/SQL, repository/project/specialist adapters and other unqualified producers still build their supported raw evidence before detail selection. Composite host structure likewise retains its existing producer path. No reduction in native PDF/Office conversion cost is claimed.
+Essential Markdown, instruction Markdown and plain text collect heading spans without date, quantity, modality or requirement classification. PPTX applies that selected prose work after native text extraction. Qualified Markdown/code children in composite hosts receive the parent detail, with child coordinates and native locations preserved. Detailed document continuity uses a separate unit-only pass that does not repeat factual classification. DOCX/XLSX, repaired PHP/Ruby/SQL, repository/project/specialist adapters and other unqualified producers still build their supported raw evidence before detail selection. Composite host structure likewise retains its existing producer path. Native Office conversion still runs before prose classification.
 
 Transient semantic seeds hold bounded written coordinates separately from retained facts. They produce the same complete semantic projection under all detail levels, including gaps and original native/mapped domains; they are not a second set of published facts. After selection, retained fact references and syntax-node references are normalized in separate namespaces before continuity generation. Complete selected-payload tests compare optimized paths with full-analysis references, including facts, identities, continuity, chunks and locations. Specialized fallbacks are kept until equivalent selected output is qualified.
 
@@ -68,7 +68,7 @@ An exact match precedes scoped matches. Among scoped matches, the longest prefix
 
 Without an override, selection uses the registry's known basenames, registered compound suffixes, ordinary suffixes, bounded content discriminators, then text fallback. Available adapters and their capability limitations appear in `show`. Selecting an adapter does not expand its supported dialects or turn syntax references into resolved references. For ambiguous formats, choose a qualified adapter explicitly rather than assuming a filename establishes project semantics.
 
-Index reports expose bounded `selection_diagnostics` warnings, including the adapter actually selected, and `selection_diagnostics_truncated` when the list exceeds its limit. These warnings are regenerated during scans, including extraction reuse. They do not mean the file was skipped and do not replace native parse status or OCR provenance.
+Index reports expose bounded `selection_diagnostics` warnings, including the adapter actually selected, and `selection_diagnostics_truncated` when the list exceeds its limit. These warnings are regenerated during scans, including extraction reuse. They do not mean the file was skipped and do not replace native parse status.
 
 ### Captured header context
 
@@ -133,9 +133,8 @@ The implementation selects the exact current Rust, manifest, Markdown,
 instruction Markdown and DOCX producers. Lean preserves supported package,
 dependency, script, workspace and configuration evidence in manifests; Rich keeps
 that core plus supported additions. Other versions/families keep their recorded
-legacy fallback. Unsupported output is not created by choosing Rich. OCR remains
-an explicit operation with unchanged adapters, dependencies, models and
-provenance. No parser CPU reduction is claimed by the initial full-producer path.
+legacy fallback. Rich retains evidence from supported producers. The initial
+full-producer path runs the same parser regardless of retention profile.
 
 Policy 4 stores the selected `retained_profile` and an explicit
 `legacy_fallback_detail`; its legacy `detail` field is absent. Existing policy

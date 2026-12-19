@@ -213,10 +213,7 @@ mod tests {
             // Draining another owner never reaches this one.
             other.execution.drain();
             execution::checkpoint()?;
-            anyhow::ensure!(!airk_ingest::pdf_slot::interrupted());
             scope.execution.drain();
-            // A PDF waiting for the parser slot observes the same drain.
-            anyhow::ensure!(airk_ingest::pdf_slot::interrupted());
             execution::checkpoint()?;
             anyhow::bail!("work continued past a drained safe point")
         });

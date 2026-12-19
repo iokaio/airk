@@ -6,7 +6,6 @@ use airk_core::{
 };
 pub use airk_core::{FactQuery, RelationshipQuery};
 use airk_ingest::IndexReport;
-pub use airk_ingest::pdf_worker::dispatch as dispatch_pdf_worker;
 pub use airk_store::current::CurrentGateContention;
 
 mod agent_assist;
@@ -909,7 +908,7 @@ impl Kernel {
             "index pending extraction policy before preparing provider analysis"
         );
         let permanent_policy = self.source_policy_for_work()?;
-        let (current, report, _) = airk_ingest::scan_payloads_with_execution_source_policy(
+        let (current, _, _) = airk_ingest::scan_payloads_with_execution_source_policy(
             &self.root,
             &self.data_root,
             snapshot,
@@ -949,12 +948,6 @@ impl Kernel {
                 Ok(metadata)
             },
         )?;
-        // A deferred PDF stands on its previous generation, so the inventory
-        // would compare equal although that source changed.
-        ensure!(
-            report.extraction_deferred == 0,
-            "index pending deferred PDF extraction before preparing provider analysis"
-        );
         Ok(current)
     }
 

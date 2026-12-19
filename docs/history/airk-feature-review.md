@@ -353,7 +353,7 @@ The full matrix is in [formats](../product/indexing/formats.md).
 
 - **PDF parsing runs in a separate worker.** The AIRK binary re-executes itself
   with a private argument, and the worker runs `pdf-extract` on a temporary copy
-  ([`pdf_worker.rs`](../../crates/airk-ingest/src/pdf_worker.rs)). Its limits are
+  (`pdf_worker.rs`, retired in 1.10). Its limits are
   512 MiB of memory, 10 CPU-seconds, a 15 s wall clock and 64 MiB of output. On
   Windows it is contained by a Job Object; on Unix by a private process group with
   `RLIMIT_AS` and `RLIMIT_CPU`.

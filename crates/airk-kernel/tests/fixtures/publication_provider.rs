@@ -66,10 +66,6 @@ fn main() -> io::Result<()> {
             );
             Ok(())
         }
-        _ if args.get(1).is_some_and(|arg| arg == "stdout") => {
-            println!("REQ-42 must preserve this original page.");
-            Ok(())
-        }
         _ => panic!("unexpected original fixture invocation"),
     }
 }

@@ -258,9 +258,6 @@ fn run_cli() -> Result<()> {
         #[cfg(not(unix))]
         anyhow::bail!("provider guardians require Unix");
     }
-    if airk_kernel::dispatch_pdf_worker()? {
-        return Ok(());
-    }
     let result = std::thread::Builder::new()
         .name("airk-cli".into())
         .stack_size(CLI_STACK_BYTES)

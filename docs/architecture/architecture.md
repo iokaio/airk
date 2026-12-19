@@ -75,7 +75,6 @@ The temporary processes are:
 - one window helper per VS Code window (`airk session` after the split;
   the extension moves to it in split Phase 6);
 - CLI and installer one-shots;
-- at most one isolated PDF parser child;
 - a user-opened `tools shell`.
 
 See [process ownership](process-model.md).
@@ -97,7 +96,6 @@ flowchart TD
     end
     W --> D[Independent collection storage]
     W --> R[Bounded evidence and original locations]
-    W -. one at a time .-> F[Short-lived PDF parser child]
 ~~~
 
 - **Ingress.** `airk-cli` owns the plain-HTTP loopback listener (`127.0.0.1`
@@ -151,7 +149,7 @@ reads.
   [current index runtime](current-index-runtime.md) and
   [service publication](service/service-publication.md).
 - **Scheduling.** Kernel owns admission and traversal, and the native CLI owns
-  supervision of the in-process owners and the PDF parser child. See [service source watching](service/service-source-watching.md)
+  supervision of the in-process owners. See [service source watching](service/service-source-watching.md)
   and [service maintenance](service/service-maintenance.md).
 - **Usage.** Usage reporting uses Core contracts, a bounded store ledger and
   kernel estimation. It keeps no query or source content and sends no external

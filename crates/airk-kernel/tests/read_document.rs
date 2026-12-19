@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The exact-document contract against real Word, Excel and PDF index inputs.
+//! The exact-document contract against real Word and Excel index inputs.
 use airk_core::agent_assist::{
     document::{DocumentReply, TIME_LIMIT},
     tools::AgentToolError,

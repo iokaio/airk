@@ -36,6 +36,13 @@ before completing the configuration publication. A hint cannot establish
 the inventory of a new root. The fallback regression independently checks
 both a new alias and changed bytes outside the hinted paths.
 
+## Document extraction
+
+Ingest reports admitted PDF paths as unsupported before choosing an adapter or
+reusing an artifact. Office extraction keeps its file and parser budgets and
+reports malformed files as extraction failures. Service indexing observes
+cancellation and drain through its existing owner checkpoints.
+
 ## Quota and progressive coverage
 
 Capture admission reserves at most half of the available collection and root

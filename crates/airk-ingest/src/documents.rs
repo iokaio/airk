@@ -46,10 +46,7 @@ pub(crate) fn large_text(
     profile: &airk_core::extraction::ExtractionProfile,
 ) -> Result<Option<Extracted>> {
     if bytes.len() <= crate::MAX_STRUCTURED_BYTES
-        || matches!(
-            profile.adapter_id.as_str(),
-            "pdf" | "docx" | "xlsx" | "pptx"
-        )
+        || matches!(profile.adapter_id.as_str(), "docx" | "xlsx" | "pptx")
     {
         return Ok(None);
     }
@@ -105,6 +102,10 @@ pub(crate) fn extract_selected(
     bytes: &[u8],
     profile: &airk_core::extraction::ExtractionProfile,
 ) -> Result<Extracted> {
+    ensure!(
+        !is_pdf_input(path) && profile.adapter_id != "pdf",
+        UNSUPPORTED_PDF_REASON
+    );
     let registry = crate::adapters::registry::AdapterRegistry::baseline();
     registry.validate_effective_profile(path, profile)?;
     if let Some(extracted) = large_text(bytes, profile)? {
@@ -113,22 +114,6 @@ pub(crate) fn extract_selected(
     let adapter = profile.adapter_id.as_str();
     let detail = IndexDetail::from_profile(profile)?;
     match adapter {
-        "pdf" => {
-            let pages = crate::pdf_worker::extract(bytes)?;
-            from_blocks_selected(
-                "pdf",
-                "pdf-text-layer",
-                pages
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, t)| (t, DocumentLocation::Page { number: i + 1 }))
-                    .collect(),
-                BTreeMap::new(),
-                BTreeMap::new(),
-                BTreeSet::new(),
-                detail,
-            )
-        }
         "docx" => {
             let mut archive =
                 zip::ZipArchive::new(Cursor::new(bytes)).context("invalid DOCX archive")?;
@@ -393,10 +378,7 @@ fn from_blocks_selected(
         }
         within(facts.len() <= 10_000, "document exceeds 10000 facts")?;
     }
-    ensure!(
-        !chunks.is_empty(),
-        "document contains no extractable text (OCR unavailable)"
-    );
+    ensure!(!chunks.is_empty(), "document contains no extractable text");
     Ok(Extracted {
         chunks,
         facts,
@@ -566,83 +548,70 @@ mod selected_tests {
     #[test]
     fn native_seed_offsets_titles_and_hard_locations_match_reference() -> Result<()> {
         let registry = crate::adapters::registry::AdapterRegistry::baseline();
-        for language in ["pdf", "pptx"] {
-            let blocks = vec![
-                (
-                    "  Café\r\nRequirements\r\nThe service must use 20 ms.\r\n".into(),
-                    if language == "pdf" {
-                        DocumentLocation::Page { number: 2 }
-                    } else {
-                        DocumentLocation::Slide { number: 2 }
-                    },
-                ),
-                (
-                    "Second\n## Deep\nTail 界.\n".into(),
-                    if language == "pdf" {
-                        DocumentLocation::Page { number: 4 }
-                    } else {
-                        DocumentLocation::Slide { number: 4 }
-                    },
-                ),
-            ];
-            let titles = if language == "pptx" {
-                BTreeMap::from([(1, "Café".into()), (2, "Second".into())])
-            } else {
-                BTreeMap::new()
-            };
-            let base = registry.get(language).unwrap().profile.clone();
-            for detail in [
-                IndexDetail::Essential,
-                IndexDetail::Balanced,
-                IndexDetail::Detailed,
-            ] {
-                let mut profile = base.clone();
-                profile
-                    .options
-                    .insert("index_detail".into(), detail.as_str().into());
-                let full = from_blocks(
-                    language,
-                    "fixture",
-                    blocks.clone(),
-                    BTreeMap::new(),
-                    titles.clone(),
-                    BTreeSet::new(),
-                )?;
-                let selected = from_blocks_selected(
-                    language,
-                    "fixture",
-                    blocks.clone(),
-                    BTreeMap::new(),
-                    titles.clone(),
-                    BTreeSet::new(),
-                    detail,
-                )?;
-                let reference = prepare(
-                    &format!("a.{language}"),
-                    b"native fixture",
-                    &profile,
-                    full,
-                    false,
-                )?;
-                let selected = prepare(
-                    &format!("a.{language}"),
-                    b"native fixture",
-                    &profile,
-                    selected,
-                    true,
-                )?;
-                assert_eq!(
-                    serde_json::to_value(&selected)?,
-                    serde_json::to_value(&reference)?,
-                    "{language} {detail:?}"
-                );
-                assert!(
-                    selected
-                        .chunks
-                        .iter()
-                        .all(|chunk| !matches!(chunk.location, DocumentLocation::Lines { .. }))
-                );
-            }
+        let language = "pptx";
+        let blocks = vec![
+            (
+                "  Café\r\nRequirements\r\nThe service must use 20 ms.\r\n".into(),
+                DocumentLocation::Slide { number: 2 },
+            ),
+            (
+                "Second\n## Deep\nTail 界.\n".into(),
+                DocumentLocation::Slide { number: 4 },
+            ),
+        ];
+        let titles = BTreeMap::from([(1, "Café".into()), (2, "Second".into())]);
+        let base = registry.get(language).unwrap().profile.clone();
+        for detail in [
+            IndexDetail::Essential,
+            IndexDetail::Balanced,
+            IndexDetail::Detailed,
+        ] {
+            let mut profile = base.clone();
+            profile
+                .options
+                .insert("index_detail".into(), detail.as_str().into());
+            let full = from_blocks(
+                language,
+                "fixture",
+                blocks.clone(),
+                BTreeMap::new(),
+                titles.clone(),
+                BTreeSet::new(),
+            )?;
+            let selected = from_blocks_selected(
+                language,
+                "fixture",
+                blocks.clone(),
+                BTreeMap::new(),
+                titles.clone(),
+                BTreeSet::new(),
+                detail,
+            )?;
+            let reference = prepare(
+                &format!("a.{language}"),
+                b"native fixture",
+                &profile,
+                full,
+                false,
+            )?;
+            let selected = prepare(
+                &format!("a.{language}"),
+                b"native fixture",
+                &profile,
+                selected,
+                true,
+            )?;
+            assert_eq!(
+                serde_json::to_value(&selected)?,
+                serde_json::to_value(&reference)?,
+                "{language} {detail:?}"
+            );
+            assert!(
+                selected
+                    .chunks
+                    .iter()
+                    .all(|chunk| !matches!(chunk.location, DocumentLocation::Lines { .. }))
+            );
         }
         Ok(())
     }
@@ -1311,52 +1280,14 @@ mod tests {
     }
 
     #[test]
-    fn pdf_text_layer_preserves_page_location() -> Result<()> {
-        // Tiny original test PDF; no customer/upstream fixture material.
-        let stream = "BT /F1 12 Tf 10 100 Td (Airk needle shall be secure by 2026-10-13.) Tj ET";
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_owned(),
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-            format!("<< /Length {} >>\nstream\n{stream}\nendstream",stream.len()),
-        ];
-        let mut pdf = "%PDF-1.4\n".to_owned();
-        let mut offsets = Vec::new();
-        for (i, object) in objects.iter().enumerate() {
-            offsets.push(pdf.len());
-            pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
-        }
-        let xref = pdf.len();
-        pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
-        for offset in offsets {
-            pdf.push_str(&format!("{offset:010} 00000 n \n"));
-        }
-        pdf.push_str(&format!(
-            "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
-        ));
-
-        // The preselected adapter remains linked until the worker retirement.
+    fn a_selected_pdf_profile_is_unsupported_before_text_fallback() -> Result<()> {
+        let path = "renamed.txt";
         let profile = crate::adapters::registry::AdapterRegistry::baseline()
-            .effective_profile("a.pdf", "pdf")?;
-        let result = extract_selected("a.pdf", pdf.as_bytes(), &profile)?;
-        assert!(result.chunks.iter().any(|c| c.text.contains("Airk needle")));
-        assert_eq!(
-            result.chunks[0].location,
-            DocumentLocation::Page { number: 1 }
-        );
-        let requirement = result
-            .facts
-            .iter()
-            .find(|fact| fact.kind == "requirement")
-            .expect("requirement");
-        assert_eq!(requirement.location, DocumentLocation::Page { number: 1 });
-        assert_eq!(
-            requirement.document.as_ref().expect("details").dates[0]
-                .normalized
-                .as_deref(),
-            Some("2026-10-13")
-        );
+            .effective_profile(path, "pdf")?;
+        let error = extract_selected(path, b"valid UTF-8", &profile)
+            .err()
+            .context("a selected PDF profile unexpectedly extracted text")?;
+        assert_eq!(error.to_string(), UNSUPPORTED_PDF_REASON);
         Ok(())
     }
 
@@ -1452,7 +1383,6 @@ mod tests {
 
     #[test]
     fn malformed_documents_are_not_lossily_indexed() {
-        assert!(extract("a.pdf", b"not a pdf").is_err());
         assert!(extract("a.docx", b"not a zip").is_err());
         assert!(extract("a.pptx", b"not a zip").is_err());
         assert!(extract("a.unknown", &[0, 255]).is_err());

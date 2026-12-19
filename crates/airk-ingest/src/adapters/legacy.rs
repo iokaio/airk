@@ -3,8 +3,8 @@
 //! runs a producer, rewrites ID prefixes or changes extraction interpretation.
 use super::{profile::validate_relative_path, registry::AdapterRegistry};
 use airk_core::extraction::{
-    ExtractionPayload, ExtractionProfile, ExtractionProvenance, LocalChunk, LocalCodeEvidence,
-    LocalFact, LocalSpan, LocalSyntaxId, LocalSyntaxIdentity,
+    ExtractionPayload, ExtractionProfile, LocalChunk, LocalCodeEvidence, LocalFact, LocalSpan,
+    LocalSyntaxId, LocalSyntaxIdentity,
 };
 use airk_core::identity::Sha256Digest;
 use airk_core::{Artifact, CodeEvidence, EvidenceBasis};
@@ -14,20 +14,8 @@ use std::collections::BTreeMap;
 
 /// The exact profile whose behavior a legacy artifact can demonstrate.
 /// A destination with other effective options/configuration must re-extract.
-/// OCR's complete original provenance participates even when facts are empty.
 pub fn legacy_profile(artifact: &Artifact) -> Result<ExtractionProfile> {
     let registry = AdapterRegistry::baseline();
-    if artifact.language == "ocr" {
-        validate_ocr(artifact)?;
-        let mut profile = registry.get("text").expect("baseline text").profile.clone();
-        profile.adapter_id = "ocr".into();
-        profile.language = "ocr".into();
-        profile.options.insert(
-            "legacy_ocr_provenance_sha256".into(),
-            digest(artifact.parse_status.as_bytes()).to_string(),
-        );
-        return Ok(profile);
-    }
     registry
         .effective_profile(&artifact.path, &artifact.language)
         .context("legacy artifact has no compatible native profile")
@@ -252,18 +240,13 @@ pub fn convert_native_legacy(
             attributes: BTreeMap::new(),
         });
     }
-    let provenance = if artifact.language == "ocr" {
-        vec![ocr_provenance(artifact)?]
-    } else {
-        vec![]
-    };
     let payload = ExtractionPayload {
         continuity_coverage: BTreeMap::new(),
         semantic_projection: Default::default(),
         contract_version: 1,
         extraction_method: artifact.extraction_method.clone(),
         parse_status: artifact.parse_status.clone(),
-        provenance,
+        provenance: vec![],
         text,
         facts,
         syntax_identities,
@@ -339,63 +322,6 @@ fn convert_code(
 
 fn digest(bytes: &[u8]) -> Sha256Digest {
     Sha256Digest::from_bytes(Sha256::digest(bytes).into())
-}
-
-fn validate_ocr(artifact: &Artifact) -> Result<crate::ocr::OcrProvenance> {
-    ensure!(
-        artifact.parse_status.len() <= 65_536,
-        "legacy OCR provenance exceeds limit"
-    );
-    let provenance: crate::ocr::OcrProvenance = serde_json::from_str(&artifact.parse_status)?;
-    ensure!(
-        provenance.schema == 1 && provenance.source_sha256 == artifact.content_hash,
-        "legacy OCR source/provenance mismatch"
-    );
-    ensure!(
-        artifact.extraction_method
-            == format!(
-                "local-tesseract-ocr/1:{}",
-                digest(artifact.parse_status.as_bytes())
-            ),
-        "legacy OCR method/provenance mismatch"
-    );
-    ensure!(
-        provenance.first_page > 0
-            && provenance.first_page <= provenance.last_page
-            && provenance.last_page <= 512
-            && provenance.pages_with_text <= provenance.last_page - provenance.first_page + 1,
-        "invalid legacy OCR page selection"
-    );
-    ensure!(
-        provenance.traineddata_sha256.len() <= 254,
-        "legacy OCR asset limit exceeded"
-    );
-    Ok(provenance)
-}
-
-fn ocr_provenance(artifact: &Artifact) -> Result<ExtractionProvenance> {
-    let p = validate_ocr(artifact)?;
-    let mut assets = BTreeMap::from([("tesseract".into(), p.tesseract_sha256.parse()?)]);
-    if let Some(renderer) = p.renderer_sha256 {
-        assets.insert("renderer".into(), renderer.parse()?);
-    }
-    for (language, hash) in p.traineddata_sha256 {
-        assets.insert(format!("traineddata/{language}"), hash.parse()?);
-    }
-    Ok(ExtractionProvenance {
-        basis: EvidenceBasis::Imported,
-        producer: "local-tesseract-ocr".into(),
-        producer_version: "1".into(),
-        attributes: BTreeMap::from([
-            ("language".into(), p.language),
-            ("first_page".into(), p.first_page.to_string()),
-            ("last_page".into(), p.last_page.to_string()),
-            ("pages_with_text".into(), p.pages_with_text.to_string()),
-            ("dpi".into(), p.dpi.to_string()),
-            ("coverage".into(), p.coverage),
-        ]),
-        asset_digests: assets,
-    })
 }
 
 #[cfg(test)]
@@ -536,56 +462,6 @@ mod tests {
                 .any(|f| f.document.as_ref().is_some_and(|d| d.table.is_some()))
         );
         roundtrip(&artifact, &bytes)?;
-        Ok(())
-    }
-
-    #[test]
-    fn empty_ocr_keeps_source_assets_selection_and_status_without_execution() -> Result<()> {
-        let bytes = b"fictional original image bytes";
-        let provenance = crate::ocr::OcrProvenance {
-            schema: 1,
-            source_sha256: digest(bytes).to_string(),
-            tesseract_sha256: digest(b"tesseract").to_string(),
-            renderer_sha256: None,
-            traineddata_sha256: BTreeMap::from([(
-                "eng".into(),
-                digest(b"traineddata").to_string(),
-            )]),
-            language: "eng".into(),
-            first_page: 1,
-            last_page: 1,
-            pages_with_text: 0,
-            dpi: 150,
-            coverage: "fixture only".into(),
-        };
-        let status = serde_json::to_string(&provenance)?;
-        let artifact = Artifact {
-            path: "scan.png".into(),
-            content_hash: digest(bytes).to_string(),
-            bytes: bytes.len(),
-            chunks: vec![],
-            language: "ocr".into(),
-            extraction_method: format!("local-tesseract-ocr/1:{}", digest(status.as_bytes())),
-            parse_status: status,
-            facts: vec![],
-            retained: None,
-        };
-        let payload = roundtrip(&artifact, bytes)?;
-        assert!(payload.facts.is_empty());
-        assert_eq!(
-            payload.provenance[0].asset_digests["traineddata/eng"],
-            digest(b"traineddata")
-        );
-        let mut changed = artifact.clone();
-        changed.parse_status = changed.parse_status.replace("150", "200");
-        changed.extraction_method = format!(
-            "local-tesseract-ocr/1:{}",
-            digest(changed.parse_status.as_bytes())
-        );
-        assert_ne!(
-            legacy_profile(&artifact)?.identity()?,
-            legacy_profile(&changed)?.identity()?
-        );
         Ok(())
     }
 

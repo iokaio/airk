@@ -90,7 +90,6 @@ Do not automatically install a runtime, create an account, provision a share or 
 | qualification | [crates/airk-cli/tests/native_worker_storage.rs](../../../crates/airk-cli/tests/native_worker_storage.rs) · `native_worker_positive_owner_recovers_inherited_active_after_actual_process_kill` | requires AIRK_PRIVATE_CENSUS_BASE on already private supported native storage; no ACL changes |
 | helper | [crates/airk-cli/tests/unix_guardian.rs](../../../crates/airk-cli/tests/unix_guardian.rs) · `guardian_scenarios_fixture` | isolated subprocess entry |
 | helper | [crates/airk-cli/tests/unix_guardian.rs](../../../crates/airk-cli/tests/unix_guardian.rs) · `provider_worker_fixture` | isolated subprocess entry |
-| helper | [crates/airk-ingest/src/pdf_worker.rs](../../../crates/airk-ingest/src/pdf_worker.rs) · `worker_fixture` | invoked only by isolated PDF tests |
 | qualification | [crates/airk-ingest/src/prose.rs](../../../crates/airk-ingest/src/prose.rs) · `qualify_selected_prose_work` | release-only prose timing qualification |
 | helper | [crates/airk-ingest/src/provider_process.rs](../../../crates/airk-ingest/src/provider_process.rs) · `sleeping_fixture` | invoked only as a bounded subprocess fixture |
 | helper | [crates/airk-ingest/src/provider_process.rs](../../../crates/airk-ingest/src/provider_process.rs) · `descendant_fixture` | invoked only as a bounded subprocess fixture |

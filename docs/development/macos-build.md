@@ -59,7 +59,7 @@ cargo clippy -p airk-cli --no-default-features --all-targets --locked --timings 
 cargo clippy -p airkctl --all-targets --locked --timings --target "$target" -- -D warnings
 cargo nextest run --profile ci --test-threads 2 -p airk-process -p airkctl --locked --timings --target "$target"
 cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features \
-  --features local-inference --lib --test native_read_retry --test legacy_native --test pdf_worker \
+  --features local-inference --lib --test native_read_retry --test legacy_native \
   --test unix_guardian --test native_worker_storage --test combined_reads \
   --locked --timings --target "$target"
 cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference \

@@ -138,9 +138,6 @@ impl ScanLimits {
 mod documents;
 pub use documents::docx_main_text_matches;
 pub mod inventory;
-mod ocr;
-pub mod pdf_slot;
-pub mod pdf_worker;
 mod prose;
 mod provider_process;
 pub mod providers;
@@ -187,11 +184,6 @@ pub struct IndexReport {
     pub selection_diagnostics: Vec<SkippedFile>,
     #[serde(default)]
     pub selection_diagnostics_truncated: usize,
-    /// Documents left on their previous generation behind a busy PDF parser
-    /// slot. In-process only: never serialized, so the report's wire shape is
-    /// unchanged. The `extraction_deferred` skip entries carry the paths.
-    #[serde(skip)]
-    pub extraction_deferred: usize,
     #[serde(default)]
     pub embedding_cache_hits: u64,
     #[serde(default)]
@@ -1038,27 +1030,6 @@ fn scan_observed_profiled_controlled(
                 )?
             };
             let mut profile = selection.profile;
-            // A deliberate OCR operation is retained for unchanged source bytes.
-            // Explicit policy overrides and full rebuilds select native extraction.
-            if !full_reindex
-                && !matches!(
-                    selection.basis.as_str(),
-                    "exact_override" | "scoped_override"
-                )
-                && let Some(old) = previous
-                    .artifacts
-                    .get(&path)
-                    .filter(|old| old.content_hash == content_hash && old.language == "ocr")
-            {
-                profile = match old
-                    .retained
-                    .as_ref()
-                    .and_then(|reference| reference.profile.as_ref())
-                {
-                    Some(profile) => profile.clone(),
-                    None => adapters::legacy::legacy_profile(old)?,
-                };
-            }
             match policy.legacy_detail() {
                 airk_core::extraction::IndexDetail::Detailed => {
                     profile.options.remove("index_detail");
@@ -1151,10 +1122,6 @@ fn scan_observed_profiled_controlled(
                     )?;
                 }
             } else {
-                ensure!(
-                    captured.profile.language != "ocr",
-                    "retained OCR payload unavailable at the selected detail; run a full reindex to apply native extraction, then explicitly rerun OCR for affected files"
-                );
                 observation.usage.parser_calls += 1;
                 let parallel = execution.workers > 1
                     && captured.parallel_eligible()
@@ -2041,87 +2008,6 @@ mod scan_budget_tests {
             )
             .is_err()
         );
-        Ok(())
-    }
-
-    #[test]
-    fn unchanged_ocr_keeps_explicit_profile_without_rerunning_and_full_resets() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let data = tempfile::tempdir()?;
-        let bytes = b"source text only when explicitly re-extracted\n";
-        std::fs::write(root.path().join("scan.png"), bytes)?;
-        let hash = format!("{:x}", Sha256::digest(bytes));
-        let provenance = ocr::OcrProvenance {
-            schema: 1,
-            source_sha256: hash.clone(),
-            tesseract_sha256: hash.clone(),
-            renderer_sha256: None,
-            traineddata_sha256: BTreeMap::from([("eng".into(), hash.clone())]),
-            language: "eng".into(),
-            first_page: 1,
-            last_page: 1,
-            pages_with_text: 0,
-            dpi: 150,
-            coverage: "fictional fixture".into(),
-        };
-        let status = serde_json::to_string(&provenance)?;
-        let artifact = Artifact {
-            path: "scan.png".into(),
-            content_hash: hash,
-            bytes: bytes.len(),
-            chunks: vec![],
-            language: "ocr".into(),
-            extraction_method: format!(
-                "local-tesseract-ocr/1:{:x}",
-                Sha256::digest(status.as_bytes())
-            ),
-            parse_status: status,
-            facts: vec![],
-            retained: None,
-        };
-        let mut previous =
-            Snapshot::empty(root.path().canonicalize()?.to_string_lossy().into_owned());
-        previous
-            .artifacts
-            .insert(artifact.path.clone(), artifact.clone());
-        let policy = adapters::profile::ExtractionPolicy {
-            retained_profile: None,
-            legacy_fallback_detail: None,
-            detail: None,
-            version: 1,
-            rules: vec![],
-        };
-        let (retained, report) = scan_streaming_v2_with_budgets(
-            root.path(),
-            data.path(),
-            &previous,
-            &BTreeMap::new(),
-            ScanLimits::default(),
-            &policy,
-            false,
-            |_, _, profile| {
-                assert_eq!(*profile, adapters::legacy::legacy_profile(&artifact)?);
-                Ok(Some(artifact.clone()))
-            },
-            |_, artifact, _| Ok(artifact.clone()),
-        )?;
-        assert_eq!(report.reused, 1);
-        assert_eq!(
-            retained.artifacts["scan.png"].parse_status,
-            artifact.parse_status
-        );
-        let (reset, _) = scan_streaming_v2_with_budgets(
-            root.path(),
-            data.path(),
-            &previous,
-            &BTreeMap::new(),
-            ScanLimits::default(),
-            &policy,
-            true,
-            |_, _, _| anyhow::bail!("full rebuild must bypass OCR cache"),
-            |_, artifact, _| Ok(artifact.clone()),
-        )?;
-        assert_eq!(reset.artifacts["scan.png"].language, "text");
         Ok(())
     }
 

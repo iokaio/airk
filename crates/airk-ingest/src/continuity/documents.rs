@@ -28,7 +28,7 @@ fn normalized(text: &str) -> String {
 fn native(profile: &ExtractionProfile) -> bool {
     matches!(
         profile.language.as_str(),
-        "pdf" | "docx" | "pptx" | "xlsx" | "csv" | "ocr"
+        "pdf" | "docx" | "pptx" | "xlsx" | "csv"
     )
 }
 
@@ -975,26 +975,26 @@ mod tests {
     }
 
     #[test]
-    fn native_coordinate_and_ocr_provenance_changes_invalidate_matching() -> Result<()> {
-        let text = "Original recognized words.\n";
+    fn native_slide_and_extraction_status_changes_invalidate_matching() -> Result<()> {
+        let text = "Original document text.\n";
         let build = |location, status: &str| -> Result<ContinuityDescriptor> {
             let mut p = payload(text);
             p.parse_status = status.into();
             p.facts.push(fact(0, text, "requirement", location));
             Ok(
-                describe(&p, &profile("ocr"), &mut ContinuityBudget::default())?
+                describe(&p, &profile("pptx"), &mut ContinuityBudget::default())?
                     .descriptors
                     .remove(0),
             )
         };
-        let first = build(DocumentLocation::Page { number: 1 }, "original-engine-v1")?;
-        let page = build(DocumentLocation::Page { number: 2 }, "original-engine-v1")?;
-        let engine = build(DocumentLocation::Page { number: 1 }, "original-engine-v2")?;
-        assert_ne!(first.provenance, page.provenance);
+        let first = build(DocumentLocation::Slide { number: 1 }, "original-engine-v1")?;
+        let slide = build(DocumentLocation::Slide { number: 2 }, "original-engine-v1")?;
+        let engine = build(DocumentLocation::Slide { number: 1 }, "original-engine-v2")?;
+        assert_ne!(first.provenance, slide.provenance);
         assert_ne!(first.provenance, engine.provenance);
         assert_eq!(
             first.dimensions[&Dimension::Statement],
-            page.dimensions[&Dimension::Statement]
+            slide.dimensions[&Dimension::Statement]
         );
         let a = build(DocumentLocation::Block { number: 1 }, "original-engine-v1")?;
         let b = build(DocumentLocation::Block { number: 2 }, "original-engine-v1")?;

@@ -35,9 +35,6 @@ ALLOWED = {
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one private Workbench host for a verified per-window or interactive console owner "
         "under decision 1 and the native recording handoff; each provider job drains on host exit",
-    ("crates/airk-ingest/src/pdf_worker.rs", "extract_inner"):
-        "one isolated PDF parse per document, in a Windows job or Unix process group "
-        "with the 512 MiB / 10 s CPU / 15 s limits; killed with its job",
 }
 # Legacy-only sites that a single-executable runtime refuses or never reaches.
 # Each is reported on every run and must be deleted by its owner; it is not
@@ -201,8 +198,6 @@ STARTS = {
         "legacy: Unix shared provider guardian for paired inference (step H10)",
     ("crates/airk-inference/src/unix_guardian/shared.rs", "spawn"):
         "legacy: Unix shared provider guardian start (step H10)",
-    ("crates/airk-ingest/src/pdf_worker.rs", "extract_inner"):
-        "pdf: the one isolated PDF parser child",
     ("crates/airk-ingest/src/provider_process.rs", "run"):
         "primitive: bounded provider run for a caller-built ProviderCommand",
     ("crates/airk-ingest/src/provider_process.rs", "spawn_limited"):

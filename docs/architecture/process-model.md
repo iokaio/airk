@@ -33,7 +33,6 @@ its own service, so a machine with two installations has two services.
 | The service (`airksvc __airk_role service-login` from login startup, or started on demand by `airk service start`) | HTTPS MCP endpoint, metadata broker, durable jobs, resource admission, workspace default scopes and shared MiniLM inference. It also hosts every project owner, cleanup owner and the source watcher. | One per installation. It never exits when idle in HTTPS mode, keeps running after VS Code closes and starts again at sign-in. A second `serve`, `managed-serve`, `foreground` or `host` start is refused with a `service_already_running:` message (JSON `code` `operation_failed`). |
 | `airk session` | The window's native helper. It relays control requests and runs allowlisted CLI commands in-process, so a window starts one process instead of one per operation. | One per VS Code window. It exits when its window's extension host ends (see the exception below). |
 | `airk` and installer one-shots | Commands that a user types, and installer steps. Since U110 coding agents run no credential helper. | Exit when the command finishes. |
-| PDF parser child | Isolated extraction of one PDF document. | At most one for the whole service, described below. |
 | `airk tools shell` | Interactive terminal tool. | Opened and closed by the user. |
 
 Synchronous optional-model control callbacks use the project owner's existing
@@ -59,36 +58,8 @@ The service no longer starts them, and project owners never start a Unix
 `http://127.0.0.1:<port>/mcp`. There is no launcher, stdio frontend or proxy
 per agent. See [agent setup](../product/setup/agent-integration.md).
 
-### The PDF parser
-
-The only `airk` child the service creates is the short-lived PDF parser.
-
-- It runs in a Windows job or Unix process group, limited to 512 MiB memory,
-  10 s CPU and 15 s wall-clock time.
-- A new parser is created and torn down for each document.
-- At most one parser is alive in the whole service. The next document waits
-  in arrival order until the previous parser has exited and been reaped.
-- A document waits up to 60 seconds for the slot.
-- **If the slot stays busy**, the document is deferred rather than failed:
-  - It keeps its previously indexed generation, if the root binding is
-    unchanged, and is retried once later in the same scan.
-  - If the slot is still busy then, it is reported with the skip code
-    `extraction_deferred`, and a later scan, which sees it as stale or missing,
-    extracts it again.
-  - A deferred document is never recorded as failed or as removed.
-  - Provider-analysis inventory verification refuses a scan that left a
-    document deferred.
-- **A waiting document stops within 50 ms, without starting a parser, when its
-  owner drains, is cancelled or stalls.** The scan stops at that document and
-  settles nothing for it. The job reports the owner's own drain, cancellation
-  or stall.
-- **On Linux and macOS the parser exits when the service dies.**
-  - Linux: `PR_SET_PDEATHSIG` plus a parent re-check.
-  - macOS: a kqueue process-exit watch.
-  - Windows: the job object's kill-on-close.
-
 `scripts/check-self-spawn.py` fails if production code starts its own
-executable for any other reason, or adds any process start, including one
+executable outside its reviewed roster, or adds any process start, including one
 whose image path arrives through a parameter, that is not on its reviewed
 list.
 
@@ -179,7 +150,6 @@ An expected snapshot has:
 
 - one service row per installation;
 - one `service session` row per open VS Code window;
-- at most one PDF parser row;
 - any short-lived command or `tools shell` that a person started.
 
 Correlate parent creation times as well as PIDs, because Windows reuses PIDs.
@@ -189,7 +159,6 @@ indicate a lifecycle problem:
 - a session that remains after its window closed and its drain deadline
   passed;
 - a second service for the same installation;
-- more than one PDF parser alive at once;
 - a project reported as quarantined (a stuck owner); restart the service
   explicitly;
 - a resident role process (`airk-index`, `airk-source`, a launcher or an MCP

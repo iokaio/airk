@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Current publication for explicit producer and OCR transactions.
+//! Current publication for explicit producer transactions.
 use super::{CurrentUpdater, SemanticUpdate};
 use crate::Kernel;
 use airk_core::Snapshot;

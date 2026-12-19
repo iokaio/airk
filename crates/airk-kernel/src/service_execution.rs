@@ -511,61 +511,16 @@ pub fn run<T>(grant: WorkAllowance, work: impl FnOnce() -> Result<T>) -> Result<
     // Owner work outside a request: a usage span that overlaps it is reported
     // as overlapped, except spans this job opens on this same thread.
     let _activity = crate::OwnerActivity::enter();
-    // Extraction helpers waiting for the one PDF parser slot stop when this
-    // owner drains, is canceled or stalls; they never start a parser then.
-    let scope = ExecutionScope::current();
-    let probe = scope.clone();
-    let interruption: airk_ingest::pdf_slot::Interruption =
-        Arc::new(move || owner_interrupted(probe.as_ref()));
-    let result = airk_ingest::pdf_slot::with_interruption(interruption, || {
-        airk_store::quota::with_lock_admission(
-            Duration::from_secs(30),
-            checkpoint,
-            |waiting| {
-                progress_waiting(
-                    waiting.then_some(airk_core::service_resources::WaitReason::NativeLock),
-                )
-            },
-            || with_database_admission(work),
-        )
-    });
-    result.map_err(|error| interrupted_stop(scope.as_ref(), error))
-}
-/// An interrupted PDF slot wait is this owner's own stop, reported with the
-/// same precedence as [`checkpoint`]: draining, then canceled, then stalled.
-/// Owner flags are read directly because `checkpoint` waits while paused.
-fn interrupted_stop(scope: Option<&ExecutionScope>, error: anyhow::Error) -> anyhow::Error {
-    if !error
-        .chain()
-        .any(|cause| cause.is::<airk_ingest::pdf_slot::PdfSlotInterrupted>())
-    {
-        return error;
-    }
-    let owner = match scope {
-        Some(scope) => scope.0.owner.get(),
-        None => OWNER.get(),
-    };
-    let stop = if scope.is_some_and(ExecutionScope::draining) {
-        anyhow::Error::new(Draining)
-    } else if owner.is_some_and(|owner| owner.canceled.load(Ordering::Acquire)) {
-        anyhow::Error::new(Canceled)
-    } else if owner.is_some_and(|owner| owner.stalled.load(Ordering::Acquire)) {
-        anyhow::Error::new(WorkStalled)
-    } else {
-        // The extraction pool interrupted itself: keep the original error.
-        return error;
-    };
-    stop.context(format!("{error:#}"))
-}
-/// The owner of `scope` (or the process owner) must stop its accepted work.
-fn owner_interrupted(scope: Option<&ExecutionScope>) -> bool {
-    let stop = |owner: &Owner| {
-        owner.canceled.load(Ordering::Acquire) || owner.stalled.load(Ordering::Acquire)
-    };
-    match scope {
-        Some(scope) => scope.draining() || scope.0.owner.get().is_some_and(stop),
-        None => OWNER.get().is_some_and(stop),
-    }
+    airk_store::quota::with_lock_admission(
+        Duration::from_secs(30),
+        checkpoint,
+        |waiting| {
+            progress_waiting(
+                waiting.then_some(airk_core::service_resources::WaitReason::NativeLock),
+            )
+        },
+        || with_database_admission(work),
+    )
 }
 pub(crate) fn plan(root: &Path) -> Result<Option<ExecutionPlan>> {
     checkpoint()?;
