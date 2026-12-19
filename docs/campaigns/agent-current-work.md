@@ -2,9 +2,11 @@
 
 **AIRK 1.10.0 · Trim · `feat/1.10-trim` · 19 December 2026**
 
-**T02 is active on Windows.** [Decision 176](workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) closes T01’s remaining compatibility work. Resume the existing Trim Run from the [ledger](trim/ledger.md). The owner authorized both T02 pairs and assigned the Astra coordinator ongoing dispatch, instructions, review, corrections and integration through the Trim plan. Reuse the existing Run. Proceed within the recorded cost, machine, data and publication limits.
+**T02 is active on Windows.** [Decision 176](workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) closes T01’s remaining compatibility work. Resume the existing Trim Run from the [ledger](trim/ledger.md). The owner authorized both T02 pairs and assigned the coordinator ongoing dispatch, instructions, review, corrections and integration through the Trim plan. Reuse the existing Run. Proceed within the recorded cost, machine, data and publication limits.
 
 [Decision 175](workbench-v2/decisions.md) suspended 1.9.x after the signed 1.9.15 owner delivery. Never resume the old coordinator chain for Trim. Follow the [standing rules](../../AGENTS.md) and the owner's latest instructions for this branch.
+
+Apply the [accepted accelerated plan](trim/faster-delivery-proposal.md). Use two pairs by default and a third for independent work in the active increment only when capacity is verified and fewer than two completed handoffs await integration. Schedule four private installers at T05, T11, T14 and T16. Follow the [test and repair checkpoints](../trim-plan.md#test-and-repair-checkpoints). Use focused checks on changed behavior, batch validation at the reviewed source milestone and run broader regressions at T05, T11, T14 and T16. Reserve full qualification for T17 and the required release gates. Reuse unchanged evidence across corrections.
 
 ## Where to start
 
@@ -24,7 +26,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 
 ## When the owner assigns execution
 
-1. Record the authorized increment, machines, data, spending, build and Git scope. Follow the [coordinator procedure](../trim-plan.md#run-a-package). Use one Codex GPT-6.3 Astra high coordinator in Orca with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). A successor inherits only the remaining authorized work.
+1. Record the authorized increment, machines, data, spending, build and Git scope. Follow the [coordinator procedure](../trim-plan.md#run-a-package). Use one Codex coordinator in Orca with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). At the next coordinator handoff, launch Codex `gpt-6.2-sol` with high reasoning effort for generation 3. Keep the existing Run, handoff thresholds and pair assignments. A successor inherits only the remaining authorized work.
 2. On resume, reconcile the current package and pending reviews first. Use the [parallel assignments](../trim-plan.md#parallel-assignments) for T02 onward. Pair each fresh Codex GPT 6.2 Sol lead with a fresh independent reviewer. Grok and Google Antigravity each cover half the assignments. The lead owns edits and corrections. The reviewer checks the frozen change and fixtures read-only. The coordinator verifies the combined result and integrates within authority.
 3. Keep development coordination outside the product. The [release scope](../drastically-simplify.md#release-scope) retires model-based retrieval and agent launching. The [AIRK skills](../drastically-simplify/skills.md) must work with one agent. Reuse the 1.9.15 installer replacement path. Rebuild every index from approved sources. Drop 1.9.x data migration, legacy PDF reads and backward compatibility checks.
 4. Begin private installers at **1.9.201**. Each new candidate, including a correction, consumes the next number. Retesting identical bytes keeps the number. Reserve **1.10.0** for the separately authorized public release.

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! U105/U110 open agent reads (`docs/split/open-agent-access.md` step 5,
 //! contracts §2.9): M3 `ToolSelection::Open` and the `list_scopes` tool.
-//! `airk tools call --index/--set` reaches [`response`] over the pipe; the
-//! HTTPS local agent session reaches the same function in process (step 6),
-//! so both read through one path.
+//! Native owner reads can select indexes or sets over the pipe. The loopback
+//! adapter serves release Help and refuses evidence during the Trim transition.
 //!
 //! The scope decision is `airk_core::agent_scope` over a catalog listing read
 //! here at one revision: the call's named indexes and sets, or else the
@@ -49,6 +48,14 @@ pub(super) struct OpenCall {
     pub(super) arguments: Map<String, Value>,
     pub(super) mode: ToolResponseMode,
     pub(super) client: airk_core::usage::ClientFamily,
+}
+
+/// During Trim, only release Help is available over the agent transports.
+fn loopback_help_allowed(call: &OpenCall) -> bool {
+    airk_frontend::tool_call::is_local_help(&call.tool)
+        && call.index_names.is_empty()
+        && call.set_names.is_empty()
+        && call.workspace.is_none()
 }
 
 fn refused(code: &str) -> ControlResponse {
@@ -222,31 +229,32 @@ pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlRespo
     }
 }
 
-pub(super) async fn response_loopback(
-    state: &Arc<State>,
+pub(super) fn response_loopback(
     call: OpenCall,
     context: airk_mcp::read_attempt::ReadAttemptContext,
 ) -> ControlResponse {
-    response_for_context(state, call, context, Caller::Loopback).await
+    if let Err(error) = tools_call::require_live(&context) {
+        return tools_call::failed(&error);
+    }
+    if !loopback_help_allowed(&call) {
+        return refused(agent_scope::SCOPE_UNAVAILABLE);
+    }
+    let response = help_response(call.arguments, Caller::Loopback);
+    match tools_call::require_live(&context) {
+        Ok(()) => response,
+        Err(error) => tools_call::failed(&error),
+    }
 }
+
 pub(super) async fn response_with_context(
     state: &Arc<State>,
     call: OpenCall,
     context: airk_mcp::read_attempt::ReadAttemptContext,
 ) -> ControlResponse {
-    response_for_context(state, call, context, Caller::Owner).await
-}
-
-async fn response_for_context(
-    state: &Arc<State>,
-    call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-    caller: Caller,
-) -> ControlResponse {
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
-    let result = response_inner(state, call, context.clone(), caller).await;
+    let result = response_inner(state, call, context.clone()).await;
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
@@ -256,8 +264,8 @@ async fn response_inner(
     state: &Arc<State>,
     call: OpenCall,
     context: airk_mcp::read_attempt::ReadAttemptContext,
-    caller: Caller,
 ) -> ControlResponse {
+    let caller = Caller::Owner;
     let selection = ToolSelection::Open {
         index_ids: call.index_names.clone(),
         index_set_ids: call.set_names.clone(),
@@ -268,10 +276,6 @@ async fn response_inner(
     }
     let help = airk_frontend::tool_call::is_local_help(&call.tool);
     let named = !call.index_names.is_empty() || !call.set_names.is_empty();
-    // Loopback Help only needs admission when the call itself names a scope.
-    if help && matches!(caller, Caller::Loopback) && !named && call.workspace.is_none() {
-        return help_response(call.arguments, caller);
-    }
     if call.tool == airk_mcp::open::LIST_SCOPES {
         return list(state, &call).await;
     }
@@ -779,6 +783,41 @@ mod retained_source_tests {
         index_catalog::{IndexId, SourceRootId},
         service::ProjectRegistration,
     };
+
+    #[test]
+    fn trim_loopback_admits_only_unscoped_release_help() {
+        let mut call = OpenCall {
+            index_names: Vec::new(),
+            set_names: Vec::new(),
+            workspace: None,
+            configured_scope: Some("Payouts".into()),
+            tool: "airk_help".into(),
+            arguments: Map::new(),
+            mode: ToolResponseMode::Terse,
+            client: airk_core::usage::ClientFamily::Unknown,
+        };
+        assert!(loopback_help_allowed(&call));
+        call.index_names.push("Work".into());
+        assert!(!loopback_help_allowed(&call));
+        call.index_names.clear();
+        call.set_names.push("Payouts".into());
+        assert!(!loopback_help_allowed(&call));
+        call.set_names.clear();
+        call.workspace = Some("/fixture/work".into());
+        assert!(!loopback_help_allowed(&call));
+
+        for tool in [
+            "list_scopes",
+            "airk_read_work",
+            "airk_trail_query",
+            "airk_search",
+        ] {
+            call.tool = tool.into();
+            assert!(!loopback_help_allowed(&call));
+            call.workspace = None;
+            assert!(!loopback_help_allowed(&call));
+        }
+    }
 
     #[test]
     fn clean_break_rejects_predecessor_defaults_and_usage_policy() -> anyhow::Result<()> {

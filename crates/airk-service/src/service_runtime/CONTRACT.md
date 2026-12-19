@@ -326,7 +326,9 @@ The Workbench scoring owner verifies the embedded gte files at load and reports 
 
 Before loading gte, the service reserves 1,280 MiB for one scoring lane or 1,536 MiB for two lanes sharing the same weights. Admission checks the service limit and existing reservations and requires another 256 MiB of observed free host memory for the operating system. If two lanes are eligible, the service tries both, then one. If even one cannot be admitted, including when free host memory is unknown, the public reason is `insufficient_host_memory`. The service logs the required host headroom, requested charge, service limit, existing reservations and last observed available bytes, or `unknown`. It holds the reservation through synchronous scoring and teardown. [Workbench scoring contract](../../../../docs/campaigns/workbench-v2/scoring-contract.md#cpu-pool-and-memory-admission)
 
-An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The scorer uses the same request budget for Search and Screen context. It offers up to 10 candidates and uses 6 seconds if all compiled pairs are at most 256 tokens or 12 seconds if any exceeds 256. The metadata reports the completed prefix or the ordinary retrieval reason under the admitted scope.
+During Trim, passage Search keeps the result from the canonical native read.
+The service applies no Workbench scorer to passage results. The scorer
+remains available to protected `find_code` reads pending its retirement. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The scorer uses the same request budget for Search and Screen context. It offers up to 10 candidates and uses 6 seconds if all compiled pairs are at most 256 tokens or 12 seconds if any exceeds 256. The metadata reports the completed prefix or the ordinary retrieval reason under the admitted scope.
 
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 
@@ -398,11 +400,12 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
   following links, and the folder itself if it is then empty
   (`airk_endpoint::http_endpoint::retired_credentials::remove`, entry 68
   part 4; tests `retired_credentials::tests`).
-- Every `/mcp` and JSON API request is the built-in local agent session: the
-  gateway validates only that the endpoint's catalog is ready in its
-  namespace (`http_backend::validate` of the open selection) and reads
-  through `open_reads::response`, as `airk tools call --index/--set`
-  does over the pipe.
+- The `/mcp` and JSON API requests use the built-in local agent session.
+  The gateway validates catalog readiness in the endpoint namespace and
+  dispatches through the service's loopback hook. See
+  [Trim agent evidence admission](#trim-agent-evidence-admission) for the
+  available operations. Native `airk tools call --index/--set` uses the
+  authenticated owner pipe.
 - Removed control methods: `HttpEnroll`, `HttpRevoke`,
   `AgentConnectionInfo`, `AgentConnectionOwnership`,
   `AgentConnectionVerify`, `AgentConnectionDefaults`. M2 `ToolsCatalog` and
@@ -413,6 +416,18 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
   Agent-plane leases keyed by the native caller, `lease_generation`, catalog
   fences, window and Admin selections, loopback and the Host and `Origin`
   checks.
+
+## Trim agent evidence admission
+
+During T02 the MCP and local JSON HTTP tool routes refuse index discovery,
+evidence, records and scoped Help with `scoped_read_unavailable` before
+resolving a selection or leasing an index. Unscoped release Help remains
+available. Native agent hook event, receipt, capabilities and prompt-context
+frames refuse with
+the same code before observation or recording. The native human CLI and
+protected Admin and editor reads retain their own admission. Exposing agent
+evidence requires the reviewed shared availability policy, including stable
+folder identity, exceptions, policy revision and delivery rechecks.
 
 ## Open reads through index sets
 

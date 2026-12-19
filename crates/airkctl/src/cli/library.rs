@@ -43,6 +43,100 @@ use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
+pub(super) enum FolderCommand {
+    /// Preview native setup for one folder.
+    Add {
+        #[arg(conflicts_with_all = ["root", "collection", "service_project", "project"])]
+        path: PathBuf,
+        #[arg(long)]
+        name: String,
+        #[arg(long, conflicts_with = "data_dir")]
+        storage: Option<PathBuf>,
+        #[arg(long, value_parser = ["on", "off"], default_value = "off")]
+        watch: String,
+    },
+    /// Apply the exact folder setup draft after review.
+    Approve {
+        #[arg(long)]
+        draft_file: PathBuf,
+    },
+    /// Observe the outcome for the original folder setup draft.
+    Receipt {
+        #[arg(long)]
+        draft_file: PathBuf,
+    },
+}
+
+pub(super) fn run_folder(cx: &mut Context, mut selection: Selection, command: FolderCommand) -> u8 {
+    let result = match command {
+        FolderCommand::Add {
+            path,
+            name,
+            storage,
+            watch,
+        } => {
+            if let Err(error) = airk_core::index_catalog::label(&name) {
+                return usage(cx, &format!("invalid folder name: {error}"));
+            }
+            let path = match std::path::absolute(path) {
+                Ok(path) => path,
+                Err(error) => return usage(cx, &format!("invalid folder path: {error}")),
+            };
+            selection.root = path;
+            if let Some(storage) = storage {
+                match std::path::absolute(storage) {
+                    Ok(path) => selection.data_dir = Some(path),
+                    Err(error) => return usage(cx, &format!("invalid storage path: {error}")),
+                }
+            }
+            if selection.control.is_some() && selection.data_dir.is_none() {
+                return usage(
+                    cx,
+                    "An explicit --service-runtime-dir requires --storage or --data-dir.",
+                );
+            }
+            setup(
+                cx,
+                &selection,
+                Setup {
+                    name,
+                    index_collection: None,
+                    additional: Vec::new(),
+                    watch: watch == "on",
+                    revision: None,
+                    apply: false,
+                    start_if_missing: selection.control.is_none(),
+                },
+                None,
+            )
+        }
+        FolderCommand::Approve { draft_file } => (|| {
+            let draft = setup_draft_file(cx, &draft_file)?;
+            let target = match &selection.control {
+                Some(explicit) => explicit.clone(),
+                None => control(cx, &selection, None)?,
+            };
+            apply_setup(cx, &target, draft, FOLDER_OUTCOME_GUIDANCE)
+        })(),
+        FolderCommand::Receipt { draft_file } => (|| {
+            let draft = setup_draft_file(cx, &draft_file)?;
+            let control = resolve_control(cx, &selection, None)?;
+            let response = request(
+                cx,
+                &control,
+                ControlMethod::CatalogIndexSetupReceipt {
+                    caller: draft.request.caller,
+                    key: draft.request.key.clone(),
+                },
+            )?;
+            Ok(print_folder_receipt(cx, &draft, &response))
+        })(),
+    };
+    result.unwrap_or_else(|code| code)
+}
+
+#[derive(Subcommand)]
+#[command(disable_help_subcommand = true)]
 pub(super) enum LibraryCommand {
     /// List indexes, projects, memberships, sources, grants or contexts.
     /// Use --all to follow every page.
@@ -347,6 +441,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
                 watch: watch == "on",
                 revision,
                 apply,
+                start_if_missing: true,
             },
             runtime_dir,
         ),
@@ -541,6 +636,7 @@ struct Setup {
     watch: bool,
     revision: Option<u64>,
     apply: bool,
+    start_if_missing: bool,
 }
 
 /// The collection a name suggests: lowercase ASCII letters and digits, other
@@ -568,6 +664,8 @@ fn plain(path: &Path) -> String {
 
 const SETUP_OUTCOME_GUIDANCE: &str = "Index setup outcome unknown. Read `catalog_index_setup_receipt` with `airk service rpc --stdin` using the original caller and key. Run `airk library list --all` to check whether the index is present.";
 
+const FOLDER_OUTCOME_GUIDANCE: &str = "Folder approval outcome unknown. Run airk folder receipt --draft-file with the original review file and the same service runtime directory.";
+
 fn setup(
     cx: &mut Context,
     selection: &Selection,
@@ -579,7 +677,9 @@ fn setup(
         Some(data) => data.clone(),
         None => installed(cx).map(|verified| PathBuf::from(&verified.record.locations.data))?,
     };
-    running(cx, &control, &mut None)?;
+    if choice.start_if_missing {
+        running(cx, &control, &mut None)?;
+    }
     let additional_roots = choice
         .additional
         .iter()
@@ -631,7 +731,7 @@ fn setup(
     if cx.output == Output::Text {
         let code = print_control(cx, &response);
         return if code == 0 {
-            apply_setup(cx, &control, draft.clone())
+            apply_setup(cx, &control, draft.clone(), SETUP_OUTCOME_GUIDANCE)
         } else {
             Ok(code)
         };
@@ -650,7 +750,8 @@ fn setup(
             outcome: outcome.as_ref().ok(),
         },
     );
-    outcome.map(|response| setup_apply_error(cx, &response).unwrap_or(printed))
+    outcome
+        .map(|response| setup_apply_error(cx, &response, SETUP_OUTCOME_GUIDANCE).unwrap_or(printed))
 }
 
 /// The catalog revision a draft is reviewed against: the first index page's.
@@ -682,11 +783,37 @@ fn setup_apply(
     file: &Path,
     runtime_dir: Option<PathBuf>,
 ) -> Result<u8, u8> {
+    let draft = setup_draft_file(cx, file)?;
     let control = control(cx, selection, runtime_dir)?;
-    let text = std::fs::read_to_string(file)
-        .map_err(|error| usage(cx, &format!("--draft-file {}: {error}", file.display())))?;
+    apply_setup(cx, &control, draft, SETUP_OUTCOME_GUIDANCE)
+}
+
+fn setup_draft_file(cx: &mut Context, path: &Path) -> Result<IndexSetupDraft, u8> {
+    let unreadable =
+        |cx: &mut Context, error| usage(cx, &format!("--draft-file {}: {error}", path.display()));
+    let metadata = std::fs::metadata(path).map_err(|error| unreadable(cx, error))?;
+    if !metadata.is_file() {
+        return Err(usage(cx, "--draft-file must be a regular file"));
+    }
+    let mut file = std::fs::File::open(path).map_err(|error| unreadable(cx, error))?;
+    if !file
+        .metadata()
+        .map_err(|error| unreadable(cx, error))?
+        .is_file()
+    {
+        return Err(usage(cx, "--draft-file must be a regular file"));
+    }
+    let bytes = super::bounded(
+        &mut file,
+        airk_core::service::MAX_CONTROL_REQUEST_BYTES as u64,
+    )
+    .map_err(|error| usage(cx, &error.message))?;
+    parse_setup_draft(&bytes).map_err(|message| usage(cx, message))
+}
+
+fn parse_setup_draft(bytes: &[u8]) -> Result<IndexSetupDraft, &'static str> {
     let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| usage(cx, "--draft-file is not JSON"))?;
+        serde_json::from_slice(bytes).map_err(|_| "--draft-file is not JSON")?;
     // Accept the standalone draft response, the combined result, or the draft itself.
     let review = if value["status"] == "catalog_index_setup" {
         &value["draft"]
@@ -695,30 +822,66 @@ fn setup_apply(
     };
     let draft = review.get("draft").unwrap_or(review);
     let draft = IndexSetupDraft::deserialize(draft)
-        .map_err(|_| usage(cx, "--draft-file holds no index setup draft"))?;
-    apply_setup(cx, &control, draft)
+        .map_err(|_| "--draft-file holds no index setup draft")?;
+    draft
+        .validate()
+        .map_err(|_| "--draft-file holds an invalid index setup draft")?;
+    Ok(draft)
 }
 
-fn apply_setup(cx: &mut Context, control: &Path, draft: IndexSetupDraft) -> Result<u8, u8> {
+fn print_folder_receipt(
+    cx: &mut Context,
+    draft: &IndexSetupDraft,
+    response: &ControlResponse,
+) -> u8 {
+    let ControlResponse::CatalogIndexSetupReceipt {
+        receipt: Some(receipt),
+    } = response
+    else {
+        return print_control(cx, response);
+    };
+    if receipt.request == draft.request
+        && draft
+            .request
+            .identity()
+            .is_ok_and(|digest| digest == receipt.request_digest)
+    {
+        return print_control(cx, response);
+    }
+    let mut line = ErrorLine::new(
+        ExitClass::Refused,
+        "index_setup_receipt_mismatch",
+        false,
+        "The saved receipt belongs to a different review. Use the original folder setup draft. Use --output json to inspect the returned receipt.",
+    );
+    line.native = serde_json::to_value(response).ok();
+    fail(cx, &line)
+}
+
+fn apply_setup(
+    cx: &mut Context,
+    control: &Path,
+    draft: IndexSetupDraft,
+    recovery_hint: &str,
+) -> Result<u8, u8> {
     let response = request(cx, control, ControlMethod::CatalogIndexSetupApply { draft })?;
-    Ok(print_setup_apply(cx, &response))
+    Ok(print_setup_apply(cx, &response, recovery_hint))
 }
 
-fn print_setup_apply(cx: &mut Context, response: &ControlResponse) -> u8 {
+fn print_setup_apply(cx: &mut Context, response: &ControlResponse, recovery_hint: &str) -> u8 {
     let printed = super::print_compact(cx, response);
-    setup_apply_error(cx, response).unwrap_or(printed)
+    setup_apply_error(cx, response, recovery_hint).unwrap_or(printed)
 }
 
-fn setup_apply_error(cx: &mut Context, response: &ControlResponse) -> Option<u8> {
+fn setup_apply_error(
+    cx: &mut Context,
+    response: &ControlResponse,
+    recovery_hint: &str,
+) -> Option<u8> {
     let ControlResponse::CatalogOutcomeUnknown { code, .. } = response else {
         return report_control_error(cx, response);
     };
-    let mut line = ErrorLine::new(
-        ExitClass::OutcomeUnknown,
-        code,
-        false,
-        SETUP_OUTCOME_GUIDANCE,
-    );
+    let mut line = ErrorLine::new(ExitClass::OutcomeUnknown, code, false, recovery_hint);
     line.native = serde_json::to_value(response).ok();
     Some(fail(cx, &line))
 }
@@ -1435,6 +1598,240 @@ mod tests {
         assert_eq!(whole_scope(index, &sources[1..3]), Vec::<ScopeAtom>::new());
     }
 
+    fn folder_draft() -> anyhow::Result<super::IndexSetupDraft> {
+        use airk_core::{
+            catalog_setup::{IndexSetupRequest, SetupSource, SetupStorageAction},
+            identity::Sha256Digest,
+            service::{ProjectRegistration, RequestKey},
+        };
+
+        let root = "/fixture/source";
+        super::IndexSetupDraft::new(
+            IndexSetupRequest {
+                caller: Incarnation::from_bytes([1; 16]),
+                key: RequestKey {
+                    namespace: Incarnation::from_bytes([2; 16]),
+                    epoch: 3,
+                    nonce: Incarnation::from_bytes([4; 16]),
+                },
+                expected_catalog_revision: 1_u64.try_into()?,
+                name: "Fixture".into(),
+                registration: ProjectRegistration::new(
+                    root.into(),
+                    "/fixture/storage".into(),
+                    "fixture".into(),
+                )?,
+                sources: vec![SetupSource {
+                    canonical_path: root.into(),
+                    aliases: Vec::new(),
+                    owner: true,
+                }],
+                setup_watch: false,
+            },
+            SetupStorageAction::CreateMissingLeaf,
+            Sha256Digest::from_bytes([5; 32]),
+        )
+    }
+
+    #[test]
+    fn trim_folder_draft_preserves_supported_wrappers_and_rejects_invalid_reviews()
+    -> anyhow::Result<()> {
+        let draft = folder_draft()?;
+        for value in [
+            serde_json::to_value(&draft)?,
+            serde_json::json!({"status": "catalog_index_setup_draft", "draft": draft}),
+            serde_json::json!({"status": "catalog_index_setup", "draft": {"draft": draft}}),
+        ] {
+            assert_eq!(
+                super::parse_setup_draft(&serde_json::to_vec(&value)?),
+                Ok(draft.clone())
+            );
+        }
+        assert_eq!(
+            super::parse_setup_draft(b"{"),
+            Err("--draft-file is not JSON")
+        );
+        let mut draft = draft;
+        draft.schema = 0;
+        assert_eq!(
+            super::parse_setup_draft(&serde_json::to_vec(&draft)?),
+            Err("--draft-file holds an invalid index setup draft")
+        );
+        Ok(())
+    }
+
+    fn run_isolated_folder(args: &[&str]) -> (u8, Vec<u8>, Vec<u8>) {
+        use super::super::Io;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let code = crate::install::with_fixture_discovery(
+            || panic!("explicit folder target must never discover an installation"),
+            || {
+                super::super::online_admission::with_probe(
+                    |_| panic!("explicit folder target must never enter automatic admission"),
+                    || {
+                        crate::cli::run(
+                            std::iter::once("airk")
+                                .chain(args.iter().copied())
+                                .map(Into::into)
+                                .collect(),
+                            &mut io,
+                        )
+                    },
+                )
+            },
+        );
+        (code, stdout, stderr)
+    }
+
+    #[test]
+    fn trim_folder_explicit_control_never_uses_installed_fallback() -> anyhow::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let control = scratch.path().join("absent-control");
+        let control_text = control.to_str().unwrap();
+        let prefix = ["--service-runtime-dir", control_text, "folder"];
+        let add = ["add", "Fixture", "--name", "Fixture"];
+        let (code, stdout, stderr) = run_isolated_folder(&[prefix.as_slice(), &add].concat());
+        assert_eq!(code, 2);
+        assert!(stdout.is_empty());
+        assert!(String::from_utf8(stderr)?.contains("requires --storage or --data-dir"));
+        let (code, _, stderr) =
+            run_isolated_folder(&[prefix.as_slice(), &["add", "Fixture", "--name", ""]].concat());
+        assert_eq!(code, 2);
+        assert!(String::from_utf8(stderr)?.contains("invalid folder name"));
+        let storage = scratch.path().join("isolated-storage");
+        let (code, _, _) = run_isolated_folder(
+            &[
+                prefix.as_slice(),
+                &add,
+                &["--storage", storage.to_str().unwrap()],
+            ]
+            .concat(),
+        );
+        assert_eq!(code, super::ExitClass::ServiceMissing.code());
+
+        let file = scratch.path().join("setup-draft.json");
+        std::fs::write(&file, serde_json::to_vec(&folder_draft()?)?)?;
+        for command in ["approve", "receipt"] {
+            let (code, stdout, _) = run_isolated_folder(
+                &[
+                    prefix.as_slice(),
+                    &[command, "--draft-file", file.to_str().unwrap()],
+                ]
+                .concat(),
+            );
+            assert_eq!(code, super::ExitClass::ServiceMissing.code(), "{command}");
+            assert!(stdout.is_empty(), "{command}");
+        }
+        assert!(!control.exists());
+        assert!(!storage.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn trim_folder_draft_refuses_nonregular_and_oversize_files_before_admission()
+    -> anyhow::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let control = scratch.path().join("absent-control");
+        let prefix = [
+            "--service-runtime-dir",
+            control.to_str().unwrap(),
+            "folder",
+            "approve",
+            "--draft-file",
+        ];
+        let base = scratch.path().to_str().unwrap();
+        let (code, _, stderr) = run_isolated_folder(&[prefix.as_slice(), &[base]].concat());
+        assert_eq!(code, 2);
+        assert!(String::from_utf8(stderr)?.contains("regular file"));
+
+        let file = scratch.path().join("large-draft.json");
+        std::fs::File::create(&file)?
+            .set_len(airk_core::service::MAX_CONTROL_REQUEST_BYTES as u64 + 1)?;
+        let (code, _, stderr) =
+            run_isolated_folder(&[prefix.as_slice(), &[file.to_str().unwrap()]].concat());
+        assert_eq!(code, 2);
+        assert!(String::from_utf8(stderr)?.contains("exceeds byte budget"));
+        Ok(())
+    }
+
+    #[test]
+    fn trim_folder_receipt_distinguishes_absence_match_and_mismatched_request() -> anyhow::Result<()>
+    {
+        use super::super::{Context, Io, Output};
+        use airk_core::catalog_setup::{IndexSetupReceipt, SetupStage};
+        use airk_core::identity::Sha256Digest;
+        use airk_core::service::ControlResponse;
+
+        let draft = folder_draft()?;
+        let fid = Incarnation::from_bytes([6; 16]);
+        let receipt = IndexSetupReceipt {
+            schema: 1,
+            operation_id: fid,
+            request: draft.request.clone(),
+            request_digest: draft.request.identity()?,
+            index_id: IndexId::from_identity(fid),
+            source_ids: vec![SourceRootId::from_identity(fid)],
+            stage: SetupStage::Reserved,
+            catalog_revision: 1_u64.try_into()?,
+            source_revision: 1_u64.try_into()?,
+            preparation: None,
+            completion: None,
+            legacy_adoption: None,
+        };
+        let mut different_request = receipt.clone();
+        different_request.request.name = "Other folder".into();
+        different_request.request_digest = different_request.request.identity()?;
+        let mut bad_digest = receipt.clone();
+        bad_digest.request_digest = Sha256Digest::from_bytes([7; 32]);
+        for (value, expected) in [
+            (None, 0),
+            (Some(receipt), 0),
+            (Some(different_request), 1),
+            (Some(bad_digest), 1),
+        ] {
+            let response = ControlResponse::CatalogIndexSetupReceipt { receipt: value };
+            let native = serde_json::to_value(&response)?;
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            let mut io = Io {
+                read_attempt: None,
+                stdin: &mut std::io::empty(),
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                full_responses: false,
+                window: None,
+            };
+            let mut cx = Context {
+                output: Output::Json,
+                io: &mut io,
+            };
+            let code = super::print_folder_receipt(&mut cx, &draft, &response);
+            if expected == 0 {
+                assert_eq!(code, 0);
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&stdout)?,
+                    native
+                );
+                assert!(stderr.is_empty());
+            } else {
+                assert_eq!(code, super::ExitClass::Refused.code());
+                let error: serde_json::Value = serde_json::from_slice(&stderr)?;
+                assert_eq!(error["code"], "index_setup_receipt_mismatch");
+                assert_eq!(error["native"], native);
+                assert!(stdout.is_empty());
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn setup_unknown_prints_reconciliation_guidance_and_keeps_json() -> anyhow::Result<()> {
         use super::super::{Context, Io, Output};
@@ -1455,7 +1852,28 @@ mod tests {
             request_digest: Sha256Digest::from_bytes([5; 32]),
             observation: None,
         };
-        for output in [Output::Text, Output::Json] {
+        for (output, guidance, expected_command) in [
+            (
+                Output::Text,
+                super::SETUP_OUTCOME_GUIDANCE,
+                "airk service rpc",
+            ),
+            (
+                Output::Json,
+                super::SETUP_OUTCOME_GUIDANCE,
+                "airk library list --all",
+            ),
+            (
+                Output::Text,
+                super::FOLDER_OUTCOME_GUIDANCE,
+                "airk folder receipt --draft-file",
+            ),
+            (
+                Output::Json,
+                super::FOLDER_OUTCOME_GUIDANCE,
+                "airk folder receipt --draft-file",
+            ),
+        ] {
             let mut stdout = Vec::new();
             let mut stderr = Vec::new();
             let mut io = Io {
@@ -1470,7 +1888,7 @@ mod tests {
                 output,
                 io: &mut io,
             };
-            assert_eq!(print_setup_apply(&mut cx, &response), 6);
+            assert_eq!(print_setup_apply(&mut cx, &response, guidance), 6);
 
             let native: serde_json::Value = serde_json::from_slice(&stdout)?;
             assert_eq!(
@@ -1492,8 +1910,7 @@ mod tests {
                     error["message"].as_str().unwrap().to_owned()
                 }
             };
-            assert!(message.contains("airk service rpc"), "{message}");
-            assert!(message.contains("airk library list --all"), "{message}");
+            assert!(message.contains(expected_command), "{message}");
         }
         Ok(())
     }

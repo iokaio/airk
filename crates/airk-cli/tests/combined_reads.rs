@@ -52,6 +52,8 @@ mod combined_reads {
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod scope_host;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod trim_t02_windows;
 }
 
 use airk_core::{

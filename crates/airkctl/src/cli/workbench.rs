@@ -161,7 +161,30 @@ pub(super) fn index(cx: &mut Context, selection: Selection, action: IndexCommand
                 }
                 arguments.insert("reply_detail".into(), detail.into());
             }
-            index_status(cx, selection, arguments, input.scope)
+            scoped_read(cx, selection, "airk_status", arguments, input.scope)
+        }
+        IndexCommand::Refresh { index } => {
+            let scope = ReadScope {
+                indexes: vec![index],
+                ..ReadScope::default()
+            };
+            let resolved = match super::scope_selection::catalog(cx, &selection, &scope) {
+                Ok(resolved) => resolved,
+                Err(error) => return fail(cx, &error),
+            };
+            let [index] = resolved.indexes.as_slice() else {
+                return fail(cx, &single_index_required());
+            };
+            super::job_at(
+                cx,
+                &resolved.control,
+                index.backing.binding,
+                airk_core::service::JobKind::Index,
+                Some(crate::journal::CatalogJobFence {
+                    instance: resolved.instance,
+                    namespace: resolved.grant.namespace,
+                }),
+            )
         }
         IndexCommand::Pause { scope } => {
             index_control(cx, selection, scope, |project| ControlMethod::Pause {
@@ -186,216 +209,6 @@ pub(super) fn index(cx: &mut Context, selection: Selection, action: IndexCommand
             }
         }),
     }
-}
-
-fn index_status(
-    cx: &mut Context,
-    selection: Selection,
-    arguments: Map<String, Value>,
-    scope: ReadScope,
-) -> u8 {
-    if cx.output != Output::Text
-        || !arguments.is_empty()
-        || cx.io.window.is_some()
-        || !scope.sets.is_empty()
-        || scope.workspace.is_some()
-        || selection.explicit_registration()
-    {
-        return scoped_read(cx, selection, "airk_status", arguments, scope);
-    }
-    let catalog = if scope.indexes.is_empty() && selection.catalog_project.is_none() {
-        match super::scope_selection::implicit_catalog(cx, &selection) {
-            Ok(Some(super::scope_selection::ImplicitScope::Window(catalog))) => Some(catalog),
-            Ok(_) => None,
-            Err(code) => return code,
-        }
-    } else {
-        super::scope_selection::catalog(cx, &selection, &scope).ok()
-    };
-    let Some(catalog) = catalog else {
-        return scoped_read(cx, selection, "airk_status", arguments, scope);
-    };
-    let (headings, progress_unavailable) = vector_status_progress(&catalog);
-    if !headings.is_empty() && !progress_unavailable {
-        let output = writeln!(
-            cx.io.stdout,
-            "{}\nRepeat this command with --output json for the full index status.",
-            headings.join("\n\n")
-        );
-        return super::written(cx, output);
-    }
-
-    let mut status_body = Vec::new();
-    let mut io = super::Io {
-        read_attempt: cx.io.read_attempt.clone(),
-        stdin: cx.io.stdin,
-        stdout: &mut status_body,
-        stderr: cx.io.stderr,
-        full_responses: cx.io.full_responses,
-        window: None,
-    };
-    let code = scoped_read(
-        &mut Context {
-            output: Output::Text,
-            io: &mut io,
-        },
-        selection,
-        "airk_status",
-        arguments,
-        scope,
-    );
-    if progress_unavailable && code == ExitClass::Success.code() {
-        let notice = writeln!(
-            cx.io.stderr,
-            "Could not verify the current vector build for every selected index."
-        );
-        if notice.is_err() {
-            return super::written(cx, notice);
-        }
-    }
-
-    let summary = settled_vector_summary(&status_body, progress_unavailable);
-    let output = match summary {
-        Some(summary) => writeln!(
-            cx.io.stdout,
-            "{summary} Repeat this command with --output json for the full index status."
-        ),
-        None => cx.io.stdout.write_all(&status_body),
-    };
-    if output.is_ok() {
-        code
-    } else {
-        super::written(cx, output)
-    }
-}
-
-fn settled_vector_summary(status: &[u8], progress_unavailable: bool) -> Option<String> {
-    if progress_unavailable {
-        return None;
-    }
-    let body: Value = serde_json::from_slice(status).ok()?;
-    if body["schema"] == airk_core::combined_reads::COMBINED_READ_SCHEMA {
-        let incomplete = "Vector status is incomplete for the selected indexes.";
-        let Ok(body) = airk_core::combined_reads::materialize_combined_read(&body) else {
-            return Some(incomplete.into());
-        };
-        let Some(members) = body["members"].as_array() else {
-            return Some(incomplete.into());
-        };
-        if body["partial"] != false
-            || body["truncated"] != false
-            || !body["error"].is_null()
-            || members
-                .iter()
-                .any(|member| member["outcome"] != "complete" || member["is_error"] != false)
-        {
-            return Some(incomplete.into());
-        }
-        let ready = members
-            .iter()
-            .filter(|member| member["result"]["semantic_readiness"]["state"] == "ready")
-            .count();
-        return Some(if ready == members.len() {
-            format!("All {ready} selected vector indexes are ready.")
-        } else {
-            format!(
-                "{ready} of {} selected vector indexes are ready.",
-                members.len()
-            )
-        });
-    }
-    (body["semantic_readiness"]["state"] == "ready").then(|| "The vector index is ready.".into())
-}
-
-fn vector_status_progress(catalog: &super::scope_selection::CatalogScope) -> (Vec<String>, bool) {
-    let mut headings = Vec::new();
-    for index in &catalog.indexes {
-        let progress = crate::service::request_fenced(
-            &catalog.control,
-            ControlMethod::Progress {
-                project: index.backing.binding,
-                include_vector_counts: true,
-            },
-            super::VERSION,
-            Some(catalog.instance),
-        );
-        let Ok(response @ ControlResponse::Progress { .. }) = progress else {
-            return (Vec::new(), true);
-        };
-        if let Some(heading) = vector_status_heading(&response) {
-            if catalog.indexes.len() > 1 {
-                headings.push(format!(
-                    "{}\n{heading}",
-                    record_text::safe(&index.name, false)
-                ));
-            } else {
-                headings.push(heading);
-            }
-        }
-    }
-    (headings, false)
-}
-
-fn vector_status_heading(response: &airk_core::service::ControlResponse) -> Option<String> {
-    use airk_core::service::{JobKind, JobState};
-    let airk_core::service::ControlResponse::Progress {
-        observation,
-        pending_job,
-        vector_counts,
-        ..
-    } = response
-    else {
-        return None;
-    };
-    if let Some(observation) = observation
-        .as_ref()
-        .filter(|row| row.job.kind == JobKind::Vectors && row.job.state == JobState::Running)
-    {
-        if let Some(counts) = vector_counts.as_ref().filter(|counts| {
-            counts.vector_selected_files > 0
-                && counts.vector_completed_files <= counts.vector_selected_files
-        }) {
-            return Some(format!(
-                "Vectors: {} of {} files",
-                counts.vector_completed_files, counts.vector_selected_files
-            ));
-        }
-        let start = observation
-            .observed_unix_ms
-            .checked_sub(observation.progress.elapsed_ms);
-        let last = observation
-            .progress
-            .last_advance_age_ms
-            .and_then(|age| observation.observed_unix_ms.checked_sub(age));
-        return Some(format!(
-            "Building vectors · started {} · last activity {}",
-            vector_status_time(start),
-            vector_status_time(last)
-        ));
-    }
-    pending_job
-        .as_ref()
-        .filter(|job| job.kind == JobKind::Vectors && job.state == JobState::Running)
-        .map(|_| {
-            "Building vectors · started not yet reported · last activity not yet reported".into()
-        })
-}
-
-fn vector_status_time(unix_ms: Option<u64>) -> String {
-    unix_ms
-        .and_then(|millis| i64::try_from(millis / 1000).ok())
-        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .map_or_else(
-            || "not yet reported".into(),
-            |stamp| {
-                format!(
-                    "{:02}:{:02}:{:02} UTC",
-                    stamp.hour(),
-                    stamp.minute(),
-                    stamp.second()
-                )
-            },
-        )
 }
 
 fn index_control(

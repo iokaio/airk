@@ -31,6 +31,38 @@ path when the test client runs outside the installed pair. The helper retains
 its normal registration and lifetime. Consumers keep the one-time launch URL
 in memory and exclude it from diagnostics and receipts.
 
+### Trim folder setup and diagnostics
+
+`folder add PATH --name NAME` prints the native catalog setup draft. Watching
+defaults to off. An explicit `--service-runtime-dir` requires `--storage`
+or `--data-dir` for the preview. With an explicit runtime directory, preview
+and approval request only that service, with no installation discovery or
+automatic start. Implicit targets retain the installed admission policy.
+
+`folder approve --draft-file FILE` applies the exact review from a bounded
+regular file. If approval returns an unknown outcome, use `folder receipt
+--draft-file FILE` with that review and runtime directory. Receipt observation
+uses the draft's caller and request key without starting the service or
+resubmitting. An absent receipt is an explicit null observation. A returned
+receipt must match the reviewed request and its native digest. A mismatch
+returns the existing error envelope with the native receipt for diagnosis.
+
+`doctor` observes the selected service without starting it. With an explicit
+runtime directory, it probes only that directory and reports installation
+verification as unavailable. `doctor --index NAME` checks the lexical
+publication and coverage of one selected index on the observed instance, or
+reports why the observation is unavailable. Text presents service status and
+the requested index status together. JSON uses the existing service status
+document for `doctor` and the native scoped read envelope for `doctor --index
+NAME`.
+
+`index refresh --index NAME` submits the existing journaled indexing job
+for one whole index. Initial admission uses the selected catalog namespace
+and service instance. Recover uncertain submission using its original
+journaled nonce. Use `jobs get ID` and `jobs cancel ID` with the returned
+job ID. `search` and both `index status` formats use the scoped native read.
+Text status preserves publication, freshness, coverage and omissions.
+
 ### Compound catalog CLI JSON
 
 The compound catalog commands below changed their public stdout wire format

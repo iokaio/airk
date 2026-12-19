@@ -12,8 +12,8 @@ The four supplied TheProject notes describe a router, group briefs, per-reposito
 
 | Stage | Output | Limit |
 | --- | --- | --- |
-| Foundation in 1.9.204 | Group and repository boundaries, languages, explicit frameworks, solutions, packages, manifests, dependencies, entry points, tests, guidance and Office locations. | Report which signals were observed. A directory without a recognized manifest can still be useful. |
-| Supported relationships in 1.9.205 | Declared project references, imports, interface and schema references, direct producer and consumer evidence, requirement mentions and test links. | Publish support by language and format. Return unresolved or unavailable when evidence is insufficient. |
+| Foundation in 1.9.202 | Group and repository boundaries, languages, explicit frameworks, solutions, packages, manifests, dependencies, entry points, tests, guidance and Office locations. | Report which signals were observed. A directory without a recognized manifest can still be useful. |
+| Supported relationships in 1.9.202 | Declared project references, imports, interface and schema references, direct producer and consumer evidence, requirement mentions and test links. | Publish support by language and format. Return unresolved or unavailable when evidence is insufficient. |
 | Later experiments | Cross-language inference, architectural pattern classification, inferred deployment topology and design-rule violations. | Keep these out of release acceptance. In 1.10 a deployment focus can list actual declarations and their locations. |
 
 Keep the recognition rules in the existing Rust owners. Each rule identifies its version, supported input and bounded work, claims and citations it may emit, and conditions that make it abstain. To add a framework, supply a recognizer and examples that should and should not match. Run it on approved indexed facts. Route its output through the shared profile format so ranking and client code can stay unchanged. Test repeatability, contradictory evidence and invalidation when the rule version changes.

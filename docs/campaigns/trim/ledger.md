@@ -80,3 +80,138 @@ On 19 December, the existing Trim Run started all four Windows workers. Both cle
 Use included subscription capacity only. The owner observed 15% Grok usage in Orca. The existing same-account confirmation of disabled Grok overage applies. All four workers returned matching Windows identity receipts. Disk monitoring is active. No Cargo owner, frozen candidate, review verdict or installer yet. Next reconcile the native interface and service access cases, then reserve the shared target for scoped checks.
 
 The owner authorized one push of the current branch for sharing the plan and gallery. This includes the two signed-off T01 regression commits. The T02 workers remain on their original base in separate checkouts. Grok and Antigravity supplied independent expectations. The coordinator verified both SHA-256 digests. Each reviewer is waiting for the corresponding Sol lead to freeze the candidate.
+
+## 19 December 2026 · T02 source review
+
+The sharing push reached origin/feat/1.10-trim at 541ccf3f83. The coordinator verified the remote revision and all 71 SVG and PNG pairs. The original T02 assignment and plan remain pinned for both pairs. The ledger move changes no product requirement. Further work stays local.
+
+Both Sol leads froze changes on e35cff061d. The coordinator verified each file and the binary diffs. Grok and Antigravity recorded independent expectations and received the corresponding frozen change. Antigravity resumed in its original session after finishing the preliminary step.
+
+| Slice | Frozen diff SHA-256 | Review question |
+| --- | --- | --- |
+| T02a, seven files | FD4CD509A7890470DC679C5F653D1ECEA13446567AA5478FCF560E90902FD894 | Do the Payments writer and workbook remain independently addressable after refresh, and does search recheck access before returning evidence? |
+| T02b, eleven files | 8953978ED2D18477961F775C3580C10DBA5058D7237AA71C017DBF12CCAF9806 | Do folder approval and recovery preserve scope, and do MCP, HTTP and agent hooks refuse evidence while direct owner reads still work? |
+
+The coordinator traced the original loopback, catalog, Workbench, hook and native dispatch paths. The T02b draft removes service state from the loopback reader and refuses hook frames before dispatch. General native reads remain under the invoking user's authority under the [shared MCP decision](../../trim-plan.md#shared-mcp-availability). Real transport and cancellation evidence is pending. A subsequent search after revocation does not demonstrate revocation during delivery.
+
+The coordinator reserved the warm Windows target exclusively for T02a. C had 1,341,025,116,160 bytes free and D had 1,934,029,578,240. Existing checkout and record reservations are 3 GiB and 512 MiB respectively. The native checks reserve another 18 GiB on C for Cargo, cache, temporary files and compiler output and 32 MiB on D for receipts, with a 150 GiB floor. Offline formatting and Clippy passed for Kernel and Store with no default features, incremental on, four jobs, in 90.937 seconds. The coordinator audited 2,089 changed files and confirmed compiler exit. The private validation record includes the commands and timings. Next run the selected regressions, resolve the independent assessments and land the native read before integrating the CLI.
+
+### T02a native checks and T02b initial assessments
+
+On Windows, all eight selected Kernel and Store Nextest cases passed across seven binaries. Nextest filtered out 1,157 tests. The selected cases covered cold publication, Payments text and workbook citations, a saved edit, budgets, deterministic order, a pinned snapshot across commits, interrupted publication, document deadlines, scoped revocation and permanent denial across the full roster. Nextest ran for 35.649 seconds, 162.252 seconds including compilation. The coordinator reused the offline target with incremental compilation on, four jobs and the CI profile. The coordinator verified compiler exit, audited 3,385 changed files and retained both Cargo timing reports outside the target. C had 1,335,107,182,592 free bytes afterward. The warm target is idle. No installed or cross-platform claim.
+
+T02a still needs a test that can distinguish revocation just before returning a result from refusal on a later request. T02b initial assessments are in discussion. The coordinator confirmed that isolated setup without explicit storage can consult the installed data directory, and that the new receipt path currently looks up a key without checking the full reviewed request. Correct the isolation and receipt cases before landing. Verify refresh identity, text status and recovery against the agreed CLI scope. No T02 commit or new push.
+
+The T02b peers exchanged their first responses. The lead can correct the agreed findings in the existing CLI and service owners. Keep the selected service and storage isolated from installed discovery, preserve the selected instance through refresh, check the reviewed request when reading a receipt, and show lexical readiness in text status. Doctor must identify the selected target without starting it and report readiness or its unavailability. T05 owns shortcut diagnosis and T08 owns broader management commands. Recheck all four hook refusals and recovery guidance. Antigravity will inspect the corrected diff. T02a peers have exchanged their initial assessments and the native receipts. Both reviews remain open.
+
+Antigravity explicitly agreed to M1–M7 after one discussion round with no disagreements or swaps. The coordinator verified the final report and T02b patch digests and routed the correction scope to the Sol lead. Review of the revised source, service and CLI checks, and the matched Payments and transport journey are still required. Grok verified the T02a native receipts and identified the same gap in the revocation test. No new production hook is needed to exercise the existing nomination checkpoint.
+
+The T02a host and Grok exchanged one full discussion round. The coordinator verified both response hashes and delivered them to the same sessions after the original host wait closed. Both peers require a test that fails if the final access check is removed. The existing ordinary hit fixture cannot enter the nomination callback. A pinned service selection and a complete lexical miss with a path prefix can reach it. The lead owns the regression and must demonstrate that the callback ran and the protected owner retained access. The corrected candidate and peer disposition are pending.
+
+### T02a revision 2 · Windows validation
+
+Both peers agreed to use the existing nomination checkpoint. The coordinator verified the seven source hashes, binary diff B0C28D5B0C0D130B20052AEAC0D7D2EE6681854950FC5256E58D9C7856B51410 and clean applicability to 541ccf3f83. Only the scoped revocation test changed from the reviewed first draft. The service-backed reader returned a complete empty result for the control miss. On the second miss, the checkpoint ran after assembly, revoked the shared fence, and the search returned ScopeReadRefused. The subsequent scoped request failed and the owner could still read both files.
+
+The coordinator reused the sole Windows target with four jobs, incremental on, offline and no default features. C started at 1,334,847,913,984 free bytes and D at 1,934,029,783,040. The reservation covered 18 GiB on C and 32 MiB on D in addition to 3 GiB and 512 MiB respectively. Formatting and scoped Kernel Clippy passed in 35.120 seconds. CI Nextest passed the one changed regression, with one filtered, in 27.022 seconds including compilation. The coordinator audited 295 and 892 changed files respectively, retained timing reports outside the target, verified compiler exit and released the reservation with 1,334,014,230,528 bytes free on C. The previous seven unaffected passes stand. Grok has the revised patch for independent review. No live transport or installer claim.
+
+### T02b revision 2 · Source freeze
+
+Sol submitted fourteen files after the seven agreed corrections. The coordinator verified the worktree hashes against manifest F37946A8643F34427D71CAE583F64E778563AAEDB7E90D64A33F6AD2B427D703, binary diff 68D633C0EEC4AD9189650BAF8218679A8866E480C2709791573B2FBE8EC9ABD0 and clean forward and reverse patch checks. The same Antigravity reviewer received the revised candidate and correction record. Source inspection confirms explicit targets skip installed discovery on the new folder paths, receipt checks compare the full request and digest, and doctor uses the selected control and service instance. The live behavior remains unverified.
+
+After the native read lands, run scoped Clippy and the twelve CLI and four service tests identified in the source. Check real folder approval, recovery, publication and cancellation, Payments citations, and refusal through the local gateway and native hook frames using the same isolated service and CLI. Preserve the direct owner positive control. No T02b Cargo result or runtime proof yet.
+
+### T02a landed · T02b compiler finding
+
+Grok approved the T02a delta after one discussion round and verified the revised test receipts. The coordinator applied the exact seven files on the integration branch, verified hashes, repository and whitespace checks, and verified the human sign-off on local commit 17ab7d65db. After compiler exit and timing retention, the coordinator audited and cleared the landing target's incremental directory. Free space on C increased from 1,333,868,716,032 to 1,340,318,146,560 bytes. No push.
+
+Antigravity approved the fourteen-file T02b revision 2 against M1–M7. Its hashes matched after application to 17ab7d65db. Repository checks passed for 7,252 files, with 72 existing Help gaps, four pending and zero errors. Whitespace passed. The combined batch reserved 24 GiB on C and 32 MiB on D in addition to the existing 3 GiB and 512 MiB. Observed free space was 1,340,299,640,832 and 1,934,027,796,480 bytes respectively.
+
+Windows formatting passed. Offline Clippy for airkctl and airk-service stopped with E0603 in the new doctor handler at cli.rs line 3694. The relative workbench path resolved through a private import. The compiler identified the existing crate-visible type in evidence.rs. The Sol lead owns the correction, with no visibility or contract expansion. The batch ended in 79.826 seconds with incremental compilation on and four jobs. The coordinator retained the log and timing, audited 1,348 changed outputs, verified compiler exit and released the allocation. No Nextest case ran in this batch. Recheck the corrected revision before the paired journey.
+
+The owner selected GPT-6.2 Sol for the next coordinator succession. Orca lists high effort for that model. Keep the current effort, the existing Run and the existing succession thresholds. The current coordinator continues until handoff.
+
+### T02b · CLI and service checks passed
+
+The Sol lead corrected the private import by using the existing ReadScope from evidence.rs. Antigravity checked the one-line change and the other thirteen unchanged files. All fourteen revision 3 hashes matched on the integration branch at 17ab7d65db. The coordinator verified the same Windows human and default owner before running the combined checks.
+
+Windows formatting and offline Clippy passed in 83.649 seconds. Nextest ran 12 CLI and 4 service cases with the ci profile in 178.234 seconds including compilation. All 16 passed and 1,888 were filtered out. The service cases cover canceled reads, native hook refusal, gateway access and unscoped Help. The coordinator retained logs and timings in T02/validation-combined-r3, audited 289 and 4,983 changed outputs respectively and verified compiler exit. The warm target used incremental compilation and four jobs. Admission recorded 1,339,267,158,016 bytes free on C and 1,934,028,509,184 on D with 24 GiB and 32 MiB reserved above the existing 3 GiB and 512 MiB. This batch is closed.
+
+The kernel crash test already verified the last committed token and lexical reads after a forced exit and a subsequent live edit. The Sol lead is adding a separate Windows Payments journey for the same reviewer. The coordinator owns the matched debug build, pending job cancellation and runtime checks. T02b remains uncommitted.
+
+### T02b · Windows recovery passed
+
+The coordinator built the debug service and CLI together from revision 3 with test-i4-fixture, offline, in 127.877 seconds. The subsequent Nextest ci run relinked the service under the test profile. T02/validation-pair-r3 retains both sets of hashes, the commands, logs and timings. The CLI stayed byte-identical.
+
+One live service test passed in 5.106 seconds with 50 filtered out. The test kept a published revision readable while the source was unavailable, canceled pending work, retried it and checked the inspection still reported the same revision. This used the private foreground service. It did not exercise the CLI folder journey or the external gateway.
+
+The warm target ran with incremental compilation and four jobs. The batch started with 1,333,605,568,512 bytes free on C and 1,934,028,050,432 on D. The additional reservation was 24 GiB on C and 32 MiB on D over the 3 GiB and 512 MiB standing allocations. Nextest took 112.942 seconds including compilation. The coordinator audited 4,349 build and 3,707 test outputs, confirmed compiler and service exit and found no remaining fixture in the target temporary directory. At release C had 1,325,737,385,984 bytes free and D had 1,934,027,890,688. Keep the warm target until landing.
+
+Next, review the frozen Payments journey with the T02b pair and run it on the integrated branch. Verify the exact CLI and service identities used by the test, the approved scope, saved edit and fresh publication, real gateway and native hook refusals, and the owner read. T04d owns replacement of the model-dependent service preflight. No installed or release qualification is claimed.
+
+### Owner document and T02b journey review
+
+At the owner's request, the coordinator committed the supplied [Word design plan](../../drastically-simplify/AIRK_1.10_Design_Plan.docx) alone in signed-off commit a0944e8dc3. Its staged Git blob matched the supplied bytes. The coordinator pushed feat/1.10-trim and verified the remote tip. This included the prior signed-off T02a milestone. The T02b changes stayed local. Repository checks passed for 7,254 public files with 72 Help gaps, four pending and zero errors.
+
+The coordinator accidentally applied the three test files during a Git applicability check before checking their output parents. The subsequent path, policy, owner, reverse-apply and hash checks matched the frozen extension. All fourteen previously reviewed files remained byte-identical. Windows formatting and scoped offline Clippy for airk-cli with test-i4-fixture passed in 86.356 seconds with 751 changed outputs audited. T02/validation-journey-1 retains timing and receipt. C and D had 1,325,669,470,208 and 1,934,026,211,328 bytes free at admission, with the same 24 GiB and 32 MiB allocation over the standing reservations. Compiler exit was verified.
+
+Sol and Antigravity agreed in one round to separate cleanup after an uncertain service drain and check the full refusal envelope before live execution. The new journey covers JSON CLI results and a selected set of configured requests. It makes no claim for default-text doctor, all live methods or cancellation during a transport read. Pending-job cancellation, kernel revocation and the forced-exit publication test are separate observations.
+
+The default Windows temporary area allows other writers. The repository's sibling parent lacks the guard's required inherited grant. No permissions changed. The coordinator prepared a generated build copy and a private sibling under the existing Orca workspace on C, with 1 GiB budgeted for the copy and 4 MiB for records on D. The coordinator verified all 7,253 tracked outputs and overlaid the fourteen reviewed files. Next, verify the test corrections before running the isolated Payments case.
+
+### T02b · Corrected journey ready for execution
+
+Sol separated cleanup after confirmed shutdown from retention on uncertain service exit and added exact comparisons for both agent refusal envelopes. Antigravity verified all three corrected test files against the frozen change and the fourteen unchanged product files. The coordinator checked the same identities on the integration branch and in the generated build copy. The release-relevant check is whether an authorized owner can still read both Payments witnesses while the agent routes refuse access.
+
+Formatting and offline Clippy passed for airk-cli with test-i4-fixture and all targets in 134.113 seconds. The coordinator audited 978 changed outputs. The repository check passed for 7,254 public files with 72 existing Help gaps, four pending and zero errors. Whitespace passed. The Windows batch in T02/validation-journey-2 started with 1,323,597,438,976 bytes free on C and 1,934,010,007,552 on D. The additional allocation is 24 GiB and 32 MiB respectively over 4 GiB and 516 MiB including the generated copy. Nextest compilation and the real journey are separate from those checks.
+
+### T02b · Live preview refused
+
+Nextest compiled the isolated Windows case in 171.800 seconds. The coordinator audited 5,256 changed outputs and recorded the matching CLI, service and test executable hashes. The live run took 5.624 seconds. One selected test failed and 127 were filtered out. The service and explicit doctor checks succeeded. The valid folder preview then returned invalid_registry_request. Approval, publication, Payments reads and agent refusals were not reached.
+
+The I4 foreground role starts without installed admission. Only the installed path runs first_start::ensure_catalog. The preview requests CatalogPage before drafting setup, and the registry requires an activated catalog. The Sol lead owns the fixture correction using the existing fresh-catalog setup in combined_reads. Verify an empty active catalog, keep approval and indexing real, and review the correction before rerunning. Do not rerun unchanged inputs.
+
+T02/validation-journey-2 retains the failure, commands, input hashes and timings. All three executable hashes matched after the run. The service, compiler and linker exited, the fixture left zero entries, and the coordinator removed the empty run directory. The large job reservation is released with 1,321,990,590,464 bytes free on C and 1,934,010,732,544 on D. The verified build copy, private sibling and warm target remain for the correction.
+
+### T02b · Empty catalog verified, writer assertion failed
+
+Antigravity verified the test-only revision 3. The fourteen product files were unchanged. Windows formatting and offline Clippy passed in 21.057 seconds and Nextest compilation took 13.905 seconds. Repository and whitespace checks passed. The service-free catalog check passed with one selected and 128 filtered out. The live CLI then passed preview, approval, receipt, refresh and publication of the two files. It failed the first writer assertion. One failed and 128 were filtered out. No workbook, gateway or saved-edit result follows from this run.
+
+The coordinator compared the actual hit with the tracked 2,435-byte writer. The file digest matched. The 768-byte snippet was exactly bytes 26 through 793, covering lines 1–40 and the declaration on line 9. The reply disclosed truncation. The write on line 89 begins at byte 2,111. The earlier kernel test requested full passages. The CLI uses a focused snippet by default. T02/validation-journey-3/snippet-comparison.json retains the comparison. The Sol lead owns a bounded follow-up that still proves the actual assignment and saved edit. Review the correction before executing again.
+
+The preflight and live commands took 2.345 and 8.334 seconds respectively. The coordinator retained timings, verified the CLI, service and runner hashes again, checked compiler and service exit and removed the empty private run directory. C and D started with 1,321,936,441,344 and 1,934,008,135,680 bytes free and ended with 1,321,683,853,312 and 1,934,006,980,608. The additional 24 GiB and 32 MiB allocations were released over the standing 4 GiB and 516 MiB.
+
+### T02b · Payments citations verified, scoped doctor refused
+
+Sol kept the ordinary 768-byte Search excerpt and added a 256-byte CLI read of line 89 using that Search publication and file digest. Antigravity verified the delta. The new evidence builds on the unchanged catalog preflight. The three test files and fourteen product files matched on the integration branch and generated copy. Formatting and offline Clippy passed in 18.789 seconds. Nextest compilation took 14.109 seconds. Repository and whitespace checks passed.
+
+The live case reached the original writer declaration, exact line 89 assignment, Payouts worksheet row 18 and matching publication tokens. It also passed project-scoped index status. Then doctor with the explicit index returned scoped_read_unavailable. The selected case failed in 7.695 seconds including command overhead, with 128 filtered out. The run stopped before agent refusal checks, owner control and saved edit. The direct kernel cell check remains the source of the exact D18 observation.
+
+The coordinator traced the command through catalog_read to window_plane::read_attempt. The window requires a project grant while an index-only doctor request has no project. Keep that restriction intact and use the existing owner read path for a single explicit index, with service identity and any selected project still enforced. Sol owns the correction and focused regression. Review before recompiling both affected sides.
+
+T02/validation-journey-4 retains commands and timings. The coordinator audited 14, 92 and 2 changed outputs, verified unchanged CLI, service and runner hashes after execution, confirmed service and compiler exit and removed the empty run directory. C and D started with 1,321,570,553,856 and 1,934,008,352,768 bytes free and ended with 1,323,337,396,224 and 1,934,009,184,256. The additional 24 GiB and 32 MiB allocations are released over the standing 4 GiB and 516 MiB.
+
+### T02b · Doctor passed, public tool expectation failed
+
+The Sol lead corrected project-free single-index doctor. Antigravity verified the two changed files, the other twelve product files and all three journey files. Formatting and scoped offline Clippy passed in 63.500 seconds. Repository and whitespace checks passed. The first Nextest selector targeted the binary and failed after 64.226 seconds with zero tests. The library target then ran both intended regressions successfully in 38.545 seconds including compilation, with 657 filtered out. The CLI rebuilt in 31.195 seconds and the test compiled in 15.501 seconds.
+
+The live run passed doctor on the original index after confirming the Payments citations and matching status. The first MCP request to list_scopes returned UNKNOWN_TOOL. The six-tool discovery contract excludes both list_scopes and search_passages. The test incorrectly expected the later scoped read refusal. One failed, 128 filtered out in 7.695 seconds including command overhead. Sol owns the corrected public and backend refusal cases. Antigravity is independently checking all remaining assertions against the contracts. Keep the exact no-disclosure checks, owner read and saved edit.
+
+T02/validation-journey-5 retains timing reports and hashes. The CLI, service and runner hashes matched after execution. The service and compilers exited and the coordinator removed the empty temporary directory. C and D started with 1,323,223,937,024 and 1,934,007,336,960 bytes free and ended with 1,319,134,552,064 and 1,934,005,956,608. Released the additional 24 GiB and 32 MiB over 4 GiB and 516 MiB standing allocations.
+
+The [faster delivery proposal](faster-delivery-proposal.md) groups installed verification into four checkpoints and describes a conditional third pair. These schedule changes are proposed only. The original installer sequence and two-pair plan remain active.
+
+### 19 December 2026 · Accelerated delivery accepted and Sol transfer requested
+
+The owner accepted the [accelerated plan](faster-delivery-proposal.md). Use focused corrections, one applicable validation batch per reviewed source milestone and four scheduled private installer checkpoints at T05, T11, T14 and T16. T17 qualifies the frozen candidate. Allow a third independent pair when capacity permits and fewer than two completed handoffs await review. Retain all acceptance cases. The working plans and assignment now reflect this decision. Documentation whitespace passed. No extra suite ran.
+
+T02b Windows r5 is frozen for the same Antigravity reviewer. The lead separated unknown MCP names from service refusals and added a public Find control. Product r4 and journey r4 remain on the integration branch pending delta review and the focused preflight and live check. At the owner's request transfer the same Run to Codex gpt-6.2-sol high, generation 3. Human session 2, TYAI\tdotn and effective and owner SID S-1-5-21-3678370870-3858642417-826968105-1002 verified. No active compiler or fixture service. Retained the warm target, paired binaries and test receipts. Removed the checked generated checkout and empty scratch, 372,090,808 logical bytes. Free space measured 1,319,461,097,472 bytes on C and 1,934,004,338,688 on D. See T02/validation-journey-5/handoff-cleanup.json.
+
+### T02b · Windows r5 verified
+
+The owner resumed T02b after the generation 3 transfer. The same Antigravity reviewer checked the r5 delta in the existing Run and reported zero blockers. The coordinator verified the report, the exact 14 product r4 paths and the three journey r5 paths. Only the journey module and its README changed from journey r4. Windows session 2, effective identity, default owner and output ownership passed the same-human guard. AIRK MCP was unavailable to this coordinator. The isolated fixture exercised real local MCP and HTTP requests.
+
+Scoped Windows formatting and Clippy passed in 55.984 seconds. The no-service transport preflight passed in 46.924 seconds including compilation. The live isolated Payments journey passed in 11.061 seconds including command overhead. Each selected one test and filtered 129. The live journey confirmed the exact MCP unknown-tool and scoped refusal envelopes, HTTP scoped refusals, the native hook refusal, the owner positive control, prior citation and doctor checks, and the saved-edit republication and omission. The retained doctor CLI was reused. Cargo relinked the test service from the verified source, and both images and the runner matched their recorded hashes after the journey.
+
+T02/validation-journey-6 retains the exact commands, Windows scope, warm target, incremental setting, timing files, logs, live JUnit and binary identities. The preflight log records its selected result. Compiler and fixture processes exited. The coordinator retained the live JUnit before disposable source and scratch cleanup. The earlier native publication, forced-exit, cancellation and service evidence remains tied to its original receipts. Carry installation and broader regression work to T05. No installer number assigned.
+
+Next after local landing, open T03a and T03b under the accepted accelerated plan. Start T04a in parallel only when an independent third pair has verified capacity.

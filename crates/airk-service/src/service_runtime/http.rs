@@ -25,20 +25,12 @@ pub(super) struct Owner {
 }
 type StartedOwner = (Arc<Owner>, tokio::task::JoinHandle<Result<()>>);
 
-/// U105 (§7): the local agent session's hook: the service's open-read path
-/// (the one M3 `ToolSelection::Open` reaches).
-fn open_hooks(state: Weak<State>) -> airk_https::http_backend::OpenHooks {
+/// The loopback hook has no service-state handle during the Trim transition.
+fn open_hooks() -> airk_https::http_backend::OpenHooks {
     airk_https::http_backend::OpenHooks {
-        reader: Arc::new(move |read: airk_https::http_backend::OpenRead| {
-            let state = state.clone();
+        reader: Arc::new(|read: airk_https::http_backend::OpenRead| {
             Box::pin(async move {
-                let Some(state) = state.upgrade() else {
-                    return airk_core::service::ControlResponse::Failure {
-                        code: "service_draining".into(),
-                    };
-                };
                 super::open_reads::response_loopback(
-                    &state,
                     super::open_reads::OpenCall {
                         index_names: read.index_names,
                         set_names: read.set_names,
@@ -51,7 +43,6 @@ fn open_hooks(state: Weak<State>) -> airk_https::http_backend::OpenHooks {
                     },
                     read.context,
                 )
-                .await
             })
         }),
     }
@@ -106,7 +97,7 @@ impl Owner {
         };
         let control = state.control_root.clone();
         let weak: Weak<State> = Arc::downgrade(state);
-        let open_hooks = open_hooks(weak.clone());
+        let open_hooks = open_hooks();
         // U110: every request is the built-in local agent session, an open
         // session of this endpoint's namespace.
         let namespace = descriptor.namespace;
@@ -236,5 +227,73 @@ impl Owner {
 impl Drop for Owner {
     fn drop(&mut self) {
         self.shutdown.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn trim_agent_backend_refuses_evidence_without_disclosing_scope() -> Result<()> {
+        let backend = airk_https::http_backend::open_factory(open_hooks())()?;
+        let workspace = if cfg!(windows) {
+            "C:/fixture/work"
+        } else {
+            "/fixture/work"
+        };
+        for (tool, arguments) in [
+            ("list_scopes", json!({})),
+            (
+                "airk_search",
+                json!({"query": "payouts", "configured_scope": "Work"}),
+            ),
+            (
+                "airk_search",
+                json!({"query": "payouts", "index_ids": ["Work"]}),
+            ),
+            (
+                "airk_find_code",
+                json!({"query": "payouts", "index_set_ids": ["Payouts"]}),
+            ),
+            ("airk_read_work", json!({"workspace": workspace})),
+            ("airk_trail_query", json!({"workspace": workspace})),
+            ("airk_help", json!({"index_ids": ["Work"]})),
+        ] {
+            let result = backend
+                .call(
+                    tool.into(),
+                    arguments.as_object().expect("test arguments").clone(),
+                )
+                .await?;
+            assert_eq!(result["isError"], true, "{tool}");
+            assert_eq!(
+                result["structuredContent"],
+                json!({"error": {
+                    "code": "scoped_read_unavailable",
+                    "message": "Open read refused: scoped_read_unavailable."
+                }}),
+                "{tool}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn trim_agent_backend_preserves_cancelled_read_attempt() -> Result<()> {
+        let backend = airk_https::http_backend::open_factory(open_hooks())()?;
+        let context =
+            airk_mcp::read_attempt::ReadAttemptContext::for_tool("airk_help", Default::default());
+        context.cancellation().cancel();
+        let result = backend
+            .call_with_read_context("airk_help".into(), Default::default(), 1, context)
+            .await?;
+        assert_eq!(result["isError"], true);
+        assert_eq!(
+            result["structuredContent"]["error"]["code"],
+            "open_read_failed"
+        );
+        Ok(())
     }
 }

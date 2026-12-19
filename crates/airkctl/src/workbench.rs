@@ -435,6 +435,11 @@ pub(crate) enum IndexCommand {
         #[command(flatten)]
         reply: crate::evidence::ReplyOptions,
     },
+    /// Queue indexing for one explicitly selected whole index.
+    Refresh {
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all = ["project", "service_project", "root", "data_dir", "collection"])]
+        index: String,
+    },
     /// Pause indexing in one admitted index.
     Pause {
         #[command(flatten)]

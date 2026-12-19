@@ -274,6 +274,17 @@ enum Command {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
     },
+    /// Preview, approve or observe setup of an indexed folder.
+    Folder {
+        #[command(subcommand)]
+        action: library::FolderCommand,
+    },
+    /// Report the selected service and optional index readiness without starting it.
+    Doctor {
+        /// Inspect publication and coverage for this index by name or ID.
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        index: Option<String>,
+    },
     /// The AIRK service: start, stop, status, logs, requests and management.
     Service {
         #[command(subcommand)]
@@ -1624,7 +1635,18 @@ fn job(cx: &mut Context, selection: Selection, kind: airk_core::service::JobKind
         Ok(found) => found,
         Err(code) => return code,
     };
-    let nonce = match crate::journal::prepare(&control, VERSION, registration.binding, kind) {
+    job_at(cx, &control, registration.binding, kind, None)
+}
+
+fn job_at(
+    cx: &mut Context,
+    control: &Path,
+    project: ProjectBinding,
+    kind: airk_core::service::JobKind,
+    fence: Option<crate::journal::CatalogJobFence>,
+) -> u8 {
+    let instance = fence.map(|fence| fence.instance);
+    let nonce = match crate::journal::prepare_at(control, VERSION, project, kind, fence) {
         Ok(nonce) => nonce,
         Err(line) => return fail(cx, &line),
     };
@@ -1632,12 +1654,12 @@ fn job(cx: &mut Context, selection: Selection, kind: airk_core::service::JobKind
         cx.io.stderr,
         "Saved CLI request {nonce}; use 'airk service requests --runtime-dir <control> list/retry' for uncertain outcomes."
     );
-    let response = match crate::journal::submit(&control, VERSION, nonce) {
+    let response = match crate::journal::submit_at(control, VERSION, nonce, instance) {
         Ok(response) => response,
         Err(line) => return fail(cx, &line),
     };
     let printed = print_compact(cx, &response);
-    if let Err(line) = crate::journal::forget(&control, VERSION, nonce) {
+    if let Err(line) = crate::journal::forget_at(control, VERSION, nonce, instance) {
         return fail(cx, &line);
     }
     printed
@@ -3565,7 +3587,7 @@ fn service_state(control: Option<&Path>) -> Result<crate::contract::ServiceState
 /// `service status` (U87; step 3b.1f-3): one report, exit 0 unless the
 /// service could not be asked.
 fn status_service(cx: &mut Context, selection: Selection, runtime_dir: Option<PathBuf>) -> u8 {
-    use crate::contract::{STATUS_SCHEMA, ServiceState, ServiceStatus};
+    use crate::contract::{STATUS_SCHEMA, ServiceStatus};
     let discovery = crate::install::discover();
     let (installation, _) = installation_of(&discovery);
     let control = runtime_dir.or(selection.control).or(match &discovery {
@@ -3578,13 +3600,159 @@ fn status_service(cx: &mut Context, selection: Selection, runtime_dir: Option<Pa
         Ok(service) => service,
         Err(line) => return fail(cx, &line),
     };
+    write_service_status(
+        cx,
+        &ServiceStatus {
+            schema: STATUS_SCHEMA.into(),
+            installation,
+            service,
+        },
+    )
+}
+
+fn doctor(cx: &mut Context, mut selection: Selection, index: Option<String>) -> u8 {
+    use crate::contract::{STATUS_SCHEMA, ServiceState, ServiceStatus};
+    let (installation, control) = if let Some(explicit) = selection.control.take() {
+        let installation = Installation {
+            state: InstallationState::Unverified,
+            airk_version: None,
+            pair: None,
+            install_id: None,
+        };
+        (installation, Some(explicit))
+    } else {
+        let discovery = crate::install::discover();
+        let (installation, _) = installation_of(&discovery);
+        let control = match discovery {
+            crate::install::Discovery::Verified(verified) => {
+                Some(PathBuf::from(&verified.record.locations.state))
+            }
+            _ => None,
+        };
+        (installation, control)
+    };
+    let service = match service_state(control.as_deref()) {
+        Ok(service) => service,
+        Err(line) => return fail(cx, &line),
+    };
     let status = ServiceStatus {
         schema: STATUS_SCHEMA.into(),
         installation,
         service,
     };
+    if cx.output == Output::Text {
+        if let Some(control) = &control {
+            let result = writeln!(cx.io.stdout, "Service runtime: {}", control.display());
+            let code = written(cx, result);
+            if code != ExitClass::Success.code() {
+                return code;
+            }
+        }
+        let code = write_service_status(cx, &status);
+        if code != ExitClass::Success.code() {
+            return code;
+        }
+    }
+    let Some(index) = index else {
+        return match cx.output {
+            Output::Json => write_service_status(cx, &status),
+            Output::Text => {
+                let result = writeln!(
+                    cx.io.stdout,
+                    "Index status unavailable. Select an index with --index."
+                );
+                written(cx, result)
+            }
+        };
+    };
+    let health = match &status.service {
+        ServiceState::Running { health, .. } => health,
+        ServiceState::Incompatible { code } => {
+            return fail(
+                cx,
+                &ErrorLine::new(
+                    ExitClass::IncompatiblePair,
+                    code,
+                    false,
+                    "Index status unavailable for an incompatible service.",
+                ),
+            );
+        }
+        ServiceState::Unknown | ServiceState::NotRunning => {
+            return fail(
+                cx,
+                &ErrorLine::new(
+                    ExitClass::ServiceMissing,
+                    "service_unavailable",
+                    false,
+                    "Index status unavailable for the selected service.",
+                ),
+            );
+        }
+    };
+    selection.control = control;
+    let scope = crate::evidence::ReadScope {
+        indexes: vec![index],
+        ..Default::default()
+    };
+    let resolved = match scope_selection::catalog(cx, &selection, &scope) {
+        Ok(resolved)
+            if health["instance"]
+                .as_str()
+                .is_some_and(|instance| instance == resolved.instance.to_string()) =>
+        {
+            resolved
+        }
+        Ok(_) => return fail(cx, &scope_selection::catalog_scope_error()),
+        Err(error) => return fail(cx, &error),
+    };
+    if let Some(owner_selection) = doctor_owner_status_selection(&selection, &resolved.grant) {
+        return call_resolved_at(
+            cx,
+            resolved.control,
+            owner_selection,
+            "airk_status".into(),
+            Map::new(),
+            ReadProjection::Workbench,
+            Some(resolved.instance),
+        );
+    }
+    scope_selection::catalog_read(
+        cx,
+        resolved,
+        "airk_status",
+        Map::new(),
+        ReadProjection::Workbench,
+    )
+}
+
+fn doctor_owner_status_selection(
+    selection: &Selection,
+    grant: &airk_core::service::WindowScopeSelection,
+) -> Option<ToolSelection> {
+    // A Window read requires project membership. An explicit whole-index
+    // diagnostic without a project constraint uses the local owner route.
+    if selection.explicit_registration()
+        || selection.root_explicit
+        || selection.catalog_project.is_some()
+        || !grant.project_ids.is_empty()
+    {
+        return None;
+    }
+    let [index] = grant.index_ids.as_slice() else {
+        return None;
+    };
+    Some(ToolSelection::Open {
+        index_ids: vec![index.to_string()],
+        index_set_ids: Vec::new(),
+        workspace: None,
+    })
+}
+
+fn write_service_status(cx: &mut Context, status: &crate::contract::ServiceStatus) -> u8 {
+    use crate::contract::ServiceState;
     let result = match cx.output {
-        Output::Json => match serde_json::to_string(&status) {
+        Output::Json => match serde_json::to_string(status) {
             Ok(text) => writeln!(cx.io.stdout, "{text}"),
             Err(_) => return ExitClass::Internal.code(),
         },
@@ -3969,6 +4137,8 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             workbench::enter(cx, selection, launch, action)
         }
         Command::Version => version(cx),
+        Command::Doctor { index } => doctor(cx, selection, index),
+        Command::Folder { action } => library::run_folder(cx, selection, action),
         Command::Service { action } => service(cx, selection, action),
         Command::Init => init(cx, selection),
         Command::Session { label, owner_watch } => {

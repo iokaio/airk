@@ -487,6 +487,38 @@ where
     Ok(None)
 }
 
+/// These direct hook methods predate the shared agent availability policy.
+async fn refuse_trim_hook(
+    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
+    request: &ControlRequest,
+    instance: Incarnation,
+) -> Result<bool> {
+    if request.protocol != PROTOCOL_VERSION
+        || request
+            .expected_instance
+            .is_some_and(|expected| expected != instance)
+        || !matches!(
+            &request.method,
+            ControlMethod::AgentHook { .. }
+                | ControlMethod::AgentHookReceipt { .. }
+                | ControlMethod::AgentHookCapabilities {}
+                | ControlMethod::AgentHookPromptContext { .. }
+        )
+    {
+        return Ok(false);
+    }
+    local_ipc::write_message_limited(
+        stream,
+        &ControlResponse::Failure {
+            code: airk_core::agent_scope::SCOPE_UNAVAILABLE.into(),
+        },
+        Duration::from_secs(5),
+        request.method.response_frame_budget(),
+    )
+    .await?;
+    Ok(true)
+}
+
 async fn connection(
     mut stream: Stream,
     state: Arc<State>,
@@ -511,6 +543,9 @@ async fn connection(
         length <= request.method.request_frame_budget(),
         "invalid native frame length"
     );
+    if refuse_trim_hook(&mut stream, &request, state.instance).await? {
+        return Ok(());
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let attestation = if matches!(
         &request.method,

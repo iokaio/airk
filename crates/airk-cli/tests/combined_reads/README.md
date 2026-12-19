@@ -70,3 +70,62 @@ The MCP regression `frozen_find_observations_preserve_exact_results_through_nati
 The CLI family matrix and the source-loss cases still start real services. Each native/CLI pair holds one Window across both calls. The retirement cases keep W2 active across cleanup while retaining the original W4 grant for the stale-scope assertions. A failed W2 writes its purpose (`cached_session`, `fixed_reader`, or `lease_owner`), native refusal, service incarnation and lease timing to `artifacts/testing/combined-reads/window-renewals/<window-id>/`.
 
 `fixture_changes` subscribes to the fixture's control directory before observing startup, a Job or physical removal. A directory change wakes the test to check the native RequestEpoch, exact Job ID or the Store's removed-project record. The original deadlines bound these waits. A missing child noticed during a directory scan wakes the same observation. A missing watched directory or another watcher error fails the fixture.
+
+## Windows Trim T02 journey
+
+Run one case from the integrated T02a and T02b checkout in a debug Windows
+profile with the fixture feature and a matched pair. Build the companion
+using the approved target with airkctl/test-i4-fixture and set
+AIRK_ISOLATED_FIXTURE_CLIENT to the absolute path of its airk.exe. The
+service comes from the same target's Cargo test binary selection. The
+feature-minimal build uses no model weights. Configure private native Temp
+or the checkout's approved source-scratch sibling as described above, and
+budget the private copies of both binaries and scratch. Use the checked
+Windows launch procedure and a single target owner.
+
+    cargo nextest run --profile ci -p airk-cli --no-default-features --features test-i4-fixture --test combined_reads --locked --timings --target-dir <assigned> -E 'test(=combined_reads::trim_t02_windows::trim_t02_windows_isolated_cli_and_agent_refusals)'
+
+Before launching the journey, use the same command with the filter
+`test(=combined_reads::trim_t02_windows::trim_t02_windows_empty_catalog_preflight)`.
+Expect one selected case. It uses the service image identity to settle fresh
+Genesis and opens the native catalog pages for indexes and projects. It
+needs no companion, binaries copied into the fixture, or running service.
+The live fixture repeats this preflight with its copied service image.
+Approval must still create the first index and project. The additional
+`trim_t02_windows_agent_transport_preflight` selector checks the public MCP
+catalog and exercises the JSON read dispatcher and refusal envelope in
+process. It uses a stub reader and requires no service or indexed data.
+
+Expect one selected test, two tracked source copies (the Payments writer
+and workbook), a disposable foreground service and its paired CLI. The
+selection exercises explicit runtime refusals, preview, exact approval
+and receipt, scoped refresh, status and doctor, lexical code and workbook
+row citations, and a new publication after a saved edit. For each writer
+revision, the ordinary lexical result must disclose the 768-byte snippet
+and cite the declaration. A scoped indexed read uses that result's
+publication token and source hash to check the exact assignment at line
+89 with a 256-byte budget. The workbook citation stays at Payouts row 18,
+and the old identifier must be absent from the edited publication. Actual
+MCP calls for Search and list_scopes receive UNKNOWN_TOOL, while the public
+find_code reaches the scoped_read_unavailable refusal through a configured
+scope header. JSON HTTP accepts all three names and returns HTTP 200 with
+the exact scoped_read_unavailable envelope. The JSON Search and Find calls
+also name the real index in their arguments. A framed native hook refusal
+and a successful owner read exercise the same service. Named scope reads use the CLI catalog route,
+while the explicit folder and diagnostic calls use their nonstarting
+command paths. The test fixture shuts down through native control and
+checks cleanup on success and after a handled test failure. Unconfirmed
+startup or shutdown retains the reported private root for checked teardown
+by the coordinator. The outer directory never removes the I4 fixture or
+its source and Git inputs before native shutdown verifies writer exit.
+
+Job completion waits for native job state, using filesystem notifications
+only to wake the observer under a deadline. No install or model setup runs.
+The journey exercises the JSON status and doctor paths. Default text output,
+interrupted publication and live read cancellation need separate evidence.
+The prior pending-job cancellation and kernel revocation checks cover their
+own boundaries. The live refusal matrix covers Search, list_scopes and Find on both
+transports, plus one prompt-context hook. It leaves unscoped Help,
+changed or omitted headers, other tool names and the other legacy hook
+frames outside this live run. The service unit suite checks the Help
+admission predicate and the four native hook frame refusals.

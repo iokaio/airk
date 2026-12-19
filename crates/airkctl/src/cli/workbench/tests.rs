@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    super::{Io, run_command_line},
-    vector_status_heading,
-};
+use super::super::{Io, run_command_line};
 use serde_json::Value;
 use std::ffi::OsString;
 
@@ -20,118 +17,36 @@ fn web_helper_retains_transport_failure_without_confusing_it_with_identity() {
 }
 
 #[test]
-fn vector_index_status_distinguishes_live_build_phases() -> anyhow::Result<()> {
-    let binding = "11".repeat(32);
-    let job = serde_json::json!({
-        "id": "44".repeat(32),
-        "project": binding,
-        "kind": "vectors",
-        "state": "running",
-        "fencing_generation": 1,
-        "attempts": 1,
-        "outcome": null
+fn trim_text_index_status_retains_native_publication_and_coverage() {
+    let body = serde_json::json!({
+        "publication": "fixture-revision",
+        "lexical_readiness": {"state": "ready"},
+        "coverage": {"state": "partial", "omitted": 1},
+        "semantic_readiness": {"state": "disabled"}
     });
-    let mut response = serde_json::json!({
-        "status": "progress",
-        "project": binding,
-        "observation": {
-            "worker": {
-                "service": "22".repeat(16),
-                "worker": "33".repeat(16),
-                "project": binding,
-                "fencing_generation": 1
-            },
-            "current_fencing_generation": 1,
-            "job": job,
-            "observed_unix_ms": 3723000,
-            "progress": {
-                "job": "44".repeat(32),
-                "grant": "55".repeat(16),
-                "sequence": 2,
-                "phase": "embedding",
-                "paused": false,
-                "stalled": false,
-                "elapsed_ms": 3000,
-                "phase_elapsed_ms": 2000,
-                "phase_totals_ms": {},
-                "last_advance_age_ms": 1000,
-                "unpaused_idle_ms": 1000,
-                "captured_files": 0,
-                "extracted_files": 0,
-                "prepared_changes": 0,
-                "committed_changes": 0,
-                "publications": 0,
-                "verified_objects": 0,
-                "indexed_files": null,
-                "total_files": null,
-                "completed_semantic_units": null,
-                "publication": null
-            }
-        }
-    });
-    let first = serde_json::from_value(response.clone())?;
-    assert_eq!(
-        vector_status_heading(&first).as_deref(),
-        Some("Building vectors · started 01:02:00 UTC · last activity 01:02:02 UTC")
-    );
-    response["vector_counts"] = serde_json::json!({
-        "vector_selected_files": 32,
-        "vector_completed_files": 9
-    });
-    let during = serde_json::from_value(response.clone())?;
-    assert_eq!(
-        vector_status_heading(&during).as_deref(),
-        Some("Vectors: 9 of 32 files")
-    );
-    response["vector_counts"] = serde_json::json!({
-        "vector_selected_files": 0,
-        "vector_completed_files": 0
-    });
-    let empty = serde_json::from_value(response.clone())?;
-    assert_eq!(
-        vector_status_heading(&empty).as_deref(),
-        Some("Building vectors · started 01:02:00 UTC · last activity 01:02:02 UTC")
-    );
-    response["observation"]["job"]["state"] = serde_json::json!("succeeded");
-    let settled = serde_json::from_value(response)?;
-    assert_eq!(vector_status_heading(&settled), None);
-    Ok(())
-}
-
-#[test]
-fn settled_status_summarizes_combined_members_and_retains_progress_failure_fallback() {
-    let mut status = serde_json::json!({
-        "schema": "airk.combined-read/1",
-        "partial": false,
-        "truncated": false,
-        "ranking": [],
-        "members": [
-            {"index_id":"idx_11111111111111111111111111111111","outcome":"complete","is_error":false,
-             "result":{"semantic_readiness":{"state":"ready"}}},
-            {"index_id":"idx_22222222222222222222222222222222","outcome":"complete","is_error":false,
-             "result":{"semantic_readiness":{"state":"ready"}}},
-        ],
-    });
-    let summary = |body: &Value, progress_unavailable| {
-        super::settled_vector_summary(&serde_json::to_vec(body).unwrap(), progress_unavailable)
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = super::Context {
+        io: &mut io,
+        output: super::Output::Text,
+    };
+    let response = super::ControlResponse::ToolResult {
+        result: serde_json::json!({"isError": false, "structuredContent": body}),
     };
     assert_eq!(
-        summary(&status, false).as_deref(),
-        Some("All 2 selected vector indexes are ready.")
+        super::read_response_with_argument_guidance(&mut cx, response, None),
+        0
     );
-    assert_eq!(summary(&status, true), None, "keep the native status body");
-
-    status["members"][1]["result"]["semantic_readiness"]["state"] = "failed".into();
-    assert_eq!(
-        summary(&status, false).as_deref(),
-        Some("1 of 2 selected vector indexes are ready.")
-    );
-    status["members"][1]["outcome"] = "failed".into();
-    status["members"][1]["is_error"] = true.into();
-    assert_eq!(
-        summary(&status, false).as_deref(),
-        Some("Vector status is incomplete for the selected indexes.")
-    );
+    assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), body);
+    assert!(stderr.is_empty());
 }
 
 fn invoke(args: &[&str], input: &[u8], native_owner: bool) -> (u8, Vec<u8>, Vec<u8>) {

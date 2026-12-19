@@ -3,6 +3,171 @@ use super::*;
 
 mod named_commands;
 
+#[test]
+fn trim_folder_add_parses_preview_without_implying_approval() {
+    let parsed = Cli::try_parse_from(["airk", "folder", "add", "Project Files", "--name", "Work"])
+        .expect("folder preview arguments");
+    assert!(matches!(
+        parsed.command,
+        Command::Folder {
+            action: library::FolderCommand::Add { path, name, watch, .. },
+        } if path == Path::new("Project Files") && name == "Work" && watch == "off"
+    ));
+
+    for args in [
+        vec!["folder", "add", ".", "--name", "Work", "--yes"],
+        vec!["folder", "add", ".", "--name", "Work", "--watch", "maybe"],
+        vec![
+            "folder",
+            "add",
+            ".",
+            "--name",
+            "Work",
+            "--root",
+            "Elsewhere",
+        ],
+        vec!["folder", "approve"],
+        vec!["folder", "receipt"],
+    ] {
+        let (code, stdout, _) = run_line(&args);
+        assert_eq!(code, ExitClass::Usage.code(), "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn trim_index_refresh_requires_one_explicit_whole_index() {
+    let parsed = Cli::try_parse_from(["airk", "index", "refresh", "--index", "Project Files"])
+        .expect("one index is a valid refresh target");
+    assert!(matches!(
+        parsed.command,
+        Command::Index {
+            action: Some(crate::workbench::IndexCommand::Refresh { index }),
+            ..
+        } if index == "Project Files"
+    ));
+    for args in [
+        vec!["index", "refresh"],
+        vec!["index", "refresh", "--index", ""],
+        vec!["index", "refresh", "--set", "Payouts"],
+        vec!["index", "refresh", "--index", "Work", "--index", "Another"],
+    ] {
+        let (code, stdout, _) = run_line(&args);
+        assert_eq!(code, ExitClass::Usage.code(), "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn trim_doctor_reports_absent_installation_without_auto_start() {
+    let (doctor_code, doctor_json, doctor_error) = run_line(&["doctor", "--output", "json"]);
+    let (status_code, status_json, status_error) =
+        run_line(&["service", "status", "--output", "json"]);
+    assert_eq!(doctor_code, 0);
+    assert_eq!(
+        (doctor_code, doctor_json, doctor_error),
+        (status_code, status_json, status_error)
+    );
+}
+
+#[test]
+fn trim_doctor_and_refresh_keep_missing_explicit_target_isolated() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let control = directory.path().join("absent-control");
+    let explicit = [
+        "--output",
+        "json",
+        "--service-runtime-dir",
+        control.to_str().unwrap(),
+    ];
+    let run_explicit = |args: &[&str]| {
+        online_admission::with_probe(
+            |_| panic!("explicit diagnostic or refresh must not use automatic admission"),
+            || {
+                run_line_with_discovery(&[explicit.as_slice(), args].concat(), || {
+                    panic!("explicit target must not discover the installed pair")
+                })
+            },
+        )
+    };
+    let (code, stdout, stderr) = run_explicit(&["doctor"]);
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    let status: Value = serde_json::from_str(&stdout)?;
+    assert_eq!(status["installation"]["state"], "unverified");
+    assert_eq!(status["service"]["state"], "not_running");
+
+    for args in [
+        ["doctor", "--index", "Fixture"].as_slice(),
+        ["index", "refresh", "--index", "Fixture"].as_slice(),
+    ] {
+        let (code, stdout, stderr) = run_explicit(args);
+        assert_ne!(code, 0, "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr)?["code"],
+            "service_unavailable"
+        );
+    }
+    assert!(!control.exists());
+    Ok(())
+}
+
+#[test]
+fn trim_doctor_owner_status_selects_only_the_resolved_project_free_index() -> anyhow::Result<()> {
+    use airk_core::{
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, IndexId, QueryProjectId},
+        service::WindowScopeSelection,
+    };
+
+    let id: IndexId = "idx_05050505050505050505050505050505".parse()?;
+    let project: QueryProjectId = "prj_07070707070707070707070707070707".parse()?;
+    let mut selection = Selection {
+        control: Some(PathBuf::from("private-control")),
+        project: None,
+        catalog_project: None,
+        root: PathBuf::from("separate-folder"),
+        root_explicit: false,
+        data_dir: None,
+        collection: String::new(),
+        collection_explicit: false,
+    };
+    let mut grant = WindowScopeSelection {
+        namespace: Incarnation::from_bytes([2; 16]),
+        expected_catalog_revision: CatalogRevision::INITIAL,
+        index_ids: vec![id],
+        project_ids: vec![],
+    };
+    assert!(matches!(
+        doctor_owner_status_selection(&selection, &grant),
+        Some(ToolSelection::Open { index_ids, index_set_ids, workspace: None })
+            if index_ids == ["idx_05050505050505050505050505050505"] && index_set_ids.is_empty()
+    ));
+
+    selection.project = Some(ProjectBinding::from_bytes([3; 32]));
+    assert!(doctor_owner_status_selection(&selection, &grant).is_none());
+    selection.project = None;
+    selection.catalog_project = Some(project);
+    assert!(doctor_owner_status_selection(&selection, &grant).is_none());
+    selection.catalog_project = None;
+    selection.data_dir = Some(PathBuf::from("other-storage"));
+    assert!(doctor_owner_status_selection(&selection, &grant).is_none());
+    selection.data_dir = None;
+    selection.root_explicit = true;
+    assert!(doctor_owner_status_selection(&selection, &grant).is_none());
+    selection.root_explicit = false;
+
+    grant.project_ids.push(project);
+    assert!(doctor_owner_status_selection(&selection, &grant).is_none());
+    grant.project_ids.clear();
+    grant
+        .index_ids
+        .push("idx_09090909090909090909090909090909".parse()?);
+    assert!(doctor_owner_status_selection(&selection, &grant).is_none());
+    Ok(())
+}
+
 #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn production_cli_refuses_portable_fixture_selector() {
@@ -100,6 +265,13 @@ fn startup_failure_uses_i2_without_constructing_the_parser() {
 
 /// Run a command line in process; returns (exit, stdout, stderr).
 fn run_line(arguments: &[&str]) -> (u8, String, String) {
+    run_line_with_discovery(arguments, || crate::install::Discovery::NotFound)
+}
+
+fn run_line_with_discovery(
+    arguments: &[&str],
+    discover: impl FnMut() -> crate::install::Discovery + 'static,
+) -> (u8, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut io = Io {
@@ -114,10 +286,7 @@ fn run_line(arguments: &[&str]) -> (u8, String, String) {
     line.extend(arguments.iter().map(OsString::from));
     // Parser/output unit fixtures never discover or start the user's real
     // installation. Install-reader and admission suites retain those proofs.
-    let code = crate::install::with_fixture_discovery(
-        || crate::install::Discovery::NotFound,
-        || run(line, &mut io),
-    );
+    let code = crate::install::with_fixture_discovery(discover, || run(line, &mut io));
     (
         code,
         String::from_utf8(stdout).unwrap(),

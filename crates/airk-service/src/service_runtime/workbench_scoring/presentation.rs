@@ -41,8 +41,9 @@ impl Search {
         _state: &super::super::State,
     ) -> Option<Self> {
         let operation = airk_core::tool_names::operation(tool);
+        // Passage Search delivers the canonical native order during Trim.
         if !human_search
-            || !matches!(operation, "search" | "find_code")
+            || operation != "find_code"
             || (mode != ToolResponseMode::Full
                 && args.get("response_mode").and_then(Value::as_str) != Some("full"))
         {
@@ -73,7 +74,7 @@ impl Search {
             indexes: requested,
             projects,
             query: args.get("query")?.as_str()?.to_owned(),
-            code: operation == "find_code",
+            code: true,
             revision: settings.revision,
             #[cfg(feature = "local-inference")]
             ticket: _state.scoring_runtime.ticket(),
