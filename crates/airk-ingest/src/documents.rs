@@ -77,7 +77,17 @@ pub struct Extracted {
     pub(crate) semantic_seeds: Option<crate::semantic_projection::SemanticSeeds>,
 }
 
+pub(crate) const UNSUPPORTED_PDF_REASON: &str = "PDF indexing is unsupported";
+
+pub(crate) fn is_pdf_input(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
 pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {
+    ensure!(!is_pdf_input(path), UNSUPPORTED_PDF_REASON);
     let registry = crate::adapters::registry::AdapterRegistry::baseline();
     let policy = crate::adapters::profile::ExtractionPolicy {
         retained_profile: None,
@@ -1325,7 +1335,11 @@ mod tests {
         pdf.push_str(&format!(
             "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
         ));
-        let result = extract("a.pdf", pdf.as_bytes())?;
+
+        // The preselected adapter remains linked until the worker retirement.
+        let profile = crate::adapters::registry::AdapterRegistry::baseline()
+            .effective_profile("a.pdf", "pdf")?;
+        let result = extract_selected("a.pdf", pdf.as_bytes(), &profile)?;
         assert!(result.chunks.iter().any(|c| c.text.contains("Airk needle")));
         assert_eq!(
             result.chunks[0].location,

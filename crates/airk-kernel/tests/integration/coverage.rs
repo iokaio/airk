@@ -60,19 +60,18 @@ fn eligibility_respects_shared_ignores_limits_documents_and_binary_fallback() ->
         .set_len((airk_ingest::MAX_FILE_BYTES + 1) as u64)?;
     let kernel = Kernel::open(root.path(), Some(state))?;
     kernel.index()?;
-    let report = kernel.coverage(true)?;
-    assert!(report.scan_complete);
-    assert_eq!(report.eligible, 6);
-    assert_eq!(report.current, 2);
-    assert_eq!(report.extraction_failed, 4);
-    assert_eq!(report.unsupported, 1);
-    assert_eq!(report.excluded, 1);
-    assert_eq!(report.percent, Some(33));
-    assert_eq!(
-        kernel.coverage(true)?.percent,
-        Some(33),
-        "cached extraction classifications remain accurate"
-    );
+    // Exercise the fresh inventory, a refresh with reusable classifications,
+    // and the stored report for the same publication.
+    for refresh in [true, true, false] {
+        let report = kernel.coverage(refresh)?;
+        assert!(report.scan_complete);
+        assert_eq!(report.eligible, 5);
+        assert_eq!(report.current, 2);
+        assert_eq!(report.extraction_failed, 3);
+        assert_eq!(report.unsupported, 2);
+        assert_eq!(report.excluded, 1);
+        assert_eq!(report.percent, Some(40));
+    }
     Ok(())
 }
 

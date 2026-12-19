@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded coverage inventory using exactly the indexer's discovery and extraction policy.
+use crate::documents::is_pdf_input;
 use airk_core::{EXTRACTOR_VERSION, Snapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -247,8 +248,9 @@ pub fn scan_roots_with_source_policy(
                 continue;
             }
             let hash = format!("{:x}", Sha256::digest(&bytes));
-            let (eligibility, extracted_bytes, budget_exceeded) = if previous.extractor_version
-                == EXTRACTOR_VERSION
+            let (eligibility, extracted_bytes, budget_exceeded) = if is_pdf_input(&path) {
+                (Eligibility::Unsupported, 0, false)
+            } else if previous.extractor_version == EXTRACTOR_VERSION
                 && previous
                     .artifacts
                     .get(&path)
@@ -273,7 +275,7 @@ pub fn scan_roots_with_source_policy(
                     .extension()
                     .and_then(|ext| ext.to_str())
                     .is_some_and(|ext| {
-                        ["pdf", "docx", "pptx", "xlsx"]
+                        ["docx", "pptx", "xlsx"]
                             .iter()
                             .any(|supported| ext.eq_ignore_ascii_case(supported))
                     });

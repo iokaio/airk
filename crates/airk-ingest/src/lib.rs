@@ -1008,6 +1008,20 @@ fn scan_observed_profiled_controlled(
                 });
                 continue;
             }
+            if documents::is_pdf_input(&path) {
+                sink.drain(&mut pool, &mut report, &mut observation)?;
+                if previous.artifacts.contains_key(&path) {
+                    observation
+                        .disappeared
+                        .insert(path.clone(), DisappearanceCause::Unsupported);
+                }
+                report.skip(SkippedFile {
+                    path,
+                    reason: documents::UNSUPPORTED_PDF_REASON.into(),
+                    code: Some("unsupported_format".into()),
+                });
+                continue;
+            }
             let content_hash = {
                 let _stage = airk_core::stage_timing::scope("scan.hash");
                 format!("{:x}", Sha256::digest(&bytes))
@@ -1784,6 +1798,136 @@ pub fn chunk(text: &str) -> Vec<Chunk> {
 #[cfg(test)]
 mod scan_budget_tests {
     use super::*;
+
+    #[test]
+    fn scan_and_inventory_report_unsupported_pdf_beside_supported_text() -> Result<()> {
+        use adapters::profile::{ExtractionPolicy, RuleMatch, SelectionRule};
+        use inventory::{Eligibility, Entry, Inventory, InventoryLimits};
+
+        const PDF: &[u8] = include_bytes!("../../../fixtures/split/agent_document/policy.pdf");
+        const PDF_PATH: &str = "policy.PdF";
+        const TEXT_PATH: &str = "neighbor.txt";
+        const TEXT: &str = "This supported source stays searchable.\n";
+        const BROKEN_OFFICE: &str = "broken.docx";
+        const MALFORMED: &[u8] = b"not a ZIP archive";
+        assert!(matches!(
+            documents::extract(PDF_PATH, PDF),
+            Err(error) if error.to_string() == "PDF indexing is unsupported"
+        ));
+        let root = tempfile::tempdir()?;
+        let data = tempfile::tempdir()?;
+        let empty = Snapshot::empty(root.path().canonicalize()?.to_string_lossy().into_owned());
+
+        std::fs::write(root.path().join(TEXT_PATH), TEXT)?;
+        let (mut previous, _) = scan(root.path(), data.path(), &empty)?;
+        let hash = format!("{:x}", Sha256::digest(PDF));
+        let mut old = previous.artifacts.remove(TEXT_PATH).expect("neighbor");
+        old.path = PDF_PATH.into();
+        old.content_hash = hash.clone();
+        old.bytes = PDF.len();
+        previous.artifacts.insert(PDF_PATH.into(), old);
+        std::fs::write(root.path().join(PDF_PATH), PDF)?;
+        std::fs::write(root.path().join(BROKEN_OFFICE), MALFORMED)?;
+
+        let policy = ExtractionPolicy {
+            retained_profile: None,
+            legacy_fallback_detail: None,
+            detail: None,
+            version: 1,
+            rules: vec![SelectionRule {
+                selector: RuleMatch::Exact {
+                    path: PDF_PATH.into(),
+                },
+                case_sensitive: true,
+                adapter_id: "text".into(),
+            }],
+        };
+        let (next, report, observed) = scan_payloads_with_execution(
+            root.path(),
+            data.path(),
+            &previous,
+            &previous.roots,
+            ScanLimits::default(),
+            &policy,
+            false,
+            ExtractionExecution {
+                workers: 2,
+                ..Default::default()
+            },
+            |request| {
+                assert_ne!(request.path, PDF_PATH, "retired PDF reached reuse");
+                Ok(None)
+            },
+            |_, artifact, _, _| {
+                assert_eq!(artifact.path, TEXT_PATH);
+                Ok(artifact.clone())
+            },
+        )?;
+        assert_eq!((report.indexed, report.reused, report.removed), (1, 0, 1));
+        assert_eq!(report.skipped.len(), 2);
+        let pdf = report
+            .skipped
+            .iter()
+            .find(|skip| skip.path == PDF_PATH)
+            .expect("PDF skip");
+        assert_eq!(pdf.code.as_deref(), Some("unsupported_format"));
+        assert_eq!(pdf.reason, "PDF indexing is unsupported");
+        let office = report
+            .skipped
+            .iter()
+            .find(|skip| skip.path == BROKEN_OFFICE)
+            .expect("Office skip");
+        assert_eq!(office.code.as_deref(), Some("extraction_failed"));
+        assert_eq!(
+            observed.disappeared.get(PDF_PATH),
+            Some(&observations::DisappearanceCause::Unsupported)
+        );
+        assert_eq!(
+            observed.usage.source_read_bytes,
+            PDF.len() + TEXT.len() + MALFORMED.len()
+        );
+        assert_eq!(next.artifacts.len(), 1);
+        assert_eq!(next.artifacts[TEXT_PATH].chunks[0].text, TEXT);
+        assert!(next.generation > previous.generation);
+
+        let cached = Inventory {
+            entries: BTreeMap::from([(
+                PDF_PATH.into(),
+                Entry {
+                    content_hash: hash,
+                    bytes: PDF.len(),
+                    extracted_bytes: 1,
+                    eligibility: Eligibility::Eligible,
+                    budget_exceeded: false,
+                },
+            )]),
+            ..Default::default()
+        };
+        for snapshot in [&previous, &next] {
+            let inventory = inventory::scan(
+                root.path(),
+                data.path(),
+                snapshot,
+                Some(&cached),
+                InventoryLimits::default(),
+            )?;
+            assert!(inventory.complete);
+            let pdf = &inventory.entries[PDF_PATH];
+            assert_eq!(pdf.eligibility, Eligibility::Unsupported);
+            assert_eq!(pdf.extracted_bytes, 0);
+            assert_eq!(
+                inventory.entries[TEXT_PATH].eligibility,
+                Eligibility::Eligible
+            );
+            assert_eq!(
+                inventory.entries[BROKEN_OFFICE].eligibility,
+                Eligibility::ExtractionFailed
+            );
+        }
+        assert_eq!(std::fs::read(root.path().join(PDF_PATH))?, PDF);
+        assert_eq!(std::fs::read(root.path().join(TEXT_PATH))?, TEXT.as_bytes());
+        Ok(())
+    }
 
     #[test]
     fn selection_warnings_survive_reuse_without_replacing_native_parse_status() -> Result<()> {
