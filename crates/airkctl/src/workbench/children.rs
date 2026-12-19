@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Workbench-only child command projections.
+use crate::contract::workbench_agent::WorkbenchAgentOutcome;
+#[cfg(all(test, windows))]
 use crate::contract::{
     MAX_INVOKE_STDIN_BYTES,
-    workbench_agent::{WorkbenchAgentOutcome, WorkbenchAgentRequest, WorkbenchChildCursor},
+    workbench_agent::{WorkbenchAgentRequest, WorkbenchChildCursor},
 };
+#[cfg(all(test, windows))]
 use std::io::{Read, Write};
 
 pub(super) mod mcp;
@@ -16,6 +19,7 @@ pub(super) fn refused(code: &str) -> WorkbenchAgentOutcome {
     }
 }
 
+#[cfg(all(test, windows))]
 pub(super) fn command(
     action: super::AgentCommand,
     input: &mut dyn Read,
@@ -37,6 +41,7 @@ pub(super) fn command(
     )
 }
 
+#[cfg(all(test, windows))]
 fn agent_request(
     action: super::AgentCommand,
     input: &mut dyn Read,
@@ -90,6 +95,7 @@ fn agent_request(
     })
 }
 
+#[cfg(all(test, windows))]
 fn text(input: &mut dyn Read) -> anyhow::Result<String> {
     let mut text = String::new();
     input

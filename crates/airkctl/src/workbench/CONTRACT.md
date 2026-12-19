@@ -1,5 +1,12 @@
 # Workbench agent lifecycle
 
+Trim disconnects the terminal turn console, child execution commands and
+native editor turn dispatch. The existing native owner framing still carries
+feedback, and the editor session still handles scoped reads, record custody
+and cancellation. Browser helper behavior is tracked by the browser caller
+and service slices. The Windows foreground case witness retains its own
+recording listener requests.
+
 The lightweight client owns the temporary Workbench agent host. Under
 decision 19 its installed host entry is `airk workbench open`. The source
 crate is `airk`, and the built binary uses that name until the rename

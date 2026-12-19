@@ -32,9 +32,6 @@ ALLOWED = {
     ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
         "opt-in test-support: run exactly one named libtest case with the same "
         "verified executable and a private Git configuration home",
-    ("crates/airkctl/src/cli/workbench/chat/live/index_setup.rs", "operation"):
-        "foreground index handoff after explicit confirmation and a fresh W4 grant check; "
-        "the ordinary AIRK index CLI owns the request and exits after returning its receipt",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one private Workbench host for a verified per-window or interactive console owner "
         "under decision 1 and the native recording handoff; each provider job drains on host exit",
@@ -72,8 +69,6 @@ LEGACY_PENDING = {
 STARTS = {
     ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
         "test harness: await one exact child with fixture-only Git controls",
-    ("crates/airkctl/src/cli/workbench/chat/live/index_setup.rs", "operation"):
-        "one-shot: await the current CLI with fixed index arguments for one reviewed backing registration",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):
         "one-shot: native W4 owner launches exactly one private-channel Workbench host and reaps it",
     ("crates/airkctl/src/workbench/auth.rs", "capture"):

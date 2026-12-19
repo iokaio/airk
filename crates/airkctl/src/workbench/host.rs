@@ -747,12 +747,6 @@ impl<'a> Host<'a> {
                     owner_kind,
                 } if self.channel.accepts(owner_kind) => {
                     self.bound_kind = Some(owner_kind);
-                    if let OwnerChannel::NativeStdio(peer) = &self.channel {
-                        #[cfg(windows)]
-                        let peer = *peer;
-                        self.recording = recording::socket_peer_attestation()
-                            .map(|()| Recorder::start(self.owner_id, peer));
-                    }
                     self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                     let lease_ms = self.deadline().map_or(0, |_| OWNER_LEASE_MS);
                     json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":lease_ms})
@@ -765,6 +759,12 @@ impl<'a> Host<'a> {
                 Request::DecidePermission { .. } => refusal("workbench_permission_stale"),
                 _ => refusal("workbench_protocol_mismatch"),
             });
+        }
+
+        if matches!(self.channel, OwnerChannel::NativeStdio(_))
+            && !super::broker::native_owner_request(&request)
+        {
+            return Some(refusal("workbench_agent_turns_retired"));
         }
 
         let result = match request {

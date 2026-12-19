@@ -76,6 +76,7 @@ pub fn discover() -> Discovery {
 }
 
 /// Resolve receipt compatibility from the verified installed executable pair.
+#[cfg(test)]
 pub(crate) fn hook_receipt_service(
     verified: &Verified,
     control: &Path,

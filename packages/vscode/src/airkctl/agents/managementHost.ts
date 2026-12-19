@@ -80,13 +80,8 @@ export class AgentManagementHost {
             case 'agent-disconnect':
                 if (!folders.length) throw new Error('Open a workspace folder to disconnect its agent entries.');
                 return this.disconnectAgents(folders, active);
-            case 'agent-hooks':
-                return this.agentCommand('agents.hooks', ['agents', 'hooks', message.action, '--client', message.client]);
             case 'agent-sessions':
                 return this.trailSessions(message, active, target);
-            case 'agent-silence':
-                return this.agentCommand('agents.silence', ['agents', 'silence', ...(message.project ? [message.project] : []),
-                    ...(message.action === 'remove' ? ['--remove'] : [])]);
             case 'agent-clients':
                 return this.agentCommand('workbench.clients', ['workbench', 'clients']);
         }

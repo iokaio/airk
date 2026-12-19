@@ -13,6 +13,17 @@ extension, scripts and users (split plan §4.2; draft in
 
 ## Interface
 
+### Trim turn caller retirement
+
+Native editor and terminal owner callers refuse agent Prepare, admission,
+Send, turn reads, permission decisions and Stop before obtaining turn or
+recording authority. The editor retains the owner channel for feedback and
+project record disposition, with the existing protocol and close behavior.
+The browser helper remains a separate caller. Legacy hook event callbacks
+exit silently without reading stdin or contacting the service. Connect and
+repair edit MCP entries. Hook installation and hook repair are refused.
+The installer can still invoke hook removal using its existing command.
+
 The Windows integration client built with both debug assertions and
 `test-support` accepts `--test-browser-entry` before `open --page overview` or
 `workbench --web`, with stdout attached to a pipe. A Workbench fixture may

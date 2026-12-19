@@ -63,11 +63,6 @@ export function parseAgentManagementMessage(row: Record<string, unknown>): Agent
         case 'agent-clients':
             if (count === 1) return { type: row.type };
             break;
-        case 'agent-hooks':
-            if (count === 3 && (row.client === 'claude' || row.client === 'codex' || row.client === 'copilot')
-                && (row.action === 'status' || row.action === 'install' || row.action === 'repair' || row.action === 'remove'))
-                return { type: row.type, client: row.client, action: row.action };
-            break;
         case 'agent-sessions': {
             if (typeof row.index !== 'string' || !/^idx_[0-9a-f]{32}$/.test(row.index)) break;
             const expected = 2 + Number(row.after !== undefined) + Number(row.session !== undefined) + Number(row.review !== undefined);
@@ -76,11 +71,6 @@ export function parseAgentManagementMessage(row: Record<string, unknown>): Agent
                 || (row.review !== undefined && (!nativeId(row.review) || row.session === undefined))) break;
             return { type: row.type, index: row.index, after: row.after, session: row.session, review: row.review } as AgentManagementMessage;
         }
-        case 'agent-silence':
-            if (count === 2 && row.action === 'list') return { type: row.type, action: row.action };
-            if (count === 3 && (row.action === 'add' || row.action === 'remove') && projectPath(row.project))
-                return { type: row.type, action: row.action, project: row.project };
-            break;
     }
     return undefined;
 }
@@ -121,9 +111,6 @@ export function agentManagementConfirmation(message: AgentManagementMessage): st
         case 'agent-level-change': return message.update.change.action === 'acknowledge_full_access'
             ? 'Full access lets the agent edit files and run commands without asking. Acknowledge this risk?' : undefined;
         case 'agent-repair': return 'Repair AIRK entries in the open workspace?';
-        case 'agent-hooks': return message.action === 'status' ? undefined : `Run ${message.action} on ${message.client} user-level AIRK hooks?`;
-        case 'agent-silence': return message.action === 'list' ? undefined
-            : `Change AIRK hook silence for ${message.project}?`;
         default: return undefined;
     }
 }

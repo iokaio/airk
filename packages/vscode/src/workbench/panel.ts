@@ -1,29 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { bindAppearance, currentAppearance } from '../appearance';
 import { ProjectDispositionRefused, type AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
-import type { PermissionLevel, PermissionReview } from '../generated/i2';
-import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchRequestTooLargeError, WorkbenchSendUnconfirmedError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
-import { canonical } from '../evidenceRows';
+import { WorkbenchOwnerClient, WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceObservation, type EvidenceRequest } from './evidenceReads';
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import { WorkbenchImpactController } from '../workbenchImpact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, EMPTY_PAGES, joinTrailPages, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, turnActivityPage, turnSettled, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
+import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, EMPTY_PAGES, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 import { confirmedNativeMetadata } from '../nativeMetadata';
 import {
-    composerEditMode, draftFor, editItem, forgetItems, includedContextItems, nativePreview, previewBytes,
-    receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
+    editItem, forgetItems, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type EditorSearchKind, type IndexedRoot, type MissingRoot, type ResultRowState, type RowProblem, type SearchAsk, type SearchLocation, type SearchState, type WebviewMessage, type WindowStep } from './contracts';
 
@@ -37,60 +34,31 @@ import type { ReviewListMessage, ReviewListResult, ReviewProject } from './revie
 import { freshNonce, workbenchHtml } from './webview';
 import { searchScoringSummary } from '../scoringPresentation';
 import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, readFailure, withPage } from '../workbenchSearchRows';
-import { activityInstructions, visibleInstruction } from './releaseInstructions';
 
-const MAX_SELECTION = 32, KEPT_HISTORY = 32, TRAIL_PAGES = 10;
+const MAX_SELECTION = 32;
 /** Opening a passage reads more of it than adding it keeps. */
 const OPEN_BYTES = 32768;
 const FOLDERS_CHANGED = 'The folders of this window changed.';
-const PREVIEWED_AGAIN = 'Nothing was sent. The list of projects in AIRK changed after the preview, and the folders of this window are the same. Check the new preview, then press Send.';
 /** A local answer comes sooner than this. After it, the read itself says what is wrong. */
 const FOLLOW_WAIT_MS = 300;
 /** The presses that read or write under the folders of this window. A search and a preview show first that they began. */
-const FOLLOWED: ReadonlySet<string> = new Set(['search.more', 'row.open', 'row.newer', 'open', 'context', 'pin', 'composer.open', 'composer.send',
-    'tree.overview', 'tree.refresh', 'tree.status', 'tree.expand', 'tree.manage', 'index.setup', 'turn.activity', 'review.call', 'review.list',
+const FOLLOWED: ReadonlySet<string> = new Set(['search.more', 'row.open', 'row.newer', 'open', 'context', 'pin', 'composer.open',
+    'tree.overview', 'tree.refresh', 'tree.status', 'tree.expand', 'tree.manage', 'index.setup', 'review.call', 'review.list',
     'evidence.read', 'evidence.check', 'evidence.follow', 'evidence.next', 'impact.read', 'impact.next', 'impact.attach',
     'records.read', 'records.preview', 'records.save', 'records.import.preview', 'records.import.apply', 'records.import.check']);
 /** The presses that read the contents of folders and need no row or reply of an earlier read. None of them reads folders that the person was not told of. */
 const READS_FOLDERS: ReadonlySet<string> = new Set(['search', 'evidence.read', 'evidence.check', 'impact.read']);
-const LEFT_EARLY = 'You left the page before the preview was ready. Preview this turn again.';
+const CONTEXT_ACTIONS: ReadonlySet<string> = new Set(['composer.item', 'composer.forget', 'composer.check', 'composer.open']);
 const FILE_LEFT = 'You left the page before the file was ready. Open it again.';
-const STOPPED_EARLY = 'Stopped before the message was sent. Preview it again to send it.';
 const ITEMS_UNCONFIRMED = 'AIRK could not confirm that this window can still read the selected evidence. Try Preview again.';
 const IMPORT_SCOPE_CHANGED = 'Check Records in the original folder before importing that file again.';
 /** Whether this person keeps the agent conversation collapsed, as the browser keeps it in its own storage. */
 const CONVERSATION_COLLAPSED = 'airk.workbench.conversationCollapsed';
-const TURN_LOST = 'AIRK lost contact with this turn. The agent may still have run. Check Activity before you send the message again.';
-const SEND_UNCONFIRMED = 'Send is unconfirmed. AIRK is checking the turn.';
-const READ_AGAIN = 'AIRK could not read this turn. It tries again.';
-const STOP_REFUSED = 'The turn was not stopped. Press Stop again.', STOP_UNCONFIRMED = 'Stop could not be confirmed. Press Stop again.';
-const ANSWER_ARRIVED = 'AIRK received your permission answer.', ANSWER_LOST = 'Your answer did not reach the agent. Choose again.';
-const ANSWER_UNCONFIRMED = 'Your answer could not be confirmed. AIRK is checking the turn. You can stop it meanwhile.';
-/** These matter only while the turn goes on. */
-const TURN_PROBLEMS = [STOP_REFUSED, STOP_UNCONFIRMED, ANSWER_LOST, ANSWER_UNCONFIRMED];
-/** Refusals that AIRK gives before it saves anything. After any other failure the change may have been saved. */
-const UNCHANGED = ['workbench_permission_review_expired', 'settings_revision_changed'];
 const codeOf = (error: unknown): string | undefined => {
     const code = record(error).code;
     return typeof code === 'string' ? code : undefined;
 };
-/** The turn goes on, or nobody can say that it ended. */
-const turnRunning = ({ turn, unconfirmed, lost }: ComposerState): boolean => !lost && (!!unconfirmed
-    || !!turn && (turn.agent_failure ? !turnSettled(turn) : turn.phase !== 'terminal' || turn.stop_status === 'stopping'));
-const instructionOf = (base: boolean, activity: string): Pick<ComposerState, 'includeBase' | 'activity' | 'helpChat' | 'skillName' | 'skillText'> => {
-    const helpChat = activity === 'Help chat';
-    const skill = helpChat ? null : visibleInstruction(base, activityInstructions.find(row => row.name === activity));
-    return { includeBase: base, activity, helpChat, skillName: skill?.name ?? '', skillText: skill?.text ?? '' };
-};
-type ConversationPermission = { agent: PermissionReview['policy']['agent']; saved: PermissionLevel | null; level: PermissionLevel; effective: PermissionLevel | null };
-function conversationPermission(review?: PermissionReview): ConversationPermission | undefined {
-    return review?.requested.source === 'draft'
-        ? { agent: review.policy.agent, saved: review.policy.saved_level ?? null, level: review.requested.level, effective: review.effective ?? null } : undefined;
-}
-const blankState = (): SearchState => {
-    const state = initialState();
-    return { ...state, composer: { ...state.composer, ...instructionOf(true, '') } };
-};
+const blankState = initialState;
 /** Everything that belongs to one search and to nothing else. */
 const NO_RESULTS = {
     results: [], coverage: [], partial: false, initialized: false, error: undefined, failure: undefined, rest: undefined, cut: undefined, loadingMore: undefined,
@@ -125,9 +93,6 @@ const toolBody = (value: unknown): Record<string, unknown> => {
     }
     try { return record(JSON.parse(text)); } catch { throw new Error('AIRK gave an answer that this window cannot read. Try again.'); }
 };
-
-/** The prepared message is not the one that the person saw. */
-const PREVIEW_DIFFERS = 'The prepared message differs from what you reviewed. Preview this turn again before you send it.';
 
 /** Why the only folder of a read did not answer. */
 const memberRefusal = ({ response }: EvidenceObservation): Record<string, unknown> | undefined => {
@@ -269,7 +234,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private activeTransport?: AirkctlToolSession;
     private readonly outlineTransports = new Set<AirkctlToolSession>();
     private scoringObservation = 0;
-    private permissionTimer?: ReturnType<typeof setTimeout>;
     private pages?: SearchPages;
     private laterReads: NonNullable<SearchState['searchRead']>[] = [];
     /** The last press on one row for one action. A later press, or Close, makes an earlier reply worthless. */
@@ -288,23 +252,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private folderTicket = 0;
     /** Passages that are read to be added. Another search does not end them. */
     private readonly adding = new Map<string, { pinned: boolean; readonly row: SearchLocation; readonly rows: Set<string> }>();
-    private chosenFolder?: string;
-    private clientTicket = 0;
-    private permissionTicket = 0;
-    private heldPermission?: ConversationPermission;
-    private permissionChanges: string[] = [];
-    private readonly unknownPermissions = new Map<string, number>();
-    private turnTicket = 0;
-    private turnFailures = 0;
     private endedTurn?: string;
-    private activityAutoRead?: string;
-    private readonly unsureAnswers = new Set<string>();
     private scopeBusy = false;
     private repeatable = false;
     private following?: Promise<boolean>;
     private scopeTried = false;
 
-    private previewGeneration = 0;
     private feedbackGeneration = 0;
     private activityGeneration = 0;
     private native?: WorkbenchNativePort;
@@ -339,45 +292,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     projectChangeWouldLeaveWork(id: string): boolean {
-        const c = this.state.composer;
         const project = this.currentProject();
-        return !!this.panel && project !== id && (this.composerHasActiveTurn()
-            || !!c.prompt.trim() || c.history.some(message => message.kept) || c.items.some(item => !item.removed)
-            || c.preparing === true || !!c.preview
+        return !!this.panel && project !== id && (this.state.composer.items.some(item => !item.removed)
             || (!!project && this.reviewWorkProject === project) || this.reviews.hasPendingWrite()
             || this.imports.hasUnconfirmed() || this.transfers.hasUnconfirmed(project));
-    }
-
-    private composerHasActiveTurn(): boolean {
-        const composer = this.state.composer;
-        // A missing owner observation does not settle the attempt.
-        return turnRunning({ ...composer, lost: false }) || composer.sending === true ||
-            (composer.lost === true && !composer.turn && !!composer.submission);
-    }
-
-    async stopForProjectChange(): Promise<'settled' | 'lost' | 'unsettled'> {
-        if (!this.composerHasActiveTurn()) return 'settled';
-        const stop = await this.stopTurn();
-        return !this.composerHasActiveTurn() ? 'settled' : stop === 'lost' ? 'lost' : 'unsettled';
     }
 
     discardProjectDraft(project = this.currentProject()): void {
         this.transfers.dismiss(project);
         this.reviewWorkProject = undefined;
         this.dropImport(this.imports.discard());
-        this.cancelPreview();
         this.closeNative();
-        this.state = { ...this.state, composer: this.composerForProjectChange(), turnActivity: undefined };
+        this.state = { ...this.state, composer: blankState().composer };
         this.send();
-    }
-
-    private composerForProjectChange(): ComposerState {
-        const { selectedClient, askBeforeEditing, helpChat, readOnly, activity, includeBase, skillName, skillText,
-            contextEnabled, attachmentBudgetBytes, permission } = this.state.composer;
-        this.permissionTicket++;
-        this.heldPermission ??= conversationPermission(permission);
-        return { ...blankState().composer, selectedClient, askBeforeEditing, helpChat, readOnly, activity, includeBase,
-            skillName, skillText, contextEnabled, attachmentBudgetBytes, permissionUnknown: !!this.heldPermission };
     }
 
     /** Opens the Workbench on a project that this window already searches. */
@@ -389,7 +316,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         return this.state.project === id;
     }
 
-    /** A different project has its own conversation and activity. */
+    /** A different project has its own evidence selection and record scope. */
     private chooseProject(id: string, previousProject: string | undefined): void {
         if (previousProject === id) {
             this.state = { ...this.state, project: id };
@@ -399,14 +326,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.searchRequest++;
         this.cancelRead();
         this.evidenceTools.cancel(); this.impactTools.cancel();
-        this.cancelPreview();
-        this.turnTicket++;
-        this.clientTicket++;
-        this.activityAutoRead = undefined;
         this.closeNative();
         const { query, feedback, navigation, collapsed, notices } = this.state;
-        this.state = { ...blankState(), generation: ++this.generation, project: id, query, feedback, navigation, collapsed, notices,
-            composer: this.composerForProjectChange() };
+        this.state = { ...blankState(), generation: ++this.generation, project: id, query, feedback, navigation, collapsed, notices };
         this.send();
     }
 
@@ -493,8 +415,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.impactTools.cancel(); this.closeNative();
-                    this.deps.setup?.visible(false); this.adding.clear(); this.unknownPermissions.clear(); this.heldPermission = undefined;
-                    this.activityAutoRead = undefined; this.turnTicket++; this.clientTicket++; this.permissionTicket++; this.itemsTicket++;
+                    this.deps.setup?.visible(false); this.adding.clear(); this.itemsTicket++;
                     this.state = { ...blankState(), generation: this.generation, query: this.state.query, collapsed: this.collapsedBefore() };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
@@ -547,21 +468,17 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.scopeChanged();
         return true;
     }
-    /**
-     * The folders of this window changed. The message, the agent and the evidence that can still be read stay. A turn
-     * goes on, and is followed to its end without showing what it says about folders that this window left.
-     */
+    /** Drop scope-bound work and recheck retained evidence when the window changes. */
     private scopeChanged(): void {
         this.recordScopeGeneration++;
         this.recordPageEpoch++;
         this.transfers.clear();
         const { query, project, collapsed, busy, composer, notices } = this.state, selection = this.scope ? this.deps.host.windowScope.managementSelection?.() : undefined;
-        const running = this.composerHasActiveTurn(), searching = busy && !this.scopeBusy;
-        this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++; this.clientTicket++; this.permissionTicket++;
-        this.unknownPermissions.clear(); this.activityAutoRead = undefined;
-        if (!running) { this.turnTicket++; this.closeNative(); }
+        const searching = busy && !this.scopeBusy;
+        this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.folderTicket++;
+        this.closeNative();
         this.generation++; this.pages = undefined; this.rowTickets.clear(); this.newer.clear();
-        this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel(); this.impactTools.cancel();
+        this.cancelRead(); this.evidenceTools.cancel(); this.impactTools.cancel();
         // Without folders nothing is known. The evidence waits for the next ones.
         const identity = record(this.deps.host.windowScope.retryScope()).scope_identity;
         const items = !this.scope ? composer.items : composer.items.filter(({ origin }) => 'screen_context' in origin
@@ -578,14 +495,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.sayDeparted();
         const said = this.state.notices;
         this.adding.clear();
-        const { transcript: _transcript, turn, submission, sending, unconfirmed, stopping, permission, ...draft } = composer;
-        this.heldPermission ??= conversationPermission(permission);
-        this.state = { ...blankState(), generation: this.generation, query, collapsed, notices: said,
+        const next = blankState();
+        this.state = { ...next, generation: this.generation, query, collapsed, notices: said,
             project: project && selection?.project_ids.includes(project) ? project : undefined,
             ...(searching ? { problem: FOLDERS_CHANGED + ' Search again.' } : {}),
-            composer: { ...draft, items, itemsCheck: undefined, history: [], revision: draft.revision + 1, checked: false, checking: false, changingPermission: false, permissionUnknown: !!this.heldPermission,
-                answering: [], pendingPermissions: [], preparing: false, preview: undefined, previewError: undefined, tooLarge: undefined, problem: undefined, hint: undefined,
-                ...(running ? { turn, submission, sending, unconfirmed, stopping, earlierScope: true } : { turn: undefined, submission: undefined, sending: false }) } };
+            composer: { ...next.composer, items, revision: composer.revision + 1 } };
         // The check starts first, so that no excerpt of a folder that may have left goes to the page again.
         this.checkItems();
         this.send();
@@ -1419,10 +1333,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async receive(message: WebviewMessage): Promise<void> {
+        if (this.disposed) return;
+        if (message.type === 'turn.activity' || (message.type.startsWith('composer.') && !CONTEXT_ACTIONS.has(message.type))) {
+            this.error('Workbench agent turns have been retired. Use Search or Help.');
+            return;
+        }
         this.followScope();
-        // A later press waits too, so each one still comes after the one before it. Stop and an answer to the agent never wait.
+        // Keep scoped reads ordered. Feedback does not wait for a catalog read.
         if (FOLLOWED.has(message.type)) this.following ??= this.followCatalog().finally(() => { this.following = undefined; });
-        if (this.following && !message.type.startsWith('feedback.') && message.type !== 'composer.stop' && message.type !== 'composer.answer') {
+        if (this.following && !message.type.startsWith('feedback.')) {
             const found = await this.following;
             if (this.disposed) return;
             if (found && this.scope && READS_FOLDERS.has(message.type)) {
@@ -1500,7 +1419,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }
             return;
         }
-        if (message.type==='turn.activity') { await this.readTurnActivity(); return; }
         if (message.type==='review.list') { await this.listSavedDecisions(message); return; }
         if (message.type==='review.call') {
             const panel=this.panel, scope=this.deps.host.windowScope.identity(), epoch = this.recordPageEpoch;
@@ -1653,74 +1571,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await (this.deps.openIndexing ? this.deps.openIndexing(missing.root) : vscode.commands.executeCommand('airk.management2.indexes'));
             return;
         }
-        if (message.type === 'composer.prompt') {
-            if (message.text !== this.state.composer.prompt) this.composer({ prompt: message.text });
-            else this.send();
-            return;
-        }
-        if (message.type === 'composer.instructions') { this.composer(instructionOf(message.base, message.activity)); return; }
-        if (message.type === 'composer.folder') {
-            if (!this.folders().includes(message.path)) throw new Error('That folder is no longer open in this window. Choose another one.');
-            this.chosenFolder = message.path;
-            this.composer({ clients: this.state.composer.clients.map(client => ({ ...client, workingDirectory: message.path })) });
-            return;
-        }
         if (message.type === 'page.left') {
             this.recordPageEpoch++;
             this.transfers.clear(this.currentProject());
             this.send();
             this.leaveFile();
             return;
-        }
-        if (message.type === 'composer.left') {
-            const { preparing, preview } = this.state.composer;
-            if (!preparing && !preview) return;
-            // Send stays off until the person has seen what goes out.
-            this.cancelPreview();
-            this.turn({ preview: undefined, previewStale: false, problem: LEFT_EARLY });
-            return;
-        }
-        if (message.type === 'composer.skill') {
-            this.composer({ skillName: message.name, skillText: message.text }); return;
-        }
-        if (message.type === 'composer.helpChat') {
-            this.composer({ helpChat: message.enabled }); return;
-        }
-        if (message.type === 'composer.context') {
-            this.composer({ contextEnabled: message.enabled }); return;
-        }
-        if (message.type === 'composer.budget') {
-            this.composer({ attachmentBudgetBytes: message.bytes }); return;
-        }
-        if (message.type === 'composer.client') {
-            const client = this.state.composer.clients.find(row => row.id === message.id);
-            if (client) {
-                const { selectedClient, clients, permission } = this.state.composer;
-                const lost = !clients.some(row => row.id === selectedClient && row.executable !== 'Unknown');
-                const held = lost ? this.heldPermission ?? conversationPermission(permission) : undefined;
-                this.heldPermission = undefined;
-                const ticket = ++this.permissionTicket;
-                this.chooseClient(client, clients);
-                if (held) await this.restorePermission(held, client, () => ticket === this.permissionTicket && !this.disposed);
-            }
-            return;
-        }
-        if (message.type === 'composer.level' || message.type === 'composer.saveLevel' || message.type === 'composer.clearLevel'
-            || message.type === 'composer.acknowledge' || message.type === 'composer.revoke') {
-            await this.permissionPreference(message); return;
-        }
-        if (message.type === 'composer.permissions') {
-            if (!this.nativePort().pendingPermissions) throw new Error('AIRK cannot read the waiting permission requests. Restart AIRK Workbench, then try again.');
-            await this.readTurn(); return;
-        }
-        if (message.type === 'composer.answer') { await this.answerPermission(message.permissionId, message.choiceId); return; }
-        if (message.type === 'composer.ask') {
-            if (this.state.composer.permission) await this.permissionPreference({ type: 'composer.level', level: message.enabled ? 'ask_before_editing' : 'automatic' });
-            else this.composer({ askBeforeEditing: message.enabled, readOnly: false }); return;
-        }
-        if (message.type === 'composer.history') {
-            if (message.index >= this.state.composer.history.length) throw new Error('This earlier turn is no longer in the list. Choose another one.');
-            this.composer({ history: this.state.composer.history.map((item, index) => index === message.index ? { ...item, kept: message.kept } : item) }); return;
         }
         if (message.type === 'composer.item') {
             const { items, changed } = editItem(this.state.composer, message.id, message.action, message);
@@ -1736,23 +1592,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await this.openFile(message.id, item);
             return;
         }
-        if (message.type === 'composer.manageProfiles') { await vscode.commands.executeCommand('airk.management2.agents'); return; }
-        if (message.type === 'composer.clients') { await this.refreshClients(); return; }
-        if (this.state.feedback.submitting && (message.type === 'composer.preview' || message.type === 'composer.send')) return;
-        if (message.type === 'composer.preview') { await this.preparePreview(); return; }
-        if (message.type === 'composer.propose') {
-            if (!includedContextItems(this.state.composer).length) { this.composer({ previewError: 'Preview and include context before proposing options.' }); return; }
-            const query = this.state.query || 'the selected evidence';
-            this.composer({ prompt: `Propose options for ${query}. Use only the selected context.` }); return;
-        }
-        if (message.type === 'composer.useDraft') {
-            const labels = includedContextItems(this.state.composer).map(item => 'screen_context' in item.origin
-                ? item.label : item.origin.source_relative_path + ':' + (item.lines?.first ?? 1));
-            if (!labels.length) { this.composer({ previewError: 'Preview and include context before using it in a draft.' }); return; }
-            this.composer({ prompt: `Use the selected evidence in a draft for: ${labels.join(', ')}` }); return;
-        }
-        if (message.type === 'composer.send') { await this.sendTurn(); return; }
-        if (message.type === 'composer.stop') { await this.stopTurn(); return; }
         if (message.type === 'feedback.open') { await this.openFeedback(); return; }
         if (message.type === 'feedback.close') {
             const captured = ++this.feedbackGeneration;
@@ -1781,12 +1620,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     /** Something that the message goes out with changed. Its preview stays on view, marked as out of date, and cannot be sent. */
     private composer(change: Partial<ComposerState>): void {
-        const { preview, preparing, previewStale, revision } = this.state.composer;
-        this.cancelPreview();
-        this.turn({ previewStale: previewStale || !!preview || !!preparing, problem: undefined, preview: preview?.blocked ? undefined : preview,
-            ...change, revision: revision + 1, previewError: undefined, tooLarge: undefined });
+        this.turn({ ...change, revision: this.state.composer.revision + 1 });
     }
-    /** What the page shows of the agent and its turn. The message that goes out stays the same. */
+    /** Publish the current evidence selection. */
     private turn(change: Partial<ComposerState>): void {
         this.state = { ...this.state, composer: { ...this.state.composer, ...change } };
         this.send();
@@ -1950,501 +1786,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             ? Number(end) : result.endLine;
         return { text: String(row.text), truncated: row.truncated === true, last };
     }
-    private chooseClient(client: import('./contracts').ComposerClient | undefined, clients: ComposerState['clients']): void {
-        const previous = this.state.composer;
-        const same = !previous.selectedClient || previous.selectedClient === client?.id;
-        const prior = previous.permission;
-        const permission = same && prior?.requested.source === 'draft'
-            && prior.policy.settings_revision === client?.permission?.policy.settings_revision ? { ...prior, action_token: client?.permission?.action_token } : client?.permission;
-        const ask = permission ? permission.effective === 'ask_before_editing'
-            : Boolean(client?.editModes.includes('ask_before_editing') && (!client.editModes.includes('automatic') || (same && previous.askBeforeEditing)));
-        this.composer({ clients, selectedClient: client?.id ?? '', permission, askBeforeEditing: ask,
-            permissionUnknown: !!client && this.unknownPermissions.has(client.id), permissionChanged: false, replacedAgent: undefined });
-    }
-
-    private async restorePermission(held: ConversationPermission, client: ComposerState['clients'][number], current: () => boolean): Promise<void> {
-        const policy = client.permission?.policy;
-        const replacement = client.id !== held.agent;
-        this.composer({ permission: undefined, permissionUnknown: true });
-        try {
-            if (!policy) throw Error('Missing permission policy');
-            const { agent, saved_level: saved } = policy;
-            const reconsider = replacement || (saved ?? null) !== held.saved;
-            const cap = reconsider ? saved ?? 'full_access' : 'full_access';
-            const before = reconsider ? held.effective ?? held.level : held.level;
-            const level = cap === 'ask_before_editing' || cap === 'automatic' && before === 'full_access' ? cap : before;
-            const review = await this.nativePort().permission?.(agent, level);
-            if (!review || review.policy.settings_revision !== policy.settings_revision) throw Error('Permission policy changed');
-            if (!current()) return;
-            this.heldPermission = undefined;
-            this.composer({ permission: review, permissionUnknown: false, askBeforeEditing: review.effective === 'ask_before_editing',
-                permissionChanged: level !== held.level || (review.effective ?? null) !== held.effective,
-                replacedAgent: replacement ? held.agent : undefined });
-        } catch {
-            if (!current()) return;
-            this.heldPermission = held;
-            this.turn({ permissionUnknown: true });
-        }
-    }
-
-    private async permissionPreference(message: Extract<WebviewMessage, { type: 'composer.level' | 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }>): Promise<void> {
-        const composer = this.state.composer;
-        if (composer.permissionUnknown || turnRunning(composer) || composer.sending) return;
-        if (message.type === 'composer.level' && message.level === 'read_only') {
-            const client = composer.clients.find(row => row.id === composer.selectedClient);
-            if (!client?.editModes.includes('read_only') || composer.changingPermission) return;
-            this.permissionTicket++;
-            this.heldPermission = undefined;
-            this.composer({ readOnly: true, permission: client.permission, permissionChanged: false, replacedAgent: undefined });
-            return;
-        }
-        if (composer.readOnly && message.type === 'composer.saveLevel') return;
-        const current = composer.permission, native = this.nativePort();
-        if (!current || !native.permission || !native.updatePermission) throw new Error('Press Refresh agents to read the permission again.');
-        const { agent, settings_revision } = current.policy;
-        const change: import('../generated/i2').PermissionChange | undefined = message.type === 'composer.saveLevel' ? { action: 'save', level: current.requested.level }
-            : message.type === 'composer.clearLevel' ? { action: 'clear' }
-            : message.type === 'composer.acknowledge' ? { action: 'acknowledge_full_access' }
-            : message.type === 'composer.revoke' ? { action: 'revoke_full_access' } : undefined;
-        if (change?.action === 'acknowledge_full_access') {
-            const panel = this.panel, generation = this.generation;
-            const authorized = () => !!panel && panel === this.panel && panel.visible && !this.disposed
-                && vscode.workspace.isTrusted && generation === this.generation && this.state.composer.permission === current
-                && this.state.composer.selectedClient === agent;
-            if (!authorized()) return;
-            const answer = await vscode.window.showWarningMessage('Full access lets the agent edit files and run commands without asking.',
-                { modal: true, detail: 'Acknowledge this risk in your AIRK owner settings. You can revoke it in Agent profiles.' }, 'Acknowledge Full access');
-            if (answer !== 'Acknowledge Full access' || !authorized()) return;
-        }
-        const ticket = ++this.permissionTicket, latest = () => !this.disposed && ticket === this.permissionTicket;
-        const forMessage = current.requested.source === 'draft' ? current.requested.level : undefined;
-        const level = message.type === 'composer.level' && message.level !== 'read_only' ? message.level : undefined;
-        this.permissionChanges.push(agent);
-        this.composer({ changingPermission: true });
-        const done = (next: Partial<ComposerState>) => { if (latest()) this.composer({ ...next, changingPermission: false }); };
-        const shown = (permission: typeof current): Partial<ComposerState> => ({ permission, askBeforeEditing: permission.effective === 'ask_before_editing' });
-        let saved: typeof current | undefined, next: typeof current;
-        try {
-            saved = change && await native.updatePermission(current, change);
-            next = saved ?? await native.permission(agent, level ?? forMessage);
-        } catch (error) {
-            // The next try needs the setting as it is now, and the page shows that one.
-            const present = change && await native.permission(agent, forMessage).catch(() => undefined);
-            if (change && !present) {
-                // What is on view may be out of date, so it is not used until the agents are read again.
-                this.unknownPermissions.set(agent, this.clientTicket);
-                done({ permissionUnknown: this.unknownPermissions.has(this.state.composer.selectedClient), problem: UNCHANGED.includes(codeOf(error) ?? '') ? 'The permission was not changed. Press Refresh agents before you try again.'
-                    : 'The change could not be confirmed. Press Refresh agents to see the setting that is in effect.' });
-                return;
-            }
-            done({ ...(present ? shown(present) : {}), problem: present && present.policy.settings_revision !== settings_revision
-                ? 'The change could not be confirmed. The setting that is in effect now is shown.' : 'The permission was not changed. Try again.' });
-            return;
-        }
-        let unread = false;
-        if (forMessage && (change?.action === 'acknowledge_full_access' || change?.action === 'revoke_full_access')) {
-            next = await native.permission(agent, forMessage).catch(() => { unread = true; return next; });
-        }
-        const permission = saved;
-        done({ ...shown(next), ...(level ? { readOnly: false } : {}), permissionChanged: false, replacedAgent: undefined, ...(permission ? { clients: this.state.composer.clients.map(client => client.id === agent ? { ...client, permission } : client) } : {}),
-            ...(unread ? { problem: 'The change is saved. The permission for this message could not be read, so choose it again.' } : {}) });
-    }
-
-    private async readTurnActivity(): Promise<void> {
-        const turn=this.state.composer.turn, owner=this.deps.host.windowScope, panel=this.panel;
-        const live=owner.managementSelection?.(), address=turn?.recording_address;
-        if (!turn || !live || !panel) return;
-        const click=turn.receipt.click_id, scope=owner.identity(), version=++this.activityGeneration;
-        const current=()=>{
-            const now=this.state.composer.turn;
-            return version===this.activityGeneration && vscode.workspace.isTrusted && this.panel===panel && scope===owner.identity() && !!now
-                && now.receipt.owner_id===turn.receipt.owner_id && now.receipt.conversation_id===turn.receipt.conversation_id
-                && now.receipt.click_id===click && (now.receipt.read_scope_id===owner.searchScopeSummary().scopeIdentity || !!owner.sameFolders?.(now.receipt.read_scope_id))
-                && now.recording_address?.session_id===address?.session_id && now.recording_address?.index_id===address?.index_id;
-        };
-        if (!current()) return;
-        if (!address || !live.index_ids.includes(address.index_id)) {
-            this.state={...this.state,turnActivity:{click,version,notice:'Recording is off or unavailable in the current scope.'}};this.send();return;
-        }
-        const show=(value:Partial<NonNullable<SearchState['turnActivity']>>)=>{
-            const held=this.state.turnActivity?.click===click ? this.state.turnActivity : undefined;
-            this.state={...this.state,turnActivity:{page:held?.page,more:held?.more,...value,click,version}};this.send();
-        };
-        // What was read stays on view during the next read.
-        show({reading:true});
-        const session=new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:live},{
-            windowReadScope:()=>owner.retryScope(),windowReadFailed:code=>owner.refused(code),
-        });
-        try {
-            const pages:unknown[]=[];
-            let cursor:string|undefined;
-            do {
-                const response=await session.request('tools/call',{name:'trail_query',arguments:{
-                    session:address.session_id,recording_index:address.index_id,capture:'outline',limit:100,...(cursor && {cursor})}},30000);
-                if (!current()) return;
-                const body=evidencePayload(response);
-                if (!body || body.schema!=='airk.workbench.trail-query/1' || record(response).isError) throw Error('The activity of this turn could not be read.');
-                const page=record(body.result);
-                pages.push(page);
-                cursor=typeof page.next_cursor==='string' && page.next_cursor ? page.next_cursor : undefined;
-            } while (cursor && pages.length<TRAIL_PAGES);
-            const page=turnActivityPage(turn,joinTrailPages(turn,pages));
-            const observed=await this.nativePort().pendingPermissions?.(), latest=observed?.turn;
-            if (!current()) return;
-            if (!latest || latest.receipt.read_scope_id!==turn.receipt.read_scope_id || latest.receipt.owner_id!==turn.receipt.owner_id
-                || latest.receipt.click_id!==click || latest.receipt.conversation_id!==turn.receipt.conversation_id
-                || latest.recording_address?.index_id!==address.index_id || latest.recording_address?.session_id!==address.session_id) {
-                throw Error('This turn changed while its activity was read. Try again.');
-            }
-            // The read of the turn took its news with it, so the page shows that too. It comes last: an ended turn is read once more.
-            show({page,more:!!cursor});
-            this.observed(observed);
-        } catch(error) {
-            if(current()) show({failure:failureOf(error).transport ? 'AIRK could not reach its local service.' : messageOf(error)});
-        } finally {session.close();}
-    }
-    /** Shows what a read of the turn found. Only a turn of these folders says what it says. */
-    private observed(result: Awaited<ReturnType<NonNullable<WorkbenchNativePort['pendingPermissions']>>>): void {
-        const { composer } = this.state, hidden = composer.earlierScope, waits = new Set(result.permissions.map(row => row.permission_id));
-        const unsure = [...this.unsureAnswers], lost = unsure.some(id => waits.has(id));
-        this.unsureAnswers.clear();
-        const ended = result.turn.phase === 'terminal';
-        this.turn({ turn: result.turn, transcript: hidden ? undefined : result.transcript, pendingPermissions: hidden || ended ? [] : result.permissions,
-            sending: false, unconfirmed: false, lost: false, answering: (composer.answering ?? []).filter(id => !unsure.includes(id)),
-            ...(composer.hint === SEND_UNCONFIRMED || composer.hint === READ_AGAIN || ended ? { hint: undefined } : {}),
-            ...(unsure.length ? { problem: lost ? ANSWER_LOST : composer.problem === ANSWER_UNCONFIRMED ? undefined : composer.problem } : {}) });
-        if (!turnRunning(this.state.composer)) this.turnEnded(result);
-        this.maybeReadTurnActivity(result.turn);
-    }
-    private maybeReadTurnActivity(turn: import('../generated/i2').WorkbenchTurnSnapshot): void {
-        if (this.state.composer.earlierScope || !turn.recording_address) return;
-        const finished = turn.phase === 'terminal' && turn.stop_status !== 'stopping';
-        const key = turn.receipt.click_id + ':' + (finished ? 'terminal' : 'live');
-        if (this.activityAutoRead === key) return;
-        // A read that is still pending belongs to its own turn. It holds up neither the next turn nor the last read of an ended one.
-        if (!finished && this.state.turnActivity?.click === turn.receipt.click_id) return;
-        this.activityAutoRead = key;
-        void this.readTurnActivity();
-    }
-    private turnEnded({ turn, transcript }: Awaited<ReturnType<NonNullable<WorkbenchNativePort['pendingPermissions']>>>): void {
-        const click = turn.receipt.click_id;
-        if (this.endedTurn === click) return;
-        this.endedTurn = click;
-        this.unsureAnswers.clear();
-        const { submission, history, prompt, earlierScope, problem } = this.state.composer;
-        const over = { answering: [], stopping: false, ...(TURN_PROBLEMS.includes(problem ?? '') ? { problem: undefined } : {}) };
-        if (earlierScope) {
-            // The next turn starts with the folders that the window has now.
-            this.closeNative();
-            this.turn({ ...over, checked: false });
-            return;
-        }
-        const sent = submission?.preview.request?.prompt ?? '';
-        const said = [...(sent ? [{ role: 'user' as const, text: sent, kept: false }] : []),
-            ...(transcript?.text ? [{ role: 'assistant' as const, text: transcript.text, kept: false, agent: submission?.client.id }] : [])];
-        // An answered message is done. After a stop or a failure it stays, to be sent again.
-        this.composer({ ...over, history: [...history, ...said].slice(-KEPT_HISTORY), preview: undefined, previewStale: false,
-            ...(turn.terminal_kind === 'completed' && prompt === sent ? { prompt: '' } : {}) });
-    }
-    /** Reads the turn until it ends. A read that fails is made again, and the page says so meanwhile. Answers whether the turn was read. */
-    private async readTurn(lostObservation?: () => void): Promise<boolean> {
-        clearTimeout(this.permissionTimer);
-        const native = this.nativePort(), { submission, turn, unconfirmed } = this.state.composer;
-        if (!native.pendingPermissions || !turn && !unconfirmed) return false;
-        const ticket = ++this.turnTicket;
-        const current = () => !this.disposed && ticket === this.turnTicket && this.state.composer.submission === submission;
-        const again = (wait: number) => {
-            clearTimeout(this.permissionTimer);
-            if (this.panel) this.permissionTimer = setTimeout(() => { void this.readTurn(); }, wait);
-        };
-        let result: Awaited<ReturnType<typeof native.pendingPermissions>>;
-        try {
-            result = await native.pendingPermissions();
-        } catch (error) {
-            if (!current()) return false;
-            if (codeOf(error) === 'workbench_turn_lost') {
-                const ended = this.state.composer.turn;
-                if (ended && !turnRunning({ ...this.state.composer, lost: false })) {
-                    // AIRK already said that the turn ended, so a session that is gone afterwards changes nothing.
-                    this.turn({ pendingPermissions: [], hint: undefined });
-                    this.turnEnded({ turn: ended, permissions: [], transcript: this.state.composer.transcript });
-                    return false;
-                }
-                lostObservation?.();
-                this.unsureAnswers.clear();
-                this.turn({ sending: false, unconfirmed: false, lost: true, stopping: false, pendingPermissions: [], answering: [], hint: undefined, problem: TURN_LOST });
-                return false;
-            }
-            this.turn({ hint: unconfirmed ? SEND_UNCONFIRMED : READ_AGAIN });
-            again(Math.min(15_000, 1000 * 2 ** Math.min(++this.turnFailures, 4)));
-            return false;
-        }
-        if (!current()) return false;
-        this.turnFailures = 0;
-        this.observed(result);
-        if (turnRunning(this.state.composer)) again(result.turn.phase === 'uncertain' ? 5000 : 1000);
-        return true;
-    }
-    private async answerPermission(permissionId: string, choiceId: string): Promise<void> {
-        const native = this.nativePort(), { submission, answering = [], pendingPermissions = [] } = this.state.composer;
-        if (!native.answerPermission) throw new Error('AIRK cannot send this answer to the agent. Restart AIRK Workbench, then try again.');
-        if (answering.includes(permissionId)) return;
-        if (!pendingPermissions.find(row => row.permission_id === permissionId)?.options.some(option => option.choice_id === choiceId))
-            throw new Error('The agent no longer waits for this answer.');
-        const live = () => !this.disposed && this.state.composer.submission === submission && turnRunning(this.state.composer);
-        const settled = () => (this.state.composer.answering ?? []).filter(id => id !== permissionId);
-        const asks = () => this.state.composer.pendingPermissions?.some(row => row.permission_id === permissionId);
-        this.turn({ answering: [...answering, permissionId], problem: undefined, hint: undefined });
-        let failure: unknown;
-        try { await native.answerPermission(permissionId, choiceId); }
-        catch (error) { failure = error; }
-        if (!live()) return;
-        if (!failure) {
-            this.turn({ answering: settled(), pendingPermissions: this.state.composer.pendingPermissions?.filter(row => row.permission_id !== permissionId), hint: ANSWER_ARRIVED });
-            await this.readTurn();
-            return;
-        }
-        // The turn knows whether the agent still waits. An answer is never sent again without a press.
-        const read = await this.readTurn();
-        if (!live()) return;
-        if (!read) {
-            this.unsureAnswers.add(permissionId);
-            this.turn({ problem: ANSWER_UNCONFIRMED });
-            return;
-        }
-        const code = codeOf(failure), expired = code === 'workbench_permission_stale', again = !expired && asks();
-        this.turn({ answering: settled(), problem: again ? code === 'workbench_permission_choice_refused' ? 'That answer was refused. Choose another one.' : ANSWER_LOST
-            : expired ? 'The permission request changed or expired.' : 'The agent no longer waits for this answer.' });
-    }
-
-    /** Looks for the agents again. The chosen agent and the message stay, and so does a preview that still holds. */
-    private async refreshClients(): Promise<void> {
-        const ticket = ++this.clientTicket, changes = this.permissionChanges.length;
-        this.turn({ checking: true, checkFailed: false, problem: undefined });
-        let read: ComposerState['clients'];
-        try {
-            read = await this.nativePort().clients();
-        } catch (error) {
-            if (ticket !== this.clientTicket || this.disposed) return;
-            this.composer({ checking: false, checked: true, checkFailed: true, clients: [], problem: 'Could not check the agents. ' + messageOf(error) });
-            return;
-        }
-        if (ticket !== this.clientTicket || this.disposed) return;
-        const { clients: shown, selectedClient: chosen, permission } = this.state.composer, before = shown.find(client => client.id === chosen);
-        // A permission that was changed during the check is newer than the one in the reply.
-        const changed = new Set(this.permissionChanges.slice(changes));
-        const clients = read.map(client => changed.has(client.id) ? { ...client, permission: shown.find(row => row.id === client.id)?.permission ?? client.permission } : client);
-        // Only a person without an agent gets one. Another choice is never replaced, also when its agent is gone.
-        const next = chosen ? clients.find(client => client.id === chosen) : clients.find(client => client.capabilitiesVerified) ?? clients.find(client => client.executable !== 'Unknown');
-        const same = before && next && next.version === before.version && next.capabilitiesVerified === before.capabilitiesVerified && next.workingDirectory === before.workingDirectory
-            && next.editModes.join() === before.editModes.join() && next.permission?.policy.settings_revision === before.permission?.policy.settings_revision;
-        for (const [id, recorded] of [...this.unknownPermissions]) {
-            if (recorded < ticket && read.some(row => row.id === id && !!row.permission)) this.unknownPermissions.delete(id);
-        }
-        const checked = { checking: false, checked: true, permissionUnknown: this.unknownPermissions.has(next?.id ?? chosen) };
-        const held = this.heldPermission ?? (!same && conversationPermission(permission));
-        if (next && held && !changed.has(next.id)) {
-            const choice = this.permissionTicket;
-            const current = () => ticket === this.clientTicket && choice === this.permissionTicket && !this.disposed;
-            this.turn({ clients });
-            await this.restorePermission(held, next, current);
-            if (ticket === this.clientTicket && !this.disposed) this.turn({ checking: false, checked: true });
-        } else if (next && (same || changed.has(next.id))) {
-            this.turn({ ...checked, clients, permission: permission && { ...permission, action_token: next.permission?.action_token } });
-        }
-        else if (next) { this.chooseClient(next, clients); this.turn(checked); }
-        else {
-            if (held) this.heldPermission = held;
-            this.composer({ ...checked, clients, selectedClient: chosen, permission: undefined,
-                permissionUnknown: !!held || checked.permissionUnknown });
-        }
-    }
-    /** Preview names the folders that the agent may read. Without a search they are read here. */
-    private async readScope(): Promise<import('../generated/i2').SelectedScopeObservation> {
-        const owner = this.deps.host.windowScope, project = this.currentProject();
-        if (!this.selectedScope() && project) {
-            const transport = this.evidenceTransport();
-            try {
-                // In a window with one folder, AIRK names the folders only in the answer that also says whether they are watched.
-                const { payload } = await readEditorEvidence(transport, { tool: 'airk_query_scope', arguments: { view: 'indexes', project_id: project, include_watch: true, limit: 1, max_bytes: 4096 } }, {}, 30_000);
-                owner.observeSelectedScope?.(payload.selection);
-            } finally { transport.close(); }
-        }
-        const scope = this.selectedScope();
-        if (!scope) throw new Error(project ? 'AIRK could not confirm the folders of this window. Preview again.' : 'Choose folders for this window first.');
-        return scope;
-    }
-    /** AIRK can know of other folders before this window does. Its refusal then counts like that of a read. */
-    private async asked<T>(answer: Promise<T>): Promise<T> {
-        try { return await answer; }
-        catch (error) {
-            const owner = this.deps.host.windowScope;
-            if (codeOf(error) === 'workbench_scope_changed' && await owner.follow?.() !== 'same') owner.refused?.('scoped_read_unavailable');
-            throw error;
-        }
-    }
-    private requireCheckedItems(): void {
-        const { itemsCheck } = this.state.composer;
-        if (itemsCheck) throw new Error(itemsCheck === 'no_folders' ? 'Choose folders for this window first.' : ITEMS_UNCONFIRMED);
-    }
-    private async preparePreview(): Promise<void> {
-        const captured = ++this.previewGeneration, { preview: prior, previewStale } = this.state.composer;
-        // A review that is out of date stays on view until the next one replaces it.
-        const shown = previewStale && prior ? { preview: prior, previewStale: true } : { preview: undefined, previewStale: false };
-        this.turn({ preparing: true, ...shown, previewError: undefined, tooLarge: undefined, problem: undefined });
-        try {
-            if (this.state.composer.itemsCheck === 'failed') this.checkItems();
-            await this.itemsRead;
-            if (captured !== this.previewGeneration || this.disposed) return;
-            await this.followCatalog();
-            if (captured !== this.previewGeneration || this.disposed) return;
-            this.requireCheckedItems();
-            const { helpChat, readOnly, permissionUnknown, permission } = this.state.composer;
-            if (!helpChat && permissionUnknown) throw new Error('Press Refresh agents to read the permission again.');
-            if (!helpChat && !readOnly && permission && !permission.effective) throw new Error('Choose a permission before you preview.');
-            this.workingDirectory();
-            if (!this.state.composer.clients.length) throw new Error('Choose an agent before you preview. If the list is empty, press Refresh agents.');
-            const scope = await this.readScope();
-            if (captured !== this.previewGeneration || this.disposed) return;
-            const composer = this.state.composer, revision = composer.revision;
-            const draft = draftFor(composer, scope);
-            if (composer.readOnly && !draft.client?.editModes.includes('read_only'))
-                throw new Error('Read only is unavailable for this agent. Choose another permission or agent.');
-            const result = nativePreview(await this.asked(this.nativePort().prepare(draft, revision)));
-            const scopeNames = result.previewBinding
-                ? await this.deps.host.windowScope.previewScopeNames?.(result.previewBinding.scope) : undefined;
-            if (captured !== this.previewGeneration || revision !== this.state.composer.revision || this.state.composer.selectedClient !== composer.selectedClient
-                || this.state.composer.askBeforeEditing !== composer.askBeforeEditing) return;
-            if (result.request) {
-                const actual = previewBytes(result), disclosed = receiptAttachmentBytes(result);
-                if (disclosed !== actual) throw new Error('The size of the prepared message does not match its text. Preview this turn again.');
-            }
-            const bound = { ...result, scopeNames, draftRevision: revision, clientId: composer.selectedClient,
-                askBeforeEditing: composer.askBeforeEditing, permission: composer.permission, readOnly: composer.readOnly, draftDigest: this.digestDraft(composer, scope) };
-            this.turn({ preparing: false, preview: bound, previewStale: false, consumedPacketId: undefined, previewError: undefined });
-        } catch (error) {
-            if (captured !== this.previewGeneration || this.disposed) return;
-            this.turn({ preparing: false, ...shown, ...(error instanceof WorkbenchRequestTooLargeError
-                ? { tooLarge: { required: error.required, allowed: error.allowed } } : { previewError: messageOf(error) }) });
-        }
-    }
-    /** Nothing went out. The person sees the new preview and decides again. */
-    private async previewAgain(): Promise<void> {
-        await this.preparePreview();
-        if (this.state.composer.preview && !this.state.composer.previewError) this.turn({ problem: PREVIEWED_AGAIN });
-    }
-    private async sendTurn(): Promise<void> {
-        if (this.state.composer.sending) return;
-        if (turnRunning(this.state.composer)) throw new Error('A turn is still running. Stop it, or wait until it ends.');
-        this.workingDirectory();
-        if (this.state.composer.previewStale) throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The message changed after the preview. Preview it again before you send it.');
-        const preview = this.state.composer.preview, client = this.state.composer.clients.find(item => item.id === this.state.composer.selectedClient);
-        if (!preview?.request || preview.blocked) throw new Error(preview?.blocked ? 'This preview is blocked. Change the message or its context, then preview again.' : 'Preview this turn before you send it.');
-        if (!client) throw new Error('Choose an agent before you send.');
-        if (!client.capabilitiesVerified) throw new Error('AIRK could not check what this agent can do. Press Refresh agents, then preview again.');
-        const editMode = composerEditMode(preview.request.skill, this.state.composer.askBeforeEditing, this.state.composer.permission, this.state.composer.readOnly);
-        if (editMode === 'full_access' && this.state.composer.permission?.policy.full_access_acknowledged !== true)
-            throw new Error('Acknowledge the Full access warning before you send.');
-        if (!client.editModes.includes(editMode) || editMode === 'ask_before_editing' && !client.permissionRelay) {
-            const required = editMode === 'read_only' ? 'Read only'
-                : editMode === 'ask_before_editing' ? 'Ask before editing' : 'automatic edits';
-            throw new Error(`This agent does not support ${required}. Choose another agent or another permission.`);
-        }
-        if (previewBytes(preview) !== receiptAttachmentBytes(preview)
-            || createHash('sha256').update(preview.request.attachment_utf8, 'utf8').digest('hex') !== preview.request.packet_sha256) throw new Error(PREVIEW_DIFFERS);
-        const scope = preview.previewBinding?.scope;
-        const live = record(this.deps.host.windowScope.retryScope());
-        if (scope && live.scope_identity !== scope.selection.scope_identity && this.deps.host.windowScope.sameFolders?.(scope.selection.scope_identity)) {
-            await this.previewAgain();
-            return;
-        }
-        if (!scope || live.scope_identity !== scope.selection.scope_identity)
-            throw new WorkbenchOwnerError('workbench_scope_changed', "The window's folders changed after the preview. Preview again before you send.");
-        if (preview.draftRevision !== this.state.composer.revision || preview.clientId !== client.id || preview.askBeforeEditing !== this.state.composer.askBeforeEditing
-            || preview.draftDigest !== this.digestDraft(this.state.composer, scope))
-            throw new WorkbenchOwnerError('workbench_packet_binding_mismatch', 'The message changed after the preview. Preview it again before you send it.');
-        this.validatePreview(preview, client, editMode, scope);
-        if (this.state.composer.consumedPacketId === preview.request.packet_id) throw new Error('This preview was already sent. Preview again before you send another turn.');
-        const generation = this.previewGeneration;
-        const submission = { preview, client, askBeforeEditing: this.state.composer.askBeforeEditing };
-        clearTimeout(this.permissionTimer);
-        this.turnTicket++;
-        this.turnFailures = 0;
-        this.unsureAnswers.clear();
-        const earlier = { turn: this.state.composer.turn, transcript: this.state.composer.transcript, lost: this.state.composer.lost, earlierScope: this.state.composer.earlierScope };
-        this.turn({ sending: true, submission, preview: undefined, consumedPacketId: preview.request.packet_id, previewError: undefined, admissionWarnings: undefined,
-            turn: undefined, transcript: undefined, lost: false, earlierScope: false, unconfirmed: false, stopping: false, pendingPermissions: [], answering: [], problem: undefined, hint: undefined });
-        try {
-            const turn = await this.asked(this.nativePort().send(submission.preview, submission.client, submission.askBeforeEditing));
-            if (this.state.composer.submission !== submission) throw new Error('This turn was replaced before the agent confirmed it.');
-            const receipt = turn.receipt;
-            const binding = preview.binding;
-            if (receipt.adapter_id !== (binding?.adapter_id ?? client.id) || receipt.adapter_version !== (binding?.adapter_version ?? client.version) || receipt.executable !== (binding?.executable ?? client.executable)
-                || receipt.destination !== (binding?.destination ?? client.destination) || receipt.effective_edit_mode !== editMode
-                || receipt.intended_write_folder !== (binding ? binding.intended_write_folder : client.workingDirectory) || receipt.packet_id !== preview.request.packet_id
-                || receipt.packet_sha256 !== preview.request.packet_sha256 || receipt.read_scope_id !== preview.request.read_scope_id)
-                throw new Error('The agent confirmed another message than the one you approved. Stop this turn, then preview it again.');
-            this.turn({ sending: false, turn, admissionWarnings: this.state.composer.earlierScope ? undefined : turn.snapshot_warnings });
-            this.maybeReadTurnActivity(turn);
-            if (this.panel) void this.readTurn();
-        } catch (error) {
-            if (this.state.composer.submission !== submission || this.disposed) return;
-            if (error instanceof WorkbenchSnapshotWarningError) {
-                const current = !this.disposed && generation === this.previewGeneration && this.state.composer.revision === preview.draftRevision;
-                this.turn({ ...earlier, sending: false, submission: undefined,
-                    consumedPacketId: undefined, preview: current ? {...preview, snapshotWarnings: error.sources} : undefined });
-                return;
-            }
-            if (error instanceof WorkbenchSendUnconfirmedError) {
-                // The agent may have the message. The turn says so, and until then nothing is sent again.
-                this.turn({ sending: false, unconfirmed: true, hint: SEND_UNCONFIRMED });
-                void this.readTurn();
-                return;
-            }
-            if (this.state.composer.earlierScope) {
-                this.closeNative();
-                this.turn({ sending: false, submission: undefined, turn: undefined, transcript: undefined, earlierScope: false, checked: false });
-                return;
-            }
-            const owner = this.deps.host.windowScope, sent = scope.selection.scope_identity;
-            if (codeOf(error) === 'workbench_scope_changed' && owner.sameFolders?.(sent) && record(owner.retryScope()).scope_identity !== sent) {
-                this.turn({ ...earlier, sending: false, submission: undefined });
-                await this.previewAgain();
-                return;
-            }
-            this.turn({ ...earlier, sending: false, previewError: messageOf(error) });
-        }
-    }
-    private async stopTurn(): Promise<'lost' | void> {
-        const { turn, submission, stopping } = this.state.composer;
-        if (!turn && !submission) throw new Error('No turn is running.');
-        if (stopping) return;
-        const current = () => !this.disposed && this.state.composer.submission === submission;
-        this.turn({ stopping: true, problem: undefined });
-        let stopLost = false;
-        try {
-            const stopped = await this.nativePort().stop(turn);
-            if (!current()) return;
-            if (!stopped) {
-                // The message never went out, so there is no turn to follow. The earlier one has ended and does not come back.
-                if (this.state.composer.earlierScope) this.closeNative();
-                this.turn({ submission: undefined, turn: undefined, transcript: undefined, sending: false, stopping: false, problem: STOPPED_EARLY,
-                    ...(this.state.composer.earlierScope ? { earlierScope: false, checked: false } : {}) });
-                return;
-            }
-            this.turn({ turn: stopped, stopping: false, sending: false });
-        } catch (error) {
-            if (!current()) return;
-            const code = codeOf(error);
-            stopLost = code === 'workbench_turn_lost';
-            // Only AIRK's own refusal says that nothing changed.
-            this.turn({ stopping: false, ...(turnRunning(this.state.composer) || this.state.composer.sending
-                ? { problem: code?.startsWith('workbench_') && code !== 'workbench_owner_invalid_response' ? STOP_REFUSED : STOP_UNCONFIRMED } : {}) });
-        }
-        let readLost = false;
-        await this.readTurn(() => { readLost = true; });
-        if (current() && stopLost && readLost) return 'lost';
-    }
     private async prepareFeedback(draft: Extract<WebviewMessage, { type: 'feedback.prepare' }>): Promise<void> {
         const { open, busy, form, submitting } = this.state.feedback;
         if (!open || !form) throw new Error('Open the feedback form before you preview it.');
@@ -2546,31 +1887,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         for (const transport of this.outlineTransports) transport.close();
         this.outlineTransports.clear();
     }
-    private cancelPreview(): void {
-        this.previewGeneration++;
-        if (this.state.composer.preparing) this.state = { ...this.state, composer: { ...this.state.composer, preparing: false } };
-    }
-    private digestDraft(composer: ComposerState, scope: import('../generated/i2').SelectedScopeObservation): string {
-        return createHash('sha256').update(canonical(draftFor(composer, scope)), 'utf8').digest('hex');
-    }
-    private validatePreview(preview: NonNullable<ComposerState['preview']>, client: import('./contracts').ComposerClient, editMode: import('../generated/i2').EditMode, scope: import('../generated/i2').SelectedScopeObservation): void {
-        const request = preview.request!, receipt = record(preview.receipt);
-        const composer = this.state.composer, draft = draftFor(composer, scope);
-        if (request.destination !== client.destination || request.prompt !== draft.prompt
-            || request.attachment_budget_bytes !== draft.attachmentBudgetBytes || request.context_enabled !== draft.contextEnabled
-            || receipt.destination !== request.destination || receipt.packet_id !== request.packet_id || receipt.packet_sha256 !== request.packet_sha256
-            || receipt.attachment_bytes !== previewBytes(preview)) throw new Error(PREVIEW_DIFFERS);
-        if (receipt.context_enabled !== request.context_enabled || receipt.attachment_budget_bytes !== request.attachment_budget_bytes) throw new Error(PREVIEW_DIFFERS);
-        if (preview.binding && (preview.binding.adapter_id !== client.id || preview.binding.adapter_version !== client.version
-            || preview.binding.destination !== client.destination || preview.binding.executable !== client.executable
-            || (editMode !== 'read_only' && draft.permission && preview.binding.permission_revision !== draft.permission.policy.settings_revision)
-            || preview.binding.effective_edit_mode !== editMode || preview.binding.turn_kind !== (editMode === 'read_only' ? 'read_only' : 'work')
-            || JSON.stringify(preview.binding.history) !== JSON.stringify({ kind: 'fresh' }))) throw new Error(PREVIEW_DIFFERS);
-        const history = draft.history.filter(item => item.kept).map(({ role, text }) => ({ role, text }));
-        if (JSON.stringify(request.history) !== JSON.stringify(history)) throw new Error(PREVIEW_DIFFERS);
-        if (draft.skill ? request.skill?.name !== draft.skill.name || request.skill?.text !== draft.skill.text : request.skill !== null) throw new Error(PREVIEW_DIFFERS);
-        if (editMode === 'ask_before_editing' && !client.editModes.includes('ask_before_editing')) throw new Error('This agent does not support Ask before editing. Choose another agent or another permission.');
-    }
     private combinedScopeArguments(): { project_ids: string[]; index_ids: string[]; member_availability: 'report' } {
         const retry = record(this.deps.host.windowScope.retryScope()), selection = record(retry.window_scope_selection);
         if (!Array.isArray(selection.project_ids) || !selection.project_ids.every(value => typeof value === 'string')
@@ -2584,22 +1900,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     /** The folder that the agent works in. It is the first one of the window until another is chosen. */
     private folder(): string {
         const folders = this.folders();
-        return folders.find(folder => folder === this.chosenFolder) ?? folders[0] ?? '';
-    }
-    private workingDirectory(): string {
-        const folder = this.folder();
-        if (!folder) throw new Error('Open a folder in VS Code before you preview or send.');
-        return folder;
+        return folders[0] ?? '';
     }
     private nativePort(): WorkbenchNativePort {
         if (this.native && !this.native.isClosed?.()) return this.native;
         return this.native = new WorkbenchOwnerClient(this.deps.session, () => this.folder());
     }
-    private selectedScope(): import('../generated/i2').SelectedScopeObservation | undefined {
-        return this.deps.host.windowScope.selectedScopeObservation();
-    }
     private closeNative(): Promise<void> | undefined {
-        clearTimeout(this.permissionTimer);
         const native = this.native;
         this.native = this.deps.native;
         const closing = native?.close?.();

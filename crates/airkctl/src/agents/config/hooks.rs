@@ -14,7 +14,9 @@
 //! reports which are present and current. AIRK changes only entries whose commands are all its
 //! own; any other hook, and the rest of the file, is left as it was, layout included. Pure
 //! functions over file text.
-use super::jsonc::{self, Out};
+use super::jsonc;
+#[cfg(test)]
+use super::jsonc::Out;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -332,6 +334,7 @@ pub(crate) fn install(source: &str, airkctl: &str) -> Result<String, String> {
 
 /// Install or repair AIRK's entries. Unchanged text when everything is already current; a changed
 /// limit or command is a repair.
+#[cfg(test)]
 pub(crate) fn install_with(
     flavor: HookFlavor,
     source: &str,

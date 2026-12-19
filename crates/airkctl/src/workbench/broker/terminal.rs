@@ -171,6 +171,9 @@ impl TerminalWorkbenchOwner {
 
     /// Call from the console owner after its visible confirmation for a claim.
     pub fn request(&mut self, request: WorkbenchOwnerRequest) -> WorkbenchOwnerOutcome {
+        if !super::native_owner_request(&request) {
+            return super::refused("workbench_agent_turns_retired");
+        }
         if !std::io::stdin().is_terminal() {
             self.broker.close();
             return super::refused("workbench_owner_unverified");

@@ -54,21 +54,16 @@ pub(super) fn enter(
     if launch.web {
         return open(cx, selection, launch.project);
     }
-    if launch.project.is_none() && !launch.index.is_empty() {
-        return usage(cx, "--index requires --project for the Workbench console.");
-    }
-    chat::console(cx, selection, launch)
+    chat::owner_unavailable(cx)
 }
 
 fn run(cx: &mut Context, action: WorkbenchCommand) -> u8 {
     match action {
         WorkbenchCommand::OwnerStdio => crate::workbench::open(),
         WorkbenchCommand::Clients => crate::workbench::clients(cx.io.stdout),
-        WorkbenchCommand::Agent { action } => {
-            crate::workbench::agent(action, cx.io.stdin, cx.io.stdout)
-        }
-        WorkbenchCommand::ChildMcp => crate::workbench::child_mcp(cx.io.stdin, cx.io.stdout),
-        WorkbenchCommand::EvidenceMcp => crate::workbench::evidence_mcp(cx.io.stdin, cx.io.stdout),
+        WorkbenchCommand::Agent { .. }
+        | WorkbenchCommand::ChildMcp
+        | WorkbenchCommand::EvidenceMcp => chat::owner_unavailable(cx),
         WorkbenchCommand::Preview {
             binding,
             prompt_file,

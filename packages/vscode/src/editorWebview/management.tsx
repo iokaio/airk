@@ -2,7 +2,7 @@
 import { h, render, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { presentResult } from '../../../ui/src/resultPresenter';
-import { AgentActivityHooks, Agents, agentName, agentRecordingClient, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
+import { Agents, agentName, type AgentConnectionView } from '../../../admin/src/agents';
 import { AgentProfiles, type EditorAgentProfiles } from '../../../admin/src/AgentProfiles';
 import { ServiceWorkspace } from '../../../admin/src/service';
 import { indexStatusView, READINESS_LABEL } from '../../../admin/src/indexStatus';
@@ -131,8 +131,6 @@ type AgentRequest = AgentConnectionWrite | { type: 'agent-clients' | 'open-folde
   | { type: 'agent-skills' | 'agent-level'; agent: AgentCli }
   | { type: 'agent-level-change'; update: PermissionUpdate }
   | { type: 'agent-skill-change'; change: SkillChange }
-  | { type: 'agent-hooks'; client: 'claude' | 'codex' | 'copilot'; action: 'status' | 'install' | 'repair' | 'remove' }
-  | { type: 'agent-silence'; action: 'list' | 'add' | 'remove'; project?: string }
   | { type: 'agent-sessions'; index: string; after?: string; session?: string; review?: string }
   | { type: 'run-activity'; index: string; session: string; cursor?: string };
 type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage
@@ -261,30 +259,11 @@ function editorProfiles(state: SharedState, send: SharedProps['send']): EditorAg
   };
 }
 
-function agentActivity(state: SharedState, send: SharedProps['send']): AgentActivityOwner {
-  const latest = [...state.observations].reverse();
-  const hooks = latest.find(row => row.operation === 'agents.hooks');
-  const args = (hooks?.input as { argv?: string[] } | undefined)?.argv;
-  const action = args?.[2], client = args?.[4] && agentRecordingClient(args[4]);
-  const silence = latest.find(row => row.operation === 'agents.silence');
-  return {
-    ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready' && !state.busy,
-    folders: state.workspaceFolders,
-    hooks: hooks && client
-      && (action === 'status' || action === 'install' || action === 'repair' || action === 'remove')
-        ? { client, action, ok: hooks.ok, output: hooks.output } : undefined,
-    silence: silence && { ok: silence.ok, output: silence.output },
-    read: (client, action) => send({ type: 'agent-hooks', client, action }),
-    changeFolder: (action, project) => send({ type: 'agent-silence', action, ...(project ? { project } : {}) }),
-  };
-}
-
 function EditorAgents({ state, send }: SharedProps): JSX.Element {
   const [selectedAgent, setSelectedAgent] = useState<AgentCli>();
   if (selectedAgent) return <>
     <button type="button" class="secondary" onClick={() => setSelectedAgent(undefined)}>Back to Agents</button>
     <AgentProfiles key={selectedAgent} selectedAgent={selectedAgent} editor={editorProfiles(state, send)} />
-    <AgentActivityHooks key={`hooks-${selectedAgent}`} selectedAgent={selectedAgent} owner={agentActivity(state, send)} />
   </>;
   return <Agents editor={agentView(state, send, setSelectedAgent)} personal={
     <SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}

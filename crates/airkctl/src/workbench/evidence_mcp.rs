@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The vendor-facing stdio server for the exact turn read route.
+//! Vendor-facing MCP for the exact turn read route.
 use super::{
     children::pipe::{self, ToolEndpoint},
     native::ChildJob,
@@ -12,11 +12,9 @@ use airk_core::{
 use airk_ipc::workbench_recording::TurnEvidenceInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
-    sync::Arc,
-};
+#[cfg(all(test, windows))]
+use std::io::{BufRead, BufReader, Read, Write};
+use std::{path::PathBuf, sync::Arc};
 
 pub(super) const SERVER: &str = "airk-workbench";
 const LOCATOR: &str = "AIRK_WORKBENCH_EVIDENCE_PIPE";
@@ -279,19 +277,10 @@ struct McpRequest {
     params: Option<Box<serde_json::value::RawValue>>,
 }
 
-pub(super) fn serve(input: &mut dyn Read, output: &mut dyn Write) -> u8 {
-    let Some(locator) = std::env::var(LOCATOR)
-        .ok()
-        .filter(|value| value.len() <= 160)
-    else {
-        return 1;
-    };
-    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-    super::claude::observe_i4_acp(super::claude::I4AcpObservation::BridgeEntered);
-    serve_on(&locator, input, output)
-}
-
+#[cfg(all(test, windows))]
 pub(super) fn serve_on(locator: &str, input: &mut dyn Read, output: &mut dyn Write) -> u8 {
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    super::claude::observe_i4_acp(super::claude::I4AcpObservation::BridgeEntered);
     let Ok(runtime) = pipe::runtime() else {
         return 8;
     };

@@ -125,15 +125,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
                 }
             }
             if (answer !== discard) return false;
-            const stopped = await panel.stopForProjectChange();
-            if (!latest() || stopped === 'unsettled') return false;
-            if (stopped === 'lost') {
-                const proceed = 'Switch anyway';
-                const confirmed = await vscode.window.showWarningMessage('Switch without a confirmed stop?', {
-                    modal: true, detail: 'AIRK could not confirm that the agent stopped. It may still be working in its folder.',
-                }, proceed, stay);
-                if (!latest() || confirmed !== proceed) return false;
-            }
+            if (!latest()) return false;
         }
         if (!scope.managementSelection()?.project_ids.includes(id)) {
             const searched = scope.searchScopeSummary().label;

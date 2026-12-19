@@ -208,7 +208,7 @@ fn a_complete_installation_verifies_its_pair() {
 
 #[cfg(windows)]
 #[test]
-fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
+fn verified_installation_does_not_enable_hook_installation() {
     use crate::agents::{
         config::hooks::HookFlavor,
         manage::{Inputs, hooks_at},
@@ -224,21 +224,15 @@ fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
         projects: Vec::new(),
         user: true,
     };
-    let result = with_fixture_discovery(
-        move || read(&pointer, accept),
-        || hooks_at(&inputs, "install", false, HookFlavor::Claude, &settings),
-    )
-    .unwrap();
-    assert_eq!(result["changed"], true);
-    let saved: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
-    let expected = installed.program.join("bin/airk.exe");
-    assert!(expected.is_absolute());
-    let command = format!(
-        "\"{}\" hook claude-code",
-        expected.to_string_lossy().replace('\\', "/")
-    );
-    for groups in saved["hooks"].as_object().unwrap().values() {
-        assert_eq!(groups[0]["hooks"][0]["command"], command);
+    for action in ["install", "repair"] {
+        let pointer = pointer.clone();
+        let refusal = with_fixture_discovery(
+            move || read(&pointer, accept),
+            || hooks_at(&inputs, action, false, HookFlavor::Claude, &settings),
+        )
+        .unwrap_err();
+        assert!(refusal.message.contains("have been retired"));
+        assert!(!settings.exists());
     }
 }
 

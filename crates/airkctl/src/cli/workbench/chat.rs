@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Inert one-shot previews and entry to the foreground Workbench console.
-use super::{Context, Selection, fail, unavailable, usage};
+//! Inert one-shot previews and guidance for retired turn commands.
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+use super::Selection;
+use super::{Context, fail, unavailable, usage};
 use crate::{
     contract::{ErrorLine, ExitClass},
-    workbench::{ConsoleOptions, PreviewBinding},
+    workbench::PreviewBinding,
 };
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -11,13 +13,16 @@ use airk_core::{
 };
 use std::{
     fs::File,
-    io::{self, IsTerminal, Read},
+    io::{self, Read},
     path::PathBuf,
 };
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+// Keep the console implementation available to its retained source fixtures.
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+#[allow(dead_code)]
 mod draft;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+#[allow(dead_code)]
 mod live;
 
 const INPUT_LIMIT: usize = MAX_TURN_REQUEST_JSON_BYTES;
@@ -26,7 +31,7 @@ pub(super) fn owner_unavailable(cx: &mut Context) -> u8 {
     unavailable(
         cx,
         "workbench_terminal_owner_unavailable",
-        "This command cannot send a turn from a preview file. Run airk workbench, then use /preview and /send to review and confirm the turn.",
+        "Workbench agent turns have been retired. Use airk search to read an index or airk help to read the release guides.",
     )
 }
 
@@ -162,27 +167,5 @@ pub(super) fn preview(
             show_preview(cx, &draft)
         }
         Err(_) => usage(cx, "could not read a bounded UTF-8 prompt"),
-    }
-}
-
-pub(super) fn console(cx: &mut Context, selection: Selection, launch: ConsoleOptions) -> u8 {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return usage(
-            cx,
-            "Workbench needs interactive input and diagnostics. For one-shot work, use `airk search`, `airk records list` or `airk workbench preview`.",
-        );
-    }
-    if cx.output == super::super::Output::Json && io::stdout().is_terminal() {
-        return usage(
-            cx,
-            "Redirect --output json stdout to a separate sink for the interactive Workbench.",
-        );
-    }
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    return live::run(cx, selection, launch);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (selection, launch);
-        owner_unavailable(cx)
     }
 }

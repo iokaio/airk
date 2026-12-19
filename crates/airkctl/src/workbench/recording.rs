@@ -14,8 +14,10 @@ use airk_core::{
         WorkbenchPermissionResolution,
     },
 };
+#[cfg(any(target_os = "linux", all(test, windows)))]
+use airk_ipc::workbench_recording::FileTime;
 use airk_ipc::workbench_recording::{
-    self as wire, Channel, Claim, Code, Commitment, FileTime, Frame, Reply, ReplyFrame, Request,
+    self as wire, Channel, Claim, Code, Commitment, Frame, Reply, ReplyFrame, Request,
     TurnEvidenceInput, TurnEvidenceRequest, Witness,
 };
 use serde::Deserialize;
@@ -312,6 +314,7 @@ struct State {
 }
 
 enum Open {
+    #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
     Window {
         launcher_pid: u32,
         launcher_creation_filetime: FileTime,
@@ -369,12 +372,7 @@ impl Recorder {
         (Self(sender), worker)
     }
 
-    #[cfg(windows)]
-    pub fn start(generation: Incarnation, launcher: u32) -> Option<Self> {
-        Self::spawn(generation, Self::window_open(launcher)?)
-    }
-
-    #[cfg(windows)]
+    #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
     fn window_open(launcher: u32) -> Option<Open> {
         let owner = airk_process::client_owner::observe().ok()?;
         let handle = owner.windows_launcher(launcher)?;
@@ -395,30 +393,6 @@ impl Recorder {
         Self::spawn_with_discovery(generation, Self::window_open(launcher)?, move || {
             fixture.discover()
         })
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn start(
-        generation: Incarnation,
-        launcher: &airk_process::unix_peer::UnixPeer,
-    ) -> Option<Self> {
-        if !launcher.image_is_current() {
-            return None;
-        }
-        Self::spawn(
-            generation,
-            Open::Window {
-                launcher_pid: launcher.pid(),
-                #[cfg(target_os = "macos")]
-                launcher_creation_filetime: FileTime(launcher.birth()),
-                #[cfg(target_os = "linux")]
-                launcher_creation_filetime: FileTime::LINUX_PIDFD,
-                #[cfg(target_os = "macos")]
-                witness: Witness::default(),
-                #[cfg(target_os = "linux")]
-                witness: Witness::from_peer(launcher).ok()?,
-            },
-        )
     }
 
     pub fn start_browser(
@@ -709,15 +683,20 @@ async fn run(
     if std::env::current_exe()?.canonicalize()? != installation.airkctl.canonicalize()? {
         return Ok(());
     }
-    if let Open::Browser { root, .. } = &opening {
-        anyhow::ensure!(
-            root.canonicalize()?
-                == std::path::Path::new(&installation.record.locations.state).canonicalize()?,
-            "Workbench browser recording installation differs"
-        );
+    match &opening {
+        Open::Browser { root, .. } => {
+            anyhow::ensure!(
+                root.canonicalize()?
+                    == std::path::Path::new(&installation.record.locations.state).canonicalize()?,
+                "Workbench browser recording installation differs"
+            );
+        }
+        #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+        Open::Window { .. } => {}
     }
     let (mut channel, expected_instance) = wire::connect_verified(&installation).await?;
     let (request, witness) = match opening {
+        #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
         Open::Window {
             launcher_pid,
             launcher_creation_filetime,

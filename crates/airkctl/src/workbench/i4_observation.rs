@@ -20,6 +20,7 @@ fn passage_observations() -> Option<std::path::PathBuf> {
 
 /// Let the verified test driver hold the disposable service after W4 was
 /// admitted, before the returning console paints or starts another read.
+#[cfg(test)]
 pub(crate) fn reconnect_gate() -> std::io::Result<()> {
     let Some(directory) = passage_observations() else {
         return Ok(());

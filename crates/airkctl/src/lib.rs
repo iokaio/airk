@@ -21,6 +21,7 @@ pub mod registration;
 #[rustfmt::skip]
 pub(crate) mod evidence;
 mod feedback;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod hook;
 #[cfg(feature = "test-support")]
 pub use hook::indexed_result::project_indexed_result;

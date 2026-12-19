@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Stdio projection of the private coordinator operations. No shared MCP catalog.
+//! Private coordinator MCP descriptor and protocol fixtures.
 use super::pipe;
-use crate::contract::{
-    MAX_REQUEST_FRAME_BYTES,
-    workbench_agent::{
-        WORKBENCH_AGENT_PROTOCOL, WorkbenchAgentRequest, WorkbenchAgentRequestFrame,
-    },
+#[cfg(test)]
+use crate::contract::workbench_agent::{
+    WORKBENCH_AGENT_PROTOCOL, WorkbenchAgentRequest, WorkbenchAgentRequestFrame,
 };
+#[cfg(test)]
 use serde::Deserialize;
-use serde_json::{Value, json, value::RawValue};
-use std::{
-    io::{BufRead, BufReader, Read, Write},
-    path::Path,
-};
+#[cfg(test)]
+use serde_json::value::RawValue;
+use serde_json::{Value, json};
+use std::path::Path;
 
 pub(in crate::workbench) const SERVER: &str = "airk-child";
 const START_ARGUMENTS: &str = "Use adapter_id \"copilot\", a fresh nonzero 32-character hexadecimal child_request_id, and a nonempty prompt. Start is available from an admitted Copilot turn with sub-agents on.";
@@ -48,6 +46,7 @@ pub(in crate::workbench) fn configuration(
     json!({"mcpServers":{SERVER:server}})
 }
 
+#[cfg(test)]
 fn tools() -> Option<Value> {
     let schema = serde_json::to_value(schemars::schema_for!(WorkbenchAgentRequest)).ok()?;
     let tools = TOOLS
@@ -67,6 +66,7 @@ fn tools() -> Option<Value> {
     Some(json!({"tools":tools}))
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request<'a> {
@@ -77,6 +77,7 @@ struct Request<'a> {
     params: Option<&'a RawValue>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ToolCall<'a> {
@@ -87,10 +88,12 @@ struct ToolCall<'a> {
     _meta: Option<Value>,
 }
 
+#[cfg(test)]
 fn error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
+#[cfg(test)]
 fn response(
     line: &[u8],
     call: impl FnOnce(
@@ -136,6 +139,7 @@ fn response(
     })
 }
 
+#[cfg(test)]
 fn tool_result(
     params: Option<&RawValue>,
     call: impl FnOnce(
@@ -185,6 +189,7 @@ fn tool_result(
     Ok(json!({"isError":is_error,"content":content}))
 }
 
+#[cfg(test)]
 pub(super) fn frame(
     request: WorkbenchAgentRequest,
 ) -> Result<WorkbenchAgentRequestFrame, &'static str> {
@@ -195,47 +200,6 @@ pub(super) fn frame(
     };
     frame.validate()?;
     Ok(frame)
-}
-
-pub(in crate::workbench) fn serve(input: &mut dyn Read, output: &mut dyn Write) -> u8 {
-    let Some(locator) = pipe::locator() else {
-        return 1;
-    };
-    let Ok(runtime) = pipe::runtime() else {
-        return 8;
-    };
-    let Ok(probe) = frame(WorkbenchAgentRequest::List {}) else {
-        return 8;
-    };
-    if !pipe::invoke(&runtime, &locator, &probe).is_ok_and(|reply| {
-        matches!(
-            reply.outcome,
-            crate::contract::workbench_agent::WorkbenchAgentOutcome::Children { .. }
-        )
-    }) {
-        return 1;
-    }
-    let mut input = BufReader::new(input);
-    loop {
-        let mut line = Vec::new();
-        match input
-            .by_ref()
-            .take((MAX_REQUEST_FRAME_BYTES + 1) as u64)
-            .read_until(b'\n', &mut line)
-        {
-            Ok(0) => return 0,
-            Ok(1..=MAX_REQUEST_FRAME_BYTES) if line.last() == Some(&b'\n') => {}
-            _ => return 1,
-        }
-        let result = response(&line, |request| pipe::invoke(&runtime, &locator, &request));
-        if let Some(result) = result
-            && (serde_json::to_writer(&mut *output, &result).is_err()
-                || writeln!(output).is_err()
-                || output.flush().is_err())
-        {
-            return 8;
-        }
-    }
 }
 
 #[cfg(test)]

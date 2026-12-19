@@ -31,7 +31,7 @@ import {
     type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { refusalOf } from './airkctl/features/windowAgents';
-import { agentConnectHookOutcome, agentConnectRefusalGuidance, agentConnectReview } from './managementStatus';
+import { agentConnectRefusalGuidance, agentConnectReview } from './managementStatus';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { registerWorkbenchVscode } from './workbench/index';
 import type { WindowStep } from './workbench/contracts';
@@ -1305,7 +1305,7 @@ export class SplitExtension implements vscode.Disposable {
         const review = agentConnectReview(client.label);
         const choice = await vscode.window.showWarningMessage(review.title + '?', {
             modal: true,
-            detail: [`Workspace folder: ${folder}`, review.entry, review.hooks].join('\n'),
+            detail: [`Workspace folder: ${folder}`, review.entry].join('\n'),
         }, 'Connect');
         if (choice !== 'Connect' || !verify()) return;
         const checked = await this.airkctl.checkForCommand(true);
@@ -1340,11 +1340,8 @@ export class SplitExtension implements vscode.Disposable {
         }
         this.refreshSetup(true);
 
-        const connected = [
-            result.changed === true ? `AIRK saved the ${client.label} connection for ${folder}. Restart the agent to connect.`
-                : `The ${client.label} connection for ${folder} was already configured.`,
-            result.hooks && agentConnectHookOutcome(result.hooks),
-        ].filter(Boolean).join(' ');
+        const connected = result.changed === true ? `AIRK saved the ${client.label} connection for ${folder}. Restart the agent to connect.`
+            : `The ${client.label} connection for ${folder} was already configured.`;
         for (const copy of [result.recovery, result.hooks?.recovery]) {
             if (!copy?.message || !copy.path) continue;
             void Promise.resolve(vscode.window.showInformationMessage(copy.message, 'Copy recovery path')).then(choice =>

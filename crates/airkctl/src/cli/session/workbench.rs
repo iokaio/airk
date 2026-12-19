@@ -34,6 +34,13 @@ impl Session {
             });
             return;
         }
+        if !crate::workbench::broker::native_owner_request(&request) {
+            self.workbench_reply(WorkbenchOwnerReply {
+                id,
+                outcome: refused("workbench_agent_turns_retired"),
+            });
+            return;
+        }
         let (snapshot, shared, sender) =
             (self.snapshot(), self.shared.clone(), self.sender.clone());
         let feedback = matches!(request, Request::FeedbackSubmit(_));
@@ -284,12 +291,6 @@ impl Shared {
         if !self.scope_open(snapshot.epoch) {
             broker.close();
             return refused("workbench_owner_closed");
-        }
-        if let Some(code) = broker.take_recording_refusal() {
-            eprintln!(
-                "Workbench recording unavailable ({})",
-                serde_json::to_string(&code).expect("typed recording code")
-            );
         }
         outcome
     }

@@ -34,7 +34,7 @@ mod evidence_mcp;
 mod i4_observation;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub use claude::{bind_i4_console_fixture_vendor, capture_i4_console_live_acp};
-#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+#[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
 pub(crate) use i4_observation::reconnect_gate;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
@@ -126,9 +126,9 @@ mod standalone_canary;
 pub(crate) enum Command {
     #[command(hide = true)]
     OwnerStdio,
-    /// List adapter destinations, sign-in status and available edit modes.
+    #[command(hide = true)]
     Clients,
-    /// Control children under the live coordinating agent.
+    #[command(hide = true)]
     Agent {
         #[command(subcommand)]
         action: AgentCommand,
@@ -646,23 +646,19 @@ impl SettingsRecordClass {
 
 #[derive(Clone, clap::Args)]
 pub(crate) struct ConsoleOptions {
-    /// Explicitly open the interactive terminal console.
-    #[arg(long, conflicts_with = "web")]
+    #[arg(long, hide = true, conflicts_with = "web")]
     pub console: bool,
-    /// Open browser Workbench. Keep this terminal open while you use agent chat.
+    /// Open browser Workbench. Keep this terminal open while using its helper.
     #[arg(long)]
     pub web: bool,
     /// Catalog project supplied by the global selector.
     #[arg(skip)]
     pub project: Option<QueryProjectId>,
-    /// Included catalog index ID (repeatable).
-    #[arg(long, conflicts_with = "web")]
+    #[arg(long, hide = true, conflicts_with = "web")]
     pub index: Vec<airk_core::index_catalog::IndexId>,
-    /// Adapter ID from `airk workbench clients`. Defaults to the first installed agent with verified permission, or opens Search only.
-    #[arg(long, conflicts_with = "web")]
+    #[arg(long, hide = true, conflicts_with = "web")]
     pub adapter: Option<String>,
-    /// Override the selected agent's saved or factory permission for this conversation.
-    #[arg(long, value_enum, conflicts_with = "web")]
+    #[arg(long, hide = true, value_enum, conflicts_with = "web")]
     pub edit_mode: Option<ConsoleEditMode>,
 }
 
@@ -753,39 +749,15 @@ pub(crate) enum AgentCommand {
     List,
 }
 
-pub(crate) fn child_mcp(input: &mut dyn std::io::Read, output: &mut dyn Write) -> u8 {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    {
-        children::mcp::serve(input, output)
-    }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (input, output);
-        1
-    }
-}
-
-pub(crate) fn evidence_mcp(input: &mut dyn std::io::Read, output: &mut dyn Write) -> u8 {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    return evidence_mcp::serve(input, output);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (input, output);
-        1
-    }
-}
-
+#[cfg(all(test, windows))]
 pub(crate) fn agent(
     command: AgentCommand,
     input: &mut dyn std::io::Read,
     output: &mut dyn Write,
 ) -> u8 {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if let Some(code) = children::command(command, input, output) {
         return code;
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let _ = (command, input);
     let mut bytes = [0; 16];
     if getrandom::fill(&mut bytes).is_err() {
         return 8;
@@ -835,10 +807,14 @@ pub(crate) fn clients(output: &mut dyn Write) -> u8 {
     use serde_json::json;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let clients = {
-        let mut clients = acp::picker_clients(Some(auth::check));
+        let mut clients = client_routes();
         // A one-shot picker has no live recording owner for the child route.
         for client in &mut clients {
             client.children_available = false;
+            if client.executable.is_some() {
+                client.status_label =
+                    Some("Local executable discovered. Sign-in was not checked.".into());
+            }
         }
         clients
     };

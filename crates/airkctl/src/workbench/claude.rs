@@ -212,6 +212,7 @@ pub(super) enum I4AcpObservation {
     PromptToolProgress,
     StartupTimedOut,
     PromptHeld,
+    #[cfg(test)]
     BridgeEntered,
     BridgeServedList,
     Frame {

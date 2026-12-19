@@ -306,6 +306,7 @@ pub(super) enum Out {
     Str(String),
     Obj(Vec<(String, Out)>),
     /// A complete JSON value written on one line (hook groups, numbers, arrays).
+    #[cfg(test)]
     Raw(Value),
 }
 
@@ -313,6 +314,7 @@ impl Out {
     pub(super) fn to_value(&self) -> Value {
         match self {
             Out::Str(text) => Value::String(text.clone()),
+            #[cfg(test)]
             Out::Raw(value) => value.clone(),
             Out::Obj(fields) => Value::Object(
                 fields
@@ -328,6 +330,7 @@ impl Out {
         let inner = format!("{indent}{}", format.unit);
         let (open, close, body): (&str, &str, Vec<String>) = match self {
             Out::Str(text) => return quoted(text),
+            #[cfg(test)]
             Out::Raw(value) => return value.to_string(),
             Out::Obj(fields) => (
                 "{",
@@ -642,6 +645,7 @@ pub(super) fn remove_member(source: &str, path: &[String], key: &str) -> Result<
 }
 
 /// Append one complete JSON value to the array at `path`, keeping the file's own layout.
+#[cfg(test)]
 pub(super) fn append_element(
     source: &str,
     path: &[String],

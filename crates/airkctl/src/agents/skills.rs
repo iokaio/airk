@@ -8,6 +8,7 @@ use airk_core::{
     workbench_skills::{AgentSkillInventory, SkillChange, SkillRow, SkillStatus},
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) use catalog::release_skills;
 use std::path::{Path, PathBuf};
 

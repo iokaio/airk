@@ -899,7 +899,7 @@ fn editor_renews_the_host_channel_and_window_while_a_workbench_request_is_pendin
         let slow = next();
         assert_eq!(
             serde_json::from_str::<Value>(slow.request.get()).unwrap(),
-            json!({"capabilities":{}})
+            json!({"feedback_form":{}})
         );
         seen.send(()).unwrap();
         let renew = next();
@@ -930,7 +930,7 @@ fn editor_renews_the_host_channel_and_window_while_a_workbench_request_is_pendin
         json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
     ));
     assert_eq!(hello["outcome"]["status"], "hello");
-    client.send(&frame(3, json!({"capabilities":{}})));
+    client.send(&frame(3, json!({"feedback_form":{}})));
     waiting.recv_timeout(OBSERVE).unwrap();
     clock.advance(10_000);
     service.wait_calls(2);
@@ -1576,7 +1576,7 @@ fn current_i2_transport_budget_cases_match_native_invoke_and_admin_admission() {
 
 #[cfg(windows)]
 #[test]
-fn feedback_bridge_keeps_stop_and_close_live_during_slow_gh() {
+fn feedback_bridge_refuses_turn_stop_and_keeps_close_live_during_slow_gh() {
     use crate::{
         cli::feedback::tests::FakeGh,
         workbench::{
@@ -1658,15 +1658,17 @@ fn feedback_bridge_keeps_stop_and_close_live_during_slow_gh() {
                 json!({"stop":{"conversation_id":id(1),"click_id":id(2)}}),
             ));
             assert_eq!(reply["id"], id(6));
-            assert_eq!(reply["outcome"]["status"], "turn");
-            require_handles_signalled_until(&jobs, drain, 0);
-            // A reply before the normal 4 s broker deadline would be a
-            // refusal or timeout. Keep gh behind its explicit release gate.
-            assert!(client.buffer.is_empty());
-            assert!(matches!(
-                client.output.recv_timeout(Duration::from_millis(4_200)),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ));
+            assert_eq!(
+                reply["outcome"],
+                json!({
+                    "status":"refused","code":"workbench_agent_turns_retired","retryable":false
+                })
+            );
+            // SAFETY: the fixture owns this process handle throughout the zero-time check.
+            assert_eq!(
+                unsafe { WaitForSingleObject(issue.as_raw_handle(), 0) },
+                WAIT_TIMEOUT
+            );
         }
 
         if action == "eof" {
@@ -1678,9 +1680,7 @@ fn feedback_bridge_keeps_stop_and_close_live_during_slow_gh() {
             let reply = client.ask(&frame(7, json!({"close_owner":{}})));
             assert_eq!(reply["id"], id(7));
             assert_eq!(reply["outcome"]["status"], "owner_closed");
-            if action == "close" {
-                require_handles_signalled_until(&jobs, drain, 0);
-            }
+            require_handles_signalled_until(&jobs, drain, 0);
             // The editor's I2 connection and W1 lease outlive the panel.
             assert_eq!(service.calls.lock().unwrap().len(), 1);
             std::fs::write(&release.0, []).unwrap();

@@ -329,6 +329,14 @@ fn check_recording_attempt(
             send_anyway: false,
         }))
     };
+    let retired = broker.request(&authority, owner, prepared(), || true);
+    assert!(
+        matches!(retired, Outcome::Refused { code, retryable: false } if code == "workbench_agent_turns_retired")
+    );
+    assert!(
+        order.lock().unwrap().is_empty(),
+        "retired admission reached an owner or recording authorization"
+    );
     assert!(matches!(
         broker
             .process(&authority, owner, prepared(), &|| true, &|| clock.get())
@@ -367,10 +375,10 @@ fn check_recording_attempt(
         );
     }
     assert!(
-        matches!(broker.request(&authority, owner, send(), || true), Outcome::Refused { code, .. } if code == MISMATCH)
+        matches!(broker.request(&authority, owner, send(), || true), Outcome::Refused { code, retryable: false } if code == "workbench_agent_turns_retired")
     );
     assert!(
-        matches!(broker.request(&authority, owner, prepared(), || true), Outcome::Refused { code, .. } if code == MISMATCH)
+        matches!(broker.request(&authority, owner, prepared(), || true), Outcome::Refused { code, retryable: false } if code == "workbench_agent_turns_retired")
     );
     assert_eq!(*order.lock().unwrap(), ["stage", "authorize", "send"]);
 }

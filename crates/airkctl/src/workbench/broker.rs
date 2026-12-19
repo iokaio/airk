@@ -248,6 +248,22 @@ impl From<&TurnRequest> for Packet {
     }
 }
 
+/// Native sessions keep feedback and record custody on the existing owner wire.
+/// Browser helper dispatch has its own caller and does not use this broker.
+pub(crate) fn native_owner_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Hello { .. }
+            | Request::RenewOwner {}
+            | Request::CloseOwner {}
+            | Request::ProjectDisposition { .. }
+            | Request::FeedbackForm {}
+            | Request::FeedbackPrepare(_)
+            | Request::FeedbackSubmit(_)
+            | Request::FeedbackDiscard {}
+    )
+}
+
 impl Broker {
     pub fn request(
         &mut self,
@@ -256,6 +272,9 @@ impl Broker {
         request: Request,
         current: impl Fn() -> bool,
     ) -> Outcome {
+        if !native_owner_request(&request) {
+            return refused("workbench_agent_turns_retired");
+        }
         self.recording_refusal = None;
         let result = self.process(authority, kind, request, &current, &Instant::now);
         result.unwrap_or_else(refused)
@@ -618,6 +637,7 @@ impl Broker {
         authorize(authority, owner, coordinates, deadline)
     }
 
+    #[cfg(test)]
     pub(crate) fn take_recording_refusal(&mut self) -> Option<wire::Code> {
         self.recording_refusal.take()
     }

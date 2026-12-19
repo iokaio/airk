@@ -205,12 +205,12 @@ fn creation_time() -> Result<u64> {
     Ok(0)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(all(test, windows))]
 fn host_matches(peer: &NativePeer, pid: u32, creation: u64) -> bool {
     peer.pid() == pid && endpoint::peer_birth(peer) == creation && peer.is_live()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn host_matches(peer: &NativePeer, pid: u32, creation: u64) -> bool {
     creation == 0
         && peer.pid() == pid
@@ -222,19 +222,9 @@ fn host_matches(peer: &NativePeer, pid: u32, creation: u64) -> bool {
         && peer.is_live_ancestor()
 }
 
+#[cfg(all(test, windows))]
 fn valid_address(address: &str) -> bool {
-    #[cfg(windows)]
-    return address.starts_with(CHILD_PIPE_PREFIX);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        let Some(path) = address.strip_prefix("/tmp/airk-wb-") else {
-            return false;
-        };
-        let Some(name) = path.strip_suffix("/children.sock") else {
-            return false;
-        };
-        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    }
+    address.starts_with(CHILD_PIPE_PREFIX)
 }
 
 pub(in crate::workbench) fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -243,12 +233,14 @@ pub(in crate::workbench) fn runtime() -> Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
+#[cfg(all(test, windows))]
 pub(super) fn locator() -> Option<String> {
     std::env::var(LOCATOR)
         .ok()
         .filter(|value| value.len() <= 160)
 }
 
+#[cfg(all(test, windows))]
 pub(super) fn invoke(
     runtime: &tokio::runtime::Runtime,
     locator: &str,
@@ -262,6 +254,7 @@ pub(super) fn invoke(
     Ok(reply)
 }
 
+#[cfg(all(test, windows))]
 pub(in crate::workbench) fn invoke_tool<R: Serialize, S: DeserializeOwned>(
     runtime: &tokio::runtime::Runtime,
     locator: &str,

@@ -122,7 +122,7 @@ fn job() -> Result<PosixJob> {
 }
 
 #[test]
-fn workbench_picker_status_job_supplies_eof_on_stdin() -> Result<()> {
+fn workbench_client_inventory_does_not_start_discovered_executable() -> Result<()> {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     let fixture = tempfile::tempdir()?;
@@ -130,23 +130,15 @@ fn workbench_picker_status_job_supplies_eof_on_stdin() -> Result<()> {
     let executable = root.join("codex");
     fs::write(
         &executable,
-        br#"#!/bin/sh
-case "$#:$*" in
-  '2:login status')
-    line=''
-    if IFS= read -r line || [ -n "$line" ]; then exit 33; fi
-    printf '%s\n' 'Logged in using an API key'
-    ;;
-  '1:--version') printf '%s\n' 'codex 7.8.9' ;;
-  *) exit 34 ;;
-esac
-"#,
+        b"#!/bin/sh\nprintf launched > \"$AirkPickerMarker\"\n",
     )?;
+    let marker = root.join("vendor-started");
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
     let output = Command::new(reaper_executable()?)
         .args(["workbench", "clients"])
         .env_clear()
         .env("PATH", &root)
+        .env("AirkPickerMarker", &marker)
         .output()?;
     assert!(output.status.success(), "{output:?}");
     let picker: serde_json::Value = serde_json::from_slice(&output.stdout)?;
@@ -165,8 +157,8 @@ esac
         executable.to_str().unwrap(),
         "{picker}"
     );
-    assert_eq!(available[0]["status_label"], "OpenAI API key", "{picker}");
-    assert_eq!(available[0]["vendor_version"], "7.8.9", "{picker}");
+    assert!(available[0]["vendor_version"].is_null(), "{picker}");
+    assert!(!marker.exists(), "the client inventory started the vendor");
     Ok(())
 }
 
@@ -291,39 +283,27 @@ fn posix_workbench_console_has_a_single_cli_entry() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
     let help = String::from_utf8(output.stdout)?;
-    for option in ["--console", "--web"] {
-        assert_eq!(
-            help.lines()
-                .filter(|line| line.trim_start().starts_with(option))
-                .count(),
-            1
-        );
-    }
+    assert!(
+        help.lines()
+            .any(|line| line.trim_start().starts_with("--web"))
+    );
+    assert!(
+        !help
+            .lines()
+            .any(|line| line.trim_start().starts_with("--console"))
+    );
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn posix_workbench_console_receives_owner_greeting() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    // Keep the private endpoint under the I1 socket path length limit.
-    let runtime = tempfile::Builder::new()
-        .prefix("wb")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")?;
-    let output = Command::new("python3")
-        .env("XDG_RUNTIME_DIR", runtime.path())
-        .arg("-B")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/workbench_console_posix.py"))
-        .arg(reaper_executable()?)
-        .arg("--owner-only")
+fn posix_workbench_console_refuses_before_opening_an_owner() -> Result<()> {
+    let output = Command::new(reaper_executable()?)
+        .args(["workbench", "--output", "json"])
         .output()?;
-    ensure!(
-        output.status.success(),
-        "foreground Workbench failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_eq!(output.status.code(), Some(5));
+    assert!(output.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(error["code"], "workbench_terminal_owner_unavailable");
     Ok(())
 }
 

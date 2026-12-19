@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Release Help is the only source for the base instruction and shipped activities.
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 use airk_core::workbench_packet::VisibleSkill;
 
 const HELP: &str = include_str!(concat!(
@@ -99,6 +100,7 @@ pub(super) fn catalog() -> (&'static str, Vec<Activity>) {
     (base, activities)
 }
 
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn release_skills() -> (&'static str, Vec<VisibleSkill>) {
     let (base, catalog) = catalog();
     (

@@ -621,23 +621,27 @@ fn workbench_console_routes_keep_one_shots_and_remove_chat() {
 }
 
 #[test]
-fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
-    if std::io::IsTerminal::is_terminal(&std::io::stdin())
-        && std::io::IsTerminal::is_terminal(&std::io::stderr())
-    {
-        return;
-    }
+fn retired_turn_commands_refuse_with_scoped_read_and_help_guidance() {
     for argv in [
         &["workbench", "--output", "json"][..],
         &["workbench", "--console", "--output", "json"][..],
+        &["workbench", "child-mcp", "--output", "json"][..],
+        &["workbench", "evidence-mcp", "--output", "json"][..],
+        &["workbench", "agent", "list", "--output", "json"][..],
     ] {
         let (exit, stdout, stderr) = invoke(argv, b"untrusted piped input\n", true);
-        assert_eq!(exit, 2);
+        assert_eq!(exit, 5);
         assert!(stdout.is_empty());
-        let outcome: Value = serde_json::from_slice(&stderr).unwrap();
-        assert_eq!(outcome["code"], "usage");
-        assert!(outcome["message"].as_str().unwrap().contains("one-shot"));
+        let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+        assert_eq!(refusal["code"], "workbench_terminal_owner_unavailable");
+        let guidance = refusal["message"].as_str().unwrap();
+        assert!(guidance.contains("airk search"));
+        assert!(guidance.contains("airk help"));
     }
+    let (exit, stdout, stderr) = invoke(&["help", "--help"], &[], true);
+    assert_eq!(exit, 0);
+    assert!(stderr.is_empty());
+    assert!(std::str::from_utf8(&stdout).unwrap().contains("AIRK Help"));
 }
 
 #[test]

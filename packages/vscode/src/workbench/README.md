@@ -2,7 +2,7 @@
 
 The editor panel ships the shared Workbench shell inside the VSIX and reads evidence through the window’s `airk session` I2 helper. The project tree requests watch state on each scoped index page. Each index shows the observed state alongside its canonical root badge. Expanding an index reads discovery readiness for that member. When the grant permits only part of an index, the tree shows readiness as unavailable. Search coverage belongs to its issuing window and catalog revision. The exact index and registration follow a Management link, and the Jobs view reads the scoped project log.
 
-Search uses one combined `airk_find_code` request. A chosen window scope can include more indexes. For default reads, the native resolver chooses the most specific stored workspace default through Open admission, or the covering index and memberships when no default applies. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
+Search uses one combined `airk_find_code` request. A chosen window scope can include more indexes. For default reads, the native resolver chooses the most specific stored workspace default through Open admission, or the covering index and memberships when no default applies. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search uses the native read path. Help opens the bundled guide before a project is selected.
 
 The Evidence page uses the same typed task form in the browser and editor.
 Choose a folder for a file lookup, select an indexed passage or paste report
@@ -23,11 +23,7 @@ without holding the command open while the notification is visible. When
 the session fails before a native reply arrives, the notification uses
 the transport's error code and message.
 
-Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airk workbench owner-stdio` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
-
-A change to the draft keeps the review of its preview on view and marks it as out of date. Send stays off until the next Preview. Stop during the admission check belongs to the new click: the owner client gives the claim back and the message never reaches the agent.
-
-When the folders of the window change, Context keeps an item only where a granted project of that item still covers its source root and path in the catalog. The other items leave with a notice. Preview waits for that check, and repeats one that failed.
+The editor no longer offers agent conversations. The panel refuses stale Preview, Send, permission and turn activity requests before opening an owner. Context holds evidence for scoped review. When the folders change, an item stays only if a granted index and project still cover its source. The private owner remains available for feedback, and panel disposal closes it.
 
 An Open file that is still checked ends when the person goes to another page. Its result row says so, and the next press opens the file.
 
@@ -45,7 +41,7 @@ Records lists retained records across the chosen project's admitted folders. The
 
 The editor uses the same record list and Activity presentation as the browser. The Window session supplies editor reads, and the private owner reviews the exact snapshot before saving an export to a local file. Recipe import previews a selected file and reports confirmed writes. The bundled Help editor has Architect, Developer, QA and Writer guides with links to the corresponding review forms.
 
-The webview sends a closed review intent with context item IDs. The extension reconstructs source locations from its retained indexed evidence and supplies the live Window grant to the native record operation. A trusted confirmation displays the destination, author, note and sources for saves. Accepting a case requires the previously inspected native run and its qualified build, fixture and assertions. Recorded activity uses the native turn's index and session address, and the host checks the turn and grant again after the outline read.
+The webview sends a closed review intent with context item IDs. The extension reconstructs source locations from its retained indexed evidence and supplies the live Window grant to the native record operation. A trusted confirmation displays the destination, author, note and sources for saves. Accepting a case requires the previously inspected native run and its qualified build, fixture and assertions. Reading a retained activity record uses its saved index and session address.
 
 When the folders of a window change and an index stays, the extension asks AIRK which items the window can still read. Until it knows, the state that it posts names each item without its excerpt or the person's edit of it, every page says that the excerpt is hidden, and nothing is prepared, sent or cited from it. The extension keeps the texts, and **Check again** repeats a check that failed.
 

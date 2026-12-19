@@ -251,14 +251,6 @@ fn include_recovery(result: &mut Value, recovery: Option<&Path>) {
     }
 }
 
-fn connect_hook_result(result: Result<Value, ErrorLine>) -> Value {
-    result.unwrap_or_else(|line| {
-        let mut outcome = line.native.unwrap_or_else(|| json!({}));
-        outcome["skipped"] = json!(line.message);
-        outcome
-    })
-}
-
 /// `agents connect` (U110): write the entry naming the live endpoint URL
 /// with the `X-AIRK-Response-Mode` header and, with `--scope`, the
 /// `X-AIRK-Scope` header naming the index set or index the agent reads
@@ -300,10 +292,6 @@ pub fn connect(
         |source| config::connect_scoped(agent, scope, source, server_key, &url, configured_scope),
     )
     .map_err(|error| edit_failed_at(error, &file, manual.as_ref()))?;
-    // Connecting a client installs its hooks at user level with the MCP entry (questions 16 and 17
-    // of section 6.10; Copilot's hooks serve its CLI and VS Code alike). A refused hook edit (no
-    // installation, a shared folder) does not undo the MCP entry; it is reported.
-    let hooks = connect_hook_result(hooks(inputs, "install", false, Some(hook_flavor(client))));
     let mut result = json!({
         "schema": 1,
         "client": agent.name(),
@@ -314,13 +302,13 @@ pub fn connect(
         "configuredScope": configured_scope,
         "changed": edit.changed,
         "manual": manual,
-        "hooks": hooks,
+        "hooks": {"skipped": "AIRK activity recording hooks have been retired."},
     });
     include_recovery(&mut result, edit.recovery.as_deref());
     Ok(result)
 }
 
-/// The client `agents connect --client <client>` installs hooks for.
+/// Match the MCP client name to its predecessor hook format for cleanup.
 pub(crate) fn hook_flavor(client: super::Client) -> config::hooks::HookFlavor {
     match client {
         super::Client::Claude => config::hooks::HookFlavor::Claude,
@@ -384,31 +372,25 @@ fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, Error
     }
 }
 
-/// `agents hooks install|repair|remove|status` at user level (decision A7). With a client, that
-/// client's result; without one, `install` is Claude Code's (as before Phase 6) and the other
-/// actions run for every client, each result listed under `clients` with its own refusal.
-/// Windows setup selects each client separately so its log identifies a refused edit. `repair` rewrites
-/// AIRK's entries to the current command and limits only where some are present; it never adds
-/// entries nobody connected.
+pub(crate) fn hook_recording_retired() -> ErrorLine {
+    refused("AIRK activity recording hooks have been retired.")
+}
+
+/// Inspect or remove predecessor user-level hook entries.
 pub(crate) fn hooks(
     inputs: &Inputs<'_>,
     action: &str,
     development: bool,
     client: Option<config::hooks::HookFlavor>,
 ) -> Result<Value, ErrorLine> {
-    if !matches!(action, "install" | "repair" | "remove" | "status") {
-        return Err(refused(
-            "hooks action must be install, repair, remove or status",
-        ));
+    if matches!(action, "install" | "repair") {
+        return Err(hook_recording_retired());
+    }
+    if !matches!(action, "remove" | "status") {
+        return Err(refused("hooks action must be remove or status"));
     }
     match client {
         Some(flavor) => hooks_for(inputs, action, development, flavor),
-        None if action == "install" => hooks_for(
-            inputs,
-            action,
-            development,
-            config::hooks::HookFlavor::Claude,
-        ),
         None => {
             let clients: Vec<Value> = config::hooks::HookFlavor::ALL
                 .into_iter()
@@ -539,8 +521,10 @@ pub(crate) fn hooks_at(
     flavor: config::hooks::HookFlavor,
     file: &Path,
 ) -> Result<Value, ErrorLine> {
-    if action == "remove" {
-        return remove_hooks_at(flavor, file);
+    match action {
+        "remove" => return remove_hooks_at(flavor, file),
+        "status" => {}
+        _ => return Err(hook_recording_retired()),
     }
     let name = flavor_name(flavor);
     let observed = config::read_config(file).map_err(refused)?;
@@ -562,45 +546,7 @@ pub(crate) fn hooks_at(
     };
     let command = config::hooks::command(flavor, &airkctl, flavor.events()[0].name);
     let events = config::hooks::status(flavor, text, &airkctl, &wanted).map_err(refused)?;
-    match action {
-        "status" => {
-            return Ok(
-                json!({"schema": 1, "client": name, "file": file, "command": command, "events": events}),
-            );
-        }
-        "repair" if !events.iter().any(|row| row.installed) => {
-            return Ok(
-                json!({"schema": 1, "client": name, "file": file, "command": command, "action": action,
-                       "changed": false, "reason": "no AIRK hook entries to repair"}),
-            );
-        }
-        _ => {}
-    }
-    let edit = config::edit_file_for(
-        if action == "repair" {
-            config::EditOperation::Repair
-        } else {
-            config::EditOperation::Connect
-        },
-        file,
-        None,
-        action == "install",
-        |source| {
-            let source = checked_hook_source(observed.as_deref(), source)?;
-            config::hooks::install_with(flavor, source, &airkctl, &wanted)
-        },
-    )
-    .map_err(|error| edit_failed_at(error, file, None))?;
-    let mut result = json!({"schema": 1, "client": name, "file": file, "command": command,
-                            "action": action, "changed": edit.changed});
-    include_recovery(&mut result, edit.recovery.as_deref());
-    if edit.changed && flavor == config::hooks::HookFlavor::Codex {
-        // Codex trusts a hook by its hash and skips a new or changed one until the user trusts it.
-        result["trust"] = json!(
-            "Codex runs these hooks only after you review and trust them: run /hooks in Codex."
-        );
-    }
-    Ok(result)
+    Ok(json!({"schema": 1, "client": name, "file": file, "command": command, "events": events}))
 }
 
 fn project_root_of<'a>(
@@ -874,36 +820,6 @@ mod retained_action_tests {
 #[cfg(test)]
 mod hook_transaction_tests {
     use super::{UserEnv, checked_hook_source, config::hooks::HookFlavor, hook_file};
-
-    #[test]
-    fn connect_retains_the_hook_edit_refusal() {
-        use super::{ErrorLine, ExitClass, connect_hook_result, json};
-        for (reason, class) in [
-            ("automatic_policy", ExitClass::Refused),
-            ("recovery_copy_unavailable", ExitClass::Refused),
-            ("conflict_retained", ExitClass::Refused),
-            ("outcome_unknown", ExitClass::OutcomeUnknown),
-        ] {
-            let mut line = ErrorLine::new(
-                class,
-                "fixture_error",
-                false,
-                "Hook configuration edit failed.",
-            );
-            line.native = Some(json!({
-                "reason": reason, "detail": "Inspect the hook edit receipt.",
-                "file": "C:/Fixture/hooks.json", "manual": null
-            }));
-            assert_eq!(
-                connect_hook_result(Err(line)),
-                json!({
-                    "skipped": "Hook configuration edit failed.",
-                    "reason": reason, "detail": "Inspect the hook edit receipt.",
-                    "file": "C:/Fixture/hooks.json", "manual": null
-                })
-            );
-        }
-    }
 
     #[test]
     fn relative_client_homes_and_relative_fallback_home_are_refused() {

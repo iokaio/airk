@@ -132,9 +132,7 @@ export type AgentManagementMessage =
     | { readonly type: 'agent-level-change'; readonly update: import('../generated/i2').PermissionUpdate }
     | { readonly type: 'agent-manual'; readonly client: AgentConnectionClient; readonly project: string }
     | { readonly type: 'agent-clients' }
-    | { readonly type: 'agent-hooks'; readonly client: 'claude' | 'codex' | 'copilot'; readonly action: 'status' | 'install' | 'repair' | 'remove' }
-    | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string }
-    | { readonly type: 'agent-silence'; readonly action: 'list' | 'add' | 'remove'; readonly project?: string };
+    | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string };
 
 export type ManagementMessage =
     | { readonly type: 'focus.resume' | 'focus.reindex' | 'focus.return' }

@@ -147,8 +147,10 @@ test('agent management keeps explicit probing and exact settings requests on the
         { type: 'agent-sessions', index, after: undefined, session, review });
     assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'codex', project: 'C:\\repo',
         reviewed: { folders: ['C:\\repo'] }, checkSignIn: true }), undefined);
-    assert.deepEqual(parseManagementMessage({ type: 'agent-hooks', client: 'copilot', action: 'repair' }),
-        { type: 'agent-hooks', client: 'copilot', action: 'repair' });
+    for (const action of ['status', 'install', 'repair', 'remove']) {
+        assert.equal(parseManagementMessage({ type: 'agent-hooks', client: 'copilot', action }), undefined);
+    }
+    assert.equal(parseManagementMessage({ type: 'agent-silence', action: 'list' }), undefined);
     assert.equal(parseManagementMessage({ type: 'agent-hooks', client: 'vscode', action: 'repair' }), undefined);
     assert.equal(parseManagementMessage({ type: 'agent-silence', action: 'remove' }), undefined);
 });

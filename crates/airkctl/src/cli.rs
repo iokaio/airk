@@ -145,10 +145,7 @@ enum Command {
         #[command(subcommand)]
         action: case::Command,
     },
-    /// Open the interactive Workbench or run a scoped Workbench operation.
-    ///
-    /// With no subcommand, opens the console. Use --web for the browser.
-    /// Console JSON events use stdout and the interactive screen uses stderr.
+    /// Open the browser Workbench with --web or prepare a local preview.
     Workbench {
         #[command(flatten)]
         launch: crate::workbench::ConsoleOptions,
@@ -178,13 +175,13 @@ enum Command {
         #[arg(long)]
         owner_watch: bool,
     },
-    /// The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on
-    /// stdin, sends an observation to the service and exits 0 without output.
+    // Old client configuration may still invoke this command until cleanup.
+    #[command(hide = true)]
     Hook {
-        /// The client whose event format stdin carries: claude-code, codex or copilot.
-        client: String,
-        /// The client's event name, for a client whose input names none (copilot).
-        event: Option<String>,
+        #[arg(value_name = "CLIENT")]
+        _client: String,
+        #[arg(value_name = "EVENT")]
+        _event: Option<String>,
     },
     /// Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110).
     Agents {
@@ -420,12 +417,7 @@ enum AgentsCommand {
         #[arg(long = "client-executable")]
         airkctl: Option<PathBuf>,
     },
-    /// AIRK's hooks in a client's user-level configuration: install (also done by connect), repair
-    /// (rewrite existing entries to the installed airk and current limits; the installer runs
-    /// it), remove, remove-all or status. Remove-all removes AIRK entries from every supported
-    /// client, reports each result and needs no installation or service.
-    /// Without --client, install is Claude Code's and the other actions run for
-    /// Claude Code, Codex and Copilot.
+    /// Inspect or remove predecessor activity recording hooks. Remove-all works without a service.
     Hooks {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
@@ -435,7 +427,7 @@ enum AgentsCommand {
         /// settings.json, read by its CLI and VS Code).
         #[arg(long, value_parser = ["claude", "codex", "copilot"])]
         client: Option<String>,
-        /// Write this airk's own path instead of the installed airk's (a development build).
+        /// Inspect against this airk's path instead of the installed airk's.
         #[arg(long)]
         development: bool,
     },
@@ -2069,6 +2061,11 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
             );
         }
         return finish_agent_result(cx, manage::remove_all_hooks());
+    }
+    if let AgentsCommand::Hooks { action, .. } = &action
+        && matches!(action.as_str(), "install" | "repair")
+    {
+        return fail(cx, &manage::hook_recording_retired());
     }
     let control = match action.runtime_dir().or(selection.control.clone()) {
         Some(control) => control,
@@ -4152,13 +4149,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             options.full_responses = cx.io.full_responses;
             session::serve(options)
         }
-        Command::Hook { client, event } => crate::hook::run(
-            &client,
-            event.as_deref(),
-            selection.control,
-            VERSION,
-            cx.io.stdin,
-        ),
+        Command::Hook { .. } => 0,
         Command::Agents { action } => agents_command(cx, selection, action),
         Command::Scope { action } => scope_command(cx, selection, action),
         Command::Admin { action } => admin_command(cx, selection, action),

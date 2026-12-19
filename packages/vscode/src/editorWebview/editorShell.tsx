@@ -1,35 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// The VS Code Workbench page: the shared title, menu and pages of the browser Workbench, with the conversation beside them.
-// The extension host holds the search, the draft and the turn. This page shows them and sends what the person pressed.
-import { contextScoringLines } from '../scoringPresentation';
+// The VS Code Workbench displays scoped search, evidence, records and Help navigation.
 import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { EditorRecords } from './editorRecords';
-import { agentReport } from './editorReviews';
-import { indexedVersion } from '../../../ui/src/workbench/search';
 import { presentError } from '../../../ui/src/errorCatalog';
-import { presentationComponents } from '../../../ui/src/presentation';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { workbenchComponents } from '../../../ui/src/workbench/shell';
-import { roleReviewComponents } from '../../../ui/src/workbench/roleReview';
-import { reviewRows } from '../../../ui/src/workbench/searchPage';
-import { contextSources } from '../../../ui/src/workbench/contextList';
-import { evidenceText, textBytes, type ContextItem } from '../../../ui/src/workbench/composeDraft';
-import type { ConversationTab } from '../../../ui/src/workbench/conversation';
+import type { ContextItem } from '../../../ui/src/workbench/composeDraft';
 import type { WorkbenchDestinationId } from '../../../ui/src/destinations';
 import type { ContextDraft, SearchState, WorkbenchResultDestination } from '../workbench/contracts';
 import { EditorSearch, page, StepPage } from './editorSearch';
 import { useEditorContext } from './editorContext';
 import { useEditorEvidence } from './editorEvidence';
-import { EditorConversation, turnInFlight, type InstructionCatalog } from './editorConversation';
 import '../../../ui/src/workbench/shell.css';
 import '../../../ui/src/workbench/searchPage.css';
 import '../../../ui/src/workbench/records.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
-const ui = presentationComponents<ComponentChildren>(element);
 const { Tree } = workbenchComponents<ComponentChildren>(element);
-const { ContextItems } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
 type Send = (message: Record<string, unknown>) => void;
 
@@ -52,9 +40,6 @@ const PAGE_TITLES: Record<WorkbenchDestinationId, string> = {
 const ARRIVALS: Record<WorkbenchResultDestination, WorkbenchDestinationId> = {
   Search: 'search', Evidence: 'evidence', Context: 'context', Activity: 'activity', Records: 'records', Impact: 'evidence',
 };
-/** The instructions that the page offers. The host writes them into the document once. */
-const catalog = (): InstructionCatalog => (globalThis as { AIRK_INSTRUCTIONS?: InstructionCatalog }).AIRK_INSTRUCTIONS ?? { base: '', activities: [] };
-
 /** The tree node with this id, for the line that says where a search looks. */
 function nodeLabel(nodes: readonly { id: string; label: string; children?: readonly unknown[] }[] | undefined, id: string): string | undefined {
   for (const node of nodes ?? []) {
@@ -95,8 +80,6 @@ function projectPicker(state: SearchState, send: Send, retained?: { id: string; 
 
 function Editor({ state, send }: { state: SearchState; send: Send }) {
   const [destination, setDestination] = useState<WorkbenchDestinationId>('search');
-  const [tab, setTab] = useState<ConversationTab>('Conversation');
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [filesOpen, openFiles] = useState(false);
   const [node, selectNode] = useState<{ id: string; label: string }>();
   const query = useRef<HTMLInputElement | null>(null);
@@ -111,32 +94,12 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     state.step?.id === 'start' && retained.generation === state.recordScopeGeneration ? retained.project
       : { ...retained.project, members: [] }
   ));
-  // The window keeps a turn when another of its projects is chosen. Its reply belongs to the project that it was sent from.
-  const sent = useRef<{ packet?: string; project?: string }>({}), sentPacket = c.submission?.preview.request?.packet_id;
-  if (sent.current.packet !== sentPacket) sent.current = { packet: sentPacket, project: state.project };
-  else if (state.project && state.project !== sent.current.project) sent.current.project = undefined;
-  const report = reviewProject && sent.current.project === reviewProject.id ? agentReport(c, reviewProject) : undefined;
-  const context = useEditorContext({ state, items, send, shown: destination === 'context' && !reviewOpen, open: () => go('context') });
-  const evidence = useEditorEvidence({ state, send, shown: destination === 'evidence' && !reviewOpen });
-  // A prepared message opens its review where it was asked for. Leaving that page first takes the preview back.
-  const packet = c.preview?.request && !c.preview.blocked ? c.preview.request.packet_id : undefined;
-  const seen = useRef<string>();
-  useLayoutEffect(() => {
-    if (!packet) { setReviewOpen(false); return; }
-    if (seen.current === packet) return;
-    seen.current = packet;
-    setReviewOpen(true);
-    setDestination('search');
-    requestAnimationFrame(() => heading.current?.focus());
-  }, [packet]);
+  const context = useEditorContext({ state, items, send, shown: destination === 'context', open: () => go('context') });
+  const evidence = useEditorEvidence({ state, send, shown: destination === 'evidence' });
   function go(next: WorkbenchDestinationId) {
-    if (next !== destination) {
-      send({ type: 'page.left' });
-      if (c.preparing || packet && seen.current !== packet) send({ type: 'composer.left' });
-    }
+    if (next !== destination) send({ type: 'page.left' });
     if (next === 'management') { send({ type: 'management.open', screen: 'open' }); return; }
     if (next === 'help') { send({ type: 'help' }); return; }
-    setReviewOpen(false);
     setDestination(next);
   }
   useLayoutEffect(() => {
@@ -151,12 +114,12 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     const focus = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
       event.preventDefault();
-      if (destination !== 'search' || reviewOpen) go('search');
+      if (destination !== 'search') go('search');
       requestAnimationFrame(() => { query.current?.focus(); query.current?.select(); });
     };
     window.addEventListener('keydown', focus);
     return () => window.removeEventListener('keydown', focus);
-  }, [destination, reviewOpen, c.preparing, packet]);
+  }, [destination]);
   useLayoutEffect(() => {
     selectNode(undefined);
     if (state.tree?.binding) send({ type: 'tree.overview' });
@@ -166,8 +129,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   const sourceName = (item: ContextItem) => 'screen_context' in item.evidence.origin ? 'From this screen' : indexName(item.evidence.origin.index_id) ?? 'Unavailable folder';
   const { menu, folders } = projectPicker(state, send, reviewProject);
   const projectName = state.projects?.find(row => row.id === state.project)?.name || 'this project';
-  const client = c.clients.find(row => row.id === c.selectedClient);
-  const access = { folder: client?.workingDirectory ?? '', enforced: !!client?.writeRootEnforced, readOnly: c.helpChat };
+  const access = { folder: '', enforced: false, readOnly: true };
   const treeNodes = state.tree?.nodes ?? [];
   const single = treeNodes.length === 1 && treeNodes[0].children && !treeNodes[0].partial && !treeNodes[0].more && !treeNodes[0].problem;
   const tree = projectTree(single ? treeNodes[0].children! : treeNodes, access, {
@@ -195,59 +157,23 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
       <ul class="wk-unindexed-list">{state.missing.map(folder => <li key={folder.root}><code>{folder.root}</code>
         <button type="button" data-help-action="index-folder" onClick={() => send({ type: 'index', root: folder.root })}>Index this folder</button></li>)}</ul>
     </div>{closeFolders}</section>;
-  const preview = c.preview, request = preview?.request;
-  const showReview = reviewOpen && !!request && !preview?.blocked && !turnInFlight(c);
-  const review = showReview && request ? (() => {
-    const receipt = (preview!.receipt ?? {}) as { included_item_ids?: string[]; omissions?: { item_id: string; reason: string; secret_rule?: string | null }[];
-      packet_id?: string; packet_sha256?: string; draft_revision?: number };
-    const { excerpts, omissions, attached } = reviewRows({
-      attachment: request.attachment_utf8, included: receipt.included_item_ids ?? [], omissions: receipt.omissions ?? [],
-      warnings: preview!.evidenceWarnings as Parameters<typeof reviewRows>[0]['warnings'], items, live: items, source: sourceName,
-      restore: item => send({ type: 'composer.item', id: item.key, action: 'restore' }),
-    });
-    return page.Review({
-      stale: !!c.previewStale, message: request.prompt,
-      history: request.history.map(row => ({ role: row.role === 'user' ? 'You' : 'Assistant', text: row.text })),
-      scoringLines: contextScoringLines(preview!.screenContextScoring, id => c.items.find(item => item.nativeId === id)?.label),
-      bytes: textBytes(request.attachment_utf8), budget: request.attachment_budget_bytes, excerpts,
-      prepared: attached ? undefined : request.attachment_utf8 || undefined, omissions,
-      details: <details><summary>Details</summary>
-        <dl class="reviewed">
-          <dt>Packet ID</dt><dd><code>{request.packet_id}</code></dd>
-          <dt>Digest</dt><dd><code>{request.packet_sha256}</code></dd>
-          {receipt.draft_revision !== undefined ? <><dt>Draft revision</dt><dd><code>{String(receipt.draft_revision)}</code></dd></> : null}
-          {attached?.map((row, at) => row.revision ? <><dt key={'t' + at}>{row.title}</dt><dd key={'r' + at}>{indexedVersion(row.revision)}</dd></> : null)}
-        </dl>
-        {request.skill ? <><h3>Outgoing instructions</h3><pre>{request.skill.text}</pre></> : null}
-        {ui.TechnicalDetails({ value: preview!.receipt, filename: 'airk-outgoing-preview.json', allowDownload: false })}
-      </details>,
-      editSelection: () => go('context'),
-      back: () => { setReviewOpen(false); setDestination('search'); requestAnimationFrame(() => query.current?.focus()); },
-    });
-  })() : null;
   const searchOff = state.step;
   const contextPage = context.page({ source: sourceName, scope: projectName, open: id => send({ type: 'composer.open', id }),
     find: () => { go('evidence'); } });
-  const screens = included.filter(item => 'screen_context' in item.evidence.origin).length;
-  const contextTab = <><h3>Context for the next message</h3>
-    <p>{contextSources(included.length - screens, screens) || 'No evidence is selected'}{included.some(item => item.withheld) ? null : ` · ${included.reduce((sum, item) => sum + textBytes(evidenceText(item.evidence)), 0).toLocaleString('en-US')} source bytes`}</p>
-    {ContextItems(items, item => { context.show(item.key); go('context'); }, sourceName)}</>;
-  const recordsPage = !showReview && (destination === 'records' || destination === 'activity');
-  const work = <>{review ?? (destination === 'search'
+  const recordsPage = destination === 'records' || destination === 'activity';
+  const work = <>{destination === 'search'
     ? searchOff ? <StepPage step={searchOff} send={send} />
       : <>{unindexedBanner}<EditorSearch state={state} send={send} inputRef={query} projectName={projectName}
         node={node} clearNode={() => selectNode(undefined)} /></>
     : destination === 'evidence' ? evidence.page()
     : destination === 'context' ? contextPage
     : recordsPage && (searchOff ? <StepPage step={searchOff} send={send} showSearch={false} /> : !reviewProject
-      ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null))}
+      ? <section class="wk-card empty"><p role="status">Choose a project to read its records and activity.</p></section> : null)}
     {reviewProject && <EditorRecords key={reviewProject.id} project={reviewProject} offline={!!searchOff}
-      transferNotice={state.recordTransferNotice} importRecovery={state.recordImportRecovery} report={report}
+      transferNotice={state.recordTransferNotice} importRecovery={state.recordImportRecovery}
       destination={recordsPage ? destination : ''} items={items} send={send} navigation={state.navigation} showItem={key => { context.show(key); go('context'); }}
       search={() => { go('search'); requestAnimationFrame(() => query.current?.focus()); }} records={() => go('records')} />}
   </>;
-  const pending = turnInFlight(c) && !!c.pendingPermissions?.length;
-  const collapsed = !!state.collapsed && !(recordsPage && pending);
   const notices = [
     ...(state.notices ?? []).map(text => <div key={'n' + text}>{page.Notice(<span role="alert">{text}</span>,
       <button type="button" class="wk-link" onClick={() => send({ type: 'notice.close', text })}>Close</button>)}</div>),
@@ -256,17 +182,12 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   ].filter(Boolean);
   return page.Page({
     project: menu, folders, hostTitleBar: true,
-    current: showReview ? 'context' : destination,
-    title: showReview ? 'Review outgoing message' : PAGE_TITLES[destination],
+    current: destination,
+    title: PAGE_TITLES[destination],
     headingRef: node => { heading.current = node; },
     counts: { context: included.length }, link: id => '#' + id, navigate: go, files,
     notice: notices.length ? <>{notices}</> : null,
-    work, beside: true,
-    collapsed: collapsed ? <span class="chat-closed"><button type="button" onClick={() => send({ type: 'collapse', collapsed: false })}>
-      {pending || c.prompt.trim() ? <span class="dot" /> : null}{pending ? 'Chat · permission requested' : c.prompt.trim() ? 'Chat · draft' : 'Chat'}</button></span> : null,
-    conversation: <div hidden={collapsed}><EditorConversation state={state} send={send} items={items} catalog={catalog()}
-      tab={tab} selectTab={setTab} reviewOpen={showReview} context={contextTab} blocked={context.blocked} quiet={recordsPage || destination === 'context' && !showReview && context.ownsPrimary}
-      collapse={() => send({ type: 'collapse', collapsed: true })} viewEvidence={() => { context.show(); go('context'); }} /></div>,
+    work, beside: false,
   }) as JSX.Element;
 }
 

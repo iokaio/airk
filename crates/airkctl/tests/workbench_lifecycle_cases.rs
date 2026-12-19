@@ -1005,15 +1005,6 @@ struct AdmissionClient {
 
 #[cfg(windows)]
 impl AdmissionClient {
-    fn open() -> Self {
-        use std::process::Stdio;
-        Self::bind(launch_workbench(Stdio::piped(), Stdio::piped()))
-    }
-
-    fn bind(process: FixtureChild) -> Self {
-        Self::negotiate(process, "vscode_panel")
-    }
-
     fn negotiate(process: FixtureChild, kind: &str) -> Self {
         let mut client = Self::from_process(process);
         let hello = client.exchange(json!({"hello":{"protocol":1,"owner_kind":kind}}));
@@ -1077,7 +1068,7 @@ fn fixture_claim(owner: airk_core::identity::Incarnation) -> Value {
 
 #[cfg(windows)]
 #[test]
-fn terminal_owner_requires_shared_windows_console_and_keeps_native_claim_guards() {
+fn terminal_owner_requires_shared_windows_console_and_refuses_turn_dispatch() {
     use std::{
         os::windows::{
             ffi::OsStrExt,
@@ -1160,7 +1151,6 @@ fn terminal_owner_requires_shared_windows_console_and_keeps_native_claim_guards(
 #[test]
 #[ignore = "launched by the native Windows console fixture"]
 fn workbench_hidden_console_fixture() {
-    use airkctl::contract::workbench_admission::native_claim_clock_ms;
     use std::{
         io::IsTerminal,
         process::{Command, Stdio},
@@ -1204,178 +1194,19 @@ fn workbench_hidden_console_fixture() {
     );
 
     let claim = fixture_claim(host.owner);
-    let mut foreign = claim.clone();
-    foreign["owner_generation"] = json!("eb000000000000000000000000000001");
-    assert_eq!(
-        host.exchange(transfer_claim(foreign, native_claim_clock_ms() + 5_000))["code"],
-        "workbench_owner_unverified"
-    );
-    let mut admin = claim.clone();
-    admin["captured_scope"]["selection"]["owner"] = json!("admin");
-    admin["current_scope"] = admin["captured_scope"].clone();
-    assert_eq!(
-        host.exchange(transfer_claim(admin, native_claim_clock_ms() + 5_000))["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    assert_eq!(
-        host.exchange(transfer_claim(claim.clone(), native_claim_clock_ms()))["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    let original = transfer_claim(claim.clone(), native_claim_clock_ms() + 5_000);
-    assert_eq!(
-        host.exchange(original.clone())["status"],
-        "workbench_admission_held"
-    );
-    assert_eq!(
-        host.exchange(original)["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    let mut substituted = send_claim(&claim);
-    substituted["send"]["packet"]["prompt"] = json!("refuse before vendor spawn");
-    assert_eq!(
-        host.exchange(substituted)["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    assert_eq!(
-        host.exchange(send_claim(&claim))["code"],
-        "workbench_packet_binding_mismatch"
-    );
+    for request in [transfer_claim(claim.clone(), 5_001), send_claim(&claim)] {
+        assert_eq!(
+            host.exchange(request),
+            json!({
+                "status":"refused","code":"workbench_agent_turns_retired","retryable":false
+            })
+        );
+    }
 
     // SAFETY: only detach this disposable launcher from its hidden console.
     // Its pipe handles stay live while the child proves session revocation.
     assert_ne!(unsafe { FreeConsole() }, 0);
     assert!(host.process.0.wait().unwrap().success());
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-support"))]
-#[test]
-fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
-    use std::{
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
-    };
-
-    let scratch = tempfile::Builder::new()
-        .prefix("airk-workbench-known-folders-")
-        .tempdir()
-        .unwrap();
-    let root = scratch.path();
-    for folder in ["profile", "local", "roaming"] {
-        std::fs::create_dir(root.join(folder)).unwrap();
-    }
-    let process = FixtureChild(
-        Command::new(env!("CARGO_BIN_EXE_airk"))
-            .args(["workbench", "owner-stdio"])
-            .env_clear()
-            .envs(std::env::vars_os().filter(|(key, _)| {
-                matches!(
-                    key.to_ascii_uppercase().to_str(),
-                    Some("SYSTEMROOT" | "WINDIR")
-                )
-            }))
-            .env("TEMP", std::env::temp_dir())
-            .env("TMP", std::env::temp_dir())
-            .env("AIRK_TEST_WORKBENCH_KNOWN_FOLDERS", root)
-            .env("APPDATA", root.join("roaming"))
-            .env("LOCALAPPDATA", root.join("local"))
-            .env("USERPROFILE", root.join("profile"))
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let mut host = AdmissionClient::bind(process);
-    let before = host.exchange(json!({"capabilities":{}}));
-    let clients = before["clients"].as_array().unwrap();
-    assert_eq!(clients.len(), 5);
-    assert!(clients.iter().all(|client| client["executable"].is_null()));
-
-    let fixtures = [
-        (
-            "claude",
-            "roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
-        ),
-        (
-            "copilot",
-            "roaming/npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe",
-        ),
-        ("grok", "profile/.grok/bin/grok.exe"),
-        ("agy", "local/agy/bin/agy.exe"),
-        ("codex", "local/Programs/OpenAI/Codex/bin/codex.exe"),
-    ];
-    for (_, relative) in fixtures {
-        let path = root.join(relative);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"provider executable path fixture").unwrap();
-    }
-    let capabilities = host.exchange(json!({"capabilities":{}}));
-    let clients = capabilities["clients"].as_array().unwrap();
-    assert_eq!(clients.len(), fixtures.len());
-    for (adapter, relative) in fixtures {
-        let client = clients
-            .iter()
-            .find(|client| client["adapter_id"] == adapter)
-            .unwrap();
-        let executable = Path::new(client["executable"].as_str().unwrap());
-        assert_eq!(
-            executable,
-            root.join(relative).canonicalize().unwrap(),
-            "{adapter}"
-        );
-    }
-    let claude = &clients[0];
-    assert_eq!(claude["adapter_id"], "claude");
-    assert_eq!(claude["available"], true);
-    assert_eq!(
-        claude["status_label"],
-        "Sign-in and billing route unverified Owner permission settings unavailable. Refresh before editing."
-    );
-    assert_eq!(claude["billing"], "unknown");
-    assert_eq!(claude["edit_modes"], json!(["read_only"]));
-    let selected = fixture_claim(host.owner);
-    let scope = &selected["captured_scope"];
-    let preview_binding = json!({"scope":scope,"publication_vector":{
-        "authority":scope["identity"],"observed_from_unix_ms":100,"observed_to_unix_ms":110,
-        "members":[{"index_id":scope["index_ids"][0],"publication":null}]
-    }});
-    let reply = host.exchange(json!({"prepare_turn":{
-        "conversation_id":selected["conversation_id"],"viewed_revision":selected["click_id"],
-        "preview_binding":preview_binding,
-        "draft":{
-            "revision":selected["click_id"],"read_scope_id":scope["selection"]["scope_identity"],
-            "destination":claude["destination"],"prompt":"synthetic preview","history":[],
-            "skill":null,"context_enabled":false,"attachment_budget_bytes":null,"evidence":[],
-        },
-        "captured_scope":scope,"adapter_id":"claude","working_directory":scratch.path(),
-        "history":{"kind":"fresh"},"turn_kind":"read_only","edit_mode":"read_only",
-    }}));
-    assert_eq!(reply["status"], "turn_prepared");
-    assert_eq!(reply["binding"]["executable"], claude["executable"]);
-    assert!(reply["binding"]["intended_write_folder"].is_null());
-    assert_eq!(reply["result"]["outcome"]["request"]["attachment_utf8"], "");
-    assert_eq!(reply["result"]["outcome"]["receipt"]["attachment_bytes"], 0);
-    let mut claim = json!({"workbench_admission_claim":{"prepared":{
-        "conversation_id":selected["conversation_id"],"click_id":selected["click_id"],
-        "packet_id":reply["result"]["outcome"]["request"]["packet_id"],"current_scope":scope,
-        "preview_binding":preview_binding,"current_binding":preview_binding,
-    }}});
-    let warning = host.exchange(claim.clone());
-    assert_eq!(warning["status"], "snapshot_warning");
-    assert_eq!(
-        warning["sources"],
-        json!([{"index_id":scope["index_ids"][0],"status":"could_not_verify"}])
-    );
-    claim["workbench_admission_claim"]["prepared"]["send_anyway"] = json!(true);
-    assert_eq!(host.exchange(claim)["status"], "workbench_admission_held");
-    assert_eq!(
-        host.exchange(json!({"read":{
-            "conversation_id":selected["conversation_id"],"click_id":selected["click_id"],
-        }}))["code"],
-        "workbench_turn_not_found"
-    );
-    host.close();
 }
 
 #[cfg(windows)]
@@ -1436,248 +1267,7 @@ fn native_i2_issuer_refuses_foreign_scope_and_duplicate_claim_ids_before_reservi
 
 #[cfg(windows)]
 #[test]
-fn standalone_i2_claim_requires_nullable_folder_and_rejects_lease_fields_and_admin_scope() {
-    use airkctl::contract::workbench_admission::native_claim_clock_ms;
-    let mut host = AdmissionClient::open();
-    let mut claim = fixture_claim(host.owner);
-    claim["binding"]["turn_kind"] = json!("read_only");
-    claim["binding"]["effective_edit_mode"] = json!("read_only");
-    claim["binding"]["intended_write_folder"] = Value::Null;
-
-    let mut missing_folder = claim.clone();
-    missing_folder["binding"]
-        .as_object_mut()
-        .unwrap()
-        .remove("intended_write_folder");
-    let mut w1_lease = claim.clone();
-    w1_lease["w1_lease"] = json!("private-w1-lease");
-    let mut w4_lease = claim.clone();
-    w4_lease["w4_lease"] = json!("private-w4-lease");
-    let mut nested_lease = claim.clone();
-    nested_lease["captured_scope"]["selection"]["w4_lease"] = json!("private-w4-lease");
-    for (label, invalid) in [
-        ("missing write folder", missing_folder),
-        ("W1 lease", w1_lease),
-        ("W4 lease", w4_lease),
-        ("nested W4 lease", nested_lease),
-    ] {
-        assert_eq!(
-            host.exchange(transfer_claim(invalid, native_claim_clock_ms() + 5_000)),
-            json!({"status":"refused","code":"workbench_invalid_request","retryable":false}),
-            "{label}"
-        );
-    }
-
-    let mut admin = claim.clone();
-    admin["captured_scope"]["selection"]["owner"] = json!("admin");
-    admin["current_scope"] = admin["captured_scope"].clone();
-    assert_eq!(
-        host.exchange(transfer_claim(admin, native_claim_clock_ms() + 5_000)),
-        json!({"status":"refused","code":"workbench_packet_binding_mismatch","retryable":false})
-    );
-    assert_eq!(
-        host.exchange(transfer_claim(claim, native_claim_clock_ms() + 5_000)),
-        json!({"status":"workbench_admission_held"})
-    );
-    host.close();
-}
-
-#[cfg(windows)]
-#[test]
-fn standalone_claim_burns_on_substitution_and_cannot_cross_owner_replacement() {
-    use airkctl::contract::workbench_admission::{
-        WorkbenchAdmissionClaim, WorkbenchAdmissionIssuer, native_claim_clock_ms,
-    };
-    let mut host = AdmissionClient::open();
-    let original = fixture_claim(host.owner);
-    let typed: WorkbenchAdmissionClaim = serde_json::from_value(original.clone()).unwrap();
-    let mut issuer = WorkbenchAdmissionIssuer::new(host.owner);
-    let now = native_claim_clock_ms();
-    let request = issuer
-        .transfer(typed.clone(), &typed.captured_scope, now, now + 5_000)
-        .unwrap();
-    let transfer = serde_json::to_value(&request).unwrap();
-    assert_eq!(
-        host.exchange(transfer.clone()),
-        json!({"status":"workbench_admission_held"})
-    );
-    assert_eq!(
-        host.exchange(transfer.clone())["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    let mut substituted = send_claim(&original);
-    substituted["send"]["packet"]["prompt"] =
-        json!("another prompt with unchanged attachment digest");
-    assert_eq!(
-        host.exchange(substituted)["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    assert_eq!(
-        host.exchange(send_claim(&original))["code"],
-        "workbench_packet_binding_mismatch"
-    );
-
-    host.process.0.kill().unwrap();
-    host.process.0.wait().unwrap();
-    let mut replacement = AdmissionClient::open();
-    assert_ne!(replacement.owner, typed.owner_generation);
-    assert_eq!(
-        replacement.exchange(transfer)["code"],
-        "workbench_owner_unverified"
-    );
-    assert_eq!(
-        replacement.exchange(send_claim(&original))["code"],
-        "workbench_packet_binding_mismatch"
-    );
-    issuer.replace_host(replacement.owner);
-    let mut replay = typed.clone();
-    replay.owner_generation = replacement.owner;
-    let now = native_claim_clock_ms();
-    assert_eq!(
-        issuer
-            .transfer(replay, &typed.captured_scope, now, now + 5_000)
-            .err(),
-        Some("workbench_packet_binding_mismatch")
-    );
-    replacement.close();
-}
-
-#[cfg(windows)]
-#[test]
-fn standalone_claim_expires_and_scope_change_revokes_without_disclosure() {
-    use airkctl::contract::{SessionRequest, workbench_admission::native_claim_clock_ms};
-    let mut host = AdmissionClient::open();
-    let mut claim = fixture_claim(host.owner);
-    claim["packet"]["prompt"] = json!("private_workbench_claim_sentinel");
-    let expired = transfer_claim(claim.clone(), native_claim_clock_ms());
-    let public_request = json!({"id":"00000000000000000000000000000001","request":expired});
-    assert!(serde_json::from_value::<SessionRequest>(public_request).is_err());
-    assert!(serde_json::from_value::<airk_core::service::ControlMethod>(expired.clone()).is_err());
-    let refusal = host.exchange(expired);
-    assert_eq!(
-        refusal,
-        json!({"status":"refused","code":"workbench_packet_binding_mismatch","retryable":false})
-    );
-    let transfer = transfer_claim(claim.clone(), native_claim_clock_ms() + 5_000);
-    assert_eq!(
-        host.exchange(transfer.clone()),
-        json!({"status":"workbench_admission_held"})
-    );
-    let revoked = host.exchange(json!({"workbench_admission_claim":{"scope_changed":{
-        "owner_generation":host.owner,"conversation_id":claim["conversation_id"],
-    }}}));
-    assert_eq!(revoked, json!({"status":"workbench_admission_revoked"}));
-    for outcome in [host.exchange(send_claim(&claim)), host.exchange(transfer)] {
-        assert_eq!(outcome["code"], "workbench_packet_binding_mismatch");
-        assert!(
-            !outcome
-                .to_string()
-                .contains("private_workbench_claim_sentinel")
-        );
-    }
-    host.close();
-}
-
-#[cfg(all(windows, feature = "test-support"))]
-#[test]
-#[ignore = "one paid Claude turn through the standalone executable, by explicit authorization"]
-fn paid_haiku_canary_through_standalone_claim() {
-    use airkctl::contract::workbench_admission::{
-        WorkbenchAdmissionClaim, WorkbenchAdmissionIssuer, native_claim_clock_ms,
-    };
-    use std::{
-        path::PathBuf,
-        time::{Duration, Instant},
-    };
-
-    let root = PathBuf::from(std::env::var_os("AIRK_WORKBENCH_ADMIT_CANARY_ROOT").unwrap());
-    let root = root.canonicalize().unwrap();
-    let executable = PathBuf::from(std::env::var_os("APPDATA").unwrap())
-        .join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe")
-        .canonicalize()
-        .unwrap();
-    let mut host = AdmissionClient::open();
-    let mut claim = fixture_claim(host.owner);
-    let route = "Claude Code configured account";
-    claim["packet"]["prompt"] = json!("Reply exactly WB1C_ADMIT_OK. Use no tools.");
-    claim["packet"]["destination"] = json!(route);
-    claim["binding"]["destination"] = json!(route);
-    claim["binding"]["adapter_version"] = json!("claude-stream/1");
-    claim["binding"]["executable"] = json!(executable);
-    claim["binding"]["working_directory"] = json!(root);
-    claim["binding"]["intended_write_folder"] = json!(root);
-    let typed: WorkbenchAdmissionClaim = serde_json::from_value(claim.clone()).unwrap();
-    let mut issuer = WorkbenchAdmissionIssuer::new(host.owner);
-    let now = native_claim_clock_ms();
-    let request = issuer
-        .transfer(typed.clone(), &typed.captured_scope, now, now + 5_000)
-        .unwrap();
-    assert_eq!(
-        host.exchange(serde_json::to_value(request).unwrap())["status"],
-        "workbench_admission_held"
-    );
-    let admitted = host.exchange(send_claim(&claim));
-    assert_eq!(admitted["status"], "turn");
-    assert_eq!(
-        admitted["turn"]["receipt"]["packet_sha256"],
-        json!(typed.packet.packet_sha256())
-    );
-    assert_eq!(
-        admitted["turn"]["receipt"]["read_scope_id"],
-        json!(typed.packet.read_scope_id())
-    );
-    let deadline = Instant::now() + Duration::from_secs(70);
-    let mut renewal = Instant::now() + Duration::from_secs(10);
-    let read =
-        json!({"read":{"conversation_id":claim["conversation_id"],"click_id":claim["click_id"]}});
-    let settled = loop {
-        if Instant::now() >= renewal {
-            assert_eq!(
-                host.exchange(json!({"renew_owner":{}}))["status"],
-                "owner_renewed"
-            );
-            renewal = Instant::now() + Duration::from_secs(10);
-        }
-        let view = host.exchange(read.clone());
-        if view["turn"]["stop_status"] == "stopped" {
-            break view;
-        }
-        assert!(Instant::now() < deadline, "standalone turn did not settle");
-    };
-    host.close();
-    let proof: Value =
-        serde_json::from_slice(&std::fs::read(root.join("wire-receipt.json")).unwrap()).unwrap();
-    println!("{proof}");
-    assert_eq!(proof["stdin"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        proof["stdin"][0]["attachment_bytes"],
-        json!(typed.packet.attachment_bytes().len())
-    );
-    assert_eq!(
-        proof["stdin"][0]["attachment_sha256"],
-        json!(typed.packet.packet_sha256())
-    );
-    assert_eq!(proof["vendor"]["is_error"], false);
-    assert_eq!(proof["vendor"]["num_turns"], 1);
-    assert!(
-        proof["vendor"]["total_cost_usd"]
-            .as_f64()
-            .is_some_and(|usd| usd <= 0.25)
-    );
-    assert_eq!(settled["turn"]["terminal_kind"], "completed");
-    let text: String = settled["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|event| event["kind"] == "output")
-        .filter_map(|event| event["text"].as_str())
-        .collect();
-    assert_eq!(text.trim(), "WB1C_ADMIT_OK");
-}
-
-#[cfg(windows)]
-#[test]
-fn workbench_open_native_stdio_refuses_unverified_packet() {
+fn workbench_open_native_stdio_refuses_retired_send_and_keeps_owner_close() {
     use airk_ipc::frame::{read_frame, write_frame};
     use std::{process::Stdio, sync::mpsc, time::Duration};
 
@@ -1718,7 +1308,7 @@ fn workbench_open_native_stdio_refuses_unverified_packet() {
             "edit_mode":"automatic",
             "allow_subagents":false
         }}))["code"],
-        "workbench_packet_binding_mismatch",
+        "workbench_agent_turns_retired",
     );
     assert_eq!(
         exchange(json!({"close_owner":{}}))["status"],

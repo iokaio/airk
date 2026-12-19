@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airk hook <client> [event]`: the hook adapter (`docs/history/campaigns/arbiter/back-to-rust.md`
-//! Phase 2 step 2.4 and Phase 6 step 6.2; contract `airk-core/src/agent_assist/CONTRACT.md`
-//! decision A4).
-//!
-//! The client passes one JSON event on standard input. AIRK sends a bounded
-//! neutral observation on the private hook route. The command always exits 0
-//! with empty output, including when an older peer returns context. Copilot's
-//! camelCase input omits the event name, which its registration passes as an argument.
+//! Legacy hook translation and exchange for synthetic fixtures.
 #[cfg(any(test, feature = "test-support"))]
 use airk_core::agent_assist::hook::HookReply;
 use airk_core::agent_assist::hook::{
@@ -23,9 +16,6 @@ mod observations;
 // Retained with the legacy exchange tests until the prompt layer is retired.
 #[cfg(test)]
 mod prompt_context;
-
-/// Bytes of client input read; a larger input is not an event AIRK acts on.
-const MAX_INPUT_BYTES: usize = 1024 * 1024;
 
 fn start_source(source: Option<&str>) -> StartSource {
     match source {
@@ -190,6 +180,7 @@ pub(crate) fn translate_claude(input: &Value) -> Option<HookEvent> {
 }
 
 /// Copilot's camelCase event names (its hook files), with the Claude Code names it also accepts.
+#[cfg(test)]
 fn copilot_event(name: &str) -> Option<&'static str> {
     Some(match name {
         "sessionStart" | "SessionStart" => "SessionStart",
@@ -206,6 +197,7 @@ fn copilot_event(name: &str) -> Option<&'static str> {
 /// Translate one Copilot hook input. Under a Claude Code event name Copilot sends Claude Code's
 /// field names, with `hook_event_name`; otherwise camelCase fields and no event name, which the
 /// installed command passes as `event`.
+#[cfg(test)]
 pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<HookEvent> {
     if input.get("hook_event_name").is_some() {
         return translate_snake(HookClient::Copilot, input);
@@ -260,6 +252,7 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
 }
 
 /// Translate a client's input. `None` for a client or event AIRK does not handle.
+#[cfg(test)]
 pub(crate) fn translate(
     client: HookClient,
     event: Option<&str>,
@@ -292,18 +285,6 @@ fn observed_tool_paths(
 }
 
 /// The session's settings profile from `AIRK_ASSIST_PROFILE`, when it is a valid name.
-pub(crate) fn profile_from_env() -> Option<String> {
-    std::env::var(airk_core::agent_assist::settings::PROFILE_ENV)
-        .ok()
-        .filter(|p| {
-            !p.is_empty()
-                && p.len() <= 64
-                && p.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        })
-}
-
-/// Historical Claude Code response rendering for Bearing replay tests.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn render_claude(input: &Value, reply: &HookReply) -> Option<String> {
     let added = reply.add.as_ref().filter(|text| !text.is_empty())?;
@@ -358,64 +339,6 @@ fn render(
         HookClient::ClaudeCode | HookClient::Codex => render_claude(input, reply),
         HookClient::Copilot => render_copilot(event, input, reply),
     }
-}
-
-/// Submit the observation for recording and always exit 0.
-pub(crate) fn run(
-    client: &str,
-    event: Option<&str>,
-    control: Option<std::path::PathBuf>,
-    version: &str,
-    stdin: &mut dyn std::io::Read,
-) -> u8 {
-    use std::io::Read;
-    let Some(client) = HookClient::parse(client) else {
-        return 0;
-    };
-    let mut bytes = Vec::new();
-    if stdin
-        .take(MAX_INPUT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() > MAX_INPUT_BYTES
-    {
-        return 0;
-    }
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return 0;
-    };
-    let Some(mut neutral) = translate(client, event, &input) else {
-        return 0;
-    };
-    neutral.profile = profile_from_env();
-    let has_witness = neutral.command_result.is_some() || neutral.failure_link.is_some();
-    let installation = if control.is_none() || has_witness {
-        match crate::install::discover() {
-            crate::install::Discovery::Verified(verified) => Some(verified),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let control = control.or_else(|| {
-        installation
-            .as_ref()
-            .map(|verified| std::path::PathBuf::from(&verified.record.locations.state))
-    });
-    let Some(control) = control else { return 0 };
-    let receipt_service = installation
-        .as_deref()
-        .filter(|_| has_witness)
-        .and_then(|verified| {
-            crate::install::hook_receipt_service(
-                verified,
-                &control,
-                &std::env::current_exe().ok()?,
-                version,
-            )
-        });
-    let _ = command_result::request_hook(&control, neutral, version, receipt_service);
-    0
 }
 
 #[cfg(test)]

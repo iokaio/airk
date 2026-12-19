@@ -7,23 +7,15 @@ export function agentConnectReview(name: string) {
   return {
     title: 'Connect ' + name,
     entry: 'Add the AIRK entry to the ' + name + ' configuration.',
-    hooks: 'AIRK also tries to install user-level activity recording hooks.',
+    hooks: 'AIRK activity recording hooks have been retired.',
   };
 }
 
 export function agentConnectHookOutcome(hook: { skipped?: unknown; changed?: unknown; reason?: unknown; detail?: unknown }): string {
   const detail = typeof hook.detail === 'string' && hook.detail ? ' ' + hook.detail : '';
-  if (hook.reason === 'conflict_retained') {
-    return 'The recording hooks file changed while another edit was in progress. Compare the file with the kept copy before changing it again.' + detail;
-  }
-  if (hook.reason === 'outcome_unknown') {
-    return 'AIRK could not confirm the recording hooks change. The file may have changed. Check Activity recording before trying again.' + detail;
-  }
-  if (typeof hook.skipped === 'string') {
-    const unchanged = hook.reason === 'automatic_policy' || hook.reason === 'recovery_copy_unavailable';
-    return 'AIRK could not install the recording hooks. ' + (unchanged ? 'The file was not changed. ' : '')
-      + 'Check Activity recording for this client.';
-  }
+  if (hook.reason === 'conflict_retained') return 'The recording hooks file changed while another edit was in progress.' + detail;
+  if (hook.reason === 'outcome_unknown') return 'AIRK could not confirm the recording hooks change.' + detail;
+  if (typeof hook.skipped === 'string') return hook.skipped + detail;
   return hook.changed === true ? 'Recording hooks installed.' : 'Recording hooks were already configured.';
 }
 

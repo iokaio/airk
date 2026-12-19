@@ -416,190 +416,36 @@ fn hook_action(
 }
 
 #[test]
-fn hook_install_refuses_profiles_in_worktrees_with_unsupported_packaging() -> Result<()> {
-    if !airk_ipc::test_support::enter_isolated_git_test() {
-        return Ok(());
-    }
-    let profiles = [Editable::new(), Editable::new(), Editable::new()];
+fn hook_install_and_repair_leave_every_profile_unchanged() -> Result<()> {
+    let profiles = [
+        Editable::private(),
+        Editable::private(),
+        Editable::private(),
+    ];
     let homes = profiles.each_ref().map(Editable::path);
-    let control = tempfile::tempdir()?;
-    for (idx, client, name) in [
+    let control = Editable::private();
+    for (index, client, name) in [
         (0, "claude", "settings.json"),
         (1, "codex", "hooks.json"),
         (2, "copilot", "settings.json"),
     ] {
-        let file = homes[idx].join(name);
-        fs::write(&file, "{}")?;
-        fs::write(homes[idx].join("Cargo.toml"), "[package]\n")?;
-        let error = hook_action(homes, control.path(), Some(client), "install").unwrap_err();
-        let refusal: Value = serde_json::from_str(&error.to_string())
-            .with_context(|| format!("invalid {client} hook install refusal: {error:#}"))?;
-        assert_eq!(refusal["code"], "agent_config_edit_refused", "{refusal}");
-        let message = refusal["message"].as_str().unwrap();
-        assert!(
-            message.contains("Package marker ") && message.contains("Cargo.toml"),
-            "{message}"
-        );
-        assert_eq!(fs::read_to_string(&file)?, "{}");
-        assert!(!homes[idx].join(".airk").exists());
+        let file = homes[index].join(name);
+        let original = b"{\"hooks\":{},\"other\":true}\n";
+        fs::write(&file, original)?;
+        for action in ["install", "repair"] {
+            let error = hook_action(homes, control.path(), Some(client), action).unwrap_err();
+            let refusal: Value = serde_json::from_str(&error.to_string())?;
+            assert_eq!(refusal["code"], "operation_failed");
+            assert!(
+                refusal["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("have been retired")
+            );
+            assert_eq!(fs::read(&file)?, original);
+            assert!(!homes[index].join(".airk").exists());
+        }
     }
-    Ok(())
-}
-
-/// `agents hooks install|status|remove` on real files in temporary Claude Code, Codex and Copilot
-/// profiles (decision A7): other settings and hooks survive, a second install changes nothing, and
-/// remove takes out only AIRK's entries. Every run points all three clients' folders at temporary
-/// ones, so the user's own configuration is never read or written.
-#[test]
-fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> Result<()> {
-    if !airk_ipc::test_support::enter_isolated_git_test() {
-        return Ok(());
-    }
-    let (profile, codex_home, copilot_home) = (Editable::new(), Editable::new(), Editable::new());
-    let control = tempfile::tempdir()?;
-    let settings = profile.path().join("settings.json");
-    fs::write(
-        &settings,
-        "{\n  \"model\": \"sonnet\",\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"notify\"}]}]\n  }\n}\n",
-    )?;
-    let copilot_settings = copilot_home.path().join("settings.json");
-    fs::write(&copilot_settings, "{\n  \"model\": \"auto\"\n}\n")?;
-    let run_for = |client: Option<&str>, action: &str| {
-        hook_action(
-            [profile.path(), codex_home.path(), copilot_home.path()],
-            control.path(),
-            client,
-            action,
-        )
-    };
-    let run = |action: &str| run_for(Some("claude"), action);
-    let files = || -> Result<Vec<Option<String>>> {
-        [
-            settings.clone(),
-            codex_home.path().join("hooks.json"),
-            copilot_settings.clone(),
-        ]
-        .iter()
-        .map(|file| match fs::read_to_string(file) {
-            Ok(text) => Ok(Some(text)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        })
-        .collect()
-    };
-    // Repair and remove change nothing where AIRK has no entries: an install or upgrade never adds
-    // hooks for a user who did not connect, and an uninstall leaves other hooks alone. Without
-    // --client (what the installer runs) every client is listed.
-    let before = files()?;
-    let repaired = run("repair")?;
-    assert_eq!(
-        (repaired["changed"].clone(), repaired["reason"].clone()),
-        (
-            serde_json::json!(false),
-            serde_json::json!("no AIRK hook entries to repair")
-        )
-    );
-    let all = run_for(None, "repair")?;
-    let clients: Vec<_> = all["clients"]
-        .as_array()
-        .context("clients")?
-        .iter()
-        .map(|row| (row["client"].clone(), row["changed"].clone()))
-        .collect();
-    assert_eq!(
-        clients,
-        ["claude", "codex", "copilot"]
-            .map(|client| (serde_json::json!(client), serde_json::json!(false)))
-    );
-    assert_eq!(run("remove")?["changed"], false);
-    assert_eq!(
-        run_for(None, "remove")?["clients"].as_array().map(Vec::len),
-        Some(3)
-    );
-    assert_eq!(files()?, before);
-    assert_eq!(run("install")?["changed"], true);
-    let installed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
-    assert_eq!(installed["model"], "sonnet");
-    assert_eq!(
-        installed["hooks"]["Stop"][0]["hooks"][0]["command"],
-        "notify"
-    );
-    assert!(
-        installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
-            .as_str()
-            .is_some_and(
-                |command| command.ends_with(" hook claude-code") && !command.contains('\\')
-            )
-    );
-    assert_eq!(run("install")?["changed"], false);
-    let status = run("status")?;
-    assert!(
-        status["events"]
-            .as_array()
-            .context("events")?
-            .iter()
-            .all(|e| e["installed"] == true && e["current"] == true)
-    );
-    // Codex: a new hooks.json with both shell commands and no context limit.
-    let codex = run_for(Some("codex"), "install")?;
-    assert_eq!(codex["changed"], true);
-    assert!(
-        codex["trust"]
-            .as_str()
-            .is_some_and(|note| note.contains("/hooks"))
-    );
-    let codex_file: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(codex_home.path().join("hooks.json"))?)?;
-    let start = &codex_file["hooks"]["SessionStart"][0]["hooks"][0];
-    assert!(
-        start["command"]
-            .as_str()
-            .is_some_and(|c| c.ends_with(" hook codex"))
-    );
-    assert!(
-        start["commandWindows"]
-            .as_str()
-            .is_some_and(|c| c.starts_with("& \"") && c.ends_with(" hook codex"))
-    );
-    assert!(start.get("additionalContextLimit").is_none());
-    assert_eq!(run_for(Some("codex"), "install")?["changed"], false);
-    // Copilot: its settings.json keeps the user's settings and gains one entry per event.
-    assert_eq!(run_for(Some("copilot"), "install")?["changed"], true);
-    let copilot: serde_json::Value = serde_json::from_str(&fs::read_to_string(&copilot_settings)?)?;
-    assert_eq!(copilot["model"], "auto");
-    assert!(
-        copilot["hooks"]["postToolUse"][0]["powershell"]
-            .as_str()
-            .is_some_and(|c| c.ends_with(" hook copilot postToolUse"))
-    );
-    assert!(copilot["hooks"].get("preToolUse").is_none());
-    // Repair without --client finds every client's entries current; remove takes all of them out.
-    let repaired = run_for(None, "repair")?;
-    assert!(
-        repaired["clients"]
-            .as_array()
-            .context("clients")?
-            .iter()
-            .all(|row| row["changed"] == false)
-    );
-    let removed = run_for(None, "remove")?;
-    assert!(
-        removed["clients"]
-            .as_array()
-            .context("clients")?
-            .iter()
-            .all(|row| row["changed"] == true)
-    );
-    let removed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
-    assert_eq!(
-        removed,
-        serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}})
-    );
-    let copilot: serde_json::Value = serde_json::from_str(&fs::read_to_string(&copilot_settings)?)?;
-    assert_eq!(copilot, serde_json::json!({"model": "auto"}));
-    let codex_file: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(codex_home.path().join("hooks.json"))?)?;
-    assert_eq!(codex_file, serde_json::json!({}));
     Ok(())
 }
 
@@ -625,11 +471,16 @@ fn run_hook(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    child
+    let write = child
         .stdin
         .take()
         .context("hook stdin")?
-        .write_all(input.to_string().as_bytes())?;
+        .write_all(input.to_string().as_bytes());
+    if let Err(error) = write
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(error.into());
+    }
     Ok(child.wait_with_output()?)
 }
 
@@ -707,87 +558,30 @@ fn registered_hook_commands_are_silent_when_the_service_is_down() -> Result<()> 
 }
 
 #[tokio::test]
-async fn registered_hook_commands_ignore_legacy_context_and_version_mismatch() -> Result<()> {
-    use airk_core::{
-        agent_assist::hook::HookReply,
-        identity::Incarnation,
-        service::{BrokerStatus, ControlResponse, PROTOCOL_VERSION, QueryAllowance, ServiceHealth},
-        service_logs::LogTelemetry,
-    };
-    use airk_ipc::endpoint::{Listener, current_user, endpoint, read_message, write_message};
+async fn retired_hook_callbacks_do_not_contact_a_reachable_control_listener() -> Result<()> {
+    use airk_ipc::endpoint::{Listener, endpoint};
 
-    let wait = Duration::from_secs(8);
     let control = Editable::private();
     let mut listener = Listener::bind(&endpoint(control.path(), "control")?)?;
-    let session = Incarnation::from_bytes([4; 16]);
     for (client, event) in [
         ("claude-code", "UserPromptSubmit"),
         ("codex", "UserPromptSubmit"),
         ("copilot", "userPromptSubmitted"),
     ] {
-        for reply in [
-            ControlResponse::AgentHook {
-                reply: HookReply::added("legacy context canary".into()),
-            },
-            ControlResponse::Incompatible {
-                protocol: PROTOCOL_VERSION + 1,
-            },
-            ControlResponse::Health {
-                observation: Box::new(ServiceHealth {
-                    catalog_clock: None,
-                    storage_formats: None,
-                    build: None,
-                    build_error: None,
-                    previous_exit: None,
-                    logs: LogTelemetry {
-                        available: false,
-                        dropped_records: 0,
-                        write_failures: 0,
-                    },
-                    version: "mismatched-hook-fixture-version".into(),
-                    protocol: PROTOCOL_VERSION,
-                    instance: session,
-                    process_id: std::process::id(),
-                    executable_sha256: "1".repeat(64),
-                    runtime_sha256: None,
-                    user: current_user()?,
-                    uptime_ms: 0,
-                    policy: BrokerStatus {
-                        service: session,
-                        accepting: true,
-                        projects: 0,
-                        draining_projects: 0,
-                        pending_connections: 0,
-                        allocated: QueryAllowance {
-                            concurrent_queries: 0,
-                            response_bytes: 0,
-                        },
-                        active_queries: 0,
-                        reserved_response_bytes: 0,
-                    },
-                }),
-            },
-        ] {
-            let root = control.path().to_owned();
-            let child = tokio::task::spawn_blocking(move || {
-                run_hook(&root, client, event, &hook_payload(client, event))
-            });
-            let serve = async {
-                let mut stream = tokio::time::timeout(wait, listener.accept()).await??;
-                let request: Value = read_message(&mut stream, wait)
-                    .await?
-                    .context("hook request")?;
-                let hook = &request["method"]["agent_hook"]["event"];
-                assert_eq!(hook["session"], "fixture-session");
-                assert_eq!(hook["event"], json!({"kind": "user_prompt_submit"}));
-                assert!(!request.to_string().contains("HookCanary"));
-                write_message(&mut stream, &reply, wait).await?;
-                Ok::<_, anyhow::Error>(())
-            };
-            let (output, served) = tokio::join!(child, serve);
-            served?;
-            assert_silent(output??);
-        }
+        let root = control.path().to_owned();
+        let callback = tokio::task::spawn_blocking(move || {
+            run_hook(&root, client, event, &hook_payload(client, event))
+        });
+        tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::select! {
+                biased;
+                incoming = listener.accept() => anyhow::bail!("retired hook reached the control listener: {}", incoming.is_ok()),
+                output = callback => {
+                    assert_silent(output??);
+                    Ok::<_, anyhow::Error>(())
+                }
+            }
+        }).await??;
     }
     Ok(())
 }
