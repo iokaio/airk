@@ -1596,3 +1596,10 @@ Limits accepted for 1.10:
 Part 2 stores and shows the repositories and the omitted files. It starts after T06a lands. The steps are in P202/T06b/lead/t06b-part1-r2-receipt.md.
 
 **T06a needs one more rebase.** Its r2 patch no longer applies without a merge in airk-ingest/src/lib.rs. A three-way merge has no conflict. After Sol accepts r2, the writer rebases onto the current head and runs the compile gate once more. That gate is also the first one over T06f, T06s and T06b together.
+
+**T06a r2 recheck: CORRECT on three points** (P202/T06a/review/r2-review.md 5A9C4C27…26FB). The coordinator confirmed them in the source and accepted them in a smaller form. Rulings are in P202/T06a/lead/correction-r3-task.md. The coordinator checks this last correction and lands it:
+- **Stored answers.** A status answer kept for up to five seconds could repeat `current` after the watcher had lost track. Every `current` will be worked out after the request arrived. A second check at the end of a long read is not required, because the answer shows the date of its check. A reply whose own file check finds a changed file will not say `current`.
+- **Lost polled watcher.** Not accepted as a fault. The answer to a refresh that the user waited for already says that watching cannot vouch for it. That exception serves only the reply to that refresh, never a later status read.
+- **Restart under contention.** If another process held the index lock for a long time while AIRK restarted, AIRK could give up on the folder until it was reset. It will keep trying.
+
+The writer also rebases onto c799626c0. Its compile gate is the first over T06f, T06s, T06b part 1 and T06a together.
