@@ -294,3 +294,23 @@ The owner confirmed on 20 December 2026 that the 1.9.x program replacement stays
 - **Pushes.** After each phase passes its test-and-repair run, the coordinator pushes `feat/1.10-trim` to origin. The pushed commits are the reviewed, signed-off local ones. This replaces "no further pushes" for those phase pushes only. Pushing to this branch starts no CI; the workflows run on pushes to main and on pull requests. Opening a PR, merging, tagging and publishing still need explicit authorization.
 
 **All remaining phases and pair roles (owner, 20 December 2026).** Answering the coordinator's question on which three phases the trial covers: "Regarding phases, do it all the rest of the way with this new approach." This decision now governs every remaining phase, including Agent access and guides (T15 to T16), not only a three-phase trial. The coordinator still records each phase in docs/campaigns/trim/phase-trial.md and reports the comparison, but it no longer asks whether to continue. Answering the coordinator's reading of "switch to Opus/Sol pairs": "Yes. Opus writes and Sol reviews." From T06, each coding step has an Opus writer (Claude) and a Sol reviewer (Codex), and the phase test-and-repair pair follows the same roles. Grok and Antigravity seats get no new assignments.
+## Decision 182 · Office document read version 2
+
+**Recorded by the coordinator on 20 December 2026, within the approved design and Decisions 176 and 180.** Source: search-and-locations.md, "Keep Office requirements searchable". The proposal is the Trim Run's P202/T10/lead/shape-proposal.md (SHA-256 2EDA48B8…9528). The owner may revise this decision.
+
+- **Wire.** `airk.agent.document/2` replaces version 1. It removes `page` and adds `slide`, `block`, `table`, `row` and `header` selectors. The reply adds an `ambiguous` outcome, candidate ranges, header, formula, original block ordinals, hidden-cell markers and unavailable slide content. The continuation prefix becomes `airk-doc2` and binds every selector.
+- **Error.** `source_missing` reports a deleted or moved source. `stale` keeps the changed-bytes case. A caller without access gets the existing refusal and never learns whether the source exists.
+- **Persisted evidence.** Table evidence adds its range, header row and original blocks. Cell evidence marks hidden columns. A new `unavailable_content` fact names slide notes, charts and image text that were not extracted. The DOCX, PPTX and XLSX adapters take the identity `office-facts/1`, so every Office index is rebuilt.
+- **No guessing.** Repeated headers, several tables on one sheet (stacked or side by side), or a phrase that matches several rows return candidates and no cell text.
+- **Hidden cells.** An exact range withholds a hidden cell and says so. Search must not return a citation to hidden content that the document read cannot explain.
+- **CLI.** `--page` is removed with T10. T08 adds flags for the new selectors.
+
+`DocumentLocation::Page` has no remaining producer. The slice that versions `FindResult` removes it and adds the native Office location to code results.
+## Decision 183 · The owner tests only the final installer
+
+**Owner instruction, 20 December 2026:** "Until we get to the final installer, I won't do a hands on check. Keep going. Build all the code with pair for each phase (targeted installer), then have a part to review, test, and debug, then build the installer and validate. Then move on. When the final installer is ready for me to test, let me know."
+
+- **Each phase.** Pairs write and review all the code. One pair then reviews, tests and repairs the phase. The coordinator has the phase's private installer built and validated on this machine, and starts the next phase without waiting for the owner.
+- **Intermediate installers.** 1.9.201 and each later phase installer need no owner check. The agents' installed validation closes each one. Records must not describe it as an owner observation.
+- **Final installer.** When the qualified candidate from T17 is ready, the coordinator tells the owner. The owner's manual checklist then applies, as "Before a release PR" requires.
+- **Unchanged.** A PR, merge, tag or publication still needs explicit authorization. This extends Decision 181.

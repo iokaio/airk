@@ -1387,3 +1387,20 @@ Run 2 of the complete Windows model-free workspace passed 6,176 tests with 69 sk
 - the Unix socket and installed 1.9.x replacement checks are assigned elsewhere.
 
 The coordinator applied phase-repair.patch at 9d702edba. All 55 manifest blobs match (54 modified, 1 deleted). check-repo, `git diff --check`, boundary_check and d6_archive_docs passed. Under the owner's push-after-each-phase instruction, feat/1.10-trim is pushed to origin with this commit. Next: bump to 1.9.201 just before building the private installer, run the installed checks here, then start T06 to T11 with Opus writers and Sol reviewers.
+**Coordinator generation 8, 20 Dec.** The owner lifted the reboot hold and asked for the succession to the ioka.io account. The Run is bound at consumer generation 8. Three Opus writers started from efba7de95:
+- **C201 stage 1** (ctx_dea118076d93, trim-201-installer): the 1.9.201 source version. A Sol review follows, then the signed build and the replacement of the installed 1.9.13 on this machine.
+- **P202 contract** (ctx_132200bfdf21, trim-202-contract): a proposal for the types shared by T06 to T09 and T11. It changes no source.
+- **T10** (ctx_6e753f85ab41, trim-t10-office): Office discovery, exact selectors and verification.
+
+**T10 shapes approved.** The coordinator approved the T10 shape proposal (2EDA48B8…9528) as Decision 182, within the approved design. T10 also removes the CLI `--page` flag. The native location on `FindResult` and the removal of `DocumentLocation::Page` go to the slice that versions `FindResult`.
+**1.9.201 source version landed** as b6004f4c4 (22 files). The writer's checks passed, including strict Clippy, 261 setup, launch and IPC tests and 117 drift tests (C201/lead/version-receipt.md 9A4CE084…6CE4). Sol returned ACCEPT with documentation notes only (C201/review/version-review.md 571C45D7…24AD). Stage 2 is running (ctx_1761fe20468a): the signed installer, replacement of the installed 1.9.13 and the installed checks. Deferred to the documentation work in T12 to T16: README, packages/vscode/README.md, llms.txt and docs/ai still describe the terminal Workbench, CPU scoring, sending evidence to agents, and agent index reads that this build refuses.
+
+**P202 shared contract: CORRECT.** The proposal (E9D1F0E3…F272) covers T06 to T09 and T11. Sol's review (P202/contract/review/review.md 9564715B…D446) found five blockers: scope and disclosure, watcher continuity, the .201 to .202 replacement, landings that would not compile alone, and continuation binding. The coordinator accepted them and settled the six open questions:
+- no state carries over from 1.9.201, so managed storage moves to `airk-state/3` with fresh roots;
+- new folders are off for agents;
+- a nested checkout whose ignore rules cannot be read is withheld and reported;
+- a folder that is off also stays withheld through an enabled parent;
+- T08 moves live callers off the old JSON commands, with no hidden adapters;
+- groups hold folders, repositories and subtrees, not single files.
+
+These follow the approved design and Decisions 176 to 180. They will be recorded as one decision when the revised proposal is accepted. The contract writer is revising it and writing the first shared source step, S0 (ctx_5feead7f6093). T06a, freshness and refresh, started at the same time (ctx_32ac4882ef26, trim-t06a-freshness).
