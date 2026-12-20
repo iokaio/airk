@@ -79,13 +79,22 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// A complete owner-private installation built from the reviewed valid cases.
-struct Fixture {
+pub(crate) struct Fixture {
     _owner: tempfile::TempDir,
-    pointer: PathBuf,
+    pub(crate) pointer: PathBuf,
     program: PathBuf,
 }
 
 fn fixture(signing: Value) -> Fixture {
+    fixture_with_client(signing, "1.9.0", b"ctl image")
+}
+
+#[cfg(windows)]
+pub(crate) fn managed_windows_fixture(version: &str, client: &[u8]) -> Fixture {
+    fixture_with_client(windows_signing(), version, client)
+}
+
+fn fixture_with_client(signing: Value, version: &str, client: &[u8]) -> Fixture {
     let owner = tempfile::tempdir().unwrap();
     let root = owner.path().canonicalize().unwrap();
     // The core accepts `/…` or `X:\…` locations, not Windows verbatim paths.
@@ -120,10 +129,7 @@ fn fixture(signing: Value) -> Fixture {
             airk_ipc::endpoint::prepare_root(program.join(image).parent().unwrap()).unwrap();
         }
     }
-    for (name, content) in [
-        ("airkctl", b"ctl image".as_slice()),
-        ("airk", b"service image"),
-    ] {
+    for (name, content) in [("airkctl", client), ("airk", b"service image")] {
         let path = record["executables"][name]["path"]
             .as_str()
             .unwrap()
@@ -141,12 +147,14 @@ fn fixture(signing: Value) -> Fixture {
         record["locations"][name] = json!(root.join(leaf).to_str().unwrap());
     }
     record["locations"]["program"] = json!(program.to_str().unwrap());
+    record["version"] = json!(version);
     record["signing"] = signing;
     let record: InstallRecord = serde_json::from_value(record).unwrap();
     let record_bytes = canonical(&record);
     private(&program.join("install-record.json"), &record_bytes);
     let mut value = case("pointers", "valid pointer");
     value["program"] = json!(program.to_str().unwrap());
+    value["version"] = json!(version);
     value["record_sha256"] = json!(hex(&record_bytes));
     let value: InstallPointer = serde_json::from_value(value).unwrap();
     private(&pointer, &canonical(&value));
@@ -161,7 +169,7 @@ fn windows_signing() -> Value {
     case("records", "valid record")["signing"].clone()
 }
 
-fn accept(_: &Signing, _: &[&Path]) -> Result<(), (String, String)> {
+pub(crate) fn accept(_: &Signing, _: &[&Path]) -> Result<(), (String, String)> {
     Ok(())
 }
 

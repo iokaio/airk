@@ -12,18 +12,14 @@ the original source folders, then reconnect your agents. For an old Windows
 Inno installation, follow the
 [clean reinstall procedure](product/setup/service-installation.md#workbench-clean-reinstall).
 
-On Linux, register an extracted portable archive under your own account:
+For portable use, extract the archive into a private, writable folder. From
+that folder run `.\rk.cmd open` on Windows or `./rk open` on macOS and Linux.
+Approve each source folder in AIRK Management. Use the same launcher with
+`doctor` to inspect the copy and `service stop` to stop it. The portable copy
+leaves PATH and login startup alone. The Linux installer provides a systemd
+user unit for login startup.
 
-```sh
-./runtime/airk service setup --portable --program "$(pwd -P)"
-./runtime/airk service start
-```
-
-Run those commands from the archive root. Use the Linux installer if you want
-AIRK to register a systemd user unit for login startup. Portable setup leaves
-login startup alone.
-
-Use **AIRK: Connect and Repair Agents**, or run:
+For a managed installation, use **AIRK: Connect and Repair Agents**, or run:
 
 ```sh
 airk agents connect --client codex --scope "$INDEX_ID"

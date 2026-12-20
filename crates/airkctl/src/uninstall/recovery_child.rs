@@ -18,17 +18,6 @@ impl RecoveryChild {
             .wait()
             .map_err(|error| failed(format!("native uninstall result: {error}")))
     }
-
-    pub(crate) fn wait(&mut self, timeout: std::time::Duration) -> Result<bool, ErrorLine> {
-        #[cfg(windows)]
-        let observed = self
-            .child
-            .wait_timeout(timeout)
-            .map(|status| status.is_some());
-        #[cfg(unix)]
-        let observed = airk_process::detached::wait_for_exit(self.child.id(), timeout);
-        observed.map_err(|error| failed(format!("native setup observation failed: {error}")))
-    }
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

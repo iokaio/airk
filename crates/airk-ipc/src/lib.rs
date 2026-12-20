@@ -8,6 +8,8 @@ pub mod endpoint;
 pub mod frame;
 pub mod http_access;
 pub mod install_reader;
+pub mod install_shortcut;
+pub mod portable;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod portable_fixture;
 pub mod private_record;

@@ -107,6 +107,18 @@ setup owner's lock only when the bound operation requested start, the live
 I4 pair/root IDs and native image/signatures match. Other development control
 roots retain their independent lifecycle. This adds no lifecycle record fields.
 
+## Extracted service startup
+
+The package launcher selects the exact CLI and service beneath its archive
+root. The detached portable role verifies the same C7 metadata, payload
+inventory, images, and platform signature or integrity policy before it
+consumes a single-use start request in the package's private control directory.
+It checks the verified managed endpoint for another running AIRK and reports
+where to stop it. The probe reads installation metadata and requests Health.
+The extracted resident uses its own control, data, cache and logs and enters
+the native catalog Genesis and lifecycle path. The package control directory's
+normal single-instance lease serializes competing starts of that copy.
+
 ## Windows I4 process tests
 
 An explicit `--fixture-i4-root` argument on a Windows debug

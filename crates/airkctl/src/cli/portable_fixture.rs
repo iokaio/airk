@@ -36,8 +36,7 @@ fn check_command(command: &Command) -> Result<bool> {
         }
         Command::Service {
             action:
-                ServiceCommand::Setup { .. }
-                | ServiceCommand::SetupReceipt
+                ServiceCommand::SetupReceipt
                 | ServiceCommand::Start { .. }
                 | ServiceCommand::Stop { .. }
                 | ServiceCommand::Status { .. },
@@ -76,41 +75,6 @@ fn check_paths(cli: &Cli, fixture: &Fixture) -> Result<()> {
         "portable I4 fixture refuses a foreign control, source or data root"
     );
     match &cli.command {
-        Command::Service {
-            action:
-                ServiceCommand::Setup {
-                    program,
-                    resume,
-                    data,
-                    state,
-                    cache,
-                    logs,
-                    ..
-                },
-        } => {
-            let locations = fixture.locations();
-            ensure!(
-                program
-                    .as_ref()
-                    .is_none_or(|path| *path == fixture.program())
-                    && data
-                        .as_ref()
-                        .is_none_or(|path| path == Path::new(&locations.data))
-                    && state
-                        .as_ref()
-                        .is_none_or(|path| path == Path::new(&locations.state))
-                    && cache
-                        .as_ref()
-                        .is_none_or(|path| path == Path::new(&locations.cache))
-                    && logs
-                        .as_ref()
-                        .is_none_or(|path| path == Path::new(&locations.logs)),
-                "portable I4 fixture refuses an out-of-scope setup path"
-            );
-            if let Some(operation) = resume {
-                fixture.pin_operation(operation)?;
-            }
-        }
         Command::Service {
             action:
                 ServiceCommand::Start { runtime_dir }

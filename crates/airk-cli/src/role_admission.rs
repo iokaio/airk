@@ -45,6 +45,10 @@ pub enum RoleRequest {
         runtime_dir: PathBuf,
         nonce: Incarnation,
     },
+    ExtractedService {
+        runtime_dir: PathBuf,
+        nonce: Incarnation,
+    },
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     PortableFixtureDetached {
         runtime_dir: PathBuf,
@@ -108,8 +112,13 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             let mut fixture_root = None;
             let mut runtime_dir = None;
             let mut nonce = None;
+            let mut portable = false;
             let mut rest = arguments[1..].iter();
             while let Some(flag) = rest.next() {
+                if flag == "--portable" && !portable {
+                    portable = true;
+                    continue;
+                }
                 let value = rest
                     .next()
                     .context("role_admission_refused: missing role argument value")?;
@@ -141,6 +150,14 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 "role_admission_refused: --runtime-dir must be absolute"
             );
             let nonce = nonce.context("role_admission_refused: --start-request is required")?;
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            ensure!(
+                !portable || fixture_root.is_none(),
+                "role_admission_refused: extracted startup cannot select fixture registration"
+            );
+            if portable {
+                return Ok(RoleRequest::ExtractedService { runtime_dir, nonce });
+            }
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             if let Some(root) = fixture_root {
                 ensure!(
@@ -711,6 +728,21 @@ pub async fn run(request: RoleRequest) -> Result<()> {
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
             run_detached(&runtime_dir, nonce).await
+        }
+        RoleRequest::ExtractedService { runtime_dir, nonce } => {
+            let package = airk_ipc::portable::Package::verify(
+                &std::env::current_exe()?,
+                airk_ipc::portable::Image::Service,
+                env!("CARGO_PKG_VERSION"),
+            )?;
+            ensure!(
+                package.existing_control()?.as_deref() == Some(runtime_dir.as_path()),
+                "role_admission_refused: extracted service requires its package control directory"
+            );
+            let start = airk_process::directory::OpenedDirectory::open(&runtime_dir.join("start"))?;
+            airk_ipc::endpoint::require_private_directory_handle(start.as_file())?;
+            let mode = consume_start_request(&runtime_dir, nonce, now_unix_ms()?)?;
+            crate::service_runtime::serve_portable(&package, mode).await
         }
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         RoleRequest::PortableFixtureDetached {

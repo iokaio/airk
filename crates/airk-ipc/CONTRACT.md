@@ -24,6 +24,22 @@ process handle while repeating the socket lookup. Linux repeats the UID and
 inode observation from `/proc/net/tcp`. macOS repeats the libproc process, file
 descriptor and socket observation. Ambiguous or unavailable evidence fails closed.
 
+## Extracted startup and shortcut observations
+
+The portable client and service both verify the native package using the
+existing C7 metadata, inventory and platform signature or integrity policy.
+They derive control and storage from the directory of their exact extracted
+images. The managed conflict probe reads only verified installation metadata
+and the existing native control endpoint. Observation-only endpoint resolution
+does not create a Unix socket directory or its identity receipt. A missing
+socket directory or receipt means the service is unavailable.
+
+The shared shortcut reader opens the existing private launcher and note
+ownership files through protected parents. It checks the installation ID,
+selected alias, canonical client path, exact expected launcher path and
+current launcher digest. Setup uses the same encoding and remains the only
+writer of the shortcut receipts. These observations add no record fields.
+
 ## Purpose
 
 The same-user local transport between `airk` and its clients:

@@ -89,6 +89,7 @@ struct State {
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
     control_root: std::path::PathBuf,
+    portable_locations: Option<airk_core::install_record::Locations>,
     instance: airk_core::identity::Incarnation,
     policy: Arc<Mutex<Broker>>,
     started: Instant,
@@ -887,6 +888,13 @@ async fn connection(
     .await
 }
 
+fn portable_data_root(locations: &airk_core::install_record::Locations, path: &Path) -> bool {
+    let normalize = airk_process::user_folders::canonical_location;
+    path.is_absolute()
+        && normalize(Path::new(&locations.data))
+            .is_ok_and(|root| normalize(path).is_ok_and(|path| path.starts_with(root)))
+}
+
 /// Canonical control behavior shared by the authenticated pipe and native Admin.
 /// Boxed at this boundary so the private facade cannot form an async type cycle.
 type ControlFuture<'a> = std::pin::Pin<
@@ -904,6 +912,25 @@ fn canonical_control(
             && let Err(code) = check()
         {
             return Ok((ControlResponse::Failure { code: code.into() }, false));
+        }
+        if let Some(locations) = &state.portable_locations {
+            let data_root = match &method {
+                ControlMethod::CatalogIndexSetupDraft { selection } => Some(&selection.data_root),
+                ControlMethod::CatalogIndexSetupApply { draft } => {
+                    Some(&draft.request.registration.data_root)
+                }
+                _ => None,
+            };
+            if data_root
+                .is_some_and(|data_root| !portable_data_root(locations, Path::new(data_root)))
+            {
+                return Ok((
+                    ControlResponse::Failure {
+                        code: "data_root_scope_conflict".into(),
+                    },
+                    false,
+                ));
+            }
         }
         let mut shutdown = matches!(method, ControlMethod::Shutdown);
         let response = match method {
@@ -1139,9 +1166,14 @@ fn canonical_control(
             // async workers; a failure carries its leading code.
             ControlMethod::StorageInventory {} => {
                 let control = state.control_root.clone();
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    storage::inventory(&storage::served_locations(&control)?)
+                    let locations = match portable {
+                        Some(locations) => locations,
+                        None => storage::served_locations(&control)?,
+                    };
+                    storage::inventory(&locations)
                 })
                 .await;
                 match answer {
@@ -1196,6 +1228,11 @@ fn canonical_control(
                     Err(_) => ControlResponse::Failure {
                         code: "storage_unavailable".into(),
                     },
+                }
+            }
+            ControlMethod::LoginStartup { .. } if state.portable_locations.is_some() => {
+                ControlResponse::Failure {
+                    code: login::UNAVAILABLE.into(),
                 }
             }
             ControlMethod::LoginStartup { action } => {
@@ -1487,7 +1524,17 @@ pub async fn serve(root: &Path) -> Result<()> {
 /// holds the single-instance lease, a predecessor's pending lifecycle record
 /// is completed and an explicit start clears the saved Stop.
 pub async fn serve_admitted(root: &Path, mode: airk_core::install_record::StartMode) -> Result<()> {
-    serve_with_admission(root, None, Some(mode)).await
+    serve_with_admission(root, None, Some(mode), None).await
+}
+
+/// The package verifies its own executable and private layout before
+/// requesting the same first-start, lifecycle and catalog admission.
+pub async fn serve_portable(
+    package: &airk_ipc::portable::Package,
+    mode: airk_core::install_record::StartMode,
+) -> Result<()> {
+    airk_ipc::portable::require_managed_service_stopped().await?;
+    serve_with_admission(&package.control(), None, Some(mode), Some(package)).await
 }
 
 /// A scheduled login uses automatic admission, including the saved Stop.
@@ -1559,7 +1606,7 @@ pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Resul
     {
         i4_fixture::admit_runtime(Path::new(&fixture), root)?;
     }
-    serve_with_admission(root, idle_grace, None).await
+    serve_with_admission(root, idle_grace, None, None).await
 }
 
 /// Run the regular foreground service with its disposable I4 record pinned.
@@ -1579,10 +1626,21 @@ async fn serve_with_admission(
     root: &Path,
     idle_grace: Option<Duration>,
     admission: Option<airk_core::install_record::StartMode>,
+    portable: Option<&airk_ipc::portable::Package>,
 ) -> Result<()> {
-    let setup_start_guard = crate::setup_role::start_gate(root)?;
+    let portable_locations = portable
+        .map(airk_ipc::portable::Package::locations)
+        .transpose()?;
+    let setup_start_guard = if let Some(locations) = &portable_locations {
+        airk_host::service_locations::adopt(airk_host::service_locations::installed(locations)?)?;
+        None
+    } else {
+        crate::setup_role::start_gate(root)?
+    };
     airk_host::install_layout::validate_control_root(root)?;
-    airk_installer::runtime_install::require_baseline_service(root)?;
+    if portable_locations.is_none() {
+        airk_installer::runtime_install::require_baseline_service(root)?;
+    }
     local_ipc::prepare_root(root)?;
     let lease = acquire_single_instance(root)?;
     let instance = new_instance_id()?;
@@ -1625,12 +1683,12 @@ async fn serve_with_admission(
     let (log, log_guard) = startup.start();
     service_startup_diagnostic(started, "service_started");
     let result = run_resident(
-        root,
         idle_grace,
         &ownership,
         setup_start_guard,
         instance,
         &log,
+        portable_locations,
         started,
     )
     .await;
@@ -1648,14 +1706,15 @@ fn service_startup_diagnostic(started: Instant, phase: &'static str) {
 }
 
 async fn run_resident(
-    root: &Path,
     idle_grace: Option<Duration>,
     ownership: &Arc<airk_store::service::ServiceLease>,
     setup_start_guard: Option<airk_ipc::private_record::PrivateLock>,
     instance: Incarnation,
     log: &airk_host::service_logs::Log,
+    portable_locations: Option<airk_core::install_record::Locations>,
     started: Instant,
 ) -> Result<()> {
+    let root = ownership.root();
     ownership
         .prepare_control_endpoint()
         .context(terminal::Failure::ControlBind)?;
@@ -1840,20 +1899,24 @@ async fn run_resident(
             .with_selection_reader(admin_selection_reader(reader_state.clone())),
         None => admin,
     };
+    let is_portable = portable_locations.is_some();
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
         control_root: root.canonicalize()?,
+        portable_locations,
         instance,
         policy: policy.clone(),
         started: Instant::now(),
         last_client_activity: Mutex::new(Instant::now()),
         user: local_ipc::current_user()?,
         executable_sha256: airk_host::runtime_pair::current_executable_sha256()?,
-        runtime_sha256: airk_installer::runtime_install::installed_identity(
-            &std::env::current_exe()?,
-        )?,
+        runtime_sha256: if is_portable {
+            None
+        } else {
+            airk_installer::runtime_install::installed_identity(&std::env::current_exe()?)?
+        },
         shutdown: Notify::new(),
         management,
         supervisor,
@@ -1876,7 +1939,11 @@ async fn run_resident(
         recording: std::sync::OnceLock::new(),
     });
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let _recording = recording::Recording::start(&state).ok();
+    let _recording = if is_portable {
+        None
+    } else {
+        recording::Recording::start(&state).ok()
+    };
     agent_hooks::install_settings(&state.control_root);
     let _ = reader_state.set(Arc::downgrade(&state));
     let mut http_task = if let Some((owner, task)) =

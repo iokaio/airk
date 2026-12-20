@@ -8,7 +8,6 @@ use common::i4_fixture::{I4Fixture, I4Service};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
-use sha2::{Digest, Sha256};
 use std::os::windows::process::CommandExt;
 
 const TOOL: &str = "airk_help";
@@ -16,8 +15,29 @@ const HELP_ROUTE: &str = "/admin/spaces/service/manage/help";
 const NO_PROJECT_GUIDE: &str = "workbench-open-help";
 const UNKNOWN_INDEX: &str = "idx_01010101010101010101010101010101";
 
+fn assert_scoped_read_unavailable(reply: &Value) -> Result<()> {
+    let expected = json!({"error": {
+        "code": "scoped_read_unavailable",
+        "message": "Open read refused: scoped_read_unavailable."
+    }});
+    let refusal = &reply["result"];
+    let text = refusal["content"][0]["text"]
+        .as_str()
+        .context("refusal text")?;
+    assert_eq!(serde_json::from_str::<Value>(text)?, expected);
+    assert_eq!(
+        *refusal,
+        json!({
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": expected,
+            "isError": true
+        })
+    );
+    Ok(())
+}
+
 #[tokio::test]
-async fn loopback_help_admits_explicit_scope_and_ignores_connection_defaults() -> Result<()> {
+async fn loopback_help_refuses_explicit_scope_and_ignores_connection_defaults() -> Result<()> {
     let fixture = Fixture::with_agent_code(true, false)?;
     let _service = fixture.start().await?;
     let mut mcp = McpSession::start_configured(&fixture, "missing-configured-help-scope")?;
@@ -26,10 +46,7 @@ async fn loopback_help_admits_explicit_scope_and_ignores_connection_defaults() -
     };
 
     let evidence = call(&mut mcp, 2, "find_code", json!({"query":"boundaryneedle"}))?;
-    assert_eq!(
-        evidence["result"]["structuredContent"]["error"]["code"], "scope_name_unknown",
-        "{evidence}"
-    );
+    assert_scoped_read_unavailable(&evidence)?;
     let guide_args = json!({"topic":NO_PROJECT_GUIDE});
     let unselected = call(&mut mcp, 3, TOOL, guide_args.clone())?;
     assert_ne!(unselected["result"]["isError"], true, "{unselected}");
@@ -66,18 +83,16 @@ async fn loopback_help_admits_explicit_scope_and_ignores_connection_defaults() -
         let id = 4 + 2 * offset as u64;
         let mut scoped = guide_args.clone();
         scoped[field] = admitted;
-        let admitted = call(&mut mcp, id, TOOL, scoped.clone())?;
-        assert_ne!(admitted["result"]["isError"], true, "{field}: {admitted}");
-        assert_eq!(contents(&admitted["result"])?, expected, "{field}");
+        let refused = call(&mut mcp, id, TOOL, scoped.clone())?;
+        assert_scoped_read_unavailable(&refused).with_context(|| format!("explicit {field}"))?;
 
         scoped[field] = unknown;
         let refused = call(&mut mcp, id + 1, TOOL, scoped)?;
-        assert_eq!(refused["result"]["isError"], true, "{field}: {refused}");
-        assert_eq!(
-            refused["result"]["structuredContent"]["error"]["code"], "scoped_read_unavailable",
-            "{field}: {refused}"
-        );
+        assert_scoped_read_unavailable(&refused).with_context(|| format!("unknown {field}"))?;
     }
+    let after_default = call(&mut mcp, 10, TOOL, guide_args)?;
+    assert_ne!(after_default["result"]["isError"], true, "{after_default}");
+    assert_eq!(contents(&after_default["result"])?, expected);
     Ok(())
 }
 
@@ -415,6 +430,47 @@ async fn compare(
     Ok(expected_body)
 }
 
+fn assert_project_free_command_catalog(reply: &Value) -> Result<()> {
+    // The reviewed T04c roster had 150 paths, including the root. T05b
+    // retires service setup, and Decision 180 removes package-only paths.
+    const PUBLIC_PATHS: u64 = 150 - 1;
+    const PAGE_LINES: u64 = PUBLIC_PATHS + 2;
+    assert_bounded_help_page(reply, 1, PAGE_LINES, PAGE_LINES, None)?;
+    let contents = reply["content"].as_str().context("command list")?;
+    let mut lines = contents.lines();
+    ensure!(
+        lines.next().is_some_and(|line| !line.is_empty()),
+        "missing command catalog introduction"
+    );
+    assert_eq!(lines.next(), Some(""));
+    let commands: Vec<_> = lines.collect();
+    assert_eq!(commands.len() as u64, PUBLIC_PATHS);
+    assert!(commands.windows(2).all(|pair| pair[0] < pair[1]));
+    for expected in [
+        "airk",
+        "airk doctor",
+        "airk folder add",
+        "airk folder approve",
+        "airk help",
+        "airk open",
+        "airk scope default",
+        "airk service",
+        "airk service setup-receipt",
+        "airk service start",
+        "airk service status",
+        "airk service stop",
+        "airk tools help",
+    ] {
+        assert!(commands.contains(&expected), "missing command {expected}");
+    }
+    assert!(
+        !commands.iter().any(|path| {
+            *path == "airk service setup" || path.starts_with("airk service setup ")
+        })
+    );
+    Ok(())
+}
+
 fn assert_bounded_help_page(
     reply: &Value,
     start: u64,
@@ -641,14 +697,6 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             "settings-trace",
             "settings-tools",
             "settings-by-hand",
-            "model-what",
-            "model-when",
-            "model-idle",
-            "model-enable",
-            "model-settings",
-            "model-stages",
-            "model-enrollment",
-            "model-limits",
             "workbench-record-settings",
         ] {
             cases.push(json!({"topic":topic}));
@@ -664,7 +712,6 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             json!({"question":"how do I curate the next turn?"}),
             json!({"question":"how do I find covering tests?"}),
             json!({"question":"session map"}),
-            json!({"question":"local Qwen model"}),
             json!({"question":"retention settings"}),
             json!({"question":"wbhelpcanarynovalidtoken"}),
             json!({"topic":"wb-help-no-such-guide"}),
@@ -773,12 +820,28 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 );
             }
             if args["topic"] == "commands" && args["max_bytes"] == 4096 {
-                // The 157 public commands plus the introduction and blank line.
-                // Standalone Workbench Send no longer appears in the catalog.
-                assert_bounded_help_page(&body, 1, 159, 159, None)?;
+                assert_project_free_command_catalog(&body)?;
+            } else if args["topic"] == "portable-setup" {
+                let guide = body["content"].as_str().context("portable Help")?;
+                assert!(guide.contains(r".\rk.cmd open") && guide.contains("./rk open"));
+                assert!(guide.contains("Approve source folders separately"));
+                assert!(!guide.contains("airk service setup"));
             } else if args["command"] == "airk" {
-                // The retained root parser guide still needs two pages at 4 KiB.
-                assert_bounded_help_page(&body, 1, 43, 89, Some(44))?;
+                let output = fixture_child_command(&installation.airkctl)
+                    .creation_flags(0x0800_0000)
+                    .current_dir(&installation.root)
+                    .args(["--help"])
+                    .output()?;
+                ensure!(output.status.success(), "native root CLI Help: {output:?}");
+                let cli_help = String::from_utf8(output.stdout)?.replacen(
+                    "Usage: airk.exe ",
+                    "Usage: airk ",
+                    1,
+                );
+                let first_page = body["content"].as_str().context("first root Help page")?;
+                ensure!(!first_page.is_empty(), "first root CLI Help page was empty");
+                let first_end = first_page.split('\n').count() as u64;
+                let second_start = first_end + 1;
                 let last = compare(
                     &service,
                     &host,
@@ -786,19 +849,23 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                     &mut i2,
                     (&mut mcp, protocol),
                     request_id,
-                    &json!({"command":"airk","max_bytes":4096,"start_line":44}),
+                    &json!({"command":"airk","max_bytes":4096,"start_line":second_start}),
                 )
                 .await?;
                 request_id += 1;
-                assert_bounded_help_page(&last, 44, 89, 89, None)?;
-                let guide = format!(
-                    "{}\n{}",
-                    body["content"].as_str().context("first root Help page")?,
-                    last["content"].as_str().context("last root Help page")?,
-                );
-                assert_eq!(
-                    format!("{:x}", Sha256::digest(guide.as_bytes())),
-                    "58bf1c1dc183d9201c27fa8ccd051f203ce274a598c3951af95c36f5055ad1e3"
+                let last_page = last["content"].as_str().context("last root Help page")?;
+                ensure!(!last_page.is_empty(), "last root CLI Help page was empty");
+                let total = first_end + last_page.split('\n').count() as u64;
+                assert_bounded_help_page(&body, 1, first_end, total, Some(second_start))?;
+                assert_bounded_help_page(&last, second_start, total, total, None)?;
+                // The embedded Help uses a fixed width. Compare all words in order
+                // and check the page bounds separately against their displayed lines.
+                assert!(
+                    first_page
+                        .split_whitespace()
+                        .chain(last_page.split_whitespace())
+                        .eq(cli_help.split_whitespace()),
+                    "paged Help differs from native airk --help"
                 );
             }
         }

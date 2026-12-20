@@ -409,12 +409,12 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         (
             "portable-setup",
             vec![
-                "service setup --portable --program",
-                "--data",
-                "--state",
-                "--cache",
-                "--logs",
-                "without adding PATH",
+                r".\rk.cmd open",
+                "./rk open",
+                "Approve source folders separately",
+                "doctor",
+                "service stop",
+                "without registration",
             ],
         ),
         ("admin-what", vec!["single-use"]),

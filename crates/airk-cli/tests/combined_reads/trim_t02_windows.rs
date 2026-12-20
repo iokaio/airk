@@ -12,9 +12,10 @@ use airk_core::{
     catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
     index_catalog::{IndexId, QueryProjectId},
     service::{
-        ControlMethod, ControlResponse, JobKind, JobRecord, JobState, ToolResponseMode,
+        ControlMethod, ControlResponse, JobKind, JobOutcome, JobRecord, JobState, ToolResponseMode,
         ToolSelection,
     },
+    service_resources::{ResourceSnapshot, WaitReason},
     usage::ClientFamily,
 };
 use airk_store::service::registry::ServiceRegistry;
@@ -136,7 +137,12 @@ fn trim_t02_windows_isolated_cli_and_agent_refusals() -> Result<()> {
             Ok(())
         });
     match (result, cleanup) {
-        (Ok(()), result) | (result, Ok(())) => result,
+        (Ok(mut receipt), Ok(())) => {
+            receipt["fixture_clean"] = json!(true);
+            eprintln!("Trim cancellation and recovery: {receipt}");
+            Ok(())
+        }
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
         (Err(test), Err(cleanup)) => {
             Err(test.context(format!("fixture shutdown also failed: {cleanup:#}")))
         }
@@ -173,7 +179,7 @@ fn ok(fixture: &I4Fixture, args: &[&str]) -> Result<Value> {
     serde_json::from_slice(&output.stdout).with_context(|| format!("decode CLI {args:?}"))
 }
 
-fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<()> {
+fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
     let fixture = service.installation();
     let storage = fixture.root.join("data").join("payments-index");
     let source_text = source.to_str().context("fixture source path")?;
@@ -266,14 +272,49 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<()> {
         before.get("receipt") == Some(&Value::Null) && !storage.try_exists()?,
         "preview reserved or created storage: {before}"
     );
-    let applied = ok(fixture, &["folder", "approve", "--draft-file", draft_path])?;
+    // Leave this review unapplied and create a new one. A reviewed draft is
+    // not approval and must not acquire storage or an outcome when another
+    // review for the same original source is later approved.
+    let approved = ok(
+        fixture,
+        &[
+            "folder",
+            "add",
+            source_text,
+            "--name",
+            NAME,
+            "--storage",
+            storage_text,
+        ],
+    )?;
+    let approved_draft: IndexSetupDraft = serde_json::from_value(approved["draft"].clone())?;
+    approved_draft.validate()?;
+    ensure!(
+        approved_draft.request.key != draft.request.key
+            && approved_draft.request.registration.root == draft.request.registration.root
+            && approved_draft.request.registration.data_root
+                == draft.request.registration.data_root
+            && !storage.try_exists()?,
+        "a fresh review must leave both the abandoned review and storage untouched"
+    );
+    let approved_path = fixture.root.join("tmp").join("payments-approval.json");
+    fs::write(&approved_path, serde_json::to_vec(&approved)?)?;
+    let approved_path = approved_path.to_str().context("fixture approval path")?;
+    let applied = ok(
+        fixture,
+        &["folder", "approve", "--draft-file", approved_path],
+    )?;
     let receipt: IndexSetupReceipt = serde_json::from_value(applied["receipt"].clone())?;
     receipt.validate()?;
-    let observed = observe()?;
+    let observed = ok(
+        fixture,
+        &["folder", "receipt", "--draft-file", approved_path],
+    )?;
     ensure!(
         receipt.stage == SetupStage::Ready
-            && receipt.request == draft.request
+            && receipt.request == approved_draft.request
             && observed["receipt"] == applied["receipt"]
+            && observe()?.get("receipt") == Some(&Value::Null)
             && storage.is_dir(),
         "approval and exact-key observation diverged: {observed}"
     );
@@ -309,7 +350,18 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<()> {
         "fixture no longer contains the old identifier"
     );
     fs::write(source.join(WRITER), updated.as_bytes())?;
+    let mut canceled = cancel_rebuild(service, &index_text, &receipt)?;
+    let after_cancel = scoped_search(fixture, &project, index, "posted_at", "exporter/")?;
+    ensure!(
+        after_cancel["publication"] == first["publication"] && hits(&after_cancel)?.is_empty(),
+        "canceled refresh exposed the new content or changed the publication: {after_cancel}"
+    );
+    canceled["publication_after_cancel"] = after_cancel["publication"].clone();
     let edited_job = refresh(service, &index_text, &receipt)?;
+    ensure!(
+        canceled["job"]["id"] != json!(edited_job.id),
+        "recovery must use a fresh job after cancellation"
+    );
     ensure!(
         original_job.id != edited_job.id,
         "refresh reused a terminal job"
@@ -333,7 +385,151 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<()> {
             && fs::read(source.join(WORKBOOK))? == WORKBOOK_BYTES,
         "reads or indexing modified the fixture sources"
     );
-    Ok(())
+    canceled["recovered_job"] = serde_json::to_value(edited_job)?;
+    canceled["recovered_publication"] = changed["publication"].clone();
+    canceled["original_source"] = json!(source.join(WRITER));
+    Ok(canceled)
+}
+
+fn cancel_rebuild(service: &I4Service, index: &str, receipt: &IndexSetupReceipt) -> Result<Value> {
+    let fixture = service.installation();
+    let mut changes = FixtureChanges::watch(&fixture.control)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let idle = runtime.block_on(async {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let snapshot = resources(service, until).await?;
+            if snapshot.running_jobs == 0 {
+                break Ok::<_, anyhow::Error>(snapshot);
+            }
+            changes.startup_step(until).await?;
+        }
+    })?;
+    // Hold the real quota ledger after the first publication created it.
+    // Worker admission checks cancellation at this lock while the service
+    // still owns the indexing reservation.
+    let ledger = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(Path::new(&receipt.request.registration.data_root).join(".quota-1.4/ledger.lock"))?;
+    ledger.try_lock()?;
+    let until = Instant::now() + Duration::from_secs(20);
+    let reply = ok(fixture, &["index", "refresh", "--index", index])?;
+    let submitted: JobRecord = serde_json::from_value(reply["job"].clone())?;
+    ensure!(
+        submitted.kind == JobKind::Index
+            && submitted.project == receipt.request.registration.binding,
+        "refresh admitted a different job: {submitted:?}"
+    );
+    let (waiting, active, settled, canceled) = runtime.block_on(async {
+        let (waiting, active) = loop {
+            let observed = job_once(service, &submitted, until).await?;
+            ensure!(
+                matches!(observed.state, JobState::Pending | JobState::Running),
+                "job settled with its quota ledger held: {observed:?}"
+            );
+            if observed.state == JobState::Running {
+                let worker = tokio::time::timeout_at(
+                    until.into(),
+                    service.request_once(ControlMethod::Worker {
+                        project: submitted.project,
+                    }),
+                )
+                .await??;
+                if let ControlResponse::Worker {
+                    waiting: Some(waiting),
+                    ..
+                } = worker
+                    && waiting.job == submitted.id
+                    && waiting.reason == WaitReason::NativeLock
+                {
+                    let snapshot = resources(service, until).await?;
+                    if snapshot.running_jobs == 1
+                        && snapshot.extraction_threads_reserved > idle.extraction_threads_reserved
+                        && snapshot.background_io_reserved_bytes_per_second
+                            > idle.background_io_reserved_bytes_per_second
+                    {
+                        break (waiting, snapshot);
+                    }
+                }
+            }
+            changes.startup_step(until).await?;
+        };
+
+        let response = tokio::time::timeout_at(
+            until.into(),
+            service.request_once(ControlMethod::Cancel { id: submitted.id }),
+        )
+        .await??;
+        ensure!(
+            matches!(response, ControlResponse::Job { job } if job.id == submitted.id),
+            "native cancellation did not acknowledge the submitted job"
+        );
+        loop {
+            let observed = job_once(service, &submitted, until).await?;
+            ensure!(
+                matches!(observed.state, JobState::Running | JobState::Canceled),
+                "canceled refresh ended unexpectedly: {observed:?}"
+            );
+            let snapshot = resources(service, until).await?;
+            if observed.state == JobState::Canceled
+                && snapshot.running_jobs == idle.running_jobs
+                && snapshot.extraction_threads_reserved == idle.extraction_threads_reserved
+                && snapshot.background_io_reserved_bytes_per_second
+                    == idle.background_io_reserved_bytes_per_second
+            {
+                ensure!(
+                    observed.outcome == Some(JobOutcome::Canceled),
+                    "cancellation did not retain a typed outcome: {observed:?}"
+                );
+                return Ok::<_, anyhow::Error>((waiting, active, snapshot, observed));
+            }
+            changes.startup_step(until).await?;
+        }
+    })?;
+    drop(ledger);
+    Ok(
+        json!({"job": canceled, "idle": idle, "waiting_before_cancel": waiting, "before_cancel": active, "after_cancel": settled}),
+    )
+}
+
+async fn job_once(service: &I4Service, submitted: &JobRecord, until: Instant) -> Result<JobRecord> {
+    let reply = tokio::time::timeout_at(
+        until.into(),
+        service.request_once(ControlMethod::Job { id: submitted.id }),
+    )
+    .await??;
+    let ControlResponse::Job { job } = reply else {
+        anyhow::bail!(
+            "native job observation refused: {}",
+            serde_json::to_string(&reply)?
+        );
+    };
+    ensure!(
+        job.id == submitted.id && job.project == submitted.project,
+        "observed an unexpected job: {job:?}"
+    );
+    Ok(job)
+}
+
+async fn resources(service: &I4Service, until: Instant) -> Result<Box<ResourceSnapshot>> {
+    let response =
+        tokio::time::timeout_at(until.into(), service.request_once(ControlMethod::Resources))
+            .await??;
+    let ControlResponse::Resources {
+        observation,
+        configuration_error: false,
+        ..
+    } = response
+    else {
+        anyhow::bail!(
+            "native resources unavailable: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    Ok(observation)
 }
 
 fn refresh(service: &I4Service, index: &str, receipt: &IndexSetupReceipt) -> Result<JobRecord> {

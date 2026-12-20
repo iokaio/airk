@@ -201,6 +201,141 @@ mod readiness {
         }
     }
 
+    #[test]
+    fn portable_start_refuses_live_managed_health_and_ignores_the_path_alias() -> anyhow::Result<()>
+    {
+        use crate::install::{
+            self, Discovery,
+            tests::{accept, managed_windows_fixture},
+        };
+        use airk_core::service::{ControlMethod, ControlRequest};
+        use airk_ipc::{control, endpoint, test_support::PrivateTempDir};
+        use std::{env, fs, process::Command};
+
+        const PATH_FIXTURE: &str = "AIRK_TEST_PORTABLE_CONFLICT_PATH";
+        const ALIAS: &[u8] = b"@echo off\r\n> \"%~dp0alias-ran\" echo foreign rk\r\nexit /b 87\r\n";
+        let Some(alias_dir) = env::var_os(PATH_FIXTURE) else {
+            let aliases = PrivateTempDir::new()?;
+            let alias_dir = aliases.path();
+            fs::write(alias_dir.join("rk.cmd"), ALIAS)?;
+            let old_path = env::var_os("PATH").unwrap_or_default();
+            let search = env::join_paths(
+                std::iter::once(alias_dir.to_owned()).chain(env::split_paths(&old_path)),
+            )?;
+            let thread = std::thread::current();
+            let case = thread.name().expect("named libtest case");
+            let child = Command::new(env::current_exe()?)
+                .args(["--exact", case, "--nocapture"])
+                .env(PATH_FIXTURE, alias_dir)
+                .env("PATH", search)
+                .output()?;
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                "isolated PATH case: {stdout}\n{}",
+                String::from_utf8_lossy(&child.stderr)
+            );
+            assert_eq!(fs::read(alias_dir.join("rk.cmd"))?, ALIAS);
+            assert!(!alias_dir.join("alias-ran").exists());
+            return Ok(());
+        };
+
+        let aliases = PathBuf::from(alias_dir);
+        assert_eq!(
+            env::split_paths(&env::var_os("PATH").unwrap())
+                .next()
+                .as_deref(),
+            Some(aliases.as_path())
+        );
+        assert_eq!(fs::read(aliases.join("rk.cmd"))?, ALIAS);
+        let managed = managed_windows_fixture("1.9.15", b"managed client fixture");
+        let Discovery::Verified(verified) = install::read(&managed.pointer, accept) else {
+            panic!("expected a verified managed record");
+        };
+        let version = verified.record.version.clone();
+        let control_root = PathBuf::from(&verified.record.locations.state);
+        let data = PathBuf::from(&verified.record.locations.data);
+        let record = Path::new(&verified.record.locations.program).join("install-record.json");
+        endpoint::prepare_root(&control_root)?;
+        endpoint::prepare_root(&data)?;
+        let source = data.join("previous-publication");
+        fs::write(&source, b"managed publication")?;
+        let protected = [
+            &managed.pointer,
+            &record,
+            &verified.airk,
+            &verified.airkctl,
+            &source,
+        ]
+        .map(|path| (path, fs::read(path).unwrap()));
+
+        let resident = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        let listener = {
+            let _runtime = resident.enter();
+            endpoint::Listener::bind(&endpoint::endpoint(&control_root, "control")?)?
+        };
+        let ControlResponse::Health { mut observation } = ready() else {
+            unreachable!()
+        };
+        observation.version = version.clone();
+        observation.user = endpoint::current_user()?;
+        observation.process_id = std::process::id();
+        observation.executable_sha256 = verified.record.executables.airk.sha256.to_string();
+        let instance = observation.instance;
+        let server = resident.spawn(async move {
+            let mut listener = listener;
+            let response = ControlResponse::Health { observation };
+            for _ in 0..2 {
+                let mut stream =
+                    tokio::time::timeout(Duration::from_secs(5), listener.accept()).await??;
+                let request: ControlRequest =
+                    endpoint::read_message(&mut stream, Duration::from_secs(5))
+                        .await?
+                        .expect("Health request frame");
+                assert_eq!(request.protocol, PROTOCOL_VERSION);
+                assert!(request.expected_instance.is_none());
+                assert!(matches!(request.method, ControlMethod::Health));
+                endpoint::write_message(&mut stream, &response, Duration::from_secs(5)).await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        });
+
+        let pointer = managed.pointer.clone();
+        let result = install::with_fixture_discovery(
+            move || install::read(&pointer, accept),
+            check_managed_for_portable,
+        );
+        let error = result.expect_err("the live managed endpoint must cause a conflict");
+        assert_eq!(error.class.code(), 4);
+        assert_eq!(error.code, "portable_service_conflict");
+        assert!(!error.retryable);
+        assert_eq!(
+            error.message,
+            format!(
+                "Managed AIRK 1.9.15 at {} is running (PID {}). Stop it in Diagnostics or run airk service stop using the managed client at {}. Then run the extracted launcher again.",
+                verified.record.locations.program,
+                std::process::id(),
+                verified.airkctl.display()
+            )
+        );
+        let after = resident.block_on(control::observe_health(&control_root, &version, None))?;
+        assert!(
+            matches!(after, ControlResponse::Health { observation } if observation.instance == instance)
+        );
+        resident.block_on(server)??;
+        assert!(control_root.read_dir()?.next().is_none());
+        assert!(!Path::new(&verified.record.locations.cache).exists());
+        assert!(!Path::new(&verified.record.locations.logs).exists());
+        for (path, before) in protected {
+            assert_eq!(fs::read(path)?, before, "changed {}", path.display());
+        }
+        assert!(!aliases.join("alias-ran").exists());
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn slow_start_recovers_by_probing_again_with_the_same_deadline() {
         let began = Instant::now();

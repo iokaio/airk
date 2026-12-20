@@ -146,14 +146,13 @@ Run Windows Setup or portable setup under the same user account and choose the k
 
 ## portable-setup
 title: How do I run AIRK without the installer?
-words: portable, zip, manual zip, no installer, portable setup, extract, service setup, resume setup, no vs code
+words: portable, zip, manual zip, no installer, extract, run portable, rk, no vs code
 
-1. Verify the release identity and extract the full portable archive.
-2. Uninstall any current installer-managed AIRK Service. You can keep its indexes and settings for adoption.
-3. Run the extracted `airk service setup --portable --program FOLDER`. Setup uses verified kept locations when available. The location options are `--data`, `--state`, `--cache` and `--logs`.
-4. Check `airk service status`. Setup starts the service after adopting kept data. For a fresh setup, run `airk service start`.
+1. Verify the release identity and extract the full archive into a private writable folder.
+2. From that folder run `.\rk.cmd open` on Windows or `./rk open` on Linux and macOS. If a managed AIRK service is running, stop it from its own Diagnostics before opening the portable copy.
+3. Approve source folders separately in Management. The portable copy keeps indexes and settings in its own private storage.
 
-Call the portable `airk` by its path. Setup registers the archive without adding PATH or login startup. To resume an interrupted setup, run `airk service setup --resume FILE` with the original request.
+Use the extracted launcher with `doctor` to check the package and service. Before moving or deleting the folder, run `.\rk.cmd service stop` on Windows or `./rk service stop` on Linux and macOS. The portable launcher runs without registration, permanent PATH changes, login startup or editor installation.
 
 ## service-what
 title: What is the AIRK service?

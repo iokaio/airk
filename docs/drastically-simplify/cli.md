@@ -27,7 +27,7 @@ After setup  Open a new terminal and run rk version
 - Keep the selected launcher and `airkctl-aliases.txt` through repair, upgrade and a later VSIX install. Show the actual path, selected name or “none” and any PATH instructions in the receipt and `airk doctor`. Remove only an owned shortcut during native uninstall.
 - Use `rk` for human examples. Scripts and agent integrations should invoke the verified `airk` executable directly, preferably by absolute path. This avoids shell aliases, Windows `.cmd` quoting and an assumed shortcut name.
 
-**Portable ZIP.** From the extracted root, use `.\rk.cmd open` on Windows or `./rk open` on Linux and macOS. Substitute `doctor`, `version`, `help upgrades` or `service stop` for `open` as needed. Keep the explicit path even if an installed `airk` or `rk` exists. The launcher binds to the extracted pair and its private storage. Never register the shortcut or mutate PATH. See [portable startup](installation-and-migration.md#run-the-portable-zip) and [existing VSIX instructions](installation-and-migration.md#if-you-already-installed-the-vsix).
+**Portable ZIP.** From the extracted root, use `.\rk.cmd open` on Windows or `./rk open` on Linux and macOS. The .201 launcher also accepts `doctor` and `service stop`. The 1.10 plan also includes `version` and `help upgrades`. Keep the explicit path even if an installed `airk` or `rk` exists. The launcher binds to the extracted pair and its private storage. Never register the shortcut or mutate PATH. See [portable startup](installation-and-migration.md#run-the-portable-zip) and [existing VSIX instructions](installation-and-migration.md#if-you-already-installed-the-vsix).
 
 ### What the terminal looks like
 

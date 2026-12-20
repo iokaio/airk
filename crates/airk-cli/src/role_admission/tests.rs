@@ -164,6 +164,39 @@ fn service_detached_requires_its_authority_arguments() {
     );
 }
 
+#[test]
+fn extracted_service_preserves_detached_authority_without_setup_arguments() {
+    let root = std::env::temp_dir().join("ordinary-control");
+    let root = root.to_str().unwrap();
+    let nonce_text = nonce().to_string();
+    let line = [
+        "airksvc",
+        SELECTOR,
+        "service-detached",
+        "--runtime-dir",
+        root,
+        "--start-request",
+        &nonce_text,
+        "--portable",
+    ];
+    assert_eq!(
+        parse(&args(&line)).unwrap().unwrap(),
+        RoleRequest::ExtractedService {
+            runtime_dir: PathBuf::from(root),
+            nonce: nonce(),
+        }
+    );
+    for tail in [
+        ["--portable", "--portable"],
+        ["--program", root],
+        ["--fixture-i4-root", root],
+    ] {
+        let mut extra = line.to_vec();
+        extra.extend(tail);
+        assert!(parse(&args(&extra)).unwrap().is_err());
+    }
+}
+
 #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn production_private_roles_refuse_portable_fixture_selector() {

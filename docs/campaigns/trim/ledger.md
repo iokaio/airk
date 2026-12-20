@@ -1099,3 +1099,107 @@ Next steps:
 - the I4 case check passed.
 
 The first library attempt used a feature that the selected packages lack, which was a coordinator command error; the rerun is nextest-lib-r2.log. In the main checkout, correction-r2.patch applied cleanly at beae267b9, and all 39 paths match the manifest with 0 SHA-256 mismatches.
+**T05a landed locally** as commit 05edf4f56 "Trim: replace 1.9.x installs with fresh managed storage" (40 paths including this ledger), signed off and not pushed. check-repo passed on 7,135 public files; the count fell from 7,225 because T04c's deleted files have left the index. `git diff --check` was clean.
+
+**Next work dispatched:**
+- **C5 frozen and in review.** Files: c5.patch D5CDDD64…CC33, the manifest B1FFAAD0…CC8C and the receipt 3684DA4F…A515. The coordinator verified them; the patch reverse-applies at beae267b9 and applies cleanly at 05edf4f56. The lead reports strict Clippy, the model-free builds, the 77 acceptance cases, the 60 installer cases and the repository gates passing, with only the 16 base-evidenced failures left. The receipt keeps the version-1 D4 header compatibility pending a wire decision. The Grok T04c reviewer is checking C5 and that point (ctx_ad5312895b90, review/c5-review-task.md).
+- **T05b r2 frozen.** Files: 97CD0C1C…FBB1, the delta 0B3E1245…1470, the manifest 54955E34…F68D and the receipt 656309F9…3570. The rebase had no conflicts, Help and the browser assets were regenerated, and the drift checks and 873 browser tests passed. One case fails only on the candidate: profile_families::opted_file_family_report…, a window renewal that took 5,010 ms against a 5-second deadline. Correction r3 (ctx_a06385fef19e, lead/rebase-r3-task.md) rebases onto 05edf4f56 and decides between contention and a regression, using serial reruns on the candidate and the base. The Grok reviewer then reviews r2 and r3 together.
+- **T04r started.** Fresh Sol seat ctx_89e9306d7583 (task_7c495b312f13), worktree trim-t04r-repair on tylerje/trim-t04r-repair at 05edf4f56, owner audited, own target. Brief: T04/T04r/lead/task.md.
+**Owner Decision 180: no backward compatibility.** The owner said: "We need to forget about backwards compatibility and get rid of unused garbage even if that means an index has to be rebuilt." It is recorded in decisions.md as Decision 180. Compatibility layers for retired fields, headers, keys, configuration, commands, aliases and stored formats are removed. Deletion-only wire and persisted changes are authorized, with version bumps where shapes have them. Legacy-only tests are deleted with a reason. Decision 179's 1.9.x program replacement, source protection, consent, recovery and the package matrix stay.
+
+Coordinator reading: "backwards compatibility" covers old data, wire and client shapes. It does not cover the installer stopping and replacing an installed 1.9.x program, which Decision 179 requires and which reads no old data. The owner may correct this.
+
+Relayed to the T04r lead (msg_54147a57cbeb) and the T05b lead (msg_e5fdc658ede9). For C5, the version-1 semantic_readiness header compatibility kept in the receipt is now a blocker. It goes into the one correction batch after the Grok review returns. T04d's brief will include a sweep for legacy-only code and scripts.
+The owner confirmed the coordinator's reading of Decision 180 ("Correct."): the installer still stops and replaces an installed 1.9.x program under Decision 179, without reading its data.
+
+**Hold release.** scripts/package-portable.py and scripts/tests/test_package_portable.py were released to T05b for correction r3 (msg_c9e6fb2c6305). Decision 180 removes the old launcher output, and the held packager fixtures failed nine cases at the new predecessor refusal. T04d has not started and T05a has landed, so no other writer holds them. T04d inherits them after T05b lands.
+
+**Owner question on test structure, open.** The owner asked: "Could more progress be made if we did fewer full test runs and had ever step of a phase coded and then one pair ran the tests and fixed bugs for that full phase?" The generation 5 coordinator recommended a hybrid: cheap gates at each step, and one full-suite stabilization pass per phase. It asked the owner to confirm. This is a test-structure change, so it waits for the owner's yes. The current per-slice rules stay until then.
+
+## Coordinator generation 6 (20 December 2026, about 10:17Z)
+
+Succession nonce 0b45bad9 is committed. Claude session b6af5d4e (Orca chat 5a69ffaf) replaced 753441c1, and Run run_b53355df7d27 is bound at consumer generation 6. The live workers are unchanged.
+
+**C5 review accepted.** The Grok review (T04/T04c/review/c5-review.md, 9BBBC69C…10BD7, hash verified) returned ACCEPT. It confirmed:
+- the removed features, crates and lock identities;
+- the deleted installer quiesce checks, with the 1.9.15 replacement-stop test kept;
+- the removed fixture leaf and batch constants;
+- the 16 remaining failures match the r4 table.
+
+It kept the version-1 semantic_readiness header root pending a wire decision. Decision 180 now supplies that decision. scripts/vector-engine-fixture/capture.rs goes to T04d.
+
+**C5 correction r1 dispatched** (follow-up ctx_8d24558a5fbc of the C5 lead, lead/c5-r1-task.md DE2C3990…CAEA). It does four things:
+- rebases onto 05edf4f56;
+- under Decision 180, drops the semantic_readiness header root, bumps the header schema and digest domain to /2, and regenerates consumers through their owners;
+- sweeps C5 scope for other compatibility (the airk-inference/1 descriptor domain, admit_inference_owner, the empty crate directory) and deletes version-1-only tests with reasons;
+- validates the changed code.
+
+The same Grok reviewer then reviews the delta, and the coordinator runs the full C5 validation on the shared target before landing.
+**T04r owns assist_rank_permit.** T04r asked who drops the obsolete assist_rank_permit field from CoveringTestsArgs in crates/airk-mcp/src/lib.rs (msg_37e9f497ea3b). The field is hidden, unused and unversioned. Decision 180: T04r deletes it, updates the settings test and adds one typed unknown-field refusal test (reply msg_1477ea02d8d0). C5 does not edit that file. T04r stays out of the two airk-mcp response test files that C5 r1 may edit.
+
+**Owner Decision 181: code the whole phase, then one pair tests it.** The owner answered the test-structure question: "Make all code changes for a phase, then test and debug? As long as each pair code compiles in the step, merge it, the have one pair test and debug that phase." It is recorded in decisions.md.
+- Each step lands, as a local signed-off commit, when it passes the compile gate: strict Clippy with `--all-targets`, the model-free pair and the i4_console example, any drift checks the step touched, check-repo, check-self-spawn and `git diff --check`.
+- Source reviews by non-authors continue, without test runs.
+- After the phase's code lands, one pair runs the checkpoint test set and repairs failures as one list.
+- This replaces the generation 5 per-slice rules ("no added failure against base", complete binaries per slice).
+
+Applied to the Foundation phase:
+- C5 r1 now runs the compile gate only (msg_f245f7d7fa00).
+- T05b r3 stops the timing diagnosis, freezes after the compile gate and hands its known failures to the repair list (msg_e1c02723f4ec).
+- T04r freezes its current repairs after the compile gate, then becomes the Foundation test-and-repair pair once C5 r1, T05b r3 and T04d have landed (msg_11f9a1692310).
+- T04d starts after C5 r1 lands. The 1.9.201 installer follows a clean phase pass.
+**Decision 181 trial and phase pushes.** Owner: "I want to try this for the next three phases in the plan and compare progress." Then: "Push after every phase."
+- Coordinator reading: the trial covers the rest of the Foundation phase, CLI and evidence (T06 to T11) and Applications and distribution (T12 to T14). The coordinator then compares them with the per-slice baseline and asks about T15 and T16.
+- Measures and the baseline are in docs/campaigns/trim/phase-trial.md: 11 code landings in about 28 hours.
+- After each phase passes, the coordinator pushes `feat/1.10-trim` to origin. Branch pushes start no CI. PRs, merges, tags and publishing still need authorization.
+**T05b r3 frozen** (ctx_a06385fef19e) under the Decision 181 compile gate. Files in T05/T05b/lead:
+- full correction-r3.patch B4696D55…631D, 51 paths;
+- delta 93315E2F…A903;
+- manifest A1C55AF0…7472;
+- receipt A3028FD4…77F4.
+
+The coordinator verified the hashes. The full patch applies cleanly to the main checkout at 05edf4f56. Before Decision 181 arrived, the lead's complete suites recorded:
+- libraries: 2,155 passed and 19 failed, out of 2,174;
+- integrations: 167 passed and 24 failed, out of 191.
+
+All 43 failures are mapped to base evidence. The profile_families timing case passed serially and in the full candidate suite. These results go to the Foundation repair pair as input. The lead left a stopped disposable I4 console fixture (.tmpCylmeu, 301,234,899 bytes, 25 files). The coordinator checked that it was owned by TYAI\tdotn with no foreign files and no referencing process, then removed it.
+
+The combined review of r2 and r3 went to the Grok reviewer (follow-up ctx_009569b44ae0, review/correction-r2r3-task.md), as a source review with no test runs.
+**C5 r1 frozen** (ctx_8d24558a5fbc) under the Decision 181 compile gate. Files in T04/T04c/lead:
+- full c5-r1.patch F2ED5653…C4DE, 70 paths from 05edf4f56;
+- delta 4EF57E5C…A63E;
+- manifest 1E3C43B6…0BAC;
+- receipt EF92C1D6…1B56.
+
+The coordinator verified the hashes. The full patch applies cleanly to the main checkout. It shares only the three generated admin-assets files with T05b r3, so whichever lands second regenerates them. The lead removed:
+- the version-1 header root, with /2 bumps;
+- the dead inference admission code.
+
+It left these for T04d:
+- the airk-retrieval `airk-inference/1` descriptor digest and the remote model reader;
+- both capture helpers;
+- the script references.
+
+The delta review went to the Grok C5 reviewer (follow-up ctx_2d779083b34b, review/c5-r1-review-task.md). The T04d brief is drafted (T04/T04d/lead/implementation-task.template.md). It starts on the C5 landing commit, in worktree trim-t04d-validation, with a fresh Sol lead and Antigravity review.
+**T04r candidate 1 frozen** (ctx_89e9306d7583) under the compile gate. Files in T04/T04r/lead:
+- candidate1.patch A8F9E2FC…00C3, 20 paths;
+- manifest DB1655DA…EFF4;
+- receipt 5AC09001…9FF1.
+
+The coordinator verified the hashes. The patch applies cleanly at 05edf4f56. It shares six airk-cli test files with C5 r1 and none with T05b r3, so it rebases onto the C5 commit before landing. The two held Help cases stay with T05b. The Antigravity review is follow-up ctx_e83bdaef201e (T04/T04r/review/candidate1-review-task.md), source-only. The lead left a stopped clipped-citation fixture (.tmpN38wad, 301,258,127 bytes, 23 files). The coordinator checked that it was owner-only with no referencing process, then removed it.
+**T05b r2 and r3 accepted and landed.** The Grok review (T05/T05b/review/correction-r2r3-review.md, CED7BABF…5189, hash verified) returned ACCEPT with no blocking finding. It confirmed:
+- the rebase keeps T05a and T04c;
+- Decision 180 removes the old launcher and `airk service setup`;
+- the Help expectations and sealed assets match their native owners.
+
+The lead's compile gate ran on the exact tree being landed, so the coordinator did not rebuild it. In the main checkout, the coordinator applied correction-r3.patch at 05edf4f56 and confirmed that all 51 paths match the manifest blobs. check-repo passed on 7,139 public files with 0 Help errors, and `git diff --check` was clean.
+
+Deferred:
+- known base failures and native Unix socket retirement, to the Foundation repair pair (T04r);
+- signed package journeys, to T14;
+- the installed `airk-state/2` replacement evidence against a real predecessor, to T04r at the phase checkpoint;
+- the two released packager paths, to T04d.
+
+Open coordinator item: detecting an already running portable copy from managed AIRK needs a discoverability contract. A recommendation goes to the owner before T14. It is not a Foundation blocker.
+
+C5 lands next. It now rebases onto this commit and regenerates the three shared admin-assets files.

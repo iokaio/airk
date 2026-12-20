@@ -10,6 +10,14 @@ use std::{path::Path, time::Duration};
 
 const STARTUP_HEALTH_RESPONSE: Duration = Duration::from_secs(60);
 
+#[derive(Clone, Copy)]
+enum Connection {
+    Standard,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Attested,
+    Observe,
+}
+
 pub async fn registry_busy_retry<F, Fut>(request: F) -> Result<ControlResponse>
 where
     F: FnMut() -> Fut,
@@ -67,11 +75,17 @@ pub async fn request_once(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
-    Ok(
-        request_once_inner(root, method, version, expected_instance, None, false, None)
-            .await?
-            .0,
+    Ok(request_once_inner(
+        root,
+        method,
+        version,
+        expected_instance,
+        None,
+        Connection::Standard,
+        None,
     )
+    .await?
+    .0)
 }
 
 /// A one-shot request confined to the caller's original monotonic deadline.
@@ -88,7 +102,7 @@ pub async fn request_once_before(
         version,
         expected_instance,
         Some(deadline),
-        false,
+        Connection::Standard,
         None,
     )
     .await?
@@ -108,7 +122,27 @@ pub async fn startup_health(
         version,
         None,
         deadline,
-        false,
+        Connection::Standard,
+        Some(STARTUP_HEALTH_RESPONSE),
+    )
+    .await?
+    .0)
+}
+
+/// Observe the existing control endpoint without creating a Unix socket directory
+/// or identity receipt for a service that has not started.
+pub async fn observe_health(
+    root: &Path,
+    version: &str,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<ControlResponse> {
+    Ok(request_once_inner(
+        root,
+        ControlMethod::Health,
+        version,
+        None,
+        deadline,
+        Connection::Observe,
         Some(STARTUP_HEALTH_RESPONSE),
     )
     .await?
@@ -122,8 +156,16 @@ pub async fn request_once_attested(
     method: ControlMethod,
     version: &str,
 ) -> Result<(ControlResponse, local_ipc::NativePeer)> {
-    let (response, peer) =
-        request_once_inner(root, method, version, None, None, true, None).await?;
+    let (response, peer) = request_once_inner(
+        root,
+        method,
+        version,
+        None,
+        None,
+        Connection::Attested,
+        None,
+    )
+    .await?;
     Ok((
         response,
         peer.context("native service witness unavailable")?,
@@ -192,7 +234,7 @@ async fn request_once_inner(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
     caller_deadline: Option<tokio::time::Instant>,
-    attest_peer: bool,
+    connection: Connection,
     response_override: Option<Duration>,
 ) -> Result<(ControlResponse, Option<local_ipc::NativePeer>)> {
     let response_deadline = response_override.unwrap_or_else(|| response_budget(&method));
@@ -204,8 +246,19 @@ async fn request_once_inner(
     );
     let response_budget = method.response_frame_budget();
     let request_budget = method.request_frame_budget();
-    let address = local_ipc::endpoint(root, "control")?;
-    let connect = local_ipc::connect(&address);
+    let observe = matches!(connection, Connection::Observe);
+    let address = if observe {
+        local_ipc::existing_endpoint(root, "control")?
+    } else {
+        local_ipc::endpoint(root, "control")?
+    };
+    let connect = async {
+        if observe {
+            local_ipc::connect_existing(&address).await
+        } else {
+            local_ipc::connect(&address).await
+        }
+    };
     let mut stream = if let Some(deadline) = original_deadline {
         tokio::time::timeout_at(
             deadline.min(tokio::time::Instant::now() + Duration::from_secs(5)),
@@ -216,9 +269,11 @@ async fn request_once_inner(
     } else {
         tokio::time::timeout(Duration::from_secs(5), connect).await??
     };
-    let peer = attest_peer
-        .then(|| local_ipc::server_peer(&stream))
-        .transpose()?;
+    let peer = match connection {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Connection::Attested => Some(local_ipc::server_peer(&stream)?),
+        _ => None,
+    };
     let request = ControlRequest {
         protocol: PROTOCOL_VERSION,
         expected_instance,

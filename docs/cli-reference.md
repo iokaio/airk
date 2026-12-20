@@ -123,7 +123,6 @@ For combined reads, `members[].allocation.deadline_ms` is the member’s share o
 - [`airk service requests retry`](#airk-service-requests-retry)
 - [`airk service restart`](#airk-service-restart)
 - [`airk service rpc`](#airk-service-rpc)
-- [`airk service setup`](#airk-service-setup)
 - [`airk service setup-receipt`](#airk-service-setup-receipt)
 - [`airk service shutdown`](#airk-service-shutdown)
 - [`airk service start`](#airk-service-start)
@@ -5270,7 +5269,6 @@ The AIRK service: start, stop, status, logs, requests and management
 Usage: airk service [OPTIONS] <COMMAND>
 
 Commands:
-  setup                  Register this extracted portable archive and start the service if kept data is adopted
   setup-receipt          Validate the native setup receipt for the current verified installation, without starting it
   start                  Start the installed service (the install record's verified airk) and wait until it is healthy
   stop                   Stop the service and wait until its process exits; a saved Stop keeps automatic starts off
@@ -6200,68 +6198,6 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
-```
-
-## airk service setup
-
-```text
-Register this extracted portable archive and start the service if kept data is adopted
-
-Usage: airk service setup [OPTIONS]
-
-Options:
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --portable
-
-
-      --program <PROGRAM>
-          Absolute archive root containing runtime/ and payload-inventory.json
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --resume <RESUME>
-          Reconcile the exact retained original portable operation; never creates a new request
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --skip-path-alias-check
-          Skip only CLI alias probing and record the opt-out in the setup receipt
-
-      --data <DATA>
-
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --state <STATE>
-
-
-      --cache <CACHE>
-
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --logs <LOGS>
-
-
-  -h, --help
-          Print help
 ```
 
 ## airk service setup-receipt

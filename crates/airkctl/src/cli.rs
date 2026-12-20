@@ -568,28 +568,6 @@ enum RequestsCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum ServiceCommand {
-    /// Register this extracted portable archive and start the service if kept data is adopted.
-    Setup {
-        #[arg(long, required_unless_present = "resume")]
-        portable: bool,
-        /// Absolute archive root containing runtime/ and payload-inventory.json.
-        #[arg(long, required_unless_present = "resume")]
-        program: Option<PathBuf>,
-        /// Reconcile the exact retained original portable operation; never creates a new request.
-        #[arg(long, conflicts_with_all = ["program", "data", "state", "cache", "logs", "skip_path_alias_check"])]
-        resume: Option<PathBuf>,
-        /// Skip only CLI alias probing and record the opt-out in the setup receipt.
-        #[arg(long)]
-        skip_path_alias_check: bool,
-        #[arg(long)]
-        data: Option<PathBuf>,
-        #[arg(long)]
-        state: Option<PathBuf>,
-        #[arg(long)]
-        cache: Option<PathBuf>,
-        #[arg(long)]
-        logs: Option<PathBuf>,
-    },
     /// Validate the native setup receipt for the current verified installation, without starting it.
     SetupReceipt,
     /// Start the installed service (the install record's verified airk) and wait until it is healthy.
@@ -3532,12 +3510,33 @@ fn read_logs(
 
 /// The service part of the status document for `control`.
 fn service_state(control: Option<&Path>) -> Result<crate::contract::ServiceState, ErrorLine> {
+    service_state_for(control, None)
+}
+
+fn service_state_for(
+    control: Option<&Path>,
+    portable_image: Option<airk_core::identity::Sha256Digest>,
+) -> Result<crate::contract::ServiceState, ErrorLine> {
     use crate::contract::ServiceState;
     let Some(control) = control else {
         return Ok(ServiceState::Unknown);
     };
-    let instance = match crate::service::request(control, ControlMethod::Health, VERSION) {
+    let health = if portable_image.is_some() {
+        crate::service::request_runtime()?
+            .block_on(airk_ipc::control::observe_health(control, VERSION, None))
+            .map_err(crate::service::request_error)
+    } else {
+        crate::service::request(control, ControlMethod::Health, VERSION)
+    };
+    let instance = match health {
         Ok(ControlResponse::Health { observation }) => {
+            if portable_image
+                .is_some_and(|digest| digest.to_string() != observation.executable_sha256)
+            {
+                return Ok(ServiceState::Incompatible {
+                    code: crate::portable::SERVICE_CONFLICT.into(),
+                });
+            }
             let instance = observation.instance;
             (
                 instance,
@@ -3602,30 +3601,81 @@ fn status_service(cx: &mut Context, selection: Selection, runtime_dir: Option<Pa
     )
 }
 
-fn doctor(cx: &mut Context, mut selection: Selection, index: Option<String>) -> u8 {
+fn doctor(
+    cx: &mut Context,
+    mut selection: Selection,
+    index: Option<String>,
+    portable: Option<&airk_ipc::portable::Package>,
+) -> u8 {
     use crate::contract::{STATUS_SCHEMA, ServiceState, ServiceStatus};
-    let (installation, control) = if let Some(explicit) = selection.control.take() {
-        let installation = Installation {
-            state: InstallationState::Unverified,
-            airk_version: None,
-            pair: None,
-            install_id: None,
+    let (installation, control) = if let Some(package) = portable {
+        let control = match crate::portable::existing_control(package) {
+            Ok(control) => control,
+            Err(error) => return fail(cx, &error),
         };
-        (installation, Some(explicit))
+        if cx.output == Output::Text {
+            let result = writeln!(
+                cx.io.stdout,
+                "Portable AIRK {VERSION}: {}\nPortable storage: {}",
+                package.program().display(),
+                package
+                    .control()
+                    .parent()
+                    .expect("package control has a storage root")
+                    .display()
+            );
+            let code = written(cx, result);
+            if code != 0 {
+                return code;
+            }
+        }
+        (
+            Installation {
+                state: InstallationState::NotFound,
+                airk_version: Some(VERSION.into()),
+                pair: Some(crate::contract::PairState::Exact),
+                install_id: None,
+            },
+            control,
+        )
+    } else if let Some(explicit) = selection.control.take() {
+        (
+            Installation {
+                state: InstallationState::Unverified,
+                airk_version: None,
+                pair: None,
+                install_id: None,
+            },
+            Some(explicit),
+        )
     } else {
         let discovery = crate::install::discover();
         let (installation, _) = installation_of(&discovery);
         let control = match discovery {
             crate::install::Discovery::Verified(verified) => {
+                if cx.output == Output::Text {
+                    let result = crate::install::write_shortcut(&verified, cx.io.stdout);
+                    let code = written(cx, result);
+                    if code != 0 {
+                        return code;
+                    }
+                }
                 Some(PathBuf::from(&verified.record.locations.state))
             }
             _ => None,
         };
         (installation, control)
     };
-    let service = match service_state(control.as_deref()) {
-        Ok(service) => service,
-        Err(line) => return fail(cx, &line),
+    let service = if portable.is_some() && control.is_none() {
+        ServiceState::NotRunning
+    } else {
+        match service_state_for(
+            control.as_deref(),
+            portable.map(airk_ipc::portable::Package::service_digest),
+        ) {
+            Ok(service) => service,
+            Err(line) => return fail(cx, &line),
+        }
     };
     let status = ServiceStatus {
         schema: STATUS_SCHEMA.into(),
@@ -3852,38 +3902,6 @@ fn record_error_service(
 
 fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -> u8 {
     let (runtime_dir, shutdown) = match action {
-        ServiceCommand::Setup {
-            portable: _,
-            program,
-            resume,
-            data,
-            state,
-            cache,
-            logs,
-            skip_path_alias_check,
-        } => {
-            return match crate::portable::setup(crate::portable::Options {
-                program,
-                resume,
-                data,
-                state,
-                cache,
-                logs,
-                skip_path_alias_check,
-            }) {
-                Ok((value, notice)) => {
-                    if cx.output == Output::Text
-                        && std::io::IsTerminal::is_terminal(&std::io::stdout())
-                        && let Some(notice) = notice
-                    {
-                        let result = write!(cx.io.stdout, "{notice}");
-                        return written(cx, result);
-                    }
-                    json_line(cx, &value)
-                }
-                Err(line) => fail(cx, &line),
-            };
-        }
         action @ (ServiceCommand::Register { .. }
         | ServiceCommand::PrepareRegistration
         | ServiceCommand::PrepareConfiguration { .. }
@@ -4080,6 +4098,42 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
     )
 }
 
+/// Open only through the selected control endpoint. An unavailable endpoint
+/// must fail here without discovery or automatic service admission.
+fn open_at(
+    cx: &mut Context,
+    control: &Path,
+    project: Option<airk_core::index_catalog::QueryProjectId>,
+    path: Option<String>,
+    page: AdminPage,
+) -> u8 {
+    let opened = if let Some(path) = path {
+        if project.is_some() {
+            return usage(cx, "--path cannot be combined with --project.");
+        }
+        crate::admin::endpoint(control, VERSION)
+            .and_then(|endpoint| crate::admin::open_path(control, &endpoint, &path))
+            .map(|()| None)
+    } else {
+        crate::admin::open(
+            control,
+            VERSION,
+            project,
+            page.page.as_deref(),
+            page.for_folder.as_deref(),
+            page.show_index.as_deref(),
+        )
+    };
+    match opened {
+        Ok(Some(address)) if matches!(cx.output, Output::Text) => {
+            let result = writeln!(cx.io.stdout, "Opened:\n{address}");
+            written(cx, result)
+        }
+        Ok(_) => 0,
+        Err(error) => fail(cx, &error),
+    }
+}
+
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
         Command::Open { path, page } => {
@@ -4087,31 +4141,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                 Ok(root) => root,
                 Err(code) => return code,
             };
-            let opened = if let Some(path) = path {
-                if selection.catalog_project.is_some() {
-                    return usage(cx, "--path cannot be combined with --project.");
-                }
-                crate::admin::endpoint(&root, VERSION)
-                    .and_then(|endpoint| crate::admin::open_path(&root, &endpoint, &path))
-                    .map(|()| None)
-            } else {
-                crate::admin::open(
-                    &root,
-                    VERSION,
-                    selection.catalog_project,
-                    page.page.as_deref(),
-                    page.for_folder.as_deref(),
-                    page.show_index.as_deref(),
-                )
-            };
-            match opened {
-                Ok(Some(address)) if matches!(cx.output, Output::Text) => {
-                    let result = writeln!(cx.io.stdout, "Opened:\n{address}");
-                    written(cx, result)
-                }
-                Ok(_) => 0,
-                Err(error) => fail(cx, &error),
-            }
+            open_at(cx, &root, selection.catalog_project, path, page)
         }
         Command::Rotate => {
             let root = match window_control(cx, &selection) {
@@ -4129,7 +4159,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             workbench::enter(cx, selection, launch, action)
         }
         Command::Version => version(cx),
-        Command::Doctor { index } => doctor(cx, selection, index),
+        Command::Doctor { index } => doctor(cx, selection, index, None),
         Command::Folder { action } => library::run_folder(cx, selection, action),
         Command::Service { action } => service(cx, selection, action),
         Command::Init => init(cx, selection),
@@ -4333,9 +4363,19 @@ pub fn run(arguments: Vec<OsString>, io: &mut Io) -> u8 {
     run_command_line(arguments, io, true)
 }
 
-fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -> u8 {
+fn run_command_line(mut arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -> u8 {
+    let portable = arguments
+        .get(1)
+        .is_some_and(|arg| arg == "--portable-launch");
+    if portable {
+        arguments.remove(1);
+    }
     let output = requested_output(arguments.get(1..).unwrap_or_default());
     let mut cx = Context { output, io };
+    if portable && matches!(arguments.get(1..), Some([])) {
+        let result = writeln!(cx.io.stdout, "Usage: rk <open|doctor|service stop>");
+        return written(&mut cx, result);
+    }
     let parsed = Cli::command()
         .try_get_matches_from(&arguments)
         .and_then(|mut matches| {
@@ -4383,6 +4423,18 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
     } else {
         Output::Text
     };
+    if portable {
+        if !native_owner {
+            return not_yet_served(&mut cx);
+        }
+        if root_explicit || collection_explicit {
+            return usage(
+                &mut cx,
+                "The package launcher selects its own runtime and storage.",
+            );
+        }
+        return run_portable(&mut cx, cli);
+    }
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     let cli = match portable_fixture::admit(cli, native_owner) {
         Ok(cli) => cli,
@@ -4455,6 +4507,77 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         );
     }
     dispatch(&mut cx, cli.command, selection)
+}
+
+fn run_portable(cx: &mut Context, cli: Cli) -> u8 {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if cli.fixture_i4_root.is_some() {
+        return usage(
+            cx,
+            "The package launcher does not select a managed fixture.",
+        );
+    }
+    if cli.service_runtime_dir.is_some()
+        || cli.service_project.is_some()
+        || cli.project.is_some()
+        || cli.data_dir.is_some()
+        || matches!(
+            &cli.command,
+            Command::Service {
+                action: ServiceCommand::Stop {
+                    runtime_dir: Some(_)
+                }
+            }
+        )
+    {
+        return usage(
+            cx,
+            "The package launcher selects its own runtime and storage.",
+        );
+    }
+    if !matches!(
+        &cli.command,
+        Command::Open { .. }
+            | Command::Doctor { .. }
+            | Command::Service {
+                action: ServiceCommand::Stop { .. }
+            }
+    ) {
+        return usage(
+            cx,
+            "Use the package launcher with open, doctor or service stop.",
+        );
+    }
+    let package = match crate::portable::extracted() {
+        Ok(package) => package,
+        Err(line) => return fail(cx, &line),
+    };
+    let selection = Selection {
+        control: Some(package.control()),
+        catalog_project: None,
+        project: None,
+        root: cli.root,
+        root_explicit: false,
+        data_dir: None,
+        collection: cli.collection,
+        collection_explicit: false,
+    };
+    match cli.command {
+        Command::Open { path, page } => {
+            if let Err(line) = crate::start::start_portable(&package, VERSION) {
+                return fail(cx, &line);
+            }
+            open_at(cx, &package.control(), None, path, page)
+        }
+        Command::Doctor { index } => doctor(cx, selection, index, Some(&package)),
+        Command::Service {
+            action: ServiceCommand::Stop { .. },
+        } => match crate::lifecycle::stop_portable(&package, VERSION) {
+            Ok(stopped) => print_compact(cx, &stopped.accepted),
+            Err(line) => fail(cx, &line),
+        },
+        _ => unreachable!("portable command is checked before package verification"),
+    }
 }
 
 mod case;

@@ -250,3 +250,45 @@ Decision 176 retired 1.9.x data compatibility, so no resume path is provided. Th
 - **Recovery.** Exact resume after admission reads only the active setup record and never replans silently.
 
 Applies to T05a and T05b. The signed witness is 1.9.15. Other releases and targets remain unverified until tested.
+## Decision 180 · No backward compatibility; remove unused code even if indexes must be rebuilt
+
+**Owner instruction, 20 December 2026:** "We need to forget about backwards compatibility and get rid of unused garbage even if that means an index has to be rebuilt." This extends Decision 176, which already requires every index to be rebuilt.
+
+- **No compatibility layers.** Trim keeps no version-1 or legacy acceptance paths for retired wire fields, headers, settings keys, saved configuration, client commands, aliases or stored formats. A retired field or shape is removed, not tolerated. Old clients get the current typed refusal or a parse error. Example: the version-1 `semantic_readiness` header compatibility retained in C5 is removed.
+- **Persisted and wire changes are authorized** when they only delete retired or unused fields, shapes or code paths. The affected shapes take a new version where they have one. Index formats may change; an existing index is rebuilt, never migrated.
+- **Unused code goes.** Code, tests, fixtures, features, dependencies, scripts and docs whose only purpose is compatibility with retired behavior or earlier releases are deleted. Tests that only prove legacy acceptance are deleted with a recorded reason. A test with a surviving purpose is updated.
+- **Still in force:**
+  - Decision 179's replacement of an installed 1.9.x program: the installer must still stop and replace it, keep the program location, use fresh storage and never read the old store;
+  - source protection and consent;
+  - installation recovery;
+  - the package matrix;
+  - the AGENTS.md evidence rule for deletions.
+
+  Old data is left in place, not reused.
+
+The owner confirmed on 20 December 2026 that the 1.9.x program replacement stays. Applies to C5, T04d, T04r, T05b and every later Trim slice.
+## Decision 181 · Code the whole phase first, then one pair tests and repairs it
+
+**Owner instruction, 20 December 2026**, answering the coordinator's proposal for fewer full test runs: "Make all code changes for a phase, then test and debug? As long as each pair code compiles in the step, merge it, the have one pair test and debug that phase."
+
+- **Each step lands when it compiles.** A pair's step must pass the compile gate:
+  - strict Clippy `--workspace --all-targets` with the model-free features, which builds the tests;
+  - the model-free `airk`/`airksvc` pair and the `i4_console` example;
+  - any generated-contract drift checks the step touched;
+  - check-repo, check-self-spawn and `git diff --check`.
+
+  Steps run no test binaries, and the coordinator runs no full validation before landing. The independent source review from AGENTS.md still applies, without test runs. Landing means a local signed-off commit on `feat/1.10-trim`; pushes stay forbidden.
+- **One pair tests and repairs the phase.** When every coding step of a phase has landed, one pair runs the phase's complete test set on the integrated head. That set is the phase checkpoint in docs/trim-plan.md, "Test and repair checkpoints". The pair fixes the failures as one repair list and lands the repairs.
+- **Where this replaces earlier rules.** It replaces these per-slice rules adopted in generation 5: "a slice lands only when it adds no test failure against its base" and complete affected test binaries per slice. Failures found or carried during a step go to the phase repair list.
+- **Unchanged:**
+  - identity and disk rules;
+  - one Cargo owner per target;
+  - reviews by non-authors;
+  - Decisions 176 to 180;
+  - private installer numbering;
+  - T17 and the pre-PR qualification gates.
+
+**Applied now** to the Foundation phase (T02 to T05, checkpoint .201). The remaining coding steps are C5 correction r1, T05b r3 and T04d. The T04r seat freezes the repairs it already has and then becomes the Foundation test-and-repair pair once T04d has landed. The 1.9.201 installer follows a clean phase pass.
+**Trial scope and pushes (owner, 20 December 2026).** "I want to try this for the next three phases in the plan and compare progress." Then: "Push after every phase."
+- **Trial phases.** Coordinator reading: the trial covers three phases. The first is the rest of the Foundation phase, checkpoint .201, which is already running under this decision. The others are CLI and evidence (T06 to T11, checkpoint T11) and Applications and distribution (T12 to T14, checkpoint T14). The coordinator then compares the trial phases with the per-slice baseline in docs/campaigns/trim/phase-trial.md and asks the owner whether to keep the approach for Agent access and guides (T15 to T16). The owner may correct this reading.
+- **Pushes.** After each phase passes its test-and-repair run, the coordinator pushes `feat/1.10-trim` to origin. The pushed commits are the reviewed, signed-off local ones. This replaces "no further pushes" for those phase pushes only. Pushing to this branch starts no CI; the workflows run on pushes to main and on pull requests. Opening a PR, merging, tagging and publishing still need explicit authorization.

@@ -95,107 +95,37 @@ def read_archive(archive, payload, executable, small_members):
 
 
 def instructions(version, target):
-    windows = target.endswith("windows-msvc")
-    mac = target.endswith("apple-darwin")
-    cli = "runtime/AIRK.app/Contents/MacOS/airk" if mac else "runtime/airk" + (".exe" if windows else "")
-    prefix = "& " if windows else ""
-    recovery = (f'\nTo resume a retained setup operation, use the matching verified CLI:\n'
-                f'{prefix}"{cli}" service setup --resume "<absolute retained operation-request.json>" --portable\n'
-                'Keep the original request unchanged. Do not add location overrides or use a PID as authority.\n') if tuple(map(int, version.split('.'))) >= (1, 8, 201) else ""
-    shortcut = ("\nPackage-local shortcut: .\\rk.cmd --help\n" if windows else "\nPackage-local shortcut: ./rk --help\n") if shortcuts.portable(version, target) else ""
-    extra = ""
-    if contract.portable_bundles_extension(version):
-        path = (f'  $env:Path = (Resolve-Path "{Path(cli).parent.as_posix()}").Path + ";" + $env:Path'
-                if windows else f'  export PATH="$PWD/{Path(cli).parent.as_posix()}:$PATH"')
-        login = ""
-        if windows or mac:
-            login = ('After starting AIRK, opt in to user login startup with the same CLI and\n'
-                     'service login install. Before removing or replacing AIRK, remove login startup\n'
-                     'with service login uninstall while the on-demand service is running.\n')
-        if mac:
-            login += "Approve the login item in macOS System Settings when prompted.\n"
-        extra = f"""
-To use airk by name in this shell session, run:
-{path}
-{login}
-Install the optional VS Code extension with:
-  code --install-extension "{extension_name(version)}"
-If code is unavailable, use Extensions: Install from VSIX in VS Code.
-
-To update, stop the service and expand the new archive into a fresh directory.
-Run its setup command with the new runtime path. If native setup requires
-predecessor removal, uninstall using the original route. Keep the prior files
-until native setup reports success. For releases through 1.9.0, follow native
-setup's clean reinstall instructions. Kept local data stays in its original
-folders. Choose empty locations for the new setup. To remove AIRK and its
-owned local data together, run
-service uninstall --yes --purge-indexes.
-
-If execution is refused, preserve the files and the OS error. On Windows,
-inspect the executable with Get-AuthenticodeSignature and Get-Item -Stream
-Zone.Identifier. For a policy refusal or macOS Gatekeeper block, use your
-organization's approved installation process. On Linux, confirm that the
-extraction path is on an executable mount.
-
-"""
-    uninstall = ('service uninstall --yes' if contract.portable_bundles_extension(version)
-                 else 'service uninstall')
-    uninstall_help = ('This command keeps local data, state, cache and logs. Your source files stay in place.'
-                      if contract.portable_bundles_extension(version)
-                      else 'Uninstall keeps index data by default. Review CLI help before explicitly purging.')
+    shortcuts.portable(version, target)
     archive_kind = "tar.gz" if contract.portable_artifact(version, target).endswith(".tar.gz") else "ZIP"
-    model_summary = ("The bundled embedding and Workbench reranking models work offline. Source documents remain read-only."
-                     if contract.portable_bundles_extension(version)
-                     else "The bundled embedding model works offline; source documents remain read-only.")
-    program_location = "<absolute extracted folder>" if contract.portable_bundles_extension(version) else "<absolute extracted folder>/runtime"
-    program_help = ("PROGRAM is the archive root containing the runtime folder and inventory."
-                    if contract.portable_bundles_extension(version)
-                    else "PROGRAM is the extracted runtime folder. The inventory is beside that folder.")
-    mac_locations = ""
-    if mac and tuple(map(int, version.split("."))) >= (1, 9, 0):
-        mac_locations = f"""Choosing locations on macOS
-
-Use the default data, state, cache and log locations, or give a physical
-path under your home folder or elsewhere. Use a physical path for the
-extracted archive as well.
-
-On macOS, /tmp, /var and /etc are system links. Write /private/tmp,
-/private/var or /private/etc in the path you give AIRK. Setup refuses
-locations that pass through a link.
-
-For an archive extracted to /private/tmp/AIRK, run this command.
-
-"/private/tmp/AIRK/{cli}" service setup --portable --program "/private/tmp/AIRK"
-
-"""
+    physical_path = ""
+    if target.endswith("apple-darwin"):
+        physical_path = ("Use a physical extraction path. On macOS, use /private/tmp rather than\n"
+                         "/tmp if you are working in the temporary directory.\n\n")
     return f"""AIRK {version} portable ({target})
 
-Extract the complete {archive_kind} into a private folder owned by your account. Keep every
-file together. You do not need VS Code, a developer toolchain or an installer.
-Use an absolute path for PROGRAM and quote paths containing spaces or Unicode.
-{program_help}
+Verify the download. Extract the complete {archive_kind} to a private,
+writable folder. Keep all the files together.
 
-{mac_locations}{prefix}"{cli}" service setup --portable --program "{program_location}"
-{prefix}"{cli}" service start
-{prefix}"{cli}" service status
-{prefix}"{cli}" --help
+{physical_path}Open a terminal in the extracted folder and start AIRK:
+  Windows (PowerShell): .\\rk.cmd open
+  Linux and macOS: ./rk open
 
-Setup verifies the runtime, signatures where supported, inventory and locations.
-It does not add PATH, login startup or certificate trust. Run the CLI by its full
-path. Optional --data, --state, --cache and --logs accept absolute private roots.
-{model_summary}
-Use CLI help for creating an index, indexing documents and evidence search.{shortcut}
+Approve each source folder separately in AIRK Management. AIRK reads your
+original files and keeps its indexes and settings under .airk-portable in
+the extracted folder. Starting this copy leaves PATH, login startup and
+editor registration alone.
 
-{prefix}"{cli}" service stop
-{prefix}"{cli}" {uninstall}
+Use the same launcher with doctor to check the package and service. If
+another AIRK copy is running, stop it from its own Diagnostics before
+opening this copy.
 
-{uninstall_help}
-Do not manually remove a running service or delete recovery receipts. If setup
-fails, retain its reported private operation and diagnostic paths. A stopped or
-damaged existing installation needs recovery; it is not permission to replace it.{recovery}
-{extra}Linux distributions must supply the documented system runtime libraries. OS
-signature checks may require the platform trust store. Internet is not needed for
-offline indexing once this complete verified package has been acquired.
+Before moving, replacing or removing this extraction, stop it:
+  Windows (PowerShell): .\\rk.cmd service stop
+  Linux and macOS: ./rk service stop
+
+If the operating system refuses execution, keep the files and the error.
+Use your organization's installation process to resolve a trust or policy
+refusal. On Linux, choose an extraction path on an executable mount.
 """
 
 
@@ -220,6 +150,7 @@ def package(native_dir, output, channel="stable", *, vsix_dir=None):
     version, target = receipt["version"], receipt["target"]
     if target not in contract.TARGETS or not contract.portable_required(version, channel):
         raise ValueError("Unsupported portable candidate")
+    shortcut_name, shortcut_bytes, shortcut_executable = shortcuts.portable(version, target)
     signed = target.endswith(("windows-msvc", "apple-darwin"))
     if receipt["signed_distribution"] is not signed or (signed and not isinstance(receipt["signing"], dict)):
         raise ValueError("Portable platform requires the reviewed native signing candidate")
@@ -235,16 +166,13 @@ def package(native_dir, output, channel="stable", *, vsix_dir=None):
     if (native_dir / "SHA256SUMS").read_text(encoding="utf-8") != expected_sums:
         raise ValueError("Native candidate checksum roster differs")
     images = images_for(target)
-    vsix = None
-    vsix_sha256 = None
-    if contract.portable_bundles_extension(version):
-        if vsix_dir is None:
-            raise ValueError("Current portable packages require the matching universal VSIX")
-        promoter = module("portable_vsix", "promote-vsix.py")
-        extension, vsix = promoter.verified_universal(Path(vsix_dir), receipt["commit"], version, receipt["tree"])
-        if extension["pre_release"] != (channel == "preview") or vsix.stat().st_size > (48 << 20):
-            raise ValueError("Portable VSIX channel or size differs")
-        vsix_sha256 = extension["archive_sha256"]
+    if vsix_dir is None:
+        raise ValueError("Trim portable packages require the matching universal VSIX")
+    promoter = module("portable_vsix", "promote-vsix.py")
+    extension, vsix = promoter.verified_universal(Path(vsix_dir), receipt["commit"], version, receipt["tree"])
+    if extension["pre_release"] != (channel == "preview") or vsix.stat().st_size > (48 << 20):
+        raise ValueError("Portable VSIX channel or size differs")
+    vsix_sha256 = extension["archive_sha256"]
     for name in receipt["payload"]:
         layouts.safe_name(name)
     native.verify_archive(archive, receipt["payload"], images)
@@ -269,44 +197,32 @@ def package(native_dir, output, channel="stable", *, vsix_dir=None):
         raise ValueError("Extracted canonical runtime differs")
     projected = native_paths(receipt)
     signing = inventory_signing(target)
-    current = contract.portable_bundles_extension(version)
-    if vsix is not None:
-        (stage / "extension").mkdir()
-        shutil.copyfile(vsix, stage / extension_name(version))
-        for name in LEGAL:
-            shutil.copyfile(runtime / name, stage / name)
+    (stage / "extension").mkdir()
+    shutil.copyfile(vsix, stage / extension_name(version))
+    for name in LEGAL:
+        shutil.copyfile(runtime / name, stage / name)
     text = instructions(version,target)
     (stage / "README.txt").write_text(text,encoding="utf-8",newline="\n")
     (stage / "manual.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>AIRK portable manual</title><main><h1>AIRK portable</h1><pre style="white-space:pre-wrap">'+html.escape(text)+'</pre></main></html>\n',encoding="utf-8",newline="\n")
-    shortcut = shortcuts.portable(version, target)
-    if shortcut is not None:
-        name, body, executable = shortcut
-        (stage / name).write_bytes(body)
-        (stage / name).chmod(0o755 if executable else 0o644)
-    inventory_path = stage / "payload-inventory.json"
-    if not current:
-        inventory = layouts.payload_inventory(runtime, version, receipt["admin_assets"], target,
-                                              dict(zip(("airk", "airkctl"), images)), signing)
-        inventory["channel"] = channel
-        inventory_path.write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8", newline="\n")
+    (stage / shortcut_name).write_bytes(shortcut_bytes)
+    (stage / shortcut_name).chmod(0o755 if shortcut_executable else 0o644)
     bound = native.inventory(stage)
     if {name: bound.get(path) for name, path in projected.items()} != receipt["payload"]:
         raise ValueError("Portable canonical native runtime bytes differ")
     embedded = {"schema": "airk-portable/1", "version": version, "target": target, "runtime_prefix": "runtime/",
                 "native_manifest_sha256": native.sha256(native_dir / "manifest.json"), "files": bound}
     (stage / "portable-manifest.json").write_text(json.dumps(embedded, indent=2) + "\n", encoding="utf-8", newline="\n")
-    if current:
-        inventory = layouts.payload_inventory(stage, version, receipt["admin_assets"], target,
-                                              dict(zip(("airk", "airkctl"), ("runtime/" + name for name in images))), signing)
-        inventory["channel"] = channel
-        inventory_path.write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8", newline="\n")
+    inventory = layouts.payload_inventory(stage, version, receipt["admin_assets"], target,
+                                          dict(zip(("airk", "airkctl"), ("runtime/" + name for name in images))), signing)
+    inventory["channel"] = channel
+    (stage / "payload-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8", newline="\n")
     payload = native.inventory(stage)
     publish = output / "publish"
     publish.mkdir()
     portable = publish / contract.portable_artifact(version,target)
     executable = {"runtime/" + name for name in images}
-    if shortcut is not None and shortcut[2]:
-        executable.add(shortcut[0])
+    if shortcut_executable:
+        executable.add(shortcut_name)
     if portable.name.endswith(".tar.gz"):
         write_tar(stage, portable, payload, executable)
     else:
@@ -324,8 +240,9 @@ def package(native_dir, output, channel="stable", *, vsix_dir=None):
 def verify(publish_dir, native_receipt, native_manifest_sha256, published=False, channel=None, *, vsix_sha256=None):
     """One portable format verifier, shared by release assembly and downloads."""
     import re
+    version, target = native_receipt["version"], native_receipt["target"]
+    shortcut_name, shortcut_bytes, shortcut_executable = shortcuts.portable(version, target)
     publish_dir=Path(publish_dir).resolve(strict=True)
-    version,target=native_receipt["version"],native_receipt["target"]
     archive=publish_dir / contract.portable_artifact(version,target)
     manifest=publish_dir / contract.portable_manifest(version,target)
     if not re.fullmatch(r"[a-f0-9]{64}",native_manifest_sha256):
@@ -349,21 +266,15 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
             or receipt["native_candidate_sha256"]!=native_manifest_sha256 or receipt["archive_sha256"]!=native.sha256(archive)):
         raise ValueError("Portable candidate identity differs")
     payload=receipt["payload"]
-    shortcut = shortcuts.portable(version, target)
     projected = native_paths(native_receipt)
-    current = contract.portable_bundles_extension(version)
-    expected_names = METADATA | set(projected.values())
-    if shortcut is not None:
-        expected_names.add(shortcut[0])
+    expected_names = METADATA | set(projected.values()) | LEGAL | {shortcut_name, extension_name(version)}
     if not isinstance(payload, dict):
         raise ValueError("Portable complete roster differs")
-    if contract.portable_bundles_extension(version):
-        expected_names |= LEGAL | {extension_name(version)}
-        if (not isinstance(vsix_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", vsix_sha256)
-                or payload.get(extension_name(version)) != vsix_sha256):
-            raise ValueError("Portable bundled VSIX differs from the verified universal VSIX")
-        if any(payload.get(name) != native_receipt["payload"].get(name) for name in LEGAL):
-            raise ValueError("Portable root legal files differ from the native candidate")
+    if (not isinstance(vsix_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", vsix_sha256)
+            or payload.get(extension_name(version)) != vsix_sha256):
+        raise ValueError("Portable bundled VSIX differs from the verified universal VSIX")
+    if any(payload.get(name) != native_receipt["payload"].get(name) for name in LEGAL):
+        raise ValueError("Portable root legal files differ from the native candidate")
     if set(payload)!=expected_names or len(payload)>native.MAX_PAYLOAD_FILES+9:
         raise ValueError("Portable complete roster differs")
     for name,digest in payload.items():
@@ -374,19 +285,16 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
         raise ValueError("Portable canonical native runtime differs")
     images = images_for(target)
     executable = {"runtime/" + name for name in images}
-    small_members = set(METADATA)
-    if shortcut is not None:
-        small_members.add(shortcut[0])
-        if shortcut[2]:
-            executable.add(shortcut[0])
-    sizes, metadata = read_archive(archive, payload, executable, small_members)
-    if shortcut is not None and metadata[shortcut[0]] != shortcut[1]:
+    if shortcut_executable:
+        executable.add(shortcut_name)
+    sizes, metadata = read_archive(archive, payload, executable, METADATA | {shortcut_name})
+    if metadata[shortcut_name] != shortcut_bytes:
         raise ValueError("Portable launcher differs from reviewed bytes")
     embedded = json.loads(metadata["portable-manifest.json"])
     if embedded != {"schema":"airk-portable/1", "version":version, "target":target, "runtime_prefix":"runtime/",
                     "native_manifest_sha256":native_manifest_sha256,
                     "files": {name: digest for name, digest in payload.items()
-                              if name != "portable-manifest.json" and not (current and name == "payload-inventory.json")}}:
+                              if name not in {"portable-manifest.json", "payload-inventory.json"}}}:
         raise ValueError("Portable embedded manifest differs")
     text = instructions(version, target)
     expected_html = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
@@ -395,13 +303,9 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
     if metadata["README.txt"] != text.encode("utf-8") or metadata["manual.html"] != expected_html.encode("utf-8"):
         raise ValueError("Portable manual differs from reviewed instructions")
     inventory = json.loads(metadata["payload-inventory.json"])
-    if current:
-        file_rows = {name: {"sha256": digest, "bytes": sizes[name]} for name, digest in payload.items()
-                     if name != "payload-inventory.json"}
-        images = tuple("runtime/" + name for name in images)
-    else:
-        file_rows = {name: {"sha256": digest, "bytes": sizes[projected[name]]}
-                     for name, digest in native_receipt["payload"].items()}
+    file_rows = {name: {"sha256": digest, "bytes": sizes[name]} for name, digest in payload.items()
+                 if name != "payload-inventory.json"}
+    images = tuple("runtime/" + name for name in images)
     expected_inventory = {"schema":layouts.INVENTORY_SCHEMA, "version":version,
                           "channel":channel or inventory.get("channel"), "target":target,
                           "executables":dict(zip(("airk", "airkctl"), images)), "files":file_rows,

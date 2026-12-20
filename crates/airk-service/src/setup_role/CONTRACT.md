@@ -1091,7 +1091,7 @@ does not admit an operation, reserve a name, create an intent or change the
 installation. No-alias needs no probe.
 
 Native Rust owns strict serde JSON serialization of these private alias
-records. Portable setup binds its explicit opt-out through the I4 option below.
+records. Trim's portable launcher has no managed alias selection or probe.
 - cli-alias-intent.json beside the original request: airk-cli-alias-intent/1,
   original operation SHA256, selected alias or null, original PATH, its absolute
   lookup directory and Windows extension snapshot. Unix seals this create-only
@@ -1100,7 +1100,9 @@ records. Portable setup binds its explicit opt-out through the I4 option below.
   recovery reopen it and refuse selection overrides. Relative/empty PATH entries
   retain the original lookup directory. Legacy requests without an intent select
   no new alias. Final publication rechecks the saved choice and refuses a changed
-  collision set rather than choosing another name.
+  collision set rather than choosing another name. On automatic repair or upgrade,
+  an existing verified custom choice or explicit no-alias choice is retained.
+  A new conflict with the retained name requires review.
 - cli-alias-owner.json in the program directory: airk-cli-alias-owner/1,
   install_id, alias, exact launcher_path, canonical target and launcher SHA256.
 - cli-alias-note-owner.json in the program directory: airk-cli-alias-note/1,
@@ -1172,14 +1174,10 @@ and a `cli_alias_path_skipped` reason. AliasProbe keeps its existing scalar
 output and remains a preview. Older intents without this map decode with
 an empty map.
 
-A new `airk service setup --portable --skip-path-alias-check` operation,
-including an upgrade of an existing portable installation, binds the
-opt-out to the original private operation and records
-`cli_alias_path_check_skipped` in the main receipt. Portable setup offers
-no installed alias by default. An explicit opt-out disables the alias
-probe for that operation and leaves the ordinary plan, payload, custody,
-compatibility, and recovery checks in force. Resume uses the original
-choice.
+Trim portable startup uses `.\rk.cmd open` on Windows or `./rk open` on Unix
+from the extracted folder. It uses the package's own launcher and performs
+no PATH scan or managed alias selection. No native setup transaction is
+created. Approve each source folder separately in AIRK Management.
 
 The signed Windows installer accepts `/SKIPPATHALIASCHECK` for a new
 placing operation, including a silent upgrade. Inno writes the same I4
@@ -1191,7 +1189,25 @@ and leaves existing alias files alone during an in-place upgrade. Current
 ownership, compatibility, payload, root, and recovery checks still apply.
 Resume reads the original request and refuses a new opt-out switch.
 
-## Decision 75 · Portable archive root
+## Direct portable startup in Trim
+
+Trim's package launcher uses its extracted pair and package-private storage.
+The detached role verifies those inputs before starting the normal resident
+and its first-start catalog. Portable runs publish no setup record, placement
+transaction, managed pointer, PATH choice or OS login registration. The
+portable command to launch is `rk open`; approval of a folder is a separate
+native catalog operation. Use the extracted `rk doctor` and `rk service stop`
+to inspect and stop that copy.
+
+Decision 179 governs a managed replacement of 1.9.x. Setup keeps the verified
+program location and derives fresh data, state, cache and logs from the
+retained install ID. It verifies the predecessor's program metadata and
+custody separately. Previous indexes and approvals stay in their original
+storage. A fresh folder review and indexing operation creates each new
+publication. Repair of a Trim installation keeps the reviewed Trim roots.
+[Decision 179](../../../../docs/campaigns/workbench-v2/decisions.md#decision-179--fresh-managed-storage-when-replacing-19x)
+
+## Decision 75 · Predecessor portable archive root
 
 **5 December 2026.** Decision 75 gives portable setup one I4 program root
 for the extracted archive and its complete inventory. This places the

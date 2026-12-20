@@ -229,8 +229,6 @@ fn online_command_families_enter_admission_while_observation_roster_does_not() {
         vec!["service", "logs", "--all"],
         vec!["service", "login", "status"],
         vec!["service", "setup-receipt"],
-        vec!["service", "setup", "--portable", "--program", control_text],
-        vec!["service", "setup", "--resume", control_text],
     ] {
         let observed = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
         let log = observed.clone();

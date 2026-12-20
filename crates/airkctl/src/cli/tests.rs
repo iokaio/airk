@@ -3,6 +3,84 @@ use super::*;
 
 mod named_commands;
 
+#[cfg(windows)]
+#[test]
+fn portable_open_with_a_missing_endpoint_never_uses_a_verified_managed_pair() -> anyhow::Result<()>
+{
+    use crate::install::{
+        self, Discovery,
+        tests::{accept, managed_windows_fixture},
+    };
+
+    let client = std::fs::read(std::env::current_exe()?)?;
+    let managed = managed_windows_fixture(VERSION, &client);
+    drop(client);
+    let Discovery::Verified(verified) = install::read(&managed.pointer, accept) else {
+        panic!("expected a verified managed record");
+    };
+    assert!(pair_exact(&verified.record));
+    let service_bytes = std::fs::read(&verified.airk)?;
+    let pointer_bytes = std::fs::read(&managed.pointer)?;
+    let extract = airk_ipc::test_support::PrivateTempDir::new()?;
+    let control = extract.path().join(".airk-portable/control");
+    std::fs::create_dir_all(&control)?;
+    let managed_control = PathBuf::from(&verified.record.locations.state);
+
+    // This is the post-start open path. Losing the portable endpoint must not
+    // discover or launch the otherwise matching managed pair.
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        io: &mut io,
+    };
+    let pointer = managed.pointer.clone();
+    let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = attempts.clone();
+    let code = install::with_fixture_discovery(
+        move || {
+            observed.set(observed.get() + 1);
+            install::read(&pointer, accept)
+        },
+        || {
+            let probe = crate::service::request(&control, ControlMethod::Health, VERSION);
+            let Err(line) = probe else {
+                panic!("the portable control endpoint is missing");
+            };
+            assert_eq!(line.class, ExitClass::ServiceMissing);
+            open_at(
+                &mut cx,
+                &control,
+                None,
+                None,
+                AdminPage {
+                    page: None,
+                    for_folder: None,
+                    show_index: None,
+                },
+            )
+        },
+    );
+    assert_eq!(code, 3);
+    let error: Value = serde_json::from_slice(&stderr)?;
+    assert_eq!(error["code"], "service_unavailable");
+    assert!(stdout.is_empty());
+    assert_eq!(attempts.get(), 0);
+    assert!(control.read_dir()?.next().is_none());
+    assert!(!managed_control.exists());
+    assert_eq!(std::fs::read(verified.airk)?, service_bytes);
+    assert_eq!(std::fs::read(managed.pointer)?, pointer_bytes);
+    Ok(())
+}
+
 #[test]
 fn trim_folder_add_parses_preview_without_implying_approval() {
     let parsed = Cli::try_parse_from(["airk", "folder", "add", "Project Files", "--name", "Work"])
@@ -936,82 +1014,63 @@ fn u110_connect_and_scope_default_arguments_parse() {
 }
 
 #[test]
-fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_overrides() {
-    assert!(
-        Cli::try_parse_from([
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json"
-        ])
-        .is_ok()
-    );
+fn portable_launcher_refuses_managed_actions_and_control_overrides_before_discovery() {
     for args in [
-        vec![
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--pid",
-            "1234",
-        ],
-        vec![
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--program",
+        [
+            "--portable-launch",
+            "open",
+            "--service-runtime-dir",
             "/other",
-        ],
-        vec![
-            "airk",
+        ]
+        .as_slice(),
+        [
+            "--portable-launch",
             "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--data",
+            "stop",
+            "--runtime-dir",
             "/other",
-        ],
+        ]
+        .as_slice(),
+        ["--portable-launch", "service", "uninstall", "--yes"].as_slice(),
+        [
+            "--portable-launch",
+            "folder",
+            "approve",
+            "--draft-file",
+            "/other",
+        ]
+        .as_slice(),
     ] {
-        assert!(Cli::try_parse_from(args).is_err());
+        let (code, stdout, _) =
+            run_line_with_discovery(args, || panic!("portable CLI used managed discovery"));
+        assert_eq!(code, ExitClass::Usage.code(), "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}");
     }
 }
 
 #[test]
-fn portable_setup_records_explicit_alias_opt_out_only_on_a_fresh_request() {
-    let cli = Cli::try_parse_from([
-        "airk",
-        "service",
-        "setup",
-        "--portable",
-        "--program",
-        "/private/program",
-        "--skip-path-alias-check",
-    ])
-    .unwrap();
-    assert!(matches!(
-        cli.command,
-        Command::Service {
-            action: ServiceCommand::Setup {
-                skip_path_alias_check: true,
-                ..
-            }
-        }
-    ));
-    assert!(
-        Cli::try_parse_from([
+fn retired_portable_setup_commands_are_refused() {
+    for args in [
+        [
+            "airk",
+            "service",
+            "setup",
+            "--portable",
+            "--program",
+            "/private/package",
+        ]
+        .as_slice(),
+        [
             "airk",
             "service",
             "setup",
             "--resume",
             "/private/original.json",
-            "--skip-path-alias-check",
-        ])
-        .is_err()
-    );
+        ]
+        .as_slice(),
+    ] {
+        assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+    }
 }
 
 #[test]

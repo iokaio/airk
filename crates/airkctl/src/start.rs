@@ -244,8 +244,13 @@ impl Launched {
 
 /// Start `airk` detached as the private role; it inherits no handles and no
 /// terminal (`airk_process::detached`, U84).
-fn launch(airk: &Path, control: &Path, nonce: Incarnation) -> Result<Launched, ErrorLine> {
-    let arguments: Vec<std::ffi::OsString> = vec![
+fn launch(
+    airk: &Path,
+    control: &Path,
+    nonce: Incarnation,
+    portable: bool,
+) -> Result<Launched, ErrorLine> {
+    let mut arguments: Vec<std::ffi::OsString> = vec![
         "__airk_role".into(),
         "service-detached".into(),
         "--runtime-dir".into(),
@@ -253,8 +258,13 @@ fn launch(airk: &Path, control: &Path, nonce: Incarnation) -> Result<Launched, E
         "--start-request".into(),
         nonce.to_string().into(),
     ];
+    if portable {
+        arguments.push("--portable".into());
+    }
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    let child = {
+    let child = if portable {
+        airk_process::detached::spawn_detached(airk, &arguments)
+    } else {
         let root = crate::install::runtime_fixture_root(control)
             .map_err(|error| failed(format!("{error:#}")))?;
         let mut arguments = arguments;
@@ -297,9 +307,88 @@ pub fn start_with(
     version: &str,
     mode: StartMode,
 ) -> Result<Started, ErrorLine> {
+    start_target(airk, control, version, mode, None)
+}
+
+pub(crate) fn start_portable(
+    package: &airk_ipc::portable::Package,
+    version: &str,
+) -> Result<Started, ErrorLine> {
+    check_managed_for_portable()?;
+    package
+        .prepare_storage()
+        .map_err(|error| failed(format!("{error:#}")))?;
+    let _transition = package
+        .lock_transition()
+        .map_err(|error| failed(format!("{error:#}")))?;
+    let outcome = start_target(
+        package.service(),
+        &package.control(),
+        version,
+        StartMode::Explicit,
+        Some(package),
+    );
+    if outcome.is_err() {
+        check_managed_for_portable()?;
+    }
+    outcome
+}
+
+/// A verified managed installation is used only to observe its own endpoint.
+fn check_managed_for_portable() -> Result<(), ErrorLine> {
+    let crate::install::Discovery::Verified(installation) = crate::install::discover() else {
+        return Ok(());
+    };
+    let runtime = crate::service::request_runtime()?;
+    match runtime.block_on(airk_ipc::portable::managed_service_conflict(&installation)) {
+        Some(message) => Err(portable_conflict(&message)),
+        None => Ok(()),
+    }
+}
+
+fn portable_conflict(message: &str) -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::IncompatiblePair,
+        crate::portable::SERVICE_CONFLICT,
+        false,
+        message,
+    )
+}
+
+async fn matching_health(
+    control: &Path,
+    version: &str,
+    deadline: Option<Instant>,
+    portable: Option<&airk_ipc::portable::Package>,
+) -> Result<Option<ControlResponse>, ErrorLine> {
+    let response = if portable.is_some() {
+        health_reply(
+            airk_ipc::control::observe_health(control, version, deadline).await,
+            deadline.is_some(),
+        )?
+    } else {
+        health(control, version, deadline).await?
+    };
+    if let (Some(package), Some(ControlResponse::Health { observation })) = (portable, &response)
+        && package.service_digest().to_string() != observation.executable_sha256
+    {
+        return Err(portable_conflict(
+            "The package control endpoint belongs to another AIRK image.",
+        ));
+    }
+    Ok(response)
+}
+
+fn start_target(
+    airk: &Path,
+    control: &Path,
+    version: &str,
+    mode: StartMode,
+    portable: Option<&airk_ipc::portable::Package>,
+) -> Result<Started, ErrorLine> {
     let runtime = crate::service::request_runtime()?;
     // A preflight read timeout is a failure and never permits launch.
-    if let Some(health) = runtime.block_on(health(control, version, None))? {
+    if let Some(health) = runtime.block_on(matching_health(control, version, None, portable))? {
         return Ok(Started {
             health,
             started: false,
@@ -309,7 +398,7 @@ pub fn start_with(
     getrandom::fill(&mut nonce).map_err(|error| failed(format!("start nonce: {error}")))?;
     let nonce = Incarnation::from_bytes(nonce);
     let request = write_request(control, nonce, now_unix_ms(), mode)?;
-    let mut launched = match launch(airk, control, nonce) {
+    let mut launched = match launch(airk, control, nonce, portable.is_some()) {
         Ok(launched) => launched,
         Err(line) => {
             let _ = std::fs::remove_file(&request);
@@ -319,10 +408,13 @@ pub fn start_with(
     let deadline = Instant::now() + READINESS;
     let outcome = runtime.block_on(wait_for_health(
         deadline,
-        |until| health(control, version, Some(until)),
+        |until| matching_health(control, version, Some(until), portable),
         || {
             if let Some(status) = launched.exited() {
-                let pointer = crate::install::pointer_path().ok();
+                let pointer = portable
+                    .is_none()
+                    .then(|| crate::install::pointer_path().ok())
+                    .flatten();
                 return Err(exited(&status, mode, pointer.as_deref(), control));
             }
             Ok(())

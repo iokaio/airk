@@ -121,10 +121,6 @@ STARTS = {
         "external: resolved Git outside the target/current worktrees, no shell, "
         "five-second bounded rev-parse/ls-files/check-ignore observations only; "
         "GIT_ overrides refuse, fsmonitor and optional locks disabled (config CONTRACT)",
-    ("crates/airkctl/src/portable.rs", "invoke_plan"):
-        "one-shot: full C7/C10/inventory-verified candidate airksvc private setup --plan "
-        "with the original private request, awaited under its bounded operation "
-        "lifetime; read-only review, not admitted Complete (I2 portable contract)",
     ("crates/airkctl/src/uninstall.rs", "admit_removal"):
         "one-shot: retained verified recovery airksvc private --admit-removal, bounded "
         "and awaited; exact original operation/I4 Active owner must be observed "
@@ -179,9 +175,10 @@ STARTS = {
         "one-shot: `airk service record-error` while the service is down (U75) runs the "
         "install record's verified `airksvc` as the private `record-error` role and awaits it",
     ("crates/airkctl/src/start.rs", "launch"):
-        "service: `airk service start` (split 3b.1d) starts the install record's verified "
-        "`airksvc` as the private `service-detached` role, admitted by a single-use owner-private "
-        "start request; the single-instance lease refuses a second resident",
+        "service: managed start or the extracted package launcher starts its verified "
+        "`airksvc` as the private `service-detached` role. The package role verifies both "
+        "images and the private control path before it consumes the single-use request. "
+        "The single-instance lease refuses a second resident on the same control root.",
     ("crates/airk-process/src/child_group.rs", "spawn"):
         "primitive: Unix owned process group start",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded"):

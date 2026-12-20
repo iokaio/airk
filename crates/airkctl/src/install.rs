@@ -34,27 +34,31 @@ pub fn platform_signature(
     signing: &Signing,
     executables: &[&Path],
 ) -> Result<(), (String, String)> {
-    airk_process::signature::verify(claim(signing), executables)
-        .map(|_| ())
-        .map_err(|refusal| (refusal.code.to_owned(), refusal.message))
+    airk_ipc::portable::verify_signature(signing, executables)
 }
 
-/// The record's signing as the shared check reads it.
-fn claim(signing: &Signing) -> airk_process::signature::Claim<'_> {
-    use airk_process::signature::Claim;
-    match signing {
-        Signing::Windows {
-            publisher,
-            identity_eku,
-        } => Claim::Windows {
-            publisher,
-            identity_eku,
-        },
-        Signing::Macos { team_id } => Claim::Macos { team_id },
-        Signing::Linux { signed, integrity } => Claim::Linux {
-            signed: *signed,
-            integrity,
-        },
+pub(crate) fn write_shortcut(
+    installation: &Verified,
+    output: &mut dyn std::io::Write,
+) -> std::io::Result<()> {
+    use airk_ipc::install_shortcut::{self, Observation};
+    writeln!(output, "CLI: {}", installation.airkctl.display())?;
+    match install_shortcut::observe(installation) {
+        Ok(Observation::Selected(selected)) => {
+            writeln!(
+                output,
+                "Shortcut: {} ({})",
+                selected.alias,
+                selected.launcher_path.display()
+            )?;
+            writeln!(
+                output,
+                "Use the shortcut's full path or put its directory before conflicting commands on PATH."
+            )
+        }
+        Ok(Observation::None) => writeln!(output, "Shortcut: none"),
+        Ok(Observation::NoReceipt) => writeln!(output, "Shortcut: no recorded selection"),
+        Err(error) => writeln!(output, "Shortcut verification failed: {error:#}"),
     }
 }
 
@@ -171,7 +175,7 @@ pub(crate) fn runtime_fixture_root(control: &Path) -> anyhow::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[test]

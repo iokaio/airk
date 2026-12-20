@@ -134,6 +134,14 @@ impl std::fmt::Display for PeerRejected {
 impl std::error::Error for PeerRejected {}
 
 pub fn endpoint(root: &Path, role: &str) -> Result<String> {
+    endpoint_address(root, role, true)
+}
+
+pub(crate) fn existing_endpoint(root: &Path, role: &str) -> Result<String> {
+    endpoint_address(root, role, false)
+}
+
+fn endpoint_address(root: &Path, role: &str, create: bool) -> Result<String> {
     ensure!(
         !role.is_empty()
             && role.len() <= 64
@@ -143,6 +151,7 @@ pub fn endpoint(root: &Path, role: &str) -> Result<String> {
     let root = root.canonicalize()?;
     #[cfg(windows)]
     {
+        let _ = create;
         let mut hash = Sha256::new();
         hash.update(current_user()?.as_bytes());
         hash.update(root.as_os_str().as_encoded_bytes());
@@ -152,7 +161,7 @@ pub fn endpoint(root: &Path, role: &str) -> Result<String> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let path = unix_socket_root(&root)?.join(format!("{role}.sock"));
+        let path = unix_socket_root(&root, create)?.join(format!("{role}.sock"));
         ensure!(
             path.as_os_str().as_bytes().len() <= 100,
             "native socket path exceeds portable bound"
@@ -165,7 +174,7 @@ pub fn endpoint(root: &Path, role: &str) -> Result<String> {
 }
 
 #[cfg(unix)]
-fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
+fn unix_socket_root(root: &Path, create: bool) -> Result<std::path::PathBuf> {
     use std::io::{Read, Write};
     let mut hash = Sha256::new();
     hash.update(current_user()?.as_bytes());
@@ -174,7 +183,7 @@ fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
     let identity = format!("{:x}", hash.finalize());
     let base = if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
         let xdg = std::path::PathBuf::from(xdg);
-        if xdg.is_absolute() && xdg.exists() && prepare_root(&xdg).is_ok() {
+        if xdg.is_absolute() && require_existing_root(&xdg).is_ok() {
             xdg
         } else {
             std::path::PathBuf::from("/tmp")
@@ -189,9 +198,14 @@ fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
     } else {
         std::path::PathBuf::from("/tmp").join(format!("ak-{}", &identity[..16]))
     };
-    prepare_root(&directory)?;
+    if create {
+        prepare_root(&directory)?;
+    } else {
+        std::fs::symlink_metadata(&directory)?;
+        require_existing_root(&directory)?;
+    }
     let receipt = directory.join("identity");
-    if !receipt.try_exists()? {
+    if create && !receipt.try_exists()? {
         let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
         temporary.write_all(identity.as_bytes())?;
         temporary.as_file().sync_all()?;
@@ -219,6 +233,27 @@ fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
         "socket namespace belongs to another runtime"
     );
     Ok(directory)
+}
+
+pub(crate) async fn connect_existing(address: &str) -> Result<Stream> {
+    #[cfg(windows)]
+    {
+        connect(address).await
+    }
+    #[cfg(unix)]
+    {
+        let parent = Path::new(address)
+            .parent()
+            .context("socket parent missing")?;
+        std::fs::symlink_metadata(parent)?;
+        require_existing_root(parent)?;
+        let stream = Stream::connect(address).await?;
+        ensure!(
+            stream.peer_cred()?.uid().to_string() == current_user()?,
+            "foreign native server"
+        );
+        Ok(stream)
+    }
 }
 
 /// Only the elected service owner may replace its fixed stale control socket; the
@@ -252,7 +287,7 @@ pub fn prepare_control_endpoint(root: &Path) -> Result<()> {
 pub fn cleanup_predecessor_endpoints(root: &Path) -> Result<bool> {
     #[cfg(unix)]
     {
-        let directory = unix_socket_root(&root.canonicalize()?)?;
+        let directory = unix_socket_root(&root.canonicalize()?, true)?;
         let mut removed = 0;
         for (count, entry) in std::fs::read_dir(directory)?.enumerate() {
             ensure!(
@@ -296,7 +331,8 @@ fn predecessor_child_role(role: &str) -> bool {
 
 /// Retire only the receipt-bound namespace after the old service/children exit.
 /// Unknown entries remain explicit blockers rather than becoming a deletion scope.
-/// The caller passes the root of the service lease it holds.
+/// The caller holds the service lease or the extracted package's transition
+/// lock after its verified resident and children have exited.
 pub fn retire_endpoint_namespace(root: &Path) -> Result<bool> {
     if !cleanup_predecessor_endpoints(root)? {
         return Ok(false);
@@ -304,7 +340,7 @@ pub fn retire_endpoint_namespace(root: &Path) -> Result<bool> {
     prepare_control_endpoint(root)?;
     #[cfg(unix)]
     {
-        let directory = unix_socket_root(&root.canonicalize()?)?;
+        let directory = unix_socket_root(&root.canonicalize()?, true)?;
         let entries = std::fs::read_dir(&directory)?
             .take(2)
             .collect::<std::io::Result<Vec<_>>>()?;
@@ -474,6 +510,40 @@ pub fn create_private_file_at(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn existing_endpoint_requires_the_existing_namespace_receipt() -> anyhow::Result<()> {
+        use std::io::ErrorKind;
+        let root = crate::test_support::PrivateTempDir::new()?;
+        let control = root.path().join("managed");
+        super::prepare_root(&control)?;
+
+        let missing = super::existing_endpoint(&control, "control").unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        let address = super::endpoint(&control, "control")?;
+        let socket = std::path::Path::new(&address);
+        let receipt = socket.parent().unwrap().join("identity");
+        assert_eq!(super::existing_endpoint(&control, "control")?, address);
+        std::fs::remove_file(&receipt)?;
+        let missing = super::existing_endpoint(&control, "control").unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        assert!(!receipt.exists());
+        std::fs::remove_dir(socket.parent().unwrap())?;
+        let missing = super::connect_existing(&address).await.err().unwrap();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        assert!(!socket.parent().unwrap().exists());
+        Ok(())
+    }
+
     use super::*;
 
     #[test]

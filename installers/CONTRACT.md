@@ -14,11 +14,38 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 
 ## Portable packages
 
+Extract the archive into a private writable folder. Start Trim from that folder
+with `.\rk.cmd open` on Windows or `./rk open` on Unix. The package launcher
+selects its own verified native pair, the archive's private storage and the
+explicit service entry. The archive records no managed registration and the
+launcher makes no permanent PATH, shortcut, login or editor changes. Use the
+same launcher with `doctor` to inspect the selected copy and `service stop`
+to stop it before moving or retiring the folder. Approve source folders in the
+native review after startup.
+
+Verification uses the existing C7 metadata, outer payload inventory and
+platform signature or integrity check. The package's `.airk-portable/`
+directory holds private indexes, control state, cache and logs apart from
+payload files. The service verifies the package independently of the launcher.
+A verified running managed service produces stop guidance. Package startup
+uses its own data and the I4 managed pointer supplies no portable storage.
+
+On Unix, the sole AIRK runtime location outside the extraction is the existing
+short `ak-<hash>` socket directory in `XDG_RUNTIME_DIR` or `/tmp`. It holds
+the endpoint and its user-and-control-root identity receipt. The package
+launcher retires that directory after `rk service stop` confirms shutdown.
+All other portable runtime state stays under `.airk-portable/`.
+
+### 1.9.x predecessor package contract
+
+The following setup operation describes the predecessor packages. Trim
+retires portable setup, repair and resume through that command. T14 owns
+ZIP packaging for every supported target.
+
 Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
 `runtime/` contains the canonical C7 files, including the service executable
-with both embedded models. The root manual shows
-`airk service setup --portable --program <absolute archive root>`,
-on-demand startup, replacement, removal and optional VS Code extension
+with both embedded models. The 1.9.x manual covered the registration
+transaction, replacement, removal and optional VS Code extension
 installation. The portable manifest binds the archive files, including the
 exact release VSIX. The I4 payload inventory binds that manifest and every
 placed file. The release candidate manifest binds both receipts. The CLI
@@ -31,14 +58,12 @@ On macOS the app signature covers that executable. Windows Authenticode covers
 the service, client, uninstaller and installer.
 The catalogs pin the embedded model inputs by length and SHA-256.
 
-A new portable setup operation accepts `--skip-path-alias-check` to record
-an explicit CLI alias probe opt-out in the native setup receipt. This includes
-upgrading an existing portable installation. Portable setup
-already omits installed alias selection by default. The flag applies only to
-the original operation and cannot be supplied with `--resume`. All existing
-payload, location, upgrade, and recovery checks still apply.
-
-From 1.9.0, portable recovery is `airk service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
+Trim portable startup has no alias probe, setup request or recovery receipt.
+Run `.\rk.cmd open` on Windows or `./rk open` on Unix from the package root
+and approve each source folder separately. A 1.9.x predecessor recovery can
+use its retained original request only through the predecessor workflow.
+Native NTFS admission refuses extra alternate streams. Wrappers do not
+implicitly strip streams or unblock files.
 
 All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Fresh Windows and Linux installs keep their user-level login startup defaults without requesting OS consent. Optional native startup support is not inferred from a placed app bundle.
 

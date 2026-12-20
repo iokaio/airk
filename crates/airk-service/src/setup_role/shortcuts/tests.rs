@@ -67,6 +67,60 @@ fn auto_alias_observes_path_and_destination_and_selects_first_free() {
     assert_eq!(std::fs::read(destination).unwrap(), b"foreign destination");
 }
 
+#[test]
+fn automatic_repair_preserves_installed_custom_and_none_choices() -> Result<()> {
+    use crate::setup_role::CliAliasSelection;
+    let (_owner, mut context) = fixture();
+    context.allow_owned = true;
+    airk_ipc::endpoint::prepare_root(&context.program)?;
+    airk_ipc::endpoint::prepare_root(context.target.parent().unwrap())?;
+    let root = OpenedDirectory::open(&context.program)?;
+    let external = context.home.join("external");
+    airk_ipc::endpoint::prepare_root(&external)?;
+    let search = external.to_str().unwrap();
+
+    install(
+        &root,
+        &context.home,
+        &context.target,
+        context.install_id,
+        "custom",
+        |_| Ok(()),
+    )?;
+    write_note(
+        &root,
+        &context.home,
+        &context.target,
+        context.install_id,
+        Some("custom"),
+    )?;
+    assert_eq!(
+        select(&context, &CliAliasSelection::Auto, search)?
+            .alias
+            .as_deref(),
+        Some("custom")
+    );
+
+    let conflict = external.join("custom");
+    std::fs::write(&conflict, b"unrelated command")?;
+    let error = select(&context, &CliAliasSelection::Auto, search).unwrap_err();
+    assert!(format!("{error:#}").contains("cli_alias_collision"));
+    assert_eq!(std::fs::read(&conflict)?, b"unrelated command");
+    remove(&root, &context.home, &context.target, context.install_id)?;
+    write_note(
+        &root,
+        &context.home,
+        &context.target,
+        context.install_id,
+        None,
+    )?;
+    assert_eq!(
+        select(&context, &CliAliasSelection::Auto, search)?.alias,
+        None
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_path_skip_classifies_only_the_two_refusals() {

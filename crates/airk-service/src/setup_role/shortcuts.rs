@@ -32,103 +32,13 @@ pub(super) fn verified_removal_files(
     files
 }
 
-pub(super) const RECEIPT: &str = "cli-alias-owner.json";
-const LIMIT: usize = 32768;
+use airk_ipc::install_shortcut::LIMIT;
+#[cfg(test)]
+pub(super) use airk_ipc::install_shortcut::posix_launcher;
+pub(super) use airk_ipc::install_shortcut::{
+    RECEIPT, Receipt, expected, launcher, validate, validate_alias,
+};
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
-    schema: String,
-    install_id: Incarnation,
-    alias: String,
-    launcher_path: PathBuf,
-    target: PathBuf,
-    launcher_sha256: Sha256Digest,
-}
-
-pub(super) fn validate_alias(alias: &str) -> Result<()> {
-    let bytes = alias.as_bytes();
-    ensure!(
-        !bytes.is_empty()
-            && bytes.len() <= 32
-            && bytes[0].is_ascii_alphabetic()
-            && bytes
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
-        "CLI alias must be 1..32 ASCII letters/digits/_/-, starting with a letter"
-    );
-    let lower = alias.to_ascii_lowercase();
-    ensure!(
-        !matches!(
-            lower.as_str(),
-            "airk" | "airkctl" | "airksvc" | "con" | "prn" | "aux" | "nul"
-        ) && !(lower.len() == 4
-            && (lower.starts_with("com") || lower.starts_with("lpt"))
-            && lower.as_bytes()[3].is_ascii_digit()),
-        "CLI alias is reserved"
-    );
-    Ok(())
-}
-
-#[cfg(any(unix, test))]
-pub(super) fn posix_launcher(target: &Path) -> Result<Vec<u8>> {
-    ensure!(target.is_absolute(), "CLI target must be absolute");
-    let target = target.to_str().context("CLI target must be UTF-8")?;
-    ensure!(!target.contains('\0'), "CLI target contains NUL");
-    let quoted = target.replace('\'', "'\\''");
-    let bytes =
-        format!("#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\nexec '{quoted}' \"$@\"\n")
-            .into_bytes();
-    ensure!(bytes.len() <= LIMIT, "CLI launcher exceeds bound");
-    Ok(bytes)
-}
-
-pub(super) fn launcher(target: &Path) -> Result<Vec<u8>> {
-    #[cfg(windows)]
-    {
-        ensure!(
-            target.is_absolute() && target.file_name() == Some(std::ffi::OsStr::new("airk.exe")),
-            "CLI target must be canonical airk.exe"
-        );
-        Ok(b"@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset \"ERRORLEVEL=\"\r\n\"%~dp0airk.exe\" %*\r\nexit /b %errorlevel%\r\n".to_vec())
-    }
-    #[cfg(not(windows))]
-    {
-        posix_launcher(target)
-    }
-}
-
-pub(super) fn expected(
-    home: &Path,
-    target: &Path,
-    install_id: Incarnation,
-    alias: &str,
-) -> Result<Receipt> {
-    validate_alias(alias)?;
-    ensure!(home.is_absolute(), "CLI home must be absolute");
-    #[cfg(windows)]
-    let launcher_path = target
-        .parent()
-        .context("CLI target parent missing")?
-        .join(format!("{alias}.cmd"));
-    #[cfg(not(windows))]
-    let launcher_path = home.join(".local/bin").join(alias);
-    Ok(Receipt {
-        schema: "airk-cli-alias-owner/1".into(),
-        install_id,
-        alias: alias.into(),
-        launcher_path,
-        target: target.to_owned(),
-        launcher_sha256: files::digest_bytes(&launcher(target)?),
-    })
-}
-
-pub(super) fn validate(bytes: &[u8], expected: &Receipt) -> Result<()> {
-    ensure!(bytes.len() <= LIMIT, "CLI receipt exceeds bound");
-    let actual: Receipt = serde_json::from_slice(bytes)?;
-    ensure!(&actual == expected, "CLI ownership receipt changed");
-    Ok(())
-}
 #[cfg(unix)]
 mod unix {
     use super::*;

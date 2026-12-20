@@ -930,55 +930,28 @@ cargo test -p airkctl --lib cli::session::tests --locked
 ```
 
 
-`service setup --portable --program <absolute-archive-root>` is an explicit offline
-setup operation. Optional `--data`, `--state`, `--cache`, and `--logs` select the
-native operation locations. A portable repair or upgrade retains the four
-existing data roots and accepts `--skip-path-alias-check` on a new request.
-Decision 75 locates the native pair under the archive's `runtime/` directory.
-The native receipt records the explicit choice. An installer-managed
-installation must be uninstalled before portable setup.
-The front door validates the full C7 candidate, current I1/I2 versions, the raw
-outer payload inventory, actual listed files and C10 before running native setup.
-Unlisted program files are refused. Existing canonical I4 metadata can identify a
-damaged installation for repair without manufacturing a `Verified` discovery.
-The native owner admits the exact inventory/root proofs and publishes its copy of
-the inventory under the setup lock. The source is `airkctl-portable`. The CLI
-can default to the four kept roots from the active settled Keep owner. The CLI
-requests a start after adoption when the latest active or archived settlement
-for the four selected paths is a Keep removal. The setup role
-independently verifies that proof and the native formats. Fresh portable setup requires an explicit service
-start. Portable setup grants no OS login registration. Predecessor removal and
-index reset require their separate supported review flow. Success returns the
-existing generated `SetupReceiptObservation` for the exact operation after full
-I4 discovery and successful receipt observation. Failure retains and reports the
-original private request; the command does not reconstruct a new operation.
+## Extracted portable launcher
 
-Portable relocation may select a newly extracted approved archive root while keeping
-the four original data roots; native setup waits only prior-program sessions,
-so it does not wait for its own CLI in the new runtime. Full native invocation
-has the operation's bounded ten-minute lifetime allowance (the native drain
-alone can take sixty seconds). After Complete/admission is sent, loss of proof
-or handoff failure returns nonretryable OutcomeUnknown and the original
-recovery path. Pre-admission refusals retain their original error class/code.
-No timeout or disconnect silently retries a new operation.
+The Trim package launcher supports `open`, `doctor` and `service stop`.
+On Windows invoke `.\rk.cmd`; on Unix invoke `./rk`. It passes a private
+launch marker to the exact packaged CLI. The CLI confirms C7 metadata,
+the payload inventory and the local images before acting. The package has
+one control root and private data, cache and logs beneath `.airk-portable`.
+Open explicitly starts this copy if needed and uses the normal browser
+entry, where every folder requires a separate approval. The child verifies
+the package before accepting the existing single-use start request. A
+running managed service produces stop guidance. The private stop request
+uses the verified package image and waits for the resident to exit.
 
+Portable `doctor` observes the package and its control endpoint without
+starting it. Managed `doctor` reports the verified alias selection, its
+launcher path and any mismatch from the existing ownership receipts.
+The existing service status JSON document retains its shape. The shortcut
+and portable path details are in the terminal diagnostics.
 
-Public portable recovery is `service setup --resume <absolute-original-private-
-operation-file>` (optional redundant `--portable`). It conflicts with program
-and location overrides and accepts no PID/kill/adopt control. It never creates a
-new operation. Canonical Core bytes, private custody, portable source/options,
-exact Active key/digest/original admission time and every live selected/prior
-root are checked before same-op native recovery. Expired requests resume only
-under that exact Active owner. A consumed successful operation reconciles its
-current full C7/C10/inventory and receipt without replay. A changed request,
-unknown owner or consumed unproven request refuses. The original raw inventory
-is used, never reconstructed. Native completion uses the existing R10 detached
-launcher and exact launched-child observation; timeout never kills admitted
-setup. OutcomeUnknown carries the original operation path and observed child
-PID as diagnostic context only. Repeated native invocations converge under the
-same durable owner/lock. Service, receipt and custody identity, not PID, prove
-completion; no arbitrary process is attached or stopped by this command.
-
+Trim retires the registered portable setup and resume commands. See the
+[predecessor package contract](../../../../installers/CONTRACT.md#19x-predecessor-package-contract)
+for the archive layout and setup transaction used by 1.9.x.
 
 ## Invoke canonical read lifetime (A6 correction)
 
