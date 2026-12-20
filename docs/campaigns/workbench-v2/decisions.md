@@ -314,3 +314,16 @@ The owner confirmed on 20 December 2026 that the 1.9.x program replacement stays
 - **Intermediate installers.** 1.9.201 and each later phase installer need no owner check. The agents' installed validation closes each one. Records must not describe it as an owner observation.
 - **Final installer.** When the qualified candidate from T17 is ready, the coordinator tells the owner. The owner's manual checklist then applies, as "Before a release PR" requires.
 - **Unchanged.** A PR, merge, tag or publication still needs explicit authorization. This extends Decision 181.
+## Decision 184 · Ordinary commands stop rehashing the installed programs
+
+**Recorded by the coordinator on 20 December 2026.** It serves the approved search target of 150 ms (docs/drastically-simplify/acceptance-criteria.md). It also relaxes an installation check, so the owner may revise it.
+
+The installed 1.9.201 test measured a median of 692 ms for a search, and 127 ms when the control folder was given. The difference is one installation check that hashes `airk.exe` and the 256 MB `airksvc.exe` and verifies both signatures on every command.
+
+- **Ordinary commands** read the installation pointer and record with every existing check, and confirm that both programs are regular files of the recorded size. They also require the running service to report the recorded digest before they send anything else, and stay bound to that service instance. They no longer hash the files or verify signatures.
+- **The full check stays** in setup, service start, stop and restart, repair, uninstall, drain, recording, `airk doctor`, `service status` and `version`. A command that finds the service stopped runs the full check before it starts it.
+- **What is lost.** An ordinary read no longer notices a program file that was replaced with one of the same size while the service runs. The next full check refuses it.
+- **What the digest proves.** The service reports its own digest, so comparing it is a consistency check beside the pipe's user check. It does not protect against another program running as the same user.
+- **Unchanged.** No cache is added, and no wire or persisted format changes. The VS Code extension keeps its own full check.
+
+T06f amends the three contracts that required the full check on every read: docs/split/contracts.md section 5.4, crates/airk-ipc/CONTRACT.md and crates/airkctl/src/contract/CONTRACT.md. The Sol review of T06f treats this as a security change.
