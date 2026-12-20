@@ -778,3 +778,22 @@ Admin typecheck also passed. The 14 command logs are now in T03/T03a-vscode/lead
 Also removed: target/local-vector-model/gte-reranker-modernbert-base in the main checkout (302.8 MB, 5 files, human-owned). Nothing in the current plan needs it, and Hugging Face keeps the pinned revision. GTE is still named in the Dockerfile, scripts/container-inputs.json, the release workflow, the integrated-suite scripts and the development docs. Those references belong to T04d, after C5.
 
 T04c was told to rebase onto f552f3532 before freezing candidate 1.
+### Old AIRK state removed (owner permission, 19 December 2026)
+
+The owner said: "Any previous testing index or actual index can be deleted. This machine is only used for dev and testing of airk at the moment." Nothing in the repository or the run records referred to these folders. Every entry was owned by the human SID, none was a reparse point, and no AIRK process was running.
+
+The coordinator removed three old state roots on D:, 11.18 GiB in total. Afterwards D: had 1,812.6 GiB free.
+
+| Folder | Contents | Entries |
+| --- | --- | --- |
+| D:\airkdata | 1.4-format collections | 29,546 |
+| D:\airkbook | 1.4-format collections | 64,831 |
+| D:\airk-backup-1.8.229-20261210 | 1.8.229 state backup | 88,123 |
+
+Kept, because they are not indexes:
+
+- D:\airk-worktree-archive (archived uncommitted work)
+- D:\airkinstallers
+- the install pointer in %LOCALAPPDATA%\AIRK
+
+WSL was not started for this. Its AIRK state can be removed the next time WSL runs for a task.
