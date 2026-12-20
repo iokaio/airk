@@ -835,3 +835,5 @@ Coordinator ruling (T05/prep/coordinator-ruling.md A58BD92B…4BCB):
 - **Decision 178 witness:** the reviewer's three-part design is accepted.
 
 The r2 correction batch went to the same lead (follow-up ctx_dfe4a32ab2c7).
+
+T05 prep r2 is frozen: inventory-r2.md DD2F4DB4…7D5D and receipt-r2.md DF2C8113…3BA5. The originals are kept. All 11 items were applied. The proposed replacement state contract (airk-state/2, fresh per-install namespaces, the existing airk-install-record/2 shape) awaits T05a's concrete proposal and a recorded decision. The delta check went to the same Antigravity reviewer.
