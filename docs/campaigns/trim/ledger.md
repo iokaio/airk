@@ -1464,3 +1464,6 @@ The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.
 - `NativeWatcher` has only test callers, so it is deleted under Decision 180.
 - A fatal watcher failure ends the supervised watcher process, and the supervisor starts a new one.
 - A failed registration returns its error and sends no rescan event. This replaces the coordinator's earlier approval. T06a treats the error as missing coverage.
+**T10 r2 recheck: CORRECT on two small defects** (P202/T10/review/r2-review.md FAECB307…1D0F). The five earlier findings are resolved. A workbook that exactly fills the 10,000-fact limit would be refused if it has a hidden column, and a compacted row can lose its hidden marker. The writer is fixing both and rebasing onto b462ee870 (ctx_8b1fed2362e8). The coordinator approved the added shape (P202/T10/lead/answer2.md): `formula` as an unavailable value, an optional `cell` on that entry, `formula_withheld` in stored evidence, and an `unknown_cells` fact beside `hidden_cells`. It joins Decision 182 when T10 lands.
+
+**Root identity.** The shared function that reads a folder's native identity goes to airk-process, because airk-ingest and airk-store both depend on it and airk-core has no native code. T06a moves it there and T06c uses it.
