@@ -354,6 +354,7 @@ Today every automatic check reads and hashes every eligible file, after each cha
 
 - **Automatic checks** still visit every file in the folder. They open a file only if its size, modified time, change time or file identity differs from the values stored with its index entry, or if it has no complete stored values.
 - **Every platform.** Windows, macOS and Linux use the same rule, with the native change time and file identity of each. Where a file system cannot supply one of these values reliably, as on some removable and network drives, AIRK reads the file. It never guesses that a file is unchanged.
+- **Files that indexing refuses**, such as pictures and archives, have no index entry. AIRK stores the same values and the reason for them, so that they are not read again at every check and stay in the count of omitted files.
 - **Recent changes.** A file modified shortly before the earlier check is read again. The margin covers file systems with coarse timestamps.
 - **Full reads** stay for a refresh that the user asks for, for a rebuild, and once a day for each watched folder.
 - **What is lost.** A program that changes a file and keeps all of these values is noticed only by the next full read.

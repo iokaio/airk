@@ -1556,3 +1556,12 @@ Limits accepted for 1.10, all around an interrupted setup:
 **T06s r2 recheck: CORRECT on one point** (P202/T06s/review/r2-review.md B3553B8A…A835). All five earlier rulings hold. The last correction runs as ctx_a458734e7dd6, and the coordinator checks and lands it:
 - Setup could delete a file that it had just reported as unreadable, when that file had the name of its startup record. It now deletes only a valid record of its own.
 - Uninstall could refuse after an interrupted upgrade that had written the new receipt but not yet the startup entry. It now finishes.
+
+**T06b part 1 r1 frozen** (t06b-part1-r1.patch 83FC79A2…C00A, base fd21c21b7). The accepted review points are corrected. The compile gate passed and no test has run. Sol rechecks the changes (ctx_3325db06b7d7). Part 1 can land without T06a.
+
+Limits accepted for 1.10:
+- When a nested worktree that AIRK left out becomes readable again, it returns with the next periodic full scan, not at once.
+- A scan notices a cancellation only when it keeps a document or writes a batch, so not while it walks folders that hold no documents. This existed before.
+- The report of changes in a Workbench turn counts new files beside such a worktree, but does not name them.
+
+**Decision 186 extended.** T06d also remembers the files that indexing refuses, because they have no index entry and would otherwise be read at every check.
