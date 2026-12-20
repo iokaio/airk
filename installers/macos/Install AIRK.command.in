@@ -35,10 +35,29 @@ fail() {
 
 program='' data='' state='' cache='' logs='' resume=''
 overrides=false
+program_explicit=false
+initial_handoff=false
+review_operation_digest='' review_transition='' review_prior=''
+review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
 acknowledged=false unattended=false start=true login=true
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --initial-lease-handoff)
+            [ "$initial_handoff" = false ] || fail 'duplicate initial lease handoff.'
+            initial_handoff=true; shift; continue ;;
+        --review-operation-sha256|--review-transition|--review-prior-record-sha256|--review-data-base|--review-state-base|--review-cache-base|--review-logs-base)
+            [ $# -ge 2 ] || fail "$1 needs one argument."
+            case $1 in
+                --review-operation-sha256) review_operation_digest=$2 ;;
+                --review-transition) review_transition=$2 ;;
+                --review-prior-record-sha256) review_prior=$2 ;;
+                --review-data-base) review_data_base=$2 ;;
+                --review-state-base) review_state_base=$2 ;;
+                --review-cache-base) review_cache_base=$2 ;;
+                --review-logs-base) review_logs_base=$2 ;;
+            esac
+            shift 2; continue ;;
         --cli-alias)
             overrides=true
             [ "$alias_option" = false ] || fail 'choose only one CLI alias option.'
@@ -55,10 +74,14 @@ while [[ $# -gt 0 ]]; do
         --program-dir|--data-dir|--state-dir|--cache-dir|--logs-dir)
             overrides=true
             [[ $# -ge 2 ]] || fail "$1 needs a folder."
-            name=${1#--}; name=${name%-dir}; printf -v "$name" '%s' "$2"; shift 2 ;;
+            name=${1#--}; name=${name%-dir}; [ "$name" != program ] || program_explicit=true
+            [ -n "$2" ] || fail "$1 needs a nonempty folder."
+            printf -v "$name" '%s' "$2"; shift 2 ;;
         --program-dir=*|--data-dir=*|--state-dir=*|--cache-dir=*|--logs-dir=*)
             overrides=true
-            name=${1%%=*}; name=${name#--}; name=${name%-dir}; printf -v "$name" '%s' "${1#*=}"; shift ;;
+            name=${1%%=*}; name=${name#--}; name=${name%-dir}; [ "$name" != program ] || program_explicit=true
+            [ -n "${1#*=}" ] || fail "$1 needs a nonempty folder."
+            printf -v "$name" '%s' "${1#*=}"; shift ;;
         --acknowledge-reset) overrides=true; acknowledged=true; shift ;;
         --silent|--yes) unattended=true; shift ;;
         --no-login-startup) overrides=true; login=false; shift ;;
@@ -71,11 +94,31 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [ "$initial_handoff" = true ]; then
+    [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] \
+        || fail 'incomplete native initial placement handoff.'
+    case $review_transition in
+        fresh|predecessor_replacement)
+            [ -n "$review_data_base" ] && [ -n "$review_state_base" ] &&
+                [ -n "$review_cache_base" ] && [ -n "$review_logs_base" ] \
+                || fail 'incomplete native reviewed placement bases.' ;;
+        retain_trim)
+            [ -z "$review_data_base$review_state_base$review_cache_base$review_logs_base" ] \
+                || fail 'retained placement cannot select new bases.' ;;
+        *) fail 'invalid native placement transition.' ;;
+    esac
+else
+    [ -z "$review_operation_digest$review_transition$review_prior$review_data_base$review_state_base$review_cache_base$review_logs_base" ] \
+        || fail 'placement arguments require the native initial lease handoff.'
+fi
+
 if [ -n "$resume" ]; then
     [ "$overrides" = false ] || fail '--resume takes original options and locations; overrides are forbidden.'
     case $resume in /?*) ;; *) fail '--resume requires an absolute original request path.' ;; esac
     [ -f "$resume" ] && [ ! -L "$resume" ] || fail 'the original recovery request is missing or linked.'
 fi
+
+@@UNIX_FINISH@@
 
 [[ "$(/usr/bin/uname -m)" == "@@ARCH@@" ]] || fail 'this installer is for @@ARCH@@ Macs. Download the installer for your Mac.'
 
@@ -147,13 +190,21 @@ lease_wrapper() {
     }
     case $held in
         true)
+            [ "${2:-}" != initial ] || fail 'initial placement cannot reuse an unrelated wrapper lease.'
             # Use the original command lookup only after native lease verification.
             invoking_path=${AIRK_INSTALLER_INVOKING_PATH-$invoking_path}
             return 0 ;;
         false)
             fresh_choice=${2:-}
             set -- "$image" __airk_role setup --operation "$1" --wrapper-lease-script "$installer_dir/Install AIRK.command"
-            if [ "$fresh_choice" = fresh ]; then
+            if [ "$fresh_choice" = initial ]; then
+                set -- "$@" --review-transition "$review_transition" --review-prior-record-sha256 "$review_prior"
+                if [ "$review_transition" != retain_trim ]; then
+                    set -- "$@" --review-data-base "$review_data_base" --review-state-base "$review_state_base" \
+                        --review-cache-base "$review_cache_base" --review-logs-base "$review_logs_base"
+                fi
+            fi
+            if [ "$fresh_choice" = fresh ] || { [ "$fresh_choice" = initial ] && [ "$setup_kind" = install ]; }; then
                 case $alias_mode in
                     auto) set -- "$@" --auto-cli-alias --cli-alias-search-path "$invoking_path" ;;
                     name) set -- "$@" --cli-alias "$alias_name" --cli-alias-search-path "$invoking_path" ;;
@@ -168,6 +219,17 @@ lease_wrapper() {
 }
 placement_required=true completion_required=true setup_kind=install
 if [ -n "$resume" ]; then
+    if [ "$initial_handoff" = true ]; then
+        operation=$resume
+        folder=$(/usr/bin/dirname -- "$operation")
+        setup_kind=$(recovery_field kind) || fail 'initial operation kind was refused.'
+        [ "$(recovery_field wrapper-lease-held)" = true ] || fail 'initial handoff requires the native wrapper lease.'
+        run_initial_prepare || {
+            if [ -s "$folder/error.txt" ]; then cat "$folder/error.txt" >&2; fi
+            if [ -s "$work/setup.err" ]; then cat "$work/setup.err" >&2; fi
+            fail 'initial placement could not be prepared.'
+        }
+    fi
     recovery_kind=$(recovery_field kind) || fail 'original operation kind was refused.'
     setup_kind=$recovery_kind
     recovery_requester=$(recovery_field requested-by) || fail 'original operation requester was refused.'
@@ -215,77 +277,69 @@ fi
 
 support="$home/Library/Application Support/AIRK"
 d_program="$support/program"
-d_data="$support/data/indexes"
-d_state="$support/state/service"
-d_cache="$home/Library/Caches/AIRK/service"
-d_logs="$home/Library/Logs/AIRK/service"
-field() { printf '%s\n' "$2" | /usr/bin/sed -n 's/.*"'"$1"'":"\([^"\\]*\)".*/\1/p' | /usr/bin/head -n 1; }
-pointer="$support/install-pointer/current.json"
-if [[ -f $pointer && ! -L $pointer ]]; then
-    previous=$(field program "$(/usr/bin/head -c 4096 "$pointer")")
-    if [[ -n $previous && -f $previous/install-record.json && ! -L $previous/install-record.json ]]; then
-        located=$(/usr/bin/head -c 65536 "$previous/install-record.json" | /usr/bin/sed -n 's/.*"locations":{\([^}]*\)}.*/\1/p')
-        if [[ -n $located ]]; then
-            d_program=$previous
-            for role in data state cache logs; do
-                found=$(field "$role" "$located")
-                [[ -z $found ]] || printf -v "d_$role" '%s' "$found"
-            done
-        fi
-    fi
-fi
+d_data="$support"
+d_state="$support"
+d_cache="$home/Library/Caches/AIRK"
+d_logs="$home/Library/Logs/AIRK"
 interactive=false
 if [[ $unattended == false && -t 0 ]]; then interactive=true; fi
 # No login registration or consent is implied by a headless install.
 [[ $interactive == true ]] || login=false
-ask() {
-    local answer=''
-    if [[ $interactive == true ]]; then read -r -p "$2 [$3]: " answer || answer=''; fi
-    printf -v "$1" '%s' "${answer:-$3}"
+ask_base() {
+    answer=''
+    if [ "$interactive" = true ]; then
+        printf '%s [%s]: ' "$2" "$3" >&2
+        IFS= read -r answer || answer=''
+    fi
+    case $1 in
+        program) program=${answer:-$3}; [ -z "$answer" ] || program_explicit=true ;;
+        data) review_data_base=$answer ;;
+        state) review_state_base=$answer ;;
+        cache) review_cache_base=$answer ;;
+        logs) review_logs_base=$answer ;;
+    esac
 }
-[[ -n $program ]] || ask program 'Program folder' "$d_program"
-[[ -n $data ]] || ask data 'Index data' "$d_data"
-[[ -n $state ]] || state=$d_state
-[[ -n $cache ]] || ask cache 'Cache' "$d_cache"
-[[ -n $logs ]] || ask logs 'Logs' "$d_logs"
-for role in program data state cache logs; do
-    value=${!role}
-    while [[ $value != / && $value == */ ]]; do value=${value%/}; done
-    [[ $value == /?* ]] || fail "the $role location must be an absolute folder: $value"
-    case $value in *[[:cntrl:]]*) fail "the $role location contains a control character: $value" ;; esac
-    printf -v "$role" '%s' "$value"
-done
+if [ -z "$resume" ]; then
+    if [ -z "$program" ]; then ask_base program 'Program folder' "$d_program"; fi
+    review_data_base=$data review_state_base=$state review_cache_base=$cache review_logs_base=$logs
+    if [ -z "$data" ]; then ask_base data 'Index data base' "$d_data"; fi
+    if [ -z "$state" ]; then ask_base state 'Service state base' "$d_state"; fi
+    if [ -z "$cache" ]; then ask_base cache 'Cache base' "$d_cache"; fi
+    if [ -z "$logs" ]; then ask_base logs 'Logs base' "$d_logs"; fi
+    # Probe storage locations only supply syntactically valid paths.
+    data="$d_data/indexes" state="$d_state/service" cache="$d_cache/service" logs="$d_logs/logs"
+fi
 
 # ---------- Setup operations (airk-setup-operation/1) ----------
 
-# Keep ordinary UTF-8 literal; native Core rejects malformed Unicode.
-# Controls were refused above. Escape the two remaining JSON metacharacters.
-json_path() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-j_program=$(json_path "$program")
-j_data=$(json_path "$data")
-j_state=$(json_path "$state")
-j_cache=$(json_path "$cache")
-j_logs=$(json_path "$logs")
 sequence=0
-write_operation() { # kind acknowledged login start
-    sequence=$((sequence + 1))
-    folder="$work/operation-$sequence"
-    /bin/mkdir -m 700 "$folder"
-    /bin/cp payload/payload-inventory.json "$folder/payload-inventory.json"
-    local id created
-    id=$(/usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d ' \n')
-    [[ ${#id} -eq 32 ]] || fail 'could not create an operation identity.'
-    created=$(( $(/bin/date +%s) * 1000 ))
+write_operation() { # kind acknowledged login start [preview|accepted]
+    if [ "${5:-}" != accepted ]; then
+        sequence=$((sequence + 1))
+        folder="$work/operation-$sequence"
+        /bin/mkdir -m 700 -- "$folder"
+        /bin/cp -- payload/payload-inventory.json "$folder/payload-inventory.json"
+        id=$(/usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d ' \n')
+        [ "${#id}" -eq 32 ] || fail 'could not create an operation identity.'
+        created=$(( $(/bin/date +%s) * 1000 ))
+    fi
     operation="$folder/operation.json"
+    if [ "${5:-}" = preview ]; then operation="$folder/operation-preview.json"; fi
+    j_program=$(json_path "$program")
+    j_data=$(json_path "$data")
+    j_state=$(json_path "$state")
+    j_cache=$(json_path "$cache")
+    j_logs=$(json_path "$logs")
     printf '{"schema":"airk-setup-operation/1","operation_id":"%s","kind":"%s","created_unix_ms":%s,"expires_unix_ms":%s,"requested_by":"dmg","acknowledgements":{"predecessor_removal":%s,"index_reset":%s},"locations":{"program":"%s","data":"%s","state":"%s","cache":"%s","logs":"%s"},"payload_inventory_sha256":"%s","options":{"login_startup":%s,"start":%s,"delete_indexes":"keep"}}\n' \
         "$id" "$1" "$created" "$((created + 600000))" "$2" "$2" \
         "$j_program" "$j_data" "$j_state" "$j_cache" "$j_logs" "$inventory_sha256" "$3" "$4" > "$operation"
-    /bin/cp "$operation" "$folder/operation-request.json"
-    recovery_request="$folder/operation-request.json"
+    if [ "${5:-}" != preview ]; then
+        /bin/cp -- "$operation" "$folder/operation-request.json"
+        recovery_request="$folder/operation-request.json"
+    fi
 }
-# Whether this operation owns the installation. Display only: native setup decides.
 setup_owns() {
-    /usr/bin/grep -Fqs "\"operation_id\":\"$id\"" "${pointer%/*}/active-setup.json"
+    "$image" __airk_role setup --operation "$operation" --recovery-field placement-required >/dev/null 2>&1
 }
 prepare_failed() { # sentence for an installation that is unchanged
     setup_failure
@@ -335,30 +389,24 @@ choose_cli_alias() {
 
 if [ -n "$resume" ]; then
     operation=$resume
-    folder=$(dirname -- "$operation")
+    folder=$(/usr/bin/dirname -- "$operation")
     recovery_request="$folder/operation-request.json"
     lease_wrapper "$operation"
-    if [ "$placement_required" = true ]; then
+    if [ "$placement_required" = true ] && [ "$initial_handoff" = false ]; then
         run_setup "$image" --prepare || prepare_failed 'original setup could not resume preparation; nothing was placed.'
     fi
 else
-write_operation install false false false
-run_setup "$image" --plan || { setup_failure; fail 'setup could not review this installation.'; }
-plan=$(/bin/cat "$folder/plan.json")
+write_operation install false false false preview
+run_placement_review || { setup_failure; fail 'setup could not review this installation.'; }
 /usr/bin/tr -d '\r' < "$folder/plan.txt"
-[[ $plan == *'"location_problems":[]'* ]] || fail 'choose other locations (see above).'
-[[ $plan == *'"blockers":[]'* ]] || fail 'resolve the native setup blockers before installation (see above).'
-setup_kind=$(field kind "$plan")
-needs_acknowledgement=false
+read_placement_review
 case $setup_kind in
-    install)
-        choose_cli_alias
-        case $plan in *'"removed":true'*) needs_acknowledgement=true ;; esac
-        ;;
+    install) choose_cli_alias ;;
     repair|upgrade) acknowledged=false; login=false ;;
     *) fail 'native setup did not return a recognized installation kind.' ;;
 esac
-printf 'AIRK Service %s will be installed in %s\n' "$version" "$program"
+printf 'AIRK Service %s will be installed in %s\n  index data %s\n  state %s\n  cache %s\n  logs %s\n' \
+    "$version" "$program" "$data" "$state" "$cache" "$logs"
 if [[ $needs_acknowledgement == true && $acknowledged == false ]]; then
     [[ $interactive == true ]] \
         || fail 'pass --acknowledge-reset to confirm that earlier AIRK installations and their indexes are removed.'
@@ -368,13 +416,9 @@ if [[ $needs_acknowledgement == true && $acknowledged == false ]]; then
 fi
 
 # Retirement and the drain run before any file is replaced (section 9.6).
-write_operation "$setup_kind" "$acknowledged" "$login" "$start"
-if [ "$setup_kind" = install ]; then
-    lease_wrapper "$operation" fresh
-else
-    lease_wrapper "$operation"
-fi
-run_setup "$image" --prepare || prepare_failed 'setup did not prepare the installation; nothing was placed.'
+write_operation "$setup_kind" "$acknowledged" "$login" "$start" accepted
+lease_wrapper "$operation" initial
+fail 'the initial wrapper lease did not transfer to native setup.'
 
 fi
 
@@ -409,7 +453,6 @@ if [ "$setup_kind" = install ] && [ "$placement_required" = true ]; then
 [[ "$(sum "$program/$airk_relative")" == "$airk_sha256" ]] || fail 'the installed service image changed; its files were preserved.'
 fi
 
-@@UNIX_FINISH@@
 
 show_login_consent() {
     local diagnostic=$1 request=$2
@@ -438,7 +481,7 @@ show_completion "$folder" "$completion_required"
 # ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
 airkctl="$program/$airkctl_relative"
 if [ "$setup_kind" != install ]; then
-    airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind"
+    airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"
     exit 0
 fi
 link="$home/.local/bin/airk"

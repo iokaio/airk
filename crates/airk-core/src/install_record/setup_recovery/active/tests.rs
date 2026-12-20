@@ -89,6 +89,38 @@ fn active_setup_interruptions_preserve_owner_and_only_allow_ordered_successors()
 }
 
 #[test]
+fn trim_active_cases_preserve_exact_custody_across_creation_placement_and_settlement() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/split/i4/setup_active_trim_2.json"
+    ))
+    .unwrap();
+    let cases = rows(&fixture, "decode_cases");
+    for case in cases {
+        let observed = match decode_case(case) {
+            Ok(value) => {
+                assert_eq!(canonical(&value), case["text"].as_str().unwrap().as_bytes());
+                "ok"
+            }
+            Err(error) => error.code(),
+        };
+        assert_eq!(observed, case["expect"], "{}", case["name"]);
+    }
+    let find = |name: &Value| {
+        let case = cases.iter().find(|case| case["name"] == *name).unwrap();
+        decode_case(case).unwrap()
+    };
+    for case in rows(&fixture, "transitions") {
+        let before = find(&case["before"]);
+        let after = find(&case["after"]);
+        assert_eq!(
+            label(after.validate_successor(&before)),
+            case["expect"],
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn active_setup_competing_prepares_never_take_over_on_expiry_or_process_loss() {
     let owner = active("prepared");
     owner.admit_same_operation(&owner.operation).unwrap();

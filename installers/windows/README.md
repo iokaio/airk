@@ -1,7 +1,7 @@
 # AIRK standalone Windows installer
 
-The Inno Setup package contains the verified AIRK service/client payload,
-bundled models and legal notices. It installs per user without elevation.
+The Inno Setup package contains the verified AIRK service and client payload
+and legal notices. It installs per user without elevation.
 The packaged service's native setup role owns the installation transaction;
 Inno passes the reviewed operation, places the payload, and completes that same
 operation. The package does not install VS Code or a VSIX.
@@ -17,6 +17,18 @@ literal `REG_SZ` expands variables. Inno Setup broadcasts the environment change
 already-running terminals keep their inherited environment. A terminal opened
 from an application that has not refreshed its environment can require restarting
 that application first.
+
+## Upgrading an existing 1.9 installation
+
+Setup keeps the verified program folder. It creates fresh index data,
+service state, cache and log folders under the selected bases. The
+previous data stays in its original folders. After setup, open AIRK
+Management and approve source folders to rebuild indexes. Review MCP
+access separately. Repairing a Trim installation uses its recorded folders.
+
+Windows Settings removal uses the current installation's verified storage
+locations. To resume an interruption, use the original installer and the
+recovery request named in its diagnostic.
 
 ## CLI alias choice
 
@@ -78,4 +90,4 @@ pinned [6.7.1 uninstall event ordering](https://github.com/jrsoftware/issrc/blob
 define the failure-preserving post-confirmation boundary.
 
 The repository includes static lifecycle/PATH and mocked packaging/signing tests. Rehearsal `49071014250` built and signed the Windows runtime, uninstaller and installer. The download check verified the published installer’s Authenticode signature and matched the portable archive to the candidate. For installed lifecycle cases and their limits, see the [installed evidence](../../docs/releases/release-1.9.0.md#validation) and [publication record](../../docs/releases/release-1.9.0.md#publication-2026-12-13).
-Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The Windows installer includes the signed service executable. [Embedded CPU models](../../docs/product/indexing/embedded-models.md)
+The Windows installer includes the signed service executable.

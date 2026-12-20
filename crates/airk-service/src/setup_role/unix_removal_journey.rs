@@ -62,6 +62,7 @@ async fn remove_from_exact_fixture_request() -> Result<()> {
         wrapper_silent: true,
         cli_alias: None,
         cli_alias_search_path: None,
+        managed_placement: None,
     })
     .await;
     TEST_POINTER.with_borrow_mut(|pointer| *pointer = None);
@@ -402,6 +403,7 @@ esac
         wrapper_silent: true,
         cli_alias: None,
         cli_alias_search_path: None,
+        managed_placement: None,
     };
     TEST_POINTER.with_borrow_mut(|tested| *tested = Some(fixture.pointer.clone()));
     let result = async {

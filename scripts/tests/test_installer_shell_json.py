@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise actual shell serializer functions without native setup."""
+import hashlib
 import itertools
 import json
 import os
@@ -14,6 +15,12 @@ GIT_BASH = Path('C:/Program Files/Git/bin/bash.exe')
 BASH = str(GIT_BASH) if os.name == 'nt' and GIT_BASH.is_file() else shutil.which('bash')
 SH = BASH if os.name == 'nt' else shutil.which('sh')
 FIELDS = ['schema', 'operation_id', 'kind', 'created_unix_ms', 'expires_unix_ms', 'requested_by', 'acknowledgements', 'locations', 'payload_inventory_sha256', 'options']
+
+
+def wrapper_source(wrapper):
+    text = (ROOT / wrapper).read_text(encoding="utf-8")
+    helpers = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+    return text.replace("@@UNIX_FINISH@@", helpers).replace("@UNIX_FINISH@", helpers)
 
 
 def function(text, name):
@@ -40,10 +47,10 @@ class ShellCanonicalOperation(unittest.TestCase):
                 locations = {role: prefix + '/' + role + ' "quoted"' + chr(92) + 'literal' for role in ['program', 'data', 'state', 'cache', 'logs']}
                 for role, value in locations.items():
                     (root / role).write_text(value, encoding='utf-8', newline='')
-                text = (ROOT / name).read_text(encoding='utf-8')
+                text = wrapper_source(name)
                 serializer = function(text, 'write_operation')
-                encoder = text[text.index('json_path() {'):text.index('\n', text.index('json_path() {'))]
-                assignments = '\n'.join('j_' + role + '=$(json_path "$(cat "' + (root / role).as_posix() + '")")' for role in locations)
+                encoder = function(text, 'json_path')
+                assignments = '\n'.join(role + '=$(cat "' + (root / role).as_posix() + '")' for role in locations)
                 script = 'set -eu\numask 077\nexport LC_ALL=C\n' + encoder + '\n' + assignments + '\n' + serializer + '\nsequence=0\nwork="$CASE_WORK"\ninventory_sha256=' + ('5' * 64) + '\nwrite_operation install false false false\n'
                 (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
                 result = subprocess.run([installer_shell(self, name), (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_WORK': (root / 'work').as_posix()}, capture_output=True, timeout=30)
@@ -63,7 +70,7 @@ class ShellOriginalRecovery(unittest.TestCase):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                source = (ROOT / wrapper).read_text(encoding='utf-8')
+                source = wrapper_source(wrapper)
                 script = (
                     'set -eu\n'
                     'work="$CASE_ROOT"\n'
@@ -93,33 +100,23 @@ class ShellOriginalRecovery(unittest.TestCase):
             source = (ROOT / wrapper).read_text(encoding="utf-8")
             resumed = source.index('if [ -n "$resume" ]; then\n    operation=$resume')
             resumed = source[source.index("        run_setup", resumed):source.index("\n    fi\n", resumed)]
-            fresh = source.index('run_setup "$image" --prepare || ', source.index("# Retirement and the drain run"))
-            fresh = source[fresh:source.index("\n", fresh)]
+
             shell = installer_shell(self, wrapper)
-            for (name, step), kind, owner in itertools.product(
-                (("fresh", fresh), ("resumed", resumed)), ("install", "repair", "upgrade"), ("none", "other", "this")
-            ):
-                with self.subTest(wrapper=wrapper, step=name, kind=kind, owner=owner), tempfile.TemporaryDirectory() as directory:
+            for kind, owner in itertools.product(("install", "repair", "upgrade"), ("none", "other", "this")):
+                with self.subTest(wrapper=wrapper, kind=kind, owner=owner), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
-                    (root / "install-pointer").mkdir()
-                    active = root / "install-pointer/active-setup.json"
-                    # The earlier installation's own setup is named in the same record.
-                    if owner != "none":
-                        new = operation_id if owner == "this" else "1f" * 16
-                        active.write_text(
-                            '{"operation":{"operation_id":"%s"},"prior":{"operation_id":"%s"}}' % (new, "2a" * 16),
-                            encoding="utf-8", newline="",
-                        )
                     helpers = "".join(
                         function(source, helper) + "\n" for helper in ("setup_owns", "prepare_failed") if helper + "() {" in source
                     )
                     script = (
                         "set -eu\n"
                         'fail() { printf "AIRK installer: %s\\n" "$*" >&2; exit 83; }\n'
-                        f"id={operation_id}; setup_kind={kind}; image=native\n"
-                        'pointer="$CASE_ROOT/install-pointer/current.json"\n'
+                        f"id={operation_id}; setup_kind={kind}; image=native; owner={owner}\n"
+                        'operation="$CASE_ROOT/operation-request.json"\n'
+                        'native() { [ "$4" = "$operation" ] && [ "$5" = --recovery-field ] '
+                        '&& [ "$6" = placement-required ] && [ "$owner" = this ]; }\n'
                         'setup_failure() { printf "Error: service_drain_failed\\n" >&2; }\n'
-                        "run_setup() { return 1; }\n" + helpers + step + "\n"
+                        "run_setup() { return 1; }\n" + helpers + resumed + "\n"
                     )
                     result = subprocess.run(
                         [shell, "-s"], input=script, capture_output=True, text=True, timeout=20,
@@ -128,10 +125,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     self.assertEqual(result.returncode, 83, result.stderr)
                     last = result.stderr.splitlines()[-1]
                     if owner != "this":
-                        expected = (
-                            "setup did not prepare the installation; nothing was placed." if name == "fresh"
-                            else "original setup could not resume preparation; nothing was placed."
-                        )
+                        expected = "original setup could not resume preparation; nothing was placed."
                     elif kind == "install":
                         expected = "setup is not finished. Fix the problem shown above, then run the same installer again."
                     else:
@@ -146,7 +140,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     with self.subTest(wrapper=wrapper, value=value, native_exit=code), tempfile.TemporaryDirectory() as directory:
                         root = Path(directory)
                         (root / 'scalar').write_bytes(value.encode('utf-8'))
-                        helper = function((ROOT / wrapper).read_text(encoding='utf-8'), 'recovery_location')
+                        helper = function(wrapper_source(wrapper), 'recovery_location')
                         script = 'set -eu\nrecovery_field() { cat "$CASE_ROOT/scalar"; return '+str(code)+'; }\n'+helper+'\nprogram=unassigned\nif recovery_location program; then printf success > "$CASE_ROOT/result"; else printf "%s" "$?" > "$CASE_ROOT/result"; fi\nprintf "%s" "$program" > "$CASE_ROOT/observed"\n'
                         (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
                         result = subprocess.run([installer_shell(self, wrapper), (root / 'case.sh').as_posix()], env={**os.environ, 'CASE_ROOT':root.as_posix()}, capture_output=True, timeout=30)
@@ -161,7 +155,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     root=Path(directory)
                     (root / 'native.sh').write_text('#!/bin/sh\nif [ "${5:-}" = --recovery-field ]; then printf false; else printf "%s\\n" "$@" > "$CASE_ROOT/observed-args"; printf "%s" "$AIRK_INSTALLER_INVOKING_PATH" > "$CASE_ROOT/observed-path"; fi\n',encoding='utf-8',newline='')
                     (root / 'native.sh').chmod(0o700)
-                    text=(ROOT / wrapper).read_text(encoding='utf-8')
+                    text=wrapper_source(wrapper)
                     original='/private/original request é/operation-request.json'
                     script='set -eu\nwork="$CASE_ROOT"\nimage="$CASE_ROOT/native.sh"\nunattended='+('true' if silent else 'false')+'\ninvoking_path="/original path:/bin"\npackage_dir="/verified original"\ninstaller_dir="/verified original"\nfail() { exit 81; }\n'+function(text,'lease_wrapper')+'\nlease_wrapper "'+original+'"\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
@@ -178,8 +172,10 @@ class ShellOriginalRecovery(unittest.TestCase):
                 root=Path(directory)
                 request=root / 'operation-request.json'
                 request.write_bytes(b'opaque original request')
+                assembled = root / "installer.sh"
+                assembled.write_text(wrapper_source(wrapper), encoding="utf-8", newline="")
                 for arguments in [['--no-start'], ['--program-dir', '/foreign'], ['--acknowledge-reset']]:
-                    result=subprocess.run([installer_shell(self, wrapper), (ROOT / wrapper).as_posix(), '--resume', request.as_posix(), *arguments], capture_output=True, timeout=30)
+                    result=subprocess.run([installer_shell(self, wrapper), assembled.as_posix(), '--resume', request.as_posix(), *arguments], capture_output=True, timeout=30)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(b'overrides are forbidden', result.stderr)
                     self.assertEqual(request.read_bytes(), b'opaque original request')
@@ -233,11 +229,11 @@ class ShellOriginalRecovery(unittest.TestCase):
                         encoding='utf-8', newline='',
                     )
                     (root / 'native.sh').chmod(0o700)
-                    text=(ROOT / wrapper).read_text(encoding='utf-8')
+                    text=wrapper_source(wrapper)
                     start=text.index('recovery_field() {')
                     end=text.index('\nsupport=',start) if 'macos' in wrapper else text.index('\nd_program=',start)
                     refusal = function(text, 'fail') if 'macos' in wrapper else 'fail() { echo "$*" >&2; exit 1; }'
-                    script='set -eu\n'+refusal+'\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
+                    script='set -eu\ninitial_handoff=false\n'+refusal+'\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     success = b'Original native removal completed; retained diagnostics are preserved.'
@@ -281,14 +277,14 @@ class ShellOriginalRecovery(unittest.TestCase):
                     stub = root / 'native.sh'
                     stub.write_text('#!/bin/sh\n[ "$1" = __airk_role ] && [ "$2" = setup ] && [ "$3" = --operation ] && [ "$4" = "$CASE_ROOT/operation-request.json" ] && [ "$5" = --recovery-field ] || exit 81\ncat "$CASE_ROOT/$6"\n', encoding='utf-8', newline='')
                     stub.chmod(0o700)
-                    text = (ROOT / wrapper).read_text(encoding='utf-8')
+                    text = wrapper_source(wrapper)
                     start = text.index('recovery_field() {')
                     end = text.index('\nsupport=', start) if requested_by == 'dmg' else text.index('\nd_program=', start)
                     projection = text[start:end]
                     start = text.index('if [ -n "$resume" ]; then\n    operation=$resume')
                     end = text.index('\nelse\nwrite_operation', start)
                     prepare = text[start:end] + '\nfi\n'
-                    script = 'set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\nunattended=true\ninventory_sha256=' + '5' * 64 + '\n' + projection + '\nrun_setup() { printf "%s" "$operation" > "$CASE_ROOT/prepared"; }\nsetup_failure() { :; }\n' + prepare
+                    script = 'set -eu\ninitial_handoff=false\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\nunattended=true\ninventory_sha256=' + '5' * 64 + '\n' + projection + '\nrun_setup() { printf "%s" "$operation" > "$CASE_ROOT/prepared"; }\nsetup_failure() { :; }\n' + prepare
                     script += '\nfor role in program data state cache logs; do eval "value=\\$$role"; printf "%s" "$value" > "$CASE_ROOT/observed-$role"; done\n'
                     (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
                     result = subprocess.run([installer_shell(self, wrapper), (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_ROOT': root.as_posix()}, capture_output=True, timeout=30)
@@ -383,6 +379,28 @@ class ShellFinish(unittest.TestCase):
                     self.assertEqual(result.stdout, expected)
                     self.assertEqual(result.stderr, "")
 
+    def test_shared_quoting_finds_sed_on_a_bin_only_path(self):
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        shell = installer_shell(self, "installers/linux/install.sh.in")
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory) / "bin"
+            bin_dir.mkdir()
+            sed = bin_dir / "sed"
+            sed.write_text(
+                "#!/bin/sh\n"
+                "IFS= read -r input || :\n"
+                "[ \"$input\" = \"/fixture path.\" ] || exit 82\n"
+                "printf '%s.' '/bin sed was used'\n",
+                encoding="utf-8", newline="\n",
+            )
+            sed.chmod(0o700)
+            result = subprocess.run(
+                [shell, "-s", "--", bin_dir.as_posix()],
+                input=(finish + '\nPATH=$(cd "$1" && pwd -P)\nairk_shell_quote "/fixture path"\n').encode(),
+                capture_output=True, timeout=10, check=True,
+            )
+            self.assertEqual(result.stdout, b"'/bin sed was used'")
+
     def test_replacement_finish_names_the_exact_open_command(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
         shell = installer_shell(self, "installers/linux/install.sh.in")
@@ -406,7 +424,7 @@ class ShellFinish(unittest.TestCase):
             ):
                 with self.subTest(kind=kind, target=target, start=start):
                     observed = subprocess.run(
-                        [shell, "-s", "--", "1.9.1", absolute_cli, "", path, start, kind],
+                        [shell, "-s", "--", "1.9.1", absolute_cli, "", path, start, kind, "retain_trim"],
                         input=finish + '\nairk_finish "$@"\n', capture_output=True, text=True,
                         check=True, timeout=10,
                     )
@@ -419,72 +437,212 @@ class ShellFinish(unittest.TestCase):
                     )
                     self.assertEqual(observed.stderr, "")
 
-    def test_both_wrappers_leave_replacement_files_and_links_to_native_setup(self):
-        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
-        for wrapper, cli_suffix in [
-            ("installers/linux/install.sh.in", "/bin/airk"),
-            ("installers/macos/Install AIRK.command.in", "/AIRK.app/Contents/MacOS/airk"),
-        ]:
-            source = (ROOT / wrapper).read_text(encoding="utf-8")
-            start = source.index("\nelse\nwrite_operation install false false false\n")
+    def test_native_scalar_limit_is_utf8_bytes_with_a_single_framing_lf(self):
+        wrapper = "installers/macos/Install AIRK.command.in"
+        shell = installer_shell(self, wrapper)
+        reader = function(wrapper_source(wrapper), "read_plan_field")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scalar = root / "plan-kind.txt"
             script = (
-                "set -eu\n"
-                'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
-                'program="$CASE_ROOT/program"; data=$program; state=$program; cache=$program; logs=$program\n'
-                'folder="$CASE_ROOT"; home="$CASE_ROOT/home"; work="$CASE_ROOT"\n'
-                'version=1.9.1; image=fixture; start=$CASE_START; login=true; acknowledged=true\n'
-                'invoking_path=/bin; interactive=false; placement_required=true; completion_required=true\n'
-                'airkctl_relative=AIRK.app/Contents/MacOS/airk\n'
-                'choose_cli_alias() { exit 84; }\n'
-                'show_completion() { :; }\n'
-                'setup_failure() { :; }\n'
-                'write_operation() { operation="$CASE_ROOT/operation.json"; printf "%s\\n" "$*" >> "$CASE_ROOT/calls"; }\n'
-                'lease_wrapper() { printf "lease %s\\n" "$#" >> "$CASE_ROOT/calls"; }\n'
-                'run_setup() {\n'
-                '  printf "%s\\n" "$*" >> "$CASE_ROOT/calls"\n'
-                '  if [ "$#" = 2 ] && [ "$2" = --plan ]; then\n'
-                '    printf \'{"kind":"%s","predecessors":[],"blockers":[],"location_problems":[]}\\n\' "$PLAN_KIND" > "$folder/plan.json"\n'
-                '    : > "$folder/plan.txt"\n'
-                '  fi\n'
-                '}\n'
-                + next(line for line in source.splitlines() if line.startswith("field() {"))
-                + "\nif false; then :"
-                + source[start:].replace("@@UNIX_FINISH@@", finish).replace("@UNIX_FINISH@", finish)
+                'folder=$1\nfail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
+                + reader + '\nread_plan_field kind\nprintf "%s" "$plan_value"\n'
             )
+            value = "\u65e5" * 5461
+            for contents, exit_code in ((value + "\n", 0), (value + "\n\n", 83)):
+                scalar.write_bytes(contents.encode("utf-8"))
+                result = subprocess.run(
+                    [shell, "-s", "--", root.as_posix()], input=script.encode(),
+                    capture_output=True, timeout=10, env={**os.environ, "LC_ALL": "C.UTF-8"},
+                )
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                if exit_code:
+                    self.assertIn(b"native projection is too large", result.stderr)
+                else:
+                    self.assertEqual(result.stdout, value.encode("utf-8"))
+
+    def test_unix_placement_arguments_refuse_an_incomplete_or_unexpected_handoff(self):
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
             shell = installer_shell(self, wrapper)
-            for kind, start_choice in itertools.product(("repair", "upgrade", "unknown"), ("true", "false")):
-                with self.subTest(wrapper=wrapper, kind=kind, start=start_choice), tempfile.TemporaryDirectory() as directory:
+            source = (ROOT / wrapper).read_bytes()
+            handoff = ["--resume", "/missing", "--initial-lease-handoff",
+                       "--review-operation-sha256", "5a" * 32,
+                       "--review-prior-record-sha256", "none"]
+            cases = [
+                (["--review-transition", "fresh"], b"require the native initial lease handoff"),
+                (handoff + ["--review-transition", "fresh"], b"incomplete native reviewed placement bases"),
+                (handoff + ["--review-transition", "predecessor_replacement"],
+                 b"incomplete native reviewed placement bases"),
+                (handoff + ["--review-transition", "retain_trim", "--review-data-base", "/different"],
+                 b"retained placement cannot select new bases"),
+            ]
+            for args, message in cases:
+                with self.subTest(wrapper=wrapper, args=args):
+                    result = subprocess.run(
+                        [shell, "-s", "--", *args], input=source, capture_output=True, timeout=10,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+
+    def test_both_wrappers_leave_replacement_files_and_links_to_native_setup(self):
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            source = wrapper_source(wrapper)
+            shell = installer_shell(self, wrapper)
+            begin = source.index("write_operation install false false false preview")
+            end = source.index("\nfi\n\n# ---------- Place", begin)
+            branch = source[begin:end]
+            for kind in ("repair", "upgrade", "unknown"):
+                with self.subTest(wrapper=wrapper, kind=kind), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
-                    (root / "home/.local/bin").mkdir(parents=True)
-                    case_root = subprocess.run(
-                        [shell, "-c", 'cd -- "$1" && pwd -P', "fixture", root.as_posix()],
-                        capture_output=True, text=True, check=True, timeout=10,
-                    ).stdout.rstrip("\n")
+                    (root / "plan.txt").touch()
+                    (root / "plan-kind.txt").write_bytes((kind + "\n").encode())
+                    links = root / "home/.local/bin"
+                    links.mkdir(parents=True)
+                    (links / "airk").write_bytes(b"existing link canary")
+                    script = (
+                        'set -eu\nfolder=$1; program="$folder/program"; home="$folder/home"\n'
+                        'data=$program; state=$program; cache=$program; logs=$program\n'
+                        'start=true; version=1.9.201; interactive=false; needs_acknowledgement=false\n'
+                        'run_placement_review() { :; }\n'
+                        'read_placement_review() { read_plan_field kind; setup_kind=$plan_value; }\n'
+                        'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
+                        'choose_cli_alias() { exit 84; }\n'
+                        'write_operation() { operation="$folder/operation.json"; printf "%s\\n" "$*" >> "$folder/calls"; }\n'
+                        'lease_wrapper() { printf "native handoff %s\\n" "$2" >> "$folder/calls"; exit 0; }\n'
+                        + function(source, "read_plan_field") + "\n"
+                        + branch
+                    )
                     observed = subprocess.run(
-                        [shell, "-s"], input=script, cwd=root,
-                        env={**os.environ, "CASE_ROOT": case_root, "CASE_START": start_choice, "PLAN_KIND": kind},
-                        capture_output=True, text=True, timeout=20,
+                        [shell, "-s", "--", root.as_posix()], input=script.encode(),
+                        capture_output=True, timeout=10,
                     )
                     calls = (root / "calls").read_text(encoding="utf-8").splitlines()
                     if kind == "unknown":
                         self.assertEqual(observed.returncode, 83, observed.stderr)
-                        self.assertEqual(calls, ["install false false false", "fixture --plan"])
+                        self.assertEqual(calls, ["install false false false preview"])
                     else:
                         self.assertEqual(observed.returncode, 0, observed.stderr)
-                        self.assertEqual(calls, [
-                            "install false false false", "fixture --plan", f"{kind} false false {start_choice}",
-                            "lease 1", "fixture --prepare", "fixture",
-                        ])
-                        client = f"'{case_root}/program{cli_suffix}'"
-                        first = f"First run {client} service start to start AIRK Service.\n"
-                        self.assertTrue(observed.stdout.endswith(
-                            "AIRK Service 1.9.1 is installed.\n"
-                            "Your indexes and settings were kept.\n"
-                            + (first if start_choice == "false" else "")
-                            + f"Next: run {client} open to open AIRK Management.\n"
-                        ), observed.stdout)
+                        self.assertEqual(calls, ["install false false false preview",
+                                                 f"{kind} false false true accepted", "native handoff initial"])
                     self.assertFalse((root / "program").exists())
-                    self.assertEqual(list((root / "home/.local/bin").iterdir()), [])
+                    self.assertEqual(list(links.iterdir()), [links / "airk"])
+                    self.assertEqual((links / "airk").read_bytes(), b"existing link canary")
+
+    def test_trim_plan_scalar_projected_locations_and_exact_resume(self):
+        for wrapper, requester, script_name in [
+            ("installers/linux/install.sh.in", "install-sh", "install.sh"),
+            ("installers/macos/Install AIRK.command.in", "dmg", "Install AIRK.command"),
+        ]:
+            with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "payload").mkdir()
+                (root / "payload/payload-inventory.json").write_bytes(b"{}")
+                prefix = '/fixture/Pat\'s "AIRK" \\日本語'
+                install_id = "2b" * 16
+                bases = {role: f"{prefix}/{role}\n" for role in ("data", "state", "cache", "logs")}
+                suffixes = {"data": "data/indexes", "state": "state/service",
+                            "cache": "cache/service", "logs": "logs/service"}
+                locations = {"program": "/existing/custom AIRK"}
+                locations.update({role: f"{bases[role]}/trim/{install_id}/{suffix}"
+                                  for role, suffix in suffixes.items()})
+                fields = {
+                    "kind": "upgrade", "transition": "predecessor_replacement",
+                    "install-id": install_id, "prior-record-sha256": "3c" * 32,
+                    "has-location-problems": "false", "has-blockers": "false",
+                    "needs-predecessor-acknowledgement": "false",
+                }
+                fields.update({f"location-{role}": value for role, value in locations.items()})
+                fields.update({f"base-{role}": value for role, value in bases.items()})
+                for name, value in fields.items():
+                    (root / f"scalar-{name}").write_bytes((value + "\n").encode("utf-8"))
+                stub = root / "native.sh"
+                stub.write_text(
+                    '#!/bin/sh\n[ "$1" = __airk_role ] && [ "$2" = setup ] || exit 81\n'
+                    'case "$5" in\n'
+                    '  --plan)\n'
+                    '    [ "$6" = --managed-placement-review ] && [ "$#" = 6 ] || exit 82\n'
+                    '    folder=$(dirname "$4")\n'
+                    '    cp "$4" "$CASE_ROOT/probe.json"\n'
+                    '    id=$(basename "$folder")\n'
+                    '    for scalar in "$CASE_ROOT"/scalar-*; do cp "$scalar" "$folder/plan-${scalar##*/scalar-}.txt"; done\n'
+                    '    : > "$folder/plan.txt"\n'
+                    '    printf "intentionally invalid disclosure" > "$folder/plan.json" ;;\n'
+                    '  --recovery-field) [ "$6" = wrapper-lease-held ] || exit 83; printf false ;;\n'
+                    '  --wrapper-lease-script|--prepare) printf "%s\\000" "$@" > "$CASE_ROOT/argv-$5" ;;\n'
+                    '  *) exit 84 ;;\n'
+                    'esac\n',
+                    encoding="utf-8", newline="",
+                )
+                stub.chmod(0o700)
+                source = wrapper_source(wrapper)
+                shell = installer_shell(self, wrapper)
+                helpers = "\n".join(function(source, name) for name in (
+                    "json_path", "write_operation", "read_plan_field", "read_placement_review",
+                    "run_placement_review", "lease_wrapper", "run_initial_prepare",
+                ))
+                script = (
+                    'set -eu\numask 077\nexport LC_ALL=C\n'
+                    'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
+                    'work="$CASE_ROOT"; image="$work/native.sh"; package_dir="/fixture"; installer_dir="/fixture"\n'
+                    'inventory_sha256=' + '5' * 64 + '\n'
+                    'sequence=0; program=/probe; data=/probe; state=/probe; cache=/probe; logs=/probe\n'
+                    'program_explicit=false; review_data_base=; review_state_base=; review_cache_base=; review_logs_base=\n'
+                    'unattended=true; invoking_path="/foreign path:/bin"\n'
+                    + helpers + '\n'
+                    'write_operation install false false false preview\n'
+                    'run_placement_review\n'
+                    'printf "%s\\n" "$id" > "$folder/plan-operation-id.txt"\n'
+                    'read_placement_review\n'
+                    'write_operation "$setup_kind" false false true accepted\n'
+                    'lease_wrapper "$operation" initial\n'
+                    'exit 85\n'
+                )
+                observed = subprocess.run(
+                    [shell, "-s"], input=script.encode("utf-8"), cwd=root,
+                    env={**os.environ, "CASE_ROOT": root.as_posix()}, capture_output=True, timeout=30,
+                )
+                self.assertEqual(observed.returncode, 0, observed.stderr.decode("utf-8", "replace"))
+                raw = (root / "operation-1/operation.json").read_bytes()
+                accepted = json.loads(raw)
+                probe = json.loads((root / "probe.json").read_bytes())
+                self.assertEqual(accepted["operation_id"], probe["operation_id"])
+                self.assertEqual(accepted["created_unix_ms"], probe["created_unix_ms"])
+                self.assertEqual(accepted["requested_by"], requester)
+                self.assertEqual(accepted["locations"], locations)
+                self.assertEqual(accepted["kind"], "upgrade")
+                self.assertEqual((root / "operation-1/operation-request.json").read_bytes(), raw)
+                self.assertEqual(raw, (json.dumps(accepted, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
+                argv = (root / "argv---wrapper-lease-script").read_bytes().decode().split("\0")[:-1]
+                self.assertEqual(argv, [
+                    "__airk_role", "setup", "--operation", f"{root.as_posix()}/operation-1/operation.json",
+                    "--wrapper-lease-script", f"/fixture/{script_name}",
+                    "--review-transition", "predecessor_replacement", "--review-prior-record-sha256", "3c" * 32,
+                    *[token for role, base in bases.items() for token in (f"--review-{role}-base", base)],
+                    "--wrapper-silent",
+                ])
+                for scalar in (root / "operation-1").glob("plan-*.txt"):
+                    scalar.write_bytes(b"invalidated projection")
+                operation = (root / "operation-1/operation-request.json").as_posix()
+                digest = hashlib.sha256(raw).hexdigest()
+                observed = subprocess.run(
+                    [shell, "-s"], cwd=root, capture_output=True, timeout=30,
+                    input=(
+                        'set -eu\nimage="$CASE_ROOT/native.sh"; work="$CASE_ROOT"; operation=$ORIGINAL\n'
+                        + function(source, "run_initial_prepare") + "\nrun_initial_prepare\n"
+                    ).encode(),
+                    env={**os.environ, "CASE_ROOT": root.as_posix(), "ORIGINAL": operation,
+                         "review_operation_digest": digest, "review_transition": "predecessor_replacement",
+                         "review_prior": "3c" * 32, **{f"review_{role}_base": base for role, base in bases.items()}},
+                )
+                self.assertEqual(observed.returncode, 0, observed.stderr.decode("utf-8", "replace"))
+                prepare = (root / "argv---prepare").read_bytes().decode().split("\0")[:-1]
+                self.assertEqual(prepare, [
+                    "__airk_role", "setup", "--operation", operation, "--prepare",
+                    "--initial-lease-handoff", "--review-operation-sha256", digest,
+                    "--review-transition", "predecessor_replacement", "--review-prior-record-sha256", "3c" * 32,
+                    *[token for role, base in bases.items() for token in (f"--review-{role}-base", base)],
+                ])
+                self.assertEqual((root / "operation-1/operation-request.json").read_bytes(), raw)
 
     def test_resumed_replacement_keeps_the_original_start_choice(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
@@ -496,7 +654,7 @@ class ShellFinish(unittest.TestCase):
             begin = source.index("recovery_field() {")
             projection = source[begin:source.index("\nsupport=" if requested_by == "dmg" else "\nd_program=", begin)]
             begin = source.index('if [ -n "$resume" ]; then\n    operation=$resume')
-            rest = source[begin:].replace("@@UNIX_FINISH@@", finish).replace("@UNIX_FINISH@", finish)
+            rest = "\n" + finish + "\n" + source[begin:]
             shell = installer_shell(self, wrapper)
             # A finished request is resumed as well: completion is then not required again.
             for kind, start, completion, on_path in itertools.product(
@@ -524,7 +682,7 @@ class ShellFinish(unittest.TestCase):
                     script = (
                         "set -eu\n"
                         'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
-                        'work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"; image=native\n'
+                        'work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"; image=native; initial_handoff=false\n'
                         "native() { cat \"$CASE_ROOT/$6\"; }\n"
                         'version=1.9.1; start=true; unattended=true; interactive=false; invoking_path=$CASE_PATH\n'
                         f"inventory_sha256={'5' * 64}; airkctl_relative=AIRK.app/Contents/MacOS/airk\n"
@@ -544,7 +702,6 @@ class ShellFinish(unittest.TestCase):
                     self.assertEqual(
                         observed.stdout,
                         "AIRK Service 1.9.1 is installed.\n"
-                        "Your indexes and settings were kept.\n"
                         + (first if start == "false" else "")
                         + f"Next: run {command} open to open AIRK Management.\n",
                     )

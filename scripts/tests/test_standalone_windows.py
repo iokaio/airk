@@ -88,7 +88,7 @@ class WindowsInstallerContracts(unittest.TestCase):
             self.assertIn(required, script)
         for forbidden in ("[UninstallDelete]", ".vsix", "code --install"):
             self.assertNotIn(forbidden.lower(), script.lower())
-        initialize = script[script.index("function InitializeUninstall"):script.index("function PreviousRoot")]
+        initialize = script[script.index("function InitializeUninstall"):script.index("function InstalledLocationSnapshot")]
         self.assertIn("Verified := UninstallSourceImage;", initialize)
         self.assertIn("Result := False;", initialize)
         for command in ("RunSetup(", "RemoveOwnedUserPath;", "WriteOperation("):
@@ -161,7 +161,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         hook = "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"
         confirmed = script[script.index(hook):]
         self.assertIn("if CurUninstallStep = usUninstall then begin", confirmed)
-        prepare = confirmed.index("Operation := WriteOperation('uninstall'")
+        prepare = confirmed.index(r"Operation := WriteOperationAt(ProbeFolder + '\operation-preview.json'")
         silent = confirmed[:prepare]
         self.assertRegex(
             silent,
@@ -177,7 +177,11 @@ class WindowsInstallerContracts(unittest.TestCase):
         resume = confirmed.index("if Handoff and not UninstallSilent then")
         self.assertLess(prepare, discovery)
         self.assertLess(discovery, fresh)
-        self.assertLess(fresh, lease)
+        projected = confirmed.index("Locations := InstalledLocationSnapshot(Image, Operation)")
+        accepted = confirmed.index(r"Operation := WriteOperationAt(ProbeFolder + '\operation.json'")
+        self.assertLess(fresh, projected)
+        self.assertLess(projected, accepted)
+        self.assertLess(accepted, lease)
         self.assertLess(lease, resume)
         self.assertRegex(
             confirmed[fresh:lease],

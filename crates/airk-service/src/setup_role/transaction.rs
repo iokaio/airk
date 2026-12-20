@@ -367,6 +367,7 @@ pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
         bail!(refusal);
     }
     let candidate = owner.candidate()?;
+    in_place::require_start_state(&candidate.record)?;
     let (own_path, own_digest) = super::own_image()?;
     ensure!(
         owner
@@ -908,12 +909,13 @@ impl Owner {
             .map_err(refusal)
             .context("kept_data_unverified: the kept uninstall receipt is inconsistent")?;
         let old = &kept.installation.record;
+        let expected = super::state_contract_for(old.installed_by.installer);
         ensure!(
-            old.schema == RECORD_SCHEMA && old.contracts.state == super::STATE_CONTRACT,
+            old.schema == RECORD_SCHEMA && old.contracts.state == expected,
             "kept_data_format_unsupported: record {} and state {}; this build requires {RECORD_SCHEMA} and {}",
             old.schema,
             old.contracts.state,
-            super::STATE_CONTRACT
+            expected
         );
         // On same-location Inno setup, the retired program is checked and
         // cleared by the native wrapper owner before this Keep is admitted.
@@ -1234,6 +1236,32 @@ impl Owner {
         self.require_current_authority()?;
         let mut held = Vec::new();
         let selected = snapshot(&self.active.operation.locations, &mut held)?;
+        if settled_predecessor(&self.active).is_some() {
+            let bindings = &self.active.selected_roots;
+            let program = bindings.program_replacement.as_ref().map_or_else(
+                || binding_root(&bindings.program),
+                |replacement| RootObservation::Present {
+                    identity: replacement.staged.identity.clone(),
+                },
+            );
+            ensure!(
+                program.matches_live(&selected.program),
+                "setup_owner_refused: the original program folder changed"
+            );
+            for (binding, live) in [
+                (&bindings.data, &selected.retained.data),
+                (&bindings.state, &selected.retained.state),
+                (&bindings.cache, &selected.retained.cache),
+                (&bindings.logs, &selected.retained.logs),
+            ] {
+                ensure!(
+                    *live == RootObservation::Absent || binding_root(binding).matches_live(live),
+                    "setup_owner_refused: an existing predecessor storage folder changed"
+                );
+            }
+            self.held = held;
+            return Ok(());
+        }
         let settled_removal = self.active.stage == Stage::Settled
             && matches!(self.active.target, Target::Remove { .. });
         for (role, path, binding, observed) in [
@@ -1250,13 +1278,7 @@ impl Owner {
                 &selected.retained.state,
             ),
         ] {
-            let created = binding
-                .created
-                .as_ref()
-                .map(|root| RootObservation::Present {
-                    identity: root.identity.clone(),
-                });
-            let expected = created.as_ref().unwrap_or(&binding.initial);
+            let expected = binding_root(binding);
             if matches!(expected, RootObservation::Present { .. })
                 && !(settled_removal && *observed == RootObservation::Absent)
             {
@@ -1616,7 +1638,7 @@ impl Owner {
     /// A settled private removal may outlive its original receipt after purge
     /// or after the user removes both kept data and state.
     pub(super) fn verify_settled_for_setup(&self, pointer: &Path) -> Result<()> {
-        if settled_keep_data_absent(&self.active)? {
+        if settled_predecessor(&self.active).is_some() || settled_keep_data_absent(&self.active)? {
             self.existing(pointer)?;
             return Ok(());
         }
@@ -1932,6 +1954,8 @@ impl Owner {
                 path.file_name().context("root has no name")?,
             )?;
             parent.sync_all()?;
+            #[cfg(all(test, windows))]
+            super::in_place_journey::interrupt_after(role)?;
         }
         self.revalidate()
     }
@@ -1939,6 +1963,67 @@ impl Owner {
 
 fn staging(operation: Incarnation, role: &str, nonce: Incarnation) -> String {
     format!(".airk-setup-{operation}-{role}-{nonce}")
+}
+
+fn binding_root(binding: &RootBinding) -> RootObservation {
+    binding.created.as_ref().map_or_else(
+        || binding.initial.clone(),
+        |root| RootObservation::Present {
+            identity: root.identity.clone(),
+        },
+    )
+}
+
+fn settled_predecessor(active: &ActiveSetup) -> Option<&InstallationImage> {
+    if active.stage == Stage::Settled
+        && let Target::Place { publication } = &active.target
+        && in_place::predecessor_state(&publication.candidate.record)
+    {
+        return Some(&publication.candidate);
+    }
+    None
+}
+
+/// Replacement of 1.9 uses its settled installation custody without opening
+/// anything in the retired state root. The original inventory hash was sealed
+/// in the same private operation as the verified published pair.
+pub(super) fn replacement_inventory(
+    pointer: &Path,
+    prior: &InstallationImage,
+) -> Result<Option<airk_core::identity::Sha256Digest>> {
+    if !in_place::predecessor_state(&prior.record) {
+        return airk_ipc::install_reader::setup_inventory(pointer, prior);
+    }
+    let authority = OpenedDirectory::open(
+        pointer
+            .parent()
+            .context("install authority parent missing")?,
+    )?;
+    airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
+    let name = format!("{}.json", prior.record.installed_by.operation_id);
+    let (active, bytes) = if let Some((active, bytes)) =
+        read_active(pointer)?.filter(|(active, _)| {
+            active.operation.operation_id == prior.record.installed_by.operation_id
+        }) {
+        (active, bytes)
+    } else {
+        let history = authority.open_child(OsStr::new("setup-history"))?;
+        airk_ipc::endpoint::require_private_directory_handle(history.as_file())?;
+        let Some(bytes) =
+            airk_ipc::private_record::read_private_at(&history, &name, MAX_RECOVERY_BYTES)?
+        else {
+            return Ok(None);
+        };
+        (serde_json::from_slice(&bytes)?, bytes)
+    };
+    validate_active(&active)?;
+    ensure!(
+        canonical(&active) == bytes
+            && active.authority_root.matches_live(&native(&authority)?)
+            && settled_predecessor(&active) == Some(prior),
+        "in_place_payload_unverified: the settled predecessor custody does not match its record"
+    );
+    Ok(Some(active.operation.payload_inventory_sha256))
 }
 
 pub(super) fn approved_inventory(

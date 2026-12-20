@@ -129,15 +129,20 @@ pub(super) fn acquire() -> Result<airk_ipc::private_record::PrivateLock> {
     Ok(lock)
 }
 
-pub(super) fn exec_script(request: &SetupRequest, clock: Clock) -> Result<()> {
+pub(super) fn exec_script(
+    request: &SetupRequest,
+    clock: Clock,
+    reviewed: Option<&ReviewedPlacement>,
+) -> Result<()> {
     #[cfg(windows)]
     {
-        let _ = (request, clock);
+        let _ = (request, clock, reviewed);
         bail!("Windows wrappers own their validated global mutex")
     }
     #[cfg(unix)]
     {
         use std::os::{fd::AsRawFd, unix::process::CommandExt};
+        let lock = acquire()?;
         let mut setup = recovery::review(request, clock)?;
         ensure!(
             matches!(setup.operation.requested_by.as_str(), "install-sh" | "dmg")
@@ -158,7 +163,25 @@ pub(super) fn exec_script(request: &SetupRequest, clock: Clock) -> Result<()> {
             ))),
             "wrapper script must remain outside tracked program"
         );
-        let lock = acquire()?;
+        if let Some(reviewed) = reviewed {
+            ensure!(
+                setup.owner.is_none()
+                    && setup.receipt.steps.is_empty()
+                    && reviewed.operation_digest.is_none(),
+                "setup_review_refused: resume the original admitted operation without placement review arguments"
+            );
+            in_place::validate_review(
+                setup.host,
+                &setup.operation,
+                &setup.inventory,
+                setup.existing.as_ref(),
+                reviewed,
+            )?;
+        }
+        ensure!(
+            plan::removes(setup.operation.kind) || reviewed.is_some() || setup.owner.is_some(),
+            "setup_owner_refused: initial placement needs a reviewed operation"
+        );
         setup.bind_alias_intent(request)?;
         let fd = lock.as_file().as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
@@ -180,6 +203,25 @@ pub(super) fn exec_script(request: &SetupRequest, clock: Clock) -> Result<()> {
             .env_remove("BASH_XTRACEFD");
         if request.wrapper_silent {
             command.arg("--silent");
+        }
+        if let Some(reviewed) = reviewed {
+            command
+                .arg("--initial-lease-handoff")
+                .arg("--review-operation-sha256")
+                .arg(setup.receipt.operation_sha256.to_string())
+                .arg("--review-transition")
+                .arg(&reviewed.transition)
+                .arg("--review-prior-record-sha256")
+                .arg(
+                    reviewed
+                        .prior_digest
+                        .map_or_else(|| "none".into(), |digest| digest.to_string()),
+                );
+            for ((name, _), base) in plan::STORAGE_SUFFIXES.into_iter().zip(&reviewed.bases) {
+                if let Some(base) = base {
+                    command.arg(format!("--review-{name}-base")).arg(base);
+                }
+            }
         }
         let error = command.exec();
         Err(error).context("wrapper lease exec failed")

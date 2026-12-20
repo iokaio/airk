@@ -42,6 +42,12 @@ installation:
   order, then a newline. A decoder accepts only canonical bytes.
 - Unknown fields and other schemas are refused. Every refusal maps to
   `installation_unverified` (I2 exit 7) in readers.
+- Managed Trim records name `airk-state/2`. Current-format managed 1.9.x
+  records with `airk-state/1` remain decodable for verified program
+  replacement. Reading the record does not admit its store. Replacement
+  preserves the install ID and program location and records fresh storage
+  locations. Decision 179 keeps the existing canonical schemas and digest
+  coverage for the record, pointer, setup operation and active setup.
 - A record must match the pointer's `record_sha256`, `install_id`, `version`
   and program folder; locations are absolute; executable paths stay inside the
   program folder (`/`-separated, no `..`, no absolute path, no backslash).

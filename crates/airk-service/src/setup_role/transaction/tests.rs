@@ -380,6 +380,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         wrapper_silent: false,
         cli_alias: None,
         cli_alias_search_path: None,
+        managed_placement: None,
     };
     let original = canonical(&f.operation);
     write(&request.operation, &original)?;
@@ -567,6 +568,137 @@ fn newly_created_root_ids_survive_resume_and_unknown_appearing_roots_refuse() ->
     airk_ipc::endpoint::prepare_root(Path::new(&g.operation.locations.data))?;
     drop(owner);
     assert!(Owner::load(&g.pointer, &g.operation).is_err());
+    Ok(())
+}
+
+#[test]
+fn trim_replacement_binds_both_root_sets_and_only_resumes_the_original_request() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    set_versions(&mut fixture, "1.9.15", "1.9.201")?;
+    fixture.original.record.contracts.state = "airk-state/1".into();
+    fixture.original.pointer.record_sha256 =
+        files::digest_bytes(&canonical(&fixture.original.record));
+    let program = PathBuf::from(&fixture.original.record.locations.program);
+    let record_path = program.join(RECORD_FILE);
+    write(&fixture.pointer, &canonical(&fixture.original.pointer))?;
+    write(&record_path, &canonical(&fixture.original.record))?;
+
+    let prior = &fixture.original.record.locations;
+    let lost_state = Path::new(&prior.state);
+    fs::remove_dir(lost_state)?;
+    let retained_data = Path::new(&prior.data).join("predecessor-data");
+    write(&retained_data, b"retain original indexes in place")?;
+
+    let namespace = program
+        .parent()
+        .context("fixture program parent")?
+        .join("trim")
+        .join(fixture.original.record.install_id.to_string());
+    let location = |role, leaf| super::super::display_path(&namespace.join(role).join(leaf));
+    fixture.operation.kind = OperationKind::Upgrade;
+    fixture.operation.options.delete_indexes = IndexDeletion::Keep;
+    fixture.operation.locations = Locations {
+        program: prior.program.clone(),
+        data: location("data", "indexes"),
+        state: location("state", "service"),
+        cache: location("cache", "service"),
+        logs: location("logs", "service"),
+    };
+    fixture.candidate.record.locations = fixture.operation.locations.clone();
+    fixture.candidate.pointer.record_sha256 =
+        files::digest_bytes(&canonical(&fixture.candidate.record));
+
+    let mut owner = admit(&fixture, false)?;
+    let admitted = owner.active.clone();
+    let prior_roots = admitted
+        .prior_roots
+        .as_ref()
+        .context("previous roots were not bound")?;
+    assert_eq!(prior_roots.retained.state, RootObservation::Absent);
+    assert_eq!(admitted.selected_roots.program.initial, prior_roots.program);
+    assert_eq!(
+        admitted.selected_roots.state.initial,
+        RootObservation::Absent
+    );
+    owner.ensure_roots()?;
+    owner.advance(Stage::Prepared)?;
+    let prepared = owner.active.clone();
+    assert_eq!(prepared.prior_roots, admitted.prior_roots);
+    assert!(prepared.selected_roots.state.created.is_some());
+    let chosen_state = Path::new(&fixture.operation.locations.state);
+    for control in [lost_state, chosen_state] {
+        let refusal = startup_allowed(&fixture.pointer, control).unwrap_err();
+        assert!(format!("{refusal:#}").contains("installation_in_progress"));
+    }
+    drop(owner);
+
+    let request = &fixture.operation;
+    let mut stale = request.clone();
+    stale.options.start = !stale.options.start;
+    assert!(
+        admission_time(
+            &fixture.pointer,
+            &stale,
+            files::digest_bytes(&canonical(&stale))
+        )?
+        .is_none()
+    );
+    assert!(Owner::load(&fixture.pointer, &stale).is_err());
+    assert_eq!(
+        read_active(&fixture.pointer)?
+            .context("prepared owner missing")?
+            .0,
+        prepared
+    );
+    let owner =
+        Owner::load(&fixture.pointer, request)?.context("original request did not resume")?;
+    assert_eq!(
+        owner
+            .existing(&fixture.pointer)?
+            .context("prior program missing")?
+            .record,
+        fixture.original.record
+    );
+    write(&record_path, &canonical(&fixture.candidate.record))?;
+    assert_eq!(
+        owner
+            .existing(&fixture.pointer)?
+            .context("record-only publication lost prior custody")?
+            .record,
+        fixture.original.record
+    );
+    drop(owner);
+
+    write(&fixture.pointer, &canonical(&fixture.candidate.pointer))?;
+    let mut resumed =
+        Owner::load(&fixture.pointer, request)?.context("published request did not resume")?;
+    assert_eq!(
+        resumed
+            .existing(&fixture.pointer)?
+            .context("candidate missing")?
+            .record,
+        fixture.candidate.record
+    );
+    resumed.advance(Stage::PairPublished)?;
+    assert_eq!(resumed.active.prior_roots, prepared.prior_roots);
+    assert_eq!(resumed.active.selected_roots, prepared.selected_roots);
+    assert_eq!(
+        fs::read(&retained_data)?,
+        b"retain original indexes in place"
+    );
+    assert!(!lost_state.exists());
+
+    // A same-named directory cannot take over the bound candidate namespace.
+    drop(resumed);
+    let displaced = chosen_state.with_file_name("displaced service");
+    fs::rename(chosen_state, &displaced)?;
+    airk_ipc::endpoint::prepare_root(chosen_state)?;
+    assert!(Owner::load(&fixture.pointer, request).is_err());
+    assert_eq!(
+        fs::read(&fixture.pointer)?,
+        canonical(&fixture.candidate.pointer)
+    );
+    assert!(displaced.is_dir());
     Ok(())
 }
 
@@ -2375,6 +2507,7 @@ fn partial_installation_purge_can_retry_after_the_held_advisory_is_released() ->
 fn set_versions(f: &mut Fixture, old: &str, new: &str) -> Result<()> {
     for (image, version) in [(&mut f.original, old), (&mut f.candidate, new)] {
         image.record.version = version.into();
+        image.record.contracts.state = "airk-state/2".into();
         image.pointer.version = version.into();
         image.pointer.record_sha256 = files::digest_bytes(&canonical(&image.record));
         image.validate().map_err(refusal)?;
@@ -2574,7 +2707,7 @@ impl RetainedFixture {
 #[test]
 fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<()> {
     let mut fixture = fixture(false)?;
-    set_versions(&mut fixture, "1.8.217", "1.8.218")?;
+    set_versions(&mut fixture, "1.9.201", "1.9.202")?;
     let retained = seed_retained(&fixture)?;
     let locations = &fixture.original.record.locations;
     let control = Path::new(&locations.state);
@@ -2595,8 +2728,8 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
     // canonical publication and persisted-format readers are real here.
     let program = Path::new(&locations.program);
     let program_file = program.join("fixture-program");
-    write(&program_file, b"version 1.8.217")?;
-    write(&program_file, b"version 1.8.218")?;
+    write(&program_file, b"version 1.9.201")?;
+    write(&program_file, b"version 1.9.202")?;
     owner.revalidate()?;
     let program_root = owner.pinned_root("program")?.context("program root")?;
     files::write_record(&program_root, &fixture.candidate.record)?;
@@ -2605,12 +2738,12 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
     let installed = owner
         .existing(&fixture.pointer)?
         .context("published candidate")?;
-    assert_eq!(installed.record.version, "1.8.218");
+    assert_eq!(installed.record.version, "1.9.202");
     assert_eq!(
         installed.record.install_id,
         fixture.original.record.install_id
     );
-    assert_eq!(fs::read(program_file)?, b"version 1.8.218");
+    assert_eq!(fs::read(program_file)?, b"version 1.9.202");
 
     retained.assert_preserved()?;
     let invalid_format = rusqlite::Connection::open(&retained.index_path)?;
@@ -2717,7 +2850,7 @@ fn replacement_request_refuses_missing_predecessor_on_any_host() -> Result<()> {
 #[test]
 fn unix_setup_classifies_same_installer_repair_and_upgrade() -> Result<()> {
     let mut f = fixture(false)?;
-    set_versions(&mut f, "1.9.0", "1.9.1")?;
+    set_versions(&mut f, "1.9.201", "1.9.202")?;
     f.operation.options.delete_indexes = IndexDeletion::Keep;
     for (host, requester, installer) in [
         (plan::Host::Linux, "install-sh", Installer::InstallSh),
@@ -2730,7 +2863,7 @@ fn unix_setup_classifies_same_installer_repair_and_upgrade() -> Result<()> {
                 host,
                 &f.original.record,
                 &f.operation,
-                "1.9.1",
+                "1.9.202",
             )
             .with_context(|| requester.to_owned())?,
             OperationKind::Upgrade
@@ -2740,7 +2873,7 @@ fn unix_setup_classifies_same_installer_repair_and_upgrade() -> Result<()> {
                 host,
                 &f.original.record,
                 &f.operation,
-                "1.9.0",
+                "1.9.201",
             )
             .with_context(|| requester.to_owned())?,
             OperationKind::Repair
@@ -2752,7 +2885,7 @@ fn unix_setup_classifies_same_installer_repair_and_upgrade() -> Result<()> {
 #[test]
 fn in_place_repair_and_downgrade_follow_the_installed_release() -> Result<()> {
     let mut f = fixture(false)?;
-    set_versions(&mut f, "1.8.217", "1.8.217")?;
+    set_versions(&mut f, "1.9.201", "1.9.201")?;
     f.operation.options.delete_indexes = IndexDeletion::Keep;
     let kind = |candidate| {
         super::super::in_place::replacement_kind(
@@ -2762,22 +2895,22 @@ fn in_place_repair_and_downgrade_follow_the_installed_release() -> Result<()> {
             candidate,
         )
     };
-    assert_eq!(kind("1.8.217")?, OperationKind::Repair);
-    assert_eq!(kind("1.9.0")?, OperationKind::Upgrade);
+    assert_eq!(kind("1.9.201")?, OperationKind::Repair);
+    assert_eq!(kind("1.9.202")?, OperationKind::Upgrade);
     assert!(
-        kind("1.8.216")
+        kind("1.9.200")
             .unwrap_err()
             .to_string()
             .starts_with("in_place_downgrade_refused:")
     );
     let mut incompatible = f.original.record;
-    incompatible.contracts.state = "airk-state/2".into();
+    incompatible.contracts.state = "airk-state/99".into();
     assert!(
         super::super::in_place::replacement_kind(
             plan::Host::Windows,
             &incompatible,
             &f.operation,
-            "1.9.0"
+            "1.9.202"
         )
         .unwrap_err()
         .to_string()

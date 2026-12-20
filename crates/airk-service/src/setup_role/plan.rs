@@ -5,7 +5,7 @@
 //! rules (U39, U50). No filesystem, process or clock access. Tested against
 //! `fixtures/split/i4/interruptions.json`.
 use airk_core::{
-    identity::Sha256Digest,
+    identity::{Incarnation, Sha256Digest, framed_digest},
     install_record::{
         IndexDeletion, Locations, OperationKind, SetupOperation, SetupOptions, SetupPhase,
         SetupReceipt,
@@ -309,6 +309,56 @@ pub(crate) fn recognizably_airk(role: &str, top: &[String], airk_child: &[String
 }
 
 /// A path as compared for nesting: case-folded on Windows.
+pub(super) const STORAGE_SUFFIXES: [(&str, &str); 4] = [
+    ("data", "indexes"),
+    ("state", "service"),
+    ("cache", "service"),
+    ("logs", "service"),
+];
+
+pub(super) fn fresh_install_id(operation_id: Incarnation) -> Incarnation {
+    let digest = framed_digest(b"airk/install-id/1", &[operation_id.as_bytes()]);
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    Incarnation::from_bytes(bytes)
+}
+
+pub(super) fn managed_bases(host: Host, account: &Path, xdg: [Option<PathBuf>; 3]) -> [PathBuf; 4] {
+    match host {
+        Host::Windows => std::array::from_fn(|_| account.join("AIRK Service")),
+        Host::Macos => [
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Caches/AIRK"),
+            account.join("Library/Logs/AIRK"),
+        ],
+        Host::Linux => {
+            let [data, state, cache] = xdg;
+            let base = |value: Option<PathBuf>, fallback: &str| {
+                value
+                    .filter(|path| path.is_absolute())
+                    .unwrap_or_else(|| account.join(fallback))
+                    .join("airk")
+            };
+            let state = base(state, ".local/state");
+            [
+                base(data, ".local/share"),
+                state.clone(),
+                base(cache, ".cache"),
+                state,
+            ]
+        }
+    }
+}
+
+pub(super) fn managed_storage_suffix(install_id: Incarnation, role: usize) -> PathBuf {
+    let (parent, leaf) = STORAGE_SUFFIXES[role];
+    PathBuf::from("trim")
+        .join(install_id.to_string())
+        .join(parent)
+        .join(leaf)
+}
+
 fn folded(path: &Path, fold_case: bool) -> PathBuf {
     if fold_case {
         PathBuf::from(path.to_string_lossy().to_lowercase())

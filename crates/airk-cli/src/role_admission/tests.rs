@@ -458,6 +458,7 @@ fn setup_takes_an_absolute_operation_and_one_mode() {
                 wrapper_silent: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
+                managed_placement: None,
             })
         );
     }
@@ -530,6 +531,7 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
                 wrapper_silent: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
+                managed_placement: None,
             })
         );
         for second in [
@@ -671,6 +673,7 @@ fn recovery_fields_and_wrapper_lease_are_closed_exclusive_private_modes() {
                 wrapper_silent: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
+                managed_placement: None,
             })
         );
     }
@@ -756,6 +759,7 @@ fn setup_alias_selection_and_probe_preserve_explicit_inputs() {
                 wrapper_silent: false,
                 cli_alias: Some(selection),
                 cli_alias_search_path: search.map(str::to_owned),
+                managed_placement: None,
             })
         );
     }
@@ -895,7 +899,113 @@ fn setup_wrapper_lease_carries_first_admission_alias_selection() {
                 wrapper_silent: true,
                 cli_alias: Some(selection),
                 cli_alias_search_path: search.map(str::to_owned),
+                managed_placement: None,
             })
         );
     }
+}
+
+#[test]
+fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
+    use crate::setup_role::{ManagedPlacement, SetupMode};
+    let request = if cfg!(windows) {
+        "C:/installer/operation.json"
+    } else {
+        "/installer/operation.json"
+    };
+    let base = if cfg!(windows) {
+        "C:/selected base/翌日"
+    } else {
+        "/selected base/翌日"
+    };
+    let parse_setup = |extra: &[&str]| -> Result<_> {
+        let mut invocation = vec!["airk", SELECTOR, "setup", "--operation", request];
+        invocation.extend_from_slice(extra);
+        parse(&args(&invocation)).context("setup role missing")?
+    };
+    let RoleRequest::Setup(request) = parse_setup(&[
+        "--plan",
+        "--managed-placement-review",
+        "--review-program-explicit",
+        "--review-data-base",
+        base,
+    ])?
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(request.mode, SetupMode::Plan);
+    assert_eq!(
+        request.managed_placement,
+        Some(ManagedPlacement::Review {
+            bases: [Some(PathBuf::from(base)), None, None, None],
+            program_explicit: true,
+        })
+    );
+
+    for invalid in [
+        vec!["--managed-placement-review"],
+        vec!["--plan", "--review-data-base", base],
+        vec![
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            "relative",
+        ],
+        vec![
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            base,
+            "--review-data-base",
+            base,
+        ],
+        vec![
+            "--prepare",
+            "--review-transition",
+            "fresh",
+            "--review-prior-record-sha256",
+            "none",
+        ],
+        vec!["--prepare", "--initial-lease-handoff"],
+        vec![
+            "--initial-lease-handoff",
+            "--recovery-field",
+            "placement-required",
+        ],
+        vec!["--project-installed-locations", "--projection-dir", base],
+    ] {
+        assert!(
+            parse_setup(&invalid).is_err(),
+            "unexpected admission: {invalid:?}"
+        );
+    }
+
+    let RoleRequest::Setup(request) = parse_setup(&[
+        "--prepare",
+        "--review-transition",
+        "fresh",
+        "--review-prior-record-sha256",
+        "none",
+        "--review-data-base",
+        base,
+        "--review-state-base",
+        base,
+        "--review-cache-base",
+        base,
+        "--review-logs-base",
+        base,
+    ])?
+    else {
+        panic!("expected setup");
+    };
+    let Some(ManagedPlacement::Initial(reviewed)) = request.managed_placement else {
+        panic!("expected initial placement");
+    };
+    assert_eq!(reviewed.transition, "fresh");
+    assert!(reviewed.prior_digest.is_none() && reviewed.operation_digest.is_none());
+    assert_eq!(
+        reviewed.bases,
+        std::array::from_fn(|_| Some(PathBuf::from(base)))
+    );
+    Ok(())
 }

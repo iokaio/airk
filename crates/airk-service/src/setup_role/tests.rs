@@ -491,7 +491,7 @@ fn a_location_parent_may_be_readable_by_others_but_an_existing_location_may_not(
         refusal.contains("choose a folder that does not exist yet"),
         "{refusal}"
     );
-    Ok(())
+    super::in_place_journey::installed_location_projection_refuses_readable_output(&parent)
 }
 
 #[test]
@@ -1178,6 +1178,7 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
         wrapper_silent: true,
         cli_alias: None,
         cli_alias_search_path: None,
+        managed_placement: None,
     })
     .await?;
     let plan: Value = serde_json::from_slice(&std::fs::read(root.join("plan.json"))?)?;
@@ -1280,4 +1281,102 @@ mod unix_reinstall {
         assert!(refused());
         Ok(())
     }
+}
+
+#[test]
+fn trim_storage_defaults_and_suffixes_follow_decision_179() {
+    let account = PathBuf::from(base());
+    let defaults = |host| plan::managed_bases(host, &account, [None, None, None]);
+    assert_eq!(
+        defaults(plan::Host::Windows),
+        [
+            account.join("AIRK Service"),
+            account.join("AIRK Service"),
+            account.join("AIRK Service"),
+            account.join("AIRK Service"),
+        ]
+    );
+    assert_eq!(
+        defaults(plan::Host::Macos),
+        [
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Caches/AIRK"),
+            account.join("Library/Logs/AIRK"),
+        ]
+    );
+    let custom = account.join("custom data");
+    assert_eq!(
+        plan::managed_bases(
+            plan::Host::Linux,
+            &account,
+            [
+                Some(custom.clone()),
+                Some(PathBuf::from("relative")),
+                Some(PathBuf::new()),
+            ]
+        ),
+        [
+            custom.join("airk"),
+            account.join(".local/state/airk"),
+            account.join(".cache/airk"),
+            account.join(".local/state/airk"),
+        ]
+    );
+    let id = Incarnation::from_bytes([0xab; 16]);
+    for (index, expected) in [
+        "trim/abababababababababababababababab/data/indexes",
+        "trim/abababababababababababababababab/state/service",
+        "trim/abababababababababababababababab/cache/service",
+        "trim/abababababababababababababababab/logs/service",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            plan::managed_storage_suffix(id, index),
+            PathBuf::from(expected)
+        );
+    }
+}
+
+#[test]
+fn trim_replacement_rejects_equal_and_nested_predecessor_storage() -> anyhow::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let path = |name: &str| scratch.path().join(name).to_string_lossy().into_owned();
+    let prior = Locations {
+        program: path("program"),
+        data: path("previous/data/indexes"),
+        state: path("previous/state/service"),
+        cache: path("previous/cache/service"),
+        logs: path("previous/logs/service"),
+    };
+    let mut selected = Locations {
+        program: prior.program.clone(),
+        data: path("fresh/data/indexes"),
+        state: path("fresh/state/service"),
+        cache: path("fresh/cache/service"),
+        logs: path("fresh/logs/service"),
+    };
+    assert!(super::in_place::managed_location_problems(&selected, Some(&prior))?.is_empty());
+    for overlap in [
+        prior.data.clone(),
+        path("previous/data/indexes/nested"),
+        path("previous/data"),
+    ] {
+        selected.data = overlap;
+        let problems = super::in_place::managed_location_problems(&selected, Some(&prior))?;
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("predecessor_location_overlap: data location"));
+    }
+    Ok(())
+}
+
+#[test]
+fn fresh_install_id_matches_the_retained_i4_digest_vector() {
+    let operation = Incarnation::from_bytes([0x0e; 16]);
+    assert_eq!(
+        plan::fresh_install_id(operation).to_string(),
+        "50f73cff9b207cfe2e80e6c17013d9ad"
+    );
 }

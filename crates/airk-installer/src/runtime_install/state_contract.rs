@@ -5,6 +5,7 @@ use airk_core::identity::Incarnation;
 
 pub(super) const BASELINE: &str = "1.8.16";
 pub const CONTRACT: &str = "airk-state/1";
+pub const MANAGED_I4_CONTRACT: &str = "airk-state/2";
 const MARKER: &str = "airk-state-contract.json";
 
 #[cfg(test)]

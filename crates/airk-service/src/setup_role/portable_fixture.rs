@@ -9,6 +9,7 @@ fn check_setup_request(request: &SetupRequest) -> Result<()> {
     ensure!(
         request.cli_alias.is_none()
             && request.cli_alias_search_path.is_none()
+            && request.managed_placement.is_none()
             && request.mode != SetupMode::AliasProbe,
         "portable I4 fixture refuses PATH lookup or alias changes"
     );

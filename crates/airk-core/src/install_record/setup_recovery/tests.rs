@@ -71,6 +71,41 @@ fn publication_contract_decodes_independent_bytes_without_changing_retained_i4_f
 }
 
 #[test]
+fn trim_publication_preserves_canonical_bytes_and_binds_the_original_operation() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i4/setup_recovery_trim_2.json"
+    ))
+    .unwrap();
+    for case in rows(&fixture, "publication_cases") {
+        let bytes = text(case, "text");
+        let result = PublicationReceipt::decode(&bytes, &operation(case));
+        if let Ok(receipt) = &result {
+            let candidate = &receipt.candidate.record;
+            assert_eq!(candidate.contracts.state, "airk-state/2");
+            match case["name"].as_str().unwrap() {
+                "fresh" => assert!(receipt.prior.is_none()),
+                "predecessor" | "retain" => {
+                    let prior = &receipt.prior.as_ref().unwrap().record;
+                    assert_eq!(prior.install_id, candidate.install_id);
+                    assert_eq!(prior.locations.program, candidate.locations.program);
+                    if prior.contracts.state == "airk-state/1" {
+                        assert_ne!(prior.locations.data, candidate.locations.data);
+                        assert_ne!(prior.locations.state, candidate.locations.state);
+                        assert_ne!(prior.locations.cache, candidate.locations.cache);
+                        assert_ne!(prior.locations.logs, candidate.locations.logs);
+                    } else {
+                        assert_eq!(prior.contracts.state, "airk-state/2");
+                        assert_eq!(prior.locations, candidate.locations);
+                    }
+                }
+                other => panic!("unknown accepted Trim fixture {other}"),
+            }
+        }
+        assert_eq!(outcome(result, &bytes), case["expect"], "{}", case["name"]);
+    }
+}
+
+#[test]
 fn publication_observations_accept_only_the_ordered_exact_pair_states() {
     let receipt = publication("upgrade");
     let prior = receipt.prior.as_ref().unwrap();

@@ -123,7 +123,7 @@ exec() { printf '%s\n' "$@"; exit 0; }
                         expected += flags
                     expected += ['--wrapper-silent']
                     self.assertEqual((r.returncode, r.stdout.splitlines()), (0, expected), r.stderr)
-            self.assertIn('lease_wrapper "$operation" fresh', text)
+            self.assertIn('lease_wrapper "$operation" initial', text)
             self.assertIn('lease_wrapper "$resume"', text)
 
 

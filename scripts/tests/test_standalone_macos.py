@@ -162,7 +162,8 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 self.assertIn("file_count='12'", script)
                 self.assertIn(f'"$(/usr/bin/uname -m)" == "{architecture}"', script)
                 self.assertIn('"requested_by":"dmg"', script)
-                first_native = script.index('run_setup "$image" --plan')
+                first_native = script.index("run_placement_review ||")
+                self.assertIn('--plan --managed-placement-review', script)
                 for check in ("/usr/bin/codesign --verify --strict", "/usr/bin/shasum -a 256 -c -s payload.sha256",
                               '"$airk_sha256"', '"$inventory_sha256"', "-links +1"):
                     self.assertLess(script.index(check), first_native, check)

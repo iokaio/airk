@@ -906,6 +906,82 @@ pub(super) fn resume_seal_required(pointer_written: bool, action: Action) -> boo
     pointer_written && matches!(action, Action::RegisterLogin | Action::Start)
 }
 
+pub(super) fn project_installed_locations(program: &Path, directory: &Path) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        let _ = (program, directory);
+        bail!("inno_custody_unverified: Windows-only installer identity")
+    }
+    #[cfg(windows)]
+    {
+        project_installed_locations_with(program, directory, |root, handoff| {
+            let launcher = airk_process::client_owner::observe()?;
+            verify_original_launcher(&launcher.windows_direct_launcher_image()?, handoff)?;
+            verify_removal_pair(root, program, handoff, false, locked_data::verify_inno)?;
+            ensure!(!launcher.exited(), "the original uninstaller has exited");
+            Ok(())
+        })
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn verify_original_launcher(image: &Path, handoff: &InnoHandoff) -> Result<()> {
+    ensure!(
+        files::digest_file(image)? == (handoff.uninstaller.sha256, handoff.uninstaller.bytes),
+        "inno_custody_unverified: the direct launcher is not the original uninstaller"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn project_installed_locations_with(
+    program: &Path,
+    directory: &Path,
+    verify_launcher: impl FnOnce(&OpenedDirectory, &InnoHandoff) -> Result<()>,
+) -> Result<()> {
+    let _lock = files::lock()?;
+    let pointer_path = files::pointer_path()?;
+    let Installed { pointer, record } =
+        files::read_installation()?.context("the managed install record is missing")?;
+    ensure!(
+        record.installed_by.installer == Installer::Inno
+            && program.canonicalize()? == Path::new(&record.locations.program).canonicalize()?,
+        "inno_custody_unverified: the requested program is not the current Inno installation"
+    );
+    verify_existing(&pointer_path)?;
+    let (image, digest) = own_image()?;
+    ensure!(
+        digest == record.executables.airk.sha256,
+        "inno_custody_unverified: the original installed setup image is required"
+    );
+    verify_signature(&record.signing, &[&image])
+        .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+    let installation = InstallationImage { pointer, record };
+    let root = OpenedDirectory::open(program)?;
+    let raw = retired_handoff(&root, &installation)?
+        .context("inno_custody_unverified: finalized Inno handoff is required")?;
+    let handoff = InnoHandoff::decode(&raw, &installation)
+        .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+    let directory = OpenedDirectory::open(directory)?;
+    airk_ipc::endpoint::require_private_directory_handle(directory.as_file())
+        .context("installed location projection requires a private directory")?;
+    verify_launcher(&root, &handoff)?;
+    for (role, path) in plan::roles(&installation.record.locations) {
+        let value = path.to_str().context("non-UTF-8 installed location")?;
+        let name = format!("installed-location-{role}.txt");
+        let bytes = format!("{value}\n");
+        private_record::write_owner_at(
+            &directory,
+            &name,
+            bytes.as_bytes(),
+            airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+            false,
+        )?;
+    }
+    directory.sync_all()?;
+    Ok(())
+}
+
 pub(super) fn require_start_custody(image: &InstallationImage) -> Result<()> {
     check_custody(image, false)
 }

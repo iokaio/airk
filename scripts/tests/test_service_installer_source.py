@@ -48,7 +48,7 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         removal = text[text.index("procedure CurUninstallStepChanged"):]
         self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", removal)
-        self.assertLess(removal.index("WriteOperation('uninstall'"), removal.index("RunSetup(Image, Operation, '')"))
+        self.assertLess(removal.index("WriteOperationAt(ProbeFolder + '\\operation.json'"), removal.index("RunSetup(Image, Operation, '')"))
         self.assertIn("RunSetup(Image, Backup, '--finish-inno-removal')", removal)
         for name in ("service-1.4.sqlite3", "service-1.4.sqlite3-wal", "service-1.4.sqlite3-shm"):
             self.assertNotIn(name, text)
@@ -59,7 +59,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("--probe-cli-alias ", text)
         self.assertIn("\\cli-alias-probe.txt", text)
         self.assertIn("AliasArguments := AliasFlags;", text)
-        self.assertIn("'--prepare' + AliasArguments", text)
+        self.assertIn("ReviewArguments + AliasArguments", text)
         recovery=text[text.index("if RecoveryOperation <> '' then begin",text.index("function PrepareToInstall")):]
         recovery=recovery[:recovery.index("Exit;")]
         self.assertIn("'--prepare'",recovery)
@@ -98,7 +98,7 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertLess(prepare.index("if not LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
         self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)
-        self.assertIn("SetupOperation, '--prepare' + AliasArguments", prepare)
+        self.assertIn("ReviewArguments + AliasArguments", prepare)
 
     def test_uninstall_uses_the_native_hook_roster_once(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -156,23 +156,22 @@ class ServiceInstallerSource(unittest.TestCase):
 
     def test_fresh_and_post_reset_finish_guide_the_first_folder(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("Result := (PlacementKind = 'install') and not KeepsIndexes", text)
+        self.assertIn("Result := not KeepsIndexes and (RecoveryOperation = '')", text)
+        self.assertIn("((PlacementKind = 'install') or (ReviewedTransition = 'predecessor_replacement'))", text)
         self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", text)
         self.assertIn("else if FirstFolder and ServiceReady then", text)
         self.assertIn("Add a folder to index in AIRK Management, then search it in the Workbench.", text)
         self.assertIn("For VS Code, install the AIRK extension from the Marketplace.", text)
         self.assertIn("Open AIRK Management to add your first folder", text)
 
-    def test_upgrade_and_repair_finish_report_kept_indexes(self):
+    def test_only_retained_trim_placement_reports_kept_indexes(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
-        for placement in ("upgrade", "repair"):
-            with self.subTest(placement=placement):
-                self.assertIn(f"PlacementKind := '{placement}'", plan)
-                self.assertIn("KeepsIndexes := (PlacementKind <> 'install')", plan)
-                self.assertIn("if PreservedIndexes then", text)
-                self.assertIn("Your indexes and settings were kept.", text)
-                self.assertIn("Result := 'Open AIRK Management';", text)
+        self.assertIn("PlacementKind := PlanScalar('kind');", plan)
+        self.assertIn("KeepsIndexes := ReviewedTransition = 'retain_trim';", plan)
+        self.assertIn("if PreservedIndexes then", text)
+        self.assertIn("Your indexes and settings were kept.", text)
+        self.assertIn("Result := 'Open AIRK Management';", text)
 
     def test_finish_only_claims_service_start_and_path_when_confirmed(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -235,17 +234,17 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("CancelButton.ModalResult := mrCancel;", chooser)
         self.assertIn("Purge := Result and PurgeChoice.Checked;", chooser)
         uninstall = text[text.index("procedure CurUninstallStepChanged"):]
-        create = uninstall.index("Operation := WriteOperation('uninstall'")
+        create = uninstall.index("Operation := WriteOperationAt(ProbeFolder + '\\operation-preview.json'")
         for guard in ("Purge := UninstallFlag('/PURGE')",
                       "if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')"):
             self.assertLess(uninstall.index(guard), create)
         self.assertLess(uninstall.index("ChooseUninstallData(Purge)"),
                         uninstall.index("RunSetup(Image, Operation, '')"))
         self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", uninstall)
-        self.assertIn("'{#AirkInventorySHA}', Deletion, Purge, False, False, False);", uninstall)
+        self.assertIn("Locations, '{#AirkInventorySHA}', Deletion, UnixMillis, Purge, False, False, True);", uninstall)
         self.assertLess(uninstall.index("Field := 'matching-inno-request'"),
-                        uninstall.index("SaveOperationBackup(Operation)"))
-        self.assertLess(uninstall.index("SaveOperationBackup(Operation)"),
+                        uninstall.index("WriteOperationAt(ProbeFolder + '\\operation.json'"))
+        self.assertLess(uninstall.index("WriteOperationAt(ProbeFolder + '\\operation.json'"),
                         uninstall.index("AcquireWrapperLease(Image, Operation)"))
         flags = text[text.index("function UninstallFlag"):text.index("function ChooseUninstallData")]
         self.assertIn("if Result or (CompareText(Arg, Name + '=1') <> 0) then", flags)
@@ -312,7 +311,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(prepare.index("if not LoadPlan(Text)"),
                         prepare.index("SetupOperation := RecoveryOperation;"))
         self.assertLess(prepare.index("SetupOperation := RecoveryOperation;"),
-                        prepare.index("SetupOperation := WriteOperation(PlacementKind"))
+                        prepare.index("SetupOperation := WriteOperationAt(ReviewFolder"))
 
     def test_missing_service_uses_retained_kit_and_the_original_removal(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -337,9 +336,9 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[start:text.index("\nend;", start)]
         ordinary = prepare.index("if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed")
         reset = prepare.index("if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent")
-        self.assertLess(ordinary, prepare.index("WriteOperation(PlacementKind"))
+        self.assertLess(ordinary, prepare.index("WriteOperationAt(ReviewFolder"))
         self.assertLess(prepare.index("'--retire-predecessor'"), reset)
-        self.assertLess(reset, prepare.index("'--prepare' + AliasArguments"))
+        self.assertLess(reset, prepare.index("ReviewArguments + AliasArguments"))
         start = text.index("function PlacementRegistrationAllowed")
         registration = text[start:text.index("\nend;", start)]
         self.assertIn("if PlacementKind = 'install' then begin", registration)
@@ -350,7 +349,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("(GetArrayLength(Subkeys) <> 0) then Exit;", retired)
         match = prepare.index("if not RetiredRegistrationMatches")
         self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)", ordinary), match)
-        self.assertLess(prepare.index("SetupOperation, '--plan'", ordinary), match)
+        self.assertLess(prepare.index("ReviewOperation,\n        '--plan --managed-placement-review", ordinary), match)
         self.assertLess(match, prepare.index("if not DeleteRetiredRegistration"))
         self.assertIn("Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);", retired)
         self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
@@ -360,7 +359,7 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
         self.assertIn(r"PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');", plan)
-        self.assertIn("NeedsAcknowledgement := (PredecessorResetToken <> '')", plan)
+        self.assertIn("NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');", plan)
         wizard = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertIn("Result := LoadPlan(Text);", wizard)
         self.assertIn("AcknowledgeBox.Checked := False;", wizard)
@@ -378,13 +377,14 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("FreshInstall and Acknowledged, FreshInstall, True", prepare)
         self.assertIn("if FreshInstall and (PredecessorResetToken <> '') then begin", prepare)
         self.assertLess(retirement, prepare.index("AcquireWrapperLease", retirement))
-        self.assertLess(retirement, prepare.index("'--prepare' + AliasArguments"))
+        self.assertLess(retirement, prepare.index("ReviewArguments + AliasArguments"))
         self.assertIn("SetupFailure(SetupOperation);\n        Exit;", prepare)
 
     def test_live_predecessor_plan_refusal_reaches_gui_and_silent_setup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
-        self.assertRegex(plan, r"'--plan'\) <> 0 then\s+RaiseException\(SetupFailure\(Operation\)\);")
+        self.assertIn("Flags := '--plan --managed-placement-review --review-program-explicit';", plan)
+        self.assertRegex(plan, r"Operation, Flags\) <> 0 then\s+RaiseException\(SetupFailure\(Operation\)\);")
         gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertLess(gui.index("Result := LoadPlan(Text);"), gui.index("DisclosureMemo.Text := Text;"))
         self.assertRegex(gui, r"except\s+MsgBox\(GetExceptionMessage, mbError, MB_OK\);\s+Result := False;")
@@ -412,16 +412,18 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_silent_upgrade_and_repair_use_the_native_plan_with_keep(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]
-        for kind in ("upgrade", "repair"):
-            self.assertIn(f"""Pos('"kind":"{kind}"', Json) > 0 then PlacementKind := '{kind}'""", plan)
-        self.assertLess(plan.index("if not Result then Exit"), plan.index("PlacementKind := 'upgrade'"))
+        self.assertIn("PlacementKind := PlanScalar('kind');", plan)
+        self.assertLess(plan.index("if not Result then Exit"), plan.index("PlacementKind := PlanScalar"))
+        self.assertIn("ReviewedLocations := FullLocationsJson(ProgramDir, Data, State, Cache, Logs);", plan)
+        self.assertNotIn("plan.json", plan)
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
-        self.assertLess(prepare.index("if not LoadPlan(Text)"), prepare.index("WriteOperation(PlacementKind"))
+        self.assertLess(prepare.index("if not LoadPlan(Text)"), prepare.index("WriteOperationAt(ReviewFolder"))
         self.assertIn("if NeedsAcknowledgement and not Acknowledged then", prepare)
-        self.assertIn("SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',\n"
-                      "      FreshInstall and Acknowledged, FreshInstall, True, True);", prepare)
-        self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperation(PlacementKind")),
-                        prepare.index("SetupOperation, '--prepare' + AliasArguments"))
+        self.assertIn("SetupOperation := WriteOperationAt(ReviewFolder + '\\operation.json', ReviewId,", prepare)
+        self.assertIn("PlacementKind, ReviewedLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,", prepare)
+        self.assertIn("FreshInstall and Acknowledged, FreshInstall, True, True);", prepare)
+        self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperationAt(ReviewFolder")),
+                        prepare.index("ReviewArguments + AliasArguments"))
 
     def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -502,7 +504,7 @@ class ServiceInstallerSource(unittest.TestCase):
         # {tmp} inherits the user's Temp ACL, which can grant other accounts
         # access (a sandbox group did); setup refuses such an operation file.
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("Folder := SetupPrivateFolder + '\\airk-setup-' + Id;", text)
+        self.assertIn("Result := SetupPrivateFolder + '\\airk-setup-' + Id;", text)
         self.assertIn("Result := SetupPrivateFolder + '\\airk-setup.exe';", text)
         self.assertNotIn("ExpandConstant('{tmp}\\airk-setup-'", text)
         restrict = re.search(r"icacls\.exe'\), '\"' \+ Folder \+\s+'\" /inheritance:r /grant:r ", text)
@@ -529,7 +531,7 @@ class ServiceInstallerSource(unittest.TestCase):
         # the extension or close VS Code first: an up-to-date extension releases
         # AIRK during setup (replacement notice, 1.8.30); an older one does not.
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("(Pos('\"location_problems\":[]', Json) > 0) and (Pos('\"blockers\":[]', Json) > 0)", text)
+        self.assertIn("not PlanFlag('has-location-problems') and not PlanFlag('has-blockers')", text)
         self.assertIn("update the AIRK extension to {#AirkVersion} or later first, or close ' +\n    'VS Code.", text)
 
     def test_the_checks_catch_the_defects_they_name(self):

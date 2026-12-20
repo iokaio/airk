@@ -249,6 +249,13 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             })
         }
         "setup" => {
+            use crate::setup_role::{ManagedPlacement, ReviewedPlacement, SetupMode};
+            const REVIEW_BASE_FLAGS: [&str; 4] = [
+                "--review-data-base",
+                "--review-state-base",
+                "--review-cache-base",
+                "--review-logs-base",
+            ];
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             let mut fixture_root = None;
             let mut operation = None;
@@ -257,6 +264,16 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             let mut wrapper_silent = false;
             let mut cli_alias = None;
             let mut cli_alias_search_path = None;
+            let mut placement_review = false;
+            let mut program_explicit = false;
+            let mut review_bases: [Option<PathBuf>; 4] = [None, None, None, None];
+            let mut review_transition = None;
+            let mut review_prior = None;
+            let mut review_operation = None;
+            let mut initial_handoff = false;
+            let mut project_locations = false;
+            let mut installed_program = None;
+            let mut projection_directory = None;
             let mut rest = arguments[1..].iter();
             while let Some(flag) = rest.next() {
                 match flag.to_str() {
@@ -332,6 +349,79 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                         wrapper_script = Some(script);
                         mode = Some(crate::setup_role::SetupMode::WrapperLease);
                     }
+                    Some("--managed-placement-review") if !placement_review => {
+                        placement_review = true;
+                    }
+                    Some("--review-program-explicit") if !program_explicit => {
+                        program_explicit = true;
+                    }
+                    Some(flag) if REVIEW_BASE_FLAGS.contains(&flag) => {
+                        let role = REVIEW_BASE_FLAGS
+                            .iter()
+                            .position(|name| *name == flag)
+                            .unwrap();
+                        ensure!(
+                            review_bases[role].is_none(),
+                            "role_admission_refused: duplicate review base"
+                        );
+                        let base = PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing review base")?,
+                        );
+                        ensure!(
+                            base.is_absolute(),
+                            "role_admission_refused: review base must be absolute"
+                        );
+                        review_bases[role] = Some(base);
+                    }
+                    Some("--review-transition") if review_transition.is_none() => {
+                        let value = rest
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .context("role_admission_refused: missing review transition")?;
+                        ensure!(
+                            matches!(value, "fresh" | "predecessor_replacement" | "retain_trim"),
+                            "role_admission_refused: invalid review transition"
+                        );
+                        review_transition = Some(value.to_owned());
+                    }
+                    Some("--review-prior-record-sha256") if review_prior.is_none() => {
+                        let value = rest
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .context("role_admission_refused: missing prior record identity")?;
+                        review_prior = Some(if value == "none" {
+                            None
+                        } else {
+                            Some(value.parse()?)
+                        });
+                    }
+                    Some("--review-operation-sha256") if review_operation.is_none() => {
+                        review_operation = Some(
+                            rest.next()
+                                .and_then(|arg| arg.to_str())
+                                .context("role_admission_refused: missing operation identity")?
+                                .parse()?,
+                        );
+                    }
+                    Some("--initial-lease-handoff") if !initial_handoff => {
+                        initial_handoff = true;
+                    }
+                    Some("--project-installed-locations") if !project_locations => {
+                        project_locations = true;
+                    }
+                    Some("--installed-program") if installed_program.is_none() => {
+                        installed_program = Some(PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing installed program")?,
+                        ));
+                    }
+                    Some("--projection-dir") if projection_directory.is_none() => {
+                        projection_directory = Some(PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing projection directory")?,
+                        ));
+                    }
                     Some("--plan") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Plan);
                     }
@@ -383,6 +473,75 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 mode != crate::setup_role::SetupMode::AliasProbe || selects_alias,
                 "role_admission_refused: CLI alias probe requires named or automatic selection"
             );
+            let has_review_args = review_transition.is_some()
+                || review_prior.is_some()
+                || review_operation.is_some()
+                || initial_handoff;
+            let base_count = review_bases.iter().flatten().count();
+            let managed_placement = if project_locations {
+                ensure!(
+                    mode == SetupMode::Complete
+                        && !has_review_args
+                        && !placement_review
+                        && !program_explicit
+                        && base_count == 0
+                        && cli_alias.is_none(),
+                    "role_admission_refused: installed location projection takes only program and directory"
+                );
+                let program = installed_program
+                    .context("role_admission_refused: installed program required")?;
+                let directory = projection_directory
+                    .context("role_admission_refused: projection directory required")?;
+                ensure!(
+                    program.is_absolute() && directory.is_absolute(),
+                    "role_admission_refused: projection paths must be absolute"
+                );
+                Some(ManagedPlacement::InstalledLocations { program, directory })
+            } else {
+                ensure!(
+                    installed_program.is_none() && projection_directory.is_none(),
+                    "role_admission_refused: installed projection paths require --project-installed-locations"
+                );
+                if placement_review {
+                    ensure!(
+                        mode == SetupMode::Plan && !has_review_args,
+                        "role_admission_refused: placement review requires Plan without initial placement arguments"
+                    );
+                    Some(ManagedPlacement::Review {
+                        bases: review_bases,
+                        program_explicit,
+                    })
+                } else if has_review_args {
+                    ensure!(
+                        !program_explicit
+                            && matches!(mode, SetupMode::Prepare | SetupMode::WrapperLease)
+                            && initial_handoff == review_operation.is_some()
+                            && (!initial_handoff || mode == SetupMode::Prepare),
+                        "role_admission_refused: invalid initial placement arguments"
+                    );
+                    let transition = review_transition
+                        .context("role_admission_refused: review transition required")?;
+                    let prior_digest = review_prior
+                        .context("role_admission_refused: prior record identity required")?;
+                    ensure!(
+                        base_count == if transition == "retain_trim" { 0 } else { 4 }
+                            && prior_digest.is_none() == (transition == "fresh"),
+                        "role_admission_refused: incomplete reviewed placement"
+                    );
+                    Some(ManagedPlacement::Initial(ReviewedPlacement {
+                        bases: review_bases,
+                        transition,
+                        prior_digest,
+                        operation_digest: review_operation,
+                    }))
+                } else {
+                    ensure!(
+                        !program_explicit && base_count == 0,
+                        "role_admission_refused: review values require native placement review"
+                    );
+                    None
+                }
+            };
             let operation = operation.context("role_admission_refused: --operation is required")?;
             ensure!(
                 operation.is_absolute(),
@@ -395,6 +554,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 wrapper_silent,
                 cli_alias,
                 cli_alias_search_path,
+                managed_placement,
             };
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             if let Some(root) = fixture_root {

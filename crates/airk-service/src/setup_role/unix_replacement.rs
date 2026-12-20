@@ -997,7 +997,7 @@ pub(super) fn verify_inventory_destination(setup: &Setup) -> Result<()> {
         .prior
         .as_ref()
         .context("replacement has no predecessor")?;
-    let approved = airk_ipc::install_reader::setup_inventory(&files::pointer_path()?, prior)?
+    let approved = transaction::replacement_inventory(&files::pointer_path()?, prior)?
         .context("the original program inventory is unverified")?;
     let path = setup.program().join(INVENTORY_FILE);
     if let Err(error) = std::fs::symlink_metadata(&path) {

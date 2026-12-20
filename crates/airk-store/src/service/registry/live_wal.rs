@@ -84,6 +84,8 @@ pub(super) fn mode(path: &Path) -> Result<Mode> {
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
+    #[cfg(test)]
+    tests::observe_registry_sql(&connection)?;
     read_header(&connection, &mut header)?;
     let mode = if &header[..16] == b"SQLite format 3\0" && header[18..20].contains(&2) {
         ensure!(header[18..20] == [2, 2], "invalid registry journal format");
@@ -210,6 +212,8 @@ pub(super) fn inspect(root: &Path, mode: Mode, write: bool, startup: bool) -> Re
 pub(super) fn open(path: &Path, flags: OpenFlags, mode: Mode) -> Result<Connection> {
     let connection = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)
         .map_err(|error| sharing(error.into()))?;
+    #[cfg(test)]
+    tests::observe_registry_sql(&connection)?;
     if mode == Mode::Wal {
         persist(&connection)?;
     } else if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {

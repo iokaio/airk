@@ -309,7 +309,8 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual(shell.count("airk_finish() ("), 1)
         self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', shell)
         # Every package check runs before the first native execution.
-        first_native = shell.index('run_setup "$image" --plan')
+        first_native = shell.index("run_placement_review ||")
+        self.assertIn('--plan --managed-placement-review', shell)
         for check in ("sha256sum --check --strict --status payload.sha256", '"$airk_sha256" payload/service/airksvc',
                       '"$inventory_sha256" payload/payload-inventory.json', "-links +1"):
             self.assertLess(shell.index(check), first_native, check)

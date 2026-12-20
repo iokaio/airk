@@ -15,6 +15,7 @@ pub enum RecoveryField {
     Cache,
     Logs,
     LoginStartup,
+    KeepsIndexes,
     Start,
     PlacementRequired,
     CompletionRequired,
@@ -41,6 +42,7 @@ impl std::str::FromStr for RecoveryField {
             "cache" => Self::Cache,
             "logs" => Self::Logs,
             "login-startup" => Self::LoginStartup,
+            "keeps-indexes" => Self::KeepsIndexes,
             "start" => Self::Start,
             "placement-required" => Self::PlacementRequired,
             "completion-required" => Self::CompletionRequired,
@@ -69,6 +71,7 @@ impl RecoveryField {
             Self::Cache => "cache",
             Self::Logs => "logs",
             Self::LoginStartup => "login-startup",
+            Self::KeepsIndexes => "keeps-indexes",
             Self::Start => "start",
             Self::PlacementRequired => "placement-required",
             Self::CompletionRequired => "completion-required",
@@ -188,7 +191,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     };
     let inventory = files::read_inventory(&inventory_path, operation.payload_inventory_sha256)?;
     ensure!(
-        inventory.version == VERSION
+        inventory.version == setup_version()
             || owner
                 .as_ref()
                 .is_some_and(|owner| removal_copies::newer_macos_removal(&owner.active)),
@@ -315,7 +318,7 @@ fn matching_inno_request(
     if (active.stage == Stage::Settled && !removing)
         || (original.requested_by != "inno" && !cli_inno)
         || plan::removes(original.kind) != removing
-        || original.locations != incoming.locations
+        || original.locations.program != incoming.locations.program
         || original.payload_inventory_sha256 != incoming.payload_inventory_sha256
     {
         if confirm_existing_choice && active.stage != Stage::Settled && plan::removes(original.kind)
@@ -388,7 +391,7 @@ fn inno_removal_request(request: &SetupRequest, clock: Clock) -> Result<String> 
     ensure!(
         original.requested_by == "inno"
             && plan::removes(original.kind)
-            && original.locations == incoming.locations
+            && original.locations.program == incoming.locations.program
             && original.payload_inventory_sha256 == incoming.payload_inventory_sha256,
         "The saved Inno uninstall names a different package or folders. {}",
         owner.active.saved_scope()
@@ -454,6 +457,16 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
         bail!("Inno recovery requires Windows");
     }
     let mut setup = review(request, clock)?;
+    if matches!(
+        field,
+        RecoveryField::PlacementRequired | RecoveryField::CompletionRequired
+    ) && in_place::is_unix_installer_request(setup.host, &setup.operation)
+    {
+        ensure!(
+            setup.owner.is_some(),
+            "setup_owner_refused: initial placement needs a reviewed operation and wrapper lease"
+        );
+    }
     let folder = airk_process::directory::OpenedDirectory::open(
         request
             .operation
@@ -478,6 +491,24 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
         RecoveryField::Cache => setup.operation.locations.cache.clone(),
         RecoveryField::Logs => setup.operation.locations.logs.clone(),
         RecoveryField::LoginStartup => setup.operation.options.login_startup.to_string(),
+        RecoveryField::KeepsIndexes => {
+            use airk_core::install_record::setup_recovery::active::Target;
+            let owner = setup
+                .owner
+                .as_ref()
+                .context("setup_owner_refused: no original placement owns setup")?;
+            let Target::Place { publication } = &owner.active.target else {
+                bail!("setup_owner_refused: the original operation is removing AIRK");
+            };
+            publication
+                .prior
+                .as_ref()
+                .is_some_and(|prior| {
+                    prior.record.contracts.state == STATE_CONTRACT
+                        && prior.record.locations == publication.candidate.record.locations
+                })
+                .to_string()
+        }
         RecoveryField::Start => setup.operation.options.start.to_string(),
         RecoveryField::PlacementRequired => {
             if plan::removes(setup.operation.kind) {

@@ -59,8 +59,17 @@ const I2_CONTRACT: u32 = 1;
 /// The I4 record version this writer emits.
 const I4_RECORD: u32 = 2;
 /// The persisted state contract the service keeps (U26).
-const STATE_CONTRACT: &str = airk_installer::runtime_install::state_contract::CONTRACT;
+const STATE_CONTRACT: &str = airk_installer::runtime_install::state_contract::MANAGED_I4_CONTRACT;
+const LEGACY_STATE_CONTRACT: &str = airk_installer::runtime_install::state_contract::CONTRACT;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn state_contract_for(installer: Installer) -> &'static str {
+    if in_place::managed(installer) {
+        STATE_CONTRACT
+    } else {
+        LEGACY_STATE_CONTRACT
+    }
+}
 
 fn setup_version() -> &'static str {
     #[cfg(all(test, windows))]
@@ -103,6 +112,29 @@ pub struct SetupRequest {
     pub wrapper_silent: bool,
     pub cli_alias: Option<CliAliasSelection>,
     pub cli_alias_search_path: Option<String>,
+    pub managed_placement: Option<ManagedPlacement>,
+}
+
+/// Transient placement choices passed by an authenticated installer wrapper.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReviewedPlacement {
+    pub transition: String,
+    pub prior_digest: Option<Sha256Digest>,
+    pub bases: [Option<PathBuf>; 4],
+    pub operation_digest: Option<Sha256Digest>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ManagedPlacement {
+    Review {
+        bases: [Option<PathBuf>; 4],
+        program_explicit: bool,
+    },
+    Initial(ReviewedPlacement),
+    InstalledLocations {
+        program: PathBuf,
+        directory: PathBuf,
+    },
 }
 
 /// Explicit shortcut choice; absence preserves legacy no-alias behavior.
@@ -168,12 +200,13 @@ fn canonical_or_same(path: &Path) -> PathBuf {
 /// Run the `setup` role. A failure is also written to `error.txt` beside the
 /// operation file (best effort), where a platform installer that cannot read
 /// the role's standard error shows it.
-pub async fn run(request: SetupRequest) -> Result<()> {
+pub async fn run(mut request: SetupRequest) -> Result<()> {
+    let placement = request.managed_placement.take();
     let folder = request.operation.parent().map(Path::to_path_buf);
     let operation_path = request.operation.clone();
     let complete = request.mode == SetupMode::Complete;
     let places = complete || request.mode == SetupMode::Prepare;
-    let result = run_with(request, system_clock).await;
+    let result = run_with_placement(request, system_clock, placement, true).await;
     if let (Err(error), Some(folder)) = (&result, folder) {
         let message = format!("{error:#}\n");
         let _ = files::write_owner_file(&folder, "error.txt", message.as_bytes());
@@ -191,17 +224,49 @@ pub async fn run(request: SetupRequest) -> Result<()> {
     result
 }
 
+#[cfg(test)]
 async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
+    // Retained setup journeys begin with an already assembled fixture request.
+    run_with_placement(request, clock, None, false).await
+}
+
+async fn run_with_placement(
+    request: SetupRequest,
+    clock: Clock,
+    placement: Option<ManagedPlacement>,
+    require_managed_review: bool,
+) -> Result<()> {
     let host = Host::current();
     #[cfg(all(test, windows))]
     let host = in_place_journey::host().unwrap_or(host);
     wrapper_lease::protect_inherited()?;
+    if let Some(ManagedPlacement::InstalledLocations { program, directory }) = &placement {
+        ensure!(
+            request.operation.parent() == Some(directory.as_path()),
+            "setup_review_refused: projection must use the wrapper's private request directory"
+        );
+        return inno::project_installed_locations(program, directory);
+    }
     if let SetupMode::RecoveryField(field) = request.mode {
         return recovery::emit(&request, field, clock);
     }
     if request.mode == SetupMode::WrapperLease {
-        return wrapper_lease::exec_script(&request, clock);
+        let reviewed = match &placement {
+            Some(ManagedPlacement::Initial(reviewed)) => Some(reviewed),
+            None => None,
+            _ => bail!("setup_review_refused: wrapper lease requires initial placement arguments"),
+        };
+        return wrapper_lease::exec_script(&request, clock, reviewed);
     }
+    ensure!(
+        match &placement {
+            Some(ManagedPlacement::Review { .. }) => request.mode == SetupMode::Plan,
+            Some(ManagedPlacement::InstalledLocations { .. }) => false,
+            Some(ManagedPlacement::Initial(_)) => request.mode == SetupMode::Prepare,
+            None => true,
+        },
+        "setup_review_refused: invalid setup mode for placement arguments"
+    );
     if request.mode == SetupMode::SealInno {
         return inno::seal(&request);
     }
@@ -249,7 +314,12 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             "predecessor_reset_required: reset the disclosed settled uninstall leftovers before placement"
         );
     }
-    let receipt = files::read_receipt(&state, &preview.operation_id)?;
+    let reviewing = matches!(&placement, Some(ManagedPlacement::Review { .. }));
+    let receipt = if reviewing {
+        None
+    } else {
+        files::read_receipt(&state, &preview.operation_id)?
+    };
     let active_admission = if predecessor.is_some() {
         None
     } else {
@@ -265,12 +335,29 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                 .map(|step| step.at_unix_ms)
         })
         .unwrap_or_else(clock);
-    let operation = SetupOperation::decode(&bytes, admitted_at)
+    let mut operation = SetupOperation::decode(&bytes, admitted_at)
         .map_err(|refusal| anyhow::anyhow!("setup_operation_refused: {}", refusal.code()))?;
-    let unix_outer = matches!(request.mode, SetupMode::Prepare | SetupMode::Complete)
-        && in_place::is_replacement_request(&operation)
+    let managed_installer = in_place::managed_request(host, &operation);
+    ensure!(
+        !require_managed_review
+            || read_only
+            || !managed_installer
+            || plan::removes(operation.kind)
+            || active_admission.is_some()
+            || placement.is_some(),
+        "setup_review_refused: initial managed placement requires reviewed locations"
+    );
+    let unix_placement = matches!(request.mode, SetupMode::Prepare | SetupMode::Complete)
+        && !plan::removes(operation.kind)
         && in_place::is_unix_installer_request(host, &operation);
-    let inherited = unix_outer && wrapper_lease::inherited()?;
+    let inherited = unix_placement && wrapper_lease::inherited()?;
+    let unix_outer = unix_placement && in_place::is_replacement_request(&operation);
+    // A fresh Unix payload is placed by the wrapper itself. It holds the
+    // lease through preparation, placement and completion, including resume.
+    ensure!(
+        !require_managed_review || !unix_placement || unix_outer || inherited,
+        "setup_review_refused: fresh Unix placement requires the original installer wrapper lease"
+    );
     let _outer_lock = if unix_outer && !inherited {
         Some(wrapper_lease::acquire()?)
     } else {
@@ -392,12 +479,63 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     } else {
         Some(files::lock()?)
     };
+    let mut managed_plan = None;
+    if let Some(placement) = placement {
+        if matches!(&placement, ManagedPlacement::Initial(_)) {
+            ensure!(
+                transaction::admission_time(&pointer_path, &operation, operation_sha256)?.is_none()
+                    && files::read_receipt(&state, &operation.operation_id)?.is_none(),
+                "setup_review_refused: resume the original admitted operation without placement review arguments"
+            );
+        }
+        let installed = if predecessor.is_some() {
+            None
+        } else {
+            files::read_installation_for_placement()?
+        };
+        match placement {
+            ManagedPlacement::Review {
+                bases,
+                program_explicit,
+            } => {
+                let selected = in_place::placement(
+                    host,
+                    &operation,
+                    &inventory,
+                    installed.as_ref(),
+                    bases,
+                    program_explicit,
+                )?;
+                operation.locations.clone_from(&selected.locations);
+                operation.kind = selected.kind;
+                managed_plan = Some(selected);
+            }
+            ManagedPlacement::Initial(reviewed) => {
+                ensure!(
+                    !unix_placement && reviewed.operation_digest.is_none()
+                        || unix_placement
+                            && inherited
+                            && reviewed.operation_digest == Some(operation_sha256),
+                    "setup_review_refused: original request is not bound to the inherited wrapper lease"
+                );
+                in_place::validate_review(
+                    host,
+                    &operation,
+                    &inventory,
+                    installed.as_ref(),
+                    &reviewed,
+                )?;
+            }
+            ManagedPlacement::InstalledLocations { .. } => unreachable!("dispatched before setup"),
+        }
+    }
     let removal = (!read_only && plan::removes(operation.kind)).then(|| operation.clone());
     let mut removal_was_pristine = false;
     let cli_admission = request.mode == SetupMode::AdmitRemoval;
     let outcome = run_locked(
         LockedSetup {
             request,
+            managed_plan,
             operation,
             operation_sha256,
             bytes,
@@ -460,6 +598,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
 
 struct LockedSetup {
     request: SetupRequest,
+    managed_plan: Option<in_place::Placement>,
     operation: SetupOperation,
     operation_sha256: Sha256Digest,
     bytes: Vec<u8>,
@@ -481,6 +620,7 @@ struct LockedSetup {
 async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Result<()> {
     let LockedSetup {
         request,
+        managed_plan,
         operation,
         operation_sha256,
         bytes,
@@ -823,6 +963,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             setup.verify_payload()?;
         }
         return setup.plan_report(
+            managed_plan.as_ref(),
             predecessor.as_ref(),
             reusable_program,
             kept.is_some(),
@@ -1023,7 +1164,9 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 "the installed AIRK record changed during staging"
             );
             in_place::verify_installation(&setup, &installed)?;
-            in_place::verify_state(&setup.state())?;
+            if !in_place::predecessor_state(&installed.record) {
+                in_place::verify_state(&setup.state())?;
+            }
             let candidate = &candidate
                 .as_ref()
                 .context("replacement candidate missing")?
@@ -1098,6 +1241,12 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 let _ = files::remove_replacement_notice();
             }
             return setup.fail(error);
+        }
+        #[cfg(all(test, windows))]
+        match action {
+            Action::WriteRecord => in_place_journey::interrupt_after("record")?,
+            Action::WritePointer => in_place_journey::interrupt_after("pointer")?,
+            _ => {}
         }
         if action == Action::Drain
             && setup.owner.as_ref().is_some_and(|owner| {
@@ -1574,6 +1723,23 @@ impl Setup {
         }
         let mut problems =
             plan::location_conflicts(locations, &effects::reserved_roots()?, cfg!(windows));
+        let replaces_predecessor = self.replaces_predecessor();
+
+        let fresh_namespace = replaces_predecessor
+            || (self.existing.is_none()
+                && in_place::managed_request(self.host, &self.operation)
+                && plan::roles(locations).into_iter().skip(1).enumerate().all(
+                    |(index, (_, path))| {
+                        path.ends_with(plan::managed_storage_suffix(self.install_id(), index))
+                    },
+                ));
+        if fresh_namespace {
+            let prior = self
+                .existing
+                .as_ref()
+                .map(|installed| &installed.record.locations);
+            problems.extend(in_place::managed_location_problems(locations, prior)?);
+        }
         let listed: std::collections::BTreeSet<String> =
             self.inventory.files.keys().cloned().collect();
         for (role, path) in plan::roles(locations) {
@@ -1606,7 +1772,17 @@ impl Setup {
             }) {
                 continue;
             }
-            if self.owner.is_some() || self.owns_in_place_locations() {
+            if self.owner.is_some()
+                || self.owns_in_place_locations()
+                || (role == "program" && replaces_predecessor)
+            {
+                continue;
+            }
+            if fresh_namespace && role != "program" {
+                problems.push(format!(
+                    "fresh_location_occupied: {role} location {} already exists",
+                    display_path(&path)
+                ));
                 continue;
             }
             let acceptable = match role {
@@ -1865,10 +2041,19 @@ impl Setup {
         ))
     }
 
+    fn replaces_predecessor(&self) -> bool {
+        self.existing.as_ref().is_some_and(|installed| {
+            !plan::removes(self.operation.kind)
+                && in_place::same_package(self.host, &self.operation, &installed.record)
+                && in_place::predecessor_state(&installed.record)
+        })
+    }
+
     fn owns_in_place_locations(&self) -> bool {
         self.existing.as_ref().is_some_and(|installed| {
             installed.record.schema == RECORD_SCHEMA
                 && in_place::same_package(self.host, &self.operation, &installed.record)
+                && installed.record.contracts.state == STATE_CONTRACT
                 && installed.record.locations == self.operation.locations
         })
     }
@@ -2012,8 +2197,13 @@ impl Setup {
             }
             Err(error) => return Err(error),
         };
-        let verified = in_place::verify_installation(self, installed)
-            .and_then(|()| in_place::verify_state(Path::new(&installed.record.locations.state)));
+        let verified = in_place::verify_installation(self, installed).and_then(|()| {
+            if in_place::predecessor_state(&installed.record) {
+                Ok(Vec::new())
+            } else {
+                in_place::verify_state(Path::new(&installed.record.locations.state))
+            }
+        });
         match verified {
             Ok(observed) => notices.extend(observed),
             Err(error) => {
@@ -2300,14 +2490,18 @@ impl Setup {
             // The admitted setup operation fences compliant starts until the
             // replacement or removal has settled. Certify the stopped registry
             // before any directory or program file can be moved or removed.
-            for control in &controls {
-                effects::checkpoint_stopped_registry(control)?;
+            if !self.replaces_predecessor() {
+                for control in &controls {
+                    effects::checkpoint_stopped_registry(control)?;
+                }
             }
         }
         if (self.mode == Mode::Prepare || unix) && in_place::is_replacement_request(&self.operation)
         {
-            for notice in in_place::verify_state(&self.state())? {
-                self.leave(notice.item, notice.reason, notice.restarts_old_service);
+            if !self.replaces_predecessor() {
+                for notice in in_place::verify_state(&self.state())? {
+                    self.leave(notice.item, notice.reason, notice.restarts_old_service);
+                }
             }
             // Retain the ownership proof before replacing the program inventory.
             in_place::retain_prior_inventory(self)?;
@@ -2445,13 +2639,7 @@ impl Setup {
         {
             return installed.record.install_id;
         }
-        let digest = airk_core::identity::framed_digest(
-            b"airk/install-id/1",
-            &[self.operation.operation_id.as_bytes()],
-        );
-        let mut bytes = [0u8; 16];
-        bytes.copy_from_slice(&digest.as_bytes()[..16]);
-        Incarnation::from_bytes(bytes)
+        plan::fresh_install_id(self.operation.operation_id)
     }
 
     fn candidate_record(&self) -> Result<InstallRecord> {
@@ -2482,7 +2670,7 @@ impl Setup {
                 i2_contract: I2_CONTRACT,
                 i3_admin: airk_endpoint::admin_contract::I3_CONTRACT,
                 i4_record: I4_RECORD,
-                state: STATE_CONTRACT.into(),
+                state: state_contract_for(installer).into(),
             },
             executables: Executables {
                 airkctl: executable(&self.inventory.executables.airkctl),
@@ -2627,7 +2815,12 @@ impl Setup {
             return Ok(());
         };
         let program = PathBuf::from(&prior.record.locations.program);
-        let Some(expected) = transaction::approved_inventory(&files::pointer_path()?, &prior)?
+        let prior_image = airk_core::install_record::setup_recovery::InstallationImage {
+            pointer: prior.pointer.clone(),
+            record: prior.record.clone(),
+        };
+        let Some(expected) =
+            transaction::replacement_inventory(&files::pointer_path()?, &prior_image)?
         else {
             self.leave(program.display().to_string(),"old payload retained: no settled original inventory proof; remove only through its original installer/recovery",false);
             return Ok(());
@@ -3608,6 +3801,7 @@ impl Setup {
     /// `--plan`: the disclosure an installer shows before any change (U13).
     fn plan_report(
         &self,
+        managed_plan: Option<&in_place::Placement>,
         reset: Option<&predecessor_reset::Predecessor>,
         reusable_program: bool,
         adopting_kept_data: bool,
@@ -3624,7 +3818,17 @@ impl Setup {
         let kind = placement.as_ref().copied().unwrap_or(self.operation.kind);
         let refused_unix_installer =
             placement.is_err() && in_place::is_unix_installer_request(self.host, &self.operation);
-        let replacing = self.owns_in_place_locations();
+        let replacing = self.owns_in_place_locations() || self.replaces_predecessor();
+        if let Some(selected) = managed_plan {
+            ensure!(
+                selected.prior_digest
+                    == self
+                        .existing
+                        .as_ref()
+                        .map(|installed| installed.pointer.record_sha256),
+                "setup_review_changed: installation changed during review"
+            );
+        }
         let (predecessors, mut unretired) = if replacing || refused_unix_installer {
             (Vec::new(), Vec::new())
         } else {
@@ -3704,6 +3908,9 @@ impl Setup {
         if let Some(installed) = &self.existing {
             use airk_core::install_record::OperationKind;
             let action = match kind {
+                OperationKind::Upgrade if self.replaces_predecessor() => {
+                    "replaces the program and creates fresh storage. Earlier data, state, cache and logs stay in their original folders"
+                }
                 OperationKind::Upgrade => {
                     "upgrades it in place and keeps its indexes, state, cache and logs"
                 }
@@ -3816,6 +4023,15 @@ impl Setup {
         }
         files::write_owner_file(folder, "plan.json", format!("{report}\n").as_bytes())?;
         files::write_owner_file(folder, "plan.txt", text.as_bytes())?;
+        if let Some(selected) = managed_plan {
+            selected.write_scalars(
+                folder,
+                !problems.is_empty(),
+                !blockers.is_empty(),
+                !removed.is_empty() || reset.is_some(),
+                self.operation.operation_id,
+            )?;
+        }
         println!("{report}");
         Ok(())
     }
@@ -3895,8 +4111,17 @@ pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_reco
     }
     match files::lock() {
         Ok(lock) => {
+            let installed = files::read_installation()?;
+            if let Some(installed) = &installed {
+                ensure!(
+                    canonical_or_same(Path::new(&installed.record.locations.state))
+                        == canonical_or_same(control),
+                    "installation_unverified: the requested control is not the current installed state"
+                );
+                in_place::require_start_state(&installed.record)?;
+            }
             transaction::startup_allowed(&pointer, control)?;
-            if let Some(installed) = files::read_installation()? {
+            if let Some(installed) = installed {
                 inno::require_start_custody(
                     &airk_core::install_record::setup_recovery::InstallationImage {
                         pointer: installed.pointer,
@@ -4096,6 +4321,7 @@ pub async fn serve_login(install_id: Incarnation) -> Result<()> {
         "role_admission_refused: the installation is not {install_id}"
     );
     let record = &installed.record;
+    in_place::require_start_state(record)?;
     let (own_path, own_digest) = own_image()?;
     let airk = plan::program_file(
         Path::new(&record.locations.program),
