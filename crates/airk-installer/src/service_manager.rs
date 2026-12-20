@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit per-user OS lifecycle. Inspection never installs or starts a worker.
-use airk_host::native_command::{Invocation, MAX_CONFIG, Output, execute, windows_tool};
+use airk_host::native_command::{Invocation, MAX_CONFIG, Output, windows_tool};
 use airk_host::native_process::windows_argument;
 use airk_kernel::Kernel;
 use anyhow::{Context, Result, bail, ensure};
@@ -20,13 +20,37 @@ mod direct_tests;
 #[cfg(target_os = "linux")]
 #[path = "service_manager_linux.rs"]
 mod linux;
+mod login_carry;
+pub use login_carry::{
+    CarriedLogin, forget_login_choice, holds_only_login_choice, login_choice_file,
+    login_choice_pending,
+};
 #[cfg(any(target_os = "macos", test))]
 #[path = "service_manager_macos.rs"]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos;
+#[cfg(all(windows, any(test, feature = "test-support")))]
+pub mod task_fixture;
 
 /// Identity prefix of a split installation's login registration (Phase 7).
 const SPLIT_LOGIN_PREFIX: &str = "airk-service-";
+
+/// How a split installation's login registration is named after the prefix.
+#[derive(Clone, Copy)]
+enum LoginName {
+    /// The installation ID, which a replacement keeps.
+    Installation,
+    /// A digest of the user and state folder, as AIRK before 1.9.202 named it.
+    StateFolder,
+}
+
+fn execute(invocation: &Invocation) -> Result<Output> {
+    #[cfg(all(windows, any(test, feature = "test-support")))]
+    if let Some(reply) = task_fixture::reply(invocation) {
+        return reply;
+    }
+    airk_host::native_command::execute(invocation)
+}
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +105,7 @@ struct RuntimeExecution {
     executable_sha256: String,
 }
 
+#[derive(Clone)]
 pub struct ServiceManager {
     legacy_review: bool,
     platform: Platform,
@@ -217,8 +242,16 @@ impl ServiceManager {
     /// record's `airk` as `__airk_role service-login --install-id <id>`. Its
     /// Windows definition and its ownership receipt live in the installation's
     /// owner-only state folder (`<state>/login/`), so no pre-split roster or
-    /// receipt names it; the identity is derived from that state folder.
+    /// receipt names it. The installation ID names the entry, so a replacement
+    /// that moves the state folder keeps one name (`login_carry`).
     pub fn for_installation(state: &Path, airk: &Path, install_id: &str) -> Result<Self> {
+        Self::split_login(state, airk, install_id, LoginName::Installation)
+    }
+
+    fn split_login(state: &Path, airk: &Path, install_id: &str, name: LoginName) -> Result<Self> {
+        let _: airk_core::identity::Incarnation = install_id
+            .parse()
+            .context("invalid installation identity")?;
         let arguments = vec![
             "__airk_role".into(),
             "service-login".into(),
@@ -226,12 +259,14 @@ impl ServiceManager {
             install_id.into(),
         ];
         let mut manager = Self::for_command(state, airk.to_path_buf(), arguments, false)?;
-        let hash = manager
-            .id
-            .strip_prefix("airk-")
-            .context("service identity prefix")?
-            .to_owned();
-        manager.id = format!("{SPLIT_LOGIN_PREFIX}{hash}");
+        let name = match name {
+            LoginName::Installation => install_id,
+            LoginName::StateFolder => manager
+                .id
+                .strip_prefix("airk-")
+                .context("service identity prefix")?,
+        };
+        manager.id = format!("{SPLIT_LOGIN_PREFIX}{name}");
         let login = Path::new(&manager.data).join("login");
         manager.definition = match manager.platform {
             Platform::Windows => login.join(format!("{}.xml", manager.id)),
@@ -266,6 +301,8 @@ impl ServiceManager {
         } else {
             bail!("per-user service management is supported on Windows, macOS and Linux");
         };
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        let platform = task_fixture::platform().unwrap_or(platform);
         let principal = crate::local_ipc::current_user()?;
         let data = absolute_existing_ancestor(data_path)?;
         let data = data
@@ -280,6 +317,8 @@ impl ServiceManager {
         let id = id[..prefix.len() + 32].to_owned();
         let home = airk_host::user_paths::home()?;
         let config = airk_host::user_paths::configuration_base()?;
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        let config = task_fixture::configuration().unwrap_or(config);
         ensure!(
             config.is_absolute(),
             "per-user configuration directory must be absolute"
@@ -569,6 +608,10 @@ impl ServiceManager {
         if self.platform == Platform::Linux {
             return linux::verify(self).map(Some);
         }
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        if self.platform == Platform::Linux {
+            return task_fixture::verify_unit(self).map(Some);
+        }
         bail!("registered configuration inspection is unavailable on this platform")
     }
 
@@ -701,10 +744,11 @@ impl ServiceManager {
     }
 
     /// Verify the local definition and the loaded service entry before a caller
-    /// stops the installed service. The removal path repeats these checks.
+    /// stops the installed service. The removal path repeats these checks. What
+    /// an interrupted switch staged passes too: the removal takes it back.
     pub fn preflight_uninstall(&self) -> Result<()> {
         let verify = || -> Result<()> {
-            if !self.owned_registration_exists()? {
+            if self.holds_staged_switch()? || !self.owned_registration_exists()? {
                 return Ok(());
             }
             let status = self.status()?;

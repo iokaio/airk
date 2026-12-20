@@ -574,7 +574,7 @@ fn newly_created_root_ids_survive_resume_and_unknown_appearing_roots_refuse() ->
 #[test]
 fn trim_replacement_binds_both_root_sets_and_only_resumes_the_original_request() -> Result<()> {
     let mut fixture = fixture(false)?;
-    set_versions(&mut fixture, "1.9.15", "1.9.201")?;
+    set_versions(&mut fixture, "1.9.15", "1.9.202")?;
     fixture.original.record.contracts.state = "airk-state/1".into();
     fixture.original.pointer.record_sha256 =
         files::digest_bytes(&canonical(&fixture.original.record));
@@ -593,7 +593,8 @@ fn trim_replacement_binds_both_root_sets_and_only_resumes_the_original_request()
         .parent()
         .context("fixture program parent")?
         .join("trim")
-        .join(fixture.original.record.install_id.to_string());
+        .join(fixture.original.record.install_id.to_string())
+        .join("state-3");
     let location = |role, leaf| super::super::display_path(&namespace.join(role).join(leaf));
     fixture.operation.kind = OperationKind::Upgrade;
     fixture.operation.options.delete_indexes = IndexDeletion::Keep;
@@ -1443,6 +1444,7 @@ fn a_failed_owner_of_another_operation_is_archived_and_released_under_takeover()
             stage: Stage::Prepared,
             failed: true,
             removal: false,
+            replacement: true,
         }
     );
     assert!(!active_path.exists());
@@ -2507,7 +2509,7 @@ fn partial_installation_purge_can_retry_after_the_held_advisory_is_released() ->
 fn set_versions(f: &mut Fixture, old: &str, new: &str) -> Result<()> {
     for (image, version) in [(&mut f.original, old), (&mut f.candidate, new)] {
         image.record.version = version.into();
-        image.record.contracts.state = "airk-state/2".into();
+        image.record.contracts.state = "airk-state/3".into();
         image.pointer.version = version.into();
         image.pointer.record_sha256 = files::digest_bytes(&canonical(&image.record));
         image.validate().map_err(refusal)?;
@@ -2903,18 +2905,59 @@ fn in_place_repair_and_downgrade_follow_the_installed_release() -> Result<()> {
             .to_string()
             .starts_with("in_place_downgrade_refused:")
     );
-    let mut incompatible = f.original.record;
-    incompatible.contracts.state = "airk-state/99".into();
+    Ok(())
+}
+
+/// Every verified managed record with another state identity is a replacement
+/// source. Only a newer package with this build's fresh folders replaces it.
+#[test]
+fn every_other_state_identity_is_replaced_by_a_newer_package_only() -> Result<()> {
+    let mut f = fixture(false)?;
+    set_versions(&mut f, "1.9.201", "1.9.202")?;
+    f.operation.options.delete_indexes = IndexDeletion::Keep;
+    let mut fresh = f.operation.clone();
+    let namespace = PathBuf::from(&f.operation.locations.program)
+        .with_file_name("trim")
+        .join(f.original.record.install_id.to_string())
+        .join("state-3");
+    let location = |role, leaf| super::super::display_path(&namespace.join(role).join(leaf));
+    fresh.locations.data = location("data", "indexes");
+    fresh.locations.state = location("state", "service");
+    fresh.locations.cache = location("cache", "service");
+    fresh.locations.logs = location("logs", "service");
+    for state in ["airk-state/1", "airk-state/2", "airk-state/99"] {
+        let mut record = f.original.record.clone();
+        record.contracts.state = state.into();
+        let kind = |operation: &SetupOperation, candidate| {
+            super::super::in_place::replacement_kind(
+                plan::Host::Windows,
+                &record,
+                operation,
+                candidate,
+            )
+        };
+        assert_eq!(kind(&fresh, "1.9.202")?, OperationKind::Upgrade, "{state}");
+        for (operation, candidate, refusal) in [
+            (&f.operation, "1.9.202", "in_place_location_unreviewed: "),
+            (&fresh, "1.9.201", "in_place_downgrade_refused: "),
+            (&fresh, "1.9.200", "in_place_downgrade_refused: "),
+        ] {
+            let error = kind(operation, candidate).unwrap_err().to_string();
+            assert!(error.starts_with(refusal), "{state} {candidate}: {error}");
+        }
+    }
+    // The current generation keeps its folders, so fresh ones are refused.
+    let error = super::super::in_place::replacement_kind(
+        plan::Host::Windows,
+        &f.original.record,
+        &fresh,
+        "1.9.202",
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
-        super::super::in_place::replacement_kind(
-            plan::Host::Windows,
-            &incompatible,
-            &f.operation,
-            "1.9.202"
-        )
-        .unwrap_err()
-        .to_string()
-        .starts_with("in_place_state_incompatible:")
+        error.starts_with("in_place_locations_mismatch: "),
+        "{error}"
     );
     Ok(())
 }

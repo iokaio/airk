@@ -79,6 +79,15 @@ fn setup_version() -> &'static str {
     VERSION
 }
 
+/// The control protocol this build speaks and records.
+fn setup_protocol() -> u32 {
+    #[cfg(all(test, windows))]
+    if let Some(protocol) = in_place_journey::build_protocol() {
+        return protocol;
+    }
+    airk_core::service::PROTOCOL_VERSION
+}
+
 /// What the `setup` role was asked to do with its operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetupMode {
@@ -115,10 +124,39 @@ pub struct SetupRequest {
     pub managed_placement: Option<ManagedPlacement>,
 }
 
+/// What a managed placement does with storage. The wrappers carry these names
+/// between review and placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition {
+    /// Nothing is installed: new storage.
+    Fresh,
+    /// The installed record names another storage generation: new storage, and
+    /// the old folders stay untouched.
+    Replace,
+    /// The installed record names this generation: the same folders.
+    Retain,
+}
+
+impl Transition {
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Fresh, Self::Replace, Self::Retain]
+            .into_iter()
+            .find(|transition| transition.as_str() == name)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fresh => "fresh",
+            Self::Replace => "predecessor_replacement",
+            Self::Retain => "retain_trim",
+        }
+    }
+}
+
 /// Transient placement choices passed by an authenticated installer wrapper.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReviewedPlacement {
-    pub transition: String,
+    pub transition: Transition,
     pub prior_digest: Option<Sha256Digest>,
     pub bases: [Option<PathBuf>; 4],
     pub operation_digest: Option<Sha256Digest>,
@@ -650,7 +688,9 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         })
     };
     let takeover = match abandoned {
-        Some((found, _)) if read_only || found.published() => Some(found),
+        // Another setup keeps the installation it was replacing until this one
+        // has passed every check and is admitted in its place.
+        Some((found, _)) if read_only || found.keeps_installation() => Some(found),
         Some(_) => transaction::supersede_abandoned(&pointer_path, &operation, clock())?,
         None => None,
     };
@@ -742,7 +782,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         || detached.is_some()
         || takeover
             .as_ref()
-            .is_some_and(transaction::Abandoned::published)
+            .is_some_and(transaction::Abandoned::keeps_installation)
     {
         None
     } else if unix_outer || removing {
@@ -905,10 +945,13 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         && setup.receipt.closed
         && setup.receipt.failure.is_none()
         && let Some(owner) = &setup.owner
-        && let Some(receipt) = owner.unsettled_completion_receipt(&pointer_path)?
+        && let Some(mut receipt) = owner.unsettled_completion_receipt(&pointer_path)?
     {
         if !removing {
             setup.verify_payload()?;
+        }
+        if setup.clear_settled_login()? {
+            receipt.clone_from(&setup.receipt);
         }
         setup
             .owner
@@ -979,7 +1022,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             );
         }
         if kept.is_some() {
-            effects::require_no_service(&setup.state()).await?;
+            effects::lifecycle::require_no_service(&setup.state()).await?;
         }
         let placement = setup.placement_kind(&mut retained_notices)?;
         if in_place::is_replacement_request(&setup.operation) || setup.existing.is_some() {
@@ -1110,20 +1153,15 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         if removing {
             setup.preflight_removal()?;
         }
-        if setup
+        // The earlier setup this one takes over from stays the owner until the
+        // admission below replaces it in one write.
+        let replacing = setup
             .takeover
             .as_ref()
-            .is_some_and(transaction::Abandoned::published)
-        {
-            ensure!(
-                transaction::supersede_abandoned(&pointer_path, &setup.operation, clock())?
-                    .is_some(),
-                "the failed published setup changed before recovery"
-            );
-        }
+            .is_some_and(transaction::Abandoned::keeps_installation);
         let candidate = if removing {
             ensure!(
-                transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
+                replacing || transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
                 "setup_owner_refused: removal owner changed during preflight"
             );
             None
@@ -1142,10 +1180,6 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 );
             }
         }
-        let removal = transaction::RemovalAdmission {
-            kept: kept.as_ref(),
-            detached: detached.as_ref(),
-        };
         if setup.unix_replacement() {
             let program = airk_process::directory::OpenedDirectory::open(&setup.program())?;
             unix_replacement::clean_unadmitted_stages(&mut setup, &pointer_path, &program)?;
@@ -1164,7 +1198,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 "the installed AIRK record changed during staging"
             );
             in_place::verify_installation(&setup, &installed)?;
-            if !in_place::predecessor_state(&installed.record) {
+            if !in_place::replaces_storage(&installed.record) {
                 in_place::verify_state(&setup.state())?;
             }
             let candidate = &candidate
@@ -1180,10 +1214,26 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             // Archive the previous settled owner only at the drain fence, after
             // verifying both pairs. Before this the stock service stays startable.
             ensure!(
-                transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
+                replacing || transaction::Owner::load(&pointer_path, &setup.operation)?.is_none(),
                 "another setup owns this installation"
             );
         }
+        let superseded = if replacing {
+            let archived =
+                transaction::archive_abandoned(&pointer_path, &setup.operation, clock())?
+                    .context("the earlier setup changed before this one could take over")?
+                    .1;
+            #[cfg(all(test, windows))]
+            in_place_journey::interrupt_after("archived")?;
+            Some(archived)
+        } else {
+            None
+        };
+        let earlier = transaction::EarlierOwner {
+            kept: kept.as_ref(),
+            detached: detached.as_ref(),
+            superseded: superseded.as_deref(),
+        };
         setup.owner = Some(transaction::Owner::admit(
             &pointer_path,
             &setup.operation,
@@ -1191,7 +1241,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             setup.existing.as_ref(),
             candidate,
             Some(&admission_roots),
-            Some(removal),
+            Some(earlier),
         )?);
     }
     drop(detached);
@@ -1223,13 +1273,15 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     if let Err(error) = setup.bind_purge_control() {
         return setup.fail(error);
     }
-    let actions = plan::remaining(
-        setup.operation.kind,
-        &setup.operation.options,
-        mode,
-        &setup.recorded(),
-    )
-    .map_err(|code| anyhow::anyhow!("{code}"))?;
+    if let Err(error) = setup.observe_login() {
+        return setup.fail(error);
+    }
+    // Whoever finishes an installation settles the sign-in choice recorded for
+    // it, which the wrapper cannot see, whatever the wrapper asked for.
+    let mut options = setup.operation.options.clone();
+    options.login_startup |= setup.storage_predecessor().is_some() || setup.login_choice_pending();
+    let actions = plan::remaining(setup.operation.kind, &options, mode, &setup.recorded())
+        .map_err(|code| anyhow::anyhow!("{code}"))?;
     for action in actions {
         setup
             .owner
@@ -1244,8 +1296,12 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         }
         #[cfg(all(test, windows))]
         match action {
+            Action::Drain => in_place_journey::interrupt_after("drain")?,
+            Action::VerifyPlacement => in_place_journey::interrupt_after("placed")?,
             Action::WriteRecord => in_place_journey::interrupt_after("record")?,
             Action::WritePointer => in_place_journey::interrupt_after("pointer")?,
+            Action::RegisterLogin => in_place_journey::interrupt_after("login")?,
+            Action::Start => in_place_journey::interrupt_after("started")?,
             _ => {}
         }
         if action == Action::Drain
@@ -1259,6 +1315,8 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 .as_mut()
                 .context("setup owner missing")?
                 .advance(airk_core::install_record::setup_recovery::active::Stage::Prepared)?;
+            #[cfg(all(test, windows))]
+            in_place_journey::interrupt_after("prepared")?;
         }
     }
     if setup.receipt.closed {
@@ -1683,8 +1741,7 @@ impl Setup {
             Action::VerifyPlacement => self.verify_placement(),
             Action::WriteRecord => self.write_record(),
             Action::WritePointer => self.write_pointer(),
-            Action::RegisterLogin if self.unix_replacement() => Ok(()),
-            Action::RegisterLogin => self.register_login(),
+            Action::RegisterLogin => self.sign_in_startup(),
             Action::Start => self.start(),
             Action::RetireLegacyTrust => self.retire_legacy_trust(),
             Action::UnregisterLogin => self.unregister_login(),
@@ -1779,10 +1836,12 @@ impl Setup {
                 continue;
             }
             if fresh_namespace && role != "program" {
-                problems.push(format!(
-                    "fresh_location_occupied: {role} location {} already exists",
-                    display_path(&path)
-                ));
+                if !self.abandoned_root(role, &path)? {
+                    problems.push(format!(
+                        "fresh_location_occupied: {role} location {} already exists, and AIRK cannot prove that an unfinished setup created it. Nothing was replaced. Move this folder away, or delete it if you do not need it, and run setup again",
+                        display_path(&path)
+                    ));
+                }
                 continue;
             }
             let acceptable = match role {
@@ -1856,6 +1915,26 @@ impl Setup {
             ));
         }
         Ok((problems, set_aside))
+    }
+
+    /// Whether the setup this one takes over from created this storage folder
+    /// and never published it. It then holds nothing but setup's own records.
+    fn abandoned_root(&self, role: &str, path: &Path) -> Result<bool> {
+        if !self
+            .takeover
+            .as_ref()
+            .is_some_and(|found| found.keeps_installation() && !found.published())
+        {
+            return Ok(false);
+        }
+        Ok(
+            transaction::unpublished_root(&files::pointer_path()?, role, path)?
+                && if role == "state" {
+                    transaction::holds_only_setup_records(&files::pointer_path()?, path)?
+                } else {
+                    files::absent_or_empty(path)?
+                },
+        )
     }
 
     fn lock(&mut self) -> Result<()> {
@@ -2045,15 +2124,28 @@ impl Setup {
         self.existing.as_ref().is_some_and(|installed| {
             !plan::removes(self.operation.kind)
                 && in_place::same_package(self.host, &self.operation, &installed.record)
-                && in_place::predecessor_state(&installed.record)
+                && in_place::replaces_storage(&installed.record)
         })
+    }
+
+    /// The record this operation replaces with fresh storage. It stays the same
+    /// after the new record is published, unlike `existing`.
+    fn storage_predecessor(&self) -> Option<&InstallRecord> {
+        use airk_core::install_record::setup_recovery::active::Target;
+        let Target::Place { publication } = &self.owner.as_ref()?.active.target else {
+            return None;
+        };
+        publication
+            .prior
+            .as_ref()
+            .map(|prior| &prior.record)
+            .filter(|prior| in_place::replaces_storage(prior))
     }
 
     fn owns_in_place_locations(&self) -> bool {
         self.existing.as_ref().is_some_and(|installed| {
-            installed.record.schema == RECORD_SCHEMA
-                && in_place::same_package(self.host, &self.operation, &installed.record)
-                && installed.record.contracts.state == STATE_CONTRACT
+            in_place::same_package(self.host, &self.operation, &installed.record)
+                && in_place::current_state(&installed.record)
                 && installed.record.locations == self.operation.locations
         })
     }
@@ -2198,7 +2290,7 @@ impl Setup {
             Err(error) => return Err(error),
         };
         let verified = in_place::verify_installation(self, installed).and_then(|()| {
-            if in_place::predecessor_state(&installed.record) {
+            if in_place::replaces_storage(&installed.record) {
                 Ok(Vec::new())
             } else {
                 in_place::verify_state(Path::new(&installed.record.locations.state))
@@ -2236,9 +2328,11 @@ impl Setup {
                         .is_some_and(|found| !found.removal && !found.published())
                     && format!("{error:#}").contains("in_place_payload_unverified")
                 {
-                    return Err(error.context(
-                        "Run the installer you started with to continue the interrupted placement",
-                    ));
+                    let started = transaction::unfinished_version(&files::pointer_path()?)?
+                        .map_or_else(String::new, |version| format!(" (AIRK {version})"));
+                    return Err(error.context(format!(
+                        "Run the installer you started with{started} to continue the interrupted placement. Its files are partly in place, so no other version can take over. If you no longer have it, download that version again"
+                    )));
                 }
                 return Err(error);
             }
@@ -2377,7 +2471,10 @@ impl Setup {
 
     async fn drain(&mut self) -> Result<()> {
         let unix = self.unix_replacement();
-        let mut controls = vec![self.state()];
+        // Each control root is asked in the protocol of the service that owns
+        // it: the installed record's for the installed service, this build's
+        // for one this operation already placed and started.
+        let mut controls = vec![(self.state(), setup_protocol())];
         let mut images = vec![self.inventory.files[&self.inventory.executables.airk].sha256];
         let mut paths = vec![
             plan::program_file(&self.program(), &self.inventory.executables.airk),
@@ -2385,7 +2482,10 @@ impl Setup {
         ];
         if let Some(installed) = &self.existing {
             let record = &installed.record;
-            controls.push(PathBuf::from(&record.locations.state));
+            let installed_state = PathBuf::from(&record.locations.state);
+            let protocol = effects::lifecycle::recorded_protocol(record, setup_protocol())?;
+            controls.retain(|(control, _)| *control != installed_state);
+            controls.push((installed_state, protocol));
             images.push(record.executables.airk.sha256);
             let program = PathBuf::from(&record.locations.program);
             paths.push(plan::program_file(&program, &record.executables.airk.path));
@@ -2395,7 +2495,6 @@ impl Setup {
             ));
         }
         controls.sort();
-        controls.dedup();
         paths.sort();
         paths.dedup();
         let removing = plan::removes(self.operation.kind);
@@ -2460,8 +2559,9 @@ impl Setup {
         }
         let mut details = Vec::new();
         let mut outcome = "not_running";
-        for control in &controls {
-            let (observed, detail) = effects::drain_service(control, &images).await?;
+        for (control, protocol) in &controls {
+            let (observed, detail) =
+                effects::lifecycle::drain_service(control, *protocol, &images).await?;
             if observed == "stopped" {
                 outcome = "stopped";
             }
@@ -2491,7 +2591,7 @@ impl Setup {
             // replacement or removal has settled. Certify the stopped registry
             // before any directory or program file can be moved or removed.
             if !self.replaces_predecessor() {
-                for control in &controls {
+                for (control, _) in &controls {
                     effects::checkpoint_stopped_registry(control)?;
                 }
             }
@@ -2666,7 +2766,7 @@ impl Setup {
             channel: self.inventory.channel.clone(),
             target: self.inventory.target.clone(),
             contracts: Contracts {
-                i1_protocol: airk_core::service::PROTOCOL_VERSION,
+                i1_protocol: setup_protocol(),
                 i2_contract: I2_CONTRACT,
                 i3_admin: airk_endpoint::admin_contract::I3_CONTRACT,
                 i4_record: I4_RECORD,
@@ -2895,6 +2995,129 @@ impl Setup {
         self.record(phase, outcome, detail)
     }
 
+    /// Record the sign-in startup of the installation this one replaces, while
+    /// nothing is published. A resumed Prepare looks again.
+    fn observe_login(&self) -> Result<()> {
+        use airk_core::install_record::setup_recovery::active::Stage;
+        let (Some(owner), Some(prior)) = (&self.owner, self.storage_predecessor()) else {
+            return Ok(());
+        };
+        if self.host == Host::Macos
+            || owner.active.stage != Stage::Admitted
+            || prior.installed_by.installer == Installer::Portable
+        {
+            return Ok(());
+        }
+        effects::observe_login(&owner.candidate()?.record, prior)
+            .context("sign_in_startup_unrecorded: setup could not record whether AIRK starts at sign-in; nothing was replaced")
+    }
+
+    /// Whether this or an earlier setup left a sign-in choice to finish.
+    fn login_choice_pending(&self) -> bool {
+        self.host != Host::Macos
+            && airk_installer::service_manager::login_choice_pending(&self.state())
+    }
+
+    /// Finish the recorded sign-in choice, then register startup if this
+    /// operation itself asks for it.
+    fn sign_in_startup(&mut self) -> Result<()> {
+        let moved = self.storage_predecessor().is_some();
+        if moved && self.host == Host::Macos {
+            // The registration belongs to the application, not to a state folder.
+            self.leave(
+                "AIRK sign-in startup",
+                "not verified: setup replaced the AIRK app and did not check its sign-in registration. If AIRK should start at sign-in, check it in System Settings > General > Login Items & Extensions",
+                false,
+            );
+            return self.save_receipt();
+        }
+        if self.login_choice_pending() {
+            return self.settle_login();
+        }
+        if moved
+            || self.unix_replacement()
+            || !self.operation.options.login_startup
+            || self.receipt.reached(SetupPhase::LoginRegistered)
+        {
+            return Ok(());
+        }
+        self.register_login()
+    }
+
+    /// Settle the recorded choice. Its outcome decides sign-in startup for this
+    /// operation, whatever the wrapper asked for: it is saved in the receipt,
+    /// where a resume finds it, before the record is cleared.
+    fn settle_login(&mut self) -> Result<()> {
+        use airk_installer::service_manager::CarriedLogin;
+        let (airk, install_id) = self.installed_airk()?;
+        let settled = match effects::settle_login(&self.state(), &airk, install_id, true) {
+            Ok(settled) => settled,
+            Err(error) => {
+                let detail = format!("{error:#}. Run this installer again to finish");
+                self.readiness = Some(("login_startup_failed".into(), detail.clone()));
+                return self.record(SetupPhase::LoginFailed, "login_failed", detail);
+            }
+        };
+        let (outcome, detail) = match settled {
+            None => return Ok(()),
+            Some(CarriedLogin::On { previous }) => (
+                "carried_over",
+                format!("{}; in place of sign-in entry {previous}", airk.display()),
+            ),
+            Some(CarriedLogin::Off) => ("not_registered", "sign-in startup was off".into()),
+            Some(CarriedLogin::Left { entry, reason }) => {
+                self.leave(
+                    format!("sign-in entry {entry}"),
+                    login_left(self.host, &reason),
+                    false,
+                );
+                ("not_registered", format!("{entry}: {reason}"))
+            }
+            Some(CarriedLogin::Unreadable { reason }) => {
+                let file = self.leave_login_record(&reason);
+                ("not_registered", format!("{file}: {reason}"))
+            }
+        };
+        self.record(SetupPhase::LoginRegistered, outcome, detail)?;
+        // Any other record stays until this operation closes, so that a package
+        // that takes over before then settles it the same way.
+        if outcome == "carried_over" {
+            self.clear_settled_login()?;
+        }
+        Ok(())
+    }
+
+    /// Clear the recorded choice once the receipt holds its outcome. Returns
+    /// whether the receipt changed: a file that could not be cleared, or that
+    /// is not the record, stays where it is and is reported.
+    fn clear_settled_login(&mut self) -> Result<bool> {
+        if !self.receipt.reached(SetupPhase::LoginRegistered) || !self.login_choice_pending() {
+            return Ok(false);
+        }
+        let (_, install_id) = self.installed_airk()?;
+        match effects::forget_login(&self.state(), install_id) {
+            Ok(()) => Ok(false),
+            Err(error) => {
+                self.leave_login_record(&format!("{error:#}"));
+                self.save_receipt()?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Report the file in the startup record's place, and return its path.
+    fn leave_login_record(&mut self, reason: &str) -> String {
+        let file = display_path(&airk_installer::service_manager::login_choice_file(
+            &self.state(),
+        ));
+        self.leave(
+            file.clone(),
+            login_record_left(self.host, plan::removes(self.operation.kind), reason),
+            plan::removes(self.operation.kind),
+        );
+        file
+    }
+
     fn start(&mut self) -> Result<()> {
         let installed = self.installed()?;
         let airkctl =
@@ -2955,6 +3178,34 @@ impl Setup {
                 "absent",
                 "original placement opted out of login startup and its job is absent",
             ));
+        }
+        // An unfinished replacement may still have the earlier entry.
+        if self.login_choice_pending() {
+            use airk_installer::service_manager::CarriedLogin;
+            let state = self.state();
+            match effects::settle_login(&state, &airk, install_id, false) {
+                Ok(Some(CarriedLogin::Unreadable { reason })) => {
+                    self.leave_login_record(&reason);
+                }
+                Ok(settled) => {
+                    if let Some(CarriedLogin::Left { entry, reason }) = settled {
+                        self.leave(
+                            format!("sign-in entry {entry}"),
+                            format!("left as it was found: {reason}. Remove it in the OS sign-in settings if you do not need it"),
+                            true,
+                        );
+                    }
+                    self.save_receipt()?;
+                    if let Err(error) = effects::forget_login(&state, install_id) {
+                        self.leave_login_record(&format!("{error:#}"));
+                    }
+                }
+                Err(error) => self.leave(
+                    "earlier AIRK sign-in entry",
+                    format!("could not be removed: {error:#}"),
+                    true,
+                ),
+            }
         }
         match effects::unregister_login(
             self.host,
@@ -3779,6 +4030,7 @@ impl Setup {
         if self.receipt.failure.is_some() {
             return Ok(());
         }
+        self.clear_settled_login()?;
         self.owner
             .as_mut()
             .context("setup owner missing")?
@@ -3909,7 +4161,7 @@ impl Setup {
             use airk_core::install_record::OperationKind;
             let action = match kind {
                 OperationKind::Upgrade if self.replaces_predecessor() => {
-                    "replaces the program and creates fresh storage. Earlier data, state, cache and logs stay in their original folders"
+                    "replaces the program and creates fresh storage in the folders shown. Earlier data, state, cache and logs stay in their original folders. Setup does not open the earlier registry or indexes; it reads only the records that prove the installation and its sign-in entry. Afterwards, review your source folders and agent availability again in AIRK Management; indexes are then rebuilt"
                 }
                 OperationKind::Upgrade => {
                     "upgrades it in place and keeps its indexes, state, cache and logs"
@@ -4235,11 +4487,67 @@ fn require_current_login_target(target: &LoginTarget) -> Result<()> {
     Ok(())
 }
 
+/// What a user reads about an entry that setup did not move.
+fn login_left(host: Host, reason: &str) -> String {
+    format!(
+        "left as it was found: {reason}. Setup did not turn on sign-in startup for this version. If this is an old AIRK entry, remove it in the OS sign-in settings.{}",
+        // Linux offers sign-in startup only during setup.
+        if host == Host::Windows {
+            " To turn on sign-in startup after that, run: airk service login uninstall, then: airk service login install"
+        } else {
+            ""
+        }
+    )
+}
+
+/// What a user reads about a file that holds the startup record's place.
+fn login_record_left(host: Host, removing: bool, reason: &str) -> String {
+    format!(
+        "left as it was found, because it could not be confirmed and cleared as this installation's sign-in startup record: {reason}. Move this file to another folder, and check the AIRK entries in the OS sign-in settings.{}",
+        if host == Host::Windows && !removing {
+            " Until it is moved, airk service login install and airk service login uninstall refuse to run"
+        } else {
+            ""
+        }
+    )
+}
+
+/// Finish what a replacement recorded before the user's own request. An entry
+/// it has to leave is reported once; the next request goes ahead without it. A
+/// file that is not the record stays, and refuses every request until the user
+/// moves it.
+fn settle_pending_login(target: &LoginTarget, keep: bool) -> Result<()> {
+    use airk_installer::service_manager::{CarriedLogin, login_choice_file, login_choice_pending};
+    if cfg!(target_os = "macos") || !login_choice_pending(&target.state) {
+        return Ok(());
+    }
+    let settled = effects::settle_login(&target.state, &target.airk, target.install_id, keep)
+        .context("login_startup_failed")?;
+    let not_the_record = |reason: String| {
+        anyhow::anyhow!(
+            "login_startup_failed: {} could not be confirmed and cleared as this installation's sign-in startup record: {reason}. Move that file to another folder and run this command again",
+            display_path(&login_choice_file(&target.state))
+        )
+    };
+    if let Some(CarriedLogin::Unreadable { reason }) = settled {
+        return Err(not_the_record(reason));
+    }
+    effects::forget_login(&target.state, target.install_id)
+        .map_err(|error| not_the_record(format!("{error:#}")))?;
+    if let Some(CarriedLogin::Left { entry, reason }) = settled {
+        bail!(
+            "login_startup_failed: sign-in entry {entry} was left as it was found: {reason}. Run this command again to continue without it"
+        );
+    }
+    Ok(())
+}
+
 /// Register login startup (idempotent: `already_registered`).
 pub(crate) fn login_install(target: &LoginTarget) -> Result<&'static str> {
     let _lock = files::lock()?;
     transaction::ordinary_management_allowed(&files::pointer_path()?)?;
     require_current_login_target(target)?;
+    settle_pending_login(target, true)?;
     let (phase, outcome, detail) = effects::register_login(
         Host::current(),
         &target.state,
@@ -4275,6 +4583,7 @@ pub(crate) fn login_uninstall(target: &LoginTarget) -> Result<&'static str> {
             None,
         );
     }
+    settle_pending_login(target, false)?;
     let manager = target.manager()?;
     if manager.owned_registration_exists()? {
         ensure!(

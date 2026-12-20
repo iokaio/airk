@@ -240,7 +240,10 @@ candidate and removes only empty directories through the pinned program
 root. Setup treats missing directories as already removed and preserves
 nonempty directories. Directory opens refuse reparse points.
 
-Native setup checks the recorded `airk-state/1`, saved registry and catalog
+This section applies when the installed record names this build's state
+identity. Any other identity is a [replacement source](#managed-state-generations).
+
+Native setup checks the current state identity, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
 publication readers. The store checks live catalog indexes and registered
 bindings. Retired, unregistered storage may contain cleanup remnants without
@@ -414,7 +417,12 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   the installation lock archives an unsettled owner of another operation
   when that owner's own receipt is closed with a failure, or `now >=` its
   operation's `expires_unix_ms`. The exact owner bytes go to
-  `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`, then
+  `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`. An
+  owner that keeps an installation, because it was replacing one or had already
+  published its own, stays active until the new package has passed its
+  preflight. Admission then checks that the archived bytes are still the active
+  ones and replaces `active-setup.json` in one write, so a refusal or an
+  interruption before that write changes no owner. For any other owner,
   `active-setup.json` is removed. The pointer and record are untouched, so a
   published candidate becomes the existing installation. A settled owner, the
   same operation and a live owner are unchanged. An exact login-only completion
@@ -426,6 +434,18 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   from an older execution cannot prove that drain never began. A removal with
   any possible effects keeps its original owner and must finish with that
   request.
+  The new package may reuse a storage folder only when the abandoned placement
+  of a storage replacement was never published, its owner file binds that
+  folder by native identity, and the folder is empty. The state folder may also
+  hold what setup writes there before it publishes, each file read and verified:
+  receipts (`setup/<operation>.json`, `setup/failures/`), the earlier package's
+  inventory (`setup/prior-inventories/`) and this installation's
+  `login/login-carry.json`. Any other entry at any depth is left unchanged and
+  refuses the folder, as does any other existing folder. The refusal is
+  `fresh_location_occupied`; it names the folder and says
+  to move or delete it and run setup again. Once program files are partly in
+  place, only the package that started can continue, and the refusal names its
+  version.
   A Linux shell or macOS disk image replacement keeps its exact admitted
   owner to protect retained staging and allow interrupted placement to resume.
   Expiry and a failed receipt still require the exact original operation,
@@ -612,10 +632,33 @@ reported and left in place while removal continues.
 
 - `drain`: for the operation's and the existing record's control roots, a
   `Health` from this user's service whose reported image SHA-256 is the
-  existing record's or the payload's `airk`. The Health response has 30 seconds
-  and a timeout fails the drain. `Shutdown` is then fenced to its
-  instance and the exit of its process (90 s, the service's worst stop of about
-  60.25 s with margin; service_runtime CONTRACT.md "Stop and upgrade wait"). First, when installed images
+  existing record's or the payload's `airk`. Each root is asked in the control
+  protocol of its owner: `contracts.i1_protocol` of the verified installed
+  record for the installed service, and this build's protocol for a service
+  that this operation placed. Protocols from 1 to this build's are supported.
+  Any other recorded value refuses with `service_drain_unsupported` before
+  Setup announces the replacement, and leaves the installed AIRK running.
+  `effects/lifecycle.rs` is the only code that speaks an earlier protocol. It
+  can send `Health` and `Shutdown` and nothing else, and it never opens the
+  earlier registry. Every other client and route still requires this build's
+  protocol. The Health response has 30 seconds and a timeout fails the drain.
+  `Shutdown` is then fenced to its instance and the exit of its process (90 s,
+  the service's worst stop of about 60.25 s with margin; service_runtime
+  CONTRACT.md "Stop and upgrade wait"). Only a missing or refusing endpoint
+  means that no service runs. The exit of the identified process settles the
+  drain, whatever became of the request. Each refusal says whether the service
+  was asked to stop:
+
+  | Code | Asked to stop | What setup saw |
+  |---|---|---|
+  | `service_drain_unsupported` | no | the record names a protocol this setup cannot speak |
+  | `service_drain_unproven` | no | the service could not be identified, or no request could be sent |
+  | `service_drain_refused` | yes | it answered, but not that it is stopping |
+  | `service_drain_unconfirmed` | not certain | writing the request failed, so it may not have arrived |
+  | `service_drain_unconfirmed` | yes | the request was written; its answer was lost, or the exit could not be observed |
+  | `service_drain_timeout` | yes | it agreed and did not exit in 90 seconds |
+
+  First, when installed images
   exist and the step places or removes files, setup writes the I4
   replacement notice (`replacing.json` beside the pointer, ten minutes) so
   editor windows end their `airk` sessions. For removal, owner checks precede
@@ -690,8 +733,12 @@ reported and left in place while removal continues.
 - `write_pointer`: last of the placement steps, only for a record the I4
   reader accepts; owner-only folder, temporary file + rename + folder sync.
 - `register_login` (Windows Task Scheduler, Linux systemd user unit) through
-  `ServiceManager::for_installation` (`airk-service-<hash>`, definition and
-  receipt under `<state>/login/` on Windows): registered without starting.
+  `ServiceManager::for_installation` (`airk-service-<install id>`, definition
+  and receipt under `<state>/login/` on Windows): registered without starting.
+  A pending [startup record](#sign-in-startup-across-a-replacement) is settled
+  first, whichever setup wrote it, and then decides sign-in startup for this
+  operation, whatever the wrapper asked for. A replacement that moved the state
+  folder registers nothing else.
   macOS uses the exact placed I4 bundle's SMAppService adapter described below;
   approval requirements and refusals are reported. A failure is recorded as
   `login_failed`. Setup returns the native failure, keeps the owner at
@@ -1199,13 +1246,149 @@ portable command to launch is `rk open`; approval of a folder is a separate
 native catalog operation. Use the extracted `rk doctor` and `rk service stop`
 to inspect and stop that copy.
 
-Decision 179 governs a managed replacement of 1.9.x. Setup keeps the verified
-program location and derives fresh data, state, cache and logs from the
-retained install ID. It verifies the predecessor's program metadata and
-custody separately. Previous indexes and approvals stay in their original
-storage. A fresh folder review and indexing operation creates each new
-publication. Repair of a Trim installation keeps the reviewed Trim roots.
+### Managed state generations
+
+`MANAGED_I4_CONTRACT` (`airk-state/3`) names the one storage generation this
+build opens. It is the only value a later generation changes. Its number also
+names the storage namespace: `trim/<install id>/state-3/<role>/<leaf>` below
+each reviewed base, for data, state, cache and logs.
+
+`in_place::current_state` is the only classification of an installed record.
+Plan, Prepare, verification, transaction, admission, recovery and finalization
+all use it:
+
+| Installed record | Transition | Storage |
+|---|---|---|
+| none | `fresh` | new roots of this generation |
+| this build's state identity | `retain_trim` | the recorded roots; repair or upgrade |
+| any other state identity | `predecessor_replacement` | new roots of this generation |
+
+A replacement source needs a verified record pair, program and settled
+custody. Its version does not matter, except that the candidate must be newer:
+Setup refuses an older candidate, and the same version with another state
+identity. Setup reads the source only as metadata. It keeps the program
+location and the install ID, and leaves the earlier data, state, cache, logs
+and source folders untouched. Setup never opens the earlier registry, catalog
+or indexes, so it does not know which folders that installation approved.
+
+The preview shows the four new folders. Setup refuses them when they overlap
+the program or any earlier root, or when one already exists. The exception is
+a folder that an unfinished setup provably created and never published, under
+[Abandoned setup takeover](#recovery-from-failed-or-abandoned-installs-decision-15-nov-2026).
+The user must review source folders and agent availability again. Indexing then
+creates each publication.
 [Decision 179](../../../../docs/campaigns/workbench-v2/decisions.md#decision-179--fresh-managed-storage-when-replacing-19x)
+
+Setup checks AIRK's own folders only. Because it never opens the earlier
+registry, it cannot see whether a folder approved there contains one of the new
+folders. The rule that no approved or added source may overlap any of the five
+active locations belongs to the registry and its approval route (Trim T06c), at
+the moment a source is approved or added. Setup does not repeat it.
+
+### Sign-in startup across a replacement
+
+A replacement keeps the choice the user made for the earlier installation.
+The sign-in entry is named `airk-service-<install id>`, and the install ID
+survives replacement. AIRK 1.9.201 and earlier named it after the user and
+state folder. This section covers the Windows task and the Linux systemd user
+unit.
+
+**Record.** In Prepare, after admission and before anything is published,
+`ServiceManager::observe_login` writes `<new state>/login/login-carry.json`.
+Until the owner is Prepared, a repeated Prepare looks again and replaces the
+record; from then on the recorded choice stands. Prepare never replaces a file
+of that name which is not such a record. If it cannot write, it refuses with
+`sign_in_startup_unrecorded`. The file is owner-private JSON of at most 64 KiB,
+and unknown fields are refused:
+
+```json
+{"schema":"airk-login-carry/1","install_id":"<install id>","startup":{"choice":"on",
+ "entry":"<earlier name>","receipt_sha256":"<sha256 of the earlier login receipt>",
+ "state":"<earlier state folder>","airk":"<earlier airk program>","switching":false}}
+{"schema":"airk-login-carry/1","install_id":"<install id>","startup":{"choice":"off",
+ "left":{"entry":"<name>","reason":"<text>"}}}
+```
+
+`left` is absent when there was no entry to report.
+
+**On or off.** Startup is on only when the earlier login receipt names one of
+this installation's two names and its exact command, the OS holds that
+definition unchanged, and it is enabled. A task that is absent, disabled,
+edited or without a receipt counts as off. Setup does not touch such an entry
+and reports it as a leftover if it exists. On Linux a proven unit with any
+`UnitFileState` other than `enabled` counts as off. Setup only reads the
+earlier state folder.
+
+An earlier installation may itself hold an unfinished record. Its choice then
+moves on unchanged, so a second replacement does not lose it. If that record
+cannot be read, the new one is `off` with the reason under `left`. Only a
+missing file means that nothing is recorded.
+
+**Settling.** Whoever finishes the installation settles the record after the
+new pair is published: the same operation, a resume, a later package that took
+over, `airk service login install` or `uninstall`, or removal.
+`ServiceManager::settle_login` proves both entries again just before the first
+change:
+
+| Found | Result |
+|---|---|
+| Record `on`, earlier entry still proven, new name free | `switching` is written as `true`; the earlier entry is removed, the new one is registered and verified |
+| Record `on`, earlier entry now absent | off; nothing is changed |
+| Record `on`, earlier entry disabled or no longer proven | off; nothing is changed and the entry is reported |
+| New name held by anything setup cannot prove | both entries, their files and their receipts stay as they are, and the occupant is reported |
+| Record `off` | off; nothing is changed |
+| The file does not read as this installation's record | off; the file and every entry stay as they are, and the file is reported |
+
+The outcome is saved in the operation's receipt before the record is cleared:
+phase `login_registered` with outcome `carried_over`, or `not_registered` and
+the reason. The phase is then satisfied, so a resume neither registers startup
+nor looks for an orphaned entry. A `carried_over` record is cleared at once; any
+other stays until the operation closes, so a package that takes over before
+then settles it the same way. A failure keeps the record, closes with
+`login_startup_failed` and says to run the installer again. A later request
+through `airk service login` is the user's own and works as usual.
+
+**Clearing.** `forget_login_choice` removes the file only if it reads, at that
+moment, as a valid record of this installation. Any other file in its place
+stays byte for byte and changes no entry:
+
+- Complete and a resume save `not_registered` if they have no outcome yet. The
+  receipt lists the file with its path under `leftovers`, and setup finishes.
+- Uninstall lists the file the same way and continues with this installation's
+  own proven entry. Without the record it does not know the earlier entry, so
+  the leftover says to check the sign-in settings. A purge the user asked for
+  still removes the whole state folder except `setup`.
+- `airk service login install` and `uninstall` refuse with
+  `login_startup_failed`, name the file, and ask the user to move it to another
+  folder and run the command again.
+
+With `switching` set, an absent or disabled earlier entry is setup's own work.
+Under the new name the proof is the receipt `<new state>/login/login-owner.json`,
+which the switch writes before it creates the unit or task. With a valid
+receipt, settling accepts the finished registration, or takes back the exact
+definition that is not enabled and continues. Without one, or when the receipt,
+the definition or the entry differs, the name is occupied. An interruption
+therefore leaves at most one AIRK entry. Uninstall and `airk service login
+uninstall` follow the same proof, settle the record as off and remove a proven
+earlier entry.
+
+Before an uninstall stops the service, `preflight_uninstall` checks the sign-in
+entry. With `switching` recorded, it also accepts a valid new receipt whose
+definition, unit or task does not exist yet, if the earlier entry is absent or
+still proven. The uninstall then takes the receipt back. An edited receipt or
+definition, or an entry without proof, still refuses with
+`login_startup_removal_failed`, and nothing is changed.
+
+Two cases cannot be told apart from setup's own unfinished work, and the next
+run then finishes the move. Setup stops after writing `switching` and before its
+first change, and the user turns the earlier entry off. Or setup stops after
+registering the new entry and before saving the outcome, and the user deletes it
+or, on Linux, disables it.
+
+**macOS.** The registration belongs to the signed application, not to a state
+folder. Setup writes no record and changes nothing. It reports sign-in startup
+as not verified and names the system setting to check. Whether a registration
+survives the bundle swap is a platform qualification case.
 
 ## Decision 75 · Predecessor portable archive root
 

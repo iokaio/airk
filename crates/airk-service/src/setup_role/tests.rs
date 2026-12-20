@@ -1325,10 +1325,10 @@ fn trim_storage_defaults_and_suffixes_follow_decision_179() {
     );
     let id = Incarnation::from_bytes([0xab; 16]);
     for (index, expected) in [
-        "trim/abababababababababababababababab/data/indexes",
-        "trim/abababababababababababababababab/state/service",
-        "trim/abababababababababababababababab/cache/service",
-        "trim/abababababababababababababababab/logs/service",
+        "trim/abababababababababababababababab/state-3/data/indexes",
+        "trim/abababababababababababababababab/state-3/state/service",
+        "trim/abababababababababababababababab/state-3/cache/service",
+        "trim/abababababababababababababababab/state-3/logs/service",
     ]
     .into_iter()
     .enumerate()
@@ -1368,6 +1368,32 @@ fn trim_replacement_rejects_equal_and_nested_predecessor_storage() -> anyhow::Re
         let problems = super::in_place::managed_location_problems(&selected, Some(&prior))?;
         assert_eq!(problems.len(), 1);
         assert!(problems[0].starts_with("predecessor_location_overlap: data location"));
+    }
+
+    // AIRK 1.9.201 kept its folders beside the generation folder, not in it.
+    let generation = |parent: &str| Locations {
+        program: prior.program.clone(),
+        data: path(&format!("{parent}/data/indexes")),
+        state: path(&format!("{parent}/state/service")),
+        cache: path(&format!("{parent}/cache/service")),
+        logs: path(&format!("{parent}/logs/service")),
+    };
+    let generation_2 = generation("trim/id");
+    let generation_3 = generation("trim/id/state-3");
+    assert!(
+        super::in_place::managed_location_problems(&generation_3, Some(&generation_2))?.is_empty()
+    );
+    let mut enclosing = generation_2.clone();
+    enclosing.data = path("trim/id");
+    let problems = super::in_place::managed_location_problems(&generation_3, Some(&enclosing))?;
+    for role in ["data", "state", "cache", "logs"] {
+        let expected = format!("predecessor_location_overlap: {role} location");
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.starts_with(&expected)),
+            "{role}: {problems:?}"
+        );
     }
     Ok(())
 }

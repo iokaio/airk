@@ -29,6 +29,7 @@ struct FixturePlatform {
     root: PathBuf,
     image: RefCell<PathBuf>,
     version: Cell<&'static str>,
+    protocol: Cell<u32>,
     host: Cell<Host>,
     signing: Signing,
     starts: Cell<usize>,
@@ -50,7 +51,10 @@ thread_local! {
     static PLATFORM: RefCell<Option<FixturePlatform>> = const { RefCell::new(None) };
 }
 
-pub(super) struct FixtureScope;
+/// Also keeps the thread's sign-in commands away from the real Task Scheduler.
+pub(super) struct FixtureScope {
+    tasks: airk_installer::service_manager::task_fixture::Scheduler,
+}
 impl Drop for FixtureScope {
     fn drop(&mut self) {
         PLATFORM.set(None);
@@ -71,6 +75,7 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
                 .to_path_buf(),
             image: RefCell::new(image),
             version: Cell::new(VERSION),
+            protocol: Cell::new(airk_core::service::PROTOCOL_VERSION),
             host: Cell::new(Host::Windows),
             signing: fixture.original.record.signing.clone(),
             starts: Cell::new(0),
@@ -82,7 +87,9 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             interrupt_after: Cell::new(None),
         });
     });
-    FixtureScope
+    FixtureScope {
+        tasks: airk_installer::service_manager::task_fixture::Scheduler::new(),
+    }
 }
 
 pub(super) fn mac_login() -> Option<airk_installer::service_manager::MacLoginState> {
@@ -103,6 +110,10 @@ pub(super) fn home() -> Option<PathBuf> {
 
 pub(super) fn build_version() -> Option<&'static str> {
     PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.version.get()))
+}
+
+pub(super) fn build_protocol() -> Option<u32> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.protocol.get()))
 }
 
 pub(super) fn host() -> Option<Host> {
@@ -333,7 +344,7 @@ fn seed_installed_state(
     fixture: &Fixture,
     version: &str,
     extra_files: &[(&str, &[u8])],
-    state_contract: Option<&str>,
+    contract: Option<(&str, u32)>,
 ) -> Result<InstallationImage> {
     let program = Path::new(&fixture.original.record.locations.program);
     let inventory_bytes = package(
@@ -364,8 +375,9 @@ fn seed_installed_state(
         takeover: None,
     };
     let mut original = seeded.candidate_image()?;
-    if let Some(state_contract) = state_contract {
-        original.record.contracts.state = state_contract.into();
+    if let Some((state, protocol)) = contract {
+        original.record.contracts.state = state.into();
+        original.record.contracts.i1_protocol = protocol;
         original.pointer.record_sha256 = files::digest_bytes(&canonical(&original.record));
     }
     let mut owner = transaction::Owner::admit(
@@ -782,17 +794,90 @@ fn place_fixture_payload(operation: &SetupOperation, request: &Path) -> Result<(
     Ok(())
 }
 
+/// An installed build whose storage is from an earlier generation.
+#[derive(Clone, Copy)]
+struct Source {
+    version: &'static str,
+    state: &'static str,
+    protocol: u32,
+    /// Whether its folders lie below `trim/<install-id>/`, beside the new ones.
+    trim: bool,
+}
+
+const SOURCE_1915: Source = Source {
+    version: "1.9.15",
+    state: "airk-state/1",
+    protocol: 1,
+    trim: false,
+};
+const SOURCE_201: Source = Source {
+    version: "1.9.201",
+    state: "airk-state/2",
+    protocol: 2,
+    trim: true,
+};
+
+/// The four storage locations below `namespace`.
+fn storage(program: &str, namespace: &Path) -> airk_core::install_record::Locations {
+    airk_core::install_record::Locations {
+        program: program.to_owned(),
+        data: display_path(&namespace.join("data").join("indexes")),
+        state: display_path(&namespace.join("state").join("service")),
+        cache: display_path(&namespace.join("cache").join("service")),
+        logs: display_path(&namespace.join("logs").join("service")),
+    }
+}
+
+/// Install `source` below `base` and return its settled image.
+fn seed_source(fixture: &mut Fixture, source: Source, base: &Path) -> Result<InstallationImage> {
+    if source.trim {
+        // The seeding operation is [0x71; 16]; its installation ID follows.
+        let id = plan::fresh_install_id(Incarnation::from_bytes([0x71; 16]));
+        fixture.operation.locations = storage(
+            &fixture.operation.locations.program,
+            &base.join("trim").join(id.to_string()),
+        );
+    }
+    let original = seed_installed_state(
+        fixture,
+        source.version,
+        &[],
+        Some((source.state, source.protocol)),
+    )?;
+    assert_eq!(original.record.locations, fixture.operation.locations);
+    Ok(original)
+}
+
 #[tokio::test]
-async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Result<()> {
-    let fixture = fixture(false)?;
-    let original = seed_installed_state(&fixture, "1.9.15", &[], Some("airk-state/1"))?;
-    let root = fixture.pointer.parent().unwrap().parent().unwrap();
+async fn replacing_1915_resumes_at_every_stage_and_admits_only_fresh_storage() -> Result<()> {
+    replace_running_source(SOURCE_1915).await
+}
+
+#[tokio::test]
+async fn replacing_201_resumes_at_every_stage_and_admits_only_fresh_storage() -> Result<()> {
+    replace_running_source(SOURCE_201).await
+}
+
+/// A candidate speaking protocol 3 replaces a running `source`.
+async fn replace_running_source(source: Source) -> Result<()> {
+    use effects::lifecycle::tests::{Running, Service};
+
+    let mut fixture = fixture(false)?;
+    let root = fixture
+        .pointer
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let base = root.join("fresh roots");
+    let original = seed_source(&mut fixture, source, &base)?;
     let wrapper = root.join("trim-wrapper");
     let (mut operation, request) = stage_candidate(
         &fixture,
         &original.record,
         &wrapper,
-        "1.9.201",
+        "1.9.202",
         Incarnation::from_bytes([0xa7; 16]),
         OperationKind::Upgrade,
         &[],
@@ -801,7 +886,11 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
         &fixture,
         wrapper.join(&original.record.executables.airk.path),
     );
-    PLATFORM.with_borrow(|p| p.as_ref().unwrap().version.set("1.9.201"));
+    PLATFORM.with_borrow(|p| {
+        let platform = p.as_ref().unwrap();
+        platform.version.set("1.9.202");
+        platform.protocol.set(3);
+    });
 
     let old_control = Path::new(&original.record.locations.state);
     let provider = old_control.join("provider-completions");
@@ -834,15 +923,20 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
     let error = serve_login(original.record.install_id).await.unwrap_err();
     assert!(format!("{error:#}").contains("in_place_state_incompatible"));
 
-    let base = root.join("fresh roots");
     let namespace = base
         .join("trim")
-        .join(original.record.install_id.to_string());
-    operation.locations.data = display_path(&namespace.join("data").join("indexes"));
-    operation.locations.state = display_path(&namespace.join("state").join("service"));
-    operation.locations.cache = display_path(&namespace.join("cache").join("service"));
-    operation.locations.logs = display_path(&namespace.join("logs").join("service"));
+        .join(original.record.install_id.to_string())
+        .join("state-3");
+    operation.locations = storage(&original.record.locations.program, &namespace);
     write(&request, &canonical(&operation))?;
+    let running = Running::start(
+        old_control,
+        Service::new(
+            source.version,
+            source.protocol,
+            &original.record.executables.airk.sha256,
+        )?,
+    )?;
     let competing_request = wrapper.join("competing-operation.json");
     let mut competing_operation = operation.clone();
     competing_operation.operation_id = Incarnation::from_bytes([0xb8; 16]);
@@ -865,7 +959,7 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
         )
     };
     let reviewed = |digest| ReviewedPlacement {
-        transition: "predecessor_replacement".into(),
+        transition: Transition::Replace,
         prior_digest: Some(digest),
         bases: std::array::from_fn(|_| Some(base.clone())),
         operation_digest: None,
@@ -938,6 +1032,46 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
     assert_eq!(partial.stage, Stage::Admitted);
     assert!(Path::new(&operation.locations.data).is_dir());
     assert!(!Path::new(&operation.locations.state).exists());
+
+    // The remaining boundaries of Prepare: every created folder, the stopped
+    // service and the Prepared stage. Each resumes the same operation.
+    for (boundary, stage) in [
+        ("state", Stage::Admitted),
+        ("cache", Stage::Admitted),
+        ("logs", Stage::Admitted),
+        ("drain", Stage::Admitted),
+        ("prepared", Stage::Prepared),
+    ] {
+        arm_interruption(boundary);
+        let error = invoke(&request, SetupMode::Prepare, None)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("fixture interrupted after {boundary}")),
+            "{error:#}"
+        );
+        let (interrupted, _) =
+            transaction::read_active(&fixture.pointer)?.context("no interrupted owner")?;
+        assert_eq!(interrupted.stage, stage, "{boundary}");
+        assert_eq!(fs::read(&fixture.pointer)?, canonical(&original.pointer));
+        assert_eq!(
+            files::record_bytes(Path::new(&original.record.locations.program))?,
+            canonical(&original.record)
+        );
+    }
+    let (requests, stopped) = running.finish()?;
+    assert!(stopped, "the predecessor was not stopped");
+    assert_eq!(
+        requests,
+        [
+            json!({"protocol": source.protocol, "method": "health"}),
+            json!({
+                "protocol": source.protocol,
+                "expected_instance": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+                "method": "shutdown",
+            }),
+        ]
+    );
     invoke(&request, SetupMode::Prepare, None).await?;
 
     let (active, _) = transaction::read_active(&fixture.pointer)?.context("no Trim setup owner")?;
@@ -959,7 +1093,8 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
     assert_eq!(record.locations, operation.locations);
     assert_eq!(record.locations.program, original.record.locations.program);
     assert_eq!(record.install_id, original.record.install_id);
-    assert_eq!(record.contracts.state, "airk-state/2");
+    assert_eq!(record.contracts.state, "airk-state/3");
+    assert_eq!(record.contracts.i1_protocol, 3);
     for (path, contents) in &prior_artifacts {
         assert_eq!(fs::read(path)?, *contents);
     }
@@ -1000,6 +1135,17 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
     assert_eq!(resume, active);
 
     place_fixture_payload(&operation, &request)?;
+    arm_interruption("placed");
+    let error = invoke(&request, SetupMode::Complete, None)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("fixture interrupted after placed"));
+    assert_eq!(fs::read(&fixture.pointer)?, canonical(&original.pointer));
+    assert_eq!(
+        files::record_bytes(Path::new(&record.locations.program))?,
+        canonical(&original.record)
+    );
+
     arm_interruption("record");
     let error = invoke(&request, SetupMode::Complete, None)
         .await
@@ -1023,6 +1169,14 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
     let (published, _) =
         transaction::read_active(&fixture.pointer)?.context("no published owner")?;
     assert_eq!(published.stage, Stage::PairPublished);
+
+    arm_interruption("started");
+    let error = invoke(&request, SetupMode::Complete, None)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("fixture interrupted after started"));
+    let (started, _) = transaction::read_active(&fixture.pointer)?.context("no started owner")?;
+    assert_eq!(started.stage, Stage::PairPublished);
     invoke(&request, SetupMode::Complete, None).await?;
     invoke(&request, SetupMode::SealInno, None).await?;
     let current = files::read_installation()?.context("installed Trim pair missing")?;
@@ -1039,6 +1193,1132 @@ async fn replacing_1915_keeps_program_and_admits_only_fresh_trim_storage() -> Re
     assert!(start_gate(old_control).is_err());
     for (path, contents) in &prior_artifacts {
         assert_eq!(fs::read(path)?, *contents);
+    }
+    Ok(())
+}
+
+/// What the replaced installation had at sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignIn {
+    On,
+    Off,
+    /// The user deleted the task; AIRK's receipt for it is still there.
+    Deleted,
+    /// The user turned one of the task's settings off.
+    Edited,
+    /// A task of its name that AIRK has no receipt for.
+    Foreign,
+    /// On, and a task with AIRK's own command already has the new name.
+    Taken,
+}
+
+/// A stopped AIRK 1.9.201 with sign-in startup, and the package replacing it.
+struct Replacement {
+    scope: FixtureScope,
+    fixture: Fixture,
+    original: InstallationImage,
+    base: PathBuf,
+    operation: SetupOperation,
+    request: PathBuf,
+    old_task: String,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Replacement {
+    fn new() -> Result<Self> {
+        let mut fixture = fixture(false)?;
+        let root = fixture
+            .pointer
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+        let base = root.join("storage base");
+        let original = seed_source(&mut fixture, SOURCE_201, &base)?;
+        let install_id = original.record.install_id.to_string();
+        let wrapper = root.join("wrapper");
+        let (mut operation, request) = stage_candidate(
+            &fixture,
+            &original.record,
+            &wrapper,
+            "1.9.202",
+            Incarnation::from_bytes([0xaa; 16]),
+            OperationKind::Upgrade,
+            &[],
+        )?;
+        assert!(
+            !operation.options.login_startup,
+            "a wrapper never asks for sign-in startup in an upgrade"
+        );
+        operation.locations = storage(
+            &original.record.locations.program,
+            &base.join("trim").join(&install_id).join("state-3"),
+        );
+        write(&request, &canonical(&operation))?;
+        let scope = scoped_platform(
+            &fixture,
+            wrapper.join(&original.record.executables.airk.path),
+        );
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().version.set("1.9.202"));
+        let airk = plan::program_file(
+            Path::new(&original.record.locations.program),
+            &original.record.executables.airk.path,
+        );
+        let old_task = scope.tasks.register_earlier(
+            Path::new(&original.record.locations.state),
+            &airk,
+            &install_id,
+        )?;
+        Ok(Self {
+            scope,
+            fixture,
+            original,
+            base,
+            operation,
+            request,
+            old_task,
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?,
+        })
+    }
+
+    fn old_state(&self) -> &Path {
+        Path::new(&self.original.record.locations.state)
+    }
+
+    fn set_sign_in(&self, sign_in: SignIn) -> Result<()> {
+        let tasks = &self.scope.tasks;
+        let login = self.old_state().join("login");
+        match sign_in {
+            SignIn::On => {}
+            SignIn::Off => {
+                tasks.remove(&self.old_task);
+                fs::remove_dir_all(login)?;
+            }
+            SignIn::Deleted => tasks.remove(&self.old_task),
+            SignIn::Edited => tasks.edit(
+                &self.old_task,
+                "<LogonTrigger><Enabled>true<",
+                "<LogonTrigger><Enabled>false<",
+            ),
+            SignIn::Foreign => fs::remove_dir_all(login)?,
+            SignIn::Taken => {
+                let airk = plan::program_file(
+                    Path::new(&self.original.record.locations.program),
+                    &self.original.record.executables.airk.path,
+                );
+                tasks.set(
+                    &self.new_task(),
+                    airk.to_str().unwrap().trim_start_matches(r"\\?\"),
+                    &format!(
+                        "__airk_role service-login --install-id {}",
+                        self.original.record.install_id
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A wrapper that asks for sign-in startup whatever the user chose.
+    fn ask_for_startup(&mut self) -> Result<()> {
+        self.operation.options.login_startup = true;
+        write(&self.request, &canonical(&self.operation))
+    }
+
+    fn new_login(&self) -> PathBuf {
+        Path::new(&self.operation.locations.state).join("login")
+    }
+
+    /// Every file of the new installation's sign-in folder.
+    fn login_files(&self) -> Result<std::collections::BTreeMap<PathBuf, Vec<u8>>> {
+        fs::read_dir(self.new_login())?
+            .map(|entry| {
+                let path = entry?.path();
+                Ok((path.clone(), fs::read(path)?))
+            })
+            .collect()
+    }
+
+    /// The recorded choice, or `None` when it has been cleared.
+    fn recorded_choice(&self) -> Result<Option<String>> {
+        let record = self.new_login().join("login-carry.json");
+        if !record.exists() {
+            return Ok(None);
+        }
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(record)?)?;
+        Ok(record["startup"]["choice"].as_str().map(str::to_owned))
+    }
+
+    fn new_task(&self) -> String {
+        format!("airk-service-{}", self.original.record.install_id)
+    }
+
+    /// The one task a finished switch leaves: the earlier one, renamed.
+    fn moved(
+        &self,
+        before: &std::collections::BTreeMap<String, String>,
+    ) -> std::collections::BTreeMap<String, String> {
+        let name = self.new_task();
+        let definition = before[&self.old_task].replace(&self.old_task, &name);
+        std::collections::BTreeMap::from([(name, definition)])
+    }
+
+    fn run(&self, mode: SetupMode, review: Option<ReviewedPlacement>) -> Result<()> {
+        let reviewed = review.is_some();
+        self.runtime.block_on(run_with_placement(
+            managed_fixture_request(self.request.clone(), mode),
+            || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
+            review.map(ManagedPlacement::Initial),
+            reviewed,
+        ))
+    }
+
+    /// Prepare the reviewed replacement of the original 1.9.201.
+    fn prepare(&self) -> Result<()> {
+        self.run(
+            SetupMode::Prepare,
+            Some(ReviewedPlacement {
+                transition: Transition::Replace,
+                prior_digest: Some(self.original.pointer.record_sha256),
+                bases: std::array::from_fn(|_| Some(self.base.clone())),
+                operation_digest: None,
+            }),
+        )
+    }
+
+    /// Go on with a newer package and the same folders, once the first
+    /// operation has `expired` or while its failure is enough.
+    fn next_package(&mut self, version: &'static str, id: u8, expired: bool) -> Result<()> {
+        let locations = self.operation.locations.clone();
+        let ended = self.operation.expires_unix_ms + 1;
+        let wrapper = self.request.parent().unwrap().to_owned();
+        let wrapper = wrapper.with_file_name(format!("wrapper-{version}"));
+        (self.operation, self.request) = stage_candidate(
+            &self.fixture,
+            &self.original.record,
+            &wrapper,
+            version,
+            Incarnation::from_bytes([id; 16]),
+            OperationKind::Upgrade,
+            &[],
+        )?;
+        self.operation.locations = locations;
+        if expired {
+            self.operation.created_unix_ms = ended;
+            self.operation.expires_unix_ms =
+                ended + airk_core::install_record::MAX_SETUP_OPERATION_LIFETIME_MS;
+        }
+        write(&self.request, &canonical(&self.operation))?;
+        PLATFORM.with_borrow(|p| {
+            let platform = p.as_ref().unwrap();
+            platform.version.set(version);
+            platform
+                .image
+                .replace(wrapper.join(&self.original.record.executables.airk.path));
+            if expired {
+                platform.reinstall_time.set(ended);
+            }
+        });
+        Ok(())
+    }
+
+    /// Run Complete until `stop`: a boundary of setup, or a Task Scheduler
+    /// command before which the process ends.
+    fn complete_until(&self, stop: &'static str) {
+        let before = self.scope.tasks.definitions().len();
+        if stop.starts_with('/') {
+            self.scope.tasks.crash_before(stop);
+            let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.run(SetupMode::Complete, None)
+            }));
+            assert!(stopped.is_err(), "setup did not stop before {stop}");
+        } else {
+            arm_interruption(stop);
+            let error = self.run(SetupMode::Complete, None).unwrap_err();
+            assert!(
+                format!("{error:#}").contains(&format!("fixture interrupted after {stop}")),
+                "{error:#}"
+            );
+        }
+        assert!(self.scope.tasks.definitions().len() <= before);
+    }
+
+    fn finish(&self) -> Result<SetupReceipt> {
+        let receipt = self.finish_with_any_record()?;
+        assert!(!self.new_login().join("login-carry.json").exists());
+        Ok(receipt)
+    }
+
+    /// Finish, whatever is left in the startup record's place.
+    fn finish_with_any_record(&self) -> Result<SetupReceipt> {
+        self.run(SetupMode::Complete, None)?;
+        self.run(SetupMode::SealInno, None)?;
+        let installed = files::read_installation()?.context("new installation missing")?;
+        assert_eq!(installed.record.version, setup_version());
+        assert_eq!(installed.record.locations, self.operation.locations);
+        assert_eq!(installed.record.contracts.state, "airk-state/3");
+        assert_eq!(installed.record.install_id, self.original.record.install_id);
+        let state = Path::new(&self.operation.locations.state);
+        let receipt = files::read_receipt(state, &self.operation.operation_id)?
+            .context("setup receipt missing")?;
+        assert!(receipt.closed && receipt.failure.is_none());
+        Ok(receipt)
+    }
+
+    /// Uninstall the published version and keep its data, once the setup that
+    /// was interrupted has expired.
+    fn uninstall(&mut self, id: u8) -> Result<SetupReceipt> {
+        let ended = self.operation.expires_unix_ms + 1;
+        self.operation.kind = OperationKind::Uninstall;
+        self.operation.operation_id = Incarnation::from_bytes([id; 16]);
+        self.operation.created_unix_ms = ended;
+        self.operation.expires_unix_ms =
+            ended + airk_core::install_record::MAX_SETUP_OPERATION_LIFETIME_MS;
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().reinstall_time.set(ended));
+        write(&self.request, &canonical(&self.operation))?;
+        self.run(SetupMode::Complete, None)?;
+        let receipt = files::read_receipt(
+            Path::new(&self.operation.locations.state),
+            &self.operation.operation_id,
+        )?
+        .context("uninstall receipt missing")?;
+        assert!(receipt.closed && receipt.failure.is_none());
+        assert!(files::read_installation()?.is_none());
+        Ok(receipt)
+    }
+
+    /// Two files that are not this installation's record: the user's own, and
+    /// the record setup wrote with another installation's ID.
+    fn other_records(&self) -> Result<[Vec<u8>; 2]> {
+        let own = fs::read_to_string(self.new_login().join("login-carry.json"))?;
+        let id = self.original.record.install_id.to_string();
+        let other = own.replacen(
+            &format!(r#""install_id":"{id}""#),
+            r#""install_id":"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e""#,
+            1,
+        );
+        assert_ne!(own, other);
+        Ok([b"the user's notes".to_vec(), other.into_bytes()])
+    }
+
+    /// The receipt names the file in the record's place, once.
+    fn assert_record_reported(&self, receipt: &SetupReceipt, label: &str) {
+        let file = display_path(&self.new_login().join("login-carry.json"));
+        let reported: Vec<_> = receipt
+            .leftovers
+            .iter()
+            .filter(|left| left.item == file)
+            .map(|left| left.reason.as_str())
+            .collect();
+        assert_eq!(reported.len(), 1, "{label}: {:?}", receipt.leftovers);
+        assert!(
+            reported[0].starts_with("left as it was found, because ")
+                && reported[0].contains("Move this file to another folder"),
+            "{label}: {}",
+            reported[0]
+        );
+    }
+
+    fn login_target(&self) -> Result<LoginTarget> {
+        login_target(Path::new(&self.operation.locations.state))?
+            .context("the new installation is missing")
+    }
+}
+
+fn outcomes(receipt: &SetupReceipt, phase: SetupPhase) -> Vec<&str> {
+    receipt
+        .steps
+        .iter()
+        .filter(|step| step.phase == phase)
+        .map(|step| step.outcome.as_str())
+        .collect()
+}
+
+/// Replace a stopped 1.9.201 and return the finished receipt. `stop` ends the
+/// first completion there.
+fn replace_with_sign_in(sign_in: SignIn, stop: Option<&'static str>) -> Result<SetupReceipt> {
+    let mut replacement = Replacement::new()?;
+    replacement.ask_for_startup()?;
+    replacement.set_sign_in(sign_in)?;
+    let tasks = &replacement.scope.tasks;
+    let before = tasks.definitions();
+    let old_database = replacement.old_state().join("service-1.4.sqlite3");
+    write(&old_database, b"old registry must stay unopened")?;
+
+    replacement.prepare()?;
+    assert_eq!(tasks.definitions(), before, "Prepare changed a task");
+    place_fixture_payload(&replacement.operation, &replacement.request)?;
+    if let Some(stop) = stop {
+        replacement.complete_until(stop);
+    }
+    let receipt = replacement.finish()?;
+
+    let drained = outcomes(&receipt, SetupPhase::ServiceDrained);
+    assert!(!drained.is_empty() && drained.iter().all(|outcome| *outcome == "not_running"));
+    assert_eq!(fs::read(old_database)?, b"old registry must stay unopened");
+    for (role, path) in plan::roles(&replacement.original.record.locations) {
+        assert!(path.is_dir(), "the earlier {role} folder is gone");
+    }
+    let target = replacement.login_target()?;
+    assert_eq!(login_registered(&target)?, sign_in == SignIn::On);
+    let expected = if sign_in == SignIn::On {
+        replacement.moved(&before)
+    } else {
+        before
+    };
+    assert_eq!(tasks.definitions(), expected, "{sign_in:?} {stop:?}");
+    Ok(receipt)
+}
+
+#[test]
+fn a_replacement_keeps_sign_in_startup_through_interruption() -> Result<()> {
+    for stop in [
+        None,
+        Some("pointer"),
+        Some("/Delete"),
+        Some("/Create"),
+        Some("login"),
+    ] {
+        let receipt = replace_with_sign_in(SignIn::On, stop)?;
+        assert_eq!(
+            outcomes(&receipt, SetupPhase::LoginRegistered),
+            ["carried_over"],
+            "{stop:?}"
+        );
+        assert!(
+            !receipt
+                .leftovers
+                .iter()
+                .any(|left| left.item.starts_with("sign-in entry"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stopped_201_is_replaced_and_its_sign_in_choice_is_never_guessed() -> Result<()> {
+    // Also interrupted once the outcome is saved: the resume keeps it.
+    let cases = [
+        (SignIn::Off, None),
+        (SignIn::Deleted, None),
+        (SignIn::Edited, Some("different or could not be verified")),
+        (SignIn::Foreign, Some("it has no AIRK ownership receipt")),
+        (
+            SignIn::Taken,
+            Some("another entry already uses the name this installation needs"),
+        ),
+    ];
+    for ((sign_in, reason), stop) in cases
+        .into_iter()
+        .flat_map(|case| [(case, None), (case, Some("login"))])
+    {
+        let receipt = replace_with_sign_in(sign_in, stop)?;
+        assert_eq!(
+            outcomes(&receipt, SetupPhase::LoginRegistered),
+            ["not_registered"],
+            "{sign_in:?} {stop:?}"
+        );
+        let reported: Vec<_> = receipt
+            .leftovers
+            .iter()
+            .filter(|left| left.item.starts_with("sign-in entry airk-service-"))
+            .map(|left| left.reason.as_str())
+            .collect();
+        match reason {
+            None => assert!(reported.is_empty(), "{sign_in:?}: {reported:?}"),
+            Some(reason) => {
+                assert_eq!(reported.len(), 1, "{sign_in:?}");
+                assert!(reported[0].starts_with("left as it was found: "));
+                assert!(reported[0].contains(reason), "{}", reported[0]);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The package that published the new pair never finished. The next one finds
+/// the recorded choice, although the pair it replaces is already current.
+#[test]
+fn a_later_package_finishes_the_sign_in_switch_it_takes_over() -> Result<()> {
+    for stop in ["pointer", "/Delete", "/Create", "failed"] {
+        let mut replacement = Replacement::new()?;
+        let before = replacement.scope.tasks.definitions();
+        replacement.prepare()?;
+        place_fixture_payload(&replacement.operation, &replacement.request)?;
+        if stop == "failed" {
+            replacement.scope.tasks.refuse("/Create");
+            let error = replacement.run(SetupMode::Complete, None).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("login_startup_failed"),
+                "{error:#}"
+            );
+            assert!(replacement.scope.tasks.definitions().is_empty());
+        } else {
+            replacement.complete_until(stop);
+        }
+        if stop == "pointer" {
+            // Folders of a published installation are never taken over.
+            for (role, path) in plan::roles(&replacement.operation.locations) {
+                assert!(
+                    !transaction::unpublished_root(&replacement.fixture.pointer, role, &path)?,
+                    "{role}"
+                );
+            }
+        }
+
+        replacement.next_package("1.9.203", 0xab, stop != "failed")?;
+        replacement.run(SetupMode::Prepare, None)?;
+        place_fixture_payload(&replacement.operation, &replacement.request)?;
+        let receipt = replacement.finish()?;
+
+        assert_eq!(
+            outcomes(&receipt, SetupPhase::LoginRegistered),
+            ["carried_over"],
+            "{stop}"
+        );
+        assert_eq!(
+            replacement.scope.tasks.definitions(),
+            replacement.moved(&before),
+            "{stop}"
+        );
+        login_uninstall(&replacement.login_target()?)?;
+        assert!(replacement.scope.tasks.definitions().is_empty(), "{stop}");
+    }
+    Ok(())
+}
+
+/// The same, when the recorded choice is off or an entry has to be left. The
+/// later package's own startup request registers nothing and clears nothing.
+#[test]
+fn a_later_package_keeps_startup_off_when_the_record_says_so() -> Result<()> {
+    for sign_in in [
+        SignIn::Deleted,
+        SignIn::Edited,
+        SignIn::Foreign,
+        SignIn::Taken,
+    ] {
+        // Before the first package settled the record, and after.
+        for stop in ["pointer", "login"] {
+            let label = format!("{sign_in:?} {stop}");
+            let mut replacement = Replacement::new()?;
+            replacement.set_sign_in(sign_in)?;
+            let before = replacement.scope.tasks.definitions();
+            replacement.prepare()?;
+            place_fixture_payload(&replacement.operation, &replacement.request)?;
+            arm_interruption(stop);
+            assert!(replacement.run(SetupMode::Complete, None).is_err());
+
+            replacement.next_package("1.9.203", 0xab, true)?;
+            replacement.ask_for_startup()?;
+            replacement.run(SetupMode::Prepare, None)?;
+            place_fixture_payload(&replacement.operation, &replacement.request)?;
+            let receipt = replacement.finish()?;
+
+            assert_eq!(
+                outcomes(&receipt, SetupPhase::LoginRegistered),
+                ["not_registered"],
+                "{label}"
+            );
+            assert_eq!(replacement.scope.tasks.definitions(), before, "{label}");
+            assert!(replacement.scope.tasks.changes().is_empty(), "{label}");
+            let target = replacement.login_target()?;
+            assert!(!login_registered(&target)?, "{label}");
+
+            // The user's own later request still turns it on.
+            if sign_in == SignIn::Deleted {
+                assert_eq!(login_install(&target)?, "registered");
+                assert!(login_registered(&target)?);
+                assert_eq!(replacement.scope.tasks.definitions().len(), 1);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Prepare recorded the choice, and then something else took the record's
+/// place. Setup and both login commands leave that file and report it, and no
+/// entry is changed because of it.
+#[test]
+fn setup_and_login_commands_leave_a_file_that_is_not_their_record() -> Result<()> {
+    for sign_in in [SignIn::On, SignIn::Deleted] {
+        // Before Complete; after the outcome was saved; and after the receipt
+        // was closed, with the setup still to settle.
+        for stop in ["prepared", "login", "closed"] {
+            for kind in 0..2 {
+                let label = format!("{sign_in:?} {stop} {kind}");
+                let replacement = Replacement::new()?;
+                replacement.set_sign_in(sign_in)?;
+                let tasks = &replacement.scope.tasks;
+                let before = tasks.definitions();
+                replacement.prepare()?;
+                let bytes = replacement.other_records()?[kind].clone();
+                place_fixture_payload(&replacement.operation, &replacement.request)?;
+                match stop {
+                    "login" => replacement.complete_until("login"),
+                    "closed" => {
+                        replacement.run(SetupMode::Complete, None)?;
+                        let active = replacement
+                            .fixture
+                            .pointer
+                            .with_file_name(transaction::ACTIVE_FILE);
+                        let mut owner: ActiveSetup = serde_json::from_slice(&fs::read(&active)?)?;
+                        assert_eq!(owner.stage, Stage::Settled);
+                        owner.stage = Stage::PairPublished;
+                        owner.sequence -= 1;
+                        write(&active, &canonical(&owner))?;
+                    }
+                    _ => {}
+                }
+                let record = replacement.new_login().join("login-carry.json");
+                write(&record, &bytes)?;
+
+                let receipt = replacement.finish_with_any_record()?;
+                let carried = sign_in == SignIn::On && stop != "prepared";
+                assert_eq!(
+                    outcomes(&receipt, SetupPhase::LoginRegistered),
+                    [if carried {
+                        "carried_over"
+                    } else {
+                        "not_registered"
+                    }],
+                    "{label}"
+                );
+                replacement.assert_record_reported(&receipt, &label);
+                assert_eq!(fs::read(&record)?, bytes, "{label}");
+                let expected = if carried {
+                    replacement.moved(&before)
+                } else {
+                    before
+                };
+                assert_eq!(tasks.definitions(), expected, "{label}");
+
+                let target = replacement.login_target()?;
+                let found = (replacement.login_files()?, tasks.changes());
+                for command in [login_install, login_uninstall] {
+                    // Retrying without moving the file is refused again.
+                    for _ in 0..2 {
+                        let error = format!("{:#}", command(&target).unwrap_err());
+                        assert!(error.starts_with("login_startup_failed: "), "{error}");
+                        assert!(
+                            error.contains(&display_path(&record))
+                                && error.contains(
+                                    "Move that file to another folder and run this command again"
+                                ),
+                            "{error}"
+                        );
+                        assert_eq!(tasks.definitions(), expected, "{label}");
+                        assert_eq!(
+                            (replacement.login_files()?, tasks.changes()),
+                            found,
+                            "{label}"
+                        );
+                    }
+                }
+
+                fs::rename(
+                    &record,
+                    replacement
+                        .new_login()
+                        .with_file_name("moved-login-carry.json"),
+                )?;
+                assert_eq!(
+                    login_install(&target)?,
+                    if carried {
+                        "already_registered"
+                    } else {
+                        "registered"
+                    },
+                    "{label}"
+                );
+                assert!(login_registered(&target)?, "{label}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The same for an uninstall. Without the record it cannot know the earlier
+/// entry, so it leaves it and says where to look.
+#[test]
+fn an_uninstall_leaves_a_file_that_is_not_its_record() -> Result<()> {
+    for kind in 0..2 {
+        let mut replacement = Replacement::new()?;
+        let before = replacement.scope.tasks.definitions();
+        replacement.prepare()?;
+        let bytes = replacement.other_records()?[kind].clone();
+        place_fixture_payload(&replacement.operation, &replacement.request)?;
+        replacement.complete_until("/Delete");
+        let record = replacement.new_login().join("login-carry.json");
+        write(&record, &bytes)?;
+        let files = replacement.login_files()?;
+
+        let receipt = replacement.uninstall(0xad)?;
+        assert_eq!(
+            outcomes(&receipt, SetupPhase::LoginUnregistered),
+            ["absent"]
+        );
+        replacement.assert_record_reported(&receipt, &kind.to_string());
+        assert_eq!(fs::read(&record)?, bytes);
+        assert_eq!(replacement.login_files()?, files);
+        assert_eq!(replacement.scope.tasks.definitions(), before);
+        assert!(replacement.scope.tasks.changes().is_empty());
+    }
+    Ok(())
+}
+
+/// Setup stopped after the new receipt, before the task or even its definition
+/// existed. The earlier task is already gone. An uninstall takes that back; one
+/// that cannot prove it is refused before the service stops.
+#[test]
+fn an_uninstall_finishes_a_switch_that_only_wrote_its_receipt() -> Result<()> {
+    for definition in [true, false] {
+        for damage in [None, Some("receipt"), Some("task")] {
+            let label = format!("{definition} {damage:?}");
+            let mut replacement = Replacement::new()?;
+            replacement.prepare()?;
+            place_fixture_payload(&replacement.operation, &replacement.request)?;
+            replacement.complete_until("/Create");
+            assert!(replacement.scope.tasks.definitions().is_empty(), "{label}");
+            assert_eq!(replacement.recorded_choice()?.as_deref(), Some("on"));
+            let login = replacement.new_login();
+            let receipt = login.join("login-owner.json");
+            let task = login.join(format!("{}.xml", replacement.new_task()));
+            assert!(receipt.is_file() && task.is_file(), "{label}");
+            if !definition {
+                fs::remove_file(&task)?;
+            }
+            match damage {
+                Some("receipt") => {
+                    let mut edited: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+                    edited["definition_sha256"] = "ab".repeat(32).into();
+                    write(&receipt, &serde_json::to_vec(&edited)?)?;
+                }
+                Some(_) => replacement.scope.tasks.set(
+                    &replacement.new_task(),
+                    "C:\\Windows\\notepad.exe",
+                    "",
+                ),
+                None => {}
+            }
+
+            let found = (
+                replacement.login_files()?,
+                replacement.scope.tasks.definitions(),
+                replacement.scope.tasks.changes(),
+            );
+            if damage.is_some() {
+                let error = format!("{:#}", replacement.uninstall(0xad).unwrap_err());
+                assert!(
+                    error.contains("removal_not_started")
+                        && error.contains("login_startup_removal_failed"),
+                    "{label}: {error}"
+                );
+                assert_eq!(
+                    (
+                        replacement.login_files()?,
+                        replacement.scope.tasks.definitions(),
+                        replacement.scope.tasks.changes(),
+                    ),
+                    found,
+                    "{label}"
+                );
+                let installed = files::read_installation()?.context("installation removed")?;
+                assert_eq!(installed.record.locations, replacement.operation.locations);
+                continue;
+            }
+
+            let removed = replacement.uninstall(0xad)?;
+            assert_eq!(
+                outcomes(&removed, SetupPhase::LoginUnregistered),
+                ["absent"],
+                "{label}"
+            );
+            assert!(
+                !removed
+                    .leftovers
+                    .iter()
+                    .any(|left| left.item.contains("sign-in") || left.item.contains("login-carry")),
+                "{label}: {:?}",
+                removed.leftovers
+            );
+            assert!(replacement.login_files()?.is_empty(), "{label}");
+            assert!(replacement.scope.tasks.definitions().is_empty(), "{label}");
+            assert_eq!(replacement.scope.tasks.changes(), ["/Delete"], "{label}");
+        }
+    }
+    Ok(())
+}
+
+/// Until Prepared, a repeated Prepare looks at the earlier installation again.
+/// From then on the recorded choice stands.
+#[test]
+fn a_repeated_prepare_refreshes_the_choice_until_prepared() -> Result<()> {
+    let replacement = Replacement::new()?;
+    arm_interruption("drain");
+    let error = replacement.prepare().unwrap_err();
+    assert!(format!("{error:#}").contains("fixture interrupted after drain"));
+    assert_eq!(replacement.recorded_choice()?.as_deref(), Some("on"));
+
+    let definition = replacement.scope.tasks.definitions()[&replacement.old_task].clone();
+    replacement.set_sign_in(SignIn::Deleted)?;
+    replacement.run(SetupMode::Prepare, None)?;
+    assert_eq!(replacement.recorded_choice()?.as_deref(), Some("off"));
+
+    let airk = plan::program_file(
+        Path::new(&replacement.original.record.locations.program),
+        &replacement.original.record.executables.airk.path,
+    );
+    replacement.scope.tasks.register_earlier(
+        replacement.old_state(),
+        &airk,
+        &replacement.original.record.install_id.to_string(),
+    )?;
+    replacement.run(SetupMode::Prepare, None)?;
+    assert_eq!(replacement.recorded_choice()?.as_deref(), Some("off"));
+
+    place_fixture_payload(&replacement.operation, &replacement.request)?;
+    let receipt = replacement.finish()?;
+    assert_eq!(
+        outcomes(&receipt, SetupPhase::LoginRegistered),
+        ["not_registered"]
+    );
+    assert_eq!(
+        replacement.scope.tasks.definitions(),
+        std::collections::BTreeMap::from([(replacement.old_task.clone(), definition)])
+    );
+    Ok(())
+}
+
+/// Prepare failed after it created the new folders. They hold nothing, and the
+/// next package may use them; anything else there is refused, and the earlier
+/// setup stays the owner until a package passes.
+#[test]
+fn a_newer_package_takes_over_folders_a_failed_prepare_created() -> Result<()> {
+    use effects::lifecycle::tests::{Running, Service};
+
+    for expired in [false, true] {
+        let mut replacement = Replacement::new()?;
+        let before = replacement.scope.tasks.definitions();
+        let pointer = replacement.fixture.pointer.clone();
+        let active = pointer.with_file_name("active-setup.json");
+        if expired {
+            arm_interruption("prepared");
+            let error = replacement.prepare().unwrap_err();
+            assert!(format!("{error:#}").contains("fixture interrupted after prepared"));
+        } else {
+            let mut service = Service::new(
+                SOURCE_201.version,
+                SOURCE_201.protocol,
+                &replacement.original.record.executables.airk.sha256,
+            )?;
+            service.shutdown = json!({"status": "failure", "code": "instance_changed"});
+            let running = Running::start(replacement.old_state(), service)?;
+            let error = replacement.prepare().unwrap_err();
+            assert!(
+                format!("{error:#}").starts_with("service_drain_refused: "),
+                "{error:#}"
+            );
+            assert!(!running.finish()?.1);
+        }
+        let failed = fs::read(&active)?;
+        let failed_id = replacement.operation.operation_id;
+        let folders = transaction::admission_roots(&replacement.operation.locations)?;
+
+        replacement.next_package("1.9.203", 0xab, expired)?;
+        let refused = |role: &str| -> Result<()> {
+            let refusal = format!("{:#}", replacement.prepare().unwrap_err());
+            assert!(
+                refusal.contains(&format!("fresh_location_occupied: {role} location")),
+                "{refusal}"
+            );
+            assert!(refusal.contains("run setup again"), "{refusal}");
+            assert_eq!(fs::read(&active)?, failed, "the earlier owner changed");
+            Ok(())
+        };
+        let cache = Path::new(&replacement.operation.locations.cache);
+        let state = Path::new(&replacement.operation.locations.state);
+        let unrelated = b"the user's own file";
+        airk_ipc::endpoint::prepare_root(&state.join("setup").join("failures"))?;
+        for (role, file) in [
+            ("cache", cache.join("notes.txt")),
+            ("state", state.join("notes.txt")),
+            ("state", state.join("login").join("notes.txt")),
+            ("state", state.join("setup").join("notes.txt")),
+            (
+                "state",
+                state.join("setup").join("failures").join("notes.txt"),
+            ),
+            // The names setup uses, with contents that are not its own.
+            ("state", state.join("login").join("login-carry.json")),
+            (
+                "state",
+                state.join("setup").join(format!("{failed_id}.json")),
+            ),
+        ] {
+            if file.ends_with(format!("{failed_id}.json")) && !expired {
+                // Without its receipt only expiry proves this setup ended.
+                continue;
+            }
+            let own = fs::read(&file).ok();
+            write(&file, unrelated)?;
+            refused(role)?;
+            assert_eq!(fs::read(&file)?, unrelated, "{}", file.display());
+            match own {
+                Some(own) => write(&file, &own)?,
+                None => fs::remove_file(&file)?,
+            }
+        }
+        fs::remove_dir(state.join("setup").join("failures"))?;
+
+        // Another folder at the same path is not the one that setup created.
+        let moved = cache.with_file_name("moved-cache");
+        fs::rename(cache, &moved)?;
+        airk_ipc::endpoint::prepare_root(cache)?;
+        refused("cache")?;
+        fs::remove_dir(cache)?;
+        fs::rename(&moved, cache)?;
+
+        // Stopped between the archive and the owner that replaces it.
+        let archive = pointer
+            .with_file_name("setup-history")
+            .join("superseded")
+            .join(format!("{failed_id}-{}.json", files::digest_bytes(&failed)));
+        assert!(!archive.exists());
+        arm_interruption("archived");
+        let error = replacement.prepare().unwrap_err();
+        assert!(format!("{error:#}").contains("fixture interrupted after archived"));
+        assert_eq!(fs::read(&archive)?, failed);
+        assert_eq!(fs::read(&active)?, failed);
+
+        replacement.prepare()?;
+        if expired {
+            // A package that took folders over can itself be taken over from.
+            replacement.next_package("1.9.204", 0xac, true)?;
+            replacement.prepare()?;
+        }
+        assert_eq!(
+            transaction::admission_roots(&replacement.operation.locations)?,
+            folders,
+            "the folders were not reused"
+        );
+        let (owner, _) = transaction::read_active(&pointer)?.context("new owner missing")?;
+        assert_eq!(owner.operation, replacement.operation);
+        assert_eq!(fs::read(archive)?, failed);
+        assert_eq!(
+            fs::read(&pointer)?,
+            canonical(&replacement.original.pointer)
+        );
+
+        place_fixture_payload(&replacement.operation, &replacement.request)?;
+        let receipt = replacement.finish()?;
+        assert_eq!(
+            outcomes(&receipt, SetupPhase::LoginRegistered),
+            ["carried_over"]
+        );
+        assert_eq!(
+            replacement.scope.tasks.definitions(),
+            replacement.moved(&before)
+        );
+    }
+    Ok(())
+}
+
+/// The overlap rule against real folders: another case, a missing folder below
+/// an earlier one, an 8.3 alias where the volume has them, and a junction.
+#[test]
+fn new_locations_never_alias_an_earlier_folder() -> Result<()> {
+    use std::os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        process::CommandExt,
+    };
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let owner = airk_ipc::test_support::PrivateTempDir::new()?;
+    let root = owner.path();
+    let program = display_path(&root.join("program"));
+    let earlier = root.join("Earlier AIRK Storage");
+    let prior = storage(&program, &earlier);
+    for (_, path) in plan::roles(&prior) {
+        fs::create_dir_all(path)?;
+    }
+    let problems =
+        |base: &Path| in_place::managed_location_problems(&storage(&program, base), Some(&prior));
+    assert!(problems(&root.join("fresh storage"))?.is_empty());
+    let mut aliases = vec![root.join("EARLIER AIRK STORAGE")];
+
+    let wide: Vec<u16> = earlier.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut short = [0_u16; 1024];
+    // SAFETY: a terminated path and a writable buffer of the stated length.
+    let length = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), 1024) };
+    let short = PathBuf::from(std::ffi::OsString::from_wide(
+        &short[..usize::try_from(length)?],
+    ));
+    if short.file_name() != earlier.file_name() && !short.as_os_str().is_empty() {
+        aliases.push(short);
+    } else {
+        eprintln!("this volume has no 8.3 names; the short-name alias was not checked");
+    }
+    for alias in aliases {
+        for base in [
+            alias.clone(),
+            alias.join("data").join("indexes").join("new"),
+        ] {
+            assert!(
+                problems(&base)?
+                    .iter()
+                    .any(|problem| problem.starts_with("predecessor_location_overlap: data")),
+                "{}",
+                base.display()
+            );
+        }
+    }
+
+    let junction = root.join("junction");
+    let result = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&earlier)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let refused = problems(&junction);
+    fs::remove_dir(&junction)?;
+    let refused = refused.err().context("a redirected folder was accepted")?;
+    assert!(format!("{refused:#}").contains("link or reparse point"));
+    Ok(())
+}
+
+/// A predecessor whose record names no protocol, or one this build does not
+/// know, is neither contacted nor changed, and the plan says so first.
+#[tokio::test]
+async fn an_unsupported_recorded_protocol_leaves_the_predecessor_running() -> Result<()> {
+    use effects::lifecycle::tests::{Running, Service};
+
+    for (recorded, reason) in [
+        (0, "names no control protocol"),
+        (
+            4,
+            "uses control protocol 4; this setup can stop protocols 1 to 3",
+        ),
+    ] {
+        let mut fixture = fixture(false)?;
+        let root = fixture
+            .pointer
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+        let base = root.join("storage base");
+        let source = Source {
+            protocol: recorded,
+            ..SOURCE_201
+        };
+        let original = seed_source(&mut fixture, source, &base)?;
+        let wrapper = root.join("wrapper");
+        let (mut operation, request) = stage_candidate(
+            &fixture,
+            &original.record,
+            &wrapper,
+            "1.9.202",
+            Incarnation::from_bytes([0xa9; 16]),
+            OperationKind::Upgrade,
+            &[],
+        )?;
+        let _scope = scoped_platform(
+            &fixture,
+            wrapper.join(&original.record.executables.airk.path),
+        );
+        PLATFORM.with_borrow(|p| {
+            let platform = p.as_ref().unwrap();
+            platform.version.set("1.9.202");
+            platform.protocol.set(3);
+        });
+        let namespace = base
+            .join("trim")
+            .join(original.record.install_id.to_string())
+            .join("state-3");
+        operation.locations = storage(&original.record.locations.program, &namespace);
+        write(&request, &canonical(&operation))?;
+        let running = Running::start(
+            Path::new(&original.record.locations.state),
+            Service::new(
+                source.version,
+                source.protocol,
+                &original.record.executables.airk.sha256,
+            )?,
+        )?;
+        let owner = fs::read(fixture.pointer.with_file_name("active-setup.json"))?;
+
+        run_with_placement(
+            managed_fixture_request(request.clone(), SetupMode::Plan),
+            clock,
+            Some(ManagedPlacement::Review {
+                bases: std::array::from_fn(|_| Some(base.clone())),
+                program_explicit: true,
+            }),
+            true,
+        )
+        .await?;
+        assert_eq!(
+            fs::read_to_string(wrapper.join("plan-has-blockers.txt"))?,
+            "true\n"
+        );
+        let report: Value = serde_json::from_slice(&fs::read(wrapper.join("plan.json"))?)?;
+        assert!(
+            report["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|blocker| blocker.as_str().unwrap().contains(reason)),
+            "{report}"
+        );
+
+        let error = run_with_placement(
+            managed_fixture_request(request, SetupMode::Prepare),
+            clock,
+            Some(ManagedPlacement::Initial(ReviewedPlacement {
+                transition: Transition::Replace,
+                prior_digest: Some(original.pointer.record_sha256),
+                bases: std::array::from_fn(|_| Some(base.clone())),
+                operation_digest: None,
+            })),
+            true,
+        )
+        .await
+        .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.starts_with("service_drain_unsupported: "),
+            "{message}"
+        );
+        assert!(message.contains(reason), "{message}");
+
+        let (requests, stopped) = running.finish()?;
+        assert!(!stopped && requests.is_empty(), "{requests:?}");
+        assert!(!namespace.exists());
+        assert_eq!(fs::read(&fixture.pointer)?, canonical(&original.pointer));
+        assert_eq!(
+            files::record_bytes(Path::new(&original.record.locations.program))?,
+            canonical(&original.record)
+        );
+        assert_eq!(
+            fs::read(fixture.pointer.with_file_name("active-setup.json"))?,
+            owner
+        );
+        assert!(
+            !fixture
+                .pointer
+                .with_file_name(REPLACEMENT_NOTICE_FILE)
+                .exists()
+        );
     }
     Ok(())
 }
@@ -1140,28 +2420,28 @@ fn installed_location_projection_uses_current_record_and_bound_inno_handoff() ->
 
 #[tokio::test]
 async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -> Result<()> {
-    for transition in ["fresh", "predecessor_replacement", "retain_trim"] {
-        let fixture = fixture(transition == "fresh")?;
-        let prior = match transition {
-            "fresh" => None,
-            "predecessor_replacement" => Some(seed_installed_state(
-                &fixture,
-                "1.9.15",
-                &[],
-                Some("airk-state/1"),
-            )?),
-            _ => Some(seed_installed(&fixture, "1.9.201", &[])?),
-        };
+    for (transition, source) in [
+        ("fresh", None),
+        ("predecessor_replacement", Some(SOURCE_1915)),
+        ("predecessor_replacement", Some(SOURCE_201)),
+        ("retain_trim", None),
+    ] {
+        let mut fixture = fixture(transition == "fresh")?;
         let base = fixture
             .pointer
             .parent()
             .unwrap()
             .with_file_name("selected roots");
+        let prior = match source {
+            Some(source) => Some(seed_source(&mut fixture, source, &base)?),
+            None if transition == "fresh" => None,
+            None => Some(seed_installed(&fixture, "1.9.202", &[])?),
+        };
         let package = base.with_file_name("review wrapper");
         let version = if transition == "retain_trim" {
-            "1.9.202"
+            "1.9.203"
         } else {
-            "1.9.201"
+            "1.9.202"
         };
         let (operation, request) = stage_candidate(
             &fixture,
@@ -1225,7 +2505,15 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
             read("location-program")?,
             format!("{}\n", operation.locations.program)
         );
-        let namespace = base.join("trim").join(&install_id);
+        let namespace = base.join("trim").join(&install_id).join("state-3");
+        if source.is_some() {
+            let text = fs::read_to_string(package.join("plan.txt"))?;
+            assert!(text.contains("creates fresh storage"), "{text}");
+            assert!(
+                text.contains("review your source folders and agent availability again"),
+                "{text}"
+            );
+        }
         let retained = plan::roles(&operation.locations);
         for (index, (role, leaf)) in [
             ("data", "indexes"),
@@ -1262,7 +2550,7 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
             let mut operation = operation.clone();
             operation.kind = OperationKind::Upgrade;
             let reviewed = ReviewedPlacement {
-                transition: "retain_trim".into(),
+                transition: Transition::Retain,
                 prior_digest: Some(installed.pointer.record_sha256),
                 bases: [None, None, None, None],
                 operation_digest: None,
@@ -1296,7 +2584,7 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
             );
 
             let mut changed = ReviewedPlacement {
-                transition: "retain_trim".into(),
+                transition: Transition::Retain,
                 prior_digest: Some(installed.pointer.record_sha256),
                 bases: [None, None, None, None],
                 operation_digest: None,
@@ -1311,7 +2599,7 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
             )
             .unwrap_err();
             assert!(error.to_string().contains("in_place_locations_mismatch"));
-            inventory.version = "1.9.200".into();
+            inventory.version = "1.9.201".into();
             let error = in_place::validate_review(
                 Host::Windows,
                 &operation,
@@ -1327,9 +2615,9 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
 }
 
 #[tokio::test]
-async fn predecessor_with_missing_storage_keeps_its_verified_program() -> Result<()> {
+async fn stopped_predecessor_with_missing_storage_keeps_its_verified_program() -> Result<()> {
     let fixture = fixture(false)?;
-    let original = seed_installed_state(&fixture, "1.9.15", &[], Some("airk-state/1"))?;
+    let original = seed_installed_state(&fixture, "1.9.15", &[], Some(("airk-state/1", 1)))?;
     let state = Path::new(&original.record.locations.state);
     let data = Path::new(&original.record.locations.data);
     let receipt = state.join("setup").join(format!(
@@ -1351,7 +2639,7 @@ async fn predecessor_with_missing_storage_keeps_its_verified_program() -> Result
         &fixture,
         &original.record,
         &folder,
-        "1.9.201",
+        "1.9.202",
         Incarnation::from_bytes([0xb4; 16]),
         OperationKind::Upgrade,
         &[],
@@ -1360,20 +2648,18 @@ async fn predecessor_with_missing_storage_keeps_its_verified_program() -> Result
         &fixture,
         folder.join(&original.record.executables.airk.path),
     );
-    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().version.set("1.9.201"));
+    PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().version.set("1.9.202"));
     let namespace = base
         .join("trim")
-        .join(original.record.install_id.to_string());
-    operation.locations.data = display_path(&namespace.join("data").join("indexes"));
-    operation.locations.state = display_path(&namespace.join("state").join("service"));
-    operation.locations.cache = display_path(&namespace.join("cache").join("service"));
-    operation.locations.logs = display_path(&namespace.join("logs").join("service"));
+        .join(original.record.install_id.to_string())
+        .join("state-3");
+    operation.locations = storage(&original.record.locations.program, &namespace);
     write(&request, &canonical(&operation))?;
     run_with_placement(
         managed_fixture_request(request, SetupMode::Prepare),
         clock,
         Some(ManagedPlacement::Initial(ReviewedPlacement {
-            transition: "predecessor_replacement".into(),
+            transition: Transition::Replace,
             prior_digest: Some(original.pointer.record_sha256),
             bases: std::array::from_fn(|_| Some(base.clone())),
             operation_digest: None,
@@ -1402,6 +2688,37 @@ async fn same_version_repair_prepares_places_and_keeps_the_index() -> Result<()>
     let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
     journey.prepare("repair").await?;
     journey.finish().await
+}
+
+/// A repair and an update within one generation stop the running service and
+/// keep its folders, whatever protocol the new build speaks.
+#[tokio::test]
+async fn same_generation_placement_drains_the_running_service_and_keeps_its_roots() -> Result<()> {
+    use effects::lifecycle::tests::{Running, Service};
+
+    for (version, kind, label) in [
+        ("1.9.202", OperationKind::Repair, "repair"),
+        ("1.9.203", OperationKind::Upgrade, "upgrade"),
+    ] {
+        let journey = Journey::new_with_version("1.9.202", version, kind, &[], &[])?;
+        assert_eq!(journey.original.record.contracts.state, "airk-state/3");
+        let recorded = journey.original.record.contracts.i1_protocol;
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().protocol.set(recorded + 1));
+        let running = Running::start(
+            Path::new(&journey.original.record.locations.state),
+            Service::new(
+                "1.9.202",
+                recorded,
+                &journey.original.record.executables.airk.sha256,
+            )?,
+        )?;
+        journey.prepare(label).await?;
+        let (requests, stopped) = running.finish()?;
+        assert!(stopped, "{label}");
+        assert_eq!(requests.len(), 2, "{label}");
+        journey.finish().await?;
+    }
+    Ok(())
 }
 
 struct ReinstallJourney {
@@ -4014,7 +5331,7 @@ async fn fresh_unix_prepare_requires_the_inherited_wrapper_lease() -> Result<()>
         &fixture,
         &fixture.original.record,
         &wrapper,
-        "1.9.201",
+        "1.9.202",
         fixture.operation.operation_id,
         OperationKind::Install,
         &[],
@@ -4035,7 +5352,7 @@ async fn fresh_unix_prepare_requires_the_inherited_wrapper_lease() -> Result<()>
         },
         clock,
         Some(ManagedPlacement::Initial(ReviewedPlacement {
-            transition: "fresh".into(),
+            transition: Transition::Fresh,
             prior_digest: None,
             bases: std::array::from_fn(|_| Some(base.clone())),
             operation_digest: Some(files::digest_bytes(&canonical(&operation))),
@@ -4055,10 +5372,18 @@ async fn fresh_unix_prepare_requires_the_inherited_wrapper_lease() -> Result<()>
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn unix_1915_replacement_stages_and_resumes_without_reading_its_store() -> Result<()> {
+async fn unix_replacement_stages_and_resumes_without_reading_the_old_store() -> Result<()> {
+    for source in [SOURCE_1915, SOURCE_201] {
+        replace_unix_source(source).await?;
+    }
+    Ok(())
+}
+
+async fn replace_unix_source(source: Source) -> Result<()> {
     let mut fixture = fixture(false)?;
     fixture.operation.requested_by = "install-sh".into();
-    let original = seed_installed_state(&fixture, "1.9.15", &[], Some("airk-state/1"))?;
+    let base = Path::new(&fixture.operation.locations.program).with_file_name("trim-linux-base");
+    let original = seed_source(&mut fixture, source, &base)?;
     let program = Path::new(&original.record.locations.program);
     let executable = &original.record.executables.airk.path;
     let wrapper = fixture.pointer.with_file_name("trim-unix");
@@ -4066,7 +5391,7 @@ async fn unix_1915_replacement_stages_and_resumes_without_reading_its_store() ->
         &fixture,
         &original.record,
         &wrapper,
-        "1.9.201",
+        "1.9.202",
         Incarnation::from_bytes([0x6f; 16]),
         OperationKind::Upgrade,
         &[],
@@ -4075,22 +5400,16 @@ async fn unix_1915_replacement_stages_and_resumes_without_reading_its_store() ->
     PLATFORM.with_borrow(|p| {
         let platform = p.as_ref().unwrap();
         platform.host.set(Host::Linux);
-        platform.version.set("1.9.201");
+        platform.version.set("1.9.202");
     });
 
     let old_database = Path::new(&original.record.locations.state).join("service-1.4.sqlite3");
     write(&old_database, b"old database must stay unopened")?;
-    let base = program.with_file_name("trim-linux-base");
     let namespace = base
         .join("trim")
-        .join(original.record.install_id.to_string());
-    let expected = airk_core::install_record::Locations {
-        program: original.record.locations.program.clone(),
-        data: display_path(&namespace.join("data").join("indexes")),
-        state: display_path(&namespace.join("state").join("service")),
-        cache: display_path(&namespace.join("cache").join("service")),
-        logs: display_path(&namespace.join("logs").join("service")),
-    };
+        .join(original.record.install_id.to_string())
+        .join("state-3");
+    let expected = storage(&original.record.locations.program, &namespace);
     let inventory = files::read_inventory(
         &wrapper.join(INVENTORY_FILE),
         operation.payload_inventory_sha256,
@@ -4142,7 +5461,7 @@ async fn unix_1915_replacement_stages_and_resumes_without_reading_its_store() ->
     let result = files::read_installation()?.context("Trim installation missing")?;
     assert_eq!(result.record.install_id, original.record.install_id);
     assert_eq!(result.record.locations, expected);
-    assert_eq!(result.record.contracts.state, "airk-state/2");
+    assert_eq!(result.record.contracts.state, "airk-state/3");
     assert_eq!(fs::read(old_database)?, b"old database must stay unopened");
     Ok(())
 }
@@ -4844,10 +6163,10 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
         assert!(refusal.ends_with(code), "{refusal}");
     }
 
-    setup.inventory.version = "1.9.201".into();
+    setup.inventory.version = "1.9.202".into();
     let current = &mut setup.existing.as_mut().unwrap().record;
-    current.version = "1.9.201".into();
-    current.contracts.state = "airk-state/2".into();
+    current.version = "1.9.202".into();
+    current.contracts.state = "airk-state/3".into();
 
     let original_cache = std::mem::replace(
         &mut setup.operation.locations.cache,
@@ -5826,10 +7145,16 @@ async fn newer_inno_plan_names_the_original_installer_after_partial_placement() 
     });
     journey.run(SetupMode::Plan).await?;
     let plan = fs::read_to_string(journey.request.with_file_name("plan.txt"))?;
-    assert!(
-        plan.contains("Run the installer you started with"),
-        "{plan}"
-    );
+    let started = format!("Run the installer you started with (AIRK {VERSION})");
+    assert!(plan.contains(&started), "{plan}");
+
+    // The earlier setup still owns the mixed files after the refusal.
+    let active = journey.fixture.pointer.with_file_name("active-setup.json");
+    let owner = fs::read(&active)?;
+    let refusal = format!("{:#}", journey.run(SetupMode::Prepare).await.unwrap_err());
+    assert!(refusal.contains(&started), "{refusal}");
+    assert!(refusal.contains("download that version again"), "{refusal}");
+    assert_eq!(fs::read(active)?, owner);
     Ok(())
 }
 

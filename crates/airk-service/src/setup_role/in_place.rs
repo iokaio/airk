@@ -68,16 +68,53 @@ pub(super) fn managed(installer: Installer) -> bool {
     )
 }
 
-pub(super) fn predecessor_state(installed: &InstallRecord) -> bool {
-    installed.schema == RECORD_SCHEMA
-        && managed(installed.installed_by.installer)
-        && installed.contracts.state == LEGACY_STATE_CONTRACT
-        && matches!(release_version(&installed.version), Ok((1, 9, patch)) if patch < 201)
+/// Whether this build shares the storage a record names.
+pub(super) fn current_state(record: &InstallRecord) -> bool {
+    record.schema == RECORD_SCHEMA
+        && record.contracts.state == state_contract_for(record.installed_by.installer)
+}
+
+/// Whether a verified record is a replacement source: a managed installation
+/// whose storage belongs to another generation. Setup reads its metadata only;
+/// its folders stay as they are and the replacement gets fresh ones.
+pub(super) fn replaces_storage(record: &InstallRecord) -> bool {
+    record.schema == RECORD_SCHEMA
+        && managed(record.installed_by.installer)
+        && !current_state(record)
+}
+
+/// The operation and transition that take a verified managed record to
+/// `version`. Every stage of setup uses this one rule.
+fn transition(installed: &InstallRecord, version: &str) -> Result<(OperationKind, Transition)> {
+    let old = release_version(&installed.version)
+        .with_context(|| format!("in_place_version_unverified: {}", installed.version))?;
+    let new = release_version(version)
+        .with_context(|| format!("in_place_version_unverified: {version}"))?;
+    ensure!(
+        new >= old,
+        "in_place_downgrade_refused: AIRK {version} is older than the installed AIRK {}",
+        installed.version
+    );
+    let kind = if new == old {
+        OperationKind::Repair
+    } else {
+        OperationKind::Upgrade
+    };
+    if !replaces_storage(installed) {
+        return Ok((kind, Transition::Retain));
+    }
+    ensure!(
+        new > old,
+        "in_place_downgrade_refused: AIRK {} uses {}; a newer AIRK package is required to replace it",
+        installed.version,
+        installed.contracts.state
+    );
+    Ok((kind, Transition::Replace))
 }
 
 pub(super) fn require_start_state(record: &InstallRecord) -> Result<()> {
     ensure!(
-        !managed(record.installed_by.installer) || record.contracts.state == STATE_CONTRACT,
+        !managed(record.installed_by.installer) || current_state(record),
         "in_place_state_incompatible: managed startup requires {STATE_CONTRACT}; replace the installed AIRK package to create fresh storage"
     );
     Ok(())
@@ -99,20 +136,11 @@ pub(super) fn replacement_kind(
         "in_place_reset_refused: an upgrade or repair must keep the installed data"
     );
 
-    let old = release_version(&installed.version)
-        .with_context(|| format!("in_place_version_unverified: {}", installed.version))?;
-    let new = release_version(version)
-        .with_context(|| format!("in_place_version_unverified: {version}"))?;
-    ensure!(
-        new >= old,
-        "in_place_downgrade_refused: AIRK {version} is older than the installed AIRK {}",
-        installed.version
-    );
-    if predecessor_state(installed) {
-        ensure!(
-            new > old,
-            "in_place_downgrade_refused: a newer AIRK package is required to replace a 1.9 installation"
-        );
+    let (kind, transition) = transition(installed, version)?;
+    // Placement has to stop the installed service first. Refuse before
+    // admission when this build cannot speak the protocol its record names.
+    effects::lifecycle::recorded_protocol(installed, setup_protocol())?;
+    if transition == Transition::Replace {
         ensure!(
             operation.locations.program == installed.locations.program,
             "in_place_program_mismatch: use the verified installed program location"
@@ -124,25 +152,16 @@ pub(super) fn replacement_kind(
         {
             ensure!(
                 path.ends_with(plan::managed_storage_suffix(installed.install_id, index)),
-                "in_place_location_unreviewed: {role} does not use the predecessor installation's Trim namespace"
+                "in_place_location_unreviewed: {role} does not use this build's fresh folder for the installation"
             );
         }
-        return Ok(OperationKind::Upgrade);
-    }
-    ensure!(
-        installed.contracts.state == STATE_CONTRACT,
-        "in_place_state_incompatible: the installation uses {}; this build requires {STATE_CONTRACT}",
-        installed.contracts.state
-    );
-    ensure!(
-        operation.locations == installed.locations,
-        "in_place_locations_mismatch: use the installed program, data, state, cache and log locations"
-    );
-    Ok(if new == old {
-        OperationKind::Repair
     } else {
-        OperationKind::Upgrade
-    })
+        ensure!(
+            operation.locations == installed.locations,
+            "in_place_locations_mismatch: use the installed program, data, state, cache and log locations"
+        );
+    }
+    Ok(kind)
 }
 
 struct LocationIdentity {
@@ -250,7 +269,7 @@ pub(super) struct Placement {
     pub locations: airk_core::install_record::Locations,
     pub kind: OperationKind,
     pub install_id: Incarnation,
-    pub transition: &'static str,
+    pub transition: Transition,
     pub prior_digest: Option<Sha256Digest>,
     pub bases: Option<[PathBuf; 4]>,
 }
@@ -273,7 +292,7 @@ impl Placement {
         let fields = [
             ("operation-id", operation_id.to_string()),
             ("kind", kind.to_owned()),
-            ("transition", self.transition.to_owned()),
+            ("transition", self.transition.as_str().to_owned()),
             ("install-id", self.install_id.to_string()),
             (
                 "prior-record-sha256",
@@ -379,23 +398,7 @@ pub(super) fn placement(
             display_path(&program)
         );
         locations.program.clone_from(&record.locations.program);
-        let old = release_version(&record.version)?;
-        let new = release_version(&inventory.version)?;
-        ensure!(
-            new >= old,
-            "in_place_downgrade_refused: use the installed version or newer"
-        );
-        let transition = if predecessor_state(record) && new > old {
-            "predecessor_replacement"
-        } else {
-            require_start_state(record)?;
-            "retain_trim"
-        };
-        let kind = if new == old {
-            OperationKind::Repair
-        } else {
-            OperationKind::Upgrade
-        };
+        let (kind, transition) = transition(record, &inventory.version)?;
         (
             record.install_id,
             Some(installed.pointer.record_sha256),
@@ -416,11 +419,11 @@ pub(super) fn placement(
         (
             plan::fresh_install_id(operation.operation_id),
             None,
-            "fresh",
+            Transition::Fresh,
             OperationKind::Install,
         )
     };
-    let bases = if transition == "retain_trim" {
+    let bases = if transition == Transition::Retain {
         let installed = installed.context("retained Trim installation missing")?;
         locations.clone_from(&installed.record.locations);
         for ((role, path), selected) in plan::roles(&locations).into_iter().skip(1).zip(overrides) {
@@ -581,12 +584,12 @@ fn verify_repairable_executables(program: &Path, record: &InstallRecord) -> Resu
 pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Result<()> {
     let pointer_path = files::pointer_path()?;
     let program = Path::new(&installed.record.locations.program);
-    let replaces_legacy_state = predecessor_state(&installed.record);
+    let replaces_storage = replaces_storage(&installed.record);
     // Check the package destinations before the wrapper can overwrite them.
     // Program ownership by itself does not authorize an unrelated file.
     for (role, path) in plan::roles(&installed.record.locations) {
         let may_be_missing =
-            matches!(role, "cache" | "logs") || (replaces_legacy_state && role != "program");
+            matches!(role, "cache" | "logs") || (replaces_storage && role != "program");
         if may_be_missing && !path.try_exists()? {
             files::no_links(&path)?;
             let parent =
@@ -605,7 +608,7 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
     if !unix {
         files::list_files(program)?;
     }
-    if replaces_legacy_state {
+    if replaces_storage {
         for executable in [
             &installed.record.executables.airk,
             &installed.record.executables.airkctl,
@@ -772,7 +775,7 @@ pub(super) fn retained_prior_inventory(
         .context("in-place replacement has no predecessor")?;
     ensure!(
         prior.record.locations.program == setup.operation.locations.program
-            && (predecessor_state(&prior.record)
+            && (replaces_storage(&prior.record)
                 || prior.record.locations == setup.operation.locations),
         "in_place_locations_mismatch: predecessor cleanup requires the original program root"
     );

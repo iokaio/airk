@@ -107,7 +107,7 @@ airk_finish() (
         case ${7:-} in
             retain_trim) printf '%s\n' 'Your indexes and settings were kept.' ;;
             predecessor_replacement)
-                printf '%s\n' 'Earlier data stays in its original folders. Add sources in AIRK Management to rebuild indexes.' ;;
+                printf '%s\n' 'Earlier data stays in its original folders. Review your source folders and agent availability again in AIRK Management to rebuild indexes.' ;;
         esac
         finish_command=airk
         if [ -z "$finish_found" ] || ! [ "$finish_found" -ef "$finish_cli" ]; then

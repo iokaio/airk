@@ -74,9 +74,18 @@ pub(super) struct Abandoned {
     pub stage: Stage,
     pub failed: bool,
     pub removal: bool,
+    /// It was replacing an installation, which is still the current one unless
+    /// the new pair is already published.
+    pub replacement: bool,
 }
 
 impl Abandoned {
+    /// An installation exists that the next setup must prove first, so this
+    /// owner stays until that setup is admitted in its place.
+    pub fn keeps_installation(&self) -> bool {
+        !self.removal && (self.replacement || self.published())
+    }
+
     pub fn published(&self) -> bool {
         self.stage == Stage::PairPublished
     }
@@ -190,6 +199,10 @@ pub(super) fn abandoned_owner(
             stage: active.stage,
             failed,
             removal,
+            replacement: matches!(
+                &active.target,
+                Target::Place { publication } if publication.prior.is_some()
+            ),
         },
         bytes,
     )))
@@ -284,6 +297,146 @@ pub(super) fn supersede_abandoned(
     operation: &SetupOperation,
     now_unix_ms: u64,
 ) -> Result<Option<Abandoned>> {
+    let Some((abandoned, bytes)) = archive_abandoned(pointer, operation, now_unix_ms)? else {
+        return Ok(None);
+    };
+    let authority = OpenedDirectory::open(pointer.parent().context("pointer parent")?)?;
+    airk_ipc::private_record::remove_private_at(&authority, ACTIVE_FILE, &bytes)?;
+    authority.sync_all()?;
+    Ok(Some(abandoned))
+}
+
+/// The folder at `path` is the one the unfinished, never published placement
+/// created for `role`, or took over from such a placement itself: admission
+/// refuses every other folder that already exists.
+pub(super) fn unpublished_root(pointer: &Path, role: &str, path: &Path) -> Result<bool> {
+    let Some((active, _)) = read_active(pointer)? else {
+        return Ok(false);
+    };
+    let Target::Place { publication } = &active.target else {
+        return Ok(false);
+    };
+    let moved = publication
+        .prior
+        .as_ref()
+        .is_some_and(|prior| in_place::replaces_storage(&prior.record));
+    if !moved || !matches!(active.stage, Stage::Admitted | Stage::Prepared) {
+        return Ok(false);
+    }
+    let roots = &active.selected_roots;
+    let (chosen, binding) = match role {
+        "data" => (&active.operation.locations.data, &roots.data),
+        "state" => (&active.operation.locations.state, &roots.state),
+        "cache" => (&active.operation.locations.cache, &roots.cache),
+        "logs" => (&active.operation.locations.logs, &roots.logs),
+        _ => return Ok(false),
+    };
+    let live = root(path, &mut Vec::new())?;
+    Ok(Path::new(chosen) == path
+        && matches!(live, RootObservation::Present { .. })
+        && binding_root(binding).matches_live(&live))
+}
+
+/// Whether the state folder of the unfinished placement holds nothing but what
+/// setup writes there before it publishes: its receipts, the earlier package's
+/// inventory and the recorded sign-in choice. Anything else, at any depth, or
+/// anything that does not read as that record, is not setup's to reuse.
+pub(super) fn holds_only_setup_records(pointer: &Path, state: &Path) -> Result<bool> {
+    let Some((active, _)) = read_active(pointer)? else {
+        return Ok(false);
+    };
+    let Target::Place { publication } = &active.target else {
+        return Ok(false);
+    };
+    for entry in std::fs::read_dir(state)? {
+        let entry = entry?;
+        let path = entry.path();
+        let verified = match entry.file_name().to_str() {
+            Some("login") => files::no_links(&path)
+                .and_then(|()| files::owned_folder(&path))
+                .and_then(|()| {
+                    airk_installer::service_manager::holds_only_login_choice(
+                        &path,
+                        &publication.candidate.record.install_id.to_string(),
+                    )
+                }),
+            Some("setup") => holds_only_receipts(pointer, &active, &path),
+            _ => Ok(false),
+        };
+        if !verified.unwrap_or(false) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn holds_only_receipts(pointer: &Path, active: &ActiveSetup, setup: &Path) -> Result<bool> {
+    use airk_core::install_record::{
+        MAX_SETUP_RECEIPT_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
+    };
+    let receipt = |bytes: &[u8]| SetupReceipt::decode(bytes).map_err(refusal);
+    files::no_links(setup)?;
+    let root = OpenedDirectory::open(setup)?;
+    for entry in std::fs::read_dir(setup)? {
+        let name = entry?.file_name();
+        let name = name.to_str().context("not a setup record")?;
+        if !matches!(name, "failures" | "prior-inventories") {
+            let bytes =
+                airk_ipc::private_record::read_private_at(&root, name, MAX_SETUP_RECEIPT_BYTES)?
+                    .context("not a setup record")?;
+            let receipt = receipt(&bytes)?;
+            if name != format!("{}.json", receipt.operation_id)
+                || receipt.operation_id == active.operation.operation_id
+                    && receipt.operation_sha256 != active.operation_sha256
+            {
+                return Ok(false);
+            }
+            continue;
+        }
+        let folder = root.open_child(OsStr::new(name))?;
+        for entry in std::fs::read_dir(setup.join(name))? {
+            let saved = entry?.file_name();
+            let saved = saved.to_str().context("not a setup record")?;
+            let limit = MAX_INVENTORY_BYTES.max(MAX_RECOVERY_BYTES);
+            let bytes = airk_ipc::private_record::read_private_at(&folder, saved, limit)?
+                .context("not a setup record")?;
+            let digest = files::digest_bytes(&bytes);
+            let known = if name == "failures" {
+                saved == format!("{}-{digest}.json", receipt(&bytes)?.operation_id)
+            } else {
+                let Target::Place { publication } = &active.target else {
+                    return Ok(false);
+                };
+                let prior = publication.prior.as_ref().context("no earlier package")?;
+                let operation = saved.strip_suffix(".json").unwrap_or_default();
+                operation.parse::<Incarnation>().is_ok()
+                    && replacement_inventory(pointer, prior)? == Some(digest)
+            };
+            if !known {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The version an unfinished placement was installing.
+pub(super) fn unfinished_version(pointer: &Path) -> Result<Option<String>> {
+    Ok(
+        read_active(pointer)?.and_then(|(active, _)| match active.target {
+            Target::Place { publication } => Some(publication.candidate.record.version),
+            Target::Remove { .. } => None,
+        }),
+    )
+}
+
+/// Copy an abandoned owner to the archive and leave it in place. Returns its
+/// exact bytes, which the admission that replaces it checks again.
+pub(super) fn archive_abandoned(
+    pointer: &Path,
+    operation: &SetupOperation,
+    now_unix_ms: u64,
+) -> Result<Option<(Abandoned, Vec<u8>)>> {
     let Some((abandoned, bytes)) = abandoned_owner(pointer, operation, now_unix_ms)? else {
         return Ok(None);
     };
@@ -318,9 +471,7 @@ pub(super) fn supersede_abandoned(
             superseded.sync_all()?;
         }
     }
-    airk_ipc::private_record::remove_private_at(&authority, ACTIVE_FILE, &bytes)?;
-    authority.sync_all()?;
-    Ok(Some(abandoned))
+    Ok(Some((abandoned, bytes)))
 }
 
 /// A published candidate may start while its own completing setup holds the
@@ -691,9 +842,12 @@ impl DetachedRemoval {
     }
 }
 
-pub(super) struct RemovalAdmission<'a> {
+/// The owner of an earlier operation that an admission may replace.
+pub(super) struct EarlierOwner<'a> {
     pub kept: Option<&'a KeptRemoval>,
     pub detached: Option<&'a DetachedRemoval>,
+    /// The archived bytes of an abandoned setup that is still the owner.
+    pub superseded: Option<&'a [u8]>,
 }
 
 pub(super) struct KeptRemoval {
@@ -1101,7 +1255,7 @@ impl Owner {
         prior: Option<&Installed>,
         candidate: Option<InstallationImage>,
         expected_roots: Option<&RootSnapshot>,
-        removal: Option<RemovalAdmission<'_>>,
+        earlier: Option<EarlierOwner<'_>>,
     ) -> Result<Self> {
         let folder = pointer
             .parent()
@@ -1160,7 +1314,20 @@ impl Owner {
             held,
         };
         let mut replace = false;
-        if let Some(RemovalAdmission { kept, detached }) = removal {
+        if let Some(EarlierOwner {
+            kept,
+            detached,
+            superseded,
+        }) = earlier
+        {
+            if let Some(superseded) = superseded {
+                ensure!(
+                    optional(&owner.folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)?.as_deref()
+                        == Some(superseded),
+                    "setup_owner_refused: the earlier setup changed before admission"
+                );
+                replace = true;
+            }
             if let Some(kept) = kept {
                 kept.verify_for_admission(pointer, &owner.authority, &selected)?;
                 replace = kept.is_active();
@@ -1977,21 +2144,21 @@ fn binding_root(binding: &RootBinding) -> RootObservation {
 fn settled_predecessor(active: &ActiveSetup) -> Option<&InstallationImage> {
     if active.stage == Stage::Settled
         && let Target::Place { publication } = &active.target
-        && in_place::predecessor_state(&publication.candidate.record)
+        && in_place::replaces_storage(&publication.candidate.record)
     {
         return Some(&publication.candidate);
     }
     None
 }
 
-/// Replacement of 1.9 uses its settled installation custody without opening
+/// Replacement of another generation uses its settled installation custody without opening
 /// anything in the retired state root. The original inventory hash was sealed
 /// in the same private operation as the verified published pair.
 pub(super) fn replacement_inventory(
     pointer: &Path,
     prior: &InstallationImage,
 ) -> Result<Option<airk_core::identity::Sha256Digest>> {
-    if !in_place::predecessor_state(&prior.record) {
+    if !in_place::replaces_storage(&prior.record) {
         return airk_ipc::install_reader::setup_inventory(pointer, prior);
     }
     let authority = OpenedDirectory::open(

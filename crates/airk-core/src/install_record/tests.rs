@@ -136,11 +136,19 @@ fn trim_managed_state_retains_exact_record_pointer_and_operation_bytes() {
         let record = case["text"].as_str().unwrap().as_bytes();
         let decoded_pointer = InstallPointer::decode(pointer).unwrap();
         let decoded_record = InstallRecord::decode(record, &decoded_pointer).unwrap();
-        assert_eq!(decoded_record.contracts.state, "airk-state/2");
+        let (version, protocol, state) = match case["name"].as_str().unwrap() {
+            "generation_2" => ("1.9.201", 2, "airk-state/2"),
+            "fresh" | "predecessor" | "previous_generation" => ("1.9.202", 2, "airk-state/3"),
+            "retain" => ("1.9.203", 2, "airk-state/3"),
+            other => panic!("unknown Trim record {other}"),
+        };
+        assert_eq!(decoded_record.version, version);
+        assert_eq!(decoded_record.contracts.i1_protocol, protocol);
+        assert_eq!(decoded_record.contracts.state, state);
         assert_eq!(canonical(&decoded_record), record);
         assert_eq!(canonical(&decoded_pointer), pointer);
     }
-    assert_eq!(records.len(), 3);
+    assert_eq!(records.len(), 5);
     for case in cases(&fixture, "operations") {
         let bytes = case["text"].as_str().unwrap().as_bytes();
         let now = case["now_unix_ms"].as_u64().unwrap();

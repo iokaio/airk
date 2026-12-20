@@ -210,7 +210,7 @@ pub(super) fn exec_script(
                 .arg("--review-operation-sha256")
                 .arg(setup.receipt.operation_sha256.to_string())
                 .arg("--review-transition")
-                .arg(&reviewed.transition)
+                .arg(reviewed.transition.as_str())
                 .arg("--review-prior-record-sha256")
                 .arg(
                     reviewed

@@ -547,13 +547,14 @@ mod tests {
     #[ignore = "registers and removes a private unit in the real systemd user manager"]
     fn split_login_registers_verifies_enables_and_removes_a_private_unit() -> Result<()> {
         let state = airk_host::test_support::tempdir()?;
-        // Use the normal state-derived identity and an inert executable. Registration
+        // An identity of this run's own and an inert executable. Registration
         // enables the unit for login but must not start it during this test.
-        let manager = ServiceManager::for_installation(
-            state.path(),
-            Path::new("/usr/bin/true"),
-            "0123456789abcdef0123456789abcdef",
-        )?;
+        let own = format!(
+            "{:x}",
+            Sha256::digest(state.path().to_string_lossy().as_bytes())
+        );
+        let manager =
+            ServiceManager::for_installation(state.path(), Path::new("/usr/bin/true"), &own[..32])?;
         let unit = manager.unit();
         eprintln!("Private login unit: {unit}");
         ensure!(!manager.definition.try_exists()? && !manager.receipt.try_exists()?);

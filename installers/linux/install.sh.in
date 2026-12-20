@@ -46,7 +46,8 @@ Usage: ./install.sh [options]
   --no-login-startup  do not start AIRK Service at login
   --no-start          do not start AIRK Service after installing
   --help              show this help
-Trim repairs and updates keep the recorded locations. Replacing 1.9 uses fresh storage.
+Repairs and most updates keep the recorded locations. An update with a new storage format uses fresh storage
+and leaves the earlier folders in place; review your source folders and agent availability again.
 EOF
 }
 

@@ -504,7 +504,7 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
                 .prior
                 .as_ref()
                 .is_some_and(|prior| {
-                    prior.record.contracts.state == STATE_CONTRACT
+                    in_place::current_state(&prior.record)
                         && prior.record.locations == publication.candidate.record.locations
                 })
                 .to_string()

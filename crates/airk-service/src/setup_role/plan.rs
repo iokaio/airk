@@ -351,10 +351,14 @@ pub(super) fn managed_bases(host: Host, account: &Path, xdg: [Option<PathBuf>; 3
     }
 }
 
+/// One role's folder below its base: the installation, then the storage
+/// generation, so a replacement never shares a folder with the generation
+/// before it.
 pub(super) fn managed_storage_suffix(install_id: Incarnation, role: usize) -> PathBuf {
     let (parent, leaf) = STORAGE_SUFFIXES[role];
     PathBuf::from("trim")
         .join(install_id.to_string())
+        .join(airk_installer::runtime_install::state_contract::managed_generation_folder())
         .join(parent)
         .join(leaf)
 }

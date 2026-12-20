@@ -940,7 +940,7 @@ fn setup_wrapper_lease_carries_first_admission_alias_selection() {
 
 #[test]
 fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
-    use crate::setup_role::{ManagedPlacement, SetupMode};
+    use crate::setup_role::{ManagedPlacement, SetupMode, Transition};
     let request = if cfg!(windows) {
         "C:/installer/operation.json"
     } else {
@@ -1034,7 +1034,7 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
     let Some(ManagedPlacement::Initial(reviewed)) = request.managed_placement else {
         panic!("expected initial placement");
     };
-    assert_eq!(reviewed.transition, "fresh");
+    assert_eq!(reviewed.transition, Transition::Fresh);
     assert!(reviewed.prior_digest.is_none() && reviewed.operation_digest.is_none());
     assert_eq!(
         reviewed.bases,

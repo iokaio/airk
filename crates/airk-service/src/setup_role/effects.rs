@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Setup's side effects, each a thin caller of an existing owner:
 //! predecessor discovery and receipts-only retirement
-//! (`runtime_install::replacement`, U13/U14), the I1 control endpoint for the
-//! drain, exact-image process audits (`legacy_processes`), login registration
+//! (`runtime_install::replacement`, U13/U14), the health and shutdown exchange of
+//! the drain (`lifecycle`), exact-image process audits (`legacy_processes`), login registration
 //! (`service_manager`), the remove-only legacy trust retirement
 //! (`http_endpoint::legacy_trust` over `airk_process::cert_trust`), and the
 //! installed `airk` for the start
 //! (U94: one start implementation).
 use super::plan::Host;
+pub(super) mod lifecycle;
 pub(crate) mod program_files;
-use airk_core::{
-    identity::{Incarnation, Sha256Digest},
-    service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION},
-};
+use airk_core::identity::Incarnation;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
@@ -245,140 +243,6 @@ pub(crate) fn retirement_operation(operation_id: Incarnation) -> String {
         .to_string()
 }
 
-fn missing(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
-            matches!(
-                io.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            )
-        })
-    })
-}
-
-/// One raw I1 exchange. Unlike `airk_ipc::control::request_once` it accepts
-/// a `Health` from another split version, so an upgrade can drain the older
-/// service. `None` when nothing listens.
-async fn exchange(
-    control: &Path,
-    method: ControlMethod,
-    expected_instance: Option<Incarnation>,
-) -> Result<Option<ControlResponse>> {
-    if std::fs::symlink_metadata(control).is_err() {
-        return Ok(None);
-    }
-    let address = crate::local_ipc::endpoint(control, "control")?;
-    let mut stream =
-        match tokio::time::timeout(Duration::from_secs(5), crate::local_ipc::connect(&address))
-            .await
-        {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) if missing(&error) => return Ok(None),
-            Ok(Err(error)) => return Err(error),
-            Err(_) => {
-                bail!("service_drain_unproven: the control endpoint did not answer within 5 s")
-            }
-        };
-    let reply_timeout = if matches!(method, ControlMethod::Health) {
-        airk_ipc::control::response_budget(&method)
-    } else {
-        Duration::from_secs(10)
-    };
-    let (request_budget, response_budget) = (
-        method.request_frame_budget(),
-        method.response_frame_budget(),
-    );
-    crate::local_ipc::write_message_limited(
-        &mut stream,
-        &ControlRequest {
-            protocol: PROTOCOL_VERSION,
-            expected_instance,
-            method,
-        },
-        Duration::from_secs(5),
-        request_budget,
-    )
-    .await?;
-    crate::local_ipc::read_message_limited(&mut stream, reply_timeout, response_budget)
-        .await?
-        .context("service disconnected before its control response")
-        .map(Some)
-}
-
-/// A kept installation has already drained. An answering service is a
-/// conflict to resolve through its owning uninstall, never a drain target.
-pub(super) async fn require_no_service(control: &Path) -> Result<()> {
-    ensure!(
-        exchange(control, ControlMethod::Health, None)
-            .await?
-            .is_none(),
-        "clean_break_uninstall_required: a service is still present at {}; uninstall it first",
-        control.display()
-    );
-    Ok(())
-}
-
-/// Stop the service owning `control`, if one answers, with exact-image
-/// evidence: it must be this user's service running one of `images` (the
-/// SHA-256 it reports of its own executable); then `Shutdown` fenced to its
-/// instance and the exit of its process. A name or PID alone never
-/// authorizes anything. Returns the outcome code and detail.
-pub(crate) async fn drain_service(
-    control: &Path,
-    images: &[Sha256Digest],
-) -> Result<(&'static str, String)> {
-    let Some(response) = exchange(control, ControlMethod::Health, None).await? else {
-        return Ok((
-            "not_running",
-            format!("no service answers at {}", control.display()),
-        ));
-    };
-    let ControlResponse::Health { observation } = response else {
-        bail!(
-            "service_drain_unproven: the service at {} did not answer Health",
-            control.display()
-        );
-    };
-    ensure!(
-        observation.user == crate::local_ipc::current_user()?,
-        "service_drain_unproven: the service at {} belongs to another user",
-        control.display()
-    );
-    let image: Sha256Digest = observation
-        .executable_sha256
-        .parse()
-        .context("service_drain_unproven: the service reported no executable digest")?;
-    ensure!(
-        images.contains(&image),
-        "service_drain_unproven: the service at {} runs an image ({image}) this installation did not place; stop it with its own airk, then retry",
-        control.display()
-    );
-    match exchange(control, ControlMethod::Shutdown, Some(observation.instance)).await? {
-        Some(ControlResponse::Stopping) => {}
-        // It exited between the two requests.
-        None => {}
-        Some(other) => bail!(
-            "service_drain_refused: the service answered Shutdown with {}",
-            serde_json::to_string(&other).unwrap_or_default()
-        ),
-    }
-    let exited = airk_process::detached::wait_for_exit(observation.process_id, EXIT)
-        .context("service_drain_unproven: the stopping process could not be observed")?;
-    ensure!(
-        exited,
-        "service_drain_timeout: the AIRK service (process {}) did not exit within {} seconds",
-        observation.process_id,
-        EXIT.as_secs()
-    );
-    Ok((
-        "stopped",
-        format!(
-            "service {} version {} (process {}, image {image}) stopped and exited",
-            observation.instance, observation.version, observation.process_id
-        ),
-    ))
-}
-
 /// Run after exact process exclusion and while setup fences new starts.
 pub(super) fn checkpoint_stopped_registry(control: &Path) -> Result<()> {
     use airk_store::service::{ServiceLease, registry::ServiceRegistry};
@@ -601,6 +465,58 @@ pub(crate) fn register_login(
             format!("{error:#}"),
         ),
     }
+}
+
+fn login_manager(
+    state: &Path,
+    airk: &Path,
+    install_id: Incarnation,
+) -> Result<airk_installer::service_manager::ServiceManager> {
+    airk_installer::service_manager::ServiceManager::for_installation(
+        state,
+        airk,
+        &install_id.to_string(),
+    )
+}
+
+/// Record the sign-in startup of the installation `prior` that `next` replaces.
+pub(crate) fn observe_login(
+    next: &airk_core::install_record::InstallRecord,
+    prior: &airk_core::install_record::InstallRecord,
+) -> Result<()> {
+    let airk = |record: &airk_core::install_record::InstallRecord| {
+        super::plan::program_file(
+            Path::new(&record.locations.program),
+            &record.executables.airk.path,
+        )
+    };
+    login_manager(
+        Path::new(&next.locations.state),
+        &airk(next),
+        next.install_id,
+    )?
+    .observe_login(Path::new(&prior.locations.state), &airk(prior))
+}
+
+/// Finish a recorded sign-in choice; `keep: false` turns sign-in startup off
+/// instead. The caller saves the result, then clears the record.
+pub(crate) fn settle_login(
+    state: &Path,
+    airk: &Path,
+    install_id: Incarnation,
+    keep: bool,
+) -> Result<Option<airk_installer::service_manager::CarriedLogin>> {
+    let manager = login_manager(state, airk, install_id)?;
+    if keep {
+        manager.settle_login()
+    } else {
+        manager.withdraw_carried_login()
+    }
+}
+
+/// Clear the record of a settled sign-in choice; `Err` leaves the file.
+pub(crate) fn forget_login(state: &Path, install_id: Incarnation) -> Result<()> {
+    airk_installer::service_manager::forget_login_choice(state, &install_id.to_string())
 }
 
 /// Remove the installation's own login registration; `Err` leaves it.

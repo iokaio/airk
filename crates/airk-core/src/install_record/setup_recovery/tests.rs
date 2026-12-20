@@ -81,24 +81,31 @@ fn trim_publication_preserves_canonical_bytes_and_binds_the_original_operation()
         let result = PublicationReceipt::decode(&bytes, &operation(case));
         if let Ok(receipt) = &result {
             let candidate = &receipt.candidate.record;
-            assert_eq!(candidate.contracts.state, "airk-state/2");
-            match case["name"].as_str().unwrap() {
-                "fresh" => assert!(receipt.prior.is_none()),
-                "predecessor" | "retain" => {
+            assert_eq!(candidate.contracts.state, "airk-state/3");
+            let source = match case["name"].as_str().unwrap() {
+                "fresh" => None,
+                "predecessor" => Some(("1.9.15", "airk-state/1")),
+                "previous_generation" => Some(("1.9.201", "airk-state/2")),
+                "retain" => Some(("1.9.202", "airk-state/3")),
+                other => panic!("unknown accepted Trim fixture {other}"),
+            };
+            match source {
+                None => assert!(receipt.prior.is_none()),
+                Some((version, state)) => {
                     let prior = &receipt.prior.as_ref().unwrap().record;
+                    assert_eq!(prior.version, version);
+                    assert_eq!(prior.contracts.state, state);
                     assert_eq!(prior.install_id, candidate.install_id);
                     assert_eq!(prior.locations.program, candidate.locations.program);
-                    if prior.contracts.state == "airk-state/1" {
+                    if state != "airk-state/3" {
                         assert_ne!(prior.locations.data, candidate.locations.data);
                         assert_ne!(prior.locations.state, candidate.locations.state);
                         assert_ne!(prior.locations.cache, candidate.locations.cache);
                         assert_ne!(prior.locations.logs, candidate.locations.logs);
                     } else {
-                        assert_eq!(prior.contracts.state, "airk-state/2");
                         assert_eq!(prior.locations, candidate.locations);
                     }
                 }
-                other => panic!("unknown accepted Trim fixture {other}"),
             }
         }
         assert_eq!(outcome(result, &bytes), case["expect"], "{}", case["name"]);

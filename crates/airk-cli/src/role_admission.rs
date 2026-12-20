@@ -266,7 +266,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             })
         }
         "setup" => {
-            use crate::setup_role::{ManagedPlacement, ReviewedPlacement, SetupMode};
+            use crate::setup_role::{ManagedPlacement, ReviewedPlacement, SetupMode, Transition};
             const REVIEW_BASE_FLAGS: [&str; 4] = [
                 "--review-data-base",
                 "--review-state-base",
@@ -396,11 +396,10 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                             .next()
                             .and_then(|arg| arg.to_str())
                             .context("role_admission_refused: missing review transition")?;
-                        ensure!(
-                            matches!(value, "fresh" | "predecessor_replacement" | "retain_trim"),
-                            "role_admission_refused: invalid review transition"
+                        review_transition = Some(
+                            Transition::parse(value)
+                                .context("role_admission_refused: invalid review transition")?,
                         );
-                        review_transition = Some(value.to_owned());
                     }
                     Some("--review-prior-record-sha256") if review_prior.is_none() => {
                         let value = rest
@@ -541,8 +540,13 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     let prior_digest = review_prior
                         .context("role_admission_refused: prior record identity required")?;
                     ensure!(
-                        base_count == if transition == "retain_trim" { 0 } else { 4 }
-                            && prior_digest.is_none() == (transition == "fresh"),
+                        base_count
+                            == if transition == Transition::Retain {
+                                0
+                            } else {
+                                4
+                            }
+                            && prior_digest.is_none() == (transition == Transition::Fresh),
                         "role_admission_refused: incomplete reviewed placement"
                     );
                     Some(ManagedPlacement::Initial(ReviewedPlacement {
