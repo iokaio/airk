@@ -13,46 +13,6 @@ use std::path::Path;
 /// authorization. This never canonicalizes or follows replacement links.
 pub use airk_ingest::read_protected_path as read_protected_input;
 
-/// Fixed model asset adapter for an already authorized canonical directory.
-/// Every capture retains that spelling and refuses redirected components.
-pub struct ProtectedModelInput<'a>(pub &'a Path);
-
-impl airk_core::model_objects::ModelAssetSource for ProtectedModelInput<'_> {
-    fn read_asset(
-        &self,
-        name: airk_core::model_objects::ModelAssetName,
-        maximum: u64,
-    ) -> Result<Vec<u8>> {
-        airk_ingest::read_protected_path(
-            &self.0.join(name.filename()),
-            usize::try_from(maximum.min(name.maximum_bytes()))?,
-            false,
-        )
-    }
-}
-
-impl ProtectedModelInput<'_> {
-    pub fn inspect_plan(&self) -> Result<airk_core::model_objects::ModelObjectSet> {
-        use airk_core::model_objects::{ModelAssetName, ModelAssetSource};
-        let manifest = self.read_asset(ModelAssetName::ModelJson, 16_384)?;
-        airk_retrieval::model::require_selected_model_manifest(&manifest)?;
-        let set = airk_retrieval::model::inspect_asset_plan(self)?;
-        use sha2::{Digest, Sha256};
-        ensure!(
-            set.assets
-                .get(&ModelAssetName::ModelJson)
-                .is_some_and(|reference| {
-                    reference.sha256
-                        == airk_core::identity::Sha256Digest::from_bytes(
-                            Sha256::digest(&manifest).into(),
-                        )
-                }),
-            "model manifest changed during protected planning"
-        );
-        Ok(set)
-    }
-}
-
 /// Canonical preparation shared with explicit administrative configuration.
 /// File-intent native reads must pass their installed-scope guard before calling.
 pub fn prepare_input(
@@ -195,7 +155,6 @@ impl Kernel {
                     matches!(
                         view,
                         SettingsView::ExtractionPolicy
-                            | SettingsView::VectorSelection
                             | SettingsView::ScanLimits
                             | SettingsView::QuotaPolicy
                     ),
@@ -315,12 +274,6 @@ impl Kernel {
             ProjectConfiguration::PrepareDerivedCleanup
             | ProjectConfiguration::DeleteDerived { .. } => {
                 anyhow::bail!("derived cleanup requires the service-owned inactive-project worker")
-            }
-            ProjectConfiguration::Vectors { .. }
-            | ProjectConfiguration::VectorSelection { .. }
-            | ProjectConfiguration::InstallModel { .. }
-            | ProjectConfiguration::BundledModel => {
-                anyhow::bail!("retired_vector_configuration")
             }
             ProjectConfiguration::RetainedProfile { review } => {
                 serde_json::to_value(self.configure_retained_migration(review)?)?
@@ -462,29 +415,15 @@ mod tests {
     }
     #[test]
     fn calibration_checks_pins_and_refuses_retired_local_definition() -> Result<()> {
-        use airk_core::{
-            identity::Sha256Digest, model_objects::ModelAssetName, service_configuration::InputFile,
-        };
+        use airk_core::{identity::Sha256Digest, service_configuration::InputFile};
         use sha2::{Digest, Sha256};
         let owner = crate::unlinked_tempdir()?;
         let source = owner.path().join("source");
         let data = owner.path().join("data");
-        let runtime = owner.path().join("runtime");
-        let model = owner.path().join("model");
-        for path in [&source, &data, &runtime, &model] {
+        for path in [&source, &data] {
             std::fs::create_dir(path)?;
         }
-        let vocabulary = b"{\"amber\":[1.0,0.0]}";
-        std::fs::write(model.join("vocabulary.json"), vocabulary)?;
-        std::fs::write(
-            model.join(ModelAssetName::ModelJson.filename()),
-            serde_json::to_vec(
-                &json!({"schema":1,"name":"original calibration fixture","license":"Apache-2.0", "sha256":format!("{:x}",Sha256::digest(vocabulary)),"dimensions":2}),
-            )?,
-        )?;
-        let plan = airk_retrieval::model::inspect_object_plan(&model)?;
-        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?
-            .with_service_models(&runtime, plan)?;
+        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
         let project = crate::service_projects::registration(&source, &data, "fixture")?;
         let tokenizer = owner.path().join("tokenizer.json");
         let baseline = owner.path().join("baseline.json");

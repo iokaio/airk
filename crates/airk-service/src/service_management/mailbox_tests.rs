@@ -559,7 +559,9 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             prepare: false,
             incarnation: instance,
             settings: Sha256Digest::from_bytes([87; 32]),
-            configuration: ProjectConfiguration::Vectors { enabled: false },
+            configuration: ProjectConfiguration::Detail {
+                level: airk_core::extraction::IndexDetail::Balanced,
+            },
         },
         Sha256Digest::from_bytes([78; 32]),
     )?;

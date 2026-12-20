@@ -97,10 +97,6 @@ pub trait PrepareDraft {
 impl PrepareDraft for Draft {
     fn prepare(self) -> Result<ProjectConfiguration> {
         let configuration = match self {
-            Self::Vectors { .. }
-            | Self::VectorSelection { .. }
-            | Self::InstallModel { .. }
-            | Self::BundledModel => anyhow::bail!("retired_vector_configuration"),
             Self::Detail { level } => ProjectConfiguration::Detail { level },
             Self::AddRoot { alias, path } => ProjectConfiguration::AddRoot {
                 alias,
@@ -141,15 +137,6 @@ pub async fn prepare<R: ConfigurationReads + ?Sized>(
     project: ProjectBinding,
     draft: Draft,
 ) -> Result<ConfigurationRequest> {
-    if matches!(
-        &draft,
-        Draft::Vectors { .. }
-            | Draft::VectorSelection { .. }
-            | Draft::InstallModel { .. }
-            | Draft::BundledModel
-    ) {
-        anyhow::bail!("retired_vector_configuration");
-    }
     if matches!(
         &draft,
         Draft::PrepareDerivedCleanup | Draft::DeleteDerived { .. }

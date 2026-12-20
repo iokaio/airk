@@ -28,13 +28,12 @@ function readyStatus(envelope, id) {
         if (status.members.length !== 1 || member.index_id !== id || member.is_error || !member.result) return false;
         status = body(member.result);
     }
-    if (status.discovery_readiness?.failure || status.semantic_readiness?.failure ||
+    if (status.discovery_readiness?.failure ||
         ['failed', 'blocked'].includes(status.freshness?.state)) {
         throw Error('Native index readiness failed for ' + id);
     }
     return !envelope.isError && status.index_state === 'available' && Boolean(status.publication) &&
         status.discovery_readiness?.state === 'ready' &&
-        ['ready', 'disabled'].includes(status.semantic_readiness?.state) &&
         !['pending', 'running'].includes(status.freshness?.state);
 }
 

@@ -1251,3 +1251,86 @@ The coordinator verified the hashes, and the full patch applies cleanly to the m
 - no path outside the 20 is touched.
 
 In the main checkout, correction-r1.patch applied at 39157a48b, and all 20 paths match the manifest blobs. check-repo and `git diff --check` passed. The lead's compile gate ran on the identical tree, so the coordinator did not rebuild it.
+**T04d link ruling.** T04d asked (msg_18c6f174488f) how to handle dated history documents whose links point at files Trim deleted, which makes check-repo fail. Ruling (msg_ff91c6181ba3):
+- change only the link destinations, to GitHub permalinks at a published commit reachable from origin/main or origin/feat/1.10-trim;
+- verify each with `git cat-file -e` and an ancestry check;
+- leave the dated text unchanged, update current documents' prose instead, and leave check-repo unchanged;
+- list every repointed link in the receipt.
+
+**Owner: switch to Opus/Sol pairs.** The owner said: "I want you to switch to Opus/Sol pairs after these complete." Coordinator reading, pending the owner's confirmation:
+- the current Foundation work finishes on its present seats (T04d with an Antigravity review, and the T04r phase test-and-repair);
+- from the next phase (T06 to T11), each pair is a Claude Opus writer with a Codex Sol reviewer;
+- Grok and Antigravity seats stop being assigned.
+
+The phase-trial comparison will note the model change as a confounding factor.
+**Research pair: local git history.** The owner asked: "Assign a separate Fable/Astra pair to research this question and propose a solution written to docs/design/usinggit.md. The question is this: How could local git history on the current or other branches be used by AIRK to answer questions the user might have that would help him do his work?" Then: "It must take into account the current simplification trim campaign."
+
+- **Claude Fable lead.** ctx_ad2f5abf90fa (claude-fable-5-2, high), in new worktree trim-usinggit, writes the proposal.
+- **Codex Astra peer.** ctx_17a4ee545cb5 (gpt-6.3-astra, high), read-only in the main checkout, researches independently, then reviews the draft.
+
+Briefs are in the Run's research/usinggit. The proposal must:
+- rank user questions;
+- fit Trim's five reads, Map change and six MCP tools, with no models, vectors, agents or cloud services;
+- define the data model, scope and privacy, and the implementation and platform approach;
+- sequence the work against Trim, including a minimal first slice with acceptance criteria;
+- list owner decisions with recommendations.
+
+The work is docs only: no Cargo and no commit by the workers. The coordinator lands the document after review. The pair is outside the Foundation critical path.
+**Research pair: the Astra independent findings are in** (research/usinggit/review/independent-findings.md, 87D5A66B…87DC, hash verified). The findings recommend leaving Trim unchanged and piloting opt-in test co-edit evidence after the release. They build on the existing A22 history reader, which has strict range and layout limits. The Astra seat waits for the Fable draft before its review (phase 2).
+
+**T04d frozen** (ctx_edc6396bdaea) from 9f5cb12e3. Files in T04/T04d/lead:
+- t04d.patch B9F1B8EF…BBEF, 197 paths;
+- manifest 9650C7EA…EB48;
+- receipt 6AB1E010…2709.
+
+The coordinator verified the hashes, and the patch applies cleanly. Lead gate: strict Clippy (114.7 s), the model-free pair and i4_console (121.4 s), py_compile on 61 files, 8 PowerShell parses, 18 `node --check` runs, the drift checks, check-repo, check-self-spawn, and a static check of the container's COPY inputs. Deletion-only version bumps:
+- airk-build.json from 3 to 4;
+- airk-native-candidate from /4 to /5;
+- the container receipt, Mac post-sign validation and service-client report;
+- the load case, retrieval qualification and relevance measurement;
+- the clean-break journal, with the digest domains moving to /2.
+
+The lead says no CI job, trigger, runner or budget was restructured; the reviewer verifies that.
+
+The source-only review went to the Antigravity seat (follow-up ctx_827dec374cd5, T04/T04d/review/t04d-review-task.md). The receipt routed three groups of leftovers back:
+- **C5-owned, assigned as step C6** (follow-up ctx_02849978103b, lead/c6-task.md, trim-t05b-launch target, rebases onto the T04d commit before freezing):
+  - the VectorStatus/VectorSelection internal enum;
+  - the model-catalog shell, with the Help and assets regenerated;
+  - embedding_batch.rs and its boundary rows.
+- **T04r-owned, folded into the Foundation phase repair:** the ui_review full-access case's dependence on the legacy agent_turn helpers.
+- **Broader legacy work, recorded as a deferred follow-up for the later phase slices:** pre-split packaging fixtures, arbiter study actors, native model and vector backing records, and archived UI evidence.
+**C6 ownership ruling** (msg_e29b952ec00f). C6 develops on top of the frozen t04d.patch, applied uncommitted. It takes the T04d paths that the model-catalog and embedding_batch removals require, such as service_management.rs and the forwarding removal, and repoints the history link in indexingenhancements.md to a published permalink. It rebases onto the T04d commit and freezes after T04d lands.
+
+**T04d candidate: CORRECT.** The Antigravity review (T04/T04d/review/t04d-review.md, 2B0E54AE…A08A, hash verified) found five blockers:
+- **B1.** check-container.py uses the deleted OUTSIDE_READ.
+- **B2.** test_ci_plan.py still asserts the transformer check.
+- **B3.** copilot-search-analysis.md links to deleted vector files, which fails d6_archive_docs.
+- **B4.** The orphaned embedding_batch.rs fails boundary_check, which the required CI quick job runs.
+- **B5.** Four script test modules call deleted or renamed helpers.
+
+The review accepted the CI structure, selector replacements, versioned shapes, the 12 repointed links and the scope. Correction r1 (reopened ctx_6931ace9dcff, lead/correction-r1-task.md) fixes B1 to B5, takes item D3 (stale model prose and the vector_engine choice), and adds boundary_check, d6_archive_docs and a static import check to the gate. embedding_batch.rs and its boundary rows were released from C5 to T04d, and C6 dropped them (msg_4f2d7da16a10).
+
+Lesson for the Decision 181 gate: from now on, every step's gate also runs the CI quick job's static checks (boundary_check and d6_archive_docs) and static import checks of the affected Python tests. The reviewer found all five blockers with static checks alone.
+**usinggit draft 1 is in** (Fable ctx_ad2f5abf90fa; docs/design/usinggit.md 6EC9C280…1AFD, 268 lines, copied to research/usinggit/lead/usinggit-draft1.md). Its recommendations:
+- ship no history feature in 1.10;
+- after 1.10, add opt-in, read-only, in-process history through a history focus and a `since` option on overview and map, with no new command or MCP tool;
+- nine owner decisions.
+
+The draft reports that Trim's design currently forbids Git metadata in results. It also reports that the existing in-process reader under agent_hooks refuses linked worktrees, commit-graphs and multi-pack indexes. The Astra phase 2 review (reopened ctx_27e1ef9e780a) verifies both.
+
+**usinggit draft 1: CORRECT.** The Astra review (research/usinggit/review/draft1-review.md, 7A1ADEB7…6374, hash verified) has nine items: metadata disclosure, branch and net-change semantics, consent, resource bounds, verification and source claims. It confirmed the Trim discovery restriction and the reader's three layout refusals. Whether the reader survives Trim is unresolved, because live hook callers existed at the snapshot. Correction round 1 went to Fable (lead/correction1-task.md). Unresolved disagreements will be recorded in the document for the owner.
+
+**T04d correction r1 frozen** (ctx_6931ace9dcff). B1 to B5 and D3 are fixed. Files:
+- full patch DDFC519E…7BFC;
+- delta 2913CFDE…3C18;
+- manifest 6AC81E51…B07E;
+- receipt 5B4F0E04…952C.
+
+The coordinator verified the hashes, and the patch applies cleanly at 9f5cb12e3. boundary_check, d6_archive_docs, check-repo and the static import checks pass. `cargo fmt --all --check` found drift that already existed at the base in four untouched files; it goes to the Foundation repair list. The delta review went to Antigravity (follow-up ctx_59a9081aa8ea).
+
+**T04d landed.** The Antigravity delta review (T04/T04d/review/correction-r1-review.md, FA8EDE95…2817, hash verified) returned ACCEPT:
+- B1 to B5 and D3 are resolved without weakening anything;
+- the three new permalinks point at d947f801c3;
+- only 14 delta paths changed, and the C5 overlap is just the two released paths.
+
+In the main checkout, correction-r1.patch applied at 9f5cb12e3, and all 206 paths match the manifest blobs (159 modified, 44 deleted, 3 added). check-repo passed on 7,134 public files. `git diff --check`, boundary_check and d6_archive_docs all passed. The candidate's strict Clippy and model-free build still stand, because the correction's only Rust change deletes a file that no Cargo target compiled.

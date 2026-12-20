@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Trusted project desired-state work. Payloads contain bounded configuration
-//! and exact file selectors; source text and model inputs never enter control IPC.
+//! and exact file selectors; source text never enters control IPC.
 use crate::{
     extraction::IndexDetail,
     identity::{Incarnation, Sha256Digest},
     usage::{ContentKind, RecordingMode},
-    vector_selection::VectorSelectionPolicy,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -24,17 +23,11 @@ pub enum ConfigurationDraft {
     DeleteDerived {
         preview: crate::identity::Sha256Digest,
     },
-    Vectors {
-        enabled: bool,
-    },
     Detail {
         level: crate::extraction::IndexDetail,
     },
     RetainedProfile {
         target: crate::retention::RetainedProfile,
-    },
-    VectorSelection {
-        policy: crate::vector_selection::VectorSelectionPolicy,
     },
     AddRoot {
         alias: String,
@@ -43,10 +36,6 @@ pub enum ConfigurationDraft {
     RemoveRoot {
         alias: String,
     },
-    InstallModel {
-        directory: std::path::PathBuf,
-    },
-    BundledModel,
     Usage {
         mode: crate::usage::RecordingMode,
     },
@@ -99,18 +88,11 @@ pub enum ProjectConfiguration {
     DeleteDerived {
         preview: Sha256Digest,
     },
-    BundledModel,
-    Vectors {
-        enabled: bool,
-    },
     Detail {
         level: IndexDetail,
     },
     RetainedProfile {
         review: Box<crate::retention::RetentionMigrationReview>,
-    },
-    VectorSelection {
-        policy: VectorSelectionPolicy,
     },
     AddRoot {
         alias: String,
@@ -124,10 +106,6 @@ pub enum ProjectConfiguration {
     ApplySourcePolicy {
         policy: Box<crate::source_policy::SourcePolicy>,
         operation_id: Incarnation,
-    },
-    InstallModel {
-        directory: String,
-        manifest_sha256: Sha256Digest,
     },
     Usage {
         mode: RecordingMode,
@@ -186,7 +164,6 @@ impl ProjectConfiguration {
             | Self::ScanLimits { input }
             | Self::QuotaPolicy { input, .. } => input.validate()?,
             Self::UsageFeedback { request_id, .. } => crate::usage::validate_hex(request_id, 16)?,
-            Self::VectorSelection { policy } => policy.validate()?,
             Self::RetainedProfile { review } => review.validate()?,
             Self::AddRoot {
                 alias: name,
@@ -197,7 +174,6 @@ impl ProjectConfiguration {
             }
             Self::RemoveRoot { alias: name } => alias(name)?,
             Self::ApplySourcePolicy { policy, .. } => policy.validate()?,
-            Self::InstallModel { directory, .. } => path(directory)?,
             Self::Calibrate {
                 tokenizer,
                 baseline,
@@ -216,8 +192,6 @@ impl ProjectConfiguration {
             Self::Unregister
             | Self::PrepareDerivedCleanup
             | Self::DeleteDerived { .. }
-            | Self::BundledModel
-            | Self::Vectors { .. }
             | Self::Detail { .. }
             | Self::Usage { .. }
             | Self::ResetScanLimits
@@ -228,15 +202,6 @@ impl ProjectConfiguration {
             "project configuration exceeds job budget"
         );
         Ok(())
-    }
-    pub fn needs_inference(&self) -> bool {
-        matches!(
-            self,
-            Self::BundledModel
-                | Self::Vectors { enabled: true }
-                | Self::InstallModel { .. }
-                | Self::Calibrate { .. }
-        )
     }
     pub fn is_derived_cleanup(&self) -> bool {
         matches!(
@@ -256,16 +221,12 @@ impl ProjectConfiguration {
         }
         matches!(
             self,
-            Self::BundledModel
-                | Self::Vectors { .. }
-                | Self::Detail { .. }
+            Self::Detail { .. }
                 | Self::ExtractionPolicy { .. }
                 | Self::ScanLimits { .. }
                 | Self::ResetScanLimits
-                | Self::VectorSelection { .. }
                 | Self::AddRoot { .. }
                 | Self::RemoveRoot { .. }
-                | Self::InstallModel { .. }
         )
     }
 }
@@ -273,7 +234,7 @@ impl ProjectConfiguration {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationRequest {
-    /// Only scalar search/detail preferences may defer inspection to their fenced owner.
+    /// Only the scalar index detail preference may defer inspection to their fenced owner.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prepare: bool,
     pub incarnation: Incarnation,
@@ -284,11 +245,7 @@ impl ConfigurationRequest {
     pub fn validate(&self) -> Result<()> {
         self.configuration.validate()?;
         ensure!(
-            !self.prepare
-                || matches!(
-                    self.configuration,
-                    ProjectConfiguration::Vectors { .. } | ProjectConfiguration::Detail { .. }
-                ),
+            !self.prepare || matches!(self.configuration, ProjectConfiguration::Detail { .. }),
             "deferred preparation is limited to scalar indexing preferences"
         );
         ensure!(
@@ -313,8 +270,6 @@ mod tests {
     use super::*;
     #[test]
     fn configuration_bounds_file_selectors_without_accepting_raw_inputs() -> Result<()> {
-        assert!(ProjectConfiguration::Vectors { enabled: true }.needs_inference());
-        assert!(!ProjectConfiguration::Vectors { enabled: false }.needs_inference());
         let file = InputFile {
             path: "/explicit/input.json".into(),
             sha256: Sha256Digest::from_bytes([1; 32]),
@@ -328,7 +283,6 @@ mod tests {
             record: false,
         };
         input.validate()?;
-        assert!(input.needs_inference());
         let mut value = serde_json::to_value(input)?;
         value["baseline_text"] = "Private input must never enter control IPC".into();
         assert!(serde_json::from_value::<ProjectConfiguration>(value).is_err());
@@ -336,14 +290,6 @@ mod tests {
             ProjectConfiguration::AddRoot {
                 alias: "../escape".into(),
                 path: "/source".into()
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            ProjectConfiguration::InstallModel {
-                directory: "x".repeat(4097),
-                manifest_sha256: Sha256Digest::from_bytes([1; 32])
             }
             .validate()
             .is_err()

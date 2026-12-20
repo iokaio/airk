@@ -371,17 +371,6 @@ promotion = release.module("split_promote_vsix", "promote-vsix.py")
 def split_files(target, signed=False, version=SPLIT, admin=SPLIT_ADMIN, images=True):
     """Fictional bytes in the split pair layout: schema-4 pair metadata and schema-3 build receipt."""
     files, executables = pair_files(target, signed, version)
-    release_version = tuple(int(part) for part in version.split("."))
-    if release_version >= (1, 9, 0):
-        # Current packages require the actual pinned notices even when the
-        # native binaries and signatures are fictional custody fixtures.
-        legal = release.native.runtime_builder().load_script("license-notices")
-        with tempfile.TemporaryDirectory() as temporary:
-            notices = Path(temporary) / "notices"
-            legal.stage_model_notices(release.ROOT, notices)
-            for source in notices.rglob("*"):
-                if source.is_file():
-                    files["notices/" + source.relative_to(notices).as_posix()] = source.read_bytes()
     if not images:
         files.pop(executables[1])
     operating_system = "windows" if "windows" in target else "macos" if "apple" in target else "linux"
@@ -391,10 +380,9 @@ def split_files(target, signed=False, version=SPLIT, admin=SPLIT_ADMIN, images=T
             "airkctl_sha256": release.hashlib.sha256(("signed " if signed else "tested ").encode()
                                                      + executables[1].encode()).hexdigest(),
             "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": admin["inventory_sha256"]}
-    build = json.loads((release.ROOT / "fixtures/split/receipts/build_receipt_3.json").read_bytes())["base"]
+    build = json.loads((release.ROOT / "fixtures/split/receipts/build_receipt_4.json").read_bytes())["base"]
     build.update(source={"sha256": "d" * 64, "files": 4}, runtime=pair, rustc="rustc fixture\nhost: " + target,
                  admin_assets=admin)
-    build["embedded_model_smoke"]["scorer"]["catalog_sha256"] = "11fda88493ae1529048e83772474879f99bdbe958d48e6c6ed1ac459e69123a7"
     files["airk-runtime.json"] = json.dumps(pair).encode()
     files["airk-build.json"] = json.dumps(build).encode()
     seal_pair_files(files)
@@ -429,10 +417,7 @@ def split_fixture(directory, target, signed=False, version=SPLIT, admin=SPLIT_AD
                    "install_manifest_sha256": release.hashlib.sha256(files["airk-install.json"]).hexdigest(),
                    "components": components}
     pair = json.loads(files["airk-runtime.json"])
-    policy = release.native.runtime_builder().load_script("model-policy")
-    gte = json.loads((release.ROOT / "scripts/workbench-scoring/gte-catalog.json").read_bytes())
-    scorer_assets = [{"name": row["path"], "bytes": row["bytes"], "sha256": row["sha256"]} for row in gte["files"]]
-    receipt = {"schema": "airk-native-candidate/4", "version": version, "target": target, "commit": COMMIT,
+    receipt = {"schema": "airk-native-candidate/5", "version": version, "target": target, "commit": COMMIT,
                "tree": SPLIT_TREE, "dirty_checkout": False, "source": {"sha256": "d" * 64, "files": 4},
                "cargo_lock_sha256": release.digest(release.ROOT / "Cargo.lock"),
                "toolchain_file_sha256": release.digest(release.ROOT / "rust-toolchain.toml"),
@@ -440,10 +425,7 @@ def split_fixture(directory, target, signed=False, version=SPLIT, admin=SPLIT_AD
                "archive": f"airk-{version}-{target}.zip", "airk_sha256": pair["airk_sha256"],
                "airkctl_sha256": pair["airkctl_sha256"],
                "admin_assets": {"inventory_sha256": admin["inventory_sha256"], "bundle_sha256": admin["bundle_sha256"]},
-               "i1_protocol": 1, "i2_contract": 1, "bundled_model": {"manifest": "fixture-model.json"},
-               "embedded_models": {"schema": 1, "fp32_included": False, "profiles": policy.catalog()["profiles"],
-                                   "scorer_assets": scorer_assets},
-               "embedded_model_smoke": json.loads(files["airk-build.json"])["embedded_model_smoke"], "signed_distribution": signed,
+               "i1_protocol": 1, "i2_contract": 1, "signed_distribution": signed,
                "signing": signing, "qualification": "native service pair candidate; installed acceptance and oldest OS not qualified"}
     save_pair_candidate(directory, files, receipt, executables)
     return files, receipt, executables
@@ -626,7 +608,7 @@ class SplitReleaseContracts(MainReleaseFixture):
                                  ("producer_without_universal", "identity"),
                                  # The admin bundle is sealed in the pair's install manifest.
                                  ("signed_admin_drift", "did not originate in the tested candidate"),
-                                 ("pre_split_native", "requires airk-native-candidate/4"),
+                                 ("pre_split_native", "requires airk-native-candidate/5"),
                                  ("linux_drift", "differs from the tested producer"),
                                  ("no_source_records", "authenticated producer and source receipts")):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
@@ -655,7 +637,7 @@ class SplitReleaseContracts(MainReleaseFixture):
                 elif mutation == "linux_drift":
                     directory = inputs / f"airk-native-x86_64-unknown-linux-gnu-{COMMIT}-456"
                     receipt = json.loads((directory / "manifest.json").read_text())
-                    receipt["bundled_model"] = {"manifest": "another-model.json"}
+                    receipt["source"] = {"sha256": "f" * 64, "files": 4}
                     write_receipt(directory, receipt)
                 with patch.object(release.producers, "verify_record"), self.assertRaisesRegex(ValueError, reason):
                     release.assemble(inputs, root / "out", COMMIT, SPLIT, "v" + SPLIT, "preview", "456", "1", producer,
@@ -719,7 +701,7 @@ class SplitReleaseContracts(MainReleaseFixture):
             release.write_split_source_record(root / "native", root / "source", producer, "x86_64-pc-windows-msvc",
                                               COMMIT, SPLIT)
             original = release.source_receipt(root / "source", producer, "x86_64-pc-windows-msvc", COMMIT, SPLIT)
-            self.assertEqual(original["schema"], "airk-native-candidate/4")
+            self.assertEqual(original["schema"], "airk-native-candidate/5")
             with self.assertRaisesRegex(ValueError, "current service and CLI pair"):
                 release.write_split_source_record(root / "native", root / "other", producer, "x86_64-pc-windows-msvc",
                                                   COMMIT, "1.8.23")
@@ -874,7 +856,7 @@ class GithubReleaseContracts(MainReleaseFixture):
                     manifest = directory / "manifest.json"
                     original = json.dumps({"schema": schema}).encode()
                     manifest.write_bytes(original)
-                    with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/4"):
+                    with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/5"):
                         release.verify_native(directory, target, COMMIT, SPLIT, False)
                     output = directory / "source"
                     with self.assertRaisesRegex(ValueError, "schema_mismatch"):

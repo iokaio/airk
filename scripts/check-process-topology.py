@@ -3,7 +3,7 @@
 
 One resident airk process per user and machine is the service. The only other
 AIRK processes allowed are temporary: one `service session` per VS Code window,
-at most one PDF parser child, the installer's awaited `runtime self-test`
+the installer's awaited `runtime self-test`
 child, a user-opened `tools shell`, and user-typed CLI one-shots. Worker roles
 (`project-worker`, `derived-worker`, `source-worker`, the process guardians),
 stdio MCP, legacy role aliases and a second service are failures.
@@ -140,8 +140,6 @@ def evaluate(
     if counts.get("session", 0) > max_sessions:
         failures.append(
             f"expected at most {max_sessions} window session(s), found {counts.get('session', 0)}")
-    if counts.get("pdf", 0) > 1:
-        failures.append(f"more than one PDF parser alive: {counts['pdf']}")
     if counts.get("self-test", 0) > 1:
         failures.append(f"more than one installer self-test child: {counts['self-test']}")
     if not allow_one_shots and counts.get("one-shot", 0):

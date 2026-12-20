@@ -1,10 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native feature observations and explicitly qualified automatic model profiles.
 //! Inspection is independent of collection state and never opens model assets.
-use crate::model::MiniLmManifest;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MiniLmManifest {
+    pub schema: u32,
+    pub name: String,
+    pub license: String,
+    pub source: String,
+    pub revision: String,
+    pub model_sha256: String,
+    pub config_sha256: String,
+    pub tokenizer_sha256: String,
+    pub license_sha256: String,
+    pub dimensions: usize,
+    pub max_tokens: usize,
+    pub pooling: String,
+    pub input_ids: String,
+    pub attention_mask: String,
+    pub token_type_ids: Option<String>,
+    pub output: String,
+}
+
+fn minilm_runtime() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        format!(
+            "{}/{}/airk-minilm-fp16-f32/1",
+            airk_core::embedding::CANDLE_ENGINE_ID,
+            airk_core::embedding::CANDLE_ENGINE_VERSION
+        )
+    })
+}
 
 #[derive(Debug, Serialize)]
 pub struct ModelCapabilities {
@@ -67,7 +98,7 @@ pub fn detect_capabilities() -> ModelCapabilities {
             "unavailable_for_architecture"
         },
         cpu_features: features,
-        runtime: crate::model::minilm_runtime(),
+        runtime: minilm_runtime(),
     }
 }
 
@@ -194,57 +225,6 @@ fn select_profile(catalog: &ModelCatalog, hardware: &ModelCapabilities) -> Resul
     })
 }
 
-/// Only these exact pinned exports can execute; arbitrary/FP32 graphs cannot.
-pub(crate) fn contains_active_manifest(manifest: &MiniLmManifest) -> Result<bool> {
-    let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
-    catalog.validate_fp16()?;
-    Ok(catalog
-        .profiles
-        .iter()
-        .any(|profile| profile.manifest == *manifest))
-}
-
-pub(crate) fn contains_active_asset_references(
-    set: &airk_core::model_objects::ModelObjectSet,
-) -> Result<bool> {
-    use airk_core::model_objects::ModelAssetName;
-    set.validate()?;
-    let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
-    catalog.validate_fp16()?;
-    Ok(catalog.profiles.iter().any(|profile| {
-        [
-            (
-                ModelAssetName::ModelFp16Safetensors,
-                "model.fp16.safetensors",
-            ),
-            (ModelAssetName::ConfigJson, "config.json"),
-            (ModelAssetName::TokenizerJson, "tokenizer.json"),
-            (ModelAssetName::License, "LICENSE"),
-        ]
-        .into_iter()
-        .all(|(name, file)| {
-            let Some(reference) = set.assets.get(&name) else {
-                return false;
-            };
-            profile.assets.iter().any(|asset| {
-                asset.name == file
-                    && reference.sha256.to_string() == asset.sha256
-                    && reference.bytes == asset.bytes
-            })
-        })
-    }))
-}
-
-pub fn approved_manifest(manifest: &MiniLmManifest) -> Result<()> {
-    let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
-    catalog.validate_fp16()?;
-    ensure!(
-        catalog.profiles.iter().any(|p| p.manifest == *manifest),
-        "semantic_model_upgrade_required: AIRK requires its bundled MiniLM model"
-    );
-    Ok(())
-}
-
 pub fn selected_profile() -> Result<ModelProfile> {
     let report = inspect_catalog()?;
     report
@@ -290,10 +270,6 @@ mod tests {
         }
         report.capabilities.architecture = "unknown";
         assert!(select_profile(&report.catalog, &report.capabilities).is_err());
-        let mut old = report.catalog.profiles[0].manifest.clone();
-        old.model_sha256 =
-            "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452".into();
-        assert!(approved_manifest(&old).is_err());
         Ok(())
     }
 

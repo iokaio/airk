@@ -51,33 +51,32 @@ def bind_settled_publication(airkctl, control, registration, session_name, targe
                                 env=env, check=True)
         envelope = json.loads(result.stdout)
         status = envelope["structuredContent"]
-        scope, sem = status["read_scope"], status["semantic_readiness"]
+        scope = status["read_scope"]
         live = TOKEN.fullmatch(status["publication"]["token"])
-        states = (status["discovery_readiness"]["state"], sem["state"])
+        discovery = status["discovery_readiness"]["state"]
         require(envelope.get("isError") is not True and status["cached"] is False and status["index_state"] == "available"
                 and scope["source"] == "named" and len(scope["index_ids"]) == 1
                 and index in (None, scope["index_ids"][0]) and prior and live and live[1] == prior[1]
                 and int(live[2]) >= int(prior[2]) and (live[2] != prior[2] or live[0] == prior[0])
-                and all(state in ("pending", "partial", "ready") for state in states),
+                and discovery in ("pending", "partial", "ready"),
                 "index is unavailable or publication identity changed during readiness observation")
         index = scope["index_ids"][0]
         prior = live
-        if states == ("ready", "ready"):
+        if discovery == "ready":
             break
-        require(wait_seconds and time.monotonic() < deadline, "native index has not completed discovery and semantic work")
+        require(wait_seconds and time.monotonic() < deadline, "native index has not completed discovery")
         time.sleep(min(0.5, max(0, deadline - time.monotonic())))
     first = observe()
     second = observe()
     require(envelope.get("isError") is not True and status["cached"] is False
             and scope["source"] == "named" and len(scope["index_ids"]) == 1
             and status["index_state"] == "available" and status["discovery_readiness"]["state"] == "ready"
-            and sem["state"] == "ready" and sem["completed_artifacts"] == sem["selected_artifacts"] > 0
             and status["publication"]["token"] == first["publication"] == second["publication"]
             and first["publication_observation"]["links"] == second["publication_observation"]["links"],
             "signed status and source reads do not identify a single complete settled publication")
     return {**second, "index": scope["index_ids"][0], "readiness": {
         "index_state": status["index_state"], "read_scope": scope, "discovery": status["discovery_readiness"],
-        "semantic": sem, "status_stdout_sha256": sha(result.stdout),
+        "status_stdout_sha256": sha(result.stdout),
         "first_stdout_sha256": first["publication_observation"]["stdout_sha256"]}}
 
 
@@ -111,4 +110,4 @@ def bind_publication(airkctl, control, registration, session_name, target, targe
              for link in current.get("links", [])]
     return {**registration, "publication": token, "revision": token, "registration_publication": registry,
             "publication_observation": {"selector": selector, "target_sha256": target_hash,
-                                        "stdout_sha256": sha(result.stdout), "model_requested": False, "links": links}}
+                                        "stdout_sha256": sha(result.stdout), "links": links}}

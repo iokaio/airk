@@ -26,9 +26,7 @@ TARGETS = {("windows", "x86_64"): "x86_64-pc-windows-msvc",
            ("linux", "x86_64"): "x86_64-unknown-linux-gnu",
            ("macos", "x86_64"): "x86_64-apple-darwin",
            ("macos", "aarch64"): "aarch64-apple-darwin"}
-# Exact public dependency closure for the copied canonical experiment. The model
-# catalog also supports the explicit optional predecessor helper; no private or
-# generated checkout state is copied.
+# Exact public dependency closure for the copied canonical experiment.
 SUPPORT_FILES = {
     "scripts/check-service-clients.py": "tools/check-service-clients.py",
     "scripts/registry-settlements.json": "tools/registry-settlements.json",
@@ -39,13 +37,9 @@ SUPPORT_FILES = {
     "scripts/standalone-installer-contract.py": "tools/standalone-installer-contract.py",
     "scripts/build-service-runtime.py": "tools/build-service-runtime.py",
     "scripts/dev/assert-human-execution.ps1": "tools/dev/assert-human-execution.ps1",
-    "scripts/workbench-scoring/gte-catalog.json": "scripts/workbench-scoring/gte-catalog.json",
-    "scripts/model-policy.py": "tools/model-policy.py",
-    "fixtures/models/model-policy.json": "fixtures/models/model-policy.json",
     "scripts/http_fixture.py": "tools/http_fixture.py",
     "scripts/test_time.py": "tools/test_time.py",
     "scripts/owned-runtime-processes.py": "tools/owned-runtime-processes.py",
-    "crates/airk-retrieval/src/model_catalog.json": "crates/airk-retrieval/src/model_catalog.json",
     "examples/local_http_client.py": "examples/local_http_client.py",
 }
 
@@ -81,19 +75,6 @@ def stage_support(output):
     return recorded
 
 
-def build_environment(args):
-    environment = dict(os.environ)
-    models = Path(environment.get("AIRK_BUNDLED_MODEL_DIR",ROOT / "target/local-vector-model"))
-    if not models.is_absolute():
-        raise RuntimeError("AIRK_BUNDLED_MODEL_DIR must be absolute")
-    model_command = [sys.executable, "-I", "-B", str(ROOT / "scripts/provision-local-model.py"),"--destination",str(models)]
-    if args.source_directory:
-        model_command.extend(["--source-directory", str(args.source_directory.resolve(strict=True))])
-    subprocess.run(model_command,cwd=ROOT,env=environment,check=True)
-    environment["AIRK_BUNDLED_MODEL_DIR"] = str(models)
-    return environment
-
-
 def git(*args):
     try:
         return subprocess.check_output(["git", "-c",f"safe.directory={ROOT.as_posix()}",*args], cwd=ROOT, text=True).strip()
@@ -104,7 +85,6 @@ def git(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--profile", choices=["release", "debug"], default="release")
-    parser.add_argument("--source-directory", type=Path, help="Pinned publisher checkpoints and tokenizers for offline conversion")
     args = parser.parse_args()
     operating_system = OPERATING_SYSTEMS.get(platform.system())
     architecture = ARCHITECTURES.get(platform.machine().lower())
@@ -121,7 +101,7 @@ def main():
     if not builder.split_pair_version(version):
         raise SystemExit("Use the version-matched build script for predecessor runtimes")
     output.mkdir(parents=True)
-    environment = build_environment(args)
+    environment = dict(os.environ)
     # The runtime builder stages, verifies and seals the complete offline payload.
     subprocess.run([sys.executable, str(ROOT / "scripts" / "build-service-runtime.py"),
                     "--destination", str(output / "runtime"), "--profile", args.profile], cwd=ROOT, env=environment, check=True)

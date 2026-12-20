@@ -158,7 +158,7 @@ def grade_family(family, rubric, mask, fixture, manifest_sha, metadata_cache=Non
         rows.append({'id': task['id'], 'quality_status': task['quality_status'],
                      'evidence_recall_fraction': fraction, 'complete_original_alternative': complete,
                      'original_evidence_counts': [len(a['facts']) for a in task['alternatives']],
-                     'source_spans': spans, 'semantic_state': value.get('semantic_readiness', {}).get('state', 'unreported'),
+                     'source_spans': spans,
                      'native_truncated': value.get('truncated'), 'native_record': record})
     aligned = sorted((r for r in rows if r['id'] in quality), key=lambda r: r['id'])
     summary = summarize_quality(rows, quality, refused)

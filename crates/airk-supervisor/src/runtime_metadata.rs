@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Path-free observations of running native processes; never installer authority.
 use airk_core::service::{RuntimeBuild, RuntimeProcess};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, sync::OnceLock};
@@ -42,18 +42,6 @@ struct Inventory {
     schema: u32,
     version: String,
     files: BTreeMap<String, String>,
-}
-#[derive(Deserialize)]
-struct Receipt {
-    schema: u32,
-    source: Source,
-    profile: String,
-    rustc: String,
-}
-#[derive(Deserialize)]
-struct Source {
-    sha256: airk_core::identity::Sha256Digest,
-    files: u64,
 }
 
 // This is a path-free source observation, not a C7 release qualification.
@@ -129,36 +117,9 @@ fn build(
         inventory.files.get("airk-build.json") == Some(&hash),
         "build receipt differs from runtime inventory"
     );
-    let receipt: Receipt = serde_json::from_slice(&receipt_bytes)?;
-    let observed = match receipt.schema {
-        1 => {
-            let name = main
-                .strip_prefix(root)?
-                .to_str()
-                .context("runtime image name unavailable")?
-                .replace('\\', "/");
-            ensure!(
-                inventory.files.get(&name).map(String::as_str) == Some(executable),
-                "runtime inventory differs from this image"
-            );
-            ensure!(
-                receipt.profile.len() <= 32 && receipt.rustc.len() <= 2048,
-                "invalid build receipt"
-            );
-            RuntimeBuild {
-                source_sha256: receipt.source.sha256,
-                source_files: receipt.source.files,
-                profile: receipt.profile,
-                rustc: receipt.rustc,
-            }
-        }
-        3 => {
-            let receipt = split_build::decode(&receipt_bytes)?;
-            validate_split_build(root, main, executable, &inventory, &receipt)?;
-            receipt.observation()
-        }
-        _ => anyhow::bail!("invalid build receipt"),
-    };
+    let receipt = split_build::decode(&receipt_bytes)?;
+    validate_split_build(root, main, executable, &inventory, &receipt)?;
+    let observed = receipt.observation();
     Ok((payload, observed))
 }
 

@@ -5,8 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Airk,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [ValidateSet(1, 2, 3, 4, 8, 9, 10)][int[]]$Section = @(1, 2, 3, 4, 8),
-    [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.6','1.7',
-        '2','2.1','2.2','2.3','2.3-signed-in','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
+    [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.7',
+        '2','2.1','2.2','2.3','2.3-signed-in','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.7','4.8',
         '8','8.1','8.2','8.3','8.4','8.5','8.6','9','10')]
     [string[]]$Skip = @(),
     [string]$InstallerPath,
@@ -58,7 +58,6 @@ $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
 $probeScript = Join-Path $PSScriptRoot 'installed-probe.ps1'
 . (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
-$gte = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scoring-acceptance.json') -Raw | ConvertFrom-Json -AsHashtable
 if (!$ReceiptDir) { $ReceiptDir = 'temp/integrated-suite/' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ') }
 $receipt = [IO.Path]::GetFullPath($ReceiptDir, $checkout)
 $results = [Collections.Generic.List[object]]::new()
@@ -387,17 +386,6 @@ function Check-Inventory($Response) {
     }
 }
 
-function Check-ScoringSettings($Body, [bool]$Enabled) {
-    Require ($Body.model -eq $gte.model -and $Body.model_revision -eq $gte.revision) 'The configured scoring model or revision differs from the pin.'
-    Require ($Body.search_enabled -eq $Enabled -and $Body.screen_context_enabled -eq $true) 'The Search or Screen context setting differs.'
-}
-
-function Check-Scoring($Body) {
-    Check-ScoringSettings $Body $true
-    Require ($Body.verification -eq 'verified') "Expected loaded scorer verification 'verified', got '$($Body.verification)'. The cold status read does not load the scorer."
-    Require ($Body.availability -eq 'verified') 'Scoring does not report a ready CPU scorer.'
-}
-
 function Refusal($Step, [string]$Expected) {
     Assert-Exit $Step 1
     $errorLine = Read-Json $Step.stderr
@@ -511,10 +499,8 @@ function Check-Installed {
     $health = Air '1.5-health' @('service','health') $empty { param($d) Check-Health $d }
     if ($WhatIf -or !$VerifyInstalledOnly -or $serviceStatus.data.service.state -eq 'running') {
         $inventory = Air '1.5-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
-        Air '1.6' @('scoring','status') $empty { param($d) Check-Scoring $d } | Out-Null
     } else {
         Skip-Step '1.5-inventory' 'Read-only verification requires a running service for inventory.'
-        Skip-Step '1.6' 'Read-only verification requires a running service for scoring status.'
     }
     Air '1.7-login' @('service','login','status') $empty {
         param($d) Require ($d.startup.registered -eq $true -or $d.login.registered -eq $true -or $d.registered -eq $true) 'No registered login startup.'
@@ -549,18 +535,11 @@ function Check-InstalledCpu($Program, $Health) {
     }
     Need-Pass (Run-Native '1.8-modules' (Get-Process -Id $PID).Path @('-NoProfile','-File',$probeScript,'-Probe','modules',
         '-Location',$image,'-ExpectedSid',$sid,'-ServiceProcessId',[string]$Health.process_id,'-ImageSha256',[string]$Health.executable_sha256) $empty)
-    Need-Pass (Run-Native '1.9-gte' $image @('--verify-workbench-scoring-runtime','--timing') $empty {
+    Need-Pass (Run-Native '1.9-runtime-self-test' $image @('__airk_role','setup-interim','runtime','self-test') $empty {
         param($s)
         Assert-Exit $s
         $d = Read-Json $s.stdout
-        $expected = Get-Content -LiteralPath (Join-Path $checkout 'fixtures/inference-reference/gte-panel-fp32.json') -Raw | ConvertFrom-Json
-        Require ($d.backend -ceq 'cpu' -and $null -ne $d.logit -and [double]::IsFinite($d.logit) -and
-            [Math]::Abs($d.logit - $expected.scores_in_panel_order[0]) -le 0.02) 'gte_logit_mismatch: installed logit differs from the frozen FP32 reference.'
-        Require ($d.panel.pairs -eq 30 -and $d.panel.groups -eq 10 -and $d.panel.groups_matching_fp32_order -eq 10) 'gte_rank_mismatch: expected all ten three-passage groups in frozen reference order.'
-    } 65)
-    Need-Pass (Run-Native '1.10-minilm' $image @('--verify-model-smoke') $empty {
-        param($s)
-        Assert-ModelSmoke $s
+        Require ($d.self_test -ceq 'passed' -and $d.version) 'The installed service did not pass its runtime self-test.'
     })
 }
 
@@ -672,15 +651,12 @@ function Set-Up-Index([string]$Id, [string]$Name, [string]$Root, [switch]$Review
 
 function Confirm-IndexReadiness($Status) {
     $discovery = $Status.discovery_readiness
-    $semantic = $Status.semantic_readiness
+
     Require ($Status.index_state -eq 'available' -and $Status.publication -and
         $Status.files -gt 0 -and $discovery.state -eq 'ready') 'The catalog has no ready, nonempty discovery publication.'
     if ($discovery.Contains('committed_artifacts')) {
         Require ($Status.files -eq $discovery.committed_artifacts) 'Published file count disagrees with the completed scan.'
     }
-    Require ($semantic.state -eq 'ready' -and $null -ne $semantic.selected_artifacts -and
-        $semantic.selected_artifacts -ge 0 -and $semantic.selected_artifacts -le $Status.files -and
-        $semantic.completed_artifacts -eq $semantic.selected_artifacts) 'The completed semantic count does not match the selected artifacts.'
 }
 
 function Check-CatalogProgressRefusal($ProcessResult) {
@@ -699,7 +675,7 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
         return
     }
     $lexical = $null
-    $semantic = $null
+    $discoveryReady = $null
     $sample = 0
     $status = $null
     while ($Clock.Elapsed.TotalSeconds -lt $ReadinessSeconds) {
@@ -709,16 +685,15 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
             param($statusResult)
             Assert-Exit $statusResult
             $d = Read-IndexStatus (Native-Body (Read-Json $statusResult.stdout)) $IndexId
-            Require ($d.discovery_readiness.state -ne 'failed' -and !$d.discovery_readiness.failure -and
-                $d.semantic_readiness.state -notin 'failed','unavailable','disabled' -and !$d.semantic_readiness.failure) 'An indexing readiness state reports failure or unavailable semantic search.'
+            Require ($d.discovery_readiness.state -ne 'failed' -and !$d.discovery_readiness.failure) 'Discovery readiness reports a failure.'
             $d
         } $remaining
         if ($status.verdict -ne 'PASS') { break }
         if ($null -eq $lexical -and $status.data.publication -and $status.data.files -gt 0) {
             $lexical = $Clock.ElapsedMilliseconds
         }
-        if ($status.data.semantic_readiness.state -eq 'ready' -and $status.data.discovery_readiness.state -eq 'ready') {
-            $semantic = $Clock.ElapsedMilliseconds
+        if ($status.data.discovery_readiness.state -eq 'ready') {
+            $discoveryReady = $Clock.ElapsedMilliseconds
             break
         }
         $remainMs = [int][Math]::Max(0, 1000 * $ReadinessSeconds - $Clock.ElapsedMilliseconds)
@@ -727,14 +702,14 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
     $measurement = [ordered]@{
         existing_index = [bool]$Existing; index_id = $IndexId; polls = $sample
         lexical_observed_ms = if (!$Existing) { $lexical }
-        full_observed_ms = if (!$Existing) { $semantic }
-        readiness_observed_from_resume_ms = if ($Existing) { $semantic }
+        full_observed_ms = if (!$Existing) { $discoveryReady }
+        readiness_observed_from_resume_ms = if ($Existing) { $discoveryReady }
         indexed_files = $status.data.files
-        discovery = $status.data.discovery_readiness; semantic = $status.data.semantic_readiness
+        discovery = $status.data.discovery_readiness
     }
     Save-Text (Join-Path $receipt "$Id-readiness.json") (ConvertTo-Json $measurement -Depth 30)
-    $ready = Observe "$Id-ready" 'Evaluate discovery, semantic readiness and counts from index status' {
-        Require ($null -ne $lexical -and $null -ne $semantic -and $semantic -le 1000 * $ReadinessSeconds) "Index did not reach lexical and full semantic readiness within $ReadinessSeconds seconds."
+    $ready = Observe "$Id-ready" 'Evaluate discovery readiness and counts from index status' {
+        Require ($null -ne $lexical -and $null -ne $discoveryReady -and $discoveryReady -le 1000 * $ReadinessSeconds) "Index did not reach lexical publication and discovery readiness within $ReadinessSeconds seconds."
         Confirm-IndexReadiness $status.data
         $measurement
     }
@@ -901,61 +876,16 @@ function Require-AgentEvidence($Body, [string]$Operation) {
     $members
 }
 
-function Read-ScoredOrder($Envelope, [string]$Text, [bool]$ExpectScored) {
-    $order = if ($Envelope._meta) { $Envelope._meta['airk.workbench.search-scoring/1'] }
-    if (!$ExpectScored) {
-        Require (!$order -and $Text -notmatch 'Scored order') 'Expected ordinary order without scoring metadata.'
-        return @{ reordered = $false }
-    }
-    $ranks = @($order.scored | ForEach-Object { $_.ordinary_rank })
-    Require ($order.state -eq 'scored' -and $order.availability -eq 'verified' -and $ranks.Count -gt 0 -and
-        @($ranks | Sort-Object -Unique).Count -eq $ranks.Count -and
-        @($ranks | Where-Object { $_ -lt 1 -or $_ -gt $order.ordinary_count }).Count -eq 0) 'Scoring did not disclose valid original positions.'
-    Require ($order.eligible_count -eq [Math]::Min($gte.candidate_limit, $order.ordinary_count) -and
-        @($ranks | Where-Object { $_ -gt $ranks.Count }).Count -eq 0) 'Scoring did not retain the expected leading candidate prefix.'
-    if ($ranks.Count -lt $order.eligible_count) {
-        Require ($Text.Contains("Scored $($ranks.Count) of the first $($order.eligible_count) results before the time limit")) 'Scoring did not disclose its partial result.'
-    }
-    $positionLine = [regex]::Match($Text, 'Scored order[^\r\n]*Original positions and scores:\s*(.*?)\. Passage numbers')
-    $textRanks = @([regex]::Matches($positionLine.Groups[1].Value, '(\d+)\s+\([-+]?\d+(?:\.\d+)?\)') |
-        ForEach-Object { [int]$_.Groups[1].Value })
-    Require ($positionLine.Success -and ($textRanks -join ',') -eq ($ranks -join ',')) 'Scored order differs between stderr and JSON metadata.'
-    @{
-        metadata = $order
-        ordinary_positions = $ranks
-        reordered = ($ranks -join ',') -ne (($ranks | Sort-Object) -join ',')
-    }
-}
-
-function Search-Cases([string]$Id, [string]$Scoring = '') {
-    $scored = 0
-    $limit = if ($Scoring) { '12' } else { '8' }
+function Search-Cases([string]$Id) {
     foreach ($query in $cases.search) {
-        $arguments = @('search', $query.query, '--limit', $limit)
-        if ($Scoring) { $arguments += @('--verification-max-sources', $limit) }
-        if ($query.id -eq 'nonsense' -or $query.id -eq 'markdown') { $arguments += @('--mode','lexical') }
-        $label = "$Id-$($query.id)"
-        $result = Comparable-Read $label $arguments {
+        $arguments = @('search', $query.query, '--mode', 'lexical', '--limit', '8')
+        Comparable-Read "$Id-$($query.id)" $arguments {
             param($d)
             $hits = @(Require-Search $d ($query.id -eq 'nonsense'))
             if ($query.path -and $query.id -in 'identifier','config','markdown') {
                 Require (@($hits | Where-Object { $_.citation.path -eq $query.path }).Count -gt 0) "Expected cited source $($query.path)."
             }
-        } $SearchDeadlineSeconds
-        if (!$WhatIf -and $Scoring -and $result.exit_code -eq 0 -and $result.data) {
-            $observation = Observe "$label-order" 'Compare the scoring metadata with the text Scored order and the ordinary rank sequence' {
-                $envelope = Read-Json $result.stdout
-                $text = [IO.File]::ReadAllText((Join-Path $receipt "$label-text.stderr.txt"))
-                Read-ScoredOrder $envelope $text ($Scoring -eq 'on' -and $query.id -ne 'nonsense')
-            }
-            if ($observation.verdict -eq 'PASS' -and $observation.data.reordered) { $scored++ }
-        }
-    }
-    if ($Scoring -eq 'on') {
-        Observe "$Id-reordered" 'Check that at least one comparable hit list changed order' {
-            Require ($scored -gt 0) 'No scored result changed its ordinary order.'
-            @{ reordered_queries = $scored }
-        } | Out-Null
+        } $SearchDeadlineSeconds | Out-Null
     }
 }
 
@@ -1267,15 +1197,15 @@ function Read-Munarium {
             (ConvertTo-Json $d -Depth 100 -Compress).Contains($markdown.path)) 'The document reply lacks the expected phrase and path.'
     } | Out-Null
     $office = if (!$WhatIf) {
-        Get-ChildItem -LiteralPath $repo -File -Recurse -Include '*.pdf','*.docx','*.xlsx','*.pptx' |
+        Get-ChildItem -LiteralPath $repo -File -Recurse -Include '*.docx','*.xlsx','*.pptx' |
             Where-Object { $_.FullName -notmatch '[\\/](\.git|target|node_modules)[\\/]' } | Select-Object -First 1
     }
     if ($office) {
         $relative = [IO.Path]::GetRelativePath($repo,$office.FullName).Replace('\','/')
         Comparable-Read '4.3-office' @('read-document',$relative) {
-            param($d) Require ((ConvertTo-Json $d -Depth 100 -Compress).Contains($relative)) 'The Office/PDF reply lacks its original file location.'
+            param($d) Require ((ConvertTo-Json $d -Depth 100 -Compress).Contains($relative)) 'The Office reply lacks its original file location.'
         } | Out-Null
-    } else { Record-Conditional '4.3-office' 'The selected corpus contains no Office or PDF source.' }
+    } else { Record-Conditional '4.3-office' 'The selected corpus contains no supported Office source.' }
     Comparable-Read '4.3-outline' @('outline',$source.path) {
         param($d)
         $members = @(Read-PublishedMembers $d)
@@ -1294,7 +1224,7 @@ function Read-Munarium {
             param($d) Require ($d.Count -gt 0 -and !$d.error) 'No native evidence body.'
         } | Out-Null
     }
-    foreach ($mode in 'lexical','vector','hybrid') {
+    foreach ($mode in 'lexical') {
         Comparable-Read "4.5-$mode" @('search',$cases.search[0].query,'--mode',$mode,'--limit','8') {
             param($d)
             Require-Search $d $false $mode | Out-Null
@@ -1304,37 +1234,11 @@ function Read-Munarium {
         param($d) Require-Search $d $true 'lexical' | Out-Null
     } $SearchDeadlineSeconds | Out-Null
     if ($ReadOnly) {
-        Skip-Step '4.6' 'The scoring settings transition requires a writable run.'
         Skip-Step '4.7' 'The second index and index set require a writable run.'
     } else {
-        Invoke-SuiteGroup '4.6' { Compare-ScoringOrders }
         Invoke-SuiteGroup '4.7' { Review-IndexSet }
     }
     Invoke-SuiteGroup '4.8' { Read-Parity }
-}
-
-function Compare-ScoringOrders {
-    $initial = Air '4.6-initial' @('scoring','status')
-    Need-Pass $initial
-    $changed = $false
-    try {
-        Need-Pass (Air '4.6-enable' @('scoring','on') $empty { param($d) Check-ScoringSettings $d $true })
-        $changed = $true
-        Search-Cases '4.6-on' 'on'
-        $health = Air '4.6-inference-instance' @('service','health') $empty { param($d) Check-Health $d }
-        Need-Pass $health
-        $image = if ($WhatIf) { '<verified service>' } else { Join-Path (Split-Path (Split-Path $cli)) 'service/airksvc.exe' }
-        Need-Pass (Run-Native '4.6-loaded-modules' (Get-Process -Id $PID).Path @('-NoProfile','-File',$probeScript,'-Probe','modules',
-            '-Location',$image,'-ExpectedSid',$sid,'-ServiceProcessId',[string]$health.data.observation.process_id,
-            '-ImageSha256',[string]$health.data.observation.executable_sha256) $empty)
-        Air '4.6-loaded-status' @('scoring','status') $empty { param($d) Check-Scoring $d } | Out-Null
-        Need-Pass (Air '4.6-disable' @('scoring','off') $empty { param($d) Check-ScoringSettings $d $false })
-        Search-Cases '4.6-off' 'off'
-    } finally {
-        if ($WhatIf -or ($changed -and $initial.data.search_enabled -eq $true -and ($results | Where-Object { $_.id -eq '4.6-disable' -and $_.verdict -eq 'PASS' }))) {
-            Air '4.6-restore' @('scoring','on') $empty { param($d) Check-ScoringSettings $d $true } | Out-Null
-        }
-    }
 }
 
 function Assert-DisposableInstallation([string]$Step) {
@@ -1548,7 +1452,7 @@ function In-Place-Upgrade {
     $readyCheck = {
         param($d)
         Require ($d.files -gt 0 -and $d.discovery_readiness.state -eq 'ready' -and
-            $d.semantic_readiness.state -eq 'ready' -and $d.publication) 'The existing munarium publication is not ready.'
+            $d.publication) 'The existing munarium publication is not ready.'
     }
     Capture-UpgradeCatalog '10-before-library' -UpgradeBaseline
     $beforeIndex = Air '10-before-index' @('index','status') $repo $readyCheck

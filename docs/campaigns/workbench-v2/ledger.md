@@ -7925,7 +7925,7 @@ under `iokaio/airk`, the numeric value for
 `AIRK_MODEL_BUILD_INPUT_ASSET_ID` is the uploaded asset's API
 `id` from the release's assets list. No matching ID exists in the observed
 inventory. Manual runs can supply the same ID as `model_inputs_asset_id`.
-[Bundle and acquisition owner](../../../scripts/model-build-inputs.py)
+[Bundle and acquisition owner](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/scripts/model-build-inputs.py)
 
 With both inputs empty, acquisition exits before a download with
 `Authenticated official build-input asset ID is required`. This blocks fresh

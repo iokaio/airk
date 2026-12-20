@@ -652,7 +652,9 @@ mod tests {
             prepare: true,
             incarnation: key.namespace,
             settings: project,
-            configuration: ProjectConfiguration::Vectors { enabled: true },
+            configuration: ProjectConfiguration::Detail {
+                level: airk_core::extraction::IndexDetail::Balanced,
+            },
         };
         let job = registry.enqueue_configuration(project, nonce(3), &key, &request, digest(4))?;
         registry.claim_job(&lease)?;

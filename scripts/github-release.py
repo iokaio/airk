@@ -132,9 +132,6 @@ def verify_native(directory, target, commit, version, signed, *, tree=None):
                 "airk-install.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
     bundle_files = builder.macos_bundle_files(version) if os_name == "macos" else {}
     required.update(bundle_files)
-    policy = builder.load_script("model-policy")
-    policy.verify_embedded(receipt["embedded_models"])
-    policy.verify_model_smoke(receipt["embedded_model_smoke"])
     bundle_signatures = {"AIRK.app/Contents/_CodeSignature/CodeResources", "AIRK.app/Contents/CodeResources"} if bundle_files else set()
     if signed:
         required.update(bundle_signatures)
@@ -164,8 +161,7 @@ def verify_native(directory, target, commit, version, signed, *, tree=None):
         if (install.get("files") != {name: value for name, value in payload.items() if name != "airk-install.json"}
                 or receipt.get("install_manifest_sha256") != payload["airk-install.json"]
                 or build.get("schema") != receipts.BUILD_RECEIPT or build.get("runtime") != pair
-                or build.get("source") != receipt.get("source")
-                or build.get("embedded_model_smoke") != receipt["embedded_model_smoke"]):
+                or build.get("source") != receipt.get("source")):
             raise ValueError("Native pair build/installer identities differ")
         try:
             receipts.validate_build_receipt(build)

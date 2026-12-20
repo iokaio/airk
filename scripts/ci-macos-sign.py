@@ -194,21 +194,21 @@ def qualify_signed_runtime(output, paired, target):
     files, _ = package.validate_runtime(runtime, version, target, builder.source_identity())
     if split:
         return qualify_signed_pair(output, runtime, version, target, package, builder, files)
-    report = {"schema": "airk-macos-post-sign-validation/1", "target": target, "version": version,
+    report = {"schema": "airk-macos-post-sign-validation/2", "target": target, "version": version,
               "install_manifest_sha256": package.sha256(runtime / "airk-install.json"),
               "executable_sha256": files["AIRK.app/Contents/MacOS/airk"],
-              "scope": "signed embedded-model and owned private installation; GUI approval and agent trust are separate",
+              "scope": "signed model-free runtime and owned private installation; GUI approval and agent trust are separate",
               "stages": []}
     receipt = output / "post-sign-validation.json"
     def save():
         receipt.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     save()
-    stage = "signed_embedded_model"
+    stage = "signed_runtime_self_test"
     try:
-        # Uses the same numerical/profile contract as the original build probe,
+        # Exercises the same runtime self-test as the original build probe,
         # now executing the signed CFBundleExecutable in its sealed app.
-        report["model_smoke"] = builder.verify_model_smoke(runtime, "macos", version)
-        report["stages"].append("signed_embedded_model_passed")
+        builder.verify_runtime_self_test(runtime, "macos", version)
+        report["stages"].append("signed_runtime_self_test_passed")
         save()
         stage = "signed_private_installation"
         environment = {key: value for key, value in os.environ.items() if key not in SECRET_NAMES}
@@ -240,24 +240,24 @@ def qualify_signed_runtime(output, paired, target):
 
 
 def qualify_signed_pair(output, runtime, version, target, package, builder, files):
-    """Split pair (schema 4): execute the signed service image's embedded-model probe and the
+    """Split pair (schema 4): execute the signed service image's runtime self-test and the
     nested signed airk client's --version inside the sealed app. Installation belongs to the setup
     role through the installer (Install AIRK.command); check-service-install.py still drives the
     pre-split `airk` user commands (ci.yml harness row), so it is not run on a split pair here."""
     cli = "AIRK.app/Contents/MacOS/airk"
-    report = {"schema": "airk-macos-post-sign-validation/1", "target": target, "version": version,
+    report = {"schema": "airk-macos-post-sign-validation/2", "target": target, "version": version,
               "install_manifest_sha256": package.sha256(runtime / "airk-install.json"),
               "executable_sha256": files["AIRK.app/Contents/MacOS/airksvc"], "airkctl_sha256": files[cli],
-              "scope": "signed embedded-model and nested airk execution; installation, GUI approval and agent trust are separate",
+              "scope": "signed model-free runtime and nested airk execution; installation, GUI approval and agent trust are separate",
               "stages": []}
     receipt = output / "post-sign-validation.json"
     def save():
         receipt.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     save()
-    stage = "signed_embedded_model"
+    stage = "signed_runtime_self_test"
     try:
-        report["model_smoke"] = builder.verify_model_smoke(runtime, "macos", version)
-        report["stages"].append("signed_embedded_model_passed")
+        builder.verify_runtime_self_test(runtime, "macos", version)
+        report["stages"].append("signed_runtime_self_test_passed")
         save()
         stage = "signed_airkctl_version"
         environment = {key: value for key, value in os.environ.items() if key not in SECRET_NAMES}

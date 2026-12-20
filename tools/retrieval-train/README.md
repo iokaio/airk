@@ -1,13 +1,6 @@
-# Developer model preparation and evaluation
+# Developer retrieval research
 
-AIRK loads its two embedded CPU models in the native service. To prepare or
-verify their offline cache, use [the checkpoint converter](../../scripts/indexing-plan/README.md#offline-model-cache).
-Run the MiniLM numerical panel with the retrieval crate's
-`minilm_fidelity_against_all_frozen_windows_vectors` Nextest case and the
-verified cache in `AIRK_BUNDLED_MODEL_DIR`. The independent reference files
-and their original hashes are in `fixtures/inference-reference`.
-For one gte CPU measurement run `python -B tools/retrieval-train/resource_probe.py --service <airksvc>`.
-The service emits its own timing receipt.
+These tools prepare independently licensed research inputs and analyze retained studies. Trim builds use lexical retrieval with no model cache.
 
 The remaining developer tools prepare source data and grade retained studies.
 Original observations and weights stay under `artifacts/`. The 24 questions in
@@ -49,16 +42,9 @@ The following tools preserve the development corpus and its evaluation procedure
 - `split_model_assets.py` creates private ordered parts no larger than1GiB and
   verifies their complete logical digest. It emits developer evidence, not a
   handwritten native download schema, and never hosts or uploads payloads.
-- `aggregate_native_retrieval.py` requires all six complete native family
-  receipts, the same frozen 205 questions, model identities, source closure and
-  query budget before human grading. It preserves original raw fields and
-  artifact identities. Legacy retrospective source bindings remain explicitly
-  retrospective; they never manufacture a before-run source seal.
 - `audit_sources.py` checks the complete licensed source roster and hashes twice
   with actual UTC observations. Its requested phase label does not establish
-  timing relative to a different process. `grade_native_retrieval.py` grades
-  actual returned byte ranges against original alternatives, never whole-paper
-  membership or unions of different human alternatives.
+  timing relative to a different process.
 - `goal_summary.py` accounts for all fixed-population trials and reports both
   paired controls. The primary turns gate uses the baseline selected only by
   baseline completion, then its own completed-task turns, then the frozen

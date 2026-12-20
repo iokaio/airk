@@ -133,7 +133,7 @@ No new crate is proposed. Add owned modules and narrow facades inside existing c
 | Owner | Responsibility | Source to inspect before implementation |
 | --- | --- | --- |
 | `airk-core` | Cross-owner task, advice, profile/status and configuration contracts only | [Workbench](../../../../crates/airk-core/src/workbench.rs), [service](../../../../crates/airk-core/src/service.rs) |
-| `airk-retrieval` | Catalog, tokenization, native scoring, feature recipes and calibration primitives | [model catalog](../../../../crates/airk-retrieval/src/model_catalog.rs), [model assets](../../../../crates/airk-retrieval/src/model.rs), `compute scope` |
+| `airk-retrieval` | Catalog, tokenization, native scoring, feature recipes and calibration primitives | [model catalog](../../../../crates/airk-retrieval/src/model_catalog.rs), [model assets](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/model.rs), `compute scope` |
 | `airk-kernel` | Collection eligibility, bounded reads, proposal preparation and selection | [Workbench](../../../../crates/airk-kernel/src/workbench.rs), including `parse_text` |
 | `airk-cli` | Service inference lifecycle, admission, provisioning, drain and management | `service inference`, `inference owner`, `completion ledger` |
 | `airk-store` | Ownership-checked persistence, quotas and cleanup | [store filesystem contract](../../../../crates/airk-store/src/store_fs/CONTRACT.md); define state ownership before records |

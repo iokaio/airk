@@ -19,25 +19,18 @@ Refuses { Get-DisposableProgram (Join-Path $pointer.program 'bin/airk.exe') $id 
 $version = @{installation=@{pair='exact';install_id=$id}}
 Assert-DisposableVersion $version $id
 Refuses { Assert-DisposableVersion $version ('c' * 32) } 'disposable_install_id_mismatch'
-foreach ($name in 'Integrated','AgentTurn','Extension','Browser','KeepData') {
+foreach ($name in 'Integrated','Extension','Browser','KeepData') {
     $params = (Get-Command (Join-Path $PSScriptRoot "Invoke-${name}Suite.ps1")).Parameters
     foreach ($key in 'Airk','DisposableInstallId') {
         if (!$params[$key].Attributes.Mandatory) { throw "Missing mandatory $key in $name" }
     }
 }
-$receiptFixture = Join-Path $PSScriptRoot '../../fixtures/split/receipts/build_receipt_3.json'
-$d = (Get-Content -LiteralPath $receiptFixture -Raw | ConvertFrom-Json -AsHashtable).base.embedded_model_smoke
-function Smoke([int]$ExitCode=0) { Assert-ModelSmoke @{stdout=($d | ConvertTo-Json -Depth 5 -Compress); exit_code=$ExitCode} }
-Smoke
-Refuses { Smoke 1 } 'model_smoke_failed'
-$d.scorer.logit = 'NaN'
-Refuses { Smoke } 'model_smoke_failed'
-Write-Host 'Disposable binding and installed model smoke controls passed.'
+Write-Host 'Disposable binding controls passed.'
 
 Assert-CpuProcessBinding 'fixture' 23
 Refuses { Assert-CpuProcessBinding 'fixture' $null } 'installed_process_binding_missing'
 Refuses { Assert-CpuProcessBinding '' 23 } 'installed_process_binding_missing'
-$cpu = @('1.8-modules','1.9-gte','1.10-minilm' | ForEach-Object { @{id=$_; verdict='PASS'} })
+$cpu = @('1.8-modules','1.9-runtime-self-test' | ForEach-Object { @{id=$_; verdict='PASS'} })
 Assert-SelectedCpuResults $cpu
 foreach ($row in $cpu) {
     $row.verdict = 'SKIPPED'

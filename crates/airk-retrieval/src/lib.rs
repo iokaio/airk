@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local persistent candidate engines and bounded evidence responses.
 pub mod bounded;
-pub mod embedding_batch;
 pub mod embedding_worker;
 pub mod intent;
 #[cfg(test)]
 mod macho_identity;
-pub mod model;
 pub mod model_catalog;
-pub mod remote_model;
-pub mod vector;
-pub mod vector_units;
 use airk_core::{Citation, Hit, SearchQuery, SearchResponse, Snapshot};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};

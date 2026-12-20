@@ -19,6 +19,7 @@ if ([string]::IsNullOrWhiteSpace($Edge) -or [IO.Path]::GetFileName($Edge) -ne 'm
     throw 'Name the browser explicitly with -Edge <path to msedge.exe>.'
 }
 $cases = @('4.9'; (1..13 | ForEach-Object { "5.$_" }); (1..14 | ForEach-Object { "6.$_" }))
+$cases = @($cases | Where-Object { $_ -notin '5.5','6.5','6.7' })
 if ($PSBoundParameters.ContainsKey('Case')) {
     if (!$Case.Count) { throw 'empty_case_selection: select at least one browser case.' }
     foreach ($id in $Case) {

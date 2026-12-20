@@ -77,7 +77,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         p1, p2 = self.context_patches(runtime, native, compiler)
         with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
                 patch.object(windows, "compile_installer", side_effect=compile), \
-                patch.object(windows, "verify_compiled_model"):
+                patch.object(windows, "verify_compiled_payload"):
             windows.build(output)
         return output, runtime, native, compiler
 
@@ -259,7 +259,7 @@ class WindowsInstallerContracts(unittest.TestCase):
                 stream.write(b" fictional outer signature")
             p1, p2 = self.context_patches(runtime, native, compiler)
             with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
-                    patch.object(windows, "verify_compiled_model") as verify:
+                    patch.object(windows, "verify_compiled_payload") as verify:
                 windows.record(output)
             self.assertEqual(verify.call_args.kwargs["expected"], context["layout_files"])
             receipt = json.loads((output / "publish/installer.json").read_text())
@@ -382,11 +382,11 @@ class WindowsInstallerContracts(unittest.TestCase):
         for label, target in (("Windows or Mac", "${{ matrix.target }}"),
                               ("Linux", "x86_64-unknown-linux-gnu")):
             with self.subTest(target=target):
-                start = workflow.index(f"- name: Verify the built-in gte scorer in the packaged {label} runtime")
+                start = workflow.index(f"- name: Verify cold client startup on the packaged {label} runtime")
                 end = workflow.index("- name: Retain the same-run", start)
                 step = workflow[start:end]
                 self.assertIn("if: ${{ needs.preflight.outputs.portable == 'true' }}", step)
-                self.assertIn(f"run: python -B scripts/package-workbench-model.py --verify-portable-runtime artifacts/portable/{target}/stage", step)
+                self.assertIn(f"run: python -B scripts/check-service-clients.py --runtime-dir artifacts/portable/{target}/stage/runtime --cold-clients-only --preserve-pair-metadata", step)
                 self.assertIn(f"--output artifacts/portable/{target}", workflow[:start])
 
 
@@ -507,11 +507,11 @@ class SplitWindowsInstaller(unittest.TestCase):
                           patch.object(windows.subprocess, "run", side_effect=extract),
                           patch.object(windows, "verify_compiled_build") as observe):
                         if mutation == "none":
-                            windows.verify_compiled_model(artifact, iscc, "1.9.0", expected=expected)
+                            windows.verify_compiled_payload(artifact, iscc, "1.9.0", expected=expected)
                             observe.assert_called_once()
                         else:
                             with self.assertRaisesRegex(ValueError, "inventory differs"):
-                                windows.verify_compiled_model(artifact, iscc, "1.9.0", expected=expected)
+                                windows.verify_compiled_payload(artifact, iscc, "1.9.0", expected=expected)
                             observe.assert_not_called()
                     verified_extractor.assert_called_once_with(
                         base / "innounp.exe", windows.inno.EXTRACTOR_BYTES, windows.inno.EXTRACTOR_SHA256)
@@ -558,12 +558,12 @@ class SplitWindowsInstaller(unittest.TestCase):
                     with patch.object(windows.inno, "read_exact"), patch.object(windows.subprocess, "run", side_effect=run):
                         if mutation == "lost_receipt":
                             with self.assertRaisesRegex(ValueError, "inventory differs"):
-                                windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                                windows.verify_compiled_payload(artifact, iscc, "1.8.24", expected=expected)
                         elif mutation:
                             with self.assertRaisesRegex(ValueError, "service build health differs"):
-                                windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                                windows.verify_compiled_payload(artifact, iscc, "1.8.24", expected=expected)
                         else:
-                            windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                            windows.verify_compiled_payload(artifact, iscc, "1.8.24", expected=expected)
 
     @unittest.skipUnless(os.environ.get("AIRK_TEST_ISCC"), "reviewed Inno compiler fixture is unavailable")
     def test_real_iss_compiles_and_extracts_the_sealed_service_payload(self):
@@ -585,7 +585,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with patch.object(windows, "verify_compiled_build") as observe:
-                windows.verify_compiled_model(artifact, iscc, "1.8.213", expected=files)
+                windows.verify_compiled_payload(artifact, iscc, "1.8.213", expected=files)
             observe.assert_called_once()
 
     def test_record_publishes_the_payload_roster_and_refuses_a_changed_layout(self):
@@ -596,7 +596,7 @@ class SplitWindowsInstaller(unittest.TestCase):
                 stream.write(b" fictional outer signature")
             p1, p2 = self.context_patches(runtime, native, compiler)
             with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
-                    patch.object(windows, "verify_compiled_model") as verify:
+                    patch.object(windows, "verify_compiled_payload") as verify:
                 windows.record(output)
             self.assertEqual(verify.call_args.kwargs["expected"], context["layout_files"])
             receipt = json.loads((output / "publish/installer.json").read_text())

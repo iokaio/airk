@@ -656,33 +656,24 @@ def typed_https_read(read, retain, deadline, *, accept_refusal=None):
     return reads.read_envelope(observe, deadline, accept_refusal=accept_refusal)[0]
 
 
-def semantic_body(envelope):
-    if envelope.get("isError") is True or not isinstance(envelope.get("content"),list) or not envelope["content"]:
-        raise RuntimeError("Semantic fixture native read failed")
-    value = json.loads(envelope["content"][0]["text"])
-    if not isinstance(value,dict):
-        raise RuntimeError("Semantic fixture native body is not an object")
-    return value
-
-
-def wait_semantic_job(rpc, accepted, project, kind):
+def wait_fixture_job(rpc, accepted, project, kind):
     job = accepted.get("job",{})
     if (accepted.get("status") != "job" or not re.fullmatch(r"[0-9a-f]{64}",job.get("id",""))
             or job.get("project") != project or job.get("kind") != kind):
-        raise RuntimeError("Old semantic submission did not return its exact job")
+        raise RuntimeError("Old fixture submission did not return its exact job")
     deadline = time.monotonic()+180
     for _ in range(512):
         observed = rpc({"job":{"id":job["id"]}})["job"]
         if any(observed.get(key) != job[key] for key in ("id","project","kind")):
-            raise RuntimeError("Old semantic job observation changed identity")
+            raise RuntimeError("Old fixture job observation changed identity")
         if observed.get("state") in ("succeeded","failed","canceled"):
             if observed["state"] != "succeeded":
-                raise RuntimeError("Old semantic job failed; no resubmission")
+                raise RuntimeError("Old fixture job failed; no resubmission")
             return {"accepted":accepted,"completed":observed}
         if time.monotonic() >= deadline:
             break
         time.sleep(.1)
-    raise RuntimeError("Old semantic job outcome unknown; no resubmission")
+    raise RuntimeError("Old fixture job outcome unknown; no resubmission")
 
 
 def prepare_discarded_job(rpc, project):
@@ -712,156 +703,7 @@ def prepare_discarded_job(rpc, project):
             "request_receipt_before": retained}
 
 
-def semantic_jobs(database, project):
-    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as sql:
-        rows = sql.execute("SELECT id,kind,state,epoch,attempts,outcome FROM service_jobs WHERE project=? AND kind IN ('index','vectors','model_setup','rebuild','reconcile','recover','maintain') ORDER BY seq LIMIT 4097",(project,)).fetchall()
-    if len(rows) > 4096:
-        raise RuntimeError("Semantic maintenance job census exceeds bound")
-    result = []
-    for identifier,kind,state,epoch,attempts,outcome in rows:
-        if outcome is not None and len(outcome) > 2048:
-            raise RuntimeError("Semantic job outcome exceeds native bound")
-        result.append({"id":identifier,"kind":kind,"state":state,"epoch":epoch,"attempts":attempts,
-                       "outcome":json.loads(outcome) if outcome is not None else None})
-    return result
-
-
-def retained_model(control):
-    """Verify the OLD owned extracted set; metadata alone is not model proof."""
-    selected_root = control / "model-files-1.4"
-    if selected_root.is_symlink() or getattr(selected_root.lstat(),"st_file_attributes",0)&0x400:
-        raise RuntimeError("Old model store is redirected")
-    root = selected_root.resolve(strict=True)
-    references = list(root.glob("default-*.json"))
-    if len(references) != 1:
-        raise RuntimeError("Expected one actual old shared default model")
-    def regular(path,limit):
-        metadata = path.lstat()
-        if (path.is_symlink() or not path.is_file() or metadata.st_nlink != 1
-                or getattr(metadata,"st_file_attributes",0)&0x400 or metadata.st_size > limit
-                or not path.resolve(strict=True).is_relative_to(root)):
-            raise RuntimeError("Old model reference is redirected or exceeds bound")
-    regular(references[0],16384)
-    raw = references[0].read_bytes()
-    selected = json.loads(raw)
-    identity = selected.get("shared",{}).get("set","")
-    assets = selected.get("assets", {})
-    known = {"model.json", "tokenizer.json", "LICENSE"}
-    weights = set(assets) - known
-    if (not re.fullmatch(r"[0-9a-f]{64}",identity)
-            or not re.fullmatch(r"[0-9a-f]{64}",selected.get("legacy_identity",""))
-            or not re.fullmatch(r"[0-9a-f]{64}",selected.get("pipeline_digest",""))
-            or not known.issubset(assets) or len(weights) != 1
-            or not re.fullmatch(r"model\.[a-z0-9]{1,16}", next(iter(weights)))):
-        raise RuntimeError("Old semantic model is not a complete shared set")
-    directory = root / "sets" / identity
-    for entry in (root,directory.parent,directory):
-        if entry.is_symlink() or getattr(entry.lstat(),"st_file_attributes",0)&0x400:
-            raise RuntimeError("Old model store is redirected")
-    for name,asset in selected["assets"].items():
-        path = directory / name
-        regular(path,16384 if name == "model.json" else 64*1024*1024)
-        if (type(asset.get("bytes")) is not int or not 0 < asset["bytes"] <= 64*1024*1024
-                or not re.fullmatch(r"[0-9a-f]{64}",asset.get("sha256",""))
-                or path.stat().st_size != asset["bytes"] or digest(path) != asset["sha256"]):
-            raise RuntimeError("Old actual model asset differs from its set")
-    manifest = json.loads((directory / "model.json").read_bytes())
-    expected = Path(__file__).resolve().parents[1] / "fixtures/vector-engine-predecessor/local-manifest.json"
-    if manifest != json.loads(expected.read_bytes()):
-        raise RuntimeError("Old model manifest differs from the retained predecessor")
-    for name, field, size in ((next(iter(weights)), "model_sha256", 45_469_884),
-                              ("tokenizer.json", "tokenizer_sha256", 466_247),
-                              ("LICENSE", "license_sha256", 11_358)):
-        if assets[name]["sha256"] != manifest[field] or assets[name]["bytes"] != size:
-            raise RuntimeError("Old model set assets do not match the approved MiniLM manifest")
-    return {"reference_sha256":hashlib.sha256(raw).hexdigest(), "reference":selected, "manifest":manifest,
-            "profile":"minilm-l6-v2-fp16-v1"}
-
-
-def publication_identity(value, generation=None, collection=None):
-    """Validate token and every expanded identity field without rewriting replies."""
-    if not isinstance(value, dict):
-        raise RuntimeError("Native publication is not an identity object")
-    match = re.fullmatch(r"airk-r1:([0-9a-f]{32}):([1-9][0-9]*):([0-9a-f]{64})", value.get("token", ""))
-    if match is None:
-        raise RuntimeError("Native publication token is malformed")
-    incarnation, number, revision = match.groups()
-    number = int(number)
-    if number > 2**64-1 or (generation is not None and (type(generation) is not int or generation != number)):
-        raise RuntimeError("Native publication generation changed")
-    for field, expected in (("incarnation",incarnation),("generation",number),("revision",revision)):
-        if field in value and (value[field] != expected or (field == "generation" and type(value[field]) is not int)):
-            raise RuntimeError("Expanded native publication differs from its token")
-    if "collection" in value and (not isinstance(value["collection"],str) or not value["collection"]
-            or (collection is not None and value["collection"] != collection)):
-        raise RuntimeError("Native publication collection changed")
-    return {"token":value["token"],"incarnation":incarnation,"generation":number,"revision":revision}
-
-
-def semantic_identity(status, model, queries):
-    ready = status.get("semantic_readiness",{})
-    if (ready.get("state") != "ready" or ready.get("completed_artifacts") != 1
-            or ready.get("selected_artifacts") != 1 or status.get("indexed_vectors",0) < 1
-            or not isinstance(status.get("publication"),dict)):
-        raise RuntimeError("Actual retained semantic publication is incomplete or changed pipeline")
-    # Scoped status intentionally summarizes readiness without exposing the
-    # collection pipeline. Qualify that identity through both actual full-source
-    # semantic reads, not a field invented in the scoped status response.
-    if set(queries) != {"vector", "hybrid"}:
-        raise RuntimeError("Retained semantic identity requires both actual query proofs")
-    pipeline = model["reference"]["pipeline_digest"]
-    published = publication_identity(status["publication"],status["generation"],status.get("collection"))
-    selections = []
-    for mode, query in queries.items():
-        semantic = query.get("semantic_readiness", {})
-        execution = query.get("execution", {})
-        if (publication_identity(query.get("publication"),query.get("generation"),status.get("collection")) != published or query.get("generation") != status["generation"]
-                or semantic.get("state") != "ready" or semantic.get("pipeline_digest") != pipeline
-                or semantic.get("selected_artifacts") != 1 or semantic.get("completed_artifacts") != 1
-                or execution.get("requested_mode") != mode or execution.get("served_mode") != mode
-                or execution.get("incomplete") is not False
-                or not re.fullmatch(r"[0-9a-f]{64}", semantic.get("selection_digest", ""))):
-            raise RuntimeError("Actual semantic query proof differs from the retained publication or pipeline")
-        selections.append(semantic["selection_digest"])
-    if selections[0] != selections[1] or ("pipeline_digest" in ready and ready["pipeline_digest"] != pipeline) or ("selection_digest" in ready and ready["selection_digest"] != selections[0]):
-        raise RuntimeError("Retained semantic status/query identity differs")
-    return {"publication":published,"generation":status["generation"],"indexed_vectors":status["indexed_vectors"],
-            "pipeline_digest":pipeline,"selection_digest":selections[0],"identity_provenance":"actual_vector_and_hybrid_publication_reads",
-            "legacy_model_identity":model["reference"]["legacy_identity"],"model_profile":model["profile"]}
-
-
-def assert_semantic_query(body, mode, publication, pipeline, original):
-    execution = body.get("execution",{})
-    if (execution.get("requested_mode") != mode or execution.get("served_mode") != mode
-            or execution.get("incomplete") is not False
-            or publication_identity(body.get("publication"),body.get("generation"),body.get("collection")) != publication_identity(publication)
-            or body.get("semantic_readiness",{}).get("pipeline_digest") != pipeline):
-        raise RuntimeError("Semantic query omitted the requested vector work or retained identity")
-    if not any(hit.get("citation",{}).get("path") == "README.md"
-               and hit["citation"].get("content_hash") == hashlib.sha256(original).hexdigest()
-               and original.decode().strip() in hit.get("text","") for hit in body.get("hits",[])):
-        raise RuntimeError("Semantic query lost exact retained source coordinates/hash/text")
-
-
-def previous_engine_refusal(envelope, collection, revision):
-    if envelope.get("isError") is not True:
-        return False
-    body = envelope.get("structuredContent") or {}
-    error = body.get("error") or {}
-    if error.get("code") != "vector_engine_reindex_required":
-        return False
-    content = envelope.get("content")
-    if (not isinstance(content, list) or len(content) != 1 or content[0].get("type") != "text"
-            or json.loads(content[0]["text"]) != body or error.get("collection") != collection
-            or error.get("indexed_revision") != revision
-            or error.get("expected_engine") != "candle-cpu" or error.get("action") != "reindex"
-            or error.get("recorded_engine") == "candle-cpu" or error.get("retryable") is not False
-            or error.get("message") != "This index was built with a previous vector engine. Open Management and reindex it to search again."):
-        raise RuntimeError("Previous-engine refusal lost its indexed revision or Management action")
-    return True
-
-
-def verify_https_reconnect(invoke, binary, install, control, root, project, selected, configuration_receipt, original, semantic_before=None, command=None):
+def verify_https_reconnect(invoke, binary, install, control, root, project, selected, configuration_receipt, original, command=None):
     """Reconnect through the tokenless native endpoint and exact retained Index."""
     spec = importlib.util.spec_from_file_location("upgrade_http_fixture", Path(__file__).with_name("http_fixture.py"))
     transport = importlib.util.module_from_spec(spec); spec.loader.exec_module(transport)
@@ -918,87 +760,6 @@ def verify_https_reconnect(invoke, binary, install, control, root, project, sele
         def attempt(route, value):
             evidence["read_attempts"].append({"transport":route,"result":value})
             evidence_file.write_text(json.dumps(evidence,indent=2)+"\n",encoding="utf-8")
-        semantic_after = None
-        if semantic_before is not None:
-            if command is None:
-                raise RuntimeError("Semantic upgrade requires the actual CLI transport")
-            cli_scope = ["--service-runtime-dir", str(control)]
-            semantic_after = {"queries":{},"attempts":[]}
-            def semantic_read(route, tool, arguments, until):
-                remaining = until-time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("Retained semantic read deadline exhausted")
-                network.connection.timeout = remaining
-                if network.connection.sock is not None:
-                    network.connection.sock.settimeout(remaining)
-                if route == "cli":
-                    reply = command(binary,*cli_scope,"tools","call","airk_"+tool,"--index",index,"--args",json.dumps(arguments),timeout=remaining)
-                    if reply.returncode not in (0,1):
-                        raise RuntimeError("Current semantic CLI transport failed")
-                    return json.loads(reply.stdout)
-                if route == "json_api":
-                    return network.api_read(tool,arguments)
-                network.send({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":tool,"arguments":arguments}})
-                return network.receive(10)["result"]
-            def actual_read(route,tool,arguments,accept_refusal=None):
-                def retain_attempt(value):
-                    semantic_after["attempts"].append({"transport":route,"tool":tool,"arguments":arguments,"result":value})
-                    retain("semantic",semantic_after)
-                return typed_https_read(lambda until:semantic_read(route,tool,arguments,until),retain_attempt,time.monotonic()+125,accept_refusal=accept_refusal)
-            old_identity = semantic_before["identity"]
-            previous_revision = old_identity["publication"]["token"]
-            collection = project["collection"]
-            before_jobs = semantic_before["jobs"]
-            database = control / "service-1.4.sqlite3"
-            def refusal(envelope):
-                return previous_engine_refusal(envelope, collection, previous_revision)
-            for mode, before in semantic_before["queries"].items():
-                results = {route:actual_read(route, "search", before["arguments"], refusal)
-                           for route in ("mcp", "json_api", "cli")}
-                if (not all(refusal(value) for value in results.values()) or
-                        any(transport.parity_envelope(value) != transport.parity_envelope(results["mcp"])
-                            for value in results.values())):
-                    raise RuntimeError("A previous-engine read omitted the canonical reindex refusal")
-                semantic_after.setdefault("refusals", {})[mode] = results
-            if semantic_jobs(database, project["binding"]) != before_jobs:
-                raise RuntimeError("Upgrade or refused reads changed predecessor jobs before explicit reindex")
-            retain("semantic", semantic_after)
-            registry = registry_fixture_client(invoke, binary, control)
-            epoch = registry("request_epoch")
-            request = {"project":project["binding"], "kind":"rebuild", "caller":uuid.uuid4().hex,
-                       "key":{"namespace":epoch["namespace"], "epoch":epoch["epoch"], "nonce":uuid.uuid4().hex}}
-            rebuild = wait_semantic_job(registry, registry({"enqueue":request}), project["binding"], "rebuild")
-            semantic_after["explicit_reindex"] = rebuild
-            status = semantic_body(actual_read("mcp", "status", {"response_mode":"full"}))
-            published = publication_identity(status["publication"], status["generation"], collection)
-            if published["incarnation"] == old_identity["publication"]["incarnation"]:
-                raise RuntimeError("Explicit reindex kept the previous-engine incarnation")
-            captured = Path(__file__).resolve().parents[1] / "fixtures/models/native-smoke-observations.json"
-            pipeline = json.loads(captured.read_bytes())["observation"]["pipeline_digest"]
-            for mode, before in semantic_before["queries"].items():
-                results = {route:actual_read(route,"search",before["arguments"]) for route in ("mcp","json_api","cli")}
-                if any(transport.parity_envelope(value) != transport.parity_envelope(results["mcp"]) for value in results.values()):
-                    raise RuntimeError("Reindexed semantic CLI/HTTPS full-envelope parity differs")
-                assert_semantic_query(semantic_body(results["mcp"]), mode, published, pipeline, original)
-                semantic_after["queries"][mode] = results
-            semantic_after["publication"] = published
-            semantic_after["pipeline_digest"] = pipeline
-            provider = invoke(binary,"service","rpc","--runtime-dir",control,"--stdin",input=json.dumps("embedding_status"))
-            observation = provider.get("provider",{})
-            if (provider.get("status") != "embedding_status" or provider.get("available") is not True
-                    or provider.get("process_id") is not None or observation.get("kind") != "in_process"
-                    or type(provider.get("loads")) is not int or provider["loads"] < 1
-                    or type(observation.get("admitted_high_water")) is not int or observation["admitted_high_water"] < 1
-                    or observation.get("provider",{}).get("service_instance") != health["instance"]
-                    or not re.fullmatch(r"[0-9a-f]{64}",observation.get("provider",{}).get("approved_execution_sha256",""))):
-                raise RuntimeError("Retained semantic queries did not use the actual native in-process provider")
-            semantic_after["provider"] = provider
-            semantic_after["jobs"] = semantic_jobs(control / "service-1.4.sqlite3",project["binding"])
-            new_jobs = [job for job in semantic_after["jobs"] if job not in before_jobs]
-            if ([job["id"] for job in new_jobs] != [rebuild["completed"]["id"]]
-                    or [job for job in semantic_after["jobs"] if job in before_jobs] != before_jobs):
-                raise RuntimeError("Reindex changed other jobs or accepted duplicate work")
-            retain("semantic",semantic_after)
         deadline = time.monotonic()+125
         mcp = typed_https_read(lambda until:read("mcp",until),lambda value:attempt("mcp",value),deadline)
         retain("mcp", mcp)
@@ -1019,7 +780,7 @@ def verify_https_reconnect(invoke, binary, install, control, root, project, sele
             raise RuntimeError("Upgraded HTTPS connection did not read the exact retained source revision")
         return {"transport": "https", "read_scope": scope,
                 "endpoint": endpoint, "mcp": mcp, "json_api": api,
-                "same_original_source": True, "complete_mcp_api_parity": True,"retained_semantic":semantic_after}
+                "same_original_source": True, "complete_mcp_api_parity": True}
     finally:
         network.close()
 
@@ -1330,15 +1091,15 @@ def run_clean_break(args, new, old):
             scope = ["--service-runtime-dir", str(old_control), "--service-project", registration["binding"],
                 "--root", registration["root"], "--data-dir", registration["data_root"], "--collection", collection]
             accepted = invoke(old_binary, *scope, "configure", "--stdin", input=json.dumps({"operation": "vectors", "enabled": False}))
-            configured = wait_semantic_job(old_rpc, accepted, registration["binding"], "configure")
+            configured = wait_fixture_job(old_rpc, accepted, registration["binding"], "configure")
             accepted = invoke(old_binary, *scope, "index")
-            indexed = wait_semantic_job(old_rpc, accepted, registration["binding"], "index")
+            indexed = wait_fixture_job(old_rpc, accepted, registration["binding"], "index")
             watched = old_rpc({"configure_watch": {"project": registration["binding"], "enabled": position == 1}})
             watch = old_rpc({"watch": {"project": registration["binding"]}})
             if watch.get("status") != "watch" or watch.get("observation", {}).get("enabled") is not (position == 1):
                 raise RuntimeError("Predecessor did not retain the explicit watch preference")
             item = {"registration": registration, "selection": selection, "sources": {}, "paused": position == 1,
-                "watch": position == 1, "vectors": False, "source_file": str(source / "README.md"),
+                "watch": position == 1, "source_file": str(source / "README.md"),
                 "source_sha256": hashlib.sha256(original).hexdigest(), "source_text": original.decode(),
                 "configured": configured, "indexed_job": indexed["completed"], "watch_observation": watch,
                 "configure_watch": watched}
@@ -1571,9 +1332,8 @@ def run_clean_break(args, new, old):
                 inspection = new_rpc({"inspection": {"project": row["replacement"]["binding"]}})
                 snapshot = (inspection.get("observation") or {}).get("snapshot", {})
                 if (inspection.get("status") != "inspection" or inspection.get("project") != row["replacement"]["binding"]
-                        or snapshot.get("project") != row["replacement"]["binding"]
-                        or snapshot.get("vectors_enabled") is not fixture["vectors"]):
-                    raise RuntimeError("Clean-break replacement did not preserve the supported vector opt-out")
+                        or snapshot.get("project") != row["replacement"]["binding"]):
+                    raise RuntimeError("Clean-break replacement did not expose the rebuilt index identity")
                 selection, reviewed = fresh_clean_break_selection(new_rpc, row["replacement"])
                 connection_root = root / ("connection-"+row["replacement"]["binding"][:12])
                 connection_root.mkdir()
@@ -1650,19 +1410,16 @@ def main():
                         help="Indexed is a positive explicit old-fixture Index; registered-unindexed retains the original fail-closed recovery case")
     parser.add_argument("--fixture-setup", choices=("legacy", "reviewed"), default="legacy",
                         help="Legacy retains historical registration coverage; reviewed explicitly creates a current catalog Index, membership and grant")
-    parser.add_argument("--semantic-old",action="store_true",help="Explicitly set up the actual old pinned MiniLM model/vectors, then prove retained vector/hybrid reads after upgrade")
     parser.add_argument("--clean-break", action="store_true",
                         help="Qualify a forced pre-1.8.16 reset with multiple rebuilt indexes and complete owned cleanup")
     args = parser.parse_args()
     if args.fixture_setup == "reviewed" and args.source_state != "indexed":
         parser.error("Reviewed setup is only supported for the positive indexed upgrade fixture")
-    if args.semantic_old and args.source_state != "indexed":
-        parser.error("Semantic predecessor qualification requires an explicitly indexed old fixture")
     if args.replacement and not args.clean_break:
         parser.error("--replacement applies only to the clean-break fixture")
     if args.retained_runtime and not args.clean_break:
         parser.error("--retained-runtime applies only to the clean-break fixture")
-    if args.clean_break and (args.source_state != "indexed" or args.semantic_old):
+    if args.clean_break and (args.source_state != "indexed"):
         parser.error("Clean-break qualification requires the indexed fixture without the retained-semantic campaign")
     if sys.platform not in ("win32","linux","darwin"):
         raise RuntimeError("Upgrade fixture supports Windows/Linux retirement or native Darwin graceful upgrade")
@@ -1692,7 +1449,7 @@ def main():
     if args.clean_break and not boundary:
         parser.error("Clean-break fixture requires a verified pre-1.8.16 predecessor")
     if boundary:
-        if args.source_state != "indexed" or args.semantic_old:
+        if args.source_state != "indexed":
             parser.error("Pre-1.8.16 resets require the clean-break fixture; retained-state assertions no longer apply")
         return run_clean_break(args, new, old)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1732,7 +1489,6 @@ def main():
     old_execution_digest = digest(old_binary)
     primary_error = None
     receipt = {"passed": False, "candidate_pair_fixture": candidate_provenance, "source_state": args.source_state, "fixture_setup": args.fixture_setup, "fixture_root": str(root),
-               "semantic_old_requested":args.semantic_old,
                "retirement_mode":"native_darwin_exact_image" if sys.platform == "darwin" else "native_retirement_with_held_process_observations",
                "qualification_scope": "explicit old-index positive upgrade" if args.source_state == "indexed"
                    else "registered never-indexed recovery observation; not positive upgrade qualification"}
@@ -1756,15 +1512,7 @@ def main():
             response = old_rpc({"register": {"project": project}})
             if response.get("status") != "registered" or response["project"]["registration"] != project:
                 raise RuntimeError("Old fixture registration differs: " + json.dumps(response))
-        semantic_before = None
         owner_scope = ["--service-runtime-dir",str(control),"--service-project",project["binding"],"--root",project["root"],"--data-dir",project["data_root"],"--collection",project["collection"]]
-        if args.semantic_old:
-            semantic_before = {"explicit_jobs":{},"queries":{},"attempts":[]}
-            receipt["semantic_before"] = semantic_before
-            accepted = invoke(old_binary,*owner_scope,"setup-model")
-            semantic_before["explicit_jobs"]["model_setup"] = wait_semantic_job(old_rpc,accepted,project["binding"],"model_setup")
-            accepted = invoke(old_binary,*owner_scope,"configure","--stdin",input=json.dumps({"operation":"vectors","enabled":True}))
-            semantic_before["explicit_jobs"]["configure_vectors"] = wait_semantic_job(old_rpc,accepted,project["binding"],"configure")
         if args.source_state == "indexed":
             # This is an explicit action on the OLD fictional fixture, never a
             # migration assumption or inferred grant/configuration for missing state.
@@ -1786,53 +1534,6 @@ def main():
                     raise RuntimeError("Explicit old fixture Index deadline exhausted; no resubmission")
                 time.sleep(0.05)
             receipt["explicit_old_index_job"] = observed
-        if args.semantic_old:
-            semantic_before["explicit_jobs"]["index"] = {"accepted":accepted,"completed":observed}
-            epoch = old_rpc("request_epoch")
-            accepted = old_rpc({"enqueue":{"project":project["binding"],"kind":"vectors","caller":uuid.uuid4().hex,
-                "key":{"namespace":epoch["namespace"],"epoch":epoch["epoch"],"nonce":uuid.uuid4().hex}}})
-            semantic_before["explicit_jobs"]["vectors"] = wait_semantic_job(old_rpc,accepted,project["binding"],"vectors")
-            def save_semantic_before():
-                (root / "semantic-before.json").write_text(json.dumps(semantic_before,indent=2)+"\n",encoding="utf-8")
-            def old_semantic_read(tool,arguments):
-                scope = owner_scope
-                if selected_scope is not None:
-                    selected = selected_scope.copy()
-                    selected["expected_catalog_revision"] = old_rpc({"catalog_host_context":{"key":selected["context_key"],"expected_catalog_revision":None}})["descriptor"]["catalog_revision"]
-                    scope = ["--service-runtime-dir",str(control),"--catalog-session",json.dumps(selected)]
-                def read(until):
-                    result = command(old_binary,*scope,"tools","call","airk_"+tool,"--args",json.dumps(arguments),timeout=max(.001,until-time.monotonic()))
-                    if result.returncode not in (0,1):
-                        raise RuntimeError("Old semantic CLI transport failed")
-                    return json.loads(result.stdout)
-                def retain_attempt(value):
-                    semantic_before["attempts"].append({"tool":tool,"arguments":arguments,"result":value}); save_semantic_before()
-                return typed_https_read(read,retain_attempt,time.monotonic()+90)
-            deadline = time.monotonic()+180
-            while True:
-                status_reply = old_semantic_read("status",{"response_mode":"full"})
-                status = semantic_body(status_reply)
-                if status.get("semantic_readiness",{}).get("state") == "ready":
-                    break
-                if status.get("semantic_readiness",{}).get("state") in ("disabled","failed") or time.monotonic() >= deadline:
-                    raise RuntimeError("Old actual semantic pipeline did not reach ready")
-                time.sleep(.1)
-            semantic_before["status"] = status_reply
-            semantic_before["model"] = retained_model(control)
-            semantic_before["old_provider"] = old_rpc("embedding_status")
-            if semantic_before["old_provider"].get("available") is not True or type(semantic_before["old_provider"].get("process_id")) is not int:
-                raise RuntimeError("Old real semantic helper was not observed")
-            for mode in ("vector","hybrid"):
-                arguments = {"query":"Retain original source material through a software update","mode":mode,"limit":3,"max_bytes":8192,"response_mode":"full","verification":"off"}
-                envelope = old_semantic_read("search",arguments)
-                body = semantic_body(envelope)
-                assert_semantic_query(body,mode,status["publication"],semantic_before["model"]["reference"]["pipeline_digest"],original)
-                semantic_before["queries"][mode] = {"arguments":arguments,"envelope":envelope,"body":body}
-                save_semantic_before()
-            semantic_before["identity"] = semantic_identity(status,semantic_before["model"],
-                {mode:query["body"] for mode,query in semantic_before["queries"].items()})
-            semantic_before["jobs"] = semantic_jobs(control / "service-1.4.sqlite3",project["binding"])
-            save_semantic_before()
         if selected_scope is not None:
             original_catalog, _ = reviewed_snapshot(old_rpc, selected_scope)
             receipt["reviewed_scope_before"] = original_catalog
@@ -1889,11 +1590,8 @@ def main():
                 or old_health.get("runtime_sha256") != old_identity):
             raise RuntimeError("Predecessor process observation is not bound to the owned approval")
         required_pids = {client.pid,old_health["process_id"]}
-        if semantic_before is not None:
-            required_pids.add(semantic_before["old_provider"]["process_id"])
         if sys.platform == "darwin":
             receipt["predecessor_processes_before"] = {"schema":1,"owned_client_pid":client.pid,"native_health":old_health,
-                "old_provider":semantic_before.get("old_provider") if semantic_before else None,
                 "held_kernel_census":False,"qualification_scope":"Native Darwin activation/graceful client completion; no Windows/Linux retirement census or all-process claim."}
         else:
             census = processes.capture(install.resolve(strict=True),old_identity,required_pids)
@@ -1971,7 +1669,7 @@ def main():
             raise RuntimeError("Upgrade changed the fictional source bytes")
         if runtime_schema == 2:
             receipt["https_reconnect"] = verify_https_reconnect(invoke, binary, install, control, root,
-                project, selected_scope, digest(old_configuration), original,semantic_before,command)
+                project, selected_scope, digest(old_configuration), original,command=command)
             receipt["obsolete_cleanup"] = retire_obsolete_runtime(
                 invoke, binary, install, new_identity, old_identity)
             if census is None:

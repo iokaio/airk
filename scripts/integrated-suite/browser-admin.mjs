@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { body, browserStep, catalogRows, exact, i3, MissingInput, poll, technicalDetails, visit, withScoring } from './browser-common.mjs';
+import { body, browserStep, catalogRows, exact, i3, MissingInput, poll, technicalDetails, visit } from './browser-common.mjs';
 import { searchWorkbench, citeWorkbench, fixtureNotePrefix } from './browser-workbench.mjs';
 import exitEvidence from './previous-exit.cjs';
 import { adminOverview, entryLifetimeMs, navigateEntry } from './browser-signin.mjs';
@@ -46,7 +46,7 @@ export async function renderedIndexStatus(scope, id) {
       return found ? {text: found.textContent, value: found.getAttribute('data-value')} : null;
     };
     return {state: node.getAttribute('data-index-status'), readiness: field('readiness')?.text ?? null,
-      files: field('files'), semantic: field('semantic'), reason: field('reason')?.text ?? null};
+      files: field('files'), reason: field('reason')?.text ?? null};
   });
 }
 
@@ -58,20 +58,15 @@ export function checkRenderedIndexStatus(rendered, status) {
   assert.ok(rendered.files, 'Admin rendered no file count field');
   assert.equal(rendered.files.value, String(status.files), 'Admin and the CLI report different file counts');
   assert.equal(rendered.files.text, status.files.toLocaleString('en-US') + (status.files === 1 ? ' file' : ' files'));
-  assert.ok(rendered.semantic, 'Admin rendered no semantic status field');
-  assert.equal(rendered.semantic.value, status.semantic_readiness?.state ?? 'unknown', 'Admin and the CLI report different semantic states');
 }
 
 /** The I3 status must carry the CLI status's publication, readiness and counts. */
 export function checkStatusParity(observed, status) {
-  for (const key of ['index_state', 'files', 'chunks', 'indexed_vectors', 'vectors_enabled']) {
+  for (const key of ['index_state', 'files', 'chunks']) {
     assert.deepEqual(observed[key], status[key], 'I3 and CLI status differ in ' + key);
   }
   assert.deepEqual(observed.publication, status.publication, 'I3 and CLI status name different publications');
-  for (const key of ['state', 'completed_artifacts', 'selected_artifacts']) {
-    assert.deepEqual(observed.semantic_readiness?.[key], status.semantic_readiness?.[key], 'I3 and CLI semantic readiness differ in ' + key);
-  }
-  assert.deepEqual(observed.discovery_readiness?.state, status.discovery_readiness?.state);
+  assert.deepEqual(observed.discovery_readiness, status.discovery_readiness);
 }
 
 async function compareIndexStatus(c, scope, index, name) {
@@ -453,7 +448,7 @@ export const adminCases = {
       await c.record('negative-reviews-completed',{name});
     });
   },
-  '5.4': c => withScoring(c, async () => {
+  '5.4': async c => {
     const project = await munariumProject(c);
     await open(c, 'search');
     const picker = c.page.getByRole('region', {name:'Choose a project to search its folders', exact:true});
@@ -465,48 +460,7 @@ export const adminCases = {
     await entry.click();
     for (const query of c.queries) {
       const result = await searchWorkbench(c, query);
-      await button(c.page, 'Show ordinary order').waitFor();
       await citeWorkbench(c,query,query.id,result);
-    }
-  }),
-  '5.5': async c => {
-    const original = await c.cli(['scoring', 'status'], {name:'scoring-initial'});
-    assert.equal(typeof original.search_enabled, 'boolean');
-    await open(c, 'scoring');
-    const scoring = c.page.getByRole('region', {name:'Local scoring', exact:true});
-    const disclosure = await technicalDetails(scoring);
-    assert.deepEqual(disclosure.result.scoring, original);
-    assert.equal(original.verification, 'verified');
-    assert.equal(original.availability, 'verified');
-    await exact(scoring, 'heading', 'Local scoring is ready').waitFor();
-    await c.capture('scoring');
-    const actual = successful(await i3(c.page, 'workbench.scoring_status', {})).scoring;
-    await c.compare('same', await c.record('cli-scoring', original), await c.record('i3-scoring', actual));
-    const project = await munariumProject(c);
-    // A project has no scoring card of its own. Its old address opens this page.
-    await c.page.goto(c.origin + '/admin/spaces/' + project.id + '/workbench/search#local-scoring');
-    await c.page.waitForURL(c.origin + '/admin/spaces/service/manage/scoring');
-    await exact(scoring, 'heading', 'Local scoring is ready').waitFor();
-    await c.capture('project-scoring-address');
-    await open(c, 'scoring');
-    await c.record('control-owner', { owner: 'cli', page: 'status' });
-    try {
-      const changed = await c.cli(['scoring', original.search_enabled ? 'off' : 'on'], {name:'scoring-switch'});
-      assert.equal(changed.search_enabled, !original.search_enabled);
-      const [refreshed] = await Promise.all([
-        c.page.waitForResponse(reply => reply.url().endsWith('/workbench.scoring_status')),
-        button(scoring, 'Check again').click(),
-      ]);
-      successful({status: refreshed.status(), body: await refreshed.json()});
-      const setting = scoring.getByRole('list', {name:'Local scoring settings', exact:true}).getByRole('listitem')
-        .filter({has: c.page.getByText('Sort passage search results', {exact:true})});
-      await setting.getByText(changed.search_enabled ? 'On' : 'Off', {exact:true}).waitFor();
-      await c.capture('scoring-switched');
-    } finally {
-      await c.restore(async () => {
-        await c.cli(['scoring', original.search_enabled ? 'on' : 'off']);
-        assert.equal((await c.cli(['scoring', 'status'])).search_enabled, original.search_enabled);
-      });
     }
   },
   '5.6': async c => {
@@ -539,17 +493,6 @@ export const adminCases = {
     }
   },
   '5.7': async c => {
-    const settings = await c.cli(['settings', 'show'], {name:'cli-records'});
-    const entries = settings.entries ?? settings.document?.entries;
-    const value = key => entries?.find(row => row.key === 'workbench.records.conversation.' + key)?.value;
-    const capture = {outline:'Outline only', full_text:'Full text'}[value('capture')];
-    const retention = {days_90:'90 days', until_removed:'Until removed'}[value('retention')];
-    assert.ok(capture && retention, 'CLI did not report the conversation policy');
-    await open(c, 'records');
-    const records = exact(c.page, 'region', 'Record settings');
-    await checkRenderedFacts(records, {Capture:capture, Retention:retention});
-    await c.capture('records');
-
     const index = indexes(await catalog(c)).find(row => row.name === 'munarium');
     assert.ok(index?.backing?.binding, 'The installed catalog did not report the usage fixture');
     await open(c, 'usage');
@@ -567,26 +510,6 @@ export const adminCases = {
       {'Recorded calls': await c.page.evaluate(number => BigInt(number).toLocaleString(), String(calls))});
     await c.capture('usage');
 
-    const clients = (await c.cli(['workbench', 'clients'], {name:'cli-clients'})).clients;
-    await open(c, 'agents');
-    const installed = panel(c.page, 'Installed agents');
-    await button(installed, 'Find installed agents').click();
-    const table = installed.getByRole('table', {name:'Detected agents', exact:true});
-    await table.getByRole('columnheader',{name:'Location',exact:true}).waitFor();
-    const names = {claude:'Claude Code', codex:'Codex', copilot:'GitHub Copilot', vscode:'GitHub Copilot',
-      grok:'Grok', agy:'Google Antigravity', gemini:'Gemini CLI'};
-    const found = clients.filter(row => row.executable);
-    assert.ok(found.length, 'CLI found no executable to compare');
-    for (const client of found) {
-      const id = client.adapter_id ?? client.id;
-      assert.ok(names[id], 'The drawing does not name agent ' + id);
-      const control = id === 'gemini' ? exact(c.page, 'cell', names[id]) : button(c.page, 'Details for ' + names[id]);
-      const row = table.getByRole('row').filter({has:control});
-      const column = (await table.getByRole('columnheader').allTextContents()).indexOf('Location');
-      assert.ok(column >= 0, 'Agent table omitted Location');
-      await checkAgentLocation(row.getByRole('cell').nth(column), client.executable);
-    }
-    await c.capture('agents');
   },
   '5.8': async c => {
     await checkBrowserLifecycle(c);
@@ -657,21 +580,6 @@ export const adminCases = {
     await exact(page,'heading','Recent service logs').waitFor();
     await button(page,'Clear job filter').waitFor();
     await c.capture('job-logs');
-    await open(c,'agent-settings');
-    const settings = await c.cli(['settings','show'],{name:'policy-control'});
-    const policy = panel(page, 'Policy settings').filter({has:button(page,'Refresh policy')});
-    const [read] = await Promise.all([
-      page.waitForResponse(reply => reply.url().endsWith('/agents.settings')),
-      button(policy,'Refresh policy').click(),
-    ]);
-    const expected = successful({status:read.status(),body:await read.json()}).document;
-    const {document} = (await technicalDetails(policy)).result;
-    assert.deepEqual(document, expected);
-    assert.ok(settings.revision && settings.digest && settings.entries.length,'policy_control_empty');
-    assert.equal(document.revision, settings.revision);
-    assert.equal(document.digest, settings.digest);
-    assert.deepEqual(document.entries.map(entry => entry.key), settings.entries.map(entry => entry.key));
-    await c.capture('policy');
   }, 90_000),
   '5.12': c => browserStep('Admin 5.12', async () => {
     const project = await munariumProject(c);
@@ -686,7 +594,7 @@ export const adminCases = {
       await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
     };
     let signature;
-    for (const view of ['overview','agents','logs']) {
+    for (const view of ['overview','storage','logs']) {
       await visit(c.page,c.origin,'/admin/spaces/' + project.id + '/manage/' + view);
       await exact(rail,'link','Management').waitFor();
       await shown();

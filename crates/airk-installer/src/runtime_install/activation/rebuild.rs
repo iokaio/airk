@@ -123,7 +123,7 @@ impl Journal {
     }
     fn validate(&self, root: &Path) -> Result<()> {
         ensure!(
-            self.schema == 1 && self.install == root.canonicalize()?,
+            self.schema == 2 && self.install == root.canonicalize()?,
             "foreign rebuild owner"
         );
         digest(&self.candidate)?;
@@ -570,7 +570,7 @@ pub(in crate::runtime_install) async fn activate(
         None
     };
     let journal = Journal {
-        schema: 1,
+        schema: 2,
         operation,
         install: root.canonicalize()?,
         old_control: old_control.clone(),

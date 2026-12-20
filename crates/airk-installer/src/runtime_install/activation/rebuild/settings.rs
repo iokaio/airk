@@ -5,7 +5,6 @@
 use airk_core::{
     extraction::IndexDetail,
     identity::{Incarnation, Sha256Digest},
-    model_objects::ModelObjectSet,
     service::ProjectRegistration,
 };
 use airk_store::service::{collection::Collection, registry::ServiceRegistry};
@@ -35,7 +34,6 @@ pub(super) struct SavedIndex {
     pub paused: bool,
     pub watch: bool,
     pub roots: BTreeMap<String, String>,
-    pub vectors_enabled: bool,
     pub index_detail: IndexDetail,
     pub incarnation: Option<Incarnation>,
     pub settings_digest: Sha256Digest,
@@ -46,7 +44,6 @@ pub(super) struct SavedIndex {
     pub settings_available: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub discarded_preferences: Vec<String>,
-    pub default_model: Option<ModelObjectSet>,
     /// Exact original envelope bytes and explicit absence, retained as evidence.
     /// The new native owner reapplies only the validated supported choices.
     pub saved_files: BTreeMap<String, Option<Vec<u8>>>,
@@ -152,7 +149,6 @@ impl SavedIndex {
                     == BTreeSet::from([
                         "roots.json",
                         "extraction-policy.json",
-                        "vector-policy.json",
                         "compression-policy.json",
                         "scan-limits.json"
                     ]),
@@ -170,14 +166,10 @@ impl SavedIndex {
         let choices = supported_choices(
             &self.saved_files,
             Some(self.index_detail),
-            None,
             &self.registration.root,
         )?;
         ensure!(
-            choices.roots == self.roots
-                && choices.vectors_enabled == self.vectors_enabled
-                && choices.index_detail == self.index_detail
-                && choices.default_model == self.default_model,
+            choices.roots == self.roots && choices.index_detail == self.index_detail,
             "saved rebuild choices disagree with original settings"
         );
         Ok(())
@@ -208,7 +200,7 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
             let registration = project.registration;
             ensure!(
                 !registry.has_unsettled_configuration(registration.binding)?,
-                "rebuild requires terminal saved configuration and model-setup outcomes"
+                "rebuild requires terminal saved configuration outcomes"
             );
             let data = Path::new(&registration.data_root);
             airk_store::service::data_scope::check(data, &control, namespace)?;
@@ -216,7 +208,6 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
             // in a new namespace. Their support requires their own native
             // transfer; preserve old state and refuse the option meanwhile.
             require_absent(&data.join(".quota-1.4/policy.json"), "custom quota policy")?;
-            require_absent(&data.join("models/local"), "legacy local model selection")?;
             let collection =
                 Collection::existing(data, &registration.root, &registration.collection)?;
             ensure!(
@@ -236,10 +227,6 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
             )?;
             drop(store);
             let captured = collection.capture_saved_settings()?;
-            ensure!(
-                !captured.has_saved_search_policy(),
-                "rebuild does not support a saved semantic search policy yet"
-            );
             if let Some(applied) = captured.applied_configuration() {
                 ensure!(
                     applied.source_policy_digest.is_none() && applied.retained_profile.is_none(),
@@ -261,7 +248,6 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
                 captured
                     .applied_configuration()
                     .map(|configuration| configuration.index_detail),
-                Some(&control),
                 &registration.root,
             )?;
             indexes.push(SavedIndex {
@@ -269,13 +255,11 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
                 paused: project.paused,
                 watch: watch.observation.enabled,
                 roots: choices.roots,
-                vectors_enabled: choices.vectors_enabled,
                 index_detail: choices.index_detail,
                 incarnation: Some(captured.incarnation()),
                 settings_digest: captured.digest(),
                 settings_available: true,
                 discarded_preferences: Vec::new(),
-                default_model: choices.default_model,
                 saved_files,
             });
         }
@@ -489,20 +473,13 @@ pub(super) fn capture_clean_break(control: &Path) -> Result<SavedRoster> {
                 roots.values().collect::<BTreeSet<_>>().len() == roots.len(),
                 "clean-break cannot reconstruct multiple aliases for one source; review the saved selection before reset"
             );
-            let (mut vectors_enabled, index_detail) =
-                clean_break_preferences(&original_files, &registration.root)?;
+            let index_detail = clean_break_detail(&original_files, &registration.root)?;
             let mut discarded_preferences = clean_break_discarded_preferences(&original_files)?;
             if captured.is_none() {
-                vectors_enabled = false;
                 discarded_preferences.push("unavailable_saved_preferences".into());
-                discarded_preferences.push("semantic_disabled_until_review".into());
             }
-            let saved_files = normalized_clean_break_files(
-                &registration.root,
-                &roots,
-                vectors_enabled,
-                index_detail,
-            )?;
+            let saved_files =
+                normalized_clean_break_files(&registration.root, &roots, index_detail)?;
             let settings_digest = match &captured {
                 Some(captured) => captured.digest(),
                 None => airk_core::identity::framed_digest(
@@ -515,13 +492,11 @@ pub(super) fn capture_clean_break(control: &Path) -> Result<SavedRoster> {
                 paused: project.paused,
                 watch: watch.observation.enabled,
                 roots,
-                vectors_enabled,
                 index_detail,
                 incarnation: captured.as_ref().map(|captured| captured.incarnation()),
                 settings_digest,
                 settings_available: captured.is_some(),
                 discarded_preferences,
-                default_model: None,
                 saved_files,
             });
         }
@@ -578,10 +553,10 @@ fn clean_break_roots(
     }
 }
 
-fn clean_break_preferences(
+fn clean_break_detail(
     files: &BTreeMap<String, Option<Vec<u8>>>,
     owner: &str,
-) -> Result<(bool, IndexDetail)> {
+) -> Result<IndexDetail> {
     let policy = |name: &str| -> Result<Option<serde_json::Value>> {
         let Some(bytes) = files.get(name).and_then(Option::as_deref) else {
             return Ok(None);
@@ -593,14 +568,6 @@ fn clean_break_preferences(
         );
         Ok(Some(value["policy"].clone()))
     };
-    let vectors = policy("vector-policy.json")?
-        .map(|policy| {
-            policy["enabled"]
-                .as_bool()
-                .context("clean-break vector preference is malformed")
-        })
-        .transpose()?
-        .unwrap_or(true);
     let detail = policy("extraction-policy.json")?
         .and_then(|policy| {
             policy
@@ -611,13 +578,12 @@ fn clean_break_preferences(
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
-    Ok((vectors, detail))
+    Ok(detail)
 }
 
 fn normalized_clean_break_files(
     owner: &str,
     roots: &BTreeMap<String, String>,
-    vectors: bool,
     detail: IndexDetail,
 ) -> Result<BTreeMap<String, Option<Vec<u8>>>> {
     Ok(BTreeMap::from([
@@ -633,12 +599,6 @@ fn normalized_clean_break_files(
                 &serde_json::json!({"version":1,"owner_root":owner,"policy":{"version":3,"detail":detail,"rules":[]}}),
             )?),
         ),
-        (
-            "vector-policy.json".into(),
-            Some(serde_json::to_vec(
-                &serde_json::json!({"version":1,"owner_root":owner,"policy":{"enabled":vectors}}),
-            )?),
-        ),
         ("compression-policy.json".into(), None),
         ("scan-limits.json".into(), None),
     ]))
@@ -648,13 +608,10 @@ fn clean_break_discarded_preferences(
     files: &BTreeMap<String, Option<Vec<u8>>>,
 ) -> Result<Vec<String>> {
     let mut discarded = Vec::new();
-    for (name, fields) in [
-        ("vector-policy.json", &["model", "selection"][..]),
-        (
-            "extraction-policy.json",
-            &["rules", "retained_profile", "legacy_fallback_detail"][..],
-        ),
-    ] {
+    for (name, fields) in [(
+        "extraction-policy.json",
+        &["rules", "retained_profile", "legacy_fallback_detail"][..],
+    )] {
         if let Some(bytes) = files.get(name).and_then(Option::as_deref) {
             let value: serde_json::Value = serde_json::from_slice(bytes)?;
             for field in fields {
@@ -679,15 +636,12 @@ fn require_absent(path: &Path, setting: &str) -> Result<()> {
 
 struct Choices {
     roots: BTreeMap<String, String>,
-    vectors_enabled: bool,
     index_detail: IndexDetail,
-    default_model: Option<ModelObjectSet>,
 }
 
 fn supported_choices(
     files: &BTreeMap<String, Option<Vec<u8>>>,
     applied_detail: Option<IndexDetail>,
-    control: Option<&Path>,
     owner_root: &str,
 ) -> Result<Choices> {
     let file = |name: &str| files.get(name).and_then(Option::as_deref);
@@ -750,54 +704,9 @@ fn supported_choices(
             "rebuild requires readable saved applied detail when extraction policy is absent",
         )?,
     };
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Vectors {
-        enabled: bool,
-        #[serde(default)]
-        model: Option<ModelObjectSet>,
-        #[serde(default)]
-        selection: Option<airk_core::vector_selection::VectorSelectionPolicy>,
-    }
-    let vectors = match file("vector-policy.json") {
-        Some(bytes) => serde_json::from_value::<Vectors>(payload(bytes)?)?,
-        None => Vectors {
-            enabled: true,
-            model: None,
-            selection: None,
-        },
-    };
-    ensure!(
-        vectors.selection.is_none(),
-        "rebuild does not support custom vector selection yet"
-    );
-    if let Some(model) = &vectors.model {
-        model.validate()?;
-        if let Some(control) = control {
-            let owner = airk_store::service::model_files::model_scope(control)?;
-            ensure!(
-                model.local_set() == airk_host::bundled_assets::default_plan()?
-                    && model
-                        .shared
-                        .as_ref()
-                        .is_some_and(|shared| owner == shared.owner),
-                "rebuild does not support a custom, foreign or different offline model"
-            );
-        } else {
-            // Historical observations retain their admitted model identity even
-            // when a later runtime bundles another default. This syntax check
-            // grants no authority to apply it to a replacement collection.
-            ensure!(
-                model.shared.is_some(),
-                "saved rebuild model lacks native ownership"
-            );
-        }
-    }
     Ok(Choices {
         roots,
-        vectors_enabled: vectors.enabled,
         index_detail,
-        default_model: vectors.model,
     })
 }
 
@@ -809,12 +718,6 @@ pub(super) fn apply_saved_policy(
     saved: &SavedIndex,
 ) -> Result<()> {
     saved.validate()?;
-    if let Some(model) = &saved.default_model {
-        ensure!(
-            model.local_set() == airk_host::bundled_assets::default_plan()?,
-            "rebuild target does not support the admitted bundled model"
-        );
-    }
     registration.validate()?;
     ensure!(
         registration.root == saved.registration.root
@@ -839,9 +742,7 @@ pub(super) fn apply_saved_policy(
         Some(registration.data_root.clone().into()),
         &registration.collection,
     )?;
-    let kernel = airk_host::bundled_assets::bind_service_models(kernel, control)?;
     kernel.configure_index_detail(saved.index_detail)?;
-    kernel.configure_vectors(saved.vectors_enabled)?;
     Ok(())
 }
 

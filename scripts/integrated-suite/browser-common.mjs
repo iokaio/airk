@@ -144,22 +144,6 @@ export function caseIO(input, receipt) {
   return {directory, paths, action, record, cli, run, compare};
 }
 
-export async function withScoring(c, action) {
-  const original = await c.cli(['scoring', 'status'], {name: 'original-scoring'});
-  assert.equal(typeof original.search_enabled, 'boolean');
-  try {
-    if (!original.search_enabled) await c.cli(['scoring', 'on']);
-    return await action();
-  } finally {
-    if (!original.search_enabled) {
-      await c.restore(async () => {
-        await c.cli(['scoring', 'off']);
-        assert.equal((await c.cli(['scoring', 'status'])).search_enabled, false);
-      });
-    }
-  }
-}
-
 export function i3(page, operation, request, project) {
   return page.evaluate(async ({operation, request, project}) => {
     const prefix = project ? '/admin/api/v1/spaces/' + project + '/call/' : '/admin/api/v1/call/';

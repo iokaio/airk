@@ -7,7 +7,7 @@ import { adminCases, checkAgentLocation, checkRenderedIndexStatus, checkStatusPa
 import { BrowserDeadline, body, browserStep, poll, caseIO, recordBrowserCleanupFailure } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
-import { checkPreparedAttachment, citeWorkbench, controlledSearch, fixtureRecipePanel, observePreviewProcesses, orderExpectations, readPreviewAttachment, serviceProcessTree, visibleOrder, workbenchCases } from './browser-workbench.mjs';
+import { checkPreparedAttachment, citeWorkbench, controlledSearch, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, visibleOrder, workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases, readOneRowRecordPages } from './browser-records.mjs';
 import records from './records-cases.cjs';
 import suite from './suite-assertions.cjs';
@@ -53,8 +53,8 @@ test('a failed Edge teardown invalidates a browser case that passed its assertio
 });
 
 test('selector IDs exactly cover the two release-gate sections', () => {
-  assert.deepEqual(Object.keys(adminCases), Array.from({length:13},(_,index)=>'5.'+(index+1)));
-  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}).sort((a,b)=>+a.split('.')[1]-b.split('.')[1]), Array.from({length:14},(_,index)=>'6.'+(index+1)));
+  assert.deepEqual(Object.keys(adminCases), Array.from({length:13},(_,index)=>'5.'+(index+1)).filter(id=>id !== '5.5'));
+  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}).sort((a,b)=>+a.split('.')[1]-b.split('.')[1]), Array.from({length:14},(_,index)=>'6.'+(index+1)).filter(id=>!['6.5','6.7'].includes(id)));
 });
 test('the installed checks reject a wrong Location, fabricated Stop result, and wrong result order', async () => {
   const cell = {waitFor:async()=>{}, innerText:async()=> 'C:\\Private\\agent.exe'};
@@ -63,32 +63,27 @@ test('the installed checks reject a wrong Location, fabricated Stop result, and 
   assert.equal(verifyStopOutcome('Stop accepted.',{body:{ok:true}}),'accepted');
   assert.throws(()=>verifyStopOutcome('Stop outcome unknown.',{body:{ok:true}}),/disagrees/);
   assert.equal(verifyStopOutcome('Stop outcome unknown.',null),'outcome unknown');
-  const rows = [{path:'a.txt',start:1,end:1},{path:'b.txt',start:2,end:4}];
-  const order = orderExpectations(rows,{state:'scored',scored:[{ordinary_rank:2},{ordinary_rank:1}]});
-  assert.deepEqual(visibleOrder(['B · b.txt · lines 2–4','A · a.txt · line 1']),order.scored);
-  assert.deepEqual(orderExpectations(rows,{state:'scored',scored:[{ordinary_rank:2}]}),order);
-  assert.notDeepEqual(visibleOrder(['A · a.txt · line 1','B · b.txt · lines 2–4']),order.scored);
-  assert.throws(()=>orderExpectations(rows,{state:'scored',scored:[{ordinary_rank:1},{ordinary_rank:1}]}),/changed the result set/);
-});
+  assert.deepEqual(visibleOrder(['A · a.txt · line 1','B · b.txt · lines 2–4']),
+                   ['a.txt:1-1','b.txt:2-4']);
+  assert.throws(() => visibleOrder(['A']), /exact locator/);});
 
 test('the order control builds its CLI request from independently selected catalog records', async () => {
   const calls = [];
   const query = {id:'fixture-query',query:'independent phrase'};
   const project = {id:'private-project',name:'munarium'};
   const index = {id:'private-index',name:'munarium'};
-  const scoring = {state:'scored',scored:[{ordinary_rank:2},{ordinary_rank:1}]};
   const c = {cli:async args=>{
     calls.push(args);
     if (args[1] === 'list') {
       const [kind,value] = args[3] === 'projects' ? ['project',project] : ['index',index];
       return {pages:[{page:{items:[{kind,value}]}}]};
     }
-    return {_meta:{'airk.workbench.search-scoring/1':scoring},structuredContent:{
+    return {structuredContent:{
       ranking:[{origin:{source_relative_path:'seed.md'},result_pointer:'/members/0/result/structuredContent/hits/0'}],
       members:[{result:{structuredContent:{hits:[{citation:{start_line:4,end_line:6}}]}}}],
     }};
   }};
-  assert.deepEqual(await controlledSearch(c,query),{project,index,ranked:[{path:'seed.md',start:4,end:6}],scoring});
+  assert.deepEqual(await controlledSearch(c,query),{project,index,ranked:[{path:'seed.md',start:4,end:6}]});
   assert.deepEqual(calls.slice(0,2),[
     ['library','list','--kind','projects','--all'],['library','list','--kind','indexes','--all'],
   ]);
@@ -116,12 +111,11 @@ test('sign-out guidance accepts the whole note and rejects a missing sentence', 
   assert.throws(()=>suite.assertSignOutNote(''),/did not explain/);
 });
 
-test('service recovery rejects a lost draft, stale preview and an automatic replay', () => {
-  const expected = {document:100,draft:'Private draft',scope:'private-index'};
-  const valid = {...expected,previews:0,canSend:false,searches:1,submissions:0};
+test('service recovery preserves the selected scope and refuses an automatic replay', () => {
+  const expected = {document:100,scope:'private-index'};
+  const valid = {...expected,searches:1};
   suite.assertRecovery(valid,expected);
-  assert.throws(()=>suite.assertRecovery({...valid,draft:''},expected),/lost the unsent draft/);
-  assert.throws(()=>suite.assertRecovery({...valid,canSend:true},expected),/stale preview/);
+  assert.throws(()=>suite.assertRecovery({...valid,scope:'wrong-index'},expected),/changed the selected scope/);
   assert.throws(()=>suite.assertRecovery({...valid,searches:2},expected),/before Retry/);
 });
 
@@ -642,20 +636,19 @@ test('the native JSON and structured copies must agree', () => {
   assert.throws(()=>body({...wire,structuredContent:{files:0}}));
 });
 
-const cliStatus = {index_state:'available', files:1441, chunks:20250, indexed_vectors:20250, publication:{token:'p-17'},
-  discovery_readiness:{state:'ready'}, semantic_readiness:{state:'ready', completed_artifacts:1441, selected_artifacts:1441}};
+const cliStatus = {index_state:'available', files:1441, chunks:20250, publication:{token:'p-17'},
+  discovery_readiness:{state:'ready'}};
 const renderedReady = {state:'ready', readiness:'Ready', files:{text:'1,441 files', value:'1441'},
-  semantic:{text:'Semantic: Semantic coverage ready', value:'ready'}, reason:null};
+  reason:null};
 
 test('case 5.2 accepts only the rendered readiness and count fields of a ready index', () => {
   checkRenderedIndexStatus(renderedReady, cliStatus);
   // The 1.8.220 false pass: 1441 appeared only inside a folder path, and no status field existed.
-  assert.throws(() => checkRenderedIndexStatus({state:'unavailable', readiness:'Status unavailable', files:null, semantic:null,
+  assert.throws(() => checkRenderedIndexStatus({state:'unavailable', readiness:'Status unavailable', files:null,
     reason:'The status read was refused: scoped_read_unavailable.'}, cliStatus), /Admin rendered unavailable/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:null}, cliStatus), /no file count field/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'1,440 files', value:'1440'}}, cliStatus), /different file counts/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'C:/fixture/1441', value:'1441'}}, cliStatus));
-  assert.throws(() => checkRenderedIndexStatus({...renderedReady, semantic:{text:'Semantic: Semantic indexing pending', value:'pending'}}, cliStatus), /different semantic states/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, state:'starting', readiness:'Service starting'}, cliStatus), /Admin rendered starting/);
   assert.throws(() => checkRenderedIndexStatus({...renderedReady, state:'indexing', readiness:'Indexing'}, cliStatus), /Admin rendered indexing/);
   assert.throws(() => checkRenderedIndexStatus(renderedReady, {...cliStatus, files:0}), /no file count/);
@@ -665,7 +658,7 @@ test('case 5.2 compares the I3 status with the CLI status field by field', () =>
   checkStatusParity(structuredClone(cliStatus), cliStatus);
   checkStatusParity({...structuredClone(cliStatus), observed_unix_ms:2}, {...cliStatus, observed_unix_ms:1});
   for (const changed of [{files:1440}, {chunks:1}, {index_state:'unavailable'}, {publication:{token:'p-18'}},
-    {semantic_readiness:{...cliStatus.semantic_readiness, completed_artifacts:9}}, {discovery_readiness:{state:'pending'}}]) {
+    {discovery_readiness:{state:'pending'}}]) {
     assert.throws(() => checkStatusParity({...structuredClone(cliStatus), ...changed}, cliStatus), JSON.stringify(changed));
   }
 });
@@ -679,7 +672,7 @@ test('the rendered status is read from the one status element of the named index
   const scope = {locator:selector => { selectors.push(selector); return {count:async () => 1,
     getAttribute:async name => element.getAttribute(name), evaluate:async read => read(element)}; }};
   assert.deepEqual(await renderedIndexStatus(scope, 'idx_' + 'ab'.repeat(16)), {state:'ready', readiness:'Ready',
-    files:{text:'58 files', value:'58'}, semantic:null, reason:null});
+    files:{text:'58 files', value:'58'}, reason:null});
   assert.deepEqual(selectors, ['.page-facts .index-state[data-index-id="idx_' + 'ab'.repeat(16) + '"]']);
 });
 

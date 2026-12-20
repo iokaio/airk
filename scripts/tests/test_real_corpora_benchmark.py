@@ -99,14 +99,13 @@ class CorpusBenchmarkTests(unittest.TestCase):
     def test_private_error_text_paths_queries_and_hits_are_redacted(self):
         secret = 'PRIVATE_SOURCE_PATH_AND_QUERY'
         value = {'index_state': secret, 'files': True, 'chunks': -1,
-                 'error': {'code': secret, 'message': secret}, 'hits': [{'path': secret, 'text': secret}],
-                 'semantic_readiness': {'state': secret, 'selected_artifacts': secret}}
+                 'error': {'code': secret, 'message': secret}, 'hits': [{'path': secret, 'text': secret}]}
         observed = BENCH.safe_observation(envelope(value, True))
         self.assertNotIn(secret, json.dumps(observed))
         self.assertEqual(observed['hits'], 1)
         self.assertEqual(observed['code'], 'other')
         self.assertIsNone(observed['files']); self.assertIsNone(observed['chunks'])
-        self.assertIsNone(observed['selected_artifacts'])
+        self.assertEqual(set(observed), {'index_state', 'code', 'is_error', 'read_status', 'hits', 'items', 'files', 'chunks'})
 
     def test_first_status_failure_is_preserved_without_retry_or_diagnostics(self):
         calls = []
@@ -291,18 +290,6 @@ for line in sys.stdin:
             with self.assertRaises(BENCH.CampaignError):
                 BENCH.safe_observation(envelope(removed), expected, 'status')
 
-    def test_actual_semantic_policies_survive_diagnostic_redaction(self):
-        for policy in ('partial_hybrid', 'lexical_while_pending', 'require_complete'):
-            class Session:
-                def __init__(self, *_, **kwargs): pass
-                def __enter__(self): return self
-                def __exit__(self, *_): pass
-                def tool(self, name):
-                    return envelope({'semantic_readiness': {'default_search_policy': policy}}), {}
-            with patch.object(BENCH, 'Session', Session):
-                observed = BENCH.diagnostic_identity(SimpleNamespace(command_timeout=5), 'fixture')
-            self.assertEqual(observed['default_search_policy'], policy)
-
     def test_first_transport_failure_is_timed_and_never_replayed(self):
         calls = []
         class Session:
@@ -474,8 +461,8 @@ for line in sys.stdin:
         def fail(): raise OSError('PRIVATE_SETUP_ERROR')
         with patch.object(BENCH.time, 'perf_counter', side_effect=[1.0, 1.25]):
             with self.assertRaises(OSError):
-                BENCH.timed_preparation(recorded, 'model_setup_ms', fail)
-        self.assertEqual(recorded, {'model_setup_ms': 250.0})
+                BENCH.timed_preparation(recorded, 'index_setup_ms', fail)
+        self.assertEqual(recorded, {'index_setup_ms': 250.0})
         self.assertNotIn('PRIVATE_SETUP_ERROR', json.dumps(recorded))
 
     def test_empty_head_read_is_scoped_unknown_without_usable_excerpt(self):
@@ -636,7 +623,7 @@ for line in sys.stdin:
             def __exit__(self, *_): pass
             def tool(self, name, arguments=None):
                 if name == 'status':
-                    return {}, {'is_error': False, 'index_state': 'available', 'semantic_state': 'ready'}
+                    return {}, {'is_error': False, 'index_state': 'available'}
                 search_calls.append(name)
                 return {}, ({'is_error': True, 'code': 'native_tool_error'} if len(search_calls) == 1 else {'is_error': False, 'hits': 1})
         def sample(*args, output, **kwargs):
@@ -751,7 +738,7 @@ for line in sys.stdin:
     def test_current_split_pair_uses_strict_receipt_owner_and_probes_both_images(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            fixture = Path(__file__).parents[2] / 'fixtures/split/receipts/build_receipt_3.json'
+            fixture = Path(__file__).parents[2] / 'fixtures/split/receipts/build_receipt_4.json'
             build = json.loads(fixture.read_bytes())['base']
             pair = build['runtime']
             pair.update(schema=4, version='1.8.207', os='windows', arch='x86_64')

@@ -67,10 +67,7 @@ async function chooseAppearance(mode) {
 async function captureAdminDestinations() {
   const base = '/admin/spaces/' + project + '/workbench/';
   const projectLink = target => 'document.querySelector(' + JSON.stringify('a[href="' + base + target + '"]') + ')';
-  const reads = () => browser.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('/call/')).map(p=>p.split('/').at(-1))");
-  await visit('/admin/spaces/service/manage/records', 'admin-records', projectLink('records'));
-  // This page shows how long records are kept, which it reads from the agent settings.
-  assert.deepEqual([...new Set(await reads())].sort(), ['agents.settings', 'catalog.page', 'service.health']);
+  await visit('/admin/spaces/service/manage/indexes', 'admin-index-library', projectLink('indexes'));
   const surface = () => browser.evaluate(`(() => {
     const card = document.querySelector('.admin-projects').closest('section');
     const colors = [card, card.querySelector('a')].map(node => {
@@ -89,18 +86,9 @@ async function captureAdminDestinations() {
   } finally {
     await chooseAppearance('light');
   }
-  await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
-    '["Local scoring is ready", "Sort passage search results", "Select screen context"].every(text => document.body.innerText.includes(text))');
-  // The page no longer lists projects, so it reads no catalog.
-  assert.deepEqual([...new Set(await reads())].sort(), ['service.health', 'workbench.scoring_status']);
-  assert.equal(await browser.evaluate('[...document.querySelectorAll("button, a")].some(node=>/download/i.test(node.innerText))'), false);
-  await browser.call('Page.navigate', { url: entry.origin + '/admin/spaces/' + project + '/workbench/search#local-scoring' });
-  // The old address moves to this page, so the first document ends while this looks at it.
-  await person(browser).see('location.pathname === "/admin/spaces/service/manage/scoring" && ["Local scoring status", "Local scoring is ready"].every(text => document.querySelector("main").innerText.includes(text))');
 }
 
 async function captureAdminLibraryAndHelp() {
-  await capture('admin-index-library', "document.querySelector('table[aria-label=\"Indexes\"]')?.checkVisibility()");
   await visit('/admin/spaces/service/manage/help', 'admin-help', 'document.querySelector(".help-search input[type=search]")');
 }
 
@@ -115,37 +103,6 @@ async function searchFixture(query = 'wb_probe') {
   assert.ok(result.includes(query), 'Expected an indexed fixture result, got ' + result);
 }
 
-async function captureScoring() {
-  await browser.observed("document.querySelector('table[aria-label=\"Indexes\"]')?.checkVisibility()");
-  const search = '/admin/spaces/' + project + '/workbench/search';
-  await browser.call('Page.navigate', { url: entry.origin + search });
-  await browser.observed('document.querySelector(\'form[role=search] input[type=search]\')');
-  await browser.evaluate(`(() => {
-    const type = document.querySelector('select[data-help-action="search-type"]');
-    type.value = 'passages';
-    type.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  await searchFixture('boundaryneedle');
-  await browser.evaluate('document.querySelector("main section.wk-task > details > summary")?.click()');
-  const passageOutcome = '[...document.querySelectorAll("main section.wk-task > details .detail-list li")].map(node => node.innerText).find(line => /^[0-9]+ of [0-9]+ passages scored\\.|^Showing ordinary order because local scoring/.test(line))';
-  await capture('project-passage-scoring', passageOutcome);
-  const outcome = await browser.evaluate(passageOutcome);
-  assert.match(outcome, /^[0-9]+ of [0-9]+ passages scored\.|^Showing ordinary order because local scoring/);
-  const fingerprint = "Verified: matches this build's fingerprints";
-  await capture('project-local-scoring', 'document.querySelector(\'main section.wk-task > details section[aria-label="Local scoring"]\')?.innerText.includes(' + JSON.stringify(fingerprint) + ')');
-  const text = await browser.evaluate('document.querySelector(\'main section.wk-task > details section[aria-label="Local scoring"]\').innerText');
-  await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
-    'document.body.innerText.includes("Local scoring is ready")');
-  const { scoring } = JSON.parse(await browser.evaluate('[...document.querySelectorAll("main pre")].map(node => node.textContent).find(text => text.includes("workbench.scoring_status"))')).result;
-  assert.equal(scoring.model, 'Alibaba-NLP/gte-reranker-modernbert-base');
-  assert.equal(scoring.model_revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
-  assert.deepEqual([scoring.verification, scoring.availability, scoring.search_enabled, scoring.screen_context_enabled], ['verified', 'verified', true, true]);
-  for (const fact of ['Built-in model Alibaba-NLP/gte-reranker-modernbert-base', 'CPU scorer Ready',
-    'Search reranking on (default on)', 'Screen context selection on (default on)']) assert.ok(text.includes(fact), fact);
-  await browser.call('Page.navigate', { url: entry.origin + search + '#local-scoring' });
-  await person(browser).see('location.pathname === "/admin/spaces/service/manage/scoring"');
-}
-
 async function captureBrowserReview() {
   const projectRoute = '/admin/spaces/' + project;
   await captureAdminLibraryAndHelp();
@@ -153,27 +110,15 @@ async function captureBrowserReview() {
   await searchFixture();
   await capture('web-search-results', 'document.querySelector(\'ul[aria-label="Search results"]\')');
   // This address opens Search with the conversation beside it. This run has no helper, so the conversation says how to start one.
-  await visit(projectRoute + '/workbench/compose', 'web-composer', 'document.querySelector("[aria-label=\\"Agent conversation\\"]")?.innerText.includes("airk workbench --web --project ' + project + '")');
-  await visit(projectRoute + '/workbench/records', 'web-records', 'document.querySelector("#project-records")');
 }
 
-const scoringOnly = process.env.AIRK_UI_REVIEW_SCORING === '1';
 const adminOnly = process.env.AIRK_UI_REVIEW_ADMIN_DESTINATIONS === '1';
 try {
   await browser.call('Page.enable');
   await browser.call('Network.enable');
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1000, deviceScaleFactor: 1, mobile: false });
   await browser.call('Page.navigate', { url: entry.href });
-  if (scoringOnly) {
-    try {
-      await captureScoring();
-    } catch (error) {
-      const text = await browser.evaluate('document.body.innerText');
-      const native = await browser.evaluate('[...document.querySelectorAll("main pre")].map(node => node.textContent).join("\\n")');
-      await writeFile(path.join(raw, 'failed-scoring.txt'), text + '\n' + native);
-      throw error;
-    }
-  } else if (adminOnly) {
+  if (adminOnly) {
     await chooseAppearance('light');
     await captureAdminLibraryAndHelp();
     await captureAdminDestinations();
@@ -184,7 +129,7 @@ try {
 const env = { ...process.env };
 delete env.AIRK_UI_REVIEW_ENTRY;
 
-if (!adminOnly && !scoringOnly) {
+if (!adminOnly) {
   const editorHome = await mkdtemp(path.join(scratch, 'editor-home-'));
   const { privateEditorEnvironment, privateClientEnvironment } = (await import('../editor-ui.cjs')).default;
   const privateEnv = privateClientEnvironment(privateEditorEnvironment(env), editorHome);
@@ -201,7 +146,7 @@ if (!adminOnly && !scoringOnly) {
   assert.equal(ide.status, 0, 'VS Code capture failed');
 }
 const audit = spawnSync(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-  ['-NoProfile', '-NonInteractive', '-File', 'scripts/ui-review/audit.ps1', '-CaptureDirectory', output, ...(scoringOnly ? ['-Scoring'] : adminOnly ? ['-AdminDestinations'] : [])],
+  ['-NoProfile', '-NonInteractive', '-File', 'scripts/ui-review/audit.ps1', '-CaptureDirectory', output, ...(adminOnly ? ['-AdminDestinations'] : [])],
   { env, encoding: 'utf8', windowsHide: true, timeout: 30000 });
 if (audit.error) throw audit.error;
 await writeFile(path.join(raw, 'audit.log'), audit.stdout + audit.stderr);

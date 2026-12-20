@@ -4,7 +4,7 @@
 
 The eight-candidate limit and timing workload below record the migration baseline. The [scoring contract](scoring-contract.md) defines the current request budget.
 
-The Windows reference capture is complete. All 218 MiniLM inputs produced 384 finite components. All 30 freshly captured gte logits equal the independent Windows INT8 witness, and all ten three-passage rankings agree with both the FP32 and Darwin arm64 witnesses. The largest difference between legacy INT8 and FP32 is **1.196006082 raw logit units**. A scalar tolerance of 0.0001 against the INT8 graph would reject the publisher's own FP32 result. `Frozen inputs, expected values and provenance` · [Capture and replay](../../../scripts/inference-reference/README.md)
+The Windows reference capture is complete. All 218 MiniLM inputs produced 384 finite components. All 30 freshly captured gte logits equal the independent Windows INT8 witness, and all ten three-passage rankings agree with both the FP32 and Darwin arm64 witnesses. The largest difference between legacy INT8 and FP32 is **1.196006082 raw logit units**. A scalar tolerance of 0.0001 against the INT8 graph would reject the publisher's own FP32 result. `Frozen inputs, expected values and provenance` · [Capture and replay](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/scripts/inference-reference/README.md)
 
 ## Dependency and checkpoint choices
 

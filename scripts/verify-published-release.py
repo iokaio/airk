@@ -178,16 +178,10 @@ def verify_split(directory, version, platform, commit, authenticode):
             with archive.open(name) as member:
                 if hashlib.file_digest(member, "sha256").hexdigest() != expected_digest:
                     mismatched.append(name)
-        spec = importlib.util.spec_from_file_location("published_model_notices", Path(__file__).with_name("license-notices.py"))
-        legal = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(legal)
-        pins = legal.model_notice_sources(Path(__file__).resolve().parents[1])
-        checks.expect(all(inventory.get("notices/" + name) == expected for name, (_, expected) in pins.items()),
-                      "both embedded model catalogs and license notices match the reviewed inputs")
         build = json.loads(archive.read("airk-build.json"))
         checks.expect(accepted(receipts.validate_build_receipt, build)
-                      and build.get("embedded_model_smoke") == native_manifest.get("embedded_model_smoke"),
-                      "the build receipt and native manifest bind the same embedded model smoke")
+                      and build.get("source") == native_manifest.get("source"),
+                      "the build receipt follows the model-free schema and binds the native source")
         checks.expect(not mismatched and names == set(inventory) | {"airk-install.json"},
                       f"all {len(inventory)} pair files match their install inventory, with nothing else")
         checks.expect((inventory.get(images["airk"]), inventory.get(images["airkctl"]))

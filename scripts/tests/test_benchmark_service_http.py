@@ -121,7 +121,7 @@ class ProducerTests(unittest.TestCase):
             path = Path(temporary) / "cohort.json"
             primary = ConnectionAbortedError("settled request unknown")
             with self.assertRaises(ConnectionAbortedError) as caught:
-                with SERVICE.CaseEvidence(path, 1, 64, 1, True) as journal:
+                with SERVICE.CaseEvidence(path, 1, 64, 1) as journal:
                     journal.note("source_update_accepted", receipt={"job": {"id": "same-original-job"}})
                     journal.note("settled_started", rounds=1)
                     raise primary
@@ -231,7 +231,7 @@ class ProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "failed-cohort.json"
             with self.assertRaises(SERVICE.http_fixture.HttpRefused) as caught:
-                with SERVICE.CaseEvidence(path, 1, 64, 1, False) as journal:
+                with SERVICE.CaseEvidence(path, 1, 64, 1) as journal:
                     try:
                         SERVICE.request_attempt(session, "search", {"query": "original"})
                     except SERVICE.http_fixture.HttpRefused as error:
@@ -390,51 +390,6 @@ class ProducerTests(unittest.TestCase):
                 VERIFICATION.verify_payload(builder, binary, malformed, {"runtime": malformed})
 
 
-class ActualHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        LOOPBACK.ActualHttpFixtureTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        LOOPBACK.ActualHttpFixtureTests.tearDownClass()
-
-    def test_initialized_real_http_session_retains_only_hashed_session_identity_and_deletes(self):
-        fixture = LOOPBACK.ActualHttpFixtureTests()
-        with fixture.server() as (connection, observed):
-            session = SERVICE.HttpSession(connection, fixture.root)
-            try:
-                self.assertEqual(session.session_sha256, hashlib.sha256(session.network.session.encode()).hexdigest())
-                self.assertEqual(len(session.session_sha256), 64)
-                self.assertTrue(session.request("ping", {})["fixture"])
-            finally:
-                session.close()
-            session.close()
-            self.assertTrue(session.closed)
-            self.assertEqual(sum(method == "initialize" for method, _ in observed), 1)
-            self.assertEqual(sum(method == "DELETE" for method, _ in observed), 1)
-
-    def test_new_request_retires_stale_tcp_and_keeps_the_original_tokenless_mcp_session(self):
-        fixture = LOOPBACK.ActualHttpFixtureTests()
-        with fixture.server() as (connection, observed):
-            session = SERVICE.HttpSession(connection, fixture.root)
-            original_session = session.network.session
-            original_peer = session.network.connection.sock
-            # Model an idle socket that is no longer usable without waiting for
-            # a real 15-second native header timer. No submitted call is replayed.
-            original_peer.close()
-            try:
-                self.assertTrue(session.request("ping", {})["fixture"])
-                self.assertIsNot(session.network.connection.sock, original_peer)
-                self.assertEqual(session.network.session, original_session)
-            finally:
-                session.close()
-            self.assertTrue(session.delete_completed)
-            self.assertEqual([method for method, _ in observed], ["initialize", "notifications/initialized", "ping", "DELETE"])
-            self.assertEqual(len({authorization for _, authorization in observed}), 1)
-
-
-class SemanticLoadContracts(unittest.TestCase):
     def test_initialization_refusals_keep_available_clients_running_and_count_missing_work(self):
         for refused_clients, refused_read in (({0}, None), ({0, 1}, None), (set(), "first"), (set(), "parity"), (set(), "tool_error")):
             with self.subTest(refused_clients=refused_clients, refused_read=refused_read):
@@ -490,7 +445,7 @@ class SemanticLoadContracts(unittest.TestCase):
                 def enroll(*args):
                     index = next(counter)
                     return {"index": index, "connection_id": str(index)}
-                observed = {"resources": {"observation": {"resident_workers": 0}}, "embedding_status": {"loads": 1}}
+                observed = {"resources": {"observation": {"resident_workers": 0}}}
                 with mock.patch.object(SERVICE.clients, "Fixture", Native), \
                         mock.patch.object(SERVICE.clients, "owned_client_fixture", tempfile.TemporaryDirectory), \
                         mock.patch.object(SERVICE, "retained_snapshot", return_value=observed), \
@@ -523,11 +478,12 @@ class SemanticLoadContracts(unittest.TestCase):
                     self.assertTrue(result["qualified"])
                 self.assertEqual(phases["client_close"]["succeeded"], 2-len(refused_clients))
 
+
     def test_phase_journal_keeps_future_phases_unexecuted_after_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "phases.json"
             with self.assertRaisesRegex(RuntimeError, "stop"):
-                with SERVICE.CaseEvidence(path, 1, 64, 1, True) as journal:
+                with SERVICE.CaseEvidence(path, 1, 64, 1) as journal:
                     journal.plan_phase("first", 64)
                     journal.plan_phase("idle", 64)
                     for _ in range(64):
@@ -539,162 +495,49 @@ class SemanticLoadContracts(unittest.TestCase):
             self.assertEqual(phases["idle"]["not_executed"], 63)
             self.assertFalse(phases["idle"]["passed"])
 
-    pipeline = "ab" * 32
 
-    def result(self):
-        return {"execution":{"requested_mode":"vector","served_mode":"vector","incomplete":False},
-                "semantic_readiness":{"state":"ready","completed_artifacts":16,"selected_artifacts":16,
-                                      "pipeline_digest":self.pipeline}}
+class ActualHttpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        LOOPBACK.ActualHttpFixtureTests.setUpClass()
 
-    def owner(self, loads=1, cached=True):
-        return {"embedding_status":{"available":True,"process_id":None,"loads":loads,"sessions":0,
-                "provider":{"schema":1,"kind":"in_process","admission_open":True,
-                            "queued_outstanding":0,"running_outstanding":0,"callback_outstanding":0,"delivery_outstanding":0,
-                            "model_references_outstanding":1 if cached else 0,
-                            "provider":{"service_instance":"owned","factory_generation":"same"}}}}
+    @classmethod
+    def tearDownClass(cls):
+        LOOPBACK.ActualHttpFixtureTests.tearDownClass()
 
-    def test_first_existing_warmup_keeps_cached_baseline_or_exactly_reloads_observed_uncached_state(self):
-        cached = SERVICE.post_first_warmup_baseline(self.owner(), self.owner())
-        self.assertEqual(cached["kind"], "no_reload")
-        self.assertEqual(cached["loads_after"], 1)
-        cold = SERVICE.post_first_warmup_baseline(self.owner(cached=False), self.owner(loads=2))
-        self.assertEqual(cold["kind"], "observed_uncached_reload")
-        self.assertTrue(cold["idle_uncached_proven"])
-        self.assertEqual((cold["loads_before"], cold["loads_after"]), (1, 2))
-        # Every later client/wave still uses the strict, unchanged owner check.
-        with self.assertRaisesRegex(AssertionError, "additional model"):
-            SERVICE.stable_semantic_owner(self.owner(loads=2), self.owner(loads=3))
+    def test_initialized_real_http_session_retains_only_hashed_session_identity_and_deletes(self):
+        fixture = LOOPBACK.ActualHttpFixtureTests()
+        with fixture.server() as (connection, observed):
+            session = SERVICE.HttpSession(connection, fixture.root)
+            try:
+                self.assertEqual(session.session_sha256, hashlib.sha256(session.network.session.encode()).hexdigest())
+                self.assertEqual(len(session.session_sha256), 64)
+                self.assertTrue(session.request("ping", {})["fixture"])
+            finally:
+                session.close()
+            session.close()
+            self.assertTrue(session.closed)
+            self.assertEqual(sum(method == "initialize" for method, _ in observed), 1)
+            self.assertEqual(sum(method == "DELETE" for method, _ in observed), 1)
 
-    def test_reload_requires_complete_idle_proof_and_rejects_replacement_or_multiple_loads(self):
-        for field in ("queued_outstanding", "running_outstanding", "callback_outstanding", "delivery_outstanding"):
-            unproven = self.owner(cached=False)
-            del unproven["embedding_status"]["provider"][field]
-            with self.subTest(field=field), self.assertRaises(AssertionError):
-                SERVICE.post_first_warmup_baseline(unproven, self.owner(loads=2))
-            unproven["embedding_status"]["provider"][field] = 1
-            with self.subTest(outstanding=field), self.assertRaises(AssertionError):
-                SERVICE.post_first_warmup_baseline(unproven, self.owner(loads=2))
-        wrong = self.owner(loads=2)
-        wrong["embedding_status"]["provider"]["provider"]["factory_generation"] = "replacement"
-        for old, observed in ((self.owner(), self.owner(loads=2)),
-                              (self.owner(cached=False), self.owner(loads=3)),
-                              (self.owner(cached=False), self.owner(loads=2, cached=False)),
-                              (self.owner(cached=False), wrong)):
-            with self.subTest(old=old, observed=observed), self.assertRaises(AssertionError):
-                SERVICE.post_first_warmup_baseline(old, observed)
-        for unproven_sessions in (None, False, 1):
-            unproven = self.owner(cached=False)
-            unproven["embedding_status"]["sessions"] = unproven_sessions
-            with self.subTest(sessions=unproven_sessions), self.assertRaises(AssertionError):
-                SERVICE.post_first_warmup_baseline(unproven, self.owner(loads=2))
-
-    def test_failed_semantic_counter_or_snapshot_validation_retains_raw_native_reply_first(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "cohort.json"
-            observed = {"resources": {"complete_future_field": [1]}, **self.owner(loads=3)}
-            fixture = SimpleNamespace(single_image=False, rpc=mock.Mock(side_effect=[observed["resources"], observed["embedding_status"]]))
-            with self.assertRaisesRegex(AssertionError, "additional model"):
-                with SERVICE.CaseEvidence(path, 1, 64, 1, True) as journal:
-                    actual = SERVICE.retained_snapshot(fixture, journal, "after_warmup")
-                    SERVICE.stable_semantic_owner(self.owner(), actual)
-            events = json.loads(path.read_text())["events"]
-            self.assertEqual(events[0]["phase"], "after_warmup_raw")
-            self.assertEqual(events[0]["native"], observed)
-            self.assertEqual(events[1]["native"]["embedding_status"]["loads"], 3)
-            path = Path(temporary) / "invalid.json"
-            observed["embedding_status"]["loads"] = "invalid-native-counter"
-            fixture.rpc = mock.Mock(side_effect=[observed["resources"], observed["embedding_status"]])
-            with self.assertRaisesRegex(AssertionError, "load count"):
-                with SERVICE.CaseEvidence(path, 1, 64, 1, True) as journal:
-                    SERVICE.retained_snapshot(fixture, journal, "invalid_snapshot")
-            events = json.loads(path.read_text())["events"]
-            self.assertEqual(events[0]["native"]["embedding_status"]["loads"], "invalid-native-counter")
-
-    def test_semantic_arguments_preserve_full_supported_inputs_and_lexical_default(self):
-        lexical = SERVICE.search_arguments(3)
-        semantic = SERVICE.search_arguments(3, True)
-        self.assertEqual(lexical["mode"], "lexical")
-        self.assertEqual(semantic, {**lexical,"mode":"vector"})
-        self.assertEqual(semantic["response_mode"], "full")
-
-    def test_no_fallback_or_pipeline_substitution_even_during_partial_semantic_coverage(self):
-        self.assertTrue(SERVICE.semantic_result(self.result(), self.pipeline))
-        for mutation in ("fallback","pipeline","missing_execution","overreported"):
-            value = self.result()
-            if mutation == "fallback": value["execution"]["served_mode"] = "lexical"
-            elif mutation == "pipeline": value["semantic_readiness"]["pipeline_digest"] = "cd"*32
-            elif mutation == "missing_execution": del value["execution"]
-            else: value["semantic_readiness"]["completed_artifacts"] = 17
-            with self.subTest(mutation=mutation), self.assertRaises(AssertionError):
-                SERVICE.semantic_result(value, self.pipeline, require_ready=False)
-        partial = self.result()
-        partial["execution"]["incomplete"] = True
-        partial["semantic_readiness"].update(state="partial",completed_artifacts=8)
-        self.assertFalse(SERVICE.semantic_result(partial,self.pipeline,require_ready=False))
-        with self.assertRaises(AssertionError):
-            SERVICE.semantic_result(partial,self.pipeline)
-
-    def test_shared_owner_load_count_is_not_client_count_or_a_global_process_absence_claim(self):
-        baseline = self.owner()
-        SERVICE.stable_semantic_owner(baseline, self.owner())
-        for changed in (self.owner(64), self.owner(0)):
-            with self.assertRaises(AssertionError):
-                SERVICE.stable_semantic_owner(baseline, changed)
-        changed = self.owner(); changed["embedding_status"]["provider"]["provider"]["factory_generation"] = "replacement"
-        with self.assertRaises(AssertionError):
-            SERVICE.stable_semantic_owner(baseline, changed)
-        changed = self.owner(); changed["embedding_status"]["process_id"] = 123
-        with self.assertRaises(AssertionError):
-            SERVICE.semantic_provider(changed)
-        changed = self.owner(); changed["embedding_status"]["provider"]["admission_open"] = False
-        with self.assertRaises(AssertionError):
-            SERVICE.semantic_provider(changed)
-
-    def test_semantic_pipeline_comes_from_the_approved_embedded_cpu_receipt(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "airk-runtime.json").write_text('{"schema":2}')
-            source = Path(__file__).resolve().parents[2] / "fixtures/split/receipts/build_receipt_3.json"
-            smoke = json.loads(source.read_bytes())["base"]["embedded_model_smoke"]
-            smoke["pipeline_digest"] = self.pipeline
-            smoke["scorer"]["catalog_sha256"] = "11fda88493ae1529048e83772474879f99bdbe958d48e6c6ed1ac459e69123a7"
-            (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":smoke}))
-            self.assertEqual(SERVICE.semantic_pipeline(root),self.pipeline)
-            for key, value in (("source","ambient"),("engine","historical-unapproved-engine"),("profile","foreign"),("pipeline_digest","invalid"),("repeat_equal",False)):
-                (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":{**smoke,key:value}}))
-                with self.subTest(key=key), self.assertRaises(AssertionError):
-                    SERVICE.semantic_pipeline(root)
-            (root / "airk-runtime.json").write_text('{"schema":1}')
-            with self.assertRaises(AssertionError):
-                SERVICE.semantic_pipeline(root)
-            (root / "airk-runtime.json").write_text('{"schema":4}')
-            (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":smoke}))
-            self.assertEqual(SERVICE.semantic_pipeline(root), self.pipeline)
-
-    def test_setup_submits_each_model_and_vector_owner_job_once_and_waits_its_exact_receipt(self):
-        fixture = SimpleNamespace(projects={"first":{"binding":"a"},"second":{"binding":"b"}})
-        calls = []
-        def job(name, command):
-            calls.append((name,command))
-            return {"id":name+command,"project":fixture.projects[name]["binding"],"state":"succeeded"}
-        fixture.job = job
-        fixture.configure = lambda name, draft: job(name, "vectors_enabled")
-        fixture.enqueue = lambda name, kind: {"job":job(name,kind)}
-        fixture.wait = lambda receipt: receipt["job"]
-        fixture.published_status = lambda name, deadline: self.result()
-        with mock.patch.object(SERVICE,"snapshot",side_effect=[self.owner(0),self.owner(1)]):
-            result = SERVICE.prepare_semantic(fixture,["first","second"],self.pipeline)
-        self.assertEqual(calls,[(name,command) for name in ("first","second") for command in ("setup-model","vectors_enabled","vectors")])
-        self.assertEqual(result["model_load_delta"],1)
-        self.assertEqual(len(result["jobs"]),2)
-        for row in result["jobs"]:
-            self.assertEqual(row["vectors_accepted"]["job"]["id"],row["vectors_completed"]["id"])
-        with mock.patch.object(SERVICE,"snapshot",side_effect=[self.owner(1),self.owner(1)]):
-            warmed = SERVICE.prepare_semantic(fixture,["first","second"],self.pipeline)
-        self.assertEqual(warmed["model_load_delta"],0,"Already loaded reviewed MiniLM must not be loaded again for measurement")
-        with mock.patch.object(SERVICE,"snapshot",side_effect=[self.owner(1),self.owner(2)]):
-            with self.assertRaises(AssertionError):
-                SERVICE.prepare_semantic(fixture,["first","second"],self.pipeline)
+    def test_new_request_retires_stale_tcp_and_keeps_the_original_tokenless_mcp_session(self):
+        fixture = LOOPBACK.ActualHttpFixtureTests()
+        with fixture.server() as (connection, observed):
+            session = SERVICE.HttpSession(connection, fixture.root)
+            original_session = session.network.session
+            original_peer = session.network.connection.sock
+            # Model an idle socket that is no longer usable without waiting for
+            # a real 15-second native header timer. No submitted call is replayed.
+            original_peer.close()
+            try:
+                self.assertTrue(session.request("ping", {})["fixture"])
+                self.assertIsNot(session.network.connection.sock, original_peer)
+                self.assertEqual(session.network.session, original_session)
+            finally:
+                session.close()
+            self.assertTrue(session.delete_completed)
+            self.assertEqual([method for method, _ in observed], ["initialize", "notifications/initialized", "ping", "DELETE"])
+            self.assertEqual(len({authorization for _, authorization in observed}), 1)
 
 
 if __name__ == "__main__":

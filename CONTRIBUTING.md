@@ -19,9 +19,7 @@ PRs and main pushes run free feedback checks. The manual release workflow builds
 
 **Installation policy for 1.9.** Windows Setup upgrades a current-format installation in place and verifies retained state, including on a same-build reinstall. A later setup can adopt Keep data at the original locations after program cleanup and format checks. For schema-1 installations (1.8.213 or earlier), uninstall the predecessor and confirm the reset of verified leftovers. Preserve original sources. Qualify shutdown, removal, cleanup and the resulting installation for the path under test. Keep native and extension versions and lockfiles synchronized. [Upgrade rules](docs/releases/release-1.9.0.md#upgrade-and-compatibility) · [Windows Keep recovery](docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
 
-**Candidate builds** use a matched `airksvc` service and lightweight `airk` CLI. The service runs MiniLM and gte on the CPU with Candle 0.11.1. It embeds both models as pinned FP16 safetensors.
-
-Prepare the cache before Cargo with `python -I -B scripts/provision-local-model.py --source-directory <publisher-inputs> --destination <cache>`. Set `AIRK_BUNDLED_MODEL_DIR` to the absolute cache path for subsequent commands. To verify a populated cache, omit `--source-directory`. [Model provisioning](docs/product/indexing/embedded-models.md) · [Build gates](docs/development/ci-and-builds.md)
+**Candidate builds** use a matched service and CLI. Seal the Admin assets before building the model-free pair. The builder inspects the normal Cargo dependency graph and both staged images, then exercises the staged service self-test.
 
 Contributions to code, extraction fixtures, retrieval quality and documentation are welcome. Read the [architecture](docs/architecture/architecture.md) and [roadmap](docs/roadmap/README.md) before choosing a change. Small focused pull requests are easiest to review; discuss changes to collection identity, index formats, MCP contracts and default dependencies in an issue first.
 
@@ -62,8 +60,8 @@ pwsh -NoProfile -File scripts/build-local-vsix.ps1 -ForceBuild                # 
 
 Set `$reviewedIscc` to the path returned by the [Inno Setup provisioner](scripts/inno-setup/README.md).
 
-- **Service installer** (`build-local-service-installer.py`): checks Cargo, rustc, Node/npm, PowerShell 7, Git and the authenticated Inno Setup closure; runs the admin bundle check (`scripts/build-admin-assets.py`: `npm ci` and `npm run check` in `packages/admin`); builds one matched `release-local` pair of `airk` with shipping inference and lightweight `airk` through `build-service-runtime.py`'s Cargo owner (with the `airk` dependency proof and the verified model cache); stages the §9.5 layout and compiles `installers/windows/airk-service.iss`. By default, the implemented local Artifact Signing adapter (`scripts/local_signing.py`) uses the existing Azure CLI credential and pinned `scripts/signing-identity.json` policy/client to sign fresh copies of both images, the Inno uninstaller and the outer EXE. It verifies the signed runtime before sealing the payload and retains local signing receipts; unavailable signing access fails the build. `-Unsigned` explicitly produces a labeled `...-UNSIGNED-installer.exe` packaging check that setup refuses to install. Output: `artifacts/local-service-installer/<time>/`.
-- **VSIX** (`build-local-vsix.py`): checks Node/npm and Git; runs `npm ci --ignore-scripts` in `packages/vscode`, the I2 generated-type drift check (`python scripts/dev/contract_types.py i2 --check`), `npm run compile`, then `scripts/package-extension.py`. It needs no native build and no installed service, but final packaging still requires the genuine current-tag qualified native publication capture matching the compiled model catalog. Output: `artifacts/local-vsix/<time>/`.
+- **Service installer** (`build-local-service-installer.py`): checks Cargo, rustc, Node/npm, PowerShell 7, Git and the authenticated Inno Setup closure; runs the admin bundle check (`scripts/build-admin-assets.py`: `npm ci` and `npm run check` in `packages/admin`); builds one matched release-local service and CLI pair through `build-service-runtime.py`'s Cargo owner (with dependency checks on both images); stages the §9.5 layout and compiles `installers/windows/airk-service.iss`. By default, the implemented local Artifact Signing adapter (`scripts/local_signing.py`) uses the existing Azure CLI credential and pinned `scripts/signing-identity.json` policy/client to sign fresh copies of both images, the Inno uninstaller and the outer EXE. It verifies the signed runtime before sealing the payload and retains local signing receipts; unavailable signing access fails the build. `-Unsigned` explicitly produces a labeled `...-UNSIGNED-installer.exe` packaging check that setup refuses to install. Output: `artifacts/local-service-installer/<time>/`.
+- **VSIX** (`build-local-vsix.py`): checks Node/npm and Git; runs `npm ci --ignore-scripts` in `packages/vscode`, the I2 generated-type drift check (`python scripts/dev/contract_types.py i2 --check`), `npm run compile`, then `scripts/package-extension.py`. It needs no native build and no installed service, but final packaging still requires the genuine current-tag qualified native publication capture. Output: `artifacts/local-vsix/<time>/`.
 - Both refuse a version before the split threshold (`split_receipts.SPLIT_VERSION`, 1.8.24). The source version meets it. Each new private package set takes the next patch number (decision 151). A rebuild of the same set from the same commit after a failed step keeps its number.
 - A separate tested Windows pair can be signed with `sign-native.py --local-artifact-signing --runtime-dir <tested-pair>` and consumed by `package-native.py --local-artifact-signing --signed-dir <signed-copy>`. These explicit flags retain local provenance; default hosted readers still refuse local receipts. The EXE wrapper selects its local adapter automatically. See [native signing](docs/development/native-signing.md) for complete commands and unchanged trust/qualification gates.
 - Historical status at 12 November 2026 (not current readiness): the wrappers' command construction, ordering, fail-fast and build-only behavior are covered by mocked Python cases (`scripts/tests/test_local_wrappers.py`), and the VSIX packager had produced and verified a real universal VSIX from the compiled extension. At that checkpoint, no full wrapper run, Cargo build, ISCC compilation, signing or local installation had been performed.
@@ -84,18 +82,18 @@ Structural steps ([simplification plan](docs/history/campaigns/simplify/simplify
 
 Two receipt helpers support the ledger. `python scripts/dev/receipt_runner.py --tier T0 <name> <command…>` runs one check and writes a receipt (consumed-input digests before and after, selected-test count, Cargo timings and nextest JUnit copies) to the ignored `artifacts/split/receipts/`; a recognized test execution command that selects no tests fails. Cargo `build`, `check` and `clippy` target selectors such as `--test` and `--bench` compile targets and do not claim runtime test selection. Before launching the child it flushes an immutable `<name>-start.json`, the exact runner source and a provisional `<name>.json` with `status: started` and `passed: false`. The start records the exact command, selected source/command/runtime hashes and timestamp; it remains evidence of an attempt if the runner is killed. A started receipt never qualifies a completed run, and the same name cannot be replayed over retained evidence. SIGINT/SIGBREAK or KeyboardInterrupt finalizes an interrupted, nonpassing receipt and returns 130; `exit_code` and `child` describe only the direct child actually observed, while `runner_exit_code` records the wrapper's disposition. A missing child exit or descendant settlement is never invented. Uncatchable termination can leave the provisional receipt; inspect retained processes and diagnostics before starting another Cargo owner. `python scripts/dev/cli_golden.py capture --binary <exe> --cases fixtures/cli-golden/cases.json --out <file>` records exit status, stdout and stderr for each reviewed case, with and without `AIRK_ERROR_FORMAT=json`, against owner-only fixture folders, normalizing machine paths and user names; `compare <expected> <actual> [--replace OLD=NEW]` checks a later capture against it.
 
-Every helper invocation includes Cargo `--timings`. On the next necessary build or Clippy run, record the exact command, selected packages/features/targets, persistent target directory, incremental setting, elapsed time, result and timing-report location. Retain evidence outside the target before Neo cleanup. Use those observations to investigate cost; do not launch speculative benchmarks or broad builds just to compare workflow settings. A scoped pass proves only its selected configuration. Required workspace, lightweight component, in-process inference, applicable legacy-helper, runtime, packaging and release checks below remain in force.
+Every helper invocation includes Cargo `--timings`. On the next necessary build or Clippy run, record the exact command, selected packages/features/targets, persistent target directory, incremental setting, elapsed time, result and timing-report location. Retain evidence outside the target before Neo cleanup. Use those observations to investigate cost; do not launch speculative benchmarks or broad builds just to compare workflow settings. A scoped pass proves only its selected configuration. Required workspace, lightweight component, service runtime, packaging and release checks below remain in force.
 
 ### Required qualification
 
 ```console
 cargo fmt --all --check
 cargo check -p airk-cli --no-default-features --all-targets --locked
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo clippy --workspace --all-targets --no-default-features --features airk-cli/test-i4-fixture --locked --timings -- -D warnings
 python scripts/build-service-runtime.py --destination target/service-runtime --profile debug
 cargo build --workspace --locked
 cargo test --workspace --all-features --locked
-python scripts/check-service-clients.py --runtime-dir target/service-runtime --files 16 --model
+python scripts/check-service-clients.py --runtime-dir target/service-runtime --files 16 --preserve-pair-metadata
 pwsh -NoProfile -File scripts/check-repo.ps1
 python scripts/dev/boundary_check.py
 python scripts/dev/d6_archive_docs.py --check
@@ -105,7 +103,7 @@ python -m unittest discover -s scripts/tests -v
 git diff --check
 ```
 
-Use the pinned Cargo Nextest 0.9.148 for local source qualification. Run the full debug suites on Windows, in WSL and on Mac Neo before a release PR. Developer checks and the required product qualification are described below. Hosted CI runs Python contracts, extension/Admin tests, a lightweight CLI launch and focused Windows/macOS fixtures. The release rehearsal builds the four shipping service/CLI pairs and runs a real-model indexing and search canary on each. [Build matrix](docs/development/ci-and-builds.md#build-matrix)
+Use the pinned Cargo Nextest 0.9.148 for local source qualification. Run the full debug suites on Windows, in WSL and on Mac Neo before a release PR. Developer checks and the required product qualification are described below. Hosted CI runs Python contracts, extension/Admin tests, a lightweight CLI launch and focused Windows/macOS fixtures. The release rehearsal builds the four shipping service/CLI pairs and runs a lexical indexing and search canary on each. [Build matrix](docs/development/ci-and-builds.md#build-matrix)
 
 The local hosted-runner reproduction defaults to four logical processors. The macOS Intel runner and the free standard runners are smaller than a workstation; see [runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Deadline races and memory pressure on those hosts may not appear on a high-core workstation. Before a PR that touches native service, MCP, installer or smoke-test code, run `pwsh -File scripts/ci-local.ps1` on Windows. It builds a fresh source-sealed runtime (a modern main, or an explicitly selected historical pair), then repeats the managed MCP, native-client and installed-process smokes five times while every child process is restricted to four processors. `-Cores`, `-Repeat`, `-Load` and `-Suites` adjust it; `-SkipBuild` reuses `artifacts/runtime/x86_64-pc-windows-msvc`; add `-RuntimeDir <path>` to select a separately staged versioned runtime without replacing that default. Its logs stay in ignored `artifacts/ci-local/`. Native test reads must use the shared typed-retry helpers in `packages/vscode/src/test/nativeReadRetry.ts`. A raw MCP call that must run exactly once, such as a deliberate negative test, needs a `// native read:` comment that gives the reason. Every native error assertion includes the reply. `scripts/tests/test_native_read_contract.py` enforces these rules.
 
@@ -120,8 +118,6 @@ Native-owner fast-path tests require a supported write boundary. In a sandbox or
 For the checked Windows service-client preflight, also set `AIRK_PRIVATE_CENSUS_EXPECTED_SID` to the verified human SID. The private base must already grant access only to that human, SYSTEM and Administrators. The harness checks the inherited access policy and audits the fresh outputs before cleanup.
 
 On Unix, inspect the test shell's descriptor limits with `ulimit -Sn` and `ulimit -Hn` before full native qualification. The 64-channel capacity fixture needs more than the 256-descriptor soft limit inherited by some macOS SSH shells. If the existing hard limit permits it, use `ulimit -Sn 4096` in the owned test shell before starting the suite. This changes only that shell and its children; do not change global limits or reduce the fixture's concurrency or assertions. Preserve any initial limit-related failure separately from the qualified rerun.
-
-`AIRK_TEST_MODEL_DIR` selects the verified `minilm-l6-v2-fp16-v1` profile directory. `AIRK_BUNDLED_MODEL_DIR` selects its parent directory. `setup-local-test.py` has no native fixtures: its tests are mocked and run no service. Current service pairs supplied through `AIRK_TEST_BINARY` are qualified through the managed runtime/client/installation fixtures.
 
 - Keep Rust source under `crates/`, extension source under `packages/vscode/`, and add an SPDX Apache-2.0 header to original Rust, TypeScript/JavaScript, TOML, Python, PowerShell and YAML files. Preserve third-party licenses.
 - Add meaningful tests for parsing, provenance, budgets, collection isolation, persistence or failure behavior. Use original tiny fictional fixtures.
@@ -155,15 +151,14 @@ Before creating a release PR, qualify the exact source on Windows, in WSL and on
    - Before the first run, find the distribution's virtual disk and swap file and the physical volume they live on, and budget their growth against the disk floors in [AGENTS.md](AGENTS.md#disk-space-and-fixture-retention).
    - Remove the container images and volumes afterwards.
    - Do not relax deadlines, assertions or retries to pass. A failure that only the small runner shows is a finding to fix, not a reason to loosen the test.
-3. **macOS source qualification on Mac Neo (`192.168.68.60`).** Before the SSH batch, verify that the SSH UID matches the logged-in human's UID. Use the pinned toolchain and provisioned model inputs to run `cargo nextest run --profile ci --workspace --all-features --locked --timings` on the candidate commit. Use a dedicated Cargo target and retain receipts outside it. Verify that the compiler processes have exited and clean that target after the batch, including on failure. [Execution and disk rules](AGENTS.md#working-procedure)
+3. **macOS source qualification on Mac Neo (`192.168.68.60`).** Before the SSH batch, verify that the SSH UID matches the logged-in human's UID. Use the pinned toolchain to run `cargo nextest run --profile ci --workspace --all-features --locked --timings` on the candidate commit. Use a dedicated Cargo target and retain receipts outside it. Verify that the compiler processes have exited and clean that target after the batch, including on failure. [Execution and disk rules](AGENTS.md#working-procedure)
 4. **Installer and installed suite on Windows.**
-   - Build the signed candidate installer, the portable zip and the VSIX ([Local product builds](#local-product-builds-split-windows)). Verify their signatures, contents and the model smoke test, and record their SHA-256 values.
+   - Build the signed candidate installer, the portable zip and the VSIX ([Local product builds](#local-product-builds-split-windows)). Verify their signatures, contents and the staged service self-test, and record their SHA-256 values.
    - On this workstation, uninstall the previous AIRK with its own uninstaller. The uninstall must succeed; a failure is a release blocker.
    - Run the guarded integrated suite (`scripts/integrated-suite`) from a disposable install of the candidate. It refuses the default installation by design.
-   - Run the install-lifecycle and abrupt-kill recovery checks against the candidate runtime on Windows, in WSL and on Mac Neo: `scripts/check-service-install.py --runtime <runtime> --preserve-pair-metadata` and `scripts/check-publication-faults.py --binary <airksvc> --airkctl <airk> --preserve-pair-metadata --attempts 1`. Hosted release CI runs only the real-model indexing canary.
+   - Run the install-lifecycle and abrupt-kill recovery checks against the candidate runtime on Windows, in WSL and on Mac Neo: `scripts/check-service-install.py --runtime <runtime> --preserve-pair-metadata` and `scripts/check-publication-faults.py --binary <airksvc> --airkctl <airk> --preserve-pair-metadata --attempts 1`. Hosted release CI runs only the lexical indexing canary.
    - Tear the disposable install down, and confirm that the install slot, startup task and PATH are clean.
    - Reinstall the candidate for the maintainer, and reindex the evaluation project.
-   - Record the search scoring timings on the installed service, compared with the previous candidate.
 5. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
 
 After these steps pass on unchanged inputs, use free hosted CI once for confirmation. The release PR keeps **Required checks** and **signed-off**. After merge and successful main checks, nominate the exact protected main SHA for a signing rehearsal with publication off. Record its run ID and inspect its assembly before authorizing publication. [Release procedure](docs/development/release-workflow.md#versioned-github-releases)
@@ -179,16 +174,9 @@ git commit -s
 The sign-off belongs to the authorized human contributor. Do not invent author identities or add agent signatures. Disclose borrowed material and review all submitted code. Community participation follows the [code of conduct](CODE_OF_CONDUCT.md); sensitive reports follow [SECURITY.md](SECURITY.md).
 
 
-### CPU-only runtime in 1.9
-
-1.9 ships the CPU runtime only. Workbench scoring uses the embedded FP16 gte
-model on CPU on every platform, and embeddings run on the CPU pool
-([decision 86](docs/campaigns/workbench-v2/decisions.md)).
-
-
 ## Agent command reference
 
-Run from the repository root with pinned toolchains and provisioned inputs. Select the affected crate/features/tests; these commands are a menu, not a mandatory full run for every edit.
+Run from the repository root with pinned toolchains and cached dependencies. Select the affected crate/features/tests; these commands are a menu, not a mandatory full run for every edit.
 
 Restore the locked Admin and extension dependencies and run `npm run compile --prefix packages/vscode` before full Python discovery under `scripts/tests`. The extension compile recreates its disposable `out/` directory and records the hashes of its sources and emitted files. The VSIX staging tests and packager check that receipt against the current checkout.
 
@@ -197,7 +185,7 @@ Restore the locked Admin and extension dependencies and run `npm run compile --p
 | Format / verify | `cargo fmt --all`; `cargo fmt --all -- --check` |
 | Scoped Rust check (Clippy) | `python scripts/dev-check.py -p <crate>` plus needed features/targets |
 | Scoped tests | `cargo nextest run --profile ci -p <crate> --locked --timings -E '<test expression>'` (add required features/target directory) |
-| Integration preflight | `python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --files 16 --model --report <receipt.json>` |
+| Integration preflight | `python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --files 16 --preserve-pair-metadata --report <receipt.json>` |
 | Doctests | `cargo test --doc --workspace --locked --timings` |
 | Extension type check / build | `npm run compile --prefix packages/vscode`; tests: `npm test --prefix packages/vscode` |
 | Admin build / verify / tests | `npm run build --prefix packages/admin`; `npm run check --prefix packages/admin`; `npm test --prefix packages/admin` |
@@ -218,7 +206,7 @@ product request timeouts and timing assertions outside the scale.
 
 Nextest is pinned to `0.9.148`; the `ci` profile disables retries and excludes long campaigns by default. Final qualification restores excluded campaigns with `--ignore-default-filter` when using Nextest and runs doctests separately.
 
-Build the matched debug pair with `python scripts/build-service-runtime.py --destination <matched-debug-pair-dir> --profile debug` after provisioning both model checkpoints and sealing Admin assets. See [required qualification](CONTRIBUTING.md#required-qualification) and [split build order](docs/development/ci-and-builds.md). The builder stages matching `airksvc`/`airk` images and metadata; do not mix binaries from separate builds. Packaging consumes tested artifacts; full local build wrappers are in CONTRIBUTING.md.
+Build the matched debug pair with `python scripts/build-service-runtime.py --destination <matched-debug-pair-dir> --profile debug` after sealing Admin assets. See [required qualification](CONTRIBUTING.md#required-qualification) and [split build order](docs/development/ci-and-builds.md). The builder stages matching `airksvc`/`airk` images and metadata; do not mix binaries from separate builds. Packaging consumes tested artifacts; full local build wrappers are in CONTRIBUTING.md.
 
 Do not run `cargo check` before an equivalent Clippy run; it compiles the same code twice.
 
@@ -230,7 +218,6 @@ Select checks by changed behavior and the claim being made, using the owning con
 |---|---|---|
 | Prose or agent instructions | Relevant content and links, repository check for root `AGENTS.md` and absence of root `CLAUDE.md`, and whitespace | Documentation consistency, not runtime behavior |
 | Rust in one crate | Format, scoped dev-check and focused regressions, including refusal/recovery; report selected count | Selected crate behavior in the tested configuration |
-| Built-in Workbench scorer | [Model qualification](#built-in-workbench-scoring) with the verified five-file cache and `gte-model-tests` | Tokenizer, CPU inference, ordering, memory and the Windows fixture layout |
 | Platform-only Rust | Scoped Clippy first on that platform, then affected regressions | Changed platform path only |
 | Component interface/state/invariants/lock order/test commands | Applicable checks plus owning CONTRACT.md update | Contract and implementation remain aligned |
 | Shared native contract | Reviewed contract and fixtures landed before consumers; affected consumer checks | Agreed shape/semantics and exercised consumers |
@@ -240,12 +227,3 @@ Select checks by changed behavior and the claim being made, using the owning con
 | Harness/script | Focused script tests and affected consumers; no unrelated native rebuild | Harness behavior, not fresh native qualification |
 | Installer, persistence or process ownership | Cheap failure/recovery regressions, then affected real process/platform/artifact checks on reviewed inputs | Ownership/recovery at the exercised boundary |
 | Release or platform outcome | Final workspace gate, doctests, runtime/package checks and active plan's qualification campaigns | Only the qualified platforms/artifacts; scoped passes do not replace final gates |
-
-### Built-in Workbench scoring
-
-Run the model lane with `gte-model-tests` and the service build's `AIRK_BUNDLED_MODEL_DIR`. For tests that open the gte cache directly, set `AIRK_TEST_GTE_PAYLOAD` to the absolute path of its `gte-reranker-modernbert-base` directory. Use the verified service pair for the Windows production-layout smoke.
-
-```console
-cargo nextest run --profile ci -p airk-retrieval -p airk-service --lib --features airk-retrieval/gte-model-tests,airk-service/gte-model-tests --locked --timings -E "test(gte_)"
-cargo nextest run --profile ci -p airk-cli --test i4_fixture --features gte-model-tests,test-i4-fixture --locked --timings -E "test(isolated_i4_scores_screen_context_from_the_built_in_cpu_model)"
-```

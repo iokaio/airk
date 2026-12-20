@@ -1323,7 +1323,7 @@ changed.
 2. Two doc comments still say DiskANN's mutable provider is "not selected by the
    normal indexing/search runtime yet":
    `vector/mutable.rs:3` and
-   [`vector.rs:32`](../../crates/airk-retrieval/src/vector.rs). The kernel's search
+   [`vector.rs:32`](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector.rs). The kernel's search
    and update paths do use it.
 3. [`code-facts-and-relationships.md`](../product/indexing/code-facts-and-relationships.md) documents
    `airk analysis prepare`, and [formats](../product/indexing/formats.md) describes explicit local

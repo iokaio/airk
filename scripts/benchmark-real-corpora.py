@@ -180,9 +180,8 @@ def verify_runtime(runtime, approved):
 
 
 CODES = {'status_timeout', 'direct_query_admission', 'direct_query_setup', 'publication_busy',
-         'index_status_unavailable', 'index_worker_unavailable', 'vector_search_unavailable', 'native_tool_error'}
+         'index_status_unavailable', 'index_worker_unavailable', 'native_tool_error'}
 STATES = {'available', 'unavailable', 'unknown'}
-SEMANTIC = {'ready', 'partial', 'pending', 'failed', 'disabled', 'unavailable'}
 READ_STATES = {'history_unavailable', 'content', 'not_modified', 'move_candidate', 'removed_from_index', 'ambiguous', 'unknown'}
 
 
@@ -267,17 +266,11 @@ def safe_observation(envelope, expected=None, name=None):
     code = error.get('code') if isinstance(error, dict) else None
     if code is None and value.get('status') == 'retry':
         code = value.get('code')
-    semantic = value.get('semantic_readiness') or {}
-    if not isinstance(semantic, dict):
-        semantic = {}
     counts = {key: value.get(key) if type(value.get(key)) is int and value[key] >= 0 else None
-              for key in ('files', 'chunks', 'indexed_vectors')}
+              for key in ('files', 'chunks')}
     return {'index_state': value.get('index_state') if value.get('index_state') in STATES else 'other',
             'code': code if code in CODES else ('other' if code else None),
             'is_error': envelope.get('isError') is True,
-            'semantic_state': semantic.get('state') if semantic.get('state') in SEMANTIC else 'other',
-            'selected_artifacts': semantic.get('selected_artifacts') if type(semantic.get('selected_artifacts')) is int else None,
-            'completed_artifacts': semantic.get('completed_artifacts') if type(semantic.get('completed_artifacts')) is int else None,
             'read_status': value.get('read', {}).get('status') if isinstance(value.get('read'), dict) and value['read'].get('status') in READ_STATES else None,
             'hits': len(value['hits']) if isinstance(value.get('hits'), list) else None,
             'items': len(value['paths']) if isinstance(value.get('paths'), list) else None, **counts}
@@ -563,7 +556,7 @@ def owned_campaign_directory(state_parent, result):
 
 def probe_identity(ordinal, name, arguments):
     mode = arguments.get('mode') if name == 'search' else None
-    require(name in ('list_files', 'search', 'read_file') and (name != 'search' or mode in ('lexical', 'vector', 'hybrid')), 'probe_kind_invalid')
+    require(name in ('list_files', 'search', 'read_file') and (name != 'search' or mode == 'lexical'), 'probe_kind_invalid')
     query = arguments.get('query')
     return {'ordinal': ordinal, 'tool': name, 'kind': mode if name == 'search' else ('inventory' if name == 'list_files' else 'excerpt'),
             'mode': mode, 'query_sha256': hashlib.sha256(query.encode('utf-8')).hexdigest() if isinstance(query, str) else None}
@@ -726,7 +719,7 @@ def summarize_samples(probes, samples, requested):
     return counter.report
 
 
-def initial_index_campaign(fixture, project, probes, semantic, output=None):
+def initial_index_campaign(fixture, project, probes, output=None):
     started = time.perf_counter()
     deadline = time.monotonic() + fixture.job_timeout
     result = output if output is not None else {}
@@ -760,10 +753,8 @@ def initial_index_campaign(fixture, project, probes, semantic, output=None):
                         raise
                     counter.observe(ordinal, measured, round((time.perf_counter() - started) * 1000, 3))
             require(job['state'] not in ('failed', 'canceled'), 'index_job_failed')
-            require(observation['semantic_state'] != 'failed', 'semantic_not_ready')
             source_ready = job['state'] == 'succeeded' and observation['index_state'] == 'available'
-            semantic_ready = not semantic or observation['semantic_state'] == 'ready'
-            if source_ready and semantic_ready:
+            if source_ready:
                 break
             time.sleep(min(.2, remaining(deadline, .2)))
     result.update({'elapsed_ms': round((time.perf_counter() - started) * 1000, 3),
@@ -906,13 +897,7 @@ def diagnostic_identity(fixture, project):
     with Session(fixture, project, deadline=deadline) as session:
         envelope, observed = session.tool('diagnostics')
         value = tool_value(envelope)
-    semantic = value.get('semantic_readiness') or {}
     result = {}
-    for key in ('pipeline_digest', 'selection_digest'):
-        digest_value = semantic.get(key)
-        result[key] = digest_value if isinstance(digest_value, str) and re.fullmatch('[0-9a-f]{64}', digest_value) else None
-    policy = semantic.get('default_search_policy')
-    result['default_search_policy'] = policy if policy in ('partial_hybrid', 'lexical_while_pending', 'require_complete') else 'other'
     result['collected_after_initial_observation'] = True
     result['observation'] = observed
     return result
@@ -926,12 +911,11 @@ def run(args, result=None):
     identity = [source_identity(root) for root in roots]
     runtime = verify_runtime(args.runtime_dir, args.runtime_sha256)
     result = result if result is not None else {}
-    result.update({'schema': 1, 'runtime': runtime, 'samples': args.samples, 'environment': environment_facts(),
+    result.update({'schema': 2, 'runtime': runtime, 'samples': args.samples, 'environment': environment_facts(),
               'completion_basis': 'workflow_only_not_probe_success',
               'cache_condition': 'fresh_authenticated_HTTPS_session_not_cold_filesystem' if runtime['execution_basis'] in ('externally_approved_single_main_builder','externally_approved_split_pair_builder') else 'fresh_process_not_cold_filesystem',
               'service_route': 'owned_managed_service_HTTPS' if runtime['execution_basis'] in ('externally_approved_single_main_builder','externally_approved_split_pair_builder') else 'owned_explicit_service',
-              'policy': {'watch': 'disabled', 'index': 'native_default', 'vector_selection': 'native_default',
-                         'semantic': 'bundled_default' if args.semantic else 'not_provisioned',
+              'policy': {'watch': 'disabled', 'index': 'native_default',
                          'concurrent_corpora': False},
               'limits': ['installed_launcher_not_measured', 'editor_not_measured', 'modified_source_incremental_not_measured',
                          'background_audit_interference_not_measured'] + ([] if args.excerpt_path else ['excerpt_not_measured']), 'corpora': []})
@@ -945,29 +929,23 @@ def run(args, result=None):
             for alias, root, before in zip(('airk', 'BigDotNetProject'), roots, identity):
                 data = owner / f'data-{alias}'
                 data.mkdir()
-                row = {'alias': alias, 'source': before, 'watch_enabled': False, 'semantic_requested': args.semantic,
+                row = {'alias': alias, 'source': before, 'watch_enabled': False,
                        'initial_index': {}, 'sessions': [], 'reopen': {}, 'before_index': {
                            'publication_observation': 'unmeasured_to_preserve_first_status',
-                           'model_setup_can_publish_initial_head': args.semantic}}
+                       }}
                 result['corpora'].append(row)
                 preparation_started = time.perf_counter()
                 timed_preparation(row['before_index'], 'registration_ms', lambda: fixture.register(alias, root, data))
                 fixture.rpc({'configure_watch': {'project': fixture.projects[alias]['binding'], 'enabled': False}})
                 watched = fixture.rpc({'watch': {'project': fixture.projects[alias]['binding']}})
                 require(watched['observation']['enabled'] is False, 'watch_not_disabled')
-                if args.semantic:
-                    timed_preparation(row['before_index'], 'model_setup_ms', lambda: fixture.job(alias, 'setup-model'))
-                else:
-                    row['before_index']['model_setup_ms'] = None
                 row['before_index']['total_ms'] = round((time.perf_counter() - preparation_started) * 1000, 3)
                 probes = [('list_files', {'limit': 1, 'max_bytes': 4096, 'response_mode': 'full'}),
                           ('search', {'query': args.lexical_query, 'mode': 'lexical', 'limit': 1, 'max_bytes': 4096, 'response_mode': 'full'})]
                 if args.excerpt_path:
                     require(not Path(args.excerpt_path).is_absolute() and '..' not in Path(args.excerpt_path).parts, 'excerpt_path_invalid')
                     probes.append(('read_file', {'path': args.excerpt_path, 'start_line': 1, 'end_line': 2, 'max_bytes': 4096, 'response_mode': 'full'}))
-                if args.semantic:
-                    probes += [('search', {'query': args.lexical_query, 'mode': mode, 'limit': 1, 'max_bytes': 4096, 'response_mode': 'full'}) for mode in ('vector', 'hybrid')]
-                initial = initial_index_campaign(fixture, alias, probes, args.semantic, row['initial_index'])
+                initial = initial_index_campaign(fixture, alias, probes, row['initial_index'])
                 unchanged(root, before)
                 configured_identity = diagnostic_identity(fixture, alias)
                 sessions = row['sessions']
@@ -986,7 +964,7 @@ def run(args, result=None):
                 require(reconcile['state'] == 'succeeded', 'reconcile_failed')
                 unchanged(root, before)
                 row.update({'alias': alias, 'source': before, 'watch_enabled': False,
-                    'semantic_requested': args.semantic, 'semantic_identity': configured_identity, 'initial_index': initial, 'sessions': sessions,
+                    'diagnostic_identity': configured_identity, 'initial_index': initial, 'sessions': sessions,
                     'reopen': reopen, 'session_summary': timings(sessions, args.samples),
                     'cancellation_after_healthy_reopen': cancel, 'unchanged_reconcile': {'state': reconcile['state'],
                         'elapsed_ms': round((time.perf_counter() - reconcile_started) * 1000, 3)}})
@@ -1087,7 +1065,6 @@ def main():
     parser.add_argument('--job-timeout', type=int, default=3600)
     parser.add_argument('--lexical-query', default='configuration')
     parser.add_argument('--excerpt-path', help='Optional common collection-relative existing path; never written to the report')
-    parser.add_argument('--semantic', action='store_true')
     args = parser.parse_args()
     try:
         report, _ = execute(args)

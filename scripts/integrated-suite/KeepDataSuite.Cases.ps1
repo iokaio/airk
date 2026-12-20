@@ -78,8 +78,7 @@ function Capture-Index([string]$Name, [string]$Cli, [string]$Source, [string]$In
 
 function Assert-Ready($Status) {
     Require ($Status.index_state -eq 'available' -and $Status.discovery_readiness.state -eq 'ready' -and
-        $Status.semantic_readiness.state -eq 'ready' -and $Status.files -gt 0 -and $Status.generation -gt 0 -and
-        $null -ne $Status.indexed_vectors -and $Status.indexed_vectors -ge 0 -and $Status.publication) 'The index has no ready lexical and semantic publication with file, generation and vector counts.'
+        $Status.files -gt 0 -and $Status.generation -gt 0 -and $Status.publication) 'The index has no ready discovery and lexical publication.'
 }
 
 function Start-FixtureIndex([string]$Id, [string]$Cli, [string]$Source, [string]$Name, $Layout) {
@@ -97,8 +96,8 @@ function Start-FixtureIndex([string]$Id, [string]$Cli, [string]$Source, [string]
         $outcome.receipt.request.name -eq $Name -and $outcome.receipt.stage -eq 'ready') 'Apply did not create the reviewed fixture index.'
     Wait-Until "Fixture index $indexId did not become ready." {
         $status = Read-SingleIndex (Invoke-Json "$Id-readiness" $Cli @('index', 'status', '--index', $indexId) $Source) $indexId
-        Require ($status.discovery_readiness.state -ne 'failed' -and $status.semantic_readiness.state -notin 'failed','disabled','unavailable') 'Fixture indexing reported failure or unavailable vectors.'
-        if ($status.discovery_readiness.state -eq 'ready' -and $status.semantic_readiness.state -eq 'ready') {
+        Require ($status.discovery_readiness.state -ne 'failed') 'Fixture indexing reported discovery failure.'
+        if ($status.discovery_readiness.state -eq 'ready') {
             Assert-Ready $status
             return $true
         }
@@ -337,7 +336,7 @@ function Invoke-Case($Row) {
         }
         default {
             # Stop to verify data bytes across removal without observing an open
-            # database. The previously captured semantic publication stays the baseline.
+            # database. The previously captured publication stays the baseline.
             Invoke-Json "$id-stop" $cli @('service', 'stop') | Out-Null
             $dataBefore = @(Get-Census @($layout.data))
             $settingsHash = (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash

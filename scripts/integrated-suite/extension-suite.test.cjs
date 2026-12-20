@@ -210,7 +210,7 @@ function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet, lost
     const applied = { status: 'catalog_change', steps: [{ status: 'catalog_applied', receipt: { catalog_revision: 8 } }] };
     const ready = {
         index_state: 'available', publication: { token: 'published' },
-        discovery_readiness: { state: 'ready' }, semantic_readiness: { state: 'ready' },
+        discovery_readiness: { state: 'ready' },
     };
     const writes = t.mock.method(fs, 'writeFile', async () => {});
     const commands = [];

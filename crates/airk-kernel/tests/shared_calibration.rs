@@ -2,9 +2,7 @@
 //! Isolated process: the transport connector is intentionally installed only once.
 use airk_core::usage::{ContentKind, TokenizerAlgorithm, TokenizerIdentity};
 use airk_kernel::{Kernel, usage::CalibrationRequest};
-use airk_retrieval::embedding_worker::{
-    self, Connector, ModelLocation, RemoteSession, Request, Response,
-};
+use airk_retrieval::embedding_worker::{self, Connector, RemoteSession, Request, Response};
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,9 +20,6 @@ struct FakeHelper {
 }
 struct FakeConnector(Arc<FakeHelper>);
 impl Connector for FakeConnector {
-    fn open(&self, _: ModelLocation, _: &str) -> Result<Arc<dyn RemoteSession>> {
-        anyhow::bail!("calibration must not load an embedding model")
-    }
     fn tokenizer(&self, path: &Path) -> Result<Arc<dyn RemoteSession>> {
         ensure!(
             path == self.0.definition.canonicalize()?,
@@ -57,7 +52,6 @@ impl RemoteSession for FakeHelper {
             Request::TokenCount { text } => Ok(Response::TokenCount {
                 count: if text == "\"baseline\"" { 4 } else { 2 },
             }),
-            _ => anyhow::bail!("unexpected calibration operation"),
         }
     }
 }

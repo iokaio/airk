@@ -33,7 +33,6 @@ const until = expression => browser.observed(expression).catch(async error => {
   const page = await read('document.querySelector("main")?.innerText ?? document.body?.innerText').catch(() => undefined);
   throw Error('The page did not show: ' + expression + '\nThe page shows: ' + String(page).slice(0, 4000), { cause: error });
 });
-// The fixture runs a debug service. There, scoring the passages of three indexes takes up to about 20 seconds.
 const answered = expression => person(browser).see(expression, { patience: 30000 });
 const selector = value => 'document.querySelector(' + q(value) + ')';
 const vendor = process.env.AIRK_TEST_WB_SCOPE_HOST_IMAGE;

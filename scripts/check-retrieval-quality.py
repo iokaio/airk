@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Binary/source-bound retrieval receipts through native HTTPS (historical stdio).
 
-Default static vectors exercise adapter contracts; --corpus with --model-dir
-measures a small original graded corpus using a catalog-pinned offline model.
+Synthetic lexical cases and a separately supplied graded corpus exercise evidence retrieval.
 Judgments stay outside indexed sources. Reports retain full native inputs/results,
 including refusals, fallback/readiness/partial fields, and are private evidence.
 Neither path proves general relevance or exact-vs-ANN task quality.
@@ -52,14 +51,13 @@ process_spec.loader.exec_module(processes)
 
 CASES = [
     {"name": "code", "query": "revoke_session", "mode": "lexical", "expected": "code/auth.rs"},
-    {"name": "prose", "query": "recovery", "mode": "hybrid", "path_prefix": "docs/", "expected": "docs/recovery.md"},
-    {"name": "synonym", "query": "login", "mode": "vector", "path_prefix": "code/", "expected": "code/auth.rs"},
+    {"name": "prose", "query": "recovery", "mode": "lexical", "path_prefix": "docs/", "expected": "docs/recovery.md"},
     {"name": "minified", "query": "compacttoken", "mode": "lexical", "expected": "code/minified.js"},
-    {"name": "long-line", "query": "tailmarker", "mode": "hybrid", "expected": "long.txt", "expected_text": "tailmarker"},
-    {"name": "spanish", "query": "recuperar", "mode": "hybrid", "path_prefix": "es/", "expected": "es/access.txt"},
-    {"name": "french", "query": "connexion", "mode": "hybrid", "path_prefix": "fr/", "expected": "fr/access.txt"},
-    {"name": "alias", "query": "requirement", "mode": "hybrid", "path_prefix": "@specs/", "expected": "@specs/limits.md"},
-    {"name": "sparse-scope", "query": "needle", "mode": "vector", "path_prefix": "wanted/", "expected": "wanted/only.txt"},
+    {"name": "long-line", "query": "tailmarker", "mode": "lexical", "expected": "long.txt", "expected_text": "tailmarker"},
+    {"name": "spanish", "query": "recuperar", "mode": "lexical", "path_prefix": "es/", "expected": "es/access.txt"},
+    {"name": "french", "query": "connexion", "mode": "lexical", "path_prefix": "fr/", "expected": "fr/access.txt"},
+    {"name": "alias", "query": "requirement", "mode": "lexical", "path_prefix": "@specs/", "expected": "@specs/limits.md"},
+    {"name": "sparse-scope", "query": "needle", "mode": "lexical", "path_prefix": "wanted/", "expected": "wanted/only.txt"},
 ]
 
 
@@ -619,19 +617,11 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
         path.parent.mkdir(exist_ok=True)
         path.write_text(text, encoding="utf-8")
     (alias / "limits.md").write_text("The requirement sets a timeout of 30 seconds.\n", encoding="utf-8")
-    vocabulary = {word: [1.0, 0.0] for word in ("authenticate", "login", "recovery", "password", "needle", "tailmarker", "recuperar", "connexion", "requirement")}
-    vocabulary["banana"] = [0.0, 1.0]
     (root / "distractors").mkdir()
     for index in range(count):
         word = f"word{index}"
-        vocabulary[word] = [1.0, (index + 1) / (count * 10)]
         (root / "distractors" / f"{index:05d}.txt").write_text(word + "\n", encoding="utf-8")
     state.mkdir()
-    model = base / "model-input"
-    model.mkdir(parents=True)
-    (model / "vocabulary.json").write_text(json.dumps(vocabulary), encoding="utf-8")
-    (model / "model.json").write_text(json.dumps({"schema": 1, "name": "original-qualification-fixture",
-        "license": "Apache-2.0", "dimensions": 2, "sha256": digest(model / "vocabulary.json")}), encoding="utf-8")
     service = clients.Fixture(binary.parent, base, cli=cli)
     try:
         require_source_change_contract(service)
@@ -643,22 +633,14 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
         service.register("qualification", root, state)
         add_fixture_root(service, "qualification", "specs", alias)
         service.configure("qualification", {"operation": "detail", "level": detail})
-        service.configure("qualification", {"operation": "install_model", "directory": str(model)})
         service.job("qualification", "index")
-        deadline = time.monotonic() + 300
-        while True:
-            status = service.published_status("qualification", deadline)
-            readiness = clients.semantic_readiness(status)
-            assert readiness["state"] != "failed", "Semantic work explicitly failed"
-            if readiness["state"] == "ready" and readiness["completed_artifacts"] == count + 8:
-                break
-            assert time.monotonic() < deadline, readiness
-            time.sleep(0.05)
+        status = service.published_status("qualification")
+        assert status["files"] == count + len(sources) + 1, status
         cases = [dict(case, source_sha256=digest(
             alias / case["expected"].removeprefix("@specs/")
             if case["expected"].startswith("@specs/") else root / case["expected"])) for case in CASES]
         oracle = freeze_source_oracle(service, "qualification", [(root, ""), (alias, "@specs/")])
-        measurement.update(source_oracle=oracle_receipt(oracle), semantic_status=deepcopy(status))
+        measurement.update(source_oracle=oracle_receipt(oracle), discovery_status=deepcopy(status))
         modes = {}
         publications = set()
         for disabled in (True, False):
@@ -732,8 +714,8 @@ def index_controls(service, root, source_hashes, publication, control):
             "basis": "Explicit source-job elapsed time and exact-job native progress, after query samples. Semantic drain time is separate; no inference or physical-I/O claim."}
 
 
-def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, model, measurement=None, cli=None):
-    """Measure actual pinned-model results; misses remain measurements, not test failures."""
+def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, measurement=None, cli=None):
+    """Measure lexical results; misses remain measurements, not test failures."""
     root, state = base / "root", base / "index-data"
     root.mkdir(parents=True)
     state.mkdir()
@@ -744,36 +726,22 @@ def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, mo
     source_hashes = {name: digest(root / name) for name in corpus["sources"]}
     records = [{"case": case["id"], "mode": mode, "split": case["split"], "family": case["family"],
                 "trial": trial, "input": deepcopy(case), "status": "not_run"}
-               for trial in range(trials) for case in corpus.get("queries", []) for mode in case["modes"]]
+               for trial in range(trials) for case in corpus.get("queries", []) for mode in case["modes"] if mode == "lexical"]
     measurement = measurement if measurement is not None else {}
-    measurement.update(schema="airk.relevance-measurement/1", corpus_sha256=corpus_hash,
+    measurement.update(schema="airk.relevance-measurement/2", corpus_sha256=corpus_hash,
                        source_hashes=source_hashes, attempts=records, scheduled_attempts=len(records),
                        read_budget=deepcopy(native_read_budget()), complete=False)
     service = clients.Fixture(binary.parent, base, cli=cli)
     with service:
         service.register("relevance", root, state)
-        # Use the paired helper's canonical default object identity. Reimporting
-        # an equivalent manifest with different JSON bytes is a custom identity,
-        # which the existing semantic-upgrade guard deliberately does not adopt.
-        print("Relevance fixture: prepare paired offline model", flush=True)
-        service.job("relevance", "setup-model")
         service.configure("relevance", {"operation": "detail", "level": detail})
         service.configure("relevance", {"operation": "usage", "mode": "disabled"})
         service.job("relevance", "index")
-        print("Relevance fixture: wait for complete semantic publication", flush=True)
-        deadline = time.monotonic() + 300
-        while True:
-            status = service.published_status("relevance", deadline)
-            measurement["semantic_status"] = deepcopy(status)
-            readiness = clients.semantic_readiness(status)
-            assert readiness["state"] != "failed", "Pinned-model semantic work failed"
-            if readiness["state"] == "ready" and readiness["completed_artifacts"] == len(source_hashes):
-                break
-            assert time.monotonic() < deadline, readiness
-            time.sleep(0.05)
+        status = service.published_status("relevance")
+        assert status["files"] == len(source_hashes), status
         oracle = freeze_source_oracle(service, "relevance", [(root, "")])
         measurement["source_oracle"] = oracle_receipt(oracle)
-        measurement["semantic_status"] = deepcopy(status)
+        measurement["discovery_status"] = deepcopy(status)
         session = open_session(service, "relevance")
         session.source_oracle = oracle
         try:
@@ -795,11 +763,8 @@ def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, mo
         assert source_hashes == {name: digest(root / name) for name in source_hashes}, "Relevance sources changed"
         controls = (index_controls(service, root, source_hashes, session.publication, corpus["index_control"])
                     if corpus.get("index_control") else {"state": "not_configured"})
-    measurement.update({"schema": "airk.relevance-measurement/1", "corpus_sha256": corpus_hash,
+    measurement.update({"schema": "airk.relevance-measurement/2", "corpus_sha256": corpus_hash,
             "source_hashes": source_hashes, "publication": session.publication,
-            "verification_manifest_sha256": digest(model / "model.json"),
-            "model_manifest": json.loads((model / "model.json").read_text(encoding="utf-8")),
-            "model_source": "Native service bundled default; --model-dir independently verifies the same catalog-pinned manifest and assets, not a reimported model identity.",
             "ranking_unit": corpus["ranking_unit"], "judgment_scope": corpus["judgment_scope"],
             "limit": 10, "max_bytes": 65536, "attempts": records,
             "compact_plan_probe": plan_probe,
@@ -818,47 +783,17 @@ def main():
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--detail", choices=("balanced", "agent_lean", "essential", "detailed"),
                         default="balanced", help="Explicit evidence mode under test")
-    parser.add_argument("--corpus", type=Path, help="Original graded corpus; separate from synthetic static-vector qualification")
-    parser.add_argument("--model-dir", type=Path, help="Verified pinned offline model directory, required with --corpus")
+    parser.add_argument("--corpus", type=Path, help="Original graded corpus; separate from synthetic lexical qualification")
     args = parser.parse_args()
     if not 2 <= args.trials <= 30:
         parser.error("trials must be 2..30")
-    if bool(args.corpus) != bool(args.model_dir):
-        parser.error("--corpus and --model-dir must be supplied together")
-    corpus, corpus_hash, model = None, None, None
-    if args.corpus:
-        corpus, corpus_hash = judgments.load(args.corpus)
-        provisioner_spec = importlib.util.spec_from_file_location("pinned_model", Path(__file__).with_name("provision-local-model.py"))
-        provisioner = importlib.util.module_from_spec(provisioner_spec)
-        provisioner_spec.loader.exec_module(provisioner)
-        model = args.model_dir.resolve(strict=True)
-        manifest = json.loads((model / "model.json").read_text(encoding="utf-8"))
-        profile = next((p for p in provisioner.CATALOG["profiles"] if p["manifest"] == manifest), None)
-        if profile is None:
-            parser.error("--model-dir must contain one catalog-pinned MiniLM profile")
-        provisioner.provision(model, profile=profile)
+    corpus, corpus_hash = judgments.load(args.corpus) if args.corpus else (None, None)
     binary = args.binary.resolve(strict=True)
-    # A split pair: model-catalog is an airk user command; airk answers
-    # --version only behind the U93 interim selector.
     cli = clients.split_cli(binary, args.airkctl)
-    if corpus:
-        if cli:
-            # Split airk answers model-catalog only from a running service; the offline
-            # service-image smoke names the selected profile, as package-native.py reads it.
-            smoke = json.loads(subprocess.check_output(
-                [str(binary), "--verify-model-smoke"], text=True, encoding="utf-8", timeout=120))
-            selected_profile = clients.verify_model_smoke(smoke)["profile"]
-            selected = [p for p in provisioner.CATALOG["profiles"] if p["id"] == selected_profile]
-            runtime_manifest = selected[0]["manifest"] if len(selected) == 1 else None
-        else:
-            runtime_manifest = json.loads(subprocess.check_output(
-                [str(binary), "model-catalog"], text=True, encoding="utf-8", timeout=15))["bundled_model"]["manifest"]
-        if runtime_manifest != manifest:
-            parser.error("--model-dir must match this runtime's selected bundled profile")
     spec = importlib.util.spec_from_file_location("scale_metrics", Path(__file__).with_name("benchmark-scale.py"))
     metrics = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(metrics)
-    report = {"schema": "airk-retrieval-qualification/1", "source": source_identity(), "index_detail": args.detail,
+    report = {"schema": "airk-retrieval-qualification/2", "source": source_identity(), "index_detail": args.detail,
         "binary_sha256": digest(binary), "binary_version": subprocess.check_output(
             [str(binary), *(clients.INTERIM_SELECTOR if cli else ()), "--version"], text=True, timeout=15).strip(),
         "airkctl_sha256": digest(cli) if cli else None,
@@ -868,7 +803,7 @@ def main():
         "source_binding": "Observed checkout and binary digests must stay stable during this run. Local dirty-tree receipts do not prove binary build provenance; CI associates a clean checkout with its build.",
         "ranking_units": "Top five returned chunks, with each fixed judgment requiring its expected path and any expected text. Repeated paths retain their chunk rank.",
         "process_cleanup": "Modern HTTPS sessions send DELETE and close their sockets; historical MCP children must exit after EOF; each owned service must drain. No external provider or source deletion.",
-        "scope": "Original synthetic static vectors and fixed judgments outside indexed sources. No production semantic-quality, larger-than-memory, physical-I/O, installed-editor or power-loss qualification.",
+        "scope": "Original synthetic lexical corpus and fixed judgments outside indexed sources. No general relevance, larger-than-memory, physical-I/O, installed-editor or power-loss qualification.",
         "read_budget": deepcopy(native_read_budget()), "workloads": []}
     if corpus:
         report.update(judgments_sha256=corpus_hash, ranking_units=corpus["ranking_unit"],
@@ -879,9 +814,9 @@ def main():
             retained_fixture = Path(temporary).name
             base = Path(temporary).resolve()
             if corpus:
-                report["scope"] = "Small original file-judged corpus using the pinned offline model; lexical/vector/hybrid measured separately. No installed-editor or general relevance claim."
+                report["scope"] = "Small original file-judged corpus with lexical retrieval. No installed-editor or general relevance claim."
                 report["representative"] = {}
-                representative_fixture(binary, base, corpus, corpus_hash, args.trials, args.detail, model, report["representative"], cli)
+                representative_fixture(binary, base, corpus, corpus_hash, args.trials, args.detail, report["representative"], cli)
             else:
                 report["workloads"] = [static_measurement(count, args.trials) for count in (32, 256)]
                 for measurement in report["workloads"]:

@@ -49,7 +49,6 @@ export function exchange({ operation, body }) {
     case 'indexes.status': {
       const row = folders.find(item => JSON.stringify(body).includes(item.id));
       return result({ status: 'tool_result', result: { isError: false, structuredContent: { index_state: 'available', files: row.files,
-        indexed_vectors: row.files * 12, semantic_readiness: { state: 'ready', completed_artifacts: row.files, selected_artifacts: row.files },
         freshness: { state: 'idle' } } } });
     }
     case 'files.browse':

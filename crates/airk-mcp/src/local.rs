@@ -17,8 +17,6 @@ fn scoped_metadata_view(
     use airk_kernel::scoped_reads::ScopedIndexMetadataView as Scoped;
     Some(match view {
         SettingsView::ExtractionPolicy => Scoped::ExtractionPolicy,
-        SettingsView::VectorSelection => Scoped::VectorSelection,
-        SettingsView::VectorStatus => Scoped::VectorStatus,
         SettingsView::Roots => Scoped::Roots,
         SettingsView::ScanLimits => Scoped::ScanLimits,
         SettingsView::QuotaPolicy | SettingsView::QuotaStatus => return None,
@@ -449,9 +447,6 @@ impl LocalTools {
                                 )?;
                                 serde_json::to_value(kernel.validate_extraction_policy(&policy)?)?
                             }
-                            SettingsView::VectorSelection => {
-                                anyhow::bail!("retired_vector_configuration")
-                            }
                             SettingsView::ScanLimits => {
                                 let limits: airk_kernel::limits::ScanLimits =
                                     serde_json::from_slice(
@@ -495,9 +490,6 @@ impl LocalTools {
                         let value = match view {
                             SettingsView::ExtractionPolicy => {
                                 serde_json::to_value(kernel.extraction_policy()?)?
-                            }
-                            SettingsView::VectorSelection | SettingsView::VectorStatus => {
-                                anyhow::bail!("retired_vector_configuration")
                             }
                             SettingsView::Roots => serde_json::to_value(kernel.roots()?)?,
                             SettingsView::ScanLimits => {

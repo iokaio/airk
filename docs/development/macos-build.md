@@ -7,12 +7,12 @@ revision, verify and fetch a Git bundle into a separate checkout on the Neo.
 Compare `id -u` with `stat -f %u /dev/console` over SSH before each batch. Reserve
 space for the Cargo target, package staging and receipts after checking `df -kP`
 on the destination volume. Use the pinned Rust toolchain, Xcode Command Line
-Tools, Node 24.15.0, CPython 3.13.7 with NumPy 2.3.2 and cargo-nextest 0.9.148. Run the
+Tools, Node 24.15.0, CPython 3.13.7 and cargo-nextest 0.9.148. Run the
 following from the source root on Apple Silicon. For Intel, use an Intel host,
 `x86_64-apple-darwin`.
 
 Set `lane` to an empty, human-owned directory on the audited volume outside the
-checkout and `models` to the verified model cache. For native tests, create `native_lane` in the logged-in user's Darwin
+checkout. For native tests, create `native_lane` in the logged-in user's Darwin
 per-user temporary directory from `getconf DARWIN_USER_TEMP_DIR`. Resolve it to
 its physical path and verify the ancestry has no extended ACLs or foreign write
 grants. Some tests create private fixtures beside their executables. The
@@ -25,9 +25,6 @@ test "$(id -u)" = "$(stat -f %u /dev/console)"
 export MACOSX_DEPLOYMENT_TARGET=13.3 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
 # Let Cargo create and tag its disposable target directory.
 export CARGO_TARGET_DIR="$native_lane/cargo" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-export AIRK_BUNDLED_MODEL_DIR="$models"
-export AIRK_TEST_MODEL_DIR="$models/minilm-l6-v2-candle-fp16-v1"
-export AIRK_TEST_GTE_PAYLOAD="$models/gte-reranker-modernbert-base"
 export AIRK_PROCESS_DIAGNOSTICS=1 PYTHONDONTWRITEBYTECODE=1
 export TMPDIR="$native_lane/tmp" AIRK_PRIVATE_CENSUS_BASE="$native_lane/census"
 mkdir "$lane/evidence" "$lane/staging" "$TMPDIR" "$AIRK_PRIVATE_CENSUS_BASE"
@@ -35,13 +32,12 @@ mkdir -p artifacts
 ulimit -Sn 4096
 target=aarch64-apple-darwin
 
-python3 -I -B scripts/provision-local-model.py --destination "$models"
 python3 -B scripts/build-admin-assets.py --output "$lane/evidence/admin.json"
 python3 -B scripts/build-service-runtime.py --profile release \
   --destination "$lane/runtime" --staging-parent "$lane/staging" --admin-inventory "$lane/evidence/admin.json"
 python3 -B scripts/package-native.py --target "$target" --runtime-dir "$lane/runtime" \
   --output artifacts/macos-readiness-native
-python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py dmg --target "$target" \
+python3 -B scripts/package-unsigned-macos.py dmg --target "$target" \
   --runtime-dir "$lane/runtime" --native-dir artifacts/macos-readiness-native/publish \
   --output artifacts/macos-readiness-dmg
 ```
@@ -52,19 +48,19 @@ smokes against the exact runtime, then the platform regressions selected by CI.
 Both smokes stage the original macOS pair and its sealed manifest.
 
 ```sh
-python3 -B scripts/check-service-clients.py --runtime-dir "$lane/runtime" --files 16 --model \
+python3 -B scripts/check-service-clients.py --runtime-dir "$lane/runtime" --files 16 --preserve-pair-metadata \
   --report "$lane/evidence/clients.json"
-python3 -B scripts/check-service-install.py --runtime "$lane/runtime"
+python3 -B scripts/check-service-install.py --runtime "$lane/runtime" --preserve-pair-metadata
 cargo clippy -p airk-cli --no-default-features --all-targets --locked --timings --target "$target" -- -D warnings
 cargo clippy -p airkctl --all-targets --locked --timings --target "$target" -- -D warnings
 cargo nextest run --profile ci --test-threads 2 -p airk-process -p airkctl --locked --timings --target "$target"
 cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features \
-  --features local-inference --lib --test native_read_retry --test legacy_native \
+  --features airk-cli/test-i4-fixture --lib --test native_read_retry --test legacy_native \
   --test unix_guardian --test native_worker_storage --test combined_reads \
   --locked --timings --target "$target"
-cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference \
+cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint \
   -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service \
-  --no-default-features --features local-inference --lib --locked --timings --target "$target"
+  --no-default-features --lib --locked --timings --target "$target"
 ```
 
 Save the commit and tree, tool versions, disk readings, command logs, test counts,

@@ -36,7 +36,7 @@ export async function managementJourneys({ browser, origin, project, observation
     record(target === rail(name) ? 'Management rail' : 'Overview panel', name, 'Activated and reached ' + route);
   };
 
-  // Folder defaults, Record settings and Local scoring status are the tabs of Settings.
+  // Folder defaults are available in Settings.
   const settings = async (id, route) => {
     const name = pageName(id);
     await click(rail(pageName('settings')));
@@ -146,16 +146,6 @@ export async function managementJourneys({ browser, origin, project, observation
     await click(recordLink);
     await browser.observed('location.pathname===' + JSON.stringify('/admin/spaces/' + project + '/workbench/records') + ' && !!document.querySelector(".wk-rail")');
     record('Project picker', 'View records', 'Opened the matching project records');
-  });
-  await step('Local scoring status', async () => {
-    await overview();
-    await settings('scoring', 'scoring');
-    await sent('workbench.scoring_status', query('button', 'Check again'));
-    await browser.observed('document.querySelector(\'main [aria-label="Local scoring settings"]\')');
-    record('Local scoring status', 'Check again', 'Received and displayed the native scoring settings');
-    await browser.call('Page.navigate', { url: origin + '/admin/spaces/' + project + '/workbench/search#local-scoring' });
-    await arrived('location.pathname==="/admin/spaces/service/manage/scoring" && document.querySelector(\'main [aria-label="Local scoring settings"]\')');
-    record('Local scoring status', 'Scoring bookmark redirect', 'The old project #local-scoring address opened Local scoring status');
   });
   await step('Project fallback navigation', async () => {
     const absent = project.replace(/[a-f0-9](?=[a-f0-9]*$)/, digit => digit === 'a' ? 'b' : 'a');

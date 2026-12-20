@@ -3,9 +3,9 @@
 
 A judged pass runs only when every index it reads reports:
 
-* semantic readiness ``ready`` (``airk_status``),
-* served mode ``hybrid`` (a one-hit ``airk_search`` with ``include_status``), and
-* no ``index`` or ``vectors`` job queued or running (CLI ``--service-project
+* discovery readiness is ready in the current status,
+* a one-hit lexical search agrees with the published revision, and
+* no index or rebuild job queued or running (CLI ``--service-project
   <binding> progress``: ``observation.job``, ``pending_job``, ``queued_jobs``).
 
 The publication token is taken at the start of the pass and again at the end.
@@ -27,7 +27,7 @@ if str(HERE) not in sys.path:
 
 import common  # noqa: E402
 
-BLOCKING_KINDS = ("index", "vectors")
+BLOCKING_KINDS = ("index", "rebuild")
 
 
 def unfinished_jobs(progress: dict) -> list[dict]:
@@ -52,25 +52,25 @@ def _progress(handle: common.Handle, binding: str, timeout_s: float) -> dict:
 
 def evaluate(status: dict, search: dict, progress: dict | None) -> dict:
     """Pure decision over the three observations (unit-tested)."""
-    semantic = (status.get("semantic_readiness") or {}).get("state")
+    discovery = (status.get("discovery_readiness") or {}).get("state")
     served = (search.get("execution") or {}).get("served_mode")
     token = (status.get("publication") or {}).get("token")
     search_token = (search.get("publication") or {}).get("token")
     jobs = unfinished_jobs(progress) if progress is not None else None
     problems = []
-    if semantic != "ready":
-        problems.append(f"semantic readiness is {semantic!r}, not 'ready'")
-    if served != "hybrid":
-        problems.append(f"served mode is {served!r}, not 'hybrid'")
+    if discovery != "ready":
+        problems.append(f"discovery readiness is {discovery!r}")
+    if served != "lexical":
+        problems.append(f"served mode is {served!r}, expected lexical")
     if jobs is None:
         problems.append("job progress unavailable")
     elif any(job["kind"] in BLOCKING_KINDS for job in jobs):
-        problems.append(f"index/vectors jobs queued or running: {[j for j in jobs if j['kind'] in BLOCKING_KINDS]}")
+        problems.append(f"index or rebuild jobs queued or running: {[j for j in jobs if j['kind'] in BLOCKING_KINDS]}")
     if not token:
         problems.append("no publication token")
-    elif search_token and search_token != token:
+    elif search_token != token:
         problems.append("status and search publication tokens differ")
-    return {"settled": not problems, "problems": problems, "semantic_state": semantic, "served_mode": served,
+    return {"settled": not problems, "problems": problems, "served_mode": served,
             "execution_incomplete": (search.get("execution") or {}).get("incomplete"),
             "publication_token": token, "unfinished_jobs": jobs}
 
@@ -81,7 +81,7 @@ def snapshot(handle: common.Handle, repo: str, timeout_s: float = 120.0) -> dict
     # Typed retries (selection_busy, ...) are honoured: the airk baseline's first start guard met one (22 Nov 2026).
     status_out, _ = common.call_tool_retrying(handle, "airk_status", repo, {"include_status": True}, timeout_s)
     search_out, _ = common.call_tool_retrying(handle, "airk_search", repo, {"query": "settled index check",
-                                                                            "limit": 1, "include_status": True},
+                                                                            "limit": 1, "mode": "lexical", "include_status": True},
                                               timeout_s)
     status = common.envelope_body(status_out.envelope) if status_out.ok else {}
     search = common.envelope_body(search_out.envelope) if search_out.ok else {}

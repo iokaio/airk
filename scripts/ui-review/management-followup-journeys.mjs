@@ -163,34 +163,6 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   };
 
   if (process.env.AIRK_MANAGEMENT_AUDIT_PRESENTATION === '1') {
-    const semanticReview = () => check(['Observed semantic setting review', 'Observed configuration job phase'], async prove => {
-      const inspectionJob = await inspect();
-      await open();
-      await detail.click('Settings');
-      await unfold('Details');
-      await port.select(['Setting to check'], 'vector_status', 'Meaning-based search');
-      const status = await result('usage.document', () => port.click('Check settings'));
-      const current = status.output.result.document.enabled;
-      assert.equal(typeof current, 'boolean');
-      const row = setting('Meaning-based search');
-      await screen.observed('(' + row + ')?.querySelector("button")?.textContent === ' + q(current ? 'Turn off…' : 'Turn on…'));
-      const shown = await screen.evaluate(row + '.innerText');
-      assert.match(shown, new RegExp('^Meaning-based search\\s+' + (current ? 'On' : 'Off') + '\\s'));
-      const prepared = await result('indexes.prepare_configuration', () => port.click(current ? 'Turn off…' : 'Turn on…'));
-      const comparison = await screen.evaluate('document.querySelector(\'[aria-label="Turn ' + (current ? 'off' : 'on') + ' meaning-based search"]\')?.innerText');
-      assert.match(comparison, /This applies the next time AIRK indexes this folder\./);
-      prove('Observed semantic setting review', { inspectionJob, status, shown, prepared, comparison });
-      const configured = await result('indexes.configure', () => port.click('Apply setting'));
-      const job = configured.output.result.job;
-      assert.equal(job.project, fixture.binding);
-      assert.equal(job.kind, 'configure');
-      const label = { pending: 'Queued', running: 'Running', succeeded: 'Completed', failed: 'Failed', canceled: 'Canceled' }[job.state];
-      assert.ok(label, 'Missing observed job phase');
-      await port.text('Turn ' + (current ? 'off' : 'on') + ' meaning-based search for ' + fixture.indexName);
-      await port.text('Configuration job: ' + label);
-      prove('Observed configuration job phase', { configured, label });
-    });
-    if (process.env.AIRK_MANAGEMENT_AUDIT_SEMANTIC_ONLY === '1') return semanticReview();
     await check(['New saved default folder chooser'], async prove => {
       await go('workspace');
       const defaultPanel = '[aria-labelledby="workspace-defaults-heading"]';
@@ -351,7 +323,6 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
         }
       }
     });
-    await semanticReview();
     return;
   }
 
@@ -386,7 +357,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Check folder logs in the selected project', { detail, logs, visible, captures });
   });
 
-  await check(['Readiness', 'Indexed files', 'Selected index status and semantic readiness', 'Check status on the selected index'], async prove => {
+  await check(['Readiness', 'Indexed files', 'Check status on the selected index'], async prove => {
     await list();
     const initial = await receipt('indexes.status', undefined, input => matchIndex(fixture, input));
     const work = await receipt('indexes.progress', undefined, input => JSON.stringify(input).includes(fixture.binding));
@@ -414,13 +385,6 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       await screen.observed(files + '?.innerText === ' + q(observed.files.toLocaleString('en-US') + (observed.files === 1 ? ' file' : ' files')));
     }
     prove('Check status on the selected index', again);
-    if (observed.semantic_readiness) {
-      await unfold('Details');
-      const facts = await screen.evaluate('document.querySelector("main [data-field=semantic]")?.innerText');
-      if (observed.semantic_readiness.state === 'disabled') assert.match(facts, /Meaning-based search: Not available in this publication/);
-      else assert.match(facts, /Meaning-based search: (?!\s*$).+/);
-      prove('Selected index status and semantic readiness', { facts, native: observed.semantic_readiness });
-    }
   });
 
   if (process.env.AIRK_MANAGEMENT_FOLLOW_UP_STATUS_ONLY === '1') return;

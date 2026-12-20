@@ -10,26 +10,17 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 
 ## What AIRK includes
 
-- **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, records, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
+- **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
 - **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Usage, Records, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
-- **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script.
+- **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. Use the CLI search and read commands for scripts.
 - **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code views share the user setting, and the browser remembers its own choice.<sup>[1](#notes)</sup>
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
 
 ## AIRK Workbench
 
-The Workbench is where you check agent work against evidence. It has four starting points, one for each role:
+Workbench searches the selected indexes and opens cited source passages at their indexed revisions. Use the browser, editor or terminal to browse evidence, compare results and review the source. Coding agents connect to the AIRK service through their own MCP client.
 
-- **Architect.** Find which behavior governs when a contract and its implementation disagree. Record a recommendation that names the owner who must decide.
-- **Developer.** Find the definition behind a field, even in a workbook outside the repository. Send the selected evidence to an agent, then review the patch with any remaining consumer check named.
-- **QA.** Compare an agent's report with what was actually observed on a build. Hold sign-off until a receipt covers the case, then accept that case.
-- **Writer.** Check which sentence the sources support. Accept wording with a citation for that claim.
-
-Searching, indexing, editing evidence and reopening a record start no agent. An agent runs only when you click Send. Workbench then launches the one agent CLI you selected under its normal signed-in profile: Claude Code, Codex, GitHub Copilot, Grok or Antigravity. It starts sub-agents only while **Allow sub-agents** is on. Before you send, Workbench shows the destination and the exact evidence that will travel, with secrets filtered out. AIRK writes nothing to your workspace. The agent's permission level decides what it can change. Full access is the default after you acknowledge the risk. Choose Auto, Ask before editing or Read-only where the client supports them. Grok and Antigravity offer Full access only.
-
-When an agent asks about folder trust, a permission or sign-in, or stops with a reason, Workbench shows you the agent's own message. It relays only the option you pick and never answers for you. Each turn gets its own AIRK tool connection, limited to the indexes approved for that turn, and the turn's trail records every AIRK tool call. The trail also lists file changes observed in the turn's write folder and discloses incomplete coverage.
-
-[Four ways to review agent work](docs/campaigns/workbench-v2/design-recommendations-v2.md) · [Workbench decisions](docs/campaigns/workbench-v2/decisions.md) · [Known issues](docs/campaigns/workbench-v2/known-issues.md)
+[Workbench decisions](docs/campaigns/workbench-v2/decisions.md) · [Known issues](docs/campaigns/workbench-v2/known-issues.md)
 
 ## Install
 
@@ -39,7 +30,7 @@ When an agent asks about folder trust, a permission or sign-in, or stops with a 
 4. Open the Workbench with `airk workbench`, `airk workbench --web` or **AIRK: Open Workbench** in VS Code.
 5. Connect a coding agent, as described below.
 
-Windows Setup upgrades a current-format installation in place and keeps its indexes. AIRK converts a supported 1.8.x registry to WAL once on first start. Older builds cannot open the converted registry. Windows uninstall keeps indexes and settings unless you choose **Remove everything**; silent uninstall keeps them too. A later setup under the same account can reuse the kept data at its original locations or start fresh at separate locations. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+When upgrading a 1.9 installation, Setup keeps the program location, establishes fresh managed storage and rebuilds indexes from the approved source folders. Windows uninstall keeps indexes and settings unless you choose **Remove everything**. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
 If the signed Windows uninstaller reports “file in use,” it may leave program files behind and setup can report `kept_program_cleanup_incomplete`. Keep preserves your indexes and settings. [Windows recovery steps](docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
 
@@ -54,7 +45,7 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 
 [Agent setup](docs/product/setup/agent-integration.md)
 
-**Agent tools in 1.9.** The agent-facing catalog has six tools. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
+**Agent read tools.** [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
 
 | Tool | What it does |
 | --- | --- |
@@ -62,20 +53,12 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 | `related_code` | Takes a symbol, a path or a proposed change and returns relevant locations for the change or a trace. |
 | `read_document` | Returns indexed Word, Excel and other supported text with original locators such as sheet and cell, or paragraph. |
 | `airk_help` | Answers questions about AIRK from the bundled help. |
-| `trail_query` | Reads the Workbench trail. |
-| `read_work` | Reads saved Workbench records. Over the tokenless agent connection it returns titles only by default. |
 
 Locations that `find_code` and `related_code` return are checked against the file itself. AIRK keeps no change history, so use Git to see what changed.
 
-**Hooks.** Connecting Claude Code, Codex or GitHub Copilot also tries to install user-level hooks. In Workbench, hooks only record activity. They add nothing to the agent's prompt and exit silently. The session map, covering tests and related locations remain available as tools that you turn on in settings.
+## Local text indexing and search
 
-- `rk agents hooks status --client codex` shows the hook file, the installed command and each event's status. Use `claude` or `copilot` for those clients.
-- AIRK can create a missing hook file. An existing ordinary profile needs a manual edit: follow the [manual setup, repair and removal steps](crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal).
-- In Codex, open `/hooks` to review and trust new or changed entries.
-
-## Bundled MiniLM encoder
-
-The service runs MiniLM offline on the CPU to build and search the semantic index. Workbench shows Search results in the order returned by the native read and keeps the original source locations.
+The service indexes and searches text locally. Workbench keeps the native result order and original source locations.
 
 ## Where to go next
 
@@ -100,9 +83,9 @@ AIRK builds a searchable local index of your project so you and your coding tool
 
 - **Find useful context:** search code and documents together, then narrow the scope to a file, folder or named definition.
 - **Inspect the evidence:** open cited sources, read surrounding context and keep source locations and indexed revisions with your results.
-- **Keep retrieval local:** indexing, lexical and semantic search run on your machine with bundled models. AIRK needs no cloud service or API key.
+- **Keep retrieval local:** indexing and lexical search run on your machine, with no cloud service or API key.
 
-Open **AIRK: Open Workbench** to search from the main editor panel, inspect cited sources and choose which evidence to send with an agent turn. Use **AIRK: Open Management** for indexes, jobs, service health and agent connections. Help provides release guides before you select a project.
+Open **AIRK: Open Workbench** to search from the main editor panel, inspect cited sources and review the source evidence. Use **AIRK: Open Management** for indexes, jobs, service health and agent connections. Help provides release guides before you select a project.
 
 ## Try AIRK
 
@@ -138,7 +121,7 @@ Version **1.5.12** includes the index-management and startup improvements descri
 
 AIRK 1.5.12 also ties MCP process lifetime to its client and gives installed service, index and source workers distinct executable names. Role copies are created locally; downloads still include one main engine. Live agents keep independent MCP connections, while background indexing remains service-owned.
 
-Overview and Management now lead with published files, text chunks, vectors and semantic file coverage. Current work appears separately with counters appropriate to source indexing, semantic batches or cleanup. The display updates automatically; starting another attempt does not replace saved index counts with zeros.
+Overview and Management show published files, text chunks and discovery coverage. Current indexing and cleanup progress appear separately from the last published counts.
 
 The [1.5.10 candidate](docs/releases/release-1.5.10.md) adds local raw job-error logs, continued cleanup of obsolete index objects, explicit failed repair results, and [storage format identifiers](docs/product/indexing/storage-formats.md) independent of application versions. Existing owned storage locations remain compatible; fresh installations use `runtime`, `index-v1` data and `service-v1` state defaults.
 
@@ -191,9 +174,9 @@ AIRK indexes local code and documents and serves bounded, cited evidence to codi
 
 A per-user service owns loopback HTTP ingress, registration, durable work and resource policy. It is the only resident AIRK process: project owners, cleanup owners and the source watcher run inside it, and an owner that does not drain by its deadline is quarantined (its project reports a stuck owner and the other projects keep running) until an explicit service restart. Its asynchronous adapter routes canonical evidence reads to those in-process project owners; source scanning and inference do not execute in the serialized metadata actor. The service owns shared in-process inference with bounded admission and truthful completion barriers.
 
-The split native payload contains matching `airksvc` and `airk` images and the MiniLM publisher’s notices. The service embeds MiniLM for retrieval with Candle on the CPU. After upgrading, open Management and reindex any index containing vectors from the previous engine. The client is a separate executable. MCP clients connect directly over HTTP; inference has no separate `airk-embed` process. Since 1.8.22 the temporary processes are one window helper per VS Code window (`airk session` after the split), CLI and installer one-shots and a user-opened `tools shell`. Windows, Linux and both Mac architectures are targets; final native, model and installed-platform qualification of the private 1.9.15 candidate is recorded separately. Earlier runtime-pair evidence retains its original version and scope.
+The native payload contains matching service and CLI executables and their dependency notices. Replacing a 1.9.x installation keeps its verified program location. Approve source folders again to build fresh indexes in separate storage. The installer stops the verified predecessor before starting the new service.
 
-The Mac layout keeps the service and matching client in its verified app payload, with a macOS 13.3 deployment target and direct managed service startup. Static inference and model license notices remain in the distribution. See the [current signing contract](docs/development/native-signing.md) and [native installation](docs/product/setup/service-installation.md). Signing, lifecycle and installed-platform qualification remain separate from portable ownership/package checks.
+The Mac layout keeps the service and matching client in its verified app payload, with a macOS 13.3 deployment target and direct managed service startup. See the [current signing contract](docs/development/native-signing.md) and [native installation](docs/product/setup/service-installation.md). Signing, lifecycle and installed-platform qualification remain separate from portable ownership/package checks.
 
 Each project has a canonical source, separate data root, collection name and opaque service binding. Registration reserves disjoint storage before creating it. Sources cannot overlap registered data, runtime state, control or bound logs. In-process native owners handle indexing and source watching. Automatic watching explicitly continues after editor windows close. Login startup is an explicit native installation/lifecycle choice on supported platforms. Portable setup registers neither login startup nor PATH; macOS login registration remains unavailable.
 
@@ -213,7 +196,7 @@ Use **AIRK: Manage Indexes and Sources** to review the project and its index. **
 
 Native project retirement is reviewed and preserves source files. Permanent exclusions keep their stable owner after retirement; review a distinct new index setup when a new independent index is intended. Reopening folders grants no authority. See [project retirement](docs/product/setup/service-project-retirement.md), [permanent exclusions](docs/product/indexing/source-policy.md) and [reviewed setup](docs/product/setup/service-project-setup.md).
 
-Native project settings can reset scan-limit overrides to automatic limits. Native quotas apply to manual and automatic work; retired editor timer/soft-budget settings no longer appear. Workspace tree actions use the clicked project, and native usage counts performed source, semantic and replacement work independently of job acceptance.
+Native project settings can reset scan-limit overrides to automatic limits. Native quotas apply to manual and automatic work; retired editor timer/soft-budget settings no longer appear. Workspace tree actions use the clicked project, and native usage counts performed source and replacement work independently of job acceptance.
 
 The MCP provider advertises only reviewed bindings. **Connect Coding Agent** creates native HTTP configurations for the supported Codex, Claude Code and VS Code/Copilot Chat adapters while preserving unrelated client settings. Historical launcher and split Retrieval/Explorer entries require exact native ownership and complete original-scope migration before obsolete-executable cleanup. Unproven configurations remain incomplete; the [legacy transition record](docs/architecture/service/service-legacy-transition.md) retains its historical behavior. Saving configuration is separate from actual client reconnection and native HTTP verification.
 
@@ -233,7 +216,7 @@ rk --root <source> --data-dir <data> --collection project-a tools call airk_stat
 rk agents connect --client codex
 ```
 
-`init` acknowledges an existing reviewed Index mapping; it does not register an unreviewed folder or create storage. `index` reports durable job acceptance; completion and semantic readiness are separate. CLI requests save their exact key before submission and support explicit recovery after a lost acknowledgment. Read aliases and `tools shell` share native authority checks and canonical read handlers. A saved opaque binding supports retained reads when sources are unavailable. Missing or incompatible service state fails explicitly; there is no local-store fallback.
+`init` acknowledges an existing reviewed Index mapping; it does not register an unreviewed folder or create storage. `index` reports durable job acceptance; completion and discovery readiness are separate. CLI requests save their exact key before submission and support explicit recovery after a lost acknowledgment. Read aliases and `tools shell` share native authority checks and canonical read handlers. A saved opaque binding supports retained reads when sources are unavailable. Missing or incompatible service state fails explicitly; there is no local-store fallback.
 
 The old window scheduler and public direct-store maintenance commands are retired. Full rebuilds require a guarded native preview and separate approval. Advanced native management is available through bounded typed metadata RPC (`rk service rpc`). See [client adapters and request recovery](docs/architecture/service/service-client-adapters.md) and [project setup](docs/product/setup/service-project-setup.md).
 
@@ -247,17 +230,15 @@ Native reads provide bounded file discovery, outlines, symbols, code/document fa
 
 Results describe indexed evidence. AIRK keeps no change history (retired 29 November 2026, [plan step 7.5](docs/history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)): `find_code` and `related_code` check each location against the file itself, and index readiness alone is never proof that a file is unchanged. Reads retain usable prior generations during publication or disclose a finite retry hint. See [response modes](docs/product/interfaces/mcp-response-modes.md) and the [MCP contract](docs/product/interfaces/mcp.md).
 
-Storage uses independent collection ownership, admitted publication/replacement space, bounded readers and conservative recovery. DiskANN is the selected disk-backed vector engine; bootstrap lexical/retained-snapshot adapters are not a substitute for that engine. Scoped repair preserves original sources and reports partial failures. See [publication](docs/architecture/service/service-publication.md), [storage ownership](docs/architecture/service/service-storage-ownership.md) and [maintenance plans](docs/architecture/service/service-maintenance.md).
+Storage uses independent collection ownership, admitted publication/replacement space, bounded readers and conservative recovery. Scoped repair preserves original sources and reports partial failures. See [publication](docs/architecture/service/service-publication.md), [storage ownership](docs/architecture/service/service-storage-ownership.md) and [maintenance plans](docs/architecture/service/service-maintenance.md).
 
 ## Development and records
 
-[Build tooling](scripts/README.md) documents native producers and verification. Model weights and generated artifacts are external to the source checkout.
+[Build tooling](scripts/README.md) documents native producers and verification. Generated artifacts stay outside the tracked source checkout.
 
 Developer references: [every MCP tool: purpose, contracts and examples](docs/product/interfaces/mcp-developer-guide.md) and [every CLI command: behavior and implementation](docs/product/interfaces/cli-developer-guide.md). Current CLI `tools list/help/call/shell` and the local HTTP API share the Rust-owned unified catalog. Read `rk tools list --json` for the actual complete schemas and supported operations.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture and dependency boundaries](docs/architecture/airk-architecture.md) and the [documentation index](docs/README.md). For scoped Clippy, persistent targets and timed local iteration, follow the [local Rust workflow](CONTRIBUTING.md#local-rust-iteration). The runtime builder stages a matched native service and client. The service contains the MiniLM encoder. The universal UI-only VSIX is packaged separately. Formatting, Clippy, workspace tests, repository checks and exact artifact verification remain release gates. Installed-platform evidence is recorded separately from development fixtures. AIRK 1.8.7 shipped a CI update that separates builds from validation, reuses verified payloads from the same run and adds bounded Darwin failure diagnostics. The release build passed the Intel cold-client checks. The original intermittent failure remains undiagnosed. [CI history](docs/development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
-
-MiniLM runs on the CPU on every platform and produces 384-dimensional vectors for retrieval. After upgrading an index that contains vectors from the previous engine, open Management and choose **Reindex**. [Semantic index optimization](docs/product/indexing/semantic-index-optimization.md)
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture and dependency boundaries](docs/architecture/airk-architecture.md) and the [documentation index](docs/README.md). For scoped Clippy, persistent targets and timed local iteration, follow the [local Rust workflow](CONTRIBUTING.md#local-rust-iteration). The runtime builder stages a matched native service and client. The universal UI-only VSIX is packaged separately. Formatting, Clippy, workspace tests, repository checks and exact artifact verification remain release gates. Installed-platform evidence is recorded separately from development fixtures. AIRK 1.8.7 shipped a CI update that separates builds from validation, reuses verified payloads from the same run and adds bounded Darwin failure diagnostics. The release build passed the Intel cold-client checks. The original intermittent failure remains undiagnosed. [CI history](docs/development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
 
 The [1.3.2](docs/releases/release-1.3.2.md), [1.3.1](docs/releases/release-1.3.1.md), [1.3.0](docs/releases/release-1.3.0.md) and earlier release notes are historical records. Their direct-helper/window-scheduler instructions do not describe 1.4 defaults. Existing public releases are separate from this source candidate; publication requires successful exact-main CI and the release workflows.
 

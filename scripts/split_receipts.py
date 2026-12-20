@@ -26,9 +26,9 @@ _SPEC.loader.exec_module(standalone)
 
 PAIR_METADATA = 4
 INSTALL_MANIFEST = 2
-BUILD_RECEIPT = 3
+BUILD_RECEIPT = 4
 ADMIN_ASSETS = "airk-admin-assets/1"
-NATIVE_CANDIDATE = "airk-native-candidate/4"
+NATIVE_CANDIDATE = "airk-native-candidate/5"
 CI_RUNTIME = "airk-ci-runtime/2"
 VSIX = "airk-extension-candidate/2"
 RELEASE_CATALOG = "airk-release-catalog/1"
@@ -275,54 +275,29 @@ def validate_pair_metadata(document, where=""):
     return PAIR_METADATA
 
 
-def _imports(document, key, flags):
-    report = _fields(document[key], key, ("schema", "command", "stdout", *flags))
+def _imports(document, key):
+    report = _fields(document[key], key, ("schema", "command", "stdout"))
     _equal(report, "schema", key, 1)
     command = report["command"]
     if (not isinstance(command, list) or not 1 <= len(command) <= 16
             or any(not isinstance(part, str) or not part or len(part) > 4096 for part in command)):
         raise ReceiptError("value_invalid", _join(key, "command"))
     _text(report, "stdout", key, limit=8192, multiline=True)
-    for flag in flags:
-        _equal(report, flag, key, False)
-
-
-def validate_model_smoke(smoke):
-    where = "embedded_model_smoke"
-    _fields(smoke, where, ("schema", "source", "engine", "candle_version", "profile", "weight_sha256",
-                           "pipeline_digest", "dimensions", "repeat_equal", "scorer"))
-    for key, expected in (("schema", 2), ("source", "embedded"), ("engine", "candle-cpu"),
-                          ("candle_version", "0.11.1"), ("dimensions", 384), ("repeat_equal", True)):
-        _equal(smoke, key, where, expected)
-    _text(smoke, "profile", where)
-    _sha(smoke, "weight_sha256", where)
-    _sha(smoke, "pipeline_digest", where)
-    where += "/scorer"
-    scorer = _fields(smoke["scorer"], where, ("model", "revision", "catalog_sha256", "profile_sha256", "logit"))
-    _text(scorer, "model", where)
-    _git(scorer, "revision", where)
-    _sha(scorer, "catalog_sha256", where)
-    _sha(scorer, "profile_sha256", where)
-    logit = scorer["logit"]
-    if type(logit) not in (float, int) or not -3.4028235e38 <= logit <= 3.4028235e38:
-        raise ReceiptError("value_invalid", where + "/logit")
-    return smoke
 
 
 def validate_build_receipt(document):
-    """`airk-build.json` schema 3 binds the embedded models, both executable import reports and the Admin bundle."""
+    """`airk-build.json` schema 4 binds both executable import reports and the Admin bundle."""
     _schema(document, BUILD_RECEIPT)
     if len((json.dumps(document, indent=2) + "\n").encode("utf-8")) > BUILD_RECEIPT_BYTES:
         raise ReceiptError("receipt_oversize", "")
     _fields(document, "", ("schema", "source", "profile", "runtime", "rustc", "static_imports",
-                           "airkctl_static_imports", "embedded_model_smoke", "admin_assets"))
+                           "airkctl_static_imports", "admin_assets"))
     _source(document, "source", "")
     _text(document, "profile", "", choices=("debug", "release", "release-local"))
     validate_pair_metadata(document["runtime"], "runtime")
     _text(document, "rustc", "", multiline=True)
-    _imports(document, "static_imports", ())
-    _imports(document, "airkctl_static_imports", ("inference_symbols",))
-    validate_model_smoke(document["embedded_model_smoke"])
+    _imports(document, "static_imports")
+    _imports(document, "airkctl_static_imports")
     admin = _fields(document["admin_assets"], "admin_assets", ("bundle_sha256", "inventory_sha256", "node", "npm", "locks"))
     _sha(admin, "bundle_sha256", "admin_assets")
     _sha(admin, "inventory_sha256", "admin_assets")
@@ -364,13 +339,12 @@ def validate_admin_assets(document):
 
 
 def validate_native_candidate(document):
-    """`airk-native-candidate/4`: both image digests, admin inventory, interfaces; no `vsix_target` (U29)."""
+    """`airk-native-candidate/5`: both image digests, admin inventory, interfaces; no `vsix_target` (U29)."""
     _schema(document, NATIVE_CANDIDATE)
     _fields(document, "", ("schema", "version", "target", "commit", "tree", "dirty_checkout", "source",
                            "cargo_lock_sha256", "toolchain_file_sha256", "rustc", "cargo", "archive",
                            "archive_sha256", "install_manifest_sha256", "payload", "airk_sha256", "airkctl_sha256",
-                           "admin_assets", "i1_protocol", "i2_contract", "bundled_model", "embedded_models",
-                           "embedded_model_smoke", "signed_distribution", "signing", "qualification"))
+                           "admin_assets", "i1_protocol", "i2_contract", "signed_distribution", "signing", "qualification"))
     version = _text(document, "version", "", pattern=_VERSION)
     target = _text(document, "target", "", choices=TARGETS)
     commit = _git(document, "commit", "")
@@ -389,9 +363,6 @@ def validate_native_candidate(document):
     _admin_binding(document["admin_assets"], "admin_assets")
     _integer(document, "i1_protocol", "", 1, 65_535)
     _integer(document, "i2_contract", "", 1, 65_535)
-    for key in ("bundled_model", "embedded_models", "embedded_model_smoke"):
-        _object(document[key], key)
-    validate_model_smoke(document["embedded_model_smoke"])
     _distinct_images(document)
     os_name = platform_of(target)[0]
     _pair_payload(document, payload, os_name)
@@ -674,9 +645,9 @@ def validate_standalone_installer_local(document):
 
 VALIDATORS = {
     "pair_metadata_4": validate_pair_metadata,
-    "build_receipt_3": validate_build_receipt,
+    "build_receipt_4": validate_build_receipt,
     "admin_assets_1": validate_admin_assets,
-    "native_candidate_4": validate_native_candidate,
+    "native_candidate_5": validate_native_candidate,
     "ci_runtime_2": validate_ci_runtime,
     "vsix_universal": validate_vsix,
     "release_catalog": validate_release_catalog,
@@ -684,15 +655,3 @@ VALIDATORS = {
     "service_pair_signing_local": validate_service_pair_signing_local,
     "standalone_installer_local": validate_standalone_installer_local,
 }
-
-if __name__ == "__main__":
-    import argparse
-    import sys
-
-    parser = argparse.ArgumentParser(description="Validate a model smoke observation from standard input.")
-    parser.add_argument("--verify-model-smoke", action="store_true", required=True)
-    parser.parse_args()
-    try:
-        validate_model_smoke(json.load(sys.stdin))
-    except ValueError as error:
-        sys.exit(str(error))

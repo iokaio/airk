@@ -76,7 +76,6 @@ fn emitted_model_policy_retains_approved_trained_catalog_and_refusals() -> Resul
             .validate_fp16()
             .is_err()
     );
-    approved_manifest(&profile.manifest)?;
     let capture = serde_json::json!({"schema":"airk.minilm.native-policy/3","catalog":catalog,"scope":"candidate build policy; human quality and installed platform qualification are not inferred"});
     let path = std::env::var_os("AIRK_EMIT_MODEL_POLICY")
         .map(std::path::PathBuf::from)

@@ -69,12 +69,6 @@ function Resolve-DisposableInstallation([string]$Airk, [string]$InstallId, $Iden
     } finally { $process.Dispose() }
 }
 
-function Assert-ModelSmoke($Step) {
-    if ($Step.exit_code -ne 0 -or !$Step.stdout) { throw "model_smoke_failed: exit $($Step.exit_code). See stdout and stderr." }
-    $validation = $Step.stdout | python -I -B (Join-Path $PSScriptRoot '../split_receipts.py') --verify-model-smoke 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "model_smoke_failed: $validation" }
-}
-
 function Assert-CpuProcessBinding($Program, $ProcessId) {
     if (!$Program -or !($ProcessId -as [uint32]) -or $ProcessId -le 0) {
         throw 'installed_process_binding_missing: a program path and positive service PID are required.'
@@ -82,7 +76,7 @@ function Assert-CpuProcessBinding($Program, $ProcessId) {
 }
 
 function Assert-SelectedCpuResults($Results) {
-    foreach ($id in '1.8-modules','1.9-gte','1.10-minilm') {
+    foreach ($id in '1.8-modules','1.9-runtime-self-test') {
         if (@($Results | Where-Object { $_.id -ceq $id -and $_.verdict -ceq 'PASS' }).Count -ne 1) {
             throw "selected_cpu_case_missing: $id requires one passing receipt."
         }

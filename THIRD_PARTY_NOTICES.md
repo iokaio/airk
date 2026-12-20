@@ -2,22 +2,17 @@
 
 AIRK includes no vendored source from Munarium, VCP or `temp/`. The [inspiration record](docs/inspiration.md) describes the design inputs.
 
-AIRK uses three Candle 0.11.1 crates from Hugging Face, `candle-core`, `candle-nn` and `candle-transformers`. Each offers MIT or Apache License 2.0. AIRK distributes them under Apache License 2.0. The same upstream Apache license text covers all three crates. The `safetensors` 0.8.0 crate uses Apache License 2.0. [Dependency and license review](supply-chain/reviews/candle-cpu-2026-12-10.md)
 
 Both embedded checkpoints use Apache License 2.0.
 
-- Sentence Transformers published `all-MiniLM-L6-v2` at revision `10dbd2f06a8baf40ad285b037edda610c1b9a57c`. [Publisher checkpoint](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/10dbd2f06a8baf40ad285b037edda610c1b9a57c) · [MiniLM catalog](crates/airk-retrieval/src/model_catalog.json)
-- Alibaba-NLP published `gte-reranker-modernbert-base` at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. [Publisher checkpoint](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c) · [gte catalog](scripts/workbench-scoring/gte-catalog.json)
 
 AIRK verifies the publisher files and reproducibly converts their FP32 learned weights to FP16 safetensors. The service verifies the converted weights against the catalog digests and widens them to FP32 when loading each model on CPU.
 
-Native packages and the extension carry the model licenses and catalog records under `notices/all-MiniLM-L6-v2/` and `notices/gte-reranker-modernbert-base/`. The gte notice credits the publisher and the ModernBERT authors.
 
 Rusqlite and libsqlite3-sys use upstream commit [`2a71e35d94b2a02f7dd4a0c4cfd59c339370e747`](https://github.com/rusqlite/rusqlite/commit/2a71e35d94b2a02f7dd4a0c4cfd59c339370e747), whose package versions are 0.40.1 and 0.38.1, with SQLite 3.53.3. The registry 0.40.2/0.38.2 pair bundles SQLite 3.53.2 and lacks the [extended-local-path Windows WAL locking fix](https://github.com/sqlite/sqlite/commit/2429af2e0ce2e4c643786f8d2533f79d974e3270). This exact source pin retains upstream MIT license texts and SQLite's public-domain notice; no upstream source is copied into AIRK. Replace the pin only with a bundle containing that fix and rerun the canonical long-path concurrency regression.
 
 **Registry review, 2026-10-21 ([issue #32](https://github.com/iokaio/airk/issues/32)):** crates.io still lists 0.40.2 and 0.38.2 as the latest stable releases. The published `libsqlite3-sys` archive's SHA-256 is `f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8`; its bundled source identifies SQLite 3.53.2. A registry-only replacement containing the required fix is therefore unavailable at this review date. The Git source remains pinned in both the manifest and lockfile pending a suitable published release; this finding is not recorded as fixed in 1.2.5.
 
-Native filesystem events use Notify 8.2.0 (`CC0-1.0`) with Notify-Types 2.1.0 (`MIT OR Apache-2.0`), Linux Inotify 0.11.5 (`ISC`) and macOS FSEvent-Sys 4.1.0 (`MIT`) where applicable. AIRK uses Candle under Apache License 2.0 and Hugging Face Tokenizers 0.23.2 under Apache License 2.0. The release inventory includes the notices for the resolved dependencies.
 
 The 1.9.0 advisory repair updates the locked Serde, URL and MCP SDK dependencies. The SDK now uses Jiff 1.1.1 for timestamp formatting. Its archives provide MIT terms, and the SDK and its Unicode category dependency provide Apache-2.0 terms. The release inventory takes those texts from the locked archives. [Dependency source and notice review](supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md)
 

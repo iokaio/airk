@@ -26,7 +26,6 @@ pub(crate) struct Receipt {
     rustc: String,
     static_imports: Map<String, Value>,
     airkctl_static_imports: Map<String, Value>,
-    embedded_model_smoke: Map<String, Value>,
     admin_assets: Map<String, Value>,
 }
 impl Receipt {
@@ -44,7 +43,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Receipt> {
     ensure!(bytes.len() <= 16384, "split build receipt exceeds bound");
     let receipt: Receipt = serde_json::from_slice(bytes)?;
     ensure!(
-        receipt.schema == 3
+        receipt.schema == 4
             && (1..=1_000_000).contains(&receipt.source.files)
             && matches!(
                 receipt.profile.as_str(),
@@ -65,7 +64,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Receipt> {
     let _ = (
         &receipt.static_imports,
         &receipt.airkctl_static_imports,
-        &receipt.embedded_model_smoke,
         &receipt.admin_assets,
     );
     Ok(receipt)

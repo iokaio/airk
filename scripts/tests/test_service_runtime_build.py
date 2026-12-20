@@ -52,25 +52,6 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 self.fail("an unrelated parent was accepted")
 
 
-    def test_model_smoke_requires_the_embedded_pinned_engine_and_complete_identity(self):
-        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
-        specification = importlib.util.spec_from_file_location("model_probe_builder", script)
-        builder = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(builder)
-        root = Path(__file__).resolve().parents[2]
-        report = builder.json.loads((root / "fixtures/split/receipts/build_receipt_3.json").read_bytes())["base"]["embedded_model_smoke"]
-        report["scorer"]["catalog_sha256"] = hashlib.sha256((root / "scripts/workbench-scoring/gte-catalog.json").read_bytes()).hexdigest()
-        for field, value in ((None, None), ("schema", True), ("source", "directory"), ("engine", "other"),
-                             ("dimensions", 383), ("repeat_equal", 1), ("profile", "unknown"), ("pipeline_digest", "incomplete")):
-            candidate = {**report, **({field: value} if field else {})}
-            with self.subTest(field=field), mock.patch.object(builder.subprocess, "check_output", return_value=builder.json.dumps(candidate)) as probe:
-                if field:
-                    with self.assertRaisesRegex(RuntimeError, "smoke contract differs"):
-                        builder.verify_model_smoke(Path("owned"), "linux", "1.9.0")
-                else:
-                    self.assertEqual(builder.verify_model_smoke(Path("owned"), "linux", "1.9.0"), report)
-                self.assertEqual(probe.call_args.args[0], [str(Path("owned/airksvc")), "--verify-model-smoke"])
-
     def test_windows_import_inspector_selects_the_pinned_dumpbin_from_side_by_side_tools(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -119,8 +100,8 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
         builder = load_builder("windows_probe_cwd")
         image = Path("relative-stage") / "airksvc.exe"
         with mock.patch.object(builder.subprocess, "check_output") as run:
-            builder.staged_output([str(image), "--verify-model-smoke"], "windows", timeout=120)
-        self.assertEqual(run.call_args.args[0], [str(image.absolute()), "--verify-model-smoke"])
+            builder.staged_output([str(image), "--version"], "windows", timeout=120)
+        self.assertEqual(run.call_args.args[0], [str(image.absolute()), "--version"])
         self.assertEqual(run.call_args.kwargs["cwd"], builder.ROOT)
         self.assertEqual(run.call_args.kwargs["timeout"], 120)
 
@@ -145,7 +126,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                     self.assertEqual(signing.call_args_list[0].args[0][-1], str(root / "AIRK.app"))
                     self.assertIn("--strict", signing.call_args_list[1].args[0])
 
-    def test_modern_runtime_metadata_is_strict_and_model_probe_uses_main(self):
+    def test_modern_runtime_metadata_is_strict_and_probe_uses_main(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
         specification = importlib.util.spec_from_file_location("single_metadata_builder", script)
         builder = importlib.util.module_from_spec(specification)
@@ -161,7 +142,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
             self.assertTrue(builder.runtime_metadata_matches(metadata, "1.8.14", "linux", "x86_64", files))
             self.assertFalse(builder.runtime_metadata_matches({**metadata, "embed_sha256": "0" * 64}, "1.8.14", "linux", "x86_64", files))
             with mock.patch.object(builder.subprocess, "check_output", return_value="{}") as probe, mock.patch.object(builder, "load_script"):
-                builder.verify_embedded_models(root, "linux", "1.8.14")
+                builder.verify_runtime_self_test(root, "linux", "1.8.14")
                 self.assertEqual(probe.call_args.args[0], [str(root / "airk"), "--verify-bundled-models"])
 
     def test_historical_mac_bundle_has_a_separate_launcher_and_legacy_layout_stays_exact(self):
@@ -357,8 +338,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
 
             with (mock.patch.object(builder, "ROOT", root),
                   mock.patch.object(builder, "load_script"),
-                  mock.patch.object(builder, "verify_embedded_models"),
-                  mock.patch.object(builder, "check_lightweight_dependencies"),
+                  mock.patch.object(builder, "check_runtime_dependencies"),
                   mock.patch.object(builder, "cargo_binary", side_effect=artifact),
                   mock.patch.object(builder.platform, "system", return_value="Windows" if suffix else "Linux"),
                   mock.patch.object(builder.platform, "machine", return_value="x86_64"),
@@ -421,22 +401,6 @@ class SplitPairBuildTests(unittest.TestCase):
                 self.assertNotEqual(builder.source_identity(), before)
                 self.assertEqual(before["files"], 1)
 
-    def test_source_identity_seals_the_model_converter(self):
-        builder = load_builder('aggregate_verifier_source')
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            verifier = root/'scripts/indexing-plan/convert_checkpoints.py'
-            verifier.parent.mkdir(parents=True)
-            verifier.write_bytes(b'original checkpoint converter')
-            def listing(command, **_kwargs):
-                return b'scripts/indexing-plan/convert_checkpoints.py\0' if 'scripts/indexing-plan/convert_checkpoints.py' in command else b''
-            with mock.patch.object(builder,'ROOT',root), \
-                 mock.patch.object(builder.subprocess,'check_output',side_effect=listing):
-                before = builder.source_identity()
-                verifier.write_bytes(b'changed verifier policy')
-                self.assertNotEqual(builder.source_identity(),before)
-                self.assertEqual(before['files'],1)
-
     def test_new_external_literal_and_manifest_embeds_enter_the_source_seal(self):
         builder = load_builder("external_embed_builder")
         with tempfile.TemporaryDirectory() as temporary:
@@ -482,7 +446,7 @@ class SplitPairBuildTests(unittest.TestCase):
         # Reviewed values: airk_core::service::PROTOCOL_VERSION and airkctl::contract::I2_CONTRACT.
         self.assertEqual(load_builder("interface_builder").interface_versions(), (1, 1))
 
-    def test_split_pair_metadata_is_schema_3_and_checks_both_identities(self):
+    def test_split_pair_metadata_is_schema_4_and_checks_both_identities(self):
         builder = load_builder("split_metadata_builder")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -509,44 +473,35 @@ class SplitPairBuildTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Unexpected executable identity"):
                     builder.write_pair_metadata(root, "1.8.24", "linux", "x86_64", "3" * 64)
 
-    def test_cli_image_has_no_inference_dependency_import_or_code(self):
-        builder = load_builder("split_cli_builder")
-        # `cargo tree --prefix depth`: a depth number before each package.
-        with mock.patch.object(builder.subprocess, "check_output", return_value="0airkctl v1.8.24\n1airk-core v1.8.24\n2serde v1.0.0\n") as tree:
-            builder.check_lightweight_dependencies()
-            self.assertEqual(tree.call_args.args[0][:5], ["cargo", "tree", "--locked", "-p", "airkctl"])
-        for dependency in ("candle-core v0.11.1", "candle-nn v0.11.1", "tokenizers v0.21.0", "safetensors v0.6.0"):
-            with self.subTest(dependency=dependency), mock.patch.object(
-                    builder.subprocess, "check_output", return_value=f"0airkctl v1.8.24\n1{dependency}\n"):
-                with self.assertRaisesRegex(RuntimeError, "inference dependencies"):
-                    builder.check_lightweight_dependencies()
-        with mock.patch.object(builder.subprocess, "check_output", return_value="0airk-cli v1.8.24\n"):
-            with self.assertRaisesRegex(RuntimeError, "did not report the airkctl package"):
-                builder.check_lightweight_dependencies()
-        # The paired build resolves both roots together; only airkctl's closure counts.
-        unified = "0airk-cli v1.8.24\n1candle-core v0.11.1\n\n0airkctl v1.8.24\n1airk-core v1.8.24\n"
-        with mock.patch.object(builder.subprocess, "check_output", return_value=unified) as tree:
-            builder.check_lightweight_dependencies(unified=True)
-            self.assertIn("airk-cli/local-inference", tree.call_args.args[0])
-        leaked = "0airk-cli v1.8.24\n1candle-core v0.11.1\n\n0airkctl v1.8.24\n1candle-core v0.11.1\n"
-        with mock.patch.object(builder.subprocess, "check_output", return_value=leaked):
-            with self.assertRaisesRegex(RuntimeError, "inference dependencies"):
-                builder.check_lightweight_dependencies(unified=True)
+    def test_both_runtime_roots_and_images_refuse_retired_code(self):
+        builder = load_builder("split_runtime_builder")
+        roots = ("airk-cli", "airkctl")
+        for affected in roots:
+            for dependency in ("candle-core", "tokenizers", "diskann-vector", "pdf-extract"):
+                tree = "\n".join(f"0{root} v1\n1airk-core v1" +
+                                 (f"\n1{dependency} v1" if root == affected else "")
+                                 for root in roots)
+                with self.subTest(root=affected, dependency=dependency), mock.patch.object(
+                        builder.subprocess, "check_output", return_value=tree):
+                    with self.assertRaisesRegex(RuntimeError, "retired dependencies"):
+                        builder.check_runtime_dependencies()
+        with mock.patch.object(builder.subprocess, "check_output", return_value="0airkctl v1\n"):
+            with self.assertRaisesRegex(RuntimeError, "both runtime roots"):
+                builder.check_runtime_dependencies()
         with tempfile.TemporaryDirectory() as temporary:
-            image = Path(temporary) / "airk"
-            image.write_bytes(b"\0" * (1 << 20) + b"plain cli code")
-            with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout="NEEDED libc.so.6")):
-                report = builder.verify_cli_imports(image, "linux")
-            self.assertEqual(report, {"schema": 1, "command": ["readelf", "-d", str(image)], "stdout": "NEEDED libc.so.6",
-                                      "inference_symbols": False})
-            # A marker straddling the 1 MiB read boundary is still found.
-            image.write_bytes(b"\0" * ((1 << 20) - 4) + b"candle-core-")
-            with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout="NEEDED libc.so.6")):
-                with self.assertRaisesRegex(RuntimeError, "inference code markers: \\['candle-core-'\\]"):
-                    builder.verify_cli_imports(image, "linux")
-            image.write_bytes(b"")
-            with self.assertRaisesRegex(RuntimeError, "inspection bound"):
-                builder.scan_inference_markers(image)
+            for name in ("airksvc", "airk"):
+                image = Path(temporary) / name
+                image.write_bytes(b"plain runtime code")
+                with mock.patch.object(builder.subprocess, "run",
+                                       return_value=mock.Mock(stdout="NEEDED libc.so.6")):
+                    self.assertEqual(builder.verify_runtime_imports(image, "linux")["stdout"],
+                                     "NEEDED libc.so.6")
+                image.write_bytes(b"\0" * ((1 << 20) - 4) + b"pdf-extract-")
+                with self.assertRaisesRegex(RuntimeError, "pdf-extract-"):
+                    builder.verify_runtime_imports(image, "linux")
+                image.write_bytes(b"")
+                with self.assertRaisesRegex(RuntimeError, "inspection bound"):
+                    builder.scan_retired_markers(image)
 
     def test_split_mac_bundle_nests_and_signs_airkctl_before_the_bundle(self):
         builder = load_builder("split_mac_builder")
@@ -645,11 +600,11 @@ class PairedCargoTests(unittest.TestCase):
             events = "\n".join(builder.json.dumps({"reason": "compiler-artifact",
                       "target": {"name": name}, "executable": str(root / (name + ".exe"))})
                       for name in ["airk", "airksvc"])
-            features = "airk-cli/local-inference"
+            features = "airk-cli/test-i4-fixture"
             with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout=events)) as cargo, \
-                 mock.patch.object(builder.subprocess, "check_output", return_value="0airkctl v1\n1airk-core v1\n") as tree:
-                builder.cargo_pair("debug")
-                builder.check_lightweight_dependencies(unified=True)
+                 mock.patch.object(builder.subprocess, "check_output", return_value="0airk-cli v1\n1airk-core v1\n0airkctl v1\n1airk-core v1\n") as tree:
+                builder.cargo_pair("debug", features=features)
+                builder.check_runtime_dependencies(features=features)
                 build_args = cargo.call_args.args[0]
                 tree_args = tree.call_args.args[0]
                 self.assertEqual(build_args[build_args.index("--features") + 1], features)

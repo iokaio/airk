@@ -79,7 +79,7 @@ Delete a screen's module once the built screen replaces its drawings.
 
 `capture-built.mjs` compares a built screen with its approved drawing. For each
 drawing, `finished/projectsBuilt.mjs` (the Projects pages),
-`finished/searchBuilt.mjs` (the Search page and its conversation) or
+`finished/searchBuilt.mjs` (the Search page) or
 `finished/editorBuilt.mjs` (the same page in VS Code) gives the fictional
 service replies and the steps that bring the product to the same state. Run it
 from the repository root, after `npm ci` in `packages/admin` and `packages/vscode`,
@@ -97,4 +97,4 @@ Code window. The drawn VS Code window is left out of the text comparison. Each d
 built, dark and light, numbered as in the gallery. `differences.json` and the
 printed report list the text and controls that only one of the two has. Text
 that only changes place is not reported, so look at the pictures too. A state that
-has no drawing gives the two built PNGs only.
+has no drawing gives the two built PNGs only. The built comparison uses the search, citation, scope and setup states. The approved drawings remain available to the drawing command.

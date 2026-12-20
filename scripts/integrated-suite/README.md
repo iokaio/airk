@@ -11,15 +11,14 @@ Pass the seed’s absolute CLI path with -Airk and the ID from its setup receipt
 
 Run the stable native 3.4 and 4.3 observations while catalog writers are idle. These cases compare exact publication and catalog identities. The concurrent mutation and read check is 4.9.
 
-Prepare the pinned Node dependencies under this directory and a Python environment with pywin32, pywinpty, pyte, Pillow and psutil. Browser sign-in uses a matching test-support CLI. Supply the installed shipping CLI separately. The desktop cases use private browser or editor profiles. The agent cases need the subscription CLIs, a signed-in adapter and the supported permission modes reported by that adapter.
+Prepare the pinned Node dependencies under this directory and a Python environment with pywin32, pywinpty, pyte, Pillow and psutil. Browser sign-in uses a matching test-support CLI. Supply the installed shipping CLI separately. The desktop cases use private browser or editor profiles.
 
 ## Installed candidate gate
 
 | Driver | Inputs and observations |
 | --- | --- |
 | `Invoke-IntegratedSuite.ps1` | Sections 1–4, 8 and 10. Set `-Version` and `-PredecessorVersion` explicitly. Section 10 takes the predecessor as `-Version`, the new version as `-UpgradeVersion`, the signed installer with its digest and the reviewed payload-inventory digest. Supply `-DisposableInstallId` from the predecessor receipt when replacing an existing installation. For section 8 supply the current fixture install ID. |
-| `Invoke-BrowserSuite.ps1` | Set `-Airk`, `-SignInAirk`, `-ExpectedServiceVersion`, `-Python` and `-Edge <path to msedge.exe>`. Use quoted case IDs. Cases 5.1–5.13 and 6.1–6.14 drive Admin, browser Workbench and console. Case 4.9 observes concurrent reads and native service logs. Case 6.11 checks the Local records download and a native v3 round trip on the same disposable project. |
-| `Invoke-AgentTurnSuite.ps1` | Set `-Version` and `-Python`. When using `-IncludeWeb`, pass both `-SignInAirk` and `-Edge <path to msedge.exe>`. The default adapter matrix includes Claude Code, Codex, Copilot, Grok and Antigravity. The payout workspace belongs to the fixture. Preserve the capture, grant, turn, tool-event and settlement receipts. |
+| `Invoke-BrowserSuite.ps1` | Set `-Airk`, `-SignInAirk`, `-ExpectedServiceVersion`, `-Python` and `-Edge <path to msedge.exe>`. Use quoted case IDs. Cases 5.1–5.4, 5.6–5.13, 6.1–6.4, 6.6 and 6.8–6.14 drive Admin, browser Workbench and console. Case 4.9 observes concurrent reads and native service logs. Case 6.11 checks the Local records download and a native v3 round trip on the same disposable project. |
 | `Invoke-ExtensionSuite.ps1` | Supply the candidate VSIX and SHA-256, matching installed service version and, for upgrade coverage, the previous VSIX and digest. Cases 13.1–13.20 use private user data and extensions. Case 13.18 opens a fresh folder and requires the Restricted Mode indicator without a prompt. Record [13.12](vscode-extension.md#1312-browser-import-handoff) in the operator checklist. |
 | `installed-fidelity.py` | Run the comparator in `scripts/ui-review` with `--browser`, `--editor` and a fresh `--output` after capture. Its pairs and measured differences await coordinator and owner review. |
 | `capture.py` | Generate four privacy-checked PNGs using the release screenshot runner. [Capture inputs and output filenames](../release-screenshots/README.md) |

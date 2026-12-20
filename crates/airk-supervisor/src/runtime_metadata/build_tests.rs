@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fictional complete C7 metadata, never an executable or release approval.
 use super::*;
+use anyhow::Context;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -25,7 +26,7 @@ impl Fixture {
             directory.map_or_else(|| root.path().to_path_buf(), |dir| root.path().join(dir));
         let mut receipt: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/split/receipts/build_receipt_3.json"
+            "/../../fixtures/split/receipts/build_receipt_4.json"
         )))?;
         receipt = receipt["base"].take();
         let mut metadata = receipt["runtime"].clone();

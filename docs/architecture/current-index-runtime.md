@@ -1,6 +1,6 @@
 # Historical AIRK 1.3 index runtime
 
-AIRK 1.9 uses plain index format 2. Earlier indexes require rebuilding before search. See the [current store contract](../../crates/airk-store/src/current/CONTRACT.md) and [upgrade rules](../releases/release-1.9.0.md#upgrade-and-compatibility). The following writer and recovery records refer to the builds named in each entry.
+The Trim service publishes lexical, discovery and source evidence in fresh 1.10 storage. See the [current store contract](../../crates/airk-store/src/current/CONTRACT.md) and [Decision 176](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110). This page records historical writer, readiness and recovery behavior for the versions identified below.
 
 **F13b candidate follow-up:** optional native relationships and source-bound imported assertions now have immutable pages and keyed selection. Imported original vector positions and per-path cursor ranks are retained separately. Zero native edges use a checked metadata declaration. Replay verifies the selected source bindings and membership; explicit Verify resumes physical pages without decoding the authoritative analysis again. Strict public queries are unchanged; fast consumers and automatic audit scheduling remain pending.
 
@@ -55,7 +55,7 @@ Reuse lookup checks the retained objects' presence, regular-file type and stored
 
 Semantic failures retain their original typed cause when recording the failure also fails; the recording error is added as context. Temporary current-gate contention remains retryable without publishing failed semantic state, and a secondary busy gate cannot turn a corruption or permission failure into a retryable result.
 
-`airk_status`, search results and the extension report `semantic_readiness`: disabled, pending, partial, ready or failed; selected/completed artifacts; optional selected unit count and completed units; saved model/selection identities and a bounded failure reason. An unknown unit total remains null. The base publication removes vectors for changed or deleted inputs immediately. Pending work binds each path to its retained source hash and extraction object plus the saved model and selection digests; a superseding scan replaces incompatible work. Vector results always cite the current retained source. Exact/lexical evidence stays queryable while vectors are pending or failed.
+`airk_status`, search results and the extension reported `semantic_readiness`: disabled, pending, partial, ready or failed; selected/completed artifacts; optional selected unit count and completed units; saved model/selection identities and a bounded failure reason. An unknown unit total remains null. The base publication removes vectors for changed or deleted inputs immediately. Pending work binds each path to its retained source hash and extraction object plus the saved model and selection digests; a superseding scan replaces incompatible work. Vector results always cite the current retained source. Exact/lexical evidence stays queryable while vectors are pending or failed.
 
 The saved default search policy starts at `partial_hybrid`. It permits partial
 hybrid results; `lexical_while_pending` selects lexical evidence while enrichment
@@ -72,7 +72,7 @@ configuration and malformed-protocol errors do not become lexical fallback.
 A publication containing vectors from a previous engine returns `vector_engine_reindex_required`. Management can reindex it explicitly.
 
 Search `execution` records requested and served modes, semantic incompleteness
-and its reason. Indexed `semantic_readiness` still describes saved coverage;
+and its reason. At that stage, indexed `semantic_readiness` described saved coverage;
 `truncated` still describes omitted matching content from count/text/work limits.
 Verified returned source bytes do not establish that a missing semantic branch
 was complete. Strict helper failures retain known publication/readiness in a

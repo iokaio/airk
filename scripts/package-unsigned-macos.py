@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
 MAC_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 VSIX_INPUTS = (
     "packages", "third_party", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md",
@@ -201,8 +201,6 @@ def portable_candidate(runtime, receipt, receipt_path, images, output, args, nat
                           for name, digest in payload.items() if name != inventory_path.name}
         if inventory["files"] != archived_files or payload[portable.extension_name(version)] != vsix_receipt["sha256"]:
             raise ValueError("Portable inventory does not cover the archive and its verified VSIX")
-    scorer = native.runtime_builder().load_script("package-workbench-model")
-    scorer.verify_portable_runtime(stage, "macos")
     return archive, payload, vsix_receipt
 
 

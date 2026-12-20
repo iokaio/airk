@@ -1,23 +1,15 @@
-# Embedded CPU models
+# Embedded CPU models in AIRK 1.9
 
-AIRK uses MiniLM to turn text into 384-dimensional vectors. The service embeds pinned FP16 weights, widens them to FP32 at load, and runs the encoder on the CPU with Candle 0.11.1.
+AIRK 1.9 shipped MiniLM for vector retrieval and gte for Workbench reranking. The December 2026 engine change and the offline verification results are recorded in the [1.9.12 release notes](../../releases/release-1.9.12.md).
 
 ## Reindex after upgrading
 
-When a search returns `vector_engine_reindex_required`, open Management, select the affected index and choose **Reindex**. Search resumes after the replacement publication succeeds. Upgrading the service leaves existing vectors in place until you start that reindex.
+Trim builds a fresh index from approved source folders when replacing a 1.9 installation. It uses local lexical search and preserves the indexed source locations. See [Decision 176](../../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) and [Decision 177](../../campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim).
 
 ## Prepare an offline build
 
-Place each model's publisher `model.safetensors`, `config.json` and `tokenizer.json` under `<inputs>/minilm/` or `<inputs>/gte/`. Use CPython 3.13.7 with NumPy 2.3.2 to convert both checkpoints and verify the cache.
-
-```console
-python -I -B scripts/provision-local-model.py --source-directory <inputs> --destination <cache>
-```
-
-Set `AIRK_BUNDLED_MODEL_DIR` to the absolute cache path before running Cargo. To verify an existing cache, run the same command with only `--destination <cache>`. The native build checks the MiniLM file sizes and SHA-256 digests against the pinned catalog. [MiniLM catalog](../../../crates/airk-retrieval/src/model_catalog.json)
+The Trim build needs the pinned toolchain and reviewed package inputs. The service and CLI need no model cache. Follow the [current build and qualification commands](../../development/ci-and-builds.md).
 
 ## Verify the service
 
-Run `airksvc --verify-model-smoke` on the built service. The report records the Candle version, MiniLM profile, weight and pipeline digests, vector dimension and agreement between two runs on the same text.
-
-AIRK sizes its inference thread pools from the service CPU budget at startup. Restart the service after changing that budget. If `RAYON_NUM_THREADS` or `CANDLE_NUM_THREADS` is already set, AIRK keeps its value.
+Use the matched CLI pair for the [client process preflight](../../product/interfaces/read-interface-parity.md#current-per-surface-selections). The fixture compares lexical results, source hashes and service lifecycle across the supported client paths.

@@ -31,38 +31,6 @@ for line in sys.stdin:
 
 
 class V2BenchmarkTests(unittest.TestCase):
-    def test_local_model_campaign_checks_cache_counts_and_exact_query_evidence(self):
-        for fault in (None, "counts", "citation"):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
-                root, state = Path(temporary) / "sources", Path(temporary) / "state"
-                step = 0
-                def run(label, command, *args):
-                    nonlocal step
-                    if command == "index":
-                        step += 1
-                        return {"generation": 2 if step == 3 else 1,
-                                "indexed": (2, 0, 1)[step - 1], "reused": (0, 2, 1)[step - 1],
-                                "embedding_inferences": (2, 0, 1)[step - 1], "embedding_no_vector": 0,
-                                "embedding_cache_hits": int(fault == "counts")}
-                    if command == "search":
-                        response = self.read_response("login.txt", (root / "login.txt").read_bytes(), 2)
-                        response.pop("read")
-                        if fault == "citation":
-                            response["hits"][0]["citation"]["content_hash"] = "0" * 64
-                        return response
-                    if command == "read":
-                        return self.read_response(args[0], (root / args[0]).read_bytes(), 2)
-                    self.fail("unexpected model command")
-                if fault:
-                    with self.assertRaises(AssertionError):
-                        BENCHMARK.local_model_workload(root, state, run)
-                else:
-                    receipt = BENCHMARK.local_model_workload(root, state, run)
-                    vocabulary = (state / "models/local/vocabulary.json").read_bytes()
-                    self.assertEqual(receipt["model"]["sha256"], hashlib.sha256(vocabulary).hexdigest())
-                    self.assertEqual(len(json.loads(vocabulary)), 2)
-                    self.assertIn("unqualified", receipt["quality"])
-
     def test_mixed_fixture_has_real_mapped_sources_and_repeated_boilerplate(self):
         fixture = BENCHMARK.mixed_fixture()
         self.assertEqual(fixture, BENCHMARK.mixed_fixture())

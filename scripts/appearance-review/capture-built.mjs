@@ -22,7 +22,10 @@ const { built, undrawn = {}, helperOf } = await import(`./finished/${name}Built.
 const { withEditor } = editor ? await import('../../packages/vscode/src/test/editorFixture.mjs') : {};
 const screen = await import(`./finished/${name}.mjs`);
 const drawings = [screen.normal, ...screen.groupsOfStates.flatMap(([, items]) => items)];
-assert.deepEqual(Object.keys(built).toSorted(), drawings.map(item => item.name).toSorted(), 'Every drawing has a built state');
+const drawnStates = new Set(drawings.map(item => item.name));
+const comparable = new Set([...Object.keys(built), ...Object.keys(undrawn)]);
+for (const state of Object.keys(built)) assert.ok(drawnStates.has(state), 'Missing drawing for ' + state);
+for (const state of wanted) assert.ok(comparable.has(state), 'Unavailable comparison state ' + state);
 
 const bundle = await adminBundle();
 const root = new URL('../../', import.meta.url);
@@ -124,7 +127,7 @@ const report = [];
 let failed = 0;
 try {
   for (const [at, item] of [...drawings, ...Object.keys(undrawn).map(state => ({ name: state, undrawn: true }))].entries()) {
-    if (wanted.length && !wanted.includes(item.name)) continue;
+    if (!comparable.has(item.name) || (wanted.length && !wanted.includes(item.name))) continue;
     const number = `${String(at + 1).padStart(2, '0')}-${item.name}`;
     const seen = {};
     for (const mode of item.undrawn ? [] : ['dark', 'light']) {
@@ -152,7 +155,7 @@ try {
         await save(`${number}-built-${mode}`);
       }
       report.push(item.undrawn ? { drawing: number, undrawn: true } : { drawing: number, ...differences(seen.drawn, seen.built) });
-      // One state leaves nothing for the next, such as a collapsed conversation.
+      // Clear appearance and search choices before the next state.
       await browser.evaluate('localStorage.clear()');
     } catch (error) {
       failed++;

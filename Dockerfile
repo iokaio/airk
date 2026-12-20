@@ -20,21 +20,7 @@ RUN case "$(uname -m)" in \
     && echo "${nextest_sha}  /tmp/nextest.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/nextest.tar.gz -C /usr/local/cargo/bin cargo-nextest \
     && rm /tmp/nextest.tar.gz
-FROM python:3.13.7-slim-bookworm AS model-inputs
-WORKDIR /build
-COPY scripts/model-build-inputs.py scripts/provision-local-model.py ./scripts/
-COPY crates/airk-retrieval/src/model_catalog.json ./crates/airk-retrieval/src/
-COPY scripts/workbench-scoring/gte-catalog.json ./scripts/workbench-scoring/
-COPY scripts/indexing-plan/convert_checkpoints.py ./scripts/indexing-plan/
-COPY third_party/models/minilm-LICENSE.txt ./third_party/models/
-COPY scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
-RUN python -m pip install --no-cache-dir --only-binary=:all: numpy==2.3.2
-RUN python -I -B scripts/model-build-inputs.py fetch --destination /build/model-sources \
-    && python -I -B scripts/provision-local-model.py --source-directory /build/model-sources --destination /build/model-assets \
-    && rm -r /build/model-sources
-
 FROM toolchain AS source
-COPY --from=model-inputs /build/model-assets /build/model-assets
 COPY Dockerfile .dockerignore ./
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo/config.toml ./.cargo/config.toml
@@ -43,28 +29,13 @@ COPY crates ./crates
 COPY packages/vscode/src/test/fixtures/httpAuthorityDigest.json ./packages/vscode/src/test/fixtures/httpAuthorityDigest.json
 COPY .config/nextest.toml ./.config/nextest.toml
 COPY scripts/ci-metrics.py scripts/ci-prune-target.py ./scripts/
-COPY scripts/license-notices.py scripts/provision-local-model.py scripts/model-build-inputs.py ./scripts/
-COPY scripts/indexing-plan/convert_checkpoints.py ./scripts/indexing-plan/convert_checkpoints.py
-COPY scripts/model-policy.py scripts/macho-identity.py ./scripts/
+COPY scripts/license-notices.py ./scripts/
+COPY scripts/macho-identity.py ./scripts/
 COPY scripts/build-service-runtime.py scripts/build-service-container.py ./scripts/
-COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
-COPY scripts/workbench-scoring/gte-panel-fp32.json ./scripts/workbench-scoring/gte-panel-fp32.json
-COPY scripts/workbench-scoring/gte-panel-tensors.json ./scripts/workbench-scoring/gte-panel-tensors.json
-COPY scripts/workbench-scoring/gte-reference.json ./scripts/workbench-scoring/gte-reference.json
 COPY scripts/container-build-user.sh ./scripts/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
-COPY third_party/models/minilm-LICENSE.txt ./third_party/models/minilm-LICENSE.txt
-# Verify the service smoke against the native catalog before packaging.
-COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
-ENV AIRK_BUNDLED_MODEL_DIR=/build/model-assets
 
 COPY third_party/licenses ./third_party/licenses
-COPY fixtures/inference-reference/gte-inputs.json ./fixtures/inference-reference/gte-inputs.json
-COPY fixtures/inference-reference/gte-panel-fp32.json ./fixtures/inference-reference/gte-panel-fp32.json
-COPY fixtures/inference-reference/gte-precision-controls.json ./fixtures/inference-reference/gte-precision-controls.json
-COPY fixtures/inference-reference/gte-scores.json ./fixtures/inference-reference/gte-scores.json
-COPY fixtures/inference-reference/minilm.f32le ./fixtures/inference-reference/minilm.f32le
-COPY fixtures/inference-reference/minilm-inputs.json ./fixtures/inference-reference/minilm-inputs.json
 
 # Exact transitive Admin and generated metadata inputs.
 COPY packages/admin/src/ReviewScreen.tsx ./packages/admin/src/ReviewScreen.tsx
@@ -110,6 +81,13 @@ COPY packages/vscode/src/publications.ts ./packages/vscode/src/publications.ts
 COPY packages/vscode/src/sourceVerification.ts ./packages/vscode/src/sourceVerification.ts
 
 # Exact external test inputs are reviewed in scripts/container-inputs.json.
+COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
+COPY fixtures/split/i4/i4_trim_cases.json ./fixtures/split/i4/i4_trim_cases.json
+COPY fixtures/split/i4/setup_active_trim_2.json ./fixtures/split/i4/setup_active_trim_2.json
+COPY fixtures/split/i4/setup_recovery_trim_2.json ./fixtures/split/i4/setup_recovery_trim_2.json
+COPY fixtures/vector-engine-predecessor/local.f32 ./fixtures/vector-engine-predecessor/local.f32
+COPY fixtures/vector-engine-predecessor/local-manifest.json ./fixtures/vector-engine-predecessor/local-manifest.json
+COPY fixtures/vector-engine-predecessor/local.sqlite ./fixtures/vector-engine-predecessor/local.sqlite
 COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budget.json
 COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.ts
 COPY packages/admin/src/preparedActions.tsx ./packages/admin/src/preparedActions.tsx
@@ -173,7 +151,6 @@ COPY fixtures/split/i2/exit_codes.json ./fixtures/split/i2/exit_codes.json
 COPY fixtures/split/i2/status.json ./fixtures/split/i2/status.json
 COPY fixtures/split/i2/version.json ./fixtures/split/i2/version.json
 COPY fixtures/split/i3/admin_operations.json ./fixtures/split/i3/admin_operations.json
-COPY fixtures/split/i3/cpu-scoring.json ./fixtures/split/i3/cpu-scoring.json
 COPY fixtures/split/i3/mutation_preparation.json ./fixtures/split/i3/mutation_preparation.json
 COPY fixtures/split/i3/admission_cases.json ./fixtures/split/i3/admission_cases.json
 COPY fixtures/split/i3/agent_inventory_cases.json ./fixtures/split/i3/agent_inventory_cases.json
@@ -210,8 +187,6 @@ COPY fixtures/split/agents/entry_remove_cases.json ./fixtures/split/agents/entry
 COPY fixtures/split/agents/open_access.json ./fixtures/split/agents/open_access.json
 COPY fixtures/split/agents/registry-policy3-descriptions.objects.json ./fixtures/split/agents/registry-policy3-descriptions.objects.json
 COPY fixtures/split/agents/registry-policy3-descriptions.meta.json ./fixtures/split/agents/registry-policy3-descriptions.meta.json
-COPY scripts/vector-engine-fixture/sample.md ./scripts/vector-engine-fixture/sample.md
-COPY fixtures/vector-engine-predecessor ./fixtures/vector-engine-predecessor
 COPY fixtures/split/parity ./fixtures/split/parity
 COPY fixtures/split/i1/request_recovery.json ./fixtures/split/i1/request_recovery.json
 COPY fixtures/split/i1/selection_authority.json ./fixtures/split/i1/selection_authority.json
@@ -246,8 +221,6 @@ COPY packages/ui/src/pilotProjection.ts ./packages/ui/src/pilotProjection.ts
 COPY packages/vscode/src/generated/i2.ts ./packages/vscode/src/generated/i2.ts
 COPY packages/vscode/src/uiPilotContract.ts ./packages/vscode/src/uiPilotContract.ts
 COPY packages/vscode/src/serviceLifecycle.ts ./packages/vscode/src/serviceLifecycle.ts
-COPY packages/contracts-gen/vector_engine.ts ./packages/contracts-gen/vector_engine.ts
-COPY packages/contracts-gen/vector_engine.schema.json ./packages/contracts-gen/vector_engine.schema.json
 COPY packages/contracts-gen/i3.schema.json ./packages/contracts-gen/i3.schema.json
 COPY packages/vscode/src/generated/i2.schema.json ./packages/vscode/src/generated/i2.schema.json
 COPY scripts/check-container.py ./scripts/check-container.py
@@ -338,7 +311,7 @@ COPY fixtures/split/i4/inno_handoff_2.json ./fixtures/split/i4/inno_handoff_2.js
 COPY fixtures/split/i4/portable_records_2.json ./fixtures/split/i4/portable_records_2.json
 COPY fixtures/split/i4/setup_active_2.json ./fixtures/split/i4/setup_active_2.json
 COPY fixtures/split/i4/setup_recovery_2.json ./fixtures/split/i4/setup_recovery_2.json
-COPY fixtures/split/receipts/build_receipt_3.json ./fixtures/split/receipts/build_receipt_3.json
+COPY fixtures/split/receipts/build_receipt_4.json ./fixtures/split/receipts/build_receipt_4.json
 COPY fixtures/split/receipts/pair_metadata_4.json ./fixtures/split/receipts/pair_metadata_4.json
 COPY fixtures/split/workbench_help/no-project.json ./fixtures/split/workbench_help/no-project.json
 COPY fixtures/split/workbench_help/ranking.json ./fixtures/split/workbench_help/ranking.json
@@ -387,7 +360,6 @@ COPY packages/admin/src/helpMarkdownView.tsx ./packages/admin/src/helpMarkdownVi
 COPY packages/admin/src/helpText.tsx ./packages/admin/src/helpText.tsx
 COPY packages/admin/src/impact/BrowserImpact.tsx ./packages/admin/src/impact/BrowserImpact.tsx
 COPY packages/admin/src/jobsAndLogs.tsx ./packages/admin/src/jobsAndLogs.tsx
-COPY packages/admin/src/localScoring.tsx ./packages/admin/src/localScoring.tsx
 COPY packages/admin/src/logs.tsx ./packages/admin/src/logs.tsx
 COPY packages/admin/src/management.css ./packages/admin/src/management.css
 COPY packages/admin/src/overview.tsx ./packages/admin/src/overview.tsx
@@ -485,7 +457,6 @@ COPY packages/vscode/src/generated/i3.d.ts ./packages/vscode/src/generated/i3.d.
 COPY packages/vscode/src/management/pageState.ts ./packages/vscode/src/management/pageState.ts
 COPY packages/vscode/src/management/serviceRequestPage.ts ./packages/vscode/src/management/serviceRequestPage.ts
 COPY packages/vscode/src/savedSourceObservation.ts ./packages/vscode/src/savedSourceObservation.ts
-COPY packages/vscode/src/scoringPresentation.ts ./packages/vscode/src/scoringPresentation.ts
 COPY packages/vscode/src/workbench/contracts.ts ./packages/vscode/src/workbench/contracts.ts
 COPY packages/vscode/src/workbenchRecordIntents.ts ./packages/vscode/src/workbenchRecordIntents.ts
 COPY packages/vscode/src/workbench/reviewIntents.ts ./packages/vscode/src/workbench/reviewIntents.ts
@@ -508,8 +479,7 @@ RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,u
     cargo fetch --locked \
     && mkdir -p /build/ci-report \
     && case "$AIRK_QUALIFICATION" in \
-      true) export AIRK_TEST_GTE_PAYLOAD="$AIRK_BUNDLED_MODEL_DIR/gte-reranker-modernbert-base" \
-        && cpu_features=bundled-model,gte-model-tests,local-inference,parser-training,stage-timing,test-i4-fixture,test-support \
+      true) cpu_features=parser-training,stage-timing,test-i4-fixture,test-support \
         && python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --no-run \
         && python3 scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --ignore-default-filter \
         && python3 scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --offline \

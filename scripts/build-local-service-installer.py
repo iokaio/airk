@@ -3,8 +3,8 @@
 
 Entry point: scripts/build-local-service-installer.ps1 -ForceBuild. Steps, stopping at the first
 failure: prerequisites; the admin bundle check (scripts/build-admin-assets.py: `npm ci` and
-`npm run check` in packages/admin); release `airksvc` (shipping inference) and lightweight `airk`,
-both through build-service-runtime.py's one Cargo owner, with its verified model cache and
+`npm run check` in packages/admin); release `airksvc` and lightweight `airk`,
+both through build-service-runtime.py's one Cargo owner, with
 client Cargo dependency proof; the §9.5 staged layout (bin/, service/, notices/) with
 `payload-inventory.json` (airk-service-payload/1, setup_role CONTRACT.md); signing; the Inno
 script installers/windows/airk-service.iss; a receipt. Nothing is installed, started, trusted or
@@ -14,7 +14,7 @@ Alternatively, --runtime-dir consumes one already tested canonical Windows pair
 with --admin-inventory naming its sealed inventory. No Cargo or npm command runs
 in this mode. Source, complete payload and Admin closure must match
 this checkout. Fresh signed copies still pass the canonical post-sign import,
-model, metadata and complete-inventory checks; original pair bytes stay unchanged.
+runtime, metadata and complete-inventory checks; original pair bytes stay unchanged.
 
 Signing (U22, U70): scripts/local_signing.py signs fresh copies of `airksvc.exe` and `airk.exe`
 (the staged images), the Inno uninstaller (ISCC's manual-signing first pass stops after writing
@@ -270,7 +270,7 @@ def main():
         admin_block = admin.block_from_inventory(admin_inventory)
         source = steps.call("source-inputs", runtime.source_identity)
         if args.runtime_dir is None:
-            steps.call("airkctl-dependencies", lambda: runtime.check_lightweight_dependencies(unified=True))
+            steps.call("runtime-dependencies", runtime.check_runtime_dependencies)
             airk, airkctl = steps.call("native", lambda: runtime.cargo_pair(profile))
         else:
             consumed = steps.call("tested-runtime", lambda: verified_runtime(
@@ -296,7 +296,7 @@ def main():
             signing = windows_signing()
         # Qualify the signed copies, through the same no-Cargo sealing owner as
         # the canonical runtime builder. Packaging never substitutes build-tree
-        # executables after these import/model/identity observations.
+        # executables after these import/runtime/identity observations.
         qualified = run / "qualified-runtime"
         qualified.mkdir()
         shutil.copy2(airk, qualified / "airksvc.exe")
@@ -325,7 +325,7 @@ def main():
                                                                artifact, run)
             receipt["signing"] = {"provenance": "local", "claim": signing, "artifacts": signer.receipts,
                                   "uninstaller_unsigned_sha256": unsigned_uninstaller}
-        steps.call("verify-compiled-model", lambda: load_script("package-standalone-windows").verify_compiled_model(
+        steps.call("verify-compiled-payload", lambda: load_script("package-standalone-windows").verify_compiled_payload(
             installer, args.iscc, version,
             expected={name: row["sha256"] for name, row in inventory["files"].items()}
             | {"payload-inventory.json": digest(layout / "payload-inventory.json")}))

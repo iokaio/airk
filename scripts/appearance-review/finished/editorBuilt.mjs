@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// How each finished VS Code drawing is reached on the built Workbench page, with
-// the fictional AIRK replies, agent helper and setup step that the state needs.
-// capture-built.mjs runs each one in its own private window of the real extension.
-import { codex, codexSignedOut, ownerChannel, permissionId, readReply, refused, toolResult, trailEvent, trailPage }
-  from '../../../packages/vscode/src/test/editorFixture.mjs';
-import { ACTIVITY, ASK, CONTEXT_COUNT, IN_ROW, LATEST, MESSAGE_BOX, PANE_BUTTON, PANE_SAYS, REPLY, ROW, SEARCH_BOX, WORK_BUTTON, WORK_SAYS, searchFor }
-  from '../../../packages/vscode/src/test/editorPerson.mjs';
-import { indexes, project, query } from '../../../packages/ui/test/fixtures/workbenchSearch.mjs';
+// Drive the editor's indexed reads, scope controls and setup states.
+import { ownerChannel, readReply, refused, toolResult } from '../../../packages/vscode/src/test/editorFixture.mjs';
+import { CONTEXT_COUNT, IN_ROW, ROW, SEARCH_BOX, WORK_BUTTON, WORK_SAYS, searchFor } from '../../../packages/vscode/src/test/editorPerson.mjs';
+import { query } from '../../../packages/ui/test/fixtures/workbenchSearch.mjs';
 
-const MESSAGE = 'Where is the retry limit set, and what reads it?';
 const never = () => new Promise(() => undefined);
-const [exporter] = indexes;
-const sessionId = 'ses_' + '11'.repeat(16);
-
 const searched = async user => { await searchFor(user, query); await user.see(ROW('Exporter')); };
 const add = async (user, match = 'Exporter', count = 1) => { await user.press(IN_ROW(match, '+ Add to context')); await user.see(CONTEXT_COUNT(count)); };
 const withSearch = async ({ user }) => { await searched(user); await add(user); };
@@ -23,39 +15,9 @@ const changed = (tool, change) => (name, args) => {
   change(body);
   return toolResult(body);
 };
-const readyChat = user => user.see(`(${PANE_SAYS('Type a message.')} || ${PANE_SAYS('Preview')}) && !${PANE_SAYS('Checking agents…')}`);
-const typed = async user => { await readyChat(user); await user.type(MESSAGE_BOX, MESSAGE); };
-const previewed = async user => { await typed(user); await user.press(PANE_BUTTON('Preview outgoing turn')); await user.see(`${PANE_BUTTON('Send')}?.disabled === false`); };
-const sent = async user => { await previewed(user); await user.press(PANE_BUTTON('Send')); };
-const collapse = `[...document.querySelectorAll('[aria-label="Agent conversation"] button')].find(node => node.textContent.trim().endsWith('Collapse'))`;
-const showAll = `[...document.querySelectorAll('[aria-label="Agent conversation"] button')].find(node => node.textContent.trim().startsWith('Show all'))`;
-const permission = { kind: 'permission_request', permission_id: permissionId, action: 'Run cargo test', target_path: 'src/retry.rs', outside_write_root: false,
-  options: [{ choice_id: 'allow', label: 'Allow once' }, { choice_id: 'deny', label: 'Deny' }] };
-const finish = owner => owner.pushEvent({ kind: 'turn', turn: { ...owner.turn(), phase: 'terminal', terminal_kind: 'completed', stop_status: 'not_requested' } });
-const recorded = () => {
-  const owner = ownerChannel({ clients: [codex] });
-  owner.state.recordingAddress = { index_id: exporter.id, session_id: sessionId };
-  return owner;
-};
-/** The recorded events of the turn: a file read, then a command or a read that AIRK refused. */
-const trail = refusedRead => owner => async (tool, args) => {
-  if (tool !== 'trail_query') return undefined;
-  const turnId = owner.state.clickId, event = (id, body) => trailEvent({ id, indexId: exporter.id, sessionId, turnId, event: body });
-  return trailPage({ indexId: exporter.id, sessionId, events: [
-    event('ev-1', { kind: 'file_action', action: 'read', source: { index_id: exporter.id, source_root_id: exporter.rootId,
-      project_ids: [project], source_relative_path: 'src/retry.rs', publication: exporter.publication } }),
-    event('ev-2', refusedRead ? { kind: 'mcp_read', tool: 'airk_read_file', citations: [], outcome: { kind: 'refused' } }
-      : { kind: 'command_exit', termination: { kind: 'exit', code: 0 } }),
-  ] });
-};
-
-/**
- * Each drawing by name: `steps` that a person takes, `ready` for what shows the state, and the window's
- * `owner` (agent helper), `answer` (AIRK replies), `trail`, `folders` and `setupStep` when the state needs them.
- */
 export const built = {
   results: { steps: withSearch, ready: WORK_SAYS('In context') },
-  'before-search': { ready: `!!${SEARCH_BOX} && ${PANE_SAYS('Type a message.')}` },
+  'before-search': { ready: 'Boolean(' + SEARCH_BOX + ')' },
   searching: { answer: tool => tool === 'airk_search' ? never() : undefined,
     steps: async ({ user }) => { await user.type(SEARCH_BOX, query); await user.key('Enter'); }, ready: WORK_SAYS('Searching') },
   'passage-open': { steps: async context => { await withSearch(context); await context.user.press(`${ROW(0)}.querySelector('.wk-result-title')`); },
@@ -82,13 +44,6 @@ export const built = {
     steps: async ({ user }) => { await searchFor(user, query); }, ready: WORK_SAYS('Search failed') },
   'more-results': { answer: changed('airk_search', body => { body.truncated = true; body.cursor = 'page-2'; }),
     steps: async ({ user }) => { await searched(user); }, ready: `!!${WORK_BUTTON('Load more results')}` },
-  scored: { answer: (tool, args) => {
-      if (tool !== 'airk_search') return undefined;
-      const reply = readReply(tool, args), count = reply.structuredContent.ranking.length;
-      return { ...reply, _meta: { 'airk.workbench.search-scoring/1': { state: 'scored', scope: reply.structuredContent.selection.selection, availability: 'verified',
-        profile_sha256: '09'.repeat(32), ordinary_count: count, eligible_count: count,
-        scored: Array.from({ length: count }, (_, at) => ({ ordinary_rank: at + 1, score: 0.95 - at / 20 })) } } };
-    }, steps: async ({ user }) => { await searched(user); }, ready: WORK_SAYS('Locally scored') },
   // Details is open in the drawing, to show what it holds.
   'cut-short': { answer: changed('airk_search', body => { body.truncated = true; body.continuation_unavailable = 'combined_cursor_unavailable'; delete body.cursor; }),
     steps: async ({ user }) => { await searched(user); await user.press(`document.querySelector('main .wk-work details > summary')`); },
@@ -106,44 +61,6 @@ export const built = {
   'native-off': { setupStep: { id: 'native' }, ready: WORK_SAYS('Turn on native execution') },
   'not-installed': { setupStep: { id: 'install' }, ready: WORK_SAYS('Install AIRK Service') },
   stopped: { setupStep: { id: 'start' }, ready: WORK_SAYS('Start AIRK Service') },
-  'no-agent': { owner: () => ownerChannel({ clients: [] }), steps: withSearch, ready: PANE_SAYS('No supported agents were found') },
-  'not-signed-in': { owner: () => ownerChannel({ clients: [codexSignedOut] }), steps: withSearch, ready: PANE_SAYS('codex login') },
-  'no-folder': { folders: [], steps: async ({ user }) => { await readyChat(user); }, ready: PANE_SAYS('Open a local workspace folder') },
-  preparing: { owner: () => ownerChannel({ clients: [codex], override: method => method === 'prepare_turn' ? never() : undefined }),
-    steps: async context => { await withSearch(context); await typed(context.user); await context.user.press(PANE_BUTTON('Preview outgoing turn')); },
-    ready: `!!${PANE_BUTTON('Preparing preview…')}` },
-  review: { steps: async context => { await withSearch(context); await previewed(context.user); }, ready: '!!document.querySelector(\'main section[aria-label="Outgoing message"]\')' },
-  'review-changed': { steps: async context => {
-      const { user } = context;
-      await withSearch(context);
-      await user.press(IN_ROW(1, '+ Add to context')); await user.press(IN_ROW(1, '✓ In context · Remove'));
-      await previewed(user);
-      // The draft changes while its review is on view, and the message can then be edited beside it.
-      await user.press(WORK_BUTTON('Restore'));
-      await user.type(MESSAGE_BOX, MESSAGE + ' Also name the tests.');
-    },
-    ready: `${WORK_SAYS('The draft changed after this preview.')} && ${PANE_SAYS('The draft changed. Preview it again before sending.')}` },
-  running: { steps: async context => { await withSearch(context); await sent(context.user); context.owner.pushEvent({ kind: 'output', text: 'Reading src/config/retry.ts…' }); },
-    ready: `!!${PANE_BUTTON('Stop')} && ${REPLY}?.innerText.includes('Reading')` },
-  permission: { steps: async context => { await withSearch(context); await sent(context.user); context.owner.pushEvent(permission); }, ready: `!!${ASK}` },
-  finished: { owner: recorded, trail: trail(false),
-    steps: async context => {
-      await withSearch(context); await sent(context.user);
-      context.owner.pushEvent({ kind: 'output', text: 'The limit is RETRY_LIMIT in src/config/retry.ts, line 13.' });
-      finish(context.owner);
-    }, ready: PANE_SAYS('Completed') },
-  collapsed: { steps: async context => { await withSearch(context); await context.user.press(collapse); }, ready: '!!document.querySelector(".chat-closed button")' },
-  'tool-activity': { owner: recorded, trail: trail(false),
-    steps: async context => {
-      await withSearch(context); await sent(context.user);
-      context.owner.pushEvent({ kind: 'output', text: 'Checking tests now.' });
-      await context.user.see(`${LATEST}?.innerText.includes('Show all')`);
-      await context.user.press(showAll);
-    }, ready: `!!${ACTIVITY}` },
-  'refused-event': { owner: recorded, trail: trail(true),
-    steps: async context => { await withSearch(context); await sent(context.user); context.owner.pushEvent({ kind: 'output', text: 'Checking tests now.' }); },
-    ready: `${LATEST}?.innerText.includes('refused')` },
 };
 
-/** The agent helper of a state; Codex is ready unless the drawing says otherwise. */
-export const helperOf = state => state.owner?.() ?? ownerChannel({ clients: [codex] });
+export const helperOf = () => ownerChannel({ clients: [] });

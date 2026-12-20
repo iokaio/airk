@@ -337,7 +337,7 @@ Their effect on ranking is not yet measured.
 - A vector unit targets 256 tokens, already carries up to 32 tokens of
   written heading or definition context, and has no overlap.
 
-[Lexical terms](../../../../crates/airk-core/src/lexical.rs) · [Chunk rows](../../../../crates/airk-store/src/current/lexical.rs) · [Index schema](../../../../crates/airk-store/src/index/schema.rs) · [Vector units](../../../../crates/airk-retrieval/src/vector_units.rs)
+[Lexical terms](../../../../crates/airk-core/src/lexical.rs) · [Chunk rows](../../../../crates/airk-store/src/current/lexical.rs) · [Index schema](../../../../crates/airk-store/src/index/schema.rs) · [Vector units](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector_units.rs)
 
 **Step 1. Rank census.** For all 113 development notes on the two settled
 publications, record the exact rank of the best qualifying unit where one

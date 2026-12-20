@@ -1873,12 +1873,9 @@ mod tests {
                 "roots":[],"positive_includes":null,"denies":[]}}))?;
         classify(JobKind::Configure, Some(&policy), true)?;
         for configuration in [
-            C::Vectors { enabled: true },
-            C::Vectors { enabled: false },
             C::Detail {
                 level: airk_core::extraction::IndexDetail::Detailed,
             },
-            C::BundledModel,
             C::RemoveRoot {
                 alias: "classification".into(),
             },

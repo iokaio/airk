@@ -43,9 +43,8 @@ def main():
     admin_block = builder.load_script("build-admin-assets").block_from_inventory(admin_inventory)
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     # The CLI is only a dev-dependency of airk-cli. Enable its feature on the CLI build root.
-    features = builder.PAIR_FEATURES + ",airk-cli/test-i4-fixture,airkctl/test-i4-fixture"
-    builder.check_lightweight_dependencies(unified=True, features=features)
-    builder.load_script("model-policy").catalog()
+    features = "airk-cli/test-i4-fixture,airkctl/test-i4-fixture"
+    builder.check_runtime_dependencies(features=features)
     source = builder.source_identity()
     with builder.runtime_output(destination, args.staging_parent) as staging:
         for binary in builder.cargo_pair("debug", features=features):

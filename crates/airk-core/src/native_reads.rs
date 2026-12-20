@@ -94,8 +94,6 @@ pub enum NativeRead {
 #[serde(rename_all = "snake_case")]
 pub enum SettingsView {
     ExtractionPolicy,
-    VectorSelection,
-    VectorStatus,
     Roots,
     ScanLimits,
     QuotaPolicy,

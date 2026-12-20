@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wrap a verified Linux native candidate in an unsigned, offline installer.
 
-The `airk-native-candidate/4` runtime is placed in the AIRK Service layout
+The `airk-native-candidate/5` runtime is placed in the AIRK Service layout
 (bin/airk, service/airksvc, notices/) with `payload-inventory.json`
 (`airk-service-payload/1`, setup_role CONTRACT.md). The installer verifies
 this payload before invoking the native setup role.

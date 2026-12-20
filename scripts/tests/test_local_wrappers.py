@@ -266,8 +266,8 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
                 return Path("/fictional/airk.exe"), Path("/fictional/airk.exe")
 
             @staticmethod
-            def check_lightweight_dependencies(unified=False):
-                calls.append("airkctl-proof" + ("-unified" if unified else ""))
+            def check_runtime_dependencies():
+                calls.append("runtime-proof")
 
         class LocalSigning:
             @staticmethod
@@ -291,7 +291,7 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
             self.assertEqual(service.main(), 1)
             receipt, = Path(temporary).glob("*/receipt.json")
             record = json.loads(receipt.read_text())
-        self.assertEqual(calls, ["admin", "airkctl-proof-unified",
+        self.assertEqual(calls, ["admin", "runtime-proof",
                                  "cargo-pair-release-local", "provision"])
         self.assertNotIn("stage", calls)
         self.assertNotIn("iscc", calls)

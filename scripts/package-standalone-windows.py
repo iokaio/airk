@@ -98,7 +98,7 @@ def stage_service(runtime, native, license_file, layout):
     return package.inventory(layout)
 
 
-def verify_compiled_model(artifact, iscc, version, *, expected=None):
+def verify_compiled_payload(artifact, iscc, version, *, expected=None):
     """Verify every compiled payload member against the staged inventory and observe its service."""
     if expected is None:
         raise ValueError("Expected a verified installer file inventory")
@@ -108,12 +108,12 @@ def verify_compiled_model(artifact, iscc, version, *, expected=None):
     before = signer.digest(plain(artifact))
     # The release job owns this fresh audit directory through runner teardown.
     # A hosted file observer may still have an extracted executable open.
-    extracted = Path(tempfile.mkdtemp(prefix="inno-model-", dir=artifact.parent))
+    extracted = Path(tempfile.mkdtemp(prefix="inno-payload-", dir=artifact.parent))
     subprocess.run([extractor, "-x", "-a", "-b", "-q", f"-d{extracted}", artifact.resolve(strict=True), *masks],
                    cwd=extracted, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=120)
     program = extracted / "{app}"
     if signer.digest(plain(artifact)) != before:
-        raise ValueError("Compiled installer changed during its model audit")
+        raise ValueError("Compiled installer changed during its payload audit")
     actual = package.inventory(program)
     if actual != expected:
         raise ValueError("Compiled installer inventory differs from the staged files")
@@ -238,7 +238,7 @@ def build(output):
     if compile_installer(context, output / "work", first=False) != 0:
         raise ValueError("Final installer compilation failed; inspect build.log")
     artifact = plain(output / "work/compiled" / context["artifact"])
-    verify_compiled_model(artifact, context["iscc"], context["native"]["version"], expected=context["layout_files"])
+    verify_compiled_payload(artifact, context["iscc"], context["native"]["version"], expected=context["layout_files"])
     if signer.digest(cache) != signed["binary_sha256"]:
         raise ValueError("Compiler changed the verified signed uninstaller")
     shutil.copyfile(artifact, output / context["artifact"])
@@ -261,7 +261,7 @@ def record(output):
     signing = verified_signature(artifact)
     if signing["binary_sha256"] == built["unsigned_sha256"]:
         raise ValueError("Installer has not acquired its outer signature")
-    verify_compiled_model(artifact, context["iscc"], context["native"]["version"], expected=context["layout_files"])
+    verify_compiled_payload(artifact, context["iscc"], context["native"]["version"], expected=context["layout_files"])
     publish = output / "publish"
     publish.mkdir(exist_ok=False)
     shutil.copyfile(artifact, publish / artifact.name)

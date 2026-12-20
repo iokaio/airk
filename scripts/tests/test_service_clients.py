@@ -297,7 +297,7 @@ class ServiceClientTests(unittest.TestCase):
 
     def original_c7_pair(self, root, *, operating_system="windows"):
         runtime, metadata = self.split_pair(root, operating_system=operating_system)
-        retained = Path(__file__).parents[2] / "fixtures/split/receipts/build_receipt_3.json"
+        retained = Path(__file__).parents[2] / "fixtures/split/receipts/build_receipt_4.json"
         receipt = json.loads(retained.read_text(encoding="utf-8"))["base"]
         receipt["runtime"] = metadata
         receipt["admin_assets"]["inventory_sha256"] = metadata["admin_inventory_sha256"]
@@ -472,7 +472,7 @@ class ServiceClientTests(unittest.TestCase):
                 self.assertEqual(fixture.user_command("search", "x"), [cli, "search", "x"])
                 self.assertEqual(fixture.service_command("runtime", "inspect"),
                                  [service, "__airk_role", "setup-interim", "runtime", "inspect"])
-                self.assertEqual(fixture.service_command("--verify-model-smoke", selector=False), [service, "--verify-model-smoke"])
+                self.assertEqual(fixture.service_command("--version", selector=False), [service, "--version"])
                 calls, state = [], {}
                 def native(command, **kwargs):
                     calls.append(command)
@@ -1014,24 +1014,6 @@ class ServiceClientTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 CLIENTS.assert_legacy_query_scope({**reply, field: value})
 
-    def test_inference_replies_cannot_hide_a_native_exit_abort(self):
-        responses = [{"status": "extracted"},
-                     {"status": "opened", "protocol": 1, "version": "1.6.4", "identity": "fixture-model"},
-                     {"status": "embedded", "vectors": [[0.25, 0.75]], "execution": {}}]
-        output = b""
-        for response in responses:
-            data = json.dumps(response).encode()
-            output += len(data).to_bytes(4, "big") + data
-        result = subprocess.CompletedProcess([], 0, output, b"")
-        CLIENTS.verify_inference_worker_result(result, "1.6.4", "fixture-model", 2)
-        for code in (-6, 1):
-            failed = subprocess.CompletedProcess([], code, output, b"native exit failure")
-            with self.assertRaisesRegex(AssertionError, "Inference worker exited"):
-                CLIENTS.verify_inference_worker_result(failed, "1.6.4", "fixture-model", 2)
-        for malformed in (output[:-1], output + b"x", (4 << 20 | 1).to_bytes(4, "big")):
-            with self.assertRaises(AssertionError):
-                CLIENTS.verify_inference_worker_result(subprocess.CompletedProcess([], 0, malformed, b""), "1.6.4", "fixture-model", 2)
-
     def test_frozen_query_scope_preserves_complete_native_authority_without_catalog_discovery(self):
         selection = {"grant_id": "grt_selected", "expected_grant_revision": 1,
                      "index_id": "idx_selected", "project_ids": ["prj_selected"]}
@@ -1186,11 +1168,7 @@ class ServiceClientTests(unittest.TestCase):
                     self.assertEqual([call.args for call in transport.call_args_list],
                                      [(json.dumps(method), 1.0)] * 2)
             for method in ({"connect": {"project": "original"}},
-                           {"admin_native_open": {"deadline_ns": 10}},
-                           {"workbench_scoring": {"request": {
-                               "operation": "score_screen_context", "query": "Fixture",
-                               "ordinary_count": 0, "candidates": [],
-                           }}}):
+                           {"admin_native_open": {"deadline_ns": 10}}):
                 with self.subTest(method=method):
                     transport = unittest.mock.Mock(
                         side_effect=[unknown, AssertionError("unexpected registry replay")])
@@ -1416,8 +1394,7 @@ class ServiceClientTests(unittest.TestCase):
 
     def available(self):
         return {"index_state": "available", "collection": "fixture", "files": 1,
-                "publication": {"collection": "fixture", "token": "unchanged-token"},
-                "semantic_readiness": {"state": "ready", "completed_artifacts": 1}}
+                "publication": {"collection": "fixture", "token": "unchanged-token"}}
 
     def unavailable(self, code="index_worker_unavailable"):
         return {"index_state": "unavailable", "project": "project", "collection": "fixture",
@@ -1555,13 +1532,6 @@ class ServiceClientTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "publication_busy"):
                 fixture.query("fixture", "search", "exact", retry=False, admission_only=True)
             run.assert_called_once()
-
-    def test_semantic_observations_reject_missing_or_unknown_fields(self):
-        for value in ({}, {"semantic_readiness": {"state": "unknown", "completed_artifacts": 1}},
-                      {"semantic_readiness": {"state": "ready", "completed_artifacts": True}}):
-            with self.assertRaises(AssertionError):
-                CLIENTS.semantic_readiness(value)
-        self.assertEqual(CLIENTS.semantic_readiness({"semantic_readiness": {"state": "failed", "completed_artifacts": 0}})["state"], "failed")
 
     def test_measurement_guard_owns_existing_advisory_lock_without_changing_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

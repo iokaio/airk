@@ -215,20 +215,6 @@ class VsixContracts(unittest.TestCase):
                     package.stage_runtime_modules(compiled, root / "rejected")
                 self.assertFalse((root / "rejected").exists())
 
-    def test_vsix_model_notice_owner_retains_exact_public_companions_and_rejects_extra_files(self):
-        expected = {"LICENSE": "minilm-LICENSE.txt"}
-        with tempfile.TemporaryDirectory() as directory:
-            stage = Path(directory)
-            package.stage_model_notices(stage)
-            notice = stage / "notices/all-MiniLM-L6-v2"
-            self.assertEqual({p.name for p in notice.iterdir()}, {*expected, "provenance.json"})
-            for output, source in expected.items():
-                self.assertEqual((notice / output).read_bytes(), (package.ROOT / "third_party/models" / source).read_bytes())
-            self.assertEqual((notice / "provenance.json").read_bytes(), (package.ROOT / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
-            (notice / "not-reviewed.txt").write_text("must not ship")
-            with self.assertRaisesRegex(ValueError, "Unexpected model notice inventory"):
-                package.stage_model_notices(stage)
-
     def test_finished_vsix_refuses_unresolvable_listing_images_even_with_valid_hashes(self):
         for image in ('![Workbench](images/workbench.png)', '<img src="images/explorer.png">',
                       '![Workbench](http://example.com/workbench.png)',
@@ -288,7 +274,6 @@ class VsixContracts(unittest.TestCase):
                         file.parent.mkdir(parents=True, exist_ok=True)
                         file.write_bytes(b"fictional host module")
                 package.write_update_inventory(root, SPLIT)
-                package.stage_model_notices(root)
                 expected = {file.relative_to(root).as_posix(): package.digest(file.read_bytes()) for file in root.rglob("*") if file.is_file()}
                 archive = root / "fixture.vsix"
                 subprocess.run(["node", str(package.EXTENSION / "scripts" / "package.cjs"), str(root), str(archive)], check=True, capture_output=True)
@@ -414,8 +399,7 @@ class VsixContracts(unittest.TestCase):
         version = "1.9.0"
         values = universal_values(version)
         for name in ("NOTICE", "THIRD_PARTY_NOTICES.md", "node_modules/jsonc-parser/LICENSE.md",
-                     "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
-                     *package.MODEL_NOTICE_FILES):
+                     "images/icon.png", "images/local-evidence.png", "images/index-to-context.png"):
             values[name] = b"fixture content"
         update = json.loads(values["airk-update.json"])
         # The fixture starts with the current payload. These runtime files
@@ -450,8 +434,7 @@ class VsixContracts(unittest.TestCase):
         inventory = Path(__file__).resolve().parents[1] / "integrated-suite" / "extension-inventory.py"
         values = universal_values()
         for name in ("NOTICE", "THIRD_PARTY_NOTICES.md", "node_modules/jsonc-parser/LICENSE.md",
-                     "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
-                     *package.MODEL_NOTICE_FILES):
+                     "images/icon.png", "images/local-evidence.png", "images/index-to-context.png"):
             values[name] = b"fixture content"
 
         with tempfile.TemporaryDirectory() as temporary:

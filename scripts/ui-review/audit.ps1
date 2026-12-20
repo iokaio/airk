@@ -5,7 +5,6 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Batch')][string]$CaptureDirectory,
     [Parameter(ParameterSetName = 'Batch')][switch]$Boards,
     [Parameter(ParameterSetName = 'Batch')][switch]$AdminDestinations,
-    [Parameter(ParameterSetName = 'Batch')][switch]$Scoring,
     [Parameter(ParameterSetName = 'Batch')][switch]$ConsoleBoards,
     [Parameter(Mandatory = $true, ParameterSetName = 'Management')][string[]]$ManagementGallery
 )
@@ -38,21 +37,16 @@ if ($ManagementGallery) {
         ($names | Where-Object { $_ -notmatch '^(?:terminal-)?(?:0[1-9]|1[0-4])-[a-z0-9-]+-console-(?:80|120)$' })) {
         throw 'Expected a text frame and rendered image for each console observation'
     }
-} elseif ($Scoring) {
-    if ($Boards -or $AdminDestinations -or $frames.Count -or $images.Count -ne 3 -or
-        (Compare-Object ($images.Name | Sort-Object) @('admin-local-scoring.png', 'project-local-scoring.png', 'project-passage-scoring.png'))) {
-        throw 'Expected the Admin and project Local scoring captures and project passage results'
-    }
 } elseif ($AdminDestinations) {
-    if ($Boards -or $frames.Count -or $images.Count -ne 4 -or
-        (Compare-Object ($images.Name | Sort-Object) @('admin-help.png', 'admin-index-library.png', 'admin-local-scoring.png', 'admin-records.png'))) {
-        throw 'Expected the four public Admin destination captures'
+    if ($Boards -or $frames.Count -or $images.Count -ne 2 -or
+        (Compare-Object ($images.Name | Sort-Object) @('admin-help.png', 'admin-index-library.png'))) {
+        throw 'Expected both public Admin destination captures'
     }
 } elseif ($Boards) {
     if (!$images.Count -or $frames.Count -or ($images | Where-Object { $_.Name -notmatch '^(0[1-9]|1[0-4])-[a-z0-9-]+-(web|vscode)\.png$' })) {
         throw 'Expected only named public Workbench board captures'
     }
-} elseif ($images.Count -ne 8 -or $frames.Count -ne 20) { throw 'Expected eight images and twenty console frames' }
+} elseif ($images.Count -ne 6 -or $frames.Count -ne 20) { throw 'Expected six images and twenty console frames' }
 
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]

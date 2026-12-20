@@ -296,7 +296,6 @@
     "airk-process": [],
     "airk-retrieval": [
       [
-        "embedding_batch",
         "embedding_worker",
         "model",
         "model_catalog",

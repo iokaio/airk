@@ -20,7 +20,7 @@ if (!Array.isArray(input.cases) || !input.cases.length) throw new HarnessFailure
 const controls = JSON.parse(await readFile(new URL('./munarium-queries.json', import.meta.url),'utf8'));
 const queries = ['identifier','config','markdown'].map(id => controls.search.find(query => query.id === id));
 const fixtureName = 'browser-suite-' + randomUUID().slice(0, 18);
-const cliOnly = new Set(['4.9','6.1','6.7']);
+const cliOnly = new Set(['4.9','6.1']);
 const rows = [];
 const browserRows = [];
 let edge, preflight, edgeFailure, edgeCleanup, unsafeCleanup;

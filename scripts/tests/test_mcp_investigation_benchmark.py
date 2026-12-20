@@ -26,7 +26,7 @@ def respond(request):
         result = {"tools":[]}
     else:
         value = {"publication":{"token":"same-publication"},"index_state":"available",
-                 "discovery_readiness":{"state":"ready"},"semantic_readiness":{"state":"ready"}}
+                 "discovery_readiness":{"state":"ready"}}
         result = {"content":[{"type":"text","text":json.dumps(value)}]}
     with lock:
         print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}), flush=True)
@@ -239,8 +239,7 @@ class InvestigationBenchmarkTests(unittest.TestCase):
         member = envelope["structuredContent"]["members"][0]["result"]["structuredContent"]
         member["publication"] = {"token": "exact-private-token"}
         member["scope_observation"] = {"qualifier": "selected_subset"}
-        legacy = {"structuredContent": {"hits": copy.deepcopy(member["hits"]), "publication": member["publication"],
-                                        "semantic_readiness": {"state": "disabled"}}}
+        legacy = {"structuredContent": {"hits": copy.deepcopy(member["hits"]), "publication": member["publication"]}}
         original = copy.deepcopy([envelope, legacy])
         self.assertTrue(BENCH.compare_one_index(envelope, legacy, case)["full_hit_records_equal"])
         self.assertEqual([envelope, legacy], original)
@@ -282,7 +281,6 @@ class InvestigationBenchmarkTests(unittest.TestCase):
             member["hits"][0]["citation"]["content_hash"] = inventory[0]["sha256"]
             member["publication"] = {"token": "exact-private-token"}
             legacy = {"structuredContent": copy.deepcopy(member)}
-            legacy["structuredContent"]["semantic_readiness"] = {"state": "disabled"}
             server = owner / "paired.py"
             server.write_text(PAIRED_SERVER, encoding="utf-8")
             configuration = {"command": str(Path(sys.executable).resolve()),

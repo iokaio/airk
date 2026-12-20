@@ -19,7 +19,6 @@ import errno
 import hashlib
 import importlib.util
 import json
-import math
 import os
 from pathlib import Path
 import queue
@@ -607,13 +606,6 @@ def publication_pending(value, collection, project):
     return True
 
 
-def semantic_readiness(status):
-    readiness = status.get("semantic_readiness")
-    assert (isinstance(readiness, dict) and readiness.get("state") in ("disabled", "pending", "partial", "ready", "failed")
-            and type(readiness.get("completed_artifacts")) is int and readiness["completed_artifacts"] >= 0), "Invalid semantic readiness observation"
-    return readiness
-
-
 def observe_publication(read, collection, project, deadline):
     last = None
     announced = False
@@ -697,81 +689,6 @@ def runtime_root(directory):
     if not root.is_dir():
         raise ValueError("Expected a native runtime directory")
     return root
-
-
-def verify_inference_worker_result(result, version, identity, dimensions):
-    # A worker may emit every successful reply and still abort in native exit
-    # destructors. Process completion is part of the qualification contract.
-    assert result.returncode == 0, f"Inference worker exited with {result.returncode}: {result.stderr[-4096:]!r}"
-    assert len(result.stdout) <= 3 * ((4 << 20) + 4), "Inference worker output exceeds frame budget"
-    responses, offset = [], 0
-    while offset < len(result.stdout):
-        assert offset + 4 <= len(result.stdout), "Incomplete inference worker frame header"
-        size = int.from_bytes(result.stdout[offset:offset + 4], "big")
-        offset += 4
-        assert 0 < size <= 4 << 20 and offset + size <= len(result.stdout), "Invalid inference worker frame"
-        responses.append(json.loads(result.stdout[offset:offset + size]))
-        offset += size
-    assert len(responses) == 3 and responses[0] == {"status": "extracted"}, "Missing model extraction reply"
-    assert responses[1] == {"status": "opened", "protocol": 1, "version": version, "identity": identity}, "Model handshake differs"
-    assert responses[2].get("status") == "embedded", "Missing real inference reply"
-    vectors = responses[2].get("vectors")
-    assert isinstance(vectors, list) and len(vectors) == 1 and isinstance(vectors[0], list), "Missing inference vector"
-    assert len(vectors[0]) == dimensions and all(type(value) in (int, float) and math.isfinite(value) for value in vectors[0]), "Invalid inference vector"
-
-
-def verify_model_smoke(report):
-    return runtime_builder().load_script("model-policy").verify_model_smoke(report)
-
-
-def inference_worker_clean_exit(fixture):
-    if fixture.single_image:
-        # This probe owns an isolated ServiceLease and loads embedded assets in
-        # its main image. There is no embedding/helper executable.
-        # airk admits this exact argument before any role selector.
-        result = fixture.service_run("--verify-model-smoke", check=False, timeout=120, selector=False)
-        assert result.returncode == 0, "Embedded inference probe failed or aborted during exit"
-        report = json.loads(result.stdout)
-        try:
-            verify_model_smoke(report)
-        except ValueError as error:
-            raise AssertionError("Approved embedded MiniLM pipeline receipt missing") from error
-        assert not fixture.binary.with_name("airk-embed.exe" if os.name == "nt" else "airk-embed").exists()
-        fixture.assert_alive()
-        return report
-    references = list((fixture.control / "model-files-1.4").glob("default-*.json"))
-    assert len(references) == 1, "Expected one verified shared default model"
-    identity = json.loads(references[0].read_text(encoding="utf-8"))["legacy_identity"]
-    version = json.loads((fixture.runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"]
-    directory = fixture.owner / "worker-exit-model"
-    directory.mkdir()
-    requests = [
-        {"method": "extract", "directory": str(directory)},
-        {"method": "open", "protocol": 1, "version": version, "location": {"kind": "directory", "path": str(directory)}, "identity": identity},
-        {"method": "embed", "texts": ["Verified native inference worker exit."], "workers": 1, "memory_bytes": 256 << 20},
-    ]
-    payload = b""
-    for request in requests:
-        encoded = json.dumps(request, separators=(",", ":")).encode()
-        payload += len(encoded).to_bytes(4, "big") + encoded
-    helper = fixture.binary.with_name("airk-embed.exe" if os.name == "nt" else "airk-embed")
-    child = subprocess.Popen([str(helper), "worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             cwd=fixture.runtime, env=fixture.environment,
-                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    try:
-        output, errors = child.communicate(payload, timeout=60)
-    except subprocess.TimeoutExpired:
-        child.kill()  # Only our owned leaf worker; no PID discovery or foreign process control.
-        child.communicate(timeout=10)
-        raise AssertionError("Inference worker did not drain after input EOF") from None
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait(timeout=10)
-    assert child.returncode == 0, f"Inference worker exited with {child.returncode}: {errors[-4096:]!r}"
-    dimensions = json.loads((directory / "model.json").read_text(encoding="utf-8"))["dimensions"]
-    verify_inference_worker_result(subprocess.CompletedProcess(child.args, child.returncode, output, errors), version, identity, dimensions)
-    return True
 
 
 # Exact retained artifacts whose source contracts were reviewed. Runtime schema
@@ -1104,7 +1021,9 @@ class Fixture:
             self.control = owner / "state" / "control"
         self.managed_started, self.managed_stop = False, None
         self.managed_health = None
-        self.environment = {**os.environ, "AIRK_MCP_RESPONSE_MODE": "full"}
+        retired_inputs = {"AIRK_BUNDLED_MODEL_DIR", "AIRK_TEST_MODEL_DIR", "AIRK_TEST_GTE_PAYLOAD"}
+        self.environment = {name: value for name, value in os.environ.items() if name not in retired_inputs}
+        self.environment["AIRK_MCP_RESPONSE_MODE"] = "full"
         specification = importlib.util.spec_from_file_location("client_fixture_git_config", Path(__file__).with_name("check-runtime-upgrade.py"))
         fixture_config = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(fixture_config)
@@ -1160,7 +1079,7 @@ class Fixture:
     def service_command(self, *args, selector=True):
         """The airk service image. On a split pair, U93 pre-split operations go behind
         the interim selector; selector=False passes exact arguments (private roles,
-        --verify-model-smoke, which airk admits before any selector)."""
+        apply the role selector when invoking the service image."""
         prefix = INTERIM_SELECTOR if selector and self.cli is not None else ()
         return [str(self.binary), *prefix, *map(str, args)]
 
@@ -1369,7 +1288,7 @@ class Fixture:
 
     def project_setting(self, project, view):
         quota = view in ("quota_policy", "quota_status")
-        assert quota or view in ("extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits"), \
+        assert quota or view in ("extraction_policy", "roots", "scan_limits"), \
             "Unsupported fixture settings view"
         if self.named_index_scope:
             # The current project settings command uses the registration returned
@@ -2103,7 +2022,7 @@ def automatic_orphan_recovery(fixture, root):
 
 
 def cold_first_status(fixture, admission, *, case_deadline=None):
-    """Four real HTTPS clients; no diagnostics, index job or model warmup."""
+    """Four real HTTPS clients; no diagnostics or index job."""
     assert admission in ("sequential", "concurrent")
     assert fixture.single_image and fixture.catalog_authority, "Cold clients require a reviewed HTTPS catalog runtime"
     sessions, failures = [], []
@@ -2223,7 +2142,7 @@ def qualify_cold(runtime, *, preserve_pair_metadata=False):
             "cold_first_status": results}
 
 
-def qualify(runtime, files, model, *, preserve_pair_metadata=False):
+def qualify(runtime, files, *, preserve_pair_metadata=False):
     runtime = runtime_root(runtime)
     started = time.monotonic()
     cold = (qualify_cold(runtime, preserve_pair_metadata=preserve_pair_metadata) if classify_runtime(runtime)["topology"] in ("single_image", "split_pair")
@@ -2242,7 +2161,7 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
                 text = (f"def {'polar_fixture' if ordinal == 0 else 'other_fixture'}_{number}():\n"
                         f'    """{marker}: Study local temperature observations for station {number}.\n'
                         '    Retain original measurements and their source identity before computing averages.\n'
-                        '    This original fixture exercises bounded extraction and offline semantic indexing.\n'
+                        '    This original fixture exercises bounded extraction and lexical indexing.\n'
                         '    """\n'
                         f"    return {number}\n")
                 path.write_text(text, encoding="utf-8")
@@ -2256,6 +2175,13 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
             a = fixture.tool("project-a", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
             b = fixture.tool("project-b", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
             assert a["hits"] and not b["hits"]
+            for hit in a["hits"]:
+                citation = hit["citation"]
+                source = roots[0] / citation["path"]
+                assert citation["content_hash"] == original[source], citation
+            repeated = fixture.tool("project-a", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
+            assert repeated["hits"] == a["hits"], repeated
+
             terse = fixture.tool("project-a", "airk_outline", {"path": "fixture_0.py", "response_mode": "terse"})
             full = fixture.tool("project-a", "airk_outline", {"path": "fixture_0.py", "response_mode": "full", "compact": False})
             assert terse["items"][0]["name"] == full["items"][0]["name"] == "polar_fixture_0"
@@ -2287,32 +2213,18 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
             recovered = fixture.wait(interrupted)
             assert recovered["id"] == interrupted["job"]["id"] and recovered["attempts"] == 2, recovered
             failure_diagnostics = retained_job_failure(fixture, "project-a")
-            worker_clean_exit = None
-            if model:
-                fixture.job("project-a", "setup-model")
-                # Diagnose native loader/exit failures before the shared pool
-                # can reduce a crashed helper to a capability/availability error.
-                worker_clean_exit = inference_worker_clean_exit(fixture)
-                fixture.job("project-a", "index")
-                deadline = time.monotonic() + 180
-                while True:
-                    status = fixture.published_status("project-a", deadline)
-                    readiness = semantic_readiness(status)
-                    assert readiness["state"] != "failed", "Semantic work explicitly failed"
-                    if readiness["state"] == "ready" and readiness["completed_artifacts"] == files:
-                        break
-                    assert time.monotonic() < deadline, readiness
-                    time.sleep(0.1)
-                vector = fixture.tool("project-a", "airk_search", {"query": "polar fixture", "mode": "vector", "response_mode": "full"})
-                assert vector["hits"]
             automatic_healed = automatic_orphan_recovery(fixture, roots[0])
+            before_rebuild = fixture.published_status("project-a")["publication"]
+            rebuilt = fixture.wait(fixture.enqueue("project-a", "rebuild"))
+            after_rebuild = fixture.published_status("project-a")["publication"]
+            assert before_rebuild != after_rebuild, rebuilt
+            rebuilt_read = fixture.tool("project-a", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
+            assert rebuilt_read["hits"] == a["hits"], rebuilt_read
             assert all(hashlib.sha256(path.read_bytes()).hexdigest() == expected for path, expected in original.items())
-            report = {"schema": 1, "version": json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"],
+            report = {"schema": 2, "version": json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"],
                       "runtime_manifest_sha256": hashlib.sha256((runtime / "airk-install.json").read_bytes()).hexdigest(),
-                      "projects": 2, "files_per_project": files, "tools": len(TOOLS), "mcp_tools": mcp_tools, "model_checked": model, "missing_source_recovered_same_job": True,
+                      "projects": 2, "files_per_project": files, "tools": len(TOOLS), "mcp_tools": mcp_tools, "missing_source_recovered_same_job": True,
                       "obsolete_request_automatically_published": automatic_healed,
-                      "inference_worker_clean_exit": worker_clean_exit if not fixture.single_image else None,
-                      "in_process_model_smoke": worker_clean_exit if fixture.single_image else None,
                       "cold_first_status": cold["cold_first_status"],
                       "mcp_lifecycles": mcp_lifecycles,
                       "airkctl_session": session,
@@ -2381,7 +2293,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--files", type=int, default=16)
-    parser.add_argument("--model", action="store_true")
     parser.add_argument("--preserve-pair-metadata", action="store_true",
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     parser.add_argument("--cold-clients-only", action="store_true", help="Fresh sequential and concurrent four-client HTTPS first-status checks")
@@ -2390,7 +2301,7 @@ def main():
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.retained_agent_parity:
-        if not args.report or args.report.exists() or args.cold_clients_only or args.model:
+        if not args.report or args.report.exists() or args.cold_clients_only:
             parser.error("--retained-agent-parity requires a fresh private --report and no other qualification mode")
         result = retained_agent_parity(runtime_root(args.runtime_dir), args.retained_agent_parity)
         with args.report.open("x", encoding="utf-8") as output:
@@ -2405,7 +2316,7 @@ def main():
     if args.cold_clients_only:
         report = qualify_cold(runtime, preserve_pair_metadata=args.preserve_pair_metadata)
     else:
-        report = qualify(runtime, args.files, args.model,
+        report = qualify(runtime, args.files,
                          preserve_pair_metadata=args.preserve_pair_metadata)
     if pair_manifest is not None:
         if file_sha256(pair_manifest) != original_manifest:

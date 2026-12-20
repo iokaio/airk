@@ -322,12 +322,18 @@ mod tests {
         std::fs::create_dir_all(&control)?;
         ServiceRegistry::open(&control, caller)
     }
-    fn request(enabled: bool) -> ConfigurationRequest {
+    fn request(detailed: bool) -> ConfigurationRequest {
         ConfigurationRequest {
             prepare: false,
             incarnation: Incarnation::from_bytes([2; 16]),
             settings: Sha256Digest::from_bytes([3; 32]),
-            configuration: ProjectConfiguration::Vectors { enabled },
+            configuration: ProjectConfiguration::Detail {
+                level: if detailed {
+                    airk_core::extraction::IndexDetail::Detailed
+                } else {
+                    airk_core::extraction::IndexDetail::Balanced
+                },
+            },
         }
     }
     fn key(registry: &mut ServiceRegistry, nonce: u8) -> Result<RequestKey> {
@@ -376,7 +382,9 @@ mod tests {
         let pending = registry.enqueue(selected.binding, caller, &pending_key, JobKind::Index)?;
         let stale_key = key(&mut registry, 3)?;
         let ordinary = ConfigurationRequest {
-            configuration: ProjectConfiguration::Vectors { enabled: true },
+            configuration: ProjectConfiguration::Detail {
+                level: airk_core::extraction::IndexDetail::Detailed,
+            },
             ..request.clone()
         };
         let ordinary_key = key(&mut registry, 4)?;
@@ -608,54 +616,6 @@ mod tests {
                 .enqueue_configuration(project.binding, caller, &first, &request(false), engine)?
                 .id,
             job.id
-        );
-        Ok(())
-    }
-    #[test]
-    fn canonical_policy_order_does_not_change_an_accepted_configuration_request() -> Result<()> {
-        use airk_core::vector_selection::{VectorExclusionRule, VectorSelectionPolicy};
-        let temporary = tempfile::tempdir()?;
-        let caller = Incarnation::from_bytes([1; 16]);
-        let mut registry = open(temporary.path(), caller)?;
-        let project = project(temporary.path())?;
-        registry.register(&project)?;
-        let first = VectorExclusionRule {
-            id: "zeta".into(),
-            path_prefix: Some("src/zeta/".into()),
-            ..Default::default()
-        };
-        let second = VectorExclusionRule {
-            id: "alpha".into(),
-            path_prefix: Some("src/alpha/".into()),
-            ..Default::default()
-        };
-        let mut request = request(false);
-        request.configuration = ProjectConfiguration::VectorSelection {
-            policy: VectorSelectionPolicy {
-                version: 1,
-                exclusions: vec![first, second],
-                inclusions: vec![],
-                agent_defaults: false,
-            },
-        };
-        let key = key(&mut registry, 1)?;
-        let engine = Sha256Digest::from_bytes([4; 32]);
-        let accepted =
-            registry.enqueue_configuration(project.binding, caller, &key, &request, engine)?;
-        assert_eq!(
-            registry
-                .enqueue_configuration(project.binding, caller, &key, &request, engine)?
-                .id,
-            accepted.id
-        );
-        if let ProjectConfiguration::VectorSelection { policy } = &mut request.configuration {
-            policy.exclusions.reverse();
-        }
-        assert_eq!(
-            registry
-                .enqueue_configuration(project.binding, caller, &key, &request, engine)?
-                .id,
-            accepted.id
         );
         Ok(())
     }

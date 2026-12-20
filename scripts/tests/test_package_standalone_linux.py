@@ -149,7 +149,7 @@ OPERATION_FIELDS = ["schema", "operation_id", "kind", "created_unix_ms", "expire
 def split_fixture(base):
     runtime, publish = base / "split-runtime", base / "split-native/publish"
     runtime.mkdir(); publish.mkdir(parents=True)
-    _, build = native_tests.split_runtime(runtime, package.TARGET, SOURCE)
+    native_tests.split_runtime(runtime, package.TARGET, SOURCE)
     files, executables = package.native.validate_runtime(runtime, SPLIT_VERSION, package.TARGET, SOURCE)
     archive = publish / f"airk-{SPLIT_VERSION}-{package.TARGET}.zip"
     package.native.write_archive(runtime, archive, files, executables)
@@ -160,10 +160,9 @@ def split_fixture(base):
               "rustc": "rustc fixture\nhost: " + package.TARGET, "cargo": "cargo fixture",
               "archive": archive.name, "archive_sha256": package.native.sha256(archive),
               "install_manifest_sha256": files["airk-install.json"], "payload": files,
-              "bundled_model": {"manifest": "fixture.json"}, "embedded_models": {}, "signed_distribution": False,
+              "signed_distribution": False,
               "signing": None}
-    model_smoke = {**build["embedded_model_smoke"], "profile": "fixture"}
-    receipt = package.native.split_candidate(common, files, executables, runtime, model_smoke)
+    receipt = package.native.split_candidate(common, files, executables, runtime)
     seal_receipt(publish, receipt)
     return publish, receipt
 
@@ -280,7 +279,7 @@ class LinuxServiceInstaller(unittest.TestCase):
             roster = archive.extractfile(members["payload.sha256"]).read().decode()
         inventory = json.loads(inventory_bytes)
         layout = split_layout(original["payload"])
-        self.assertIn("notices/all-MiniLM-L6-v2/LICENSE", layout)
+        self.assertIn("notices/inventory.json", layout)
         self.assertEqual(set(inventory["files"]), layout)
         self.assertEqual({name for name in members if name.startswith("payload/")},
                          {"payload/" + name for name in (*layout, "payload-inventory.json")})

@@ -162,8 +162,7 @@ def native_body(scope, tool, arguments):
         path = Path(__file__).parents[2] / "examples/workspaces" / scope["collection"] / "README.md"
         result["hits"] = [{"citation": {"path": "README.md", "content_hash": hashlib.sha256(path.read_bytes()).hexdigest()}, "text": "authenticate"}] if matches else []
     else:
-        result.update(index_state="available", files=2, discovery_readiness={"state": "ready"},
-                      vectors_enabled=True, semantic_readiness={"state": "ready", "completed_artifacts": 2})
+        result.update(index_state="available", files=2, discovery_readiness={"state": "ready"})
     ranking = [{"index_id": selected["index_ids"][0], "origin": {"index_id": selected["index_ids"][0], "source_root_id": scope["source_id"],
         "project_ids": selected["project_ids"], "source_relative_path": "README.md", "publication_ref": {"member": 0}}}] if tool == "airk_search" and matches else []
     return delivered({"schema": "airk.combined-read/1", "selection": selection, "members": [{"index_id": selected["index_ids"][0],
@@ -268,33 +267,6 @@ class ContainerCheckTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises((AssertionError, ValueError)):
                 smoke.member_result(delivered(changed, scope), scope)
 
-    def test_stdio_requires_exact_catalog_inputs_and_full_result_parity(self):
-        _, scope = fixture()
-        native = tool_catalog(LEGACY_NATIVE_TOOLS)
-        mcp = tool_catalog(LEGACY_MCP_TOOLS)
-        for mutation in (None, "missing", "duplicate", "retired", "inputs", "result", "denial"):
-            tools = deepcopy(mcp)
-            if mutation == "missing": tools.pop()
-            if mutation == "duplicate": tools[-1] = tools[0]
-            if mutation == "retired": tools.append({"name": "airk_history"})
-            if mutation == "inputs": next(t for t in tools if t["name"] == "query_scope")["inputSchema"]["new_input"] = True
-            replies = [{"id":1,"result":{"serverInfo":{"name":"airk"}}},{"id":2,"result":{"tools":tools}}]
-            for i,(name,args) in enumerate(smoke.evidence_requests(scope),3):
-                value = native_body(scope,name,args)
-                if mutation == "result" and i == 3:
-                    del value["delivery_observation"]; value["members"][0]["result"]["omitted_by_cli"] = True; value = delivered(value,scope)
-                replies.append({"id":i,"result":envelope(value)})
-            denied = envelope({"error":{"code":"scope_read_refused"}}); denied["isError"] = True
-            if mutation == "denial": denied = envelope({"items":[{"private":"leak"}]})
-            replies.append({"id":8,"result":denied})
-            process=MagicMock(); process.stdin=io.StringIO(); process.stdout=io.StringIO("\n".join(json.dumps(r) for r in replies))
-            with self.subTest(mutation=mutation), patch.object(smoke.subprocess,"Popen",return_value=process):
-                args=("fixture","/data/install",scope,lambda name,args:{"error":{"code":"scope_read_refused"}} if name == "airk_read_file" else native_body(scope,name,args),native,[])
-                if mutation is None: smoke.check_stdio(*args)
-                else:
-                    with self.assertRaises(AssertionError): smoke.check_stdio(*args)
-            self.assertTrue(process.stdin.closed); process.wait.assert_called_once_with(timeout=10)
-
     def test_current_http_uses_agent_and_operator_surfaces_for_their_supported_reads(self):
         scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
         index = scope["selection"]["index_ids"][0]
@@ -373,12 +345,6 @@ class ContainerCheckTests(unittest.TestCase):
             ("mcp", "search_passages"),
         ])
 
-    def test_whole_smoke_keeps_reviewed_scope_publications_and_releases_before_volume_cleanup(self):
-        self.whole_smoke(False)
-
-    def test_modern_whole_smoke_enrolls_http_without_recreating_a_launcher_or_helper(self):
-        self.whole_smoke(True)
-
     def test_current_split_smoke_names_indexes_without_enrollment_or_credential_files(self):
         self.whole_smoke(True, split=True)
 
@@ -440,19 +406,18 @@ class ContainerCheckTests(unittest.TestCase):
                 smoke.wait_project_ready(read, scope, smoke.time.monotonic() + 3)
             read.assert_called_once()
 
-    def test_settled_publication_rechecks_the_full_status_and_requires_explicit_vector_opt_out(self):
+    def test_settled_publication_checks_discovery_on_the_full_status(self):
         scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
         initial = {"index_state": "available", "collection": "project-a",
                    "read_scope": {"source": "named", "index_ids": scope["selection"]["index_ids"]},
                    "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64},
-                   "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unavailable"},
-                   "semantic_readiness": {"state": "disabled", "completed_artifacts": 0}}
+                   "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unavailable"}}
         next_publication = {"collection": "project-a", "incarnation": "a" * 32, "generation": 2,
                             "revision": "c" * 64, "token": "airk-r1:" + "a" * 32 + ":2:" + "c" * 64}
         full = MagicMock(side_effect=[
-            {**initial, "vectors_enabled": True},
-            {**initial, "vectors_enabled": True, "semantic_readiness": {"state": "partial", "completed_artifacts": 1}},
-            {**initial, "vectors_enabled": False, "publication": next_publication},
+            {**initial, "discovery_readiness": {"state": "pending"}},
+            {**initial, "discovery_readiness": {"state": "partial"}},
+            {**initial, "publication": next_publication},
         ])
         quick = MagicMock(return_value=initial)
         deadline = smoke.time.monotonic() + 3
@@ -463,21 +428,18 @@ class ContainerCheckTests(unittest.TestCase):
         self.assertTrue(all(call.args == (deadline,) for call in quick.call_args_list + full.call_args_list))
         self.assertEqual(wait.call_count, 2)
 
-    def test_settled_publication_rejects_failed_or_missing_semantic_readiness(self):
+    def test_settled_publication_rejects_failed_discovery_after_quick_readiness(self):
         scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
         status = {"index_state": "available", "collection": "project-a",
                   "read_scope": {"source": "named", "index_ids": scope["selection"]["index_ids"]},
                   "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64},
                   "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unavailable"}}
-        for readiness in ({"state": "failed", "completed_artifacts": 0}, None):
-            with self.subTest(readiness=readiness):
-                quick = MagicMock(return_value={**status, "semantic_readiness": readiness})
-                full = MagicMock()
-                with self.assertRaises(AssertionError):
-                    smoke.wait_settled_publication(quick, full, scope, smoke.time.monotonic() + 3)
-                quick.assert_called_once()
-                full.assert_not_called()
-
+        quick = MagicMock(return_value=status)
+        full = MagicMock(return_value={**status, "discovery_readiness": {"state": "failed"}})
+        with self.assertRaises(AssertionError):
+            smoke.wait_settled_publication(quick, full, scope, smoke.time.monotonic() + 3)
+        quick.assert_called_once()
+        full.assert_called_once()
     def test_named_query_scope_arguments_select_the_set_on_http_reads(self):
         scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
         for tool, arguments in smoke.evidence_requests(scope):
@@ -514,7 +476,7 @@ class ContainerCheckTests(unittest.TestCase):
         pair = {"schema": 4, "version": "1.9.0", "os": "linux", "arch": "x86_64",
                 "airk_sha256": "55" * 32, "airkctl_sha256": "77" * 32,
                 "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "88" * 32}
-        receipt = {"schema": 3, "runtime": pair, "profile": "release", "rustc": "rustc test",
+        receipt = {"schema": 4, "runtime": pair, "profile": "release", "rustc": "rustc test",
                    "source": {"sha256": "aa" * 32, "files": 42}}
         manifest = {"schema": 2, "version": "1.9.0", "os": "linux", "arch": "x86_64",
                     "files": {"airksvc": "55" * 32, "airk": "77" * 32, "notices/inventory.json": "99" * 32}}
@@ -687,10 +649,10 @@ class ContainerCheckTests(unittest.TestCase):
                         if rejected is not None and tail[2] == reject_tool and arguments.get("view") != "projects":
                             return subprocess.CompletedProcess(args, 1, json.dumps(rejected), "")
                         seen = status_reads[scope_read]
-                        semantic = ("pending", "partial", "partial", "ready")[min(seen, 4) - 1]
+                        discovery = ("pending", "partial", "partial", "ready")[min(seen, 4) - 1]
                         moved = publication_moved and starts == 2 and collection == "project-b"
                         incarnation = ("a" if collection == "project-a" else "c") * 32
-                        generation = (3 if moved else 2) if semantic == "ready" else 1
+                        generation = (3 if moved else 2) if discovery == "ready" else 1
                         revision = {1: "e", 2: "b", 3: "d"}[generation] * 64
                         value = {"collection":collection, "read_scope":{"source":"named", "index_ids":[index]},
                             "publication":{"collection":collection, "incarnation":incarnation,
@@ -705,11 +667,8 @@ class ContainerCheckTests(unittest.TestCase):
                             original = Path(__file__).parents[2] / "examples/workspaces" / collection / "README.md"
                             value["hits"] = [{"citation":{"path":"README.md", "content_hash":hashlib.sha256(original.read_bytes()).hexdigest()},"text":"authenticate"}] if collection == "project-a" else []
                         else:
-                            value.update(index_state="available", files=2, discovery_readiness={"state": "ready"},
-                                         freshness={"state": "unavailable"},
-                                         semantic_readiness={"state": semantic, "completed_artifacts": min(seen - 1, 2)})
-                            if tail[2] == "airk_diagnostics":
-                                value["vectors_enabled"] = True
+                            value.update(index_state="available", files=2, discovery_readiness={"state": discovery},
+                                         freshness={"state": "unavailable"})
                         output = json.dumps(envelope(value))
                     elif tail == ("collections", "remove", "project-b", "--output", "json"):
                         self.assertFalse(check)
@@ -774,7 +733,7 @@ class ContainerCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder)/"report.json"
             with patch.object(smoke,"docker",side_effect=docker), patch.object(smoke.subprocess,"run",side_effect=metadata), \
-                 patch.object(smoke,"check_stdio",side_effect=mcp) as stdio, patch.object(smoke,"check_http",side_effect=http_reads) as http, patch("sys.argv",["check-container.py","--report",str(report)]), \
+                 patch.object(smoke,"check_http",side_effect=http_reads) as http, patch("sys.argv",["check-container.py","--report",str(report)]), \
                  patch.object(smoke.time, "sleep"), contextlib.redirect_stdout(io.StringIO()), \
                  contextlib.redirect_stderr(io.StringIO()) as diagnostics:
                 if rejected is not None:
@@ -782,7 +741,6 @@ class ContainerCheckTests(unittest.TestCase):
                         smoke.main()
                     self.assertIn(f"project-a/{reject_tool} (exit 1)", str(error.exception))
                     self.assertIn(json.dumps(rejected), str(error.exception))
-                    stdio.assert_not_called()
                     http.assert_not_called()
                     self.assertEqual(native_diagnostics, ["logs", "status", "resources", "workers"])
                     for expected in ("native logs", "native status", '"resident_workers":2', '"status":"workers"'):
@@ -790,15 +748,11 @@ class ContainerCheckTests(unittest.TestCase):
                 elif publication_moved:
                     with self.assertRaisesRegex(AssertionError, "Published index identities changed across container restart"):
                         smoke.main()
-                    stdio.assert_not_called()
                     self.assertEqual(http.call_count, 2)
                     self.assertEqual(native_diagnostics, ["logs", "status", "resources", "workers"])
                 else:
                     smoke.main()
-                    if modern:
-                        stdio.assert_not_called(); self.assertEqual(http.call_count, 4)
-                    else:
-                        http.assert_not_called(); self.assertEqual(stdio.call_count, 4)
+                    self.assertEqual(http.call_count, 4)
             result = json.loads(report.read_text())
         self.assertEqual(result["source_hashes_before"],result["source_hashes_after"])
         if rejected is not None:

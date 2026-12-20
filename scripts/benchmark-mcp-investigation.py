@@ -271,7 +271,7 @@ def observation(envelope):
             "definition_hint_groups": len(hints) if isinstance(hints, list) else 0,
             "definition_hint_pointers": sum(len(hint.get("matches", [])) for hint in hints if isinstance(hint, dict) and isinstance(hint.get("matches"), list)) if isinstance(hints, list) else 0,
             "discovery_state": state("discovery_readiness"),
-            "semantic_state": state("semantic_readiness"), "freshness_state": state("freshness"),
+            "freshness_state": state("freshness"),
             "live_source_verified": freshness.get("live_source_verified") if isinstance(freshness, dict) else None,
             "source_verification": verification}
 
@@ -1496,7 +1496,6 @@ def owned(args):
         state.mkdir()
         with clients.Fixture(runtime, owner) as service:
             service.register("investigation", root, state)
-            service.configure("investigation", {"operation": "vectors", "enabled": False})
             service.configure("investigation", {"operation": "detail", "level": "agent_lean"})
             service.configure("investigation", {"operation": "usage", "mode": "disabled"})
             service.job("investigation", "index")

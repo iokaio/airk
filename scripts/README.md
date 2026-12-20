@@ -2,7 +2,7 @@
 
 The [source rescue catalogue](../docs/history/campaigns/arbiter/source-rescue.md) links every receiving README and records coverage and reproduction limits.
 
-Build, verification and model-reproduction implementation belongs in tracked
+Build, verification and fixture implementation belongs in tracked
 source folders. Generated artifacts, datasets, weights, caches and execution
 receipts remain separate inputs/outputs; they are not a substitute for source.
 
@@ -12,9 +12,6 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   The Windows standalone packager extracts the compiled installer and checks
   its signed images, notices and C7 receipts. The extracted service image reports
   build health through `observe-runtime-build` without running Setup.
-- `python -I -B scripts/provision-local-model.py --source-directory <inputs> --destination <cache>`
-  converts the pinned MiniLM and gte publisher checkpoints. Set `AIRK_BUNDLED_MODEL_DIR`
-  to the verified cache before compiling the service. [Model inputs](../docs/product/indexing/embedded-models.md)
 - `python -B scripts/package-portable.py --native-dir <C7 publish dir>
   --vsix-dir <matching VSIX publish dir> --output artifacts/<fresh dir>`
   produces a Windows or macOS ZIP or a Linux tar.gz with the selected
@@ -30,7 +27,7 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 On Windows, `python scripts/build-service-runtime.py --diagnose-publish --profile release --destination <fresh-directory>` writes and probes the images in the final directory. For a checked local build, supply `--staging-parent <private-parent>` to inherit the verified human ACL. This reserves an empty directory before writing the images. It commits the completed inventory last. A failed build leaves the directory available for inspection. The builder reports open-file PIDs and process parents. The release workflow also runs `windows-staging-diagnostics.py` after failed Windows packaging, signing and uploads. A process that has released its handle can be absent. [CI and builds](../docs/development/ci-and-builds.md)
 
 Each workflow README states prerequisites, commands, output locations and limits.
-A source migration or passing lightweight test is not model or release qualification.
+A source migration or passing lightweight test is not release qualification.
 
 Run `python -B scripts/check-product-labels.py` to check product text and generated
 UI assets for the retired version suffix. The check reads Git-eligible product
@@ -67,3 +64,5 @@ policy according to their own inheritance settings. Use TICK-ProbeTICK to inspec
 repository-relative files and directories for remaining grants.
 
 The private evaluation fixture uses [process_owner.py](arbiter-answer-eval/process_owner.py) to launch its observer, retain a bounded log and record descendant settlement on its host.
+
+Use the private macOS packager to assemble unsigned DMG or portable ZIP candidates from a verified native pair. [macOS build and check procedure](../docs/development/macos-build.md)

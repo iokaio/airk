@@ -66,30 +66,21 @@ fn fixture(paused: bool) -> Result<(tempfile::TempDir, PathBuf, Journal)> {
     for name in [
         "roots.json",
         "extraction-policy.json",
-        "vector-policy.json",
         "compression-policy.json",
         "scan-limits.json",
     ] {
         saved_files.insert(name.into(), None);
     }
-    saved_files.insert(
-        "vector-policy.json".into(),
-        Some(serde_json::to_vec(&serde_json::json!({
-            "version":1,"owner_root":registration.root,"policy":{"enabled":false}
-        }))?),
-    );
     let saved = settings::SavedIndex {
         registration,
         paused,
         watch: false,
         roots: Default::default(),
-        vectors_enabled: false,
         index_detail: airk_core::extraction::IndexDetail::Detailed,
         settings_available: true,
         discarded_preferences: Vec::new(),
         incarnation: Some(Incarnation::from_bytes([12; 16])),
         settings_digest: Sha256Digest::from_bytes([13; 32]),
-        default_model: None,
         saved_files,
     };
     let prior = Selection {
@@ -100,7 +91,7 @@ fn fixture(paused: bool) -> Result<(tempfile::TempDir, PathBuf, Journal)> {
     replace_json(&root, "selected.json", &prior)?;
     let operation = Incarnation::from_bytes([14; 16]);
     let journal = Journal {
-        schema: 1,
+        schema: 2,
         operation,
         install: root.clone(),
         old_control,

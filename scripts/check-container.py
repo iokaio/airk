@@ -305,54 +305,6 @@ def open_container_endpoint(name, control, records):
     return endpoint
 
 
-def validate_predecessor_enrollment(connection, selection, connection_id):
-    """The schema-2 predecessor enrollment names this exact connection and selection.
-
-    Local trust plan C retired its credential and CA files: nothing here or in
-    the test client reads them. A predecessor still publishes an `https`
-    endpoint, which the plain-HTTP client refuses (fail closed)."""
-    if connection.get("schema") != 1 or connection.get("connection_id") != connection_id:
-        raise ValueError("native HTTP enrollment identity changed")
-    def same(wanted, actual):
-        if isinstance(wanted, dict):
-            return isinstance(actual, dict) and wanted.keys() == actual.keys() and all(
-                (type(wanted[key]) is int and type(actual[key]) is int and actual[key] >= wanted[key])
-                if key == "expected_catalog_revision" else same(wanted[key], actual[key]) for key in wanted)
-        if isinstance(wanted, list):
-            return isinstance(actual, list) and len(wanted) == len(actual) and all(same(a, b) for a, b in zip(wanted, actual))
-        return type(wanted) is type(actual) and wanted == actual
-    if not same(selection, connection.get("selection")):
-        raise ValueError("native HTTP enrollment changed immutable selection")
-    return connection
-
-
-def enroll_container_http(name, install, control, selection, identifier, records):
-    """Submit the schema-2 predecessor's enrollment with an owned input file."""
-    until = time.monotonic() + 60
-    payload = json.dumps(selection, separators=(",", ":"))
-    assert len(payload.encode()) <= 49152
-    path = str(PurePosixPath(control) / "http-1" / ("fixture-selection-" + uuid.uuid4().hex + ".json"))
-    writer = "import os,sys; f=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); s=os.fdopen(f,'wb'); s.write(sys.stdin.buffer.read(49153)); s.close()"
-    command = ["docker", "exec", "-i", name, "python3", "-c", writer, path]
-    record = {"transport":"native_http_setup_input", "command":command, "selection":selection,
-              "connection_id":identifier, "client":"unknown", "install_dir":install, "selection_file":path}
-    records.append(record)
-    result = subprocess.run(command, input=payload, text=True, capture_output=True, timeout=clients.remaining(until,60))
-    record.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
-    result.check_returncode()
-    try:
-        native = ["airk", "runtime", "http-connection", "--install-dir", install,
-                  "--selection-file", path, "--connection-id", identifier, "--client", "unknown"]
-        record["native_command"] = native
-        response = docker("exec", name, *native, timeout=clients.remaining(until,60))
-        record["enrollment"] = {"exit_code":response.returncode,"stdout":response.stdout,"stderr":response.stderr}
-        connection = json.loads(response.stdout)
-        return validate_predecessor_enrollment(connection, selection, identifier)
-    finally:
-        cleanup = "import os,sys,hashlib; p=sys.argv[1]; f=os.open(p,os.O_RDONLY|os.O_NOFOLLOW); m=os.fstat(f); b=os.read(f,49153); n=os.stat(p,follow_symlinks=False); assert m.st_uid==os.getuid() and m.st_nlink==1 and (m.st_dev,m.st_ino)==(n.st_dev,n.st_ino) and hashlib.sha256(b).hexdigest()==sys.argv[2]; os.unlink(p); os.close(f)"
-        docker("exec",name,"python3","-c",cleanup,path,hashlib.sha256(payload.encode()).hexdigest(),timeout=5)
-
-
 def verify_image_health(health, pair, manifest_sha256, build):
     assert health["version"] == pair["version"], health
     assert health["protocol"] == pair["i1_protocol"], health
@@ -382,7 +334,7 @@ def verify_split_image(name, install, pair, health):
     assert manifest["files"]["notices/inventory.json"] == digests[notices_path], manifest
 
     receipt = json.loads(docker("exec", name, "cat", "/usr/lib/airk/airk-build.json").stdout)
-    assert receipt["schema"] == 3 and receipt["runtime"] == pair, receipt
+    assert receipt["schema"] == 4 and receipt["runtime"] == pair, receipt
     build = {"profile": receipt["profile"], "rustc": receipt["rustc"],
              "source_files": receipt["source"]["files"], "source_sha256": receipt["source"]["sha256"]}
     manifest_sha256 = digests[manifest_path]
@@ -505,70 +457,12 @@ def shutdown_container(identity):
     return {"container": identity, "signal": "SIGINT", "exit_code": code}
 
 
-def check_stdio(name, install, scope, cli_tool, catalog, records):
-    selector = json.dumps(scope["selection"])
-    process = subprocess.Popen(["docker", "exec", "-i", name, "airk", "--service-install-dir", install,
-                                "--combined-session", selector, "mcp"], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    responses = queue.Queue()
-    threading.Thread(target=lambda: [responses.put(line) for line in process.stdout], daemon=True).start()
-    serial = 0
-    def exchange(method, params, timeout=60):
-        nonlocal serial
-        serial += 1
-        message = {"jsonrpc": "2.0", "id": serial, "method": method, "params": params}
-        record = {"transport": "stdio", "input": message}; records.append(record)
-        process.stdin.write(json.dumps(message) + "\n"); process.stdin.flush()
-        deadline = time.monotonic() + timeout
-        for _ in range(10):
-            reply = json.loads(responses.get(timeout=clients.remaining(deadline, timeout)))
-            if reply.get("id") == serial:
-                record["output"] = reply
-                assert "error" not in reply, reply
-                return reply["result"]
-        raise AssertionError("No matching MCP response")
-    try:
-        def notify(message):
-            process.stdin.write(json.dumps(message) + "\n"); process.stdin.flush()
-        check_mcp(exchange, notify, scope, cli_tool, catalog, records)
-    finally:
-        process.stdin.close()
-        try: process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill(); process.wait(timeout=10)
-
-
 def mcp_catalog(exchange, notify):
     initialized = exchange("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
         "clientInfo": {"name": "airk-container-check", "version": "1"}})
     assert initialized["serverInfo"]["name"] == "airk"
     notify({"jsonrpc": "2.0", "method": "notifications/initialized"})
     return exchange("tools/list", {})["tools"]
-
-
-def check_mcp(exchange, notify, scope, cli_tool, catalog, records):
-    tools = mcp_catalog(exchange, notify)
-    names = [tool["name"] for tool in tools]
-    assert len(names) == len(clients.MCP_TOOLS) and set(names) == clients.MCP_TOOLS, names
-    native = {tool["name"].removeprefix("airk_"): tool for tool in catalog}
-    assert len(catalog) == len(clients.TOOLS), "Native catalog contains duplicate or extra entries"
-    assert set(native) == {name.removeprefix("airk_") for name in clients.TOOLS}
-    for tool in tools:
-        if tool["name"] in native:
-            assert tool["inputSchema"] == native[tool["name"]]["inputSchema"], tool["name"]
-    for tool_name, arguments in evidence_requests(scope):
-        expected = cli_tool(tool_name, arguments)
-        def read(until):
-            return exchange("tools/call", {"name": tool_name.removeprefix("airk_"),
-                "arguments": named_read_arguments(scope, tool_name, arguments)}, clients.remaining(until, 60))
-        envelope, _ = clients.read_envelope(read, time.monotonic() + 60)
-        assert envelope.get("isError") is not True, envelope
-        actual = clients.tool_value(envelope)
-        assert logical_result(actual, scope) == logical_result(expected, scope), tool_name
-    # Deliberately refused exact input: no retry, even if an envelope looks transient.
-    expected_denial = cli_tool("airk_read_file", OUTSIDE_READ)
-    denied = exchange("tools/call", {"name": "read_file", "arguments": OUTSIDE_READ})
-    compare_read_refusal(denied, expected_denial, scope)
 
 
 OUTSIDE_READ = {"path": "../project-b/README.md", "start_line": 1, "end_line": 2, "response_mode": "full"}
@@ -717,26 +611,8 @@ finally:
         assert reply.get("id") == serial and "error" not in reply
         return reply["result"]
     try:
-        notify({"connection": connection, "control": control,
-                "scope": {"index_ids": scope["selection"]["index_ids"]} if scope.get("open_read") else None})
-        if scope.get("open_read"):
-            check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
-            return
-        check_mcp(exchange, notify, scope, cli_tool, catalog, records)
-        api_catalog = raw({"fixture_api": "catalog"})
-        assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
-        native = {tool["name"].removeprefix("airk_"): tool for tool in catalog}
-        actual = {tool["name"].removeprefix("airk_"): tool for tool in api_catalog["tools"]}
-        assert len(actual) == len(api_catalog["tools"]) and set(native).issubset(actual)
-        for tool, expected in native.items():
-            assert actual[tool]["inputSchema"] == expected["inputSchema"], tool
-        for tool, arguments in evidence_requests(scope):
-            expected = cli_tool(tool, arguments)
-            envelope = raw({"fixture_api": "read", "tool": tool.removeprefix("airk_"),
-                            "arguments": named_read_arguments(scope, tool, arguments)})
-            assert envelope.get("isError") is not True
-            actual = clients.tool_value(envelope)
-            assert logical_result(actual, scope) == logical_result(expected, scope), "CLI/JSON API full result differs: " + tool
+        notify({"connection": connection, "control": control, "scope": {"index_ids": scope["selection"]["index_ids"]}})
+        check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
     finally:
         process.stdin.close()
         try:
@@ -787,40 +663,15 @@ def wait_project_ready(read, scope, deadline):
 
 
 def wait_settled_publication(read_status, read_published, scope, deadline):
-    # See docs/product/interfaces/mcp.md and docs/product/indexing/index-management.md.
-    # Scoped status reports discovery and semantic readiness. Source freshness
-    # is intentionally unavailable on scoped reads. The full diagnostic adds
-    # the vector policy and the complete publication envelope.
-    def can_capture(status, *, full=False):
+    while True:
+        wait_project_ready(read_status, scope, deadline)
+        status = read_published(deadline)
+        remaining = clients.remaining(deadline, 60)
         discovery = status["discovery_readiness"]["state"]
-        semantic = clients.semantic_readiness(status)["state"]
         assert discovery in ("ready", "pending", "partial"), status
-        assert semantic != "failed", status
-        if semantic == "disabled" and full:
-            enabled = status.get("vectors_enabled")
-            assert type(enabled) is bool, status
-            if enabled:
-                return False
-        return discovery == "ready" and semantic in ("ready", "disabled")
-
-    last = {}
-    try:
-        while True:
-            last = wait_project_ready(read_status, scope, deadline)
-            if can_capture(last):
-                last = read_published(deadline)
-                clients.remaining(deadline, 60)
-                if can_capture(last, full=True):
-                    return last["publication"]
-            time.sleep(min(0.2, clients.remaining(deadline, 60)))
-    except clients.ObservationTimeout as error:
-        observed = {field: last.get(field, {}).get("state")
-                    for field in ("discovery_readiness", "semantic_readiness")}
-        observed["vectors_enabled"] = last.get("vectors_enabled")
-        raise clients.ObservationTimeout(
-            f"Publication did not settle for {scope['collection']} within the observation deadline {observed}"
-        ) from error
-
+        if discovery == "ready":
+            return status["publication"]
+        time.sleep(min(0.2, remaining))
 
 def evidence_requests(scope):
     full = {"response_mode": "full", "verification": "off"}
@@ -842,7 +693,6 @@ def main():
     fixtures = Path(__file__).resolve().parent.parent / "examples/workspaces"
     volume_created = False
     scopes = {}
-    split = False
     control = None
     report = args.report or Path("artifacts/container-check-" + token + ".json")
     evidence = {"schema": "airk-container-check/2", "image": args.image, "records": [], "scopes": scopes, "status": "running"}
@@ -858,16 +708,11 @@ def main():
                "--mount", f"type=volume,source={volume},target=/data", args.image)
 
     def command(collection, *command_args, check=True, timeout=60):
-        selected = scopes[collection]["selection"]
-        selected_client = ("airk", "--service-runtime-dir", control) if split else ("airk", "--service-install-dir", install)
-        if split:
-            selectors = ()
-            if command_args[:2] == ("tools", "call"):
-                flag, _, identifiers = named_read_selector(scopes[collection], command_args[2])
-                selectors = (flag, identifiers[0])
-            exact = ("exec", name, *selected_client, *command_args, *selectors)
-        else:
-            exact = ("exec", name, *selected_client, "--combined-session", json.dumps(selected), *command_args)
+        selectors = ()
+        if command_args[:2] == ("tools", "call"):
+            flag, _, identifiers = named_read_selector(scopes[collection], command_args[2])
+            selectors = (flag, identifiers[0])
+        exact = ("exec", name, "airk", "--service-runtime-dir", control, *command_args, *selectors)
         record = {"transport": "cli", "input": exact}; records.append(record)
         response = docker(*exact, check=check, timeout=timeout)
         record.update({"stdout": response.stdout, "stderr": response.stderr, "exit_code": response.returncode})
@@ -891,7 +736,7 @@ def main():
     def ready():
         deadline = time.monotonic() + test_time.scaled_wait(120)
         while time.monotonic() < deadline:
-            location = docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location", check=False, timeout=clients.remaining(deadline, 60))
+            location = docker("exec", name, "/usr/lib/airk/airksvc", "__airk_role", "setup-interim", "runtime", "location", check=False, timeout=clients.remaining(deadline, 60))
             if location.returncode == 0:
                 control = json.loads(location.stdout)["user_paths"]["state"] + "/control"
                 health = docker("exec", name, "airk", "service", "health", "--runtime-dir", control, check=False, timeout=clients.remaining(deadline, 60))
@@ -958,15 +803,13 @@ def main():
         volume_created = True
         start()
         image_runtime = json.loads(docker("exec", name, "cat", "/usr/lib/airk/airk-runtime.json").stdout)
-        assert image_runtime["schema"] in (1, 2, 4), "Unknown container runtime format"
-        split = image_runtime["schema"] == 4
+        assert image_runtime["schema"] == 4, "Container smoke requires the current runtime pair"
         control = ready()
         print("Native container service is healthy.", flush=True)
         docker("exec", name, "mkdir", "-p", "/data/indexes")
-        install = json.loads(docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location").stdout)["install_dir"]
-        modern = image_runtime["schema"] in (2, 4)
+        install = json.loads(docker("exec", name, "/usr/lib/airk/airksvc", "__airk_role", "setup-interim", "runtime", "location").stdout)["install_dir"]
         for collection in ("project-a", "project-b"):
-            scopes[collection] = reviewed_fixture(rpc, collection, open_read=split)
+            scopes[collection] = reviewed_fixture(rpc, collection, open_read=True)
             binding = scopes[collection]["registration"]["binding"]
             accepted_command = ("exec", name, "airk", "--service-runtime-dir", control, "--service-project", binding, "index")
             indexed = docker(*accepted_command)
@@ -985,67 +828,33 @@ def main():
                     query_scope(raw, scope, arguments["view"])
                 else:
                     result = member_result(raw, scope)
-                    if not scope.get("open_read"):
-                        allocation = raw["members"][0]["allocation"]
-                        assert allocation["limit"] <= arguments["limit"] and allocation["max_bytes"] <= arguments["max_bytes"]
-                    else:
-                        # Single-index delivery has no combined member allocation/ranking wrapper.
-                        assert len(result.get("hits", result.get("items", []))) <= arguments["limit"]
+                    assert len(result.get("hits", result.get("items", []))) <= arguments["limit"]
                     if tool_name == "airk_symbols":
                         assert bool(result["items"]) is (collection == "project-a")
                     else:
                         assert bool(result["hits"]) is (collection == "project-a"), result
-                        if not scope.get("open_read"):
-                            assert len(raw["ranking"]) == len(result["hits"]), raw
-                        for rank in raw.get("ranking", []):
-                            origin = combined.ranked_origin(raw, rank)
-                            assert origin["index_id"] == scope["selection"]["index_ids"][0]
-                            assert origin["project_ids"] == scope["selection"]["project_ids"] and origin["source_root_id"] == scope["source_id"]
-                            assert origin["source_relative_path"] in {hit["citation"]["path"] for hit in result["hits"]}
                         for hit in result["hits"]:
                             citation = hit["citation"]
                             relative = Path(citation["path"])
                             assert not relative.is_absolute() and ".." not in relative.parts
                             original = fixtures / collection / relative
                             assert citation["content_hash"] == hashlib.sha256(original.read_bytes()).hexdigest(), citation
-            catalog_args = ("tools", "list", "--output", "json") if split else ("tools", "list", "--json")
-            catalog = json.loads(command(collection, *catalog_args).stdout)["tools"]
+            catalog = json.loads(command(collection, "tools", "list", "--output", "json").stdout)["tools"]
             cli_read = lambda name, args: tool(collection, name, args, allow_error=name == "airk_read_file")
-            if modern:
-                if split:
-                    connection = open_container_endpoint(name, control, records)
-                else:
-                    # Exact pre-U110 schema-2 predecessor compatibility only.
-                    connection = enroll_container_http(name, install, control,
-                        {"kind":"combined","selection":scope["selection"]}, uuid.uuid4().hex, records)
-                    assert connection["selection"] == {"kind": "combined", "selection": scope["selection"]}, "HTTP scope changed during enrollment"
-                helper_spec = importlib.util.spec_from_file_location("container_http_identity", Path(__file__).with_name("http_fixture.py"))
-                helper = importlib.util.module_from_spec(helper_spec); helper_spec.loader.exec_module(helper)
-                helper.validate_native_identity(connection, rpc("health")["observation"])
-                check_http(name, control, connection, scope, cli_read, catalog, records)
-            else:
-                check_stdio(name, install, scope, cli_read, catalog, records)
-        assertions("project-a"); assertions("project-b")
-        if split:
-            image_identity = verify_split_image(name, install, image_runtime, rpc("health")["observation"])
-            evidence["image_identity"] = image_identity
-        else:
-            pin = json.loads(docker("exec", name, "airk", "runtime", "inspect", "--install-dir", install).stdout)
-            assert pin["managed_policy"]["lifecycle"] == "external"
-            if modern:
-                assert docker("exec", name, "airk", "--version").stdout.strip() == "airk " + pin["approval"]["version"]
-            else:
-                client = json.loads(docker("exec", name, "airk", "runtime", "prepare-client", "--install-dir", install).stdout)
-                assert client["launcher"] == install + "/airk-launcher" and client["service_lifecycle_changed"] is False
-                assert pin["launcher"] == client["launcher"]
-                assert docker("exec", name, client["launcher"], "--version").stdout.strip() == "airk " + pin["approval"]["version"]
-            docker("exec", name, "test", "-f", "/usr/lib/airk/notices/inventory.json")
-        if modern:
-            for obsolete in ("/usr/lib/airk/airk-embed", install + "/airk-launcher"):
-                assert docker("exec", name, "test", "!", "-e", obsolete, check=False).returncode == 0, "Modern container resurrected a retired executable"
+            connection = open_container_endpoint(name, control, records)
+            helper_spec = importlib.util.spec_from_file_location("container_http_identity", Path(__file__).with_name("http_fixture.py"))
+            helper = importlib.util.module_from_spec(helper_spec)
+            helper_spec.loader.exec_module(helper)
+            helper.validate_native_identity(connection, rpc("health")["observation"])
+            check_http(name, control, connection, scope, cli_read, catalog, records)
+
+        assertions("project-a")
+        assertions("project-b")
+        image_identity = verify_split_image(name, install, image_runtime, rpc("health")["observation"])
+        evidence["image_identity"] = image_identity
+        for obsolete in ("/usr/lib/airk/airk-embed", install + "/airk-launcher"):
+            assert docker("exec", name, "test", "!", "-e", obsolete, check=False).returncode == 0, obsolete
         print("Read-only MCP and collection isolation passed.", flush=True)
-        if not modern:
-            docker("exec", name, "test", "-x", "/usr/lib/airk/airk-embed")
         observed = json.loads(docker("inspect", name).stdout)[0]
         evidence["container_properties"] = observed
         assert observed["HostConfig"]["NetworkMode"] == "none" and observed["HostConfig"]["ReadonlyRootfs"] is True
@@ -1057,18 +866,14 @@ def main():
         evidence["publications_before_restart"] = publications
         identity = owned_container(name, token)
         assert identity is not None, "Owned container disappeared before restart"
-        if split:
-            evidence["restart_shutdown"] = shutdown_container(identity)
-        else:
-            docker("stop", identity)
+        evidence["restart_shutdown"] = shutdown_container(identity)
         remove_owned_container(name, token)
         start()
         assert ready() == control
-        if split:
-            health = rpc("health")["observation"]
-            verify_image_health(health, image_runtime, image_identity["manifest_sha256"], image_identity["build"])
-            assert health["instance"] != image_identity["health"]["instance"], health
-            evidence["reopened_health"] = health
+        health = rpc("health")["observation"]
+        verify_image_health(health, image_runtime, image_identity["manifest_sha256"], image_identity["build"])
+        assert health["instance"] != image_identity["health"]["instance"], health
+        evidence["reopened_health"] = health
         reopened_publications = {collection: settled_publication(collection) for collection in scopes}
         evidence["publications_after_restart"] = reopened_publications
         assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
@@ -1083,18 +888,14 @@ def main():
         assert published_status("project-a")["files"] == 2
         # Retired direct-store deletion cannot remove either service-owned collection.
         retired_command = ("collections", "remove", "project-b")
-        if split:
-            refused = command("project-a", *retired_command, "--output", "json", check=False)
-            assert refused.returncode == 5 and json.loads(refused.stderr)["code"] == "not_yet_served"
-        else:
-            assert command("project-a", *retired_command, check=False).returncode != 0
+        refused = command("project-a", *retired_command, "--output", "json", check=False)
+        assert refused.returncode == 5 and json.loads(refused.stderr)["code"] == "not_yet_served"
         assert (fixtures / "project-b/README.md").is_file()
         assert published_status("project-b")["files"] > 0
         assert published_status("project-a")["files"] == 2
-        if split:
-            identity = owned_container(name, token)
-            assert identity is not None, "Owned container disappeared before final shutdown"
-            evidence["final_shutdown"] = shutdown_container(identity)
+        identity = owned_container(name, token)
+        assert identity is not None, "Owned container disappeared before final shutdown"
+        evidence["final_shutdown"] = shutdown_container(identity)
     except BaseException as error:
         evidence["failure"] = {"type": type(error).__name__, "message": str(error)}
         report_failure()

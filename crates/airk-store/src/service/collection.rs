@@ -1230,20 +1230,16 @@ pub(crate) fn validate_usage_directory(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-const SETTINGS: [&str; 5] = [
+const SETTINGS: [&str; 4] = [
     "roots.json",
     "extraction-policy.json",
-    "vector-policy.json",
     "compression-policy.json",
     "scan-limits.json",
 ];
 fn settings(source: &FileStore, root: &str) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let mut result = Vec::new();
     let mut total = 0usize;
-    for name in SETTINGS
-        .into_iter()
-        .filter(|name| *name != "vector-policy.json")
-    {
+    for name in SETTINGS {
         let path = source.directory().join(name);
         if !path.try_exists()? {
             continue;

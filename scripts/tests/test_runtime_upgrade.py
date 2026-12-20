@@ -678,47 +678,6 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
                 self.assertFalse(observation["lifecycle_complete"])
                 self.assertFalse(observation["process_exit_confirmed"])
 
-    def test_publication_summary_and_expansion_require_the_same_validated_identity(self):
-        token = "airk-r1:"+"1"*32+":4:"+"2"*64
-        summary = {"token":token}
-        expanded = {"token":token,"incarnation":"1"*32,"generation":4,"revision":"2"*64,"collection":"upgrade"}
-        self.assertEqual(UPGRADE.publication_identity(summary,4,"upgrade"),UPGRADE.publication_identity(expanded,4,"upgrade"))
-        for field,value in (("incarnation","3"*32),("revision","3"*64),("generation",5),("generation",True),("collection","foreign"),("token","arbitrary")):
-            with self.subTest(field=field,value=value), self.assertRaises(RuntimeError):
-                UPGRADE.publication_identity({**expanded,field:value},4,"upgrade")
-        with self.assertRaises(RuntimeError):
-            UPGRADE.publication_identity(summary,5,"upgrade")
-
-    def test_scoped_semantic_identity_requires_both_actual_publication_bound_queries(self):
-        status = {"publication":{"token":"airk-r1:"+"1"*32+":4:"+"2"*64},"generation":4,"indexed_vectors":1,
-                  "semantic_readiness":{"state":"ready","selected_artifacts":1,"completed_artifacts":1}}
-        original_status = copy.deepcopy(status)
-        model = {"reference":{"pipeline_digest":"a"*64,"legacy_identity":"b"*64},"profile":"retained-model"}
-        queries = {mode:{"publication":status["publication"],"generation":4,
-                    "semantic_readiness":{**status["semantic_readiness"],"pipeline_digest":"a"*64,"selection_digest":"c"*64},
-                    "execution":{"requested_mode":mode,"served_mode":mode,"incomplete":False}}
-                   for mode in ("vector","hybrid")}
-        queries["vector"]["publication"] = {**status["publication"],"generation":4,"incarnation":"1"*32,"revision":"2"*64,"collection":"upgrade"}
-        identity = UPGRADE.semantic_identity(status,model,queries)
-        self.assertEqual(identity["pipeline_digest"],"a"*64)
-        self.assertEqual(identity["selection_digest"],"c"*64)
-        self.assertEqual(identity["identity_provenance"],"actual_vector_and_hybrid_publication_reads")
-        self.assertEqual(status,original_status,"scoped status fields must remain unchanged")
-        with self.assertRaises(RuntimeError):
-            UPGRADE.semantic_identity(status,model,{"vector":queries["vector"]})
-        changes = [("publication",{"token":"other"}),("generation",5),
-                   ("semantic_readiness",{**queries["hybrid"]["semantic_readiness"],"pipeline_digest":"d"*64}),
-                   ("semantic_readiness",{**queries["hybrid"]["semantic_readiness"],"selection_digest":"d"*64}),
-                   ("semantic_readiness",{**queries["hybrid"]["semantic_readiness"],"completed_artifacts":0}),
-                   ("execution",{"requested_mode":"hybrid","served_mode":"lexical","incomplete":False})]
-        for field,value in changes:
-            altered = copy.deepcopy(queries)
-            altered["hybrid"][field] = value
-            with self.subTest(field=field,value=value), self.assertRaises(RuntimeError):
-                UPGRADE.semantic_identity(status,model,altered)
-        with self.assertRaises(RuntimeError):
-            UPGRADE.semantic_identity({**status,"semantic_readiness":{**status["semantic_readiness"],"pipeline_digest":"d"*64}},model,queries)
-
     def test_reviewed_https_reconnect_discovers_endpoint_without_credential_enrollment(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -832,78 +791,6 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
             main.unlink()
             with self.assertRaisesRegex(RuntimeError,"sealed runtime main"):
                 UPGRADE.runtime_binary(root,"darwin")
-
-    def test_semantic_queries_refuse_lexical_fallback_and_changed_pipeline_or_source(self):
-        original = b"original retained source\n"
-        publication = {"token":"airk-r1:"+"1"*32+":4:"+"2"*64}
-        body = {"execution":{"requested_mode":"vector","served_mode":"vector","incomplete":False},"publication":publication,
-                "semantic_readiness":{"pipeline_digest":"a"*64},"hits":[{"citation":{"path":"README.md","content_hash":hashlib.sha256(original).hexdigest()},"text":original.decode()}]}
-        UPGRADE.assert_semantic_query(body,"vector",publication,"a"*64,original)
-        for field,value in (("execution",{"requested_mode":"vector","served_mode":"lexical","incomplete":False}),
-                            ("execution",{"requested_mode":"vector","served_mode":"vector","incomplete":True}),
-                            ("semantic_readiness",{"pipeline_digest":"b"*64}), ("publication",{"token":"new"}), ("hits",[])):
-            with self.subTest(field=field), self.assertRaises(RuntimeError):
-                UPGRADE.assert_semantic_query({**body,field:value},"vector",publication,"a"*64,original)
-
-    def test_old_semantic_jobs_only_observe_the_original_accepted_identity(self):
-        job = {"id":"a"*64,"project":"b"*64,"kind":"vectors","state":"pending"}
-        rpc = mock.Mock(side_effect=[{"job":{**job,"state":"running"}},{"job":{**job,"state":"succeeded"}}])
-        with mock.patch.object(UPGRADE.time,"sleep"):
-            observed = UPGRADE.wait_semantic_job(rpc,{"status":"job","job":job},job["project"],"vectors")
-        self.assertEqual(observed["completed"]["id"],job["id"])
-        self.assertEqual(rpc.call_args_list,[mock.call({"job":{"id":job["id"]}})]*2)
-        for changed in ({"id":"c"*64,"state":"succeeded"},{"state":"failed"}):
-            rpc = mock.Mock(return_value={"job":{**job,**changed}})
-            with self.assertRaises(RuntimeError):
-                UPGRADE.wait_semantic_job(rpc,{"status":"job","job":job},job["project"],"vectors")
-            self.assertEqual(rpc.call_count,1)
-
-    def test_semantic_job_snapshot_detects_new_vector_work_while_retaining_full_outcomes(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            database = Path(temporary).resolve() / "jobs.sqlite3"
-            with closing(sqlite3.connect(database)) as sql, sql:
-                sql.execute("CREATE TABLE service_jobs(seq INTEGER,id TEXT,project TEXT,kind TEXT,state TEXT,epoch INTEGER,attempts INTEGER,outcome BLOB)")
-                sql.execute("INSERT INTO service_jobs VALUES (1,'saved','owned','vectors','succeeded',7,1,?)",(json.dumps({"future":{"retained":True}}).encode(),))
-            before = UPGRADE.semantic_jobs(database,"owned")
-            self.assertEqual(before[0]["outcome"],{"future":{"retained":True}})
-            with closing(sqlite3.connect(database)) as sql, sql:
-                sql.execute("INSERT INTO service_jobs VALUES (2,'unrequested','owned','index','pending',8,0,NULL)")
-            self.assertNotEqual(UPGRADE.semantic_jobs(database,"owned"),before)
-            self.assertEqual(UPGRADE.semantic_jobs(database,"other"),[])
-
-    def test_reindex_refusal_preserves_both_bodies_revision_and_action(self):
-        token = "airk-r1:" + "a"*32 + ":4:" + "b"*64
-        refusal = {"code":"vector_engine_reindex_required","collection":"upgrade","indexed_revision":token,
-                   "expected_engine":"candle-cpu","action":"reindex","retryable":False,
-                   "message":"This index was built with a previous vector engine. Open Management and reindex it to search again."}
-        def envelope(error):
-            body = {"error":error}
-            return {"isError":True,"structuredContent":body,"content":[{"type":"text","text":json.dumps(body)}]}
-        self.assertTrue(UPGRADE.previous_engine_refusal(envelope(refusal), "upgrade", token))
-        self.assertFalse(UPGRADE.previous_engine_refusal(envelope({"code":"publication_busy"}), "upgrade", token))
-        for field, value in (("collection","other"), ("indexed_revision","other"), ("action","retry"),
-                             ("expected_engine","other"), ("recorded_engine","candle-cpu"), ("retryable",True)):
-            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "Previous-engine refusal"):
-                UPGRADE.previous_engine_refusal(envelope({**refusal, field:value}), "upgrade", token)
-        changed = envelope(refusal)
-        changed["content"][0]["text"] = "{}"
-        with self.assertRaisesRegex(RuntimeError, "Previous-engine refusal"):
-            UPGRADE.previous_engine_refusal(changed, "upgrade", token)
-
-    def test_model_reference_cannot_claim_minilm_using_different_actual_assets(self):
-        manifest = (Path(__file__).parents[2] / "fixtures/vector-engine-predecessor/local-manifest.json").read_bytes()
-        with tempfile.TemporaryDirectory() as temporary:
-            control = Path(temporary)
-            root = control / "model-files-1.4"; model = root / "sets" / ("a"*64)
-            model.mkdir(parents=True)
-            selected = {"shared":{"set":"a"*64},"legacy_identity":"b"*64,"pipeline_digest":"c"*64,"assets":{}}
-            contents = {"model.json":manifest,"model.fixture":b"not the approved weights","tokenizer.json":b"{}","LICENSE":b"fictional test license"}
-            for name,content in contents.items():
-                (model/name).write_bytes(content)
-                selected["assets"][name] = {"bytes":len(content),"sha256":hashlib.sha256(content).hexdigest()}
-            (root / "default-fixture.json").write_text(json.dumps(selected))
-            with self.assertRaisesRegex(RuntimeError,"assets do not match"):
-                UPGRADE.retained_model(control)
 
     def test_owned_git_rules_preserve_local_corpus_and_refuse_changed_config(self):
         with tempfile.TemporaryDirectory() as temporary:

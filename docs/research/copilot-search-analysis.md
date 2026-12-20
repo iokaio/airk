@@ -377,12 +377,12 @@ links pin the two Copilot research revisions; they do not follow a moving `main`
 [A3]: ../../crates/airk-ingest/src/chunking.rs
 [A4]: ../../crates/airk-core/src/lib.rs
 [A5]: ../architecture/architecture.md
-[A6]: ../../crates/airk-retrieval/src/vector/mutable.rs
+[A6]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector/mutable.rs
 [A7]: ../../crates/airk-retrieval/src/model_catalog.json
 [A8]: ../../crates/airk-kernel/src/current/conditional.rs
 [A9]: ../../crates/airk-kernel/tests/integration/coverage.rs
 [A10]: ../../crates/airk-core/src/references.rs
-[A11]: ../../crates/airk-retrieval/src/vector_units.rs
+[A11]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector_units.rs
 [A12]: ../../crates/airk-ingest/src/documents.rs
 [A13]: ../../crates/airk-kernel/tests/search_filters.rs
 [A14]: ../../crates/airk-mcp/src/workbench.rs

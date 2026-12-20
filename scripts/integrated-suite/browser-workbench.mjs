@@ -2,20 +2,14 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { body, catalogRows, exact, HarnessFailure, MissingInput, technicalDetails, visit, withScoring } from './browser-common.mjs';
+import { body, catalogRows, exact, HarnessFailure, MissingInput, technicalDetails, visit } from './browser-common.mjs';
 import { navigateEntry } from './browser-signin.mjs';
 import { startProcessMonitor } from './browser-process-monitor.mjs';
 import suite from './suite-assertions.cjs';
-const {assertPassage, indexedFile, assertRemovedScope, assertScrubbed} = suite;
+const {assertPassage, assertRemovedScope, assertScrubbed} = suite;
 
 export const fixtureNotePrefix = 'AIRK integrated suite test note';
 
-const rolePrompts = {
-  Architect: 'What owns the Matrix consumer pin, and which boundary should a proposed audit view read?',
-  Developer: 'Where would you add a clearer message for an invalid Matrix pin root?',
-  QA: 'Which existing test covers refusal of an invalid explicit Matrix checkout?',
-  Writer: 'Which guide would you update to explain the Matrix checkout override?',
-};
 const button = (page, name) => exact(page, 'button', name);
 const isAgentProcess = ({image}) => /^(claude|codex|copilot|grok|agy|antigravity)(?:\.exe)?$/i.test(image);
 const boundProject = c => {
@@ -83,7 +77,7 @@ export async function controlledSearch(c, query) {
     const hit = row.result_pointer.slice(1).split('/').reduce((node,key) => node?.[key],result);
     return {path:row.origin.source_relative_path, start:hit.citation.start_line, end:hit.citation.end_line};
   });
-  return {index, project, ranked, scoring:cli._meta?.['airk.workbench.search-scoring/1']};
+  return {index, project, ranked};
 }
 
 async function controlledPassage(c, query) {
@@ -91,19 +85,6 @@ async function controlledPassage(c, query) {
   const expected = ranked.find(row => row.path === query.path);
   assert.ok(expected, 'Independent search omitted the seeded passage');
   return {...query, indexId:index.id, sourceRoot:c.input.munarium, lines:[expected.start, expected.end]};
-}
-
-export function orderExpectations(ranked, scored) {
-  assert.equal(scored?.state, 'scored', 'The independent fixture was not scored');
-  const key = row => row.path + ':' + row.start + '-' + row.end;
-  const ordinary = ranked.map(key);
-  const positions = scored.scored.map(row => row.ordinary_rank - 1);
-  const promoted = new Set(positions);
-  assert.ok(promoted.size === positions.length && positions.every(position => Number.isInteger(position) &&
-    position >= 0 && position < ordinary.length), 'Scoring changed the result set');
-  const reordered = [...positions.map(position => ordinary[position]), ...ordinary.filter((_, i) => !promoted.has(i))];
-  assert.notDeepEqual(reordered, ordinary, 'The fixture must distinguish ordinary and scored order');
-  return {ordinary, scored:reordered};
 }
 
 export function visibleOrder(texts) {
@@ -201,15 +182,6 @@ export async function agentProcesses(c, name) {
   const snapshot = {instance, service:tree[0], descendants:tree.slice(1), agents};
   await c.record(name, snapshot);
   return snapshot;
-}
-
-async function checkAgentProcesses(c, before) {
-  const after = await agentProcesses(c,'agent-processes-after');
-  assert.deepEqual(after.service, before.service, 'The AIRK service process changed during the case');
-  assert.equal(after.instance, before.instance, 'The AIRK service instance changed during the case');
-  const added = after.agents.filter(agent => !before.agents.some(old => old.pid === agent.pid && old.created === agent.created));
-  await c.record('new-service-agent-processes',added);
-  assert.deepEqual(added, [], 'A new agent process descended from the AIRK service');
 }
 
 export async function observePreviewProcesses(c, preview, {isAgent = isAgentProcess, onSample} = {}) {
@@ -524,22 +496,6 @@ export async function readPreviewAttachment(page, whole = false) {
   return whole ? preview.outcome : JSON.parse(preview.outcome.attachment_utf8);
 }
 
-async function prepareWithoutSending(c) {
-  const {page} = c;
-  const client = page.locator('[data-help-action=client]:visible').first();
-  const refresh = page.locator('[data-help-action=check-helper]:visible').first();
-  if (!await client.inputValue()) await refresh.click();
-  await page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
-  const folder = page.locator('[data-help-action=working-folder]:visible').first();
-  if (!await folder.inputValue()) {
-    const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
-    assert.ok(choices.length, 'No allowed working folder');
-    await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
-  }
-  await page.locator('[data-help-action=prepare-turn]:visible').click();
-  await page.getByRole('region',{name:'Outgoing message',exact:true}).waitFor();
-}
-
 export function checkPreparedAttachment(outcome, expected) {
   const attachment = JSON.parse(outcome.attachment_utf8);
   assert.equal(attachment.items.length, 1, 'The preview included an unselected passage or omitted the attachment');
@@ -584,69 +540,26 @@ export const workbenchCases = {
     }
     assert.deepEqual(failures, []);
   },
-  '6.2': c => withScoring(c, async () => {
+  '6.2': async c => {
     await openView(c,'search');
-    let discriminating = 0;
     for (const query of c.queries) {
       const control = await controlledSearch(c, query);
-      if (control.scoring?.state !== 'scored' || control.scoring.scored.every((row,i)=>row.ordinary_rank===i+1)) continue;
-      discriminating++;
-      const order = orderExpectations(control.ranked, control.scoring);
-      let requests = 0;
-      const count = request => {
-        if (request.url().endsWith('/search.call') && request.postDataJSON()?.method?.tools_call?.name === 'airk_search') requests++;
-        else if (request.url().endsWith('/search.call') && request.postDataJSON()?.method?.tools_call?.tool === 'airk_search') requests++;
-      };
-      c.page.on('request', count);
-      try {
-        const result = await search(c, query, {member:control.index.id,compare:false});
-        assert.deepEqual(result.selection.project_ids,[control.project.id]);
-        assert.deepEqual(result.selection.index_ids,[control.index.id]);
-        const selectors = c.page.getByRole('list',{name:'Search results',exact:true}).locator('.wb-locator');
-        const shown = async () => visibleOrder(await selectors.allTextContents());
-        await button(c.page,'Show ordinary order').waitFor();
-        assert.deepEqual(await shown(), order.scored);
-        await button(c.page,'Show ordinary order').click();
-        assert.deepEqual(await shown(), order.ordinary);
-        await button(c.page,'Show scored order').click();
-        assert.deepEqual(await shown(), order.scored);
-        assert.equal(requests, 1, 'Changing result order resubmitted search');
-        await c.record(query.id + '-orders', {order, requests});
-      } finally { c.page.off('request', count); }
+      const result = await search(c, query, {member:control.index.id,compare:false});
+      assert.deepEqual(result.selection.project_ids,[control.project.id]);
+      assert.deepEqual(result.selection.index_ids,[control.index.id]);
+      const selectors = c.page.getByRole('list',{name:'Search results',exact:true}).locator('.wb-locator');
+      const displayed = visibleOrder(await selectors.allTextContents());
+      const expected = control.ranked.map(row => row.path + ':' + row.start + '-' + row.end);
+      assert.deepEqual(displayed, expected);
+      await c.record(query.id + '-order', {displayed, expected});
     }
-    assert.ok(discriminating, 'The independently scored fixture did not distinguish ordinary and scored order');
-  }),
+  },
   '6.3': async c => {
     const query = await controlledPassage(c, c.queries[0]);
     await openView(c,'search');
     await cite(c,query,'indexed-lines');
   },
   '6.4': persistFixtureNote,
-  '6.5': c => observePreviewProcesses(c, async () => {
-    const base = boundProject(c);
-    const included = await controlledPassage(c, c.queries[0]);
-    const excluded = await controlledPassage(c, c.queries.find(query => query.id === 'markdown'));
-    const shouldSend = (await readFile(join(included.sourceRoot,included.path),'utf8')).replace(/\r\n/g,'\n')
-      .split('\n').slice(included.lines[0]-1,included.lines[1]).join('\n');
-    const originalRevision = await indexedFile(c.cli.bind(c), included.indexId, included.path);
-    for (const [role,prompt] of Object.entries(rolePrompts)) {
-      await openView(c,'search',base);
-      const checked = await cite(c,excluded,role.toLowerCase() + '-excluded');
-      await button(checked,'Close').click();
-      await addToContext(await cite(c,included,role.toLowerCase()));
-      const compose = c.page.locator('[data-help-action=message]:visible').first();
-      await compose.fill(prompt);
-      const send = c.page.locator('[data-help-action=send-turn]:visible');
-      assert.equal(await send.isEnabled(), false, 'Send was available before preview');
-      await prepareWithoutSending(c);
-      const outcome = await readPreviewAttachment(c.page, true);
-      checkPreparedAttachment(outcome, {index:included.indexId, path:included.path, revision:originalRevision,
-        lines:included.lines, text:shouldSend});
-      await c.capture('preview-' + role.toLowerCase());
-      await button(c.page.getByRole('region',{name:'Outgoing message',exact:true}),'Back to search').click();
-      await c.page.getByRole('region',{name:'Outgoing message',exact:true}).waitFor({state:'hidden'});
-    }
-  }),
   '6.6': async (c, fixture) => {
     const ids = fixture.indexes.map(index => index.id).sort();
     assert.equal(new Set(ids).size,2,'two_member_fixture_required');
@@ -666,20 +579,6 @@ export const workbenchCases = {
       await c.record(suffix + '-scope',{project:fixture.project,label,selection:result.selection});
     }
   },
-  '6.7': async c => {
-    const initial = await agentProcesses(c,'agent-processes-before');
-    try {
-      const {clients} = await c.cli(['workbench','clients'], {name:'installed-clients'});
-      assert.ok(clients.length);
-      for (const client of clients) {
-        assert.match(client.adapter_id,/^[a-z][a-z0-9-]*$/);
-        assert.ok(client.status_label?.trim(), 'Client has no sign-in status');
-      }
-      assert.ok(clients.some(client=>client.executable),'No installed client executable was reported');
-    } finally {
-      await checkAgentProcesses(c,initial);
-    }
-  },
   '6.8': async c => {
     const base = boundProject(c);
     await openView(c,'search',base);
@@ -689,19 +588,11 @@ export const workbenchCases = {
     const input = queryInput(page);
     await input.fill(query.query);
     const requested = page.waitForRequest(request=>request.url().endsWith('/search.call') && (request.postData() ?? '').includes(JSON.stringify(query.query)));
-    const draft = page.locator('[data-help-action=message]:visible');
-    const draftText = 'Suite draft kept across the service interruption';
-    await draft.fill(draftText);
-    await prepareWithoutSending(c);
-    const reviewed = page.getByRole('region',{name:'Outgoing message',exact:true});
-    await reviewed.getByText(draftText,{exact:true}).waitFor();
-    await button(reviewed,'Back to search').click();
     const originalDocument = await page.evaluate(() => performance.timeOrigin);
     const originalChoice = await searchMenu(page,'Scope').inputValue();
-    let searches = 0, submissions = 0;
+    let searches = 0;
     const count = request => {
       if (request.url().endsWith('/search.call') && (request.postData() ?? '').includes(JSON.stringify(query.query))) searches++;
-      if (/\/workbench\.(admission\.claim|send_turn)$/.test(request.url())) submissions++;
     };
     page.on('request', count);
     let stopping, outageEnded = () => {};
@@ -737,16 +628,11 @@ export const workbenchCases = {
       const signIn = await c.newPage([], page);
       const ticket = await c.mint('admin');
       await navigateEntry(signIn,ticket.entry,c.origin);
-      const oldSend = page.locator('[data-help-action=send-turn]:visible');
-      const recovered = {
-        document:await page.evaluate(() => performance.timeOrigin),
-        draft:await draft.inputValue(),
-        scope:await searchMenu(page,'Scope').inputValue(),
-        previews:await reviewed.filter({visible:true}).count(),
-        canSend:await oldSend.count() > 0 && await oldSend.first().isEnabled(),
-        searches, submissions,
-      };
-      suite.assertRecovery(recovered, {document:originalDocument,draft:draftText,scope:originalChoice});
+      suite.assertRecovery({
+        document: await page.evaluate(() => performance.timeOrigin),
+        scope: await searchMenu(page,'Scope').inputValue(),
+        searches,
+      }, {document:originalDocument, scope:originalChoice});
       const retry = button(page.getByRole('alert'), 'Try again');
       const retried = page.waitForResponse(response => response.url().endsWith('/search.call') &&
         (response.request().postData() ?? '').includes(JSON.stringify(query.query)));
@@ -754,7 +640,6 @@ export const workbenchCases = {
       assert.equal((await (await retried).json()).ok, true, 'The explicit retry did not recover');
       await page.getByRole('alert').filter({hasText:/^Search failed/}).waitFor({state:'hidden'});
       assert.equal(searches, 2, 'Expected just the original search and explicit retry');
-      assert.equal(submissions, 0);
       await c.capture('recovered-same-tab');
       const fresh = {...c,page:signIn,capture:(name,options)=>c.captureOn(signIn,name,options)};
       await openView(fresh,'search',base);
@@ -770,9 +655,6 @@ export const workbenchCases = {
     await button(c.page, 'New decision').click();
     await c.page.getByRole('region',{name:'Review decisions',exact:true}).waitFor();
     await c.capture('record-note');
-    await openView(c,'compose',base);
-    await c.page.locator('[data-help-action=message]:visible').first().waitFor();
-    await c.capture('role-compose');
   },
   '6.13': async (c, fixture) => {
     assert.equal(fixture.indexes.length, 2);

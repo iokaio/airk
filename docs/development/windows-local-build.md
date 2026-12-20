@@ -6,7 +6,7 @@ The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the ear
 
 The [1.8.7 predecessor record](../releases/release-1.8.7.md) consolidates the earlier unpublished 1.8.0-1.8.6 work and retains its dated preparation and publication evidence. At that preparation checkpoint, the stable version was [1.7.6](../releases/release-1.7.6.md). These and the prior 1.4.x build records retain their original scope.
 
-The Windows service embeds MiniLM and the gte reranker. MCP clients connect to the service's loopback HTTP endpoint (`http://127.0.0.1:<port>/mcp`); there is no persistent launcher or semantic helper process. Native index/source workers still have their existing process isolation. The Windows service manager starts the approved main image directly. See the [local HTTP API](../product/interfaces/local-http-api.md) for discovery, port fallback and the guards that remain.
+MCP clients connect to the service's loopback HTTP endpoint (`http://127.0.0.1:<port>/mcp`); the matched AIRK pair serves lexical and document reads. Native index/source workers still have their existing process isolation. The Windows service manager starts the approved main image directly. See the [local HTTP API](../product/interfaces/local-http-api.md) for discovery, port fallback and the guards that remain.
 
 Recognized existing agent configurations can migrate only when their original saved authority and configuration preimage are verified. Ambiguous configurations require review; migration must not invent a grant or narrow a multi-project connection to the active folder. Restart external clients after their connection changes. Serialization tests are not installed-client qualification; retain actual editor and platform results separately.
 
@@ -31,23 +31,21 @@ does not edit configuration itself and never touches user-level configuration or
 The earlier single-helper, connection-enrollment and launcher-cleanup forms
 were removed with the credential (local trust plan, phase B).
 
-Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The 1.9 agent interface offers six reads; see [the MCP catalog](../product/interfaces/unified-mcp.md).
+Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The current agent interface offers scoped reads. See [the MCP catalog](../product/interfaces/unified-mcp.md).
 
 Historical October 25 onboarding follow-up: automatic trusted-workspace setup was covered by extension regressions and package closure checks. The current working build uses [explicit index setup and search selection](../product/setup/service-project-setup.md); opening a trusted folder does not register or index it. Earlier installed-editor receipts and the manual-dialog harness below retain their original VSIX scope.
 
-From the repository root, run the Windows build with a verified cache in `AIRK_BUNDLED_MODEL_DIR`. For a first build, pass the directory containing the two publisher checkpoints.
+From the repository root, build the matched native service and CLI.
 
-```powershell
-pwsh -NoProfile -File scripts/build-windows.ps1 -ModelSourceDirectory C:\build-inputs\publishers
-```
+    pwsh -NoProfile -File scripts/build-windows.ps1
 
-The builder checks both embedded inventories, inspects imports and runs `airksvc.exe --verify-model-smoke`. The build receipt binds those checks to the service, CLI and sealed Admin assets. [Offline inputs](../product/indexing/embedded-models.md)
+The builder checks the model-free dependencies and imports for both images. The build receipt binds the pair to the sealed Admin assets. [CI and native builds](ci-and-builds.md)
 
 The existing npm test step compiles the current extension before Python packaging
 contracts inspect its runtime module closure. Stale output from an earlier build
 cannot substitute for that compilation, and the wrapper adds no duplicate compile.
 
-Model assets, tokenizers, metadata and licenses are embedded in the main executable. Indexing still requires reviewed setup and accepted work; opening a workspace does not start indexing. Opt-out, Pause and manual-indexing choices remain authoritative.
+Indexing requires reviewed setup and accepted work. Pause and manual-indexing choices remain authoritative.
 
 ## Verify Windows executable version properties
 

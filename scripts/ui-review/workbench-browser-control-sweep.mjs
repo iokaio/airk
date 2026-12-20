@@ -420,20 +420,5 @@ export async function verifyBrowserControls(modes, ctx) {
       publicCase('Browser scope picker narrows two native folders while retaining the project');
       await reset();
     });
-    await check('Browser Local scoring loads the real service status', async () => {
-      await reset();
-      await search(needle);
-      const details = element('main section.wk-task > details');
-      if (!await browser.evaluate('(' + details + ')?.open')) await click(details + '?.querySelector("summary")');
-      const section = details + '?.querySelector(\'section[aria-label="Local scoring"]\')';
-      await wait(section);
-      const status = await browser.evaluate(section + '.innerText');
-      assert.match(status, /scor/i);
-      assert.doesNotMatch(status, /Local scoring status is unavailable/);
-      await browser.call('Page.navigate', { url: entry.origin + searchPath + '#local-scoring' });
-      // The old address loads another page, so the look can end with the first page.
-      await user.see('location.pathname === "/admin/spaces/service/manage/scoring"');
-      publicCase('Browser renders admitted local scoring details and redirects the old bookmark', { status });
-    });
   }
 }

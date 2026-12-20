@@ -47,13 +47,6 @@ def staged_output(command, operating_system, timeout=None):
     return subprocess.check_output(command, cwd=cwd, text=True, encoding="utf-8", timeout=timeout)
 
 
-def verify_embedded_models(staging, operating_system, version="1.8.13"):
-    executable = (service_executable(operating_system, version) if single_image_version(version)
-                  else runtime_executables(operating_system, version)[1])
-    report = json.loads(staged_output([str(staging / executable), "--verify-bundled-models"], operating_system))
-    return load_script("model-policy").verify_embedded(report)
-
-
 def profile_arguments(profile):
     """Cargo's profile selection: `debug`, `release` (CI and published builds) or `release-local`."""
     if profile == "release":
@@ -94,17 +87,13 @@ def cargo_binary(name, profile, features, package="airk-cli", environment=None):
     return executable
 
 
-PAIR_FEATURES = "airk-cli/local-inference"
-
-
-def cargo_pair(profile, features=PAIR_FEATURES, environment=None):
-    """Local installer builds: `airksvc` (shipping features) and `airk` in one Cargo invocation, so
-    the crates both share compile once. Feature unification can change the features of crates already
-    in `airkctl`'s graph, never add a crate; `check_lightweight_dependencies(unified=True)` proves the
-    closure of this exact resolution."""
+def cargo_pair(profile, features=None, environment=None):
+    """Build the service and CLI in one Cargo invocation with defaults disabled."""
     command = ["cargo", "build", "--locked", "-p", "airk-cli", "--bin", "airksvc", "-p", "airkctl",
-               "--bin", "airk", "--no-default-features", "--features", features,
+               "--bin", "airk", "--no-default-features",
                "--message-format=json-render-diagnostics", "--timings", *profile_arguments(profile)]
+    if features:
+        command += ["--features", features]
     if os.name == "nt":
         environment = msvc_environment(environment)
     result = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8",
@@ -122,41 +111,34 @@ def cargo_pair(profile, features=PAIR_FEATURES, environment=None):
     return found["airksvc"], found["airk"]
 
 
-def airkctl_closure(tree_output):
-    """Package names under the `airkctl` root of `cargo tree --prefix depth` output."""
-    names, inside = set(), False
-    for line in tree_output.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        digits = len(line) - len(line.lstrip("0123456789"))
-        if digits == 0:
-            continue
-        depth, package = int(line[:digits]), line[digits:].split()[0]
-        if depth == 0:
-            inside = package == "airkctl"
-        if inside:
-            names.add(package)
-    return names
+RUNTIME_CRATES = {"airk-cli", "airkctl"}
+RETIRED_CRATES = {"airk-inference", "diskann", "diskann-vector", "lopdf",
+                  "pdf-extract", "safetensors", "tokenizers"}
+RETIRED_PREFIXES = ("candle-", "tract-")
 
 
-def check_lightweight_dependencies(unified=False, features=PAIR_FEATURES, environment=None):
-    """The CLI image's normal dependency closure has no inference crate (split plan §10.5.2).
-    `unified` checks the closure under the paired build's feature resolution (`cargo_pair`)."""
-    roots = ["-p", "airkctl"] + (["-p", "airk-cli", "--features", features] if unified else [])
-    result = subprocess.check_output([
-        "cargo", "tree", "--locked", *roots, "--no-default-features",
-        "--edges", "normal", "--prefix", "depth", "--format", "{p}"],
-        cwd=ROOT, text=True, encoding="utf-8",
-        **({"env": environment} if environment is not None else {}))
-    dependencies = airkctl_closure(result)
-    if "airkctl" not in dependencies:
-        raise RuntimeError("Cargo tree did not report the airkctl package")
-    forbidden = sorted(name for name in dependencies
-                       if name in ("tokenizers", "safetensors") or name.startswith(("candle-", "tract-")))
+def check_runtime_dependencies(features=None, environment=None):
+    """Check both shipping roots under the paired normal-dependency resolution."""
+    command = ["cargo", "tree", "--locked", "-p", "airk-cli", "-p", "airkctl",
+               "--no-default-features", "--edges", "normal", "--prefix", "depth", "--format", "{p}"]
+    if features:
+        command += ["--features", features]
+    result = subprocess.check_output(command, cwd=ROOT, text=True, encoding="utf-8",
+                                     **({"env": environment} if environment is not None else {}))
+    roots, packages = set(), set()
+    for line in result.splitlines():
+        depth = len(line) - len(line.lstrip("0123456789"))
+        if depth:
+            package = line[depth:].split()[0]
+            packages.add(package)
+            if line[:depth] == "0":
+                roots.add(package)
+    if roots != RUNTIME_CRATES:
+        raise RuntimeError(f"Cargo tree did not report both runtime roots: {sorted(roots)}")
+    forbidden = sorted(name for name in packages
+                       if name in RETIRED_CRATES or name.startswith(RETIRED_PREFIXES))
     if forbidden:
-        raise RuntimeError(f"airk includes inference dependencies: {forbidden}")
-
+        raise RuntimeError(f"Runtime includes retired dependencies: {forbidden}")
 
 def windows_import_tool():
     available = shutil.which("dumpbin")
@@ -192,44 +174,42 @@ def verify_static_imports(executable, operating_system):
     return {"schema": 1, "command": command, "stdout": report}
 
 
-# The service links model inference. The separately shipped CLI must not link these crates.
-INFERENCE_MARKERS = (b"candle-core-", b"candle-nn-", b"candle-transformers-", b"safetensors-", b"tokenizers-0.")
-MAX_CLI_IMAGE_BYTES = 256 << 20
+RETIRED_MARKERS = tuple(name.encode() + b"-" for name in sorted(RETIRED_CRATES)) + (
+    b"candle-core-", b"candle-nn-", b"candle-transformers-",
+)
+MAX_RUNTIME_IMAGE_BYTES = 256 << 20
 
 
-def scan_inference_markers(path):
-    """Bounded, chunked scan of the CLI image for INFERENCE_MARKERS; oversize fails closed."""
+def scan_retired_markers(path):
+    """Scan a bounded image in chunks, including matches that span a chunk boundary."""
     size = path.stat().st_size
-    if not 0 < size <= MAX_CLI_IMAGE_BYTES:
-        raise RuntimeError("CLI image is empty or exceeds its inspection bound")
-    overlap = max(len(marker) for marker in INFERENCE_MARKERS) - 1
+    if not 0 < size <= MAX_RUNTIME_IMAGE_BYTES:
+        raise RuntimeError("Runtime image is empty or exceeds its inspection bound")
+    overlap = max(len(marker) for marker in RETIRED_MARKERS) - 1
     found, tail = set(), b""
     with path.open("rb") as stream:
         while block := stream.read(1 << 20):
             window = tail + block
-            found.update(marker for marker in INFERENCE_MARKERS if marker in window)
+            found.update(marker for marker in RETIRED_MARKERS if marker in window)
             tail = window[-overlap:]
     return sorted(marker.decode() for marker in found)
 
 
-def verify_cli_imports(executable, operating_system):
-    """Inspect the client imports and reject images containing inference code."""
-    report = verify_static_imports(executable, operating_system)
-    markers = scan_inference_markers(Path(executable))
+def verify_runtime_imports(executable, operating_system):
+    """Inspect imports and reject retired code in a staged image."""
+    markers = scan_retired_markers(Path(executable))
     if markers:
-        raise RuntimeError(f"airk image contains inference code markers: {markers}")
-    return {**report, "inference_symbols": False}
+        raise RuntimeError(f"{Path(executable).name} contains retired code markers: {markers}")
+    return verify_static_imports(executable, operating_system)
 
 
-def verify_model_smoke(staging, operating_system, version):
+def verify_runtime_self_test(staging, operating_system, version):
     executable = service_executable(operating_system, version)
-    report = json.loads(staged_output([str(staging / executable), "--verify-model-smoke"],
-                                     operating_system, timeout=120))
-    try:
-        return load_script("model-policy").verify_model_smoke(report)
-    except ValueError as error:
-        raise RuntimeError("Single-image embedded inference smoke contract differs") from error
-
+    report = json.loads(staged_output([str(staging / executable), "__airk_role", "setup-interim",
+                                       "runtime", "self-test"], operating_system, timeout=120))
+    if report.get("self_test") != "passed" or report.get("version") != version:
+        raise RuntimeError("Staged service runtime self-test failed")
+    return report
 
 def digest(path):
     with path.open("rb") as stream:
@@ -286,11 +266,9 @@ FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
 def compiled_literal_inputs(files, audit=None):
     """Conservatively seal literal Rust data includes, including test includes.
 
-    Literal and manifest-relative forms name source bytes directly. Generated
-    OUT_DIR model data is owned by airk-host/build.rs and the qualified bundled
-    model catalog/provisioner; generated Admin data is owned by airk-https's
-    build script and FRONTEND_INPUTS. Those generator sources are already under
-    crates. The service authenticates the model inputs against its catalogs.
+    Literal and manifest-relative forms name source bytes directly. The HTTPS
+    build script owns the generated Admin data; its generator inputs are listed
+    in FRONTEND_INPUTS.
     This is a bounded source inventory, not a Rust macro expansion engine.
     """
     string = r'"(?:[^"\\]|\\.)*"'
@@ -332,14 +310,10 @@ def source_identity():
         "git", "-c", f"safe.directory={ROOT.as_posix()}", "ls-files", "-z",
         "--cached", "--others", "--exclude-standard", "--", "Cargo.toml", "Cargo.lock",
         "rust-toolchain.toml", ".cargo", "crates", "scripts/build-service-runtime.py",
-        "scripts/provision-local-model.py", "scripts/model-build-inputs.py", "scripts/model-policy.py",
-        "scripts/indexing-plan/convert_checkpoints.py",
         # airk-process::signature embeds this policy into both native images.
-        "scripts/signing-identity.json", "fixtures/models/model-policy.json",
+        "scripts/signing-identity.json", "scripts/split_receipts.py",
         "scripts/macho-identity.py",
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
-        "scripts/workbench-scoring/gte-catalog.json",
-        "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
         *FRONTEND_INPUTS], cwd=ROOT)
     result = hashlib.sha256()
     files = set(name for name in names.split(b"\0") if name)
@@ -629,7 +603,7 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     """Qualify and seal the actual staged images, without invoking Cargo.
 
     Every producer freezes inputs before compiling and passes those observations
-    here. Signing precedes this boundary, so metadata and import/model probes
+    here. Signing precedes this boundary, so metadata and import and runtime probes
     describe the exact signed copies that packaging consumes. Containers supply
     their bounded COPY-input observer instead of inventing Git provenance.
     """
@@ -641,16 +615,15 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     # Metadata must describe exactly these bytes, not a replacement introduced
     # between a successful probe and the later metadata/hash observation.
     images = {name: digest(staging / name) for name in runtime_executables(operating_system, version)}
-    verify_embedded_models(staging, operating_system, version)
     if observe_source() != source:
         raise RuntimeError("Native source changed during the runtime build; staging was not published")
     if development_macos_signing and operating_system == "macos":
         sign_development_macos_bundle(staging)
-        # The canonical developer-Mac route signs here, before import/smoke
+        # The canonical developer-Mac route signs here, before import and runtime
         # probes; its final metadata intentionally identifies those signed bytes.
         images = {name: digest(staging / name) for name in images}
-    imports = verify_static_imports(staging / service_executable(operating_system, version), operating_system)
-    cli_imports = (verify_cli_imports(staging / runtime_executables(operating_system, version)[1], operating_system)
+    imports = verify_runtime_imports(staging / service_executable(operating_system, version), operating_system)
+    cli_imports = (verify_runtime_imports(staging / runtime_executables(operating_system, version)[1], operating_system)
                    if split else None)
     if any(digest(staging / name) != expected for name, expected in images.items()):
         raise RuntimeError("Staged runtime images changed during qualification")
@@ -662,7 +635,7 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
         raise RuntimeError("Staged runtime images changed during metadata publication")
     # Exercise the final executable receipt, not a receipt-less development
     # directory. A runtime that cannot consume its own emitted metadata fails.
-    model_smoke = verify_model_smoke(staging, operating_system, version)
+    verify_runtime_self_test(staging, operating_system, version)
     if observe_source() != source:
         raise RuntimeError("Native source changed during the paired build; staging was not published")
     rustc = subprocess.check_output(["rustc", "--version", "--verbose"], text=True, encoding="utf-8").strip()
@@ -671,12 +644,12 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
             raise RuntimeError("Admin bundle changed during the build; staging was not published")
         receipt = {"schema": split_receipts().BUILD_RECEIPT, "source": source, "profile": profile, "runtime": manifest, "rustc": rustc,
                    "static_imports": imports, "airkctl_static_imports": cli_imports,
-                   "embedded_model_smoke": model_smoke, "admin_assets": admin_block}
+                   "admin_assets": admin_block}
         split_receipts().validate_build_receipt(receipt)
     else:
         receipt = {"schema": 1, "source": source, "profile": profile,
                    "runtime": manifest, "rustc": rustc,
-                   "static_imports": imports, "embedded_model_smoke": model_smoke}
+                   "static_imports": imports}
     receipt_text = json.dumps(receipt, indent=2) + "\n"
     if len(receipt_text.encode("utf-8")) > 16_384:
         raise RuntimeError("Complete build receipt exceeds the native metadata bound")
@@ -729,11 +702,10 @@ def main():
         admin = load_script("build-admin-assets")
         admin_inventory = json.loads(args.admin_inventory.read_text(encoding="utf-8"))
         admin_block = admin.block_from_inventory(admin_inventory)
-        check_lightweight_dependencies()
+        check_runtime_dependencies()
     source = source_identity()
-    load_script("model-policy").catalog()
     with runtime_output(destination, args.staging_parent, diagnose=args.diagnose_publish) as staging:
-        main_binary = cargo_binary("airksvc", args.profile, "local-inference")
+        main_binary = cargo_binary("airksvc", args.profile, None)
         shutil.copy2(main_binary, staging / main_binary.name)
         if split:
             cli_binary = cargo_binary("airk", args.profile, None, package="airkctl")

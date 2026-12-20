@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise original DOCX/XLSX table evidence through the built public CLI."""
+"""Exercise original Office evidence and unsupported PDF handling through the built public CLI."""
 import argparse
 import contextlib
 import hashlib
@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="The runtime's airk service image")
     parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
+    parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with clients.owned_client_fixture() as temporary, contextlib.ExitStack() as resources:
@@ -40,7 +41,17 @@ def main():
         write_package(docx, {
             "word/document.xml": '<w:document xmlns:w="w"><w:body><w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>ID</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Requirement</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>REQ-8</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>The cache must hold at least 8 MiB.</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>Ordinary background information.</w:t></w:r></w:p></w:body></w:document>',
         })
-        originals = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in [xlsx, docx]}
+        slides = root / "requirements.pptx"
+        write_package(slides, {
+            "ppt/presentation.xml": '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r2"/><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="r1" Type="p/slide" Target="slides/slide1.xml"/><Relationship Id="r2" Type="p/slide" Target="slides/slide2.xml"/></Relationships>',
+            "ppt/slides/slide1.xml": '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>secondorderwitness</a:t></a:r></a:p></p:sld>',
+            "ppt/slides/slide2.xml": '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>firstorderwitness</a:t></a:r></a:p></p:sld>',
+        })
+        pdf = root / "unsupported.pdf"
+        pdf.write_bytes((Path(__file__).resolve().parents[1] / "fixtures/split/agent_document/policy.pdf").read_bytes())
+        documents = (xlsx, docx, slides, pdf)
+        originals = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in documents}
         state = base / "index-data"
         state.mkdir()
         fixture = clients.Fixture(binary.parent, base, cli=args.airkctl)
@@ -48,7 +59,6 @@ def main():
         resources.callback(fixture.close)
         fixture.start()
         fixture.register("tables", root, state)
-        fixture.configure("tables", {"operation": "vectors", "enabled": False})
 
         def run(*command):
             if command == ("collections", "extraction", "show"):
@@ -76,7 +86,7 @@ def main():
 
         assert run("collections", "extraction", "show")["configured_detail"] == "agent_lean"
         indexed = run("index")
-        assert indexed["files"] == 2, indexed
+        assert indexed["files"] == 3, indexed
         for filename, location in [
             (xlsx.name, {"WorksheetRow": {"sheet": "Requirements", "row": 14}}),
             (docx.name, {"TableRow": {"table": 1, "row": 2}}),
@@ -90,7 +100,11 @@ def main():
         # individual-cell/header inventory requires Rich Structure.
         run("collections", "extraction", "detail", "balanced")
         indexed = run("index")
-        assert indexed["files"] == 2, indexed
+        assert indexed["files"] == 3, indexed
+        for number, witness in enumerate(("firstorderwitness", "secondorderwitness"), 1):
+            hits = run("search", "--mode", "lexical", witness, "--path-prefix", slides.name)["hits"]
+            assert len(hits) == 1 and hits[0]["citation"]["location"] == {"Slide": {"number": number}}, hits
+        assert not run("facts", pdf.name)["items"], "Unsupported PDF published facts"
         formula = run("facts", xlsx.name, "--kind", "table_cell", "--name", "C14")["items"][0]
         assert formula["document"]["table"]["cells"][0]["formula"] == "1+1"
         assert formula["document"]["table"]["cells"][0]["cached_value"] is True
@@ -109,7 +123,7 @@ def main():
         search = run("search", "--mode", "lexical", "200", "--path-prefix", xlsx.name)
         assert search["hits"][0]["citation"]["location"]["WorksheetRow"]["row"] == 14
         assert sum(len(hit["text"].encode()) for hit in run("search", "--mode", "lexical", "200", "--max-bytes", "17")["hits"]) <= 17
-        for path in [xlsx, docx]:
+        for path in documents:
             assert hashlib.sha256(path.read_bytes()).hexdigest() == originals[path.name], "Source file was modified"
         # Retrieval stays on indexed bytes until a successful new generation.
         xlsx.write_bytes(b"not a valid workbook")
@@ -136,7 +150,12 @@ def main():
         assert report["missing_baseline_calls"] == 0, report
         assert report["comparisons"]["full_returned_sources"]["compared_calls"] == report["eligible_evidence_calls"]
         assert report["content_kinds"]["docx"] > 0 and report["content_kinds"]["xlsx"] > 0
-    print("DOCX/XLSX public CLI smoke passed: facts, headers, original coordinates/hashes, formula caches, merges, malformed inputs, budgets and retained revision.")
+    summary = {"schema": 1, "indexed_office_files": 3, "unsupported_files": 1,
+               "source_bytes_preserved_before_replacement": True}
+    if args.report:
+        with args.report.open("x", encoding="utf-8") as destination:
+            json.dump(summary, destination, indent=2)
+    print("Office CLI smoke passed: original coordinates and bytes, formula caches, slide order, unsupported PDF and malformed workbooks.")
 
 
 if __name__ == "__main__":

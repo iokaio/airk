@@ -25,14 +25,14 @@ VSIX_BYTES = b"verified VSIX fixture"
 def candidate(base, version=TRIM_VERSION, *, target="x86_64-unknown-linux-gnu"):
     runtime=base / "runtime";runtime.mkdir()
     source={"sha256":"1"*64,"files":4}
-    pair,build=fixtures.native_tests.split_runtime(runtime,target,source,version=version)
+    fixtures.native_tests.split_runtime(runtime,target,source,version=version)
     files,images=package.native.validate_runtime(runtime,version,target,source)
     native=base / "native";native.mkdir();archive=native / f"airk-{version}-{target}.zip"
     package.native.write_archive(runtime,archive,files,images)
     common={"version":version,"target":target,"commit":"c"*40,"tree":"d"*40,"dirty_checkout":False,"source":source,
         "cargo_lock_sha256":package.native.sha256(ROOT / "Cargo.lock"),"toolchain_file_sha256":package.native.sha256(ROOT / "rust-toolchain.toml"),
         "rustc":"rustc fixture","cargo":"cargo fixture","archive":archive.name,"archive_sha256":package.native.sha256(archive),
-        "install_manifest_sha256":files["airk-install.json"],"payload":files,"bundled_model":{"manifest":"fixture.json"},"embedded_models":{},"signed_distribution":False,"signing":None}
+        "install_manifest_sha256":files["airk-install.json"],"payload":files,"signed_distribution":False,"signing":None}
     if target.endswith(("windows-msvc", "apple-darwin")):
         common["signed_distribution"] = True
         # Invented receipt fields exercise the packager's input contract.
@@ -40,8 +40,7 @@ def candidate(base, version=TRIM_VERSION, *, target="x86_64-unknown-linux-gnu"):
             "schema": "airk-service-pair-signing/1",
             **{key: common[key] for key in ("target", "commit", "cargo_lock_sha256", "install_manifest_sha256")},
         }
-    model_smoke = build["embedded_model_smoke"]
-    receipt = package.native.split_candidate(common, files, images, runtime, model_smoke)
+    receipt = package.native.split_candidate(common, files, images, runtime)
     fixtures.seal_receipt(native,receipt)
     return native,receipt
 
@@ -65,65 +64,6 @@ class PortablePackage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         (ROOT / "artifacts").mkdir(exist_ok=True)
-
-    def test_service_probe_matches_the_packaged_runtime_and_catalog(self):
-        scorer = package.module("portable_gte_probe_test", "package-workbench-model.py")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            catalog = root / "pinned.json"
-            catalog.write_bytes(b"pinned build catalog")
-            report = {
-                "catalog_sha256": hashlib.sha256(b"pinned build catalog").hexdigest(),
-                "model": "Alibaba-NLP/gte-reranker-modernbert-base",
-                "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
-                "backend": "cpu",
-                "tolerance_passed": True,
-                "logit": 0.25,
-                "peak_resident_bytes": 98765,
-            }
-            windows = root / "service/airksvc.exe"
-            macos = root / "AIRK.app/Contents/MacOS/airksvc"
-            macos.parent.mkdir(parents=True)
-            linux = root / "service/airksvc"
-            linux.parent.mkdir()
-            for executable in (windows, macos, linux):
-                executable.write_bytes(b"inert fixture")
-            with (mock.patch.object(scorer, "CATALOG", catalog),
-                  mock.patch.object(scorer.subprocess, "run") as command):
-                command.return_value.stdout = json.dumps(report).encode("utf-8")
-                for os_name, executable in (("windows", windows), ("macos", macos), ("linux", linux)):
-                    with self.subTest(os_name=os_name):
-                        self.assertEqual(scorer.verify_runtime(root, os_name), report)
-                        command.assert_called_with(
-                            [str(executable), "--verify-workbench-scoring-runtime"],
-                            cwd=root, stdout=subprocess.PIPE, check=True, timeout=120)
-                command.return_value.stdout = json.dumps({**report, "catalog_sha256": "0" * 64}).encode("utf-8")
-                with self.assertRaisesRegex(ValueError, "model identity differs"):
-                    scorer.verify_runtime(root, "windows")
-                for fields in ({"backend": "unknown"}, {"tolerance_passed": 1}, {"tolerance_passed": False}):
-                    command.return_value.stdout = json.dumps({**report, **fields}).encode("utf-8")
-                    with self.assertRaisesRegex(ValueError, "gte CPU tolerance check"):
-                        scorer.verify_runtime(root, "windows")
-
-    def test_portable_probe_runs_both_executable_placements(self):
-        scorer = package.module("portable_gte_layout_test", "package-workbench-model.py")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "expanded"
-            (root / "runtime").mkdir(parents=True)
-            (root / "runtime/airksvc").write_bytes(b"verified AIRK")
-            def observe(path, os_name, portable=False):
-                self.assertEqual(os_name, "linux")
-                image = path / ("runtime" if portable else "service") / "airksvc"
-                self.assertEqual(image.read_bytes(), b"verified AIRK")
-                return {"portable": portable}
-
-            with mock.patch.object(scorer, "verify_runtime", side_effect=observe) as probe:
-                self.assertEqual(scorer.verify_portable_runtime(root, "linux"),
-                                 {"portable": {"portable": True}, "installer": {"portable": False}})
-            self.assertEqual(probe.call_count, 2)
-            self.assertEqual(probe.call_args_list[0], mock.call(root, "linux", portable=True))
-            self.assertNotEqual(probe.call_args_list[1].args[0], root)
-            self.assertEqual(sorted(entry.name for entry in root.parent.iterdir()), ["expanded"])
 
     def test_complete_runtime_bytes_roster_inventory_manuals_and_determinism(self):
         target = "x86_64-pc-windows-msvc"
@@ -154,7 +94,7 @@ class PortablePackage(unittest.TestCase):
             self.assertEqual({path.name for path in (base / "first/publish").iterdir()},
                              {first["archive"], f"airk-{TRIM_VERSION}-{target}-portable.manifest.json", "SHA256SUMS"})
 
-    def test_current_linux_bundle_binds_model_legal_files_extension_and_modes(self):
+    def test_current_linux_bundle_binds_legal_files_extension_and_modes(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
             base = Path(directory)
             native, original = candidate(base)
@@ -176,9 +116,6 @@ class PortablePackage(unittest.TestCase):
                 self.assertEqual(inventory["executables"], {"airk": "runtime/airksvc", "airkctl": "runtime/airk"})
                 embedded = json.load(archive.extractfile("portable-manifest.json"))
                 self.assertEqual(set(archive.getnames()) - {"portable-manifest.json", "payload-inventory.json"}, set(embedded["files"]))
-                for name, source in fixtures.native_tests.MODEL_NOTICES.items():
-                    relative = "runtime/notices/" + name
-                    self.assertEqual(archive.extractfile(relative).read(), (ROOT / source).read_bytes())
                 self.assertFalse(any(name.endswith(".safetensors") for name in archive.getnames()))
             with self.assertRaisesRegex(ValueError, "bundled VSIX differs"):
                 package.verify(pack / "publish", original, package.native.sha256(native / "manifest.json"),

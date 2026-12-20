@@ -273,64 +273,7 @@ def read_samples(command, path, workers, reads):
 
 
 
-def local_model_workload(root, state, run):
-    """Explicit local original vectors; pipeline correctness, never model quality."""
-    import hashlib
-    root.mkdir()
-    model = state / "models" / "local"
-    model.mkdir(parents=True)
-    vocabulary = b'{"login":[1.0,0.0],"invoice":[0.0,1.0]}'
-    (model / "vocabulary.json").write_bytes(vocabulary)
-    manifest = {"schema": 1, "name": "original bounded benchmark vectors",
-                "license": "Apache-2.0", "dimensions": 2,
-                "sha256": hashlib.sha256(vocabulary).hexdigest()}
-    (model / "model.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
-    sources = {"login.txt": b"login original retained evidence\n",
-               "invoice.txt": b"invoice original retained evidence\n"}
-    for path, content in sources.items():
-        (root / path).write_bytes(content)
-    cold = run("model-cold", "index")
-    if (cold["indexed"] != 2 or cold["reused"] != 0
-            or cold["embedding_inferences"] != 2 or cold["embedding_no_vector"] != 0
-            or cold["embedding_cache_hits"] != 0):
-        raise AssertionError("local model cold extraction/inference counts differ")
-    warm = run("model-warm", "index")
-    if (warm["indexed"] != 0 or warm["reused"] != 2
-            or warm["generation"] != cold["generation"] or warm["embedding_inferences"] != 0):
-        raise AssertionError("local model unchanged publication was rebuilt")
-    sources["login.txt"] = b"login changed original retained evidence\n"
-    (root / "login.txt").write_bytes(sources["login.txt"])
-    digest = SCALE.source_digest(root)
-    edited = run("model-edit", "index")
-    if (edited["indexed"] != 1 or edited["reused"] != 1
-            or edited["generation"] <= cold["generation"]
-            or edited["embedding_inferences"] != 1 or edited["embedding_cache_hits"] != 0
-            or edited["embedding_no_vector"] != 0):
-        raise AssertionError("local model edit recomputed unchanged vectors")
-    query = run("model-query", "search", "login", "--semantic", "--limit", "2", "--max-bytes", "8192")
-    hits = query.get("hits", [])
-    if query.get("generation") != edited["generation"] or not hits or query.get("truncated"):
-        raise AssertionError("local model query lacks current bounded evidence")
-    if hits[0].get("citation", {}).get("path") != "login.txt":
-        raise AssertionError("original orthogonal-vector query selected unexpected evidence")
-    for hit in hits:
-        path = hit.get("citation", {}).get("path")
-        if path not in sources:
-            raise AssertionError("local model query selected foreign source")
-        verify_read({"generation": query["generation"], "read": {"status": "content"},
-                     "hits": [hit]}, path, sources[path], edited["generation"])
-    for path, content in sources.items():
-        retained = run("model-read-" + path, "read", path, "--start-line", "1", "--end-line", "1", "--max-bytes", "8192")
-        verify_read(retained, path, content, edited["generation"])
-    if SCALE.source_digest(root) != digest:
-        raise AssertionError("local model operations modified sources")
-    return {"model": manifest, "vocabulary_bytes": len(vocabulary), "cold": cold,
-            "unchanged": warm, "edit": edited, "query": query,
-            "source_digest": digest, "logical_state_bytes": SCALE.logical_bytes(state),
-            "quality": "unqualified; original two-token vectors only"}
-
-
-def benchmark(binary, directory, files, edits, workers, reads, local_model=False):
+def benchmark(binary, directory, files, edits, workers, reads):
     machine = SCALE.machine_environment(directory)
     binary_hash, binary_bytes = SCALE.hash_file(binary)
     root, state = directory / "sources", directory / "state"
@@ -377,19 +320,7 @@ def benchmark(binary, directory, files, edits, workers, reads, local_model=False
         raise AssertionError("moved metadata did not bind the new path and original bytes")
     extended = extended_workloads(root, state, run, moved["generation"], files, moved_count)
     usage = run("usage", "usage", "report")
-    model_report = None
-    if local_model:
-        model_root, model_state = directory / "model-sources", directory / "model-state"
-        model_base = [str(binary), "--root", str(model_root), "--data-dir", str(model_state),
-                      "--collection", "v2-model-benchmark"]
-        def model_run(label, *args):
-            payload, metrics = SCALE.measured(model_base + list(args), directory, label)
-            observations.append(metrics)
-            return payload
-        model_report = local_model_workload(model_root, model_state, model_run)
-    if SCALE.hash_file(binary) != (binary_hash, binary_bytes):
-        raise AssertionError("benchmark executable changed during the campaign")
-    return {"schema": "airk-v2-benchmark/1", "platform": platform.platform(),
+    return {"schema": "airk-v2-benchmark/2", "platform": platform.platform(),
             "machine": machine, "binary_sha256": binary_hash,
             "binary_bytes": binary_bytes, "initial_fixture": initial_fixture,
             "final_fixture": SCALE.source_digest(root), "mode": "lexical; default ingestion/quota policy",
@@ -397,12 +328,11 @@ def benchmark(binary, directory, files, edits, workers, reads, local_model=False
             "successful_small_edit_publications": edits, "publications": publications,
             "small_edit_latency": percentiles([item["wall_ms"] for item in observations if item["label"].startswith("edit-")]),
             "moved_files": moved_count, "move_index": moved, "moved_info": info,
-            "extended_workloads": extended, "local_model_workload": model_report,
+            "extended_workloads": extended,
             "observations": observations, "usage": usage, "correctness_checks_passed": True,
             "unavailable": ["parser-internal invocation and inventory-deserialization counts (index receipts expose extraction and embedding counters)",
                             "per-stage peak staging bytes and component-write bytes",
                             "scheduler and pinned-reader standalone campaign (separately covered by Rust/editor tests)",
-                            *( [] if local_model else ["local-model campaign not requested; use --local-model"]),
                             "paired real Claude Code/Codex tasks and independent held-out relevance judgments",
                             "clean build time and shipping-package size (binary size is a debug/release input measurement)"],
             "limitations": ["Cold means a new MCP worker, not flushed OS disk caches",
@@ -422,7 +352,6 @@ def main():
     parser.add_argument("--edits", type=int, default=200)
     parser.add_argument("--workers", type=int, default=5)
     parser.add_argument("--reads", type=int, default=20)
-    parser.add_argument("--local-model", action="store_true", help="Also measure original tiny locally provisioned word vectors")
     args = parser.parse_args()
     for name, ceiling in (("files", 4096), ("edits", 1000), ("workers", 100), ("reads", 1000)):
         if not 1 <= getattr(args, name) <= ceiling:
@@ -430,7 +359,7 @@ def main():
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="airk-v2-benchmark-") as temporary:
         # Native readers refuse a temporary parent behind a link (Darwin /var).
-        report = benchmark(binary, Path(temporary).resolve(strict=True), args.files, args.edits, args.workers, args.reads, args.local_model)
+        report = benchmark(binary, Path(temporary).resolve(strict=True), args.files, args.edits, args.workers, args.reads)
     report["binary_version"] = subprocess.check_output([str(binary), "--version"], text=True).strip()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

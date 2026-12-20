@@ -2452,7 +2452,9 @@ mod tests {
                     prepare: false,
                     incarnation: caller,
                     settings: Sha256Digest::from_bytes([94; 32]),
-                    configuration: ProjectConfiguration::Vectors { enabled: false },
+                    configuration: ProjectConfiguration::Detail {
+                        level: airk_core::extraction::IndexDetail::Balanced,
+                    },
                 }),
             },
         };

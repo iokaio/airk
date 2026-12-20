@@ -65,9 +65,6 @@ MODULES = (
 )
 # esbuild outputs; referenced by URI or path from host modules, never require()d.
 BUNDLES = ("workbenchHelpWebview.js", "resultPanelWebview.js", "help-manifest.json")
-MODEL_NOTICE_FILES = ("notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json",
-                      "notices/gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt",
-                      "notices/gte-reranker-modernbert-base/NOTICE.md", "notices/gte-reranker-modernbert-base/provenance.json")
 # Host-only implementations that must never ship a second bundled copy.
 HOST_MARKERS = ("class ServiceClient", "class NativeControlTransport", "class NativeSession", "class IntentJournal", "class PrivateIntentStore", "function probeMcp",
                 "class ServiceConsoleController", "class RuntimeHost")
@@ -127,19 +124,8 @@ def runtime_package(package):
     package["dependencies"] = {"jsonc-parser": dependencies["jsonc-parser"]}
     # VSCE's package file list must include the sealed shared content and the
     # exact public legal companions, even though this UI-only package has no weights.
-    package["files"] = list(dict.fromkeys([*package.get("files", []), "out/help-manifest.json", "out/generated/readBudget.js", *MODEL_NOTICE_FILES]))
+    package["files"] = list(dict.fromkeys([*package.get("files", []), "out/help-manifest.json", "out/generated/readBudget.js"]))
     return package
-
-
-def stage_model_notices(destination):
-    """Use the existing legal owner; never discover arbitrary model/corpus files."""
-    spec = importlib.util.spec_from_file_location("airk_license_notices", ROOT / "scripts/license-notices.py")
-    owner = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(owner)
-    owner.stage_model_notices(ROOT, destination / "notices")
-    actual = {p.relative_to(destination).as_posix() for p in (destination / "notices").rglob("*") if p.is_file()}
-    if actual != set(MODEL_NOTICE_FILES):
-        raise ValueError("Unexpected model notice inventory")
 
 
 def update_inventory_paths():
@@ -430,7 +416,7 @@ def native_content(name, data, mode):
     if data.startswith(NATIVE_MAGIC):
         return "executable image header"
     client_files = {"package.json", "README.md", "readme.md", "LICENSE", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
-                    "airk-update.json", *MODEL_NOTICE_FILES, *("out/" + n for n in (*MODULES, *BUNDLES)),
+                    "airk-update.json", *("out/" + n for n in (*MODULES, *BUNDLES)),
                     *("images/" + n for n in (*ILLUSTRATIONS, *ICONS)), *("node_modules/jsonc-parser/" + n for n in JSONC_FILES)}
     if name not in client_files and name not in ("extension.vsixmanifest", "[Content_Types].xml"):
         return "outside the reviewed client file inventory"
@@ -556,7 +542,6 @@ def stage_extension(stage, package):
     (stage / "README.md").write_text(listing, encoding="utf-8")
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
         shutil.copyfile(ROOT / name, stage / name)
-    stage_model_notices(stage)
     write_update_inventory(stage, package["version"])
     check_stage_content(stage)
     return {file.relative_to(stage).as_posix(): digest(file.read_bytes()) for file in stage.rglob("*") if file.is_file()}
