@@ -1492,3 +1492,10 @@ The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.
 - A source folder that is itself a Git worktree or submodule still cannot be scanned when it has an index exclusion. This existed before. List it with the known issues in T15.
 
 **Assigned.** The T06w writer deletes the unused process form of the source worker, after confirming that nothing calls it, and makes the watcher failure count reset after a healthy period. Both happen when T06w is rebased after T06a lands.
+
+**T06w r1 recheck: CORRECT on three points** (P202/T06w/review/r1-review.md 16E91D3E…E4A1). Rulings are in P202/T06w/lead/correction-r2-task.md (part 1 runs as ctx_9df8c4fe7007):
+- **Memory that Windows never releases.** A source-policy change could close a watcher without counting it against the limit of three. One count for the whole process now covers every way a watcher closes, and it never resets.
+- **The last failure.** After the third failure the stored coverage could still make an index look current. The T06w writer corrects this on the combined tree after T06a lands, because T06a owns the freshness result.
+- **Folder check.** The comparison of the opened folder with the planned one now includes case. A missing folder identity no longer stops the watch, but gives no continuity.
+
+The coordinator did not accept the finding about the extra access right, because CreateFileW already adds that right to every request. The writer confirms this. Sol rechecks the adapter and the rebase together.
