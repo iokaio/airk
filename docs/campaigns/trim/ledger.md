@@ -1576,3 +1576,17 @@ Limits accepted for 1.10:
 - A PDF that an index profile names as a header configuration could use up the scan's read budget, so that other files were not indexed. AIRK will no longer open it.
 
 **Succession.** Generation 9 took over the Run on 20 December 2026 at 18:56Z.
+
+**T06s landed as cfe8aac45** (t06s-r3.patch 8AE18905…6B22, 30 files, and contract row 9). The coordinator reviewed the changes since r2 against the two rulings and matched every file to the manifest. The compile gate passed on Windows. No test has run, and Linux and macOS are uncompiled.
+- A file that stands in the place of setup's startup record, but is not this installation's record, is never removed. Setup reports its path, and `airk service login install` and `uninstall` refuse until the user moves it.
+- An uninstall that also deletes the user's data still removes everything in the state folder except `setup`, such a file included.
+- Uninstall accepts a switch that stopped after writing its receipt, and takes it back. It still refuses an edited receipt or an entry that it cannot prove.
+- P202/T06s/lead/t06s-r3-receipt.md holds the complete test list. It replaces the earlier lists.
+
+**T06a r2 frozen** (t06a-r2.patch E6A8E3A7…BDF4, base f8758f182, 128 files). The writer accepted all three blockers. The compile gate passed on Windows and no test has run. Sol rechecks the changes (P202/T06a/review/r2-task.md).
+- A reader compares its answer with the watcher's present report each time. A notice that still waits in AIRK's queue can leave an old `current` standing for at most one second.
+- `Kernel::refresh_receipt` now takes the job, the attempt and the publication. T08 must use all three.
+
+Limits accepted for 1.10:
+- On a file system that reports no file identity, a refresh that the user asks for fails, because AIRK cannot prove that the folder stayed the same.
+- When the registry has discarded the row of a finished job, the comparison uses only the job and the publication.
