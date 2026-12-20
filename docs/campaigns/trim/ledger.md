@@ -1404,3 +1404,28 @@ The coordinator applied phase-repair.patch at 9d702edba. All 55 manifest blobs m
 - groups hold folders, repositories and subtrees, not single files.
 
 These follow the approved design and Decisions 176 to 180. They will be recorded as one decision when the revised proposal is accepted. The contract writer is revising it and writing the first shared source step, S0 (ctx_5feead7f6093). T06a, freshness and refresh, started at the same time (ctx_32ac4882ef26, trim-t06a-freshness).
+
+**1.9.201 installed checkpoint.** The signed installer was built from b6004f4c4 (37,529,720 bytes, SHA-256 941c64eb…fbe23, D:\airkinstallers\Windows\1.9.201) and replaced 1.9.13 on this machine. The service is healthy. The receipt is C201/lead/installed-receipt.md 4B2C015C…32F0. Its results are the worker's report; the coordinator verified the installer and receipt hashes only.
+
+Passed: fresh storage with the old data unchanged, indexing, code and workbook citations, agent-read refusals, stop, start and restart, repeat install, and the portable ZIP. Not run: interruption of a real setup, because no supported scripted method exists, and the guarded integrated suite, which belongs to T17. `check-service-install.py` stopped at the agent read that Trim refuses, so its upgrade, rollback and uninstall steps did not run.
+
+The installed checkpoint is not clean. The fixes go into the T06 to T11 phase and its installer, and 1.9.201 is not rebuilt:
+
+| Finding | Owner |
+| --- | --- |
+| The 1.9.x sign-in task stays registered but cannot start AIRK after the upgrade | T06s |
+| `airk doctor` reports a failed shortcut check on a correct shortcut | T06f |
+| Installed searches take a median of 643 ms against a target of 150 ms; 117 ms without installation discovery | T06f |
+| `check-service-install.py` and one portable command in docs/cli.md need updating | T06f |
+| An omitted PDF is not reported at approval or in diagnostics | T06b |
+| A new folder queues a retired `model_setup` job that fails | T06b, which removes the retired job kinds |
+| Doctor's JSON lacks the location, shortcut and storage | T08 |
+| MCP instructions describe reads that this build refuses | T15 |
+
+The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.15, each with sign-in startup on.
+
+**T10 review: CORRECT** (P202/T10/review/review.md 7CD7F4F5…75B5). Five blockers: hidden header text can be disclosed, partial evidence can produce a false single match, candidates are built before the page limit applies, the continuation omits the index selector, and the version 1 reply is still accepted. The writer is correcting them and four smaller items (ctx_6f30034eb6a1). T08 takes the rendering of version 2 replies.
+
+**P202 contract r1 and S0 review: CORRECT on both** (P202/contract/review/r1-review.md E880C4FA…A643). The coordinator accepted R1 to R6 and sent correction r2 (ctx_f515c74b1720). Batch reads use a stateless read context that the service checks for each line.
+
+**T06s started** (ctx_f58f49e863df, trim-t06s-setup). The r1 review found that setup would drain a running 1.9.201 with the candidate's control protocol, which 1.9.201 refuses. T06s owns `airk-state/3`, the drain through the recorded protocol, and the sign-in choice across a replacement. It lands before T06b and T07. T06b keeps registry schema 14. **T06f started** as the next task of the C201 writer (ctx_89853e0fe018).
