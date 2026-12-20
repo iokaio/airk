@@ -1442,3 +1442,12 @@ The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.
 - Interleaving a large first scan with other folders is deferred.
 
 **T06w started** (ctx_370cf23eade4, trim-t06w-watcher). It replaces the notify backend on Windows with a small AIRK adapter that reports lost notices and failed watches. It adds no dependency and lands after T06a.
+**T06s frozen** (t06s.patch 2F09162C…7DBE, 30 files, on d52b74baf). The Windows compile gate passed. Its tests have not run, and its Linux and macOS code has not been compiled. Sol is reviewing it (ctx_7d145545dbbd). This machine still has the dead 1.9.13 sign-in task, which the next installer cannot see; remove it before testing that installer.
+
+**P202 contract r3 and S0 r3 frozen** (proposal-r3.md 74CA8971…FBC1; s0-r3.patch 9FEF4E1F…A558). Sol is rechecking the three corrections (ctx_98842e488f50). Two coordinator rulings settle shared pieces:
+- T06a writes the one function that reads a folder's native identity, and T06c builds `RootWitness` from it.
+- The repository roster is one resource per source root, `repository-boundaries/<source root ID>`. T06b writes it and T06c reads it.
+
+**T06b part 1 started** in the contract writer's session (ctx_52f41cd8c250): repository discovery and the report of omitted formats. Part 2 publishes both and waits for T06a.
+
+**T10 r1 recheck: CORRECT** (P202/T10/review/r1-review.md 0ED6EC2F…E3C5). Five blockers remain, and the writer is correcting them (ctx_9ba7f7681f00). Rulings: a formula that contains the text of a hidden header is withheld whole; a continuation stays stateless without authentication, because each page is admitted again, but a changed index selector must be refused on the real transport.
