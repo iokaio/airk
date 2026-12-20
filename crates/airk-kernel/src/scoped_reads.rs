@@ -962,6 +962,12 @@ impl Kernel {
         }
         Ok(())
     }
+    /// The source roots that this session's authority names.
+    pub(crate) fn scoped_sources(&self) -> Option<&[SourceDescriptor]> {
+        self.read_scope
+            .as_ref()
+            .map(|scope| scope.authority.sources())
+    }
     /// The catalog identity of the folder this scoped session reads.
     pub(crate) fn scoped_index_id(&self) -> Option<IndexId> {
         self.read_scope

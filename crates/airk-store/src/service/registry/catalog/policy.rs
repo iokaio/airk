@@ -8,7 +8,8 @@ use airk_core::{
     catalog_source_change::SourceChangeBusy,
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, MAX_SOURCE_ROOTS, encoded_size},
-    service::{JobKind, JobOutcome, JobState, RequestKey},
+    scoped_reads::SourceDescriptor,
+    service::{JobKind, JobOutcome, JobState, ProjectBinding, RequestKey},
     service_configuration::{ConfigurationWork, ProjectConfiguration},
     source_policy::{MAX_POLICY_BYTES, PolicyChange, SourcePolicy, SourceRoot},
 };
@@ -551,6 +552,33 @@ impl ServiceRegistry {
         Ok(self
             .catalog_policy_status(id)?
             .map(|snapshot| snapshot.policy))
+    }
+    /// The source roots of the index behind this registration, from one read.
+    /// Empty without a catalog index, and while its folders are being changed.
+    pub fn catalog_index_sources(&self, binding: ProjectBinding) -> Result<Vec<SourceDescriptor>> {
+        let read = self.read_transaction()?;
+        super::validate_existing(&read)?;
+        let sources = {
+            let mut statement = read.prepare("SELECT s.id,s.canonical_path FROM index_sources s JOIN index_definitions i ON i.id=s.index_id WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND i.tombstone=0 AND s.enabled=1 ORDER BY s.id LIMIT 18")?;
+            statement
+                .query_map([binding.to_string()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get(1)?))
+                })?
+                .map(|row| {
+                    let (id, original_root) = row?;
+                    Ok(SourceDescriptor {
+                        source_root_id: id.parse()?,
+                        original_root,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+        ensure!(
+            sources.len() <= MAX_SOURCE_ROOTS,
+            "index source roots exceed capacity"
+        );
+        read.commit()?;
+        Ok(sources)
     }
     /// Reconcile only the exact already accepted job. The caller does not supply
     /// a purported effect; native lease-checked result storage remains its owner.

@@ -190,6 +190,7 @@ fn r18_actual_setup_review_apply_receipt_and_unknown_preserve_public_evidence() 
         ControlResponse::CatalogIndexSetupDraft {
             draft,
             request_digest,
+            likely_omitted: Some(airk_core::index_omissions::LikelyOmissions::Unavailable {}),
         },
         ControlResponse::CatalogIndexSetupApplied {
             receipt: receipt.clone(),

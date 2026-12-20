@@ -259,6 +259,38 @@ test('index settings show each reported state and read it again after a change',
   });
 });
 
+test('an index page lists what the index leaves out, and shows no list when nothing is reported', edge, async t => {
+  const omissions = { files: 6, formats: [{ extension: 'pdf', files: 5, paths: ['policies/travel.pdf'] }, { extension: '', files: 1, paths: ['LICENSE.bin2'] }],
+    withheld_folders: ['vendor/lib'], truncated: true };
+  let reported = tool({ ...ready, omissions });
+  const answer = (operation, input) => {
+    switch (operation) {
+      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
+      case 'catalog.page': return { page: { namespace, revision: 7, continuation: null, items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+      case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
+      case 'indexes.status': return reported;
+      default: return {};
+    }
+  };
+  await withStatusPage(t, answer, async browser => {
+    await openStatus(browser, READY, 'ready-index');
+    const panel = "[...document.querySelectorAll('[data-field=\"left-out\"]')].find(node => node.checkVisibility())";
+    await until(browser, `!!(${panel})`, 'the list of files left out');
+    assert.deepEqual(await browser.evaluate(`[...(${panel}).querySelectorAll('p, li')].map(node => node.textContent)`), [
+      '6 files have formats that AIRK cannot read as text.',
+      '.pdf: 5 files, such as policies/travel.pdf',
+      'Other files: 1 file, LICENSE.bin2',
+      'AIRK could not read the ignore rules of these folders, so it left them out:',
+      'vendor/lib',
+      'More is left out than this list shows.',
+    ]);
+    assert.equal(await browser.evaluate(`(${panel}).textContent.includes('{')`), false);
+    reported = tool(ready);
+    await clickButton(browser, 'Refresh', '.page-head button, header button');
+    await until(browser, `!(${panel})`, 'a page without the list');
+  });
+});
+
 test('a folder added a moment ago reads as indexing until its first index is ready', edge, async t => {
   const project = '5c'.repeat(32);
   let step = 'waiting';

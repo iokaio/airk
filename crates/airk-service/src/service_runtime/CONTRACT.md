@@ -285,6 +285,33 @@ settle a resolver error when it contains the validated completion receipt.
 receipt is absent and resolution fails, the response remains
 `SourceChangeResolutionOutcomeUnknown` and carries any saved observation.
 
+## Likely omissions in a setup draft
+
+A successful `catalog.index_setup_draft` reply gains `likely_omitted` after the
+catalog has produced the draft, in `setup_preview::attach`. Only a caller who may
+create the draft receives it. It counts the files of the draft's own folders that
+indexing will probably leave out, judged from their names with the scan's own
+admission rules, so that nothing the folders' rules exclude is walked, counted or
+named. It holds counts per extension, no path, most files first and then by
+extension. `review_digest` does not cover it.
+
+Each folder is walked only under the canonical path that the draft reviewed
+(`repository_discovery::preview_exact`). A path that now resolves elsewhere,
+under the spelling rule of registered roots, is refused, and so is a folder
+whose native identity differs after the walk from before it. A refused folder
+contributes nothing: the count is `partial` if another folder contributed and
+`unavailable` if none did.
+
+The walk never fails or delays the draft beyond its limits: an entry-loop budget
+of 2.5 seconds for all folders together, counted from the start of the first,
+100,000 entries per folder, and a wait of at most 3 seconds for the reply, which
+bounds the walk, folder resolution included. At most two walks run at once; a
+third draft reports `unavailable` at once. A walk that nobody waits for any
+longer stops at its next entry. A limit gives `partial`, and a walk that cannot
+run gives `unavailable`.
+The value is optional and additive. Every other reply is unchanged. Tests:
+`service_runtime::setup_preview::tests` and `airk_kernel::setup_preview::tests`.
+
 ## Focused checks
 
 ```console

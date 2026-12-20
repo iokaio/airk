@@ -616,3 +616,147 @@ fn a_stopped_adapter_ends_the_watcher() -> Result<()> {
     }
     Ok(())
 }
+
+/// What one delivery changes: whether the folder counted a change, and how many
+/// scans it asked for until it settled.
+fn asks(bench: &mut Bench, deliver: impl FnOnce(&Bench) -> Result<()>) -> Result<(bool, usize)> {
+    let (changes, requests) = (bench.state().changes, bench.requests.len());
+    deliver(bench)?;
+    let counted = bench.turn()?.changes > changes;
+    bench.settle()?;
+    Ok((counted, bench.requests.len() - requests))
+}
+
+/// A `.git` entry decides which repository a folder belongs to. Each kind of
+/// change to it asks for one full scan, which needs no path, and the walk never
+/// watches anything inside `.git`.
+#[test]
+fn a_git_marker_that_appears_changes_or_goes_asks_for_a_full_scan() -> Result<()> {
+    let mut bench = Bench::new()?;
+    let epoch = bench.settle()?;
+    let marker = bench.root.join("nested/.git");
+
+    fs::create_dir(&marker)?;
+    fs::write(marker.join("HEAD"), b"ref: refs/heads/main\n")?;
+    assert_eq!(
+        asks(&mut bench, |bench| bench.move_notice(&marker))?,
+        (true, 1)
+    );
+    assert!(!bench.watcher.watched.contains(&marker));
+    assert_eq!(bench.settle()?, epoch, "nothing that is watched was lost");
+
+    // A directory replaced by a marker file, as a new worktree does.
+    fs::remove_dir_all(&marker)?;
+    fs::write(&marker, b"gitdir: ../../elsewhere\n")?;
+    let replaced = asks(&mut bench, |bench| {
+        bench.move_notice(&marker)?;
+        bench.move_notice(&marker)
+    })?;
+    assert_eq!(replaced, (true, 1));
+
+    fs::write(&marker, b"gitdir: ../../another\n")?;
+    assert_eq!(asks(&mut bench, |bench| bench.notice(&marker))?, (true, 1));
+
+    fs::remove_file(&marker)?;
+    assert_eq!(
+        asks(&mut bench, |bench| bench.move_notice(&marker))?,
+        (true, 1)
+    );
+    assert_eq!(bench.settle()?, epoch);
+    Ok(())
+}
+
+/// Every Git command touches its own directory, and `HEAD` or `commondir`
+/// lies inside it, where nothing is watched. Neither starts anything. They wait
+/// for the periodic full scan.
+#[test]
+fn a_git_command_that_only_touches_its_directory_starts_nothing() -> Result<()> {
+    let mut bench = Bench::new()?;
+    for folder in [bench.root.clone(), bench.root.join("nested")] {
+        fs::create_dir(folder.join(".git"))?;
+        fs::write(folder.join(".git/HEAD"), b"ref: refs/heads/main\n")?;
+        fs::write(folder.join(".git/commondir"), b"../main\n")?;
+    }
+    let epoch = bench.settle()?;
+    for folder in [bench.root.clone(), bench.root.join("nested")] {
+        let git = folder.join(".git");
+        assert!(!bench.watcher.watched.contains(&git));
+        fs::write(git.join("HEAD"), b"ref: refs/heads/other\n")?;
+        assert_eq!(asks(&mut bench, |bench| bench.notice(&git))?, (false, 0));
+    }
+    assert_eq!(bench.settle()?, epoch);
+    Ok(())
+}
+
+/// The planner never lists a branch whose own ignore rules are unavailable, so
+/// removing its marker is not reported. The next periodic walk finds the
+/// branch, as the next periodic full scan indexes it.
+#[test]
+fn removing_the_marker_of_a_withheld_branch_waits_for_the_periodic_walk() -> Result<()> {
+    use airk_core::{
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, DenyId, IndexId, PathScope, SourceRootId},
+        source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
+    };
+    let mut bench = Bench::new()?;
+    let nested = bench.root.join("nested");
+    fs::write(nested.join(".git"), b"gitdir: ../../elsewhere\n")?;
+    let root = bench.root.to_str().context("UTF-8 fixture")?;
+    let data = bench.base.join("data");
+    let registration = ProjectRegistration::new(
+        root.into(),
+        data.to_str().context("UTF-8 fixture")?.into(),
+        "source".into(),
+    )?;
+    let id = SourceRootId::from_identity(Incarnation::from_bytes([1; 16]));
+    let policy = SourcePolicy {
+        schema: POLICY_SCHEMA.into(),
+        index_id: IndexId::from_identity(Incarnation::from_bytes([2; 16])),
+        owner_binding: registration.binding,
+        namespace: "collections-1.4".into(),
+        collection: "source".into(),
+        epoch: CatalogRevision::INITIAL,
+        roots: vec![SourceRoot {
+            id,
+            canonical_path: root.into(),
+            aliases: vec![],
+            owner: true,
+        }],
+        positive_includes: None,
+        denies: vec![DenyRule {
+            source_root_id: id,
+            kind: PathScope::Subtree,
+            path: "private".into(),
+            rule_id: DenyId::from_identity(Incarnation::from_bytes([3; 16])),
+            reason: DenyReason::Trim,
+            created_epoch: CatalogRevision::INITIAL,
+        }],
+    };
+    // Before the first walk, so that nothing was registered without it.
+    bench.watcher.install(Binding {
+        source_policy: Some(policy),
+        registration,
+        epoch: 2,
+        configuration_observed: true,
+        additional_roots: vec![],
+    })?;
+    bench.settle()?;
+    assert!(!bench.watcher.watched.contains(&nested));
+    let (before, requests) = (bench.state().changes, bench.requests.len());
+
+    fs::remove_file(nested.join(".git"))?;
+    // Fewer turns than the ten seconds between walks.
+    for _ in 0..8 {
+        bench.turn()?;
+    }
+    assert_eq!(bench.state().changes, before);
+    assert_eq!(bench.requests.len(), requests, "nothing starts at once");
+    for _ in 0..400 {
+        if bench.watcher.watched.contains(&nested) {
+            break;
+        }
+        bench.turn()?;
+    }
+    assert!(bench.watcher.watched.contains(&nested));
+    Ok(())
+}

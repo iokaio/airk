@@ -124,7 +124,7 @@ impl Kernel {
             index_id: self.scoped_index_id(),
             now_unix_ms: unix_ms(),
             publication: publication.or(selected),
-            sources: Some(crate::current::indexing::source_binding_identity(
+            sources: Some(airk_store::current::collection::source_binding_identity(
                 &roots,
                 self.source_policy_digest()?,
             )),

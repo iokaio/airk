@@ -152,11 +152,15 @@ that cannot be compared with the source policy ends the scan. It never looks lik
 an excluded or an empty root.
 
 A change inside `.git` produces no watch event. It waits for the next periodic
-full scan, and so does the repository label that depends on it. When the stored
-roster is published, a full scan must also follow at once when a `.git` entry is
-created, removed or renamed in a watched folder, or when a `.git` file changes. A
-plain modification of a `.git` directory must not start one, because every Git
-command causes one. No watch is placed inside `.git`.
+full scan, and so does the repository label that depends on it, for example a
+changed `HEAD` or `commondir`. A full scan follows at once when a `.git` entry
+is created, removed or renamed in a watched folder, or when a `.git` file
+changes. Such an event counts as a change, so the folder is not `current` until
+that scan has run. It never becomes a path hint or evidence. A plain
+modification of a `.git` directory starts nothing, because every Git command
+causes one. No watch is placed inside `.git`. The kernel's `source_watch`
+decides this (`marked_folder`), and the tests are in
+`source_watch::continuity_tests`.
 
 ### A branch whose own rules are unavailable
 
@@ -177,9 +181,11 @@ are unaffected. Every user of the matcher treats the branch alike:
   therefore not seen either, and the branch returns with the next periodic full
   scan.
 - Coverage counts it once under `excluded` and keeps `scan_complete`, so a rebuild
-  is not blocked. The count does not name the branch. When the stored roster is
-  published, every reply that shows coverage must also name the withheld branches
-  from that roster, within the caller's authority.
+  is not blocked. The count does not name the branch. The index status and the
+  diagnostics name the withheld branches from the stored roster under
+  `omissions.withheld_folders`, for a caller who may read the whole folder. No
+  user-facing reply carries the coverage report itself; a rebuild uses it
+  internally.
 - The change witness stops at the branch, also when the write folder is the branch
   or lies below it. It records one unchecked branch under `unreadable`, and lists
   nothing in it. As after any unread entry, a new file anywhere in the write folder
@@ -209,7 +215,10 @@ count for each extension and a bounded sample of relative paths. The bounds are
   named `notes.doc` is counted here and may still be indexed. Pictures, archives
   and other binary files appear after the first scan. When a bound ends the walk,
   the counts cover only the part walked, and there are no boundaries. It fails
-  where a scan's discovery would fail.
+  where a scan's discovery would fail. `preview_exact` also fails unless the
+  given canonical path still resolves to itself, under the spelling rule of
+  registered roots, and the folder's native identity is the same before and
+  after the walk.
 
 Each row belongs to the root that was walked, even when a folder in the primary
 root has the same name as another root's `@alias`. Each sampled path is in its

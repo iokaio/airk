@@ -137,6 +137,33 @@ Facts that must become visible together with a finished scan, such as
 repository boundaries, belong there. They commit in the same transaction as the
 record.
 
+**Repositories and omitted files.** A complete scan stores, per source root, the
+repositories it found and the files it omits by format (store `CONTRACT.md`,
+"Source examinations"). The scan reads the stored bodies before it starts and
+freezes the catalog's source roots together with its configuration and policy.
+The owning worker reads those roots with one registry call before each job and
+hands them over with `Kernel::observe_catalog_sources`. Separate fences keep
+them until the job publishes: beginning an Add or Remove and changing the
+permanent policy are refused while a job waits or runs; setup enables its rows in
+the transaction that schedules its first job; an Add or Remove enables its rows
+on the owning worker, before that worker's next job; and retirement drains the
+worker before it disables the sources and cancels their work. A root has an ID only where the catalog and the source policy
+agree on its exact path; a root without one stays never examined. A local
+collection has no catalog identity, so it stores nothing.
+
+The bodies are compared before the no-change shortcut. If only they differ, the
+scan still publishes once, with its reconciliation record, and keeps an imported
+analysis. An explicit refresh stages that publication like any other, so nothing
+is visible before its commit. A root that is no longer configured, or whose ID
+is no longer known, loses both resources in that publication.
+
+Status reports `omissions` only when the saved roots (`roots.json`) equal the
+published roots and a readable reconciliation record names exactly those roots
+under the current source policy (`Kernel::index_omissions`). Otherwise both
+status views omit the whole field, for example after a root is added or removed
+and before a scan publishes it, and the stored bodies stay for the next complete
+scan. Tests: `changes::tests::examinations`.
+
 ## Rebuilding a predecessor index
 
 Ordinary reads and writes refuse old formats with `index_old_format`. A

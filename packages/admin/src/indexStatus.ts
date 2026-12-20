@@ -11,6 +11,7 @@ import { oldIndexRefusal } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { statusSummary } from '../../vscode/src/explorerStatus';
 import { freshnessText } from '../../vscode/src/savedSourceObservation';
+import { leftOut, type LeftOut } from './omissions';
 
 export type IndexReadiness = 'ready' | 'indexing' | 'paused' | 'attention' | 'failed' | 'starting' | 'waiting_memory' | 'unavailable';
 
@@ -36,6 +37,8 @@ export type IndexStatusView = {
    * can be searched. Absent when no published index was observed.
    */
   freshness?: string;
+  /** Files and folders that the published index leaves out. Absent when the status lists none. */
+  leftOut?: LeftOut;
   retiredVectorInputs?: readonly string[];
   /** Whether reading again may give a different answer without any change. */
   retryable: boolean;
@@ -182,7 +185,8 @@ export function indexStatusView(reply: CallResult, progress?: CallResult): Index
       reason: 'The latest indexing attempt failed. Check Jobs and logs for this folder.' };
     return { ...shared, readiness: 'attention', retryable: false, reason: 'The index has no readable publication and no indexing work is reported.' };
   }
-  const dated = { ...shared, freshness: freshnessText(status.freshness) };
+  const omitted = leftOut(body.omissions);
+  const dated = { ...shared, freshness: freshnessText(status.freshness), ...(omitted ? { leftOut: omitted } : {}) };
   if (status.sourceUpdate === 'failed') {
     return { ...dated, readiness: 'attention', retryable: false, reason: 'The latest source update failed. The published snapshot is still readable.' };
   }

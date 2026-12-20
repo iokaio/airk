@@ -49,6 +49,8 @@ After a source job has succeeded, the service asks the watcher to close it. The 
 
 **Moved and removed directories.** A move can arrive as one notice with both names, as separate notices, or as an ordinary removal. Each form forgets the registrations of the directory and of everything below it, and the folder is walked again. A notice that names an unknown path in the short Windows form, such as `LONGNA~1`, counts as a possible gap.
 
+**`.git` entries.** Creating, removing or renaming a `.git` entry, or changing a `.git` file, decides which repository a folder belongs to, and it can bring ignore rules. The watcher counts such an event as a change and asks for one full scan of each folder that admits the marked directory. A plain modification of a `.git` directory, which every Git command causes, starts nothing. Nothing inside `.git` is watched, so a changed `HEAD` or `commondir` waits for the periodic full scan. The marker of a branch that is withheld because its own ignore rules are unavailable lies in an unwatched directory. Removing it starts nothing at once. The next periodic walk watches the branch, and the next full scan indexes it.
+
 **Renewal.** An overflow or a rescan event opens one new epoch and registers every directory again. Losses that the old registrations report during that renewal ask for a scan but not for another renewal.
 
 **A stopped adapter.** When the directory adapter reports that it has stopped, the watcher process ends with that error and the supervisor starts a new one. The new process has a new incarnation, so no earlier report or record supports `current`.

@@ -5,7 +5,10 @@
 //! batch is one `CurrentUpdater` publication, one SQLite transaction. The scan
 //! keeps each fresh extraction in memory with its batch; nothing is written
 //! per file. A file whose stored record is unchanged needs no work.
-use super::{CurrentUpdater, progress, update::PlainOptions, update::PlainPayloads};
+use super::{
+    CurrentUpdater, examination::examined_sources, progress, update::PlainOptions,
+    update::PlainPayloads,
+};
 use crate::Kernel;
 use airk_core::{
     Artifact,
@@ -663,19 +666,34 @@ impl Kernel {
     }
 
     /// Resources that describe the whole finished scan. They commit in the
-    /// final batch's transaction, with its reconciliation record.
+    /// final batch's transaction, with its reconciliation record. An imported
+    /// analysis stays while `examinations` are all that changed.
     fn final_resources(
         &self,
         writer: &WriterLock,
         reservation: &airk_store::quota::Reservation,
         scan_work: Option<&progress::ScanWork>,
+        keep_analysis: bool,
+        examinations: std::collections::BTreeMap<String, Option<Vec<u8>>>,
     ) -> Result<Vec<ResourceChange>> {
-        let mut resources = vec![ResourceChange {
-            key: "analysis".into(),
-            reference: None,
-        }];
+        let mut resources = Vec::new();
+        if !keep_analysis {
+            resources.push(ResourceChange {
+                key: "analysis".into(),
+                reference: None,
+            });
+        }
         if let Some(work) = scan_work {
             resources.push(work.resource_change(&self.store, writer, reservation)?);
+        }
+        for (key, body) in examinations {
+            let reference = body
+                .map(|body| {
+                    self.store
+                        .retain_current_resource_owned(writer, &body, reservation)
+                })
+                .transpose()?;
+            resources.push(ResourceChange { key, reference });
         }
         Ok(resources)
     }
@@ -764,6 +782,7 @@ impl Kernel {
             )
             .context(Stage("capture_reservation"))?;
         let configuration = self.current_configuration(&policy)?;
+        let catalog_sources = self.catalog_sources();
         let (applied, prior_scan_work) = match &read {
             Some(read) => (
                 read.collection_state()
@@ -776,6 +795,12 @@ impl Kernel {
         let checked_before = read
             .as_ref()
             .is_some_and(|read| !matches!(read.reconciliation(), Ok(None)));
+        let stored_examinations = read
+            .as_ref()
+            .map(PlainRead::stored_examinations)
+            .transpose()
+            .context(Stage("read_snapshot"))?
+            .unwrap_or_default();
         drop(read);
         let configuration_changed = applied
             .as_ref()
@@ -1078,7 +1103,7 @@ impl Kernel {
         // A path-scoped pass looked at its hinted paths only, so it never
         // vouches for the rest of the folder.
         let reconciled = (paths.is_none() && observation.complete).then(|| ReconciledScan {
-            sources: source_identity(&configuration),
+            sources: configuration.source_identity(),
             roots: scanned_roots,
             watch: request.watch,
             refresh: request.refresh,
@@ -1109,15 +1134,29 @@ impl Kernel {
             airk_ingest::semantic::validate_build_inputs(&self.root, manifest).is_err()
         });
         let recount = force_all && progressive.published_any;
+        // The earlier batches of this scan carry no examination, so what was
+        // stored before the scan is still stored now.
+        let examinations = match reconciled {
+            Some(_) => airk_store::current::source_examination::changes(
+                &stored_examinations,
+                &examined_sources(&observation, &catalog_sources, permanent_policy.as_deref()),
+            )?,
+            None => Default::default(),
+        };
         let mut proof = None;
-        if !changes.is_empty()
+        let republished = !changes.is_empty()
             || configuration_changed
             || analysis_expired
             || final_scan_work.is_some()
-            || recount
-        {
-            let resources =
-                self.final_resources(&writer, &reservation, final_scan_work.as_ref())?;
+            || recount;
+        if republished || !examinations.is_empty() {
+            let resources = self.final_resources(
+                &writer,
+                &reservation,
+                final_scan_work.as_ref(),
+                !republished,
+                examinations,
+            )?;
             let apply_stage = airk_core::stage_timing::scope("index.final_apply");
             let result = progressive
                 .publish(
@@ -1211,29 +1250,6 @@ impl Kernel {
             Err(_) => Ok(None),
         }
     }
-}
-
-/// Identity of the roots and source policy a scan covers. A folder whose saved
-/// sources differ from its last reconciliation needs another one.
-pub(crate) fn source_identity(
-    configuration: &CollectionConfiguration,
-) -> airk_core::identity::Sha256Digest {
-    source_binding_identity(&configuration.roots, configuration.source_policy_digest)
-}
-
-pub(crate) fn source_binding_identity(
-    roots: &std::collections::BTreeMap<String, String>,
-    policy: Option<airk_core::identity::Sha256Digest>,
-) -> airk_core::identity::Sha256Digest {
-    let mut fields = vec![policy.map_or_else(Vec::new, |digest| digest.as_bytes().to_vec())];
-    for (alias, root) in roots {
-        fields.push(alias.as_bytes().to_vec());
-        fields.push(root.as_bytes().to_vec());
-    }
-    airk_core::identity::framed_digest(
-        b"airk/reconciled-sources/1",
-        &fields.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-    )
 }
 
 /// Unique content (path, profile, size) that disappeared from one path and

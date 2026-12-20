@@ -140,9 +140,28 @@ in the same transaction as the publication they belong to:
 `CurrentRead::source_boundaries` and `CurrentRead::omitted_files` read the
 publication that the caller pinned. They return every examined root and apply
 no selection, so a caller checks its own authority before it shows a path.
-`source_examination.rs` owns the keys and the encoding. Indexing does not write
-these resources yet. Tests: `source_examinations_belong_to_the_pinned_publication`
-and `a_roster_holds_its_path_bound_exactly_and_not_one_byte_more`.
+`source_examination.rs` owns the keys and the encoding.
+
+- **Writer.** Only a publication that records a complete reconciliation, in
+  the same transaction, writes or deletes a key of either family. The plain
+  writer validates the key and the body and refuses both otherwise. A partial,
+  path-scoped or failed scan therefore leaves the previous resources in place.
+  `source_examination::changes` lists what a complete scan must write or delete
+  so that exactly its examined roots remain, and nothing when they already do.
+- **Readers.** A resource describes the sources of the reconciliation that
+  wrote it. When the publication's roots or source policy differ from those of
+  its stored reconciliation record, or that record cannot be read, every root
+  reads as never examined, so that a path the new rules exclude is never shown.
+  `PlainRead::stored_examinations` returns the raw bodies for the next scan to
+  compare, damaged ones included.
+- **Old journal store.** `resources::prepare` of the journal writer still
+  accepts only the fixed `KEYS`. Nothing outside store tests writes through it.
+
+Tests: `source_examinations_belong_to_the_pinned_publication`,
+`a_roster_holds_its_path_bound_exactly_and_not_one_byte_more`,
+`only_a_complete_check_changes_source_examinations`,
+`a_stored_examination_is_not_read_for_other_sources` and
+`a_complete_scan_writes_only_what_differs_and_deletes_what_is_gone`.
 
 ### Caller-bounded retained original bytes
 

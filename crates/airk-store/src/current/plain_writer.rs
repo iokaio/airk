@@ -702,6 +702,13 @@ fn prepare(
                 && resource.key != "embedding-cache",
             "plain publication resource key is reserved"
         );
+        if !super::resources::KEYS.contains(&resource.key.as_str()) {
+            super::source_examination::validate(&resource.key, resource.body.as_deref())?;
+            ensure!(
+                scan.is_some(),
+                "only a complete reconciliation changes source examinations"
+            );
+        }
         growth = growth.saturating_add(resource.body.as_ref().map_or(0, Vec::len) as u64);
         resources.push(ResourceChange {
             key: resource.key,

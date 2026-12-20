@@ -16,6 +16,7 @@ const MAX_LEXICAL_VALIDATION_BYTES: u64 = 256 * 1024 * 1024;
 mod update;
 pub use update::{CurrentUpdateResult, CurrentUpdateStage, CurrentUpdater};
 mod conditional;
+pub(crate) mod examination;
 pub(crate) mod indexing;
 mod metadata;
 #[cfg(test)]

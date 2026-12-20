@@ -4,7 +4,7 @@
 //!
 //! A `.git` marker is checked for its form only. Its target is never followed,
 //! kept, logged or returned. `source_scope/CONTRACT.md` owns the rules.
-use crate::policy_ignore::is_alias;
+use crate::{policy_ignore::is_alias, root_identity::RootIdentity};
 use airk_core::{
     index_catalog::relative_path,
     omitted_files::OmittedFiles,
@@ -304,14 +304,95 @@ pub fn preview(
     limits: PreviewLimits,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<SourcePreview> {
+    look(root, data_dir, source_policy, limits, checkpoint, false)
+}
+
+/// [`preview`] of a folder that was reviewed under its canonical path `root`.
+/// It refuses the folder unless `root` still resolves to itself, under the
+/// spelling rule of registered roots, and the folder keeps the same native
+/// identity from before the walk to after it. A redirected or replaced folder
+/// therefore never lends its count to the reviewed one.
+pub fn preview_exact(
+    root: &Path,
+    data_dir: &Path,
+    source_policy: Option<&SourcePolicy>,
+    limits: PreviewLimits,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<SourcePreview> {
+    look(root, data_dir, source_policy, limits, checkpoint, true)
+}
+
+/// Windows may add a verbatim prefix to either spelling; it names the same path.
+fn same_spelling(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        a == b
+            || a.to_str().zip(b.to_str()).is_some_and(|(a, b)| {
+                a.strip_prefix(r"\\?\").unwrap_or(a) == b.strip_prefix(r"\\?\").unwrap_or(b)
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn identity(root: &Path, reviewed: &Path) -> Result<RootIdentity> {
+    let identity = RootIdentity::of(root).context("read the source root identity")?;
+    ensure!(
+        same_spelling(Path::new(&identity.path), reviewed),
+        "source root no longer resolves to its reviewed path"
+    );
+    Ok(identity)
+}
+
+fn look(
+    reviewed: &Path,
+    data_dir: &Path,
+    source_policy: Option<&SourcePolicy>,
+    limits: PreviewLimits,
+    checkpoint: &dyn Fn() -> Result<()>,
+    exact: bool,
+) -> Result<SourcePreview> {
     checkpoint()?;
     if let Some(policy) = source_policy {
         policy.validate()?;
     }
-    let root = root.canonicalize().context("resolve source root")?;
+    let root = reviewed.canonicalize().context("resolve source root")?;
+    let before = if exact {
+        ensure!(
+            same_spelling(&root, reviewed),
+            "source root no longer resolves to its reviewed path"
+        );
+        Some(identity(&root, reviewed)?)
+    } else {
+        None
+    };
+    let seen = walk(&root, data_dir, source_policy, limits, checkpoint)?;
+    if let Some(before) = before {
+        ensure!(
+            before.same(&identity(&root, reviewed)?),
+            "source root changed during the walk"
+        );
+    }
+    Ok(seen)
+}
+
+fn walk(
+    root: &Path,
+    data_dir: &Path,
+    source_policy: Option<&SourcePolicy>,
+    limits: PreviewLimits,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<SourcePreview> {
+    let root = root.to_path_buf();
     crate::source_scope::require_source_root(&root)?;
     ensure!(root.is_dir(), "source root is not a directory");
-    let data_dir = data_dir.canonicalize().context("resolve index directory")?;
+    // Before the folder is approved, its index directory need not exist yet.
+    let data_dir = match data_dir.canonicalize() {
+        Err(error) if error.kind() == ErrorKind::NotFound => data_dir.to_path_buf(),
+        resolved => resolved.context("resolve index directory")?,
+    };
     let started = Instant::now();
     let examiner = Examiner::shared(&root);
     let mut result = SourcePreview {

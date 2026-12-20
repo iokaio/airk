@@ -273,7 +273,7 @@ impl CurrentUpdater<'_> {
         let mut plain = Vec::with_capacity(resources.len() + 1);
         for resource in resources {
             ensure!(
-                airk_store::current::resources::KEYS.contains(&resource.key.as_str())
+                airk_store::current::resources::is_known(&resource.key)
                     && keys.insert(resource.key.as_str()),
                 "unknown or duplicate current resource"
             );

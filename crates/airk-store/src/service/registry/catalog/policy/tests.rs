@@ -718,6 +718,63 @@ fn policy_snapshot_survives_reopen_and_disabled_roots_without_predecessor_shape_
 }
 
 #[test]
+fn the_source_roots_of_a_registration_are_its_live_enabled_ones() -> Result<()> {
+    let (temp, registry, request) = fixture()?;
+    let id = index(&request).to_string();
+    let source = temp.path().canonicalize()?.join("source");
+    let binding = registry.connection.query_row(
+        "SELECT legacy_binding FROM index_definitions",
+        [],
+        |row| row.get::<_, String>(0),
+    )?;
+    let binding: ProjectBinding = binding.parse()?;
+    let listed = |registry: &ServiceRegistry| -> Result<Vec<(String, String)>> {
+        Ok(registry
+            .catalog_index_sources(binding)?
+            .into_iter()
+            .map(|source| (source.source_root_id.to_string(), source.original_root))
+            .collect())
+    };
+    let owner = (
+        "src_05050505050505050505050505050505".to_owned(),
+        source.to_str().unwrap().to_owned(),
+    );
+    assert_eq!(listed(&registry)?, std::slice::from_ref(&owner));
+    assert!(
+        registry
+            .catalog_index_sources(Sha256Digest::from_bytes([1; 32]))?
+            .is_empty()
+    );
+
+    let added = "src_06060606060606060606060606060606";
+    let path = temp.path().join("added");
+    let path = path.to_str().unwrap();
+    registry.connection.execute(
+        "INSERT INTO index_sources VALUES(?1,?2,?3,0,1)",
+        params![added, id, path],
+    )?;
+    assert_eq!(
+        listed(&registry)?,
+        [owner.clone(), (added.to_owned(), path.to_owned())]
+    );
+    registry
+        .connection
+        .execute("UPDATE index_sources SET enabled=0 WHERE id=?1", [added])?;
+    assert_eq!(
+        listed(&registry)?,
+        [owner],
+        "a removed folder has no roster"
+    );
+
+    registry.connection.execute(
+        "UPDATE index_sources SET enabled=0 WHERE index_id=?1",
+        [&id],
+    )?;
+    assert_eq!(listed(&registry)?, []);
+    Ok(())
+}
+
+#[test]
 fn policy_completion_reserve_absorbs_reports_and_releases_only_after_physical_completion()
 -> Result<()> {
     let (_temp, mut registry, request) = fixture()?;

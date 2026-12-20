@@ -43,6 +43,12 @@ Within one extension host, coverage, indexing and pruning share a writer queue f
 
 The [native scheduler](../../architecture/native-scheduler.md) persists batches and serializes indexing per collection across hosts. Different project collections sharing a data root can index concurrently within the native execution slots and CPU/memory budgets. Editor notifications are coalesced in the editor before the batch reaches native scheduling; startup inventory reconciles notifications lost when the editor was closed.
 
+## What an index leaves out
+
+Each complete scan also records, for every folder of the index, the repositories it found and the files that indexing leaves out because of their format. The index status and the diagnostics report them under `omissions`, for a caller who may read the whole folder: the number of such files, the largest formats with a few example paths, the folders left out because their own ignore rules could not be read, and the folders that no complete scan has checked yet. A cut list says so with `truncated`. A file that the folder's own rules exclude is never counted or named. After the folders or their exclusions change, also once a change is saved and before any scan has published it, nothing is reported until the next complete scan. The Index page in Management shows the same facts under **Left out of this index**.
+
+Before a folder is added, the review in Management shows **Files likely left out**. These counts are judged from file names with the same rules, before any file is read, so a file that turns out to hold text is still indexed. The review waits at most three seconds for them and says when it could not look through everything. A folder that no longer leads to the reviewed location is left out of the counts.
+
 ## Delivery and checks
 
 Native tests exercise shared ignore rules, arbitrary UTF-8, SVG, unsupported PDFs, DOCX/PPTX/XLSX extraction failures, per-file exclusion, aggregate capacity, new/changed/deleted files, corrupt/root-mismatched caches, empty and bounded incomplete inventories, failed publication and generation invalidation. Extension tests exercise 999/1000 rounding, unsaved-buffer explanations, 100-event batching, edits during scans, closed/reopened storage bindings, repeated manual clicks, shared writer exclusion and explicit failure/retry behavior.

@@ -24,6 +24,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod examinations;
+
 struct Folder {
     _directory: tempfile::TempDir,
     root: PathBuf,

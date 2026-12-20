@@ -31,6 +31,7 @@ pub mod graph_storage;
 pub mod identity;
 pub mod index_catalog;
 pub mod index_freshness;
+pub mod index_omissions;
 pub mod legacy_adoption;
 pub mod lexical;
 pub mod location;

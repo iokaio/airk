@@ -168,6 +168,9 @@ impl Kernel {
         if let Some(source_policy) = source_policy {
             result["source_policy"] = source_policy;
         }
+        if let Some(omissions) = self.index_omissions(&read, &state.configuration.roots) {
+            result["omissions"] = serde_json::to_value(omissions)?;
+        }
         if let Some(legacy) = crate::legacy_adoption::current_observation(&self.store, &read)? {
             result["legacy_adoption"] = legacy.observation;
         }
@@ -355,6 +358,7 @@ impl Kernel {
             execution: self.execution_status()?,
             indexing: c.index_coverage(),
             freshness: self.read_freshness(Some(&read), None, None),
+            omissions: self.index_omissions(&read, &c.roots),
             retention: crate::maintenance::RetentionObservation {
                 policy: None,
                 last_maintenance: None,

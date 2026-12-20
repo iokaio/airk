@@ -54,7 +54,8 @@ function makeFixture({ projectA, projectB, index, namespace, source, serviceInst
         registration: { root: selection.primary_root, data_root: selection.data_root, collection: selection.collection, binding },
         sources: [{ canonical_path: selection.primary_root, aliases: [], owner: true }],
       } };
-      return { review, result: { status: 'catalog_index_setup_draft', draft } };
+      return { review, result: { status: 'catalog_index_setup_draft', draft,
+        likely_omitted: { state: 'partial', files: 4, formats: [{ extension: 'pdf', files: 3 }, { extension: '', files: 1 }] } } };
     }
     if (operation === 'catalog.index_setup_apply') return {
       request: { nonce: review, state: 'completed' }, result: { status: 'catalog_index_setup_applied', receipt: {
@@ -107,6 +108,10 @@ test('A3 Folder added opens its new project in VS Code Workbench', { skip: brows
     const user = person(browser);
     const button = name => '[...document.querySelectorAll("main button")].find(node => node.checkVisibility() && node.textContent === ' + JSON.stringify(name) + ')';
     await user.press(button('Review setup'));
+    const likely = 'document.querySelector("[data-field=likely-omitted]")';
+    await user.see(likely + '?.checkVisibility()');
+    assert.equal(await browser.evaluate(likely + '.textContent'),
+      'At least 4 files (3 .pdf, 1 other). This is judged from file names, so the number can change. AIRK did not look through everything.');
     await user.press(button('Add folder'));
     await user.see('document.querySelector(".airk-outcome-success")?.innerText.includes("New project B")');
     assert.equal(await browser.evaluate('opened'), projectA);

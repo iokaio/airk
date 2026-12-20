@@ -78,7 +78,28 @@ pub struct StoredConfiguration<M> {
     pub model: Option<M>,
 }
 
+/// Identity of the roots and source policy that a scan covers. A folder whose
+/// saved sources differ from its last reconciliation needs another one.
+pub fn source_binding_identity(
+    roots: &BTreeMap<String, String>,
+    policy: Option<Sha256Digest>,
+) -> Sha256Digest {
+    let mut fields = vec![policy.map_or_else(Vec::new, |digest| digest.as_bytes().to_vec())];
+    for (alias, root) in roots {
+        fields.push(alias.as_bytes().to_vec());
+        fields.push(root.as_bytes().to_vec());
+    }
+    airk_core::identity::framed_digest(
+        b"airk/reconciled-sources/1",
+        &fields.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    )
+}
+
 impl CollectionConfiguration {
+    /// Identity of the sources that this configuration covers.
+    pub fn source_identity(&self) -> Sha256Digest {
+        source_binding_identity(&self.roots, self.source_policy_digest)
+    }
     pub fn index_coverage(&self) -> airk_core::extraction::IndexCoverage {
         airk_core::extraction::IndexCoverage::with_retained_profile(
             self.index_detail,

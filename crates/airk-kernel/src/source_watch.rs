@@ -99,6 +99,29 @@ impl Binding {
         std::iter::once(self.registration.root.as_str())
             .chain(self.additional_roots.iter().map(String::as_str))
     }
+    /// Whether a change of this path can change what this folder indexes.
+    fn admits(&self, path: &Path, directory: bool) -> bool {
+        self.roots().any(|root| {
+            relevant(
+                path,
+                Path::new(root),
+                Path::new(&self.registration.data_root),
+            ) && self.source_policy.as_ref().is_none_or(|policy| {
+                path.strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .is_some_and(|relative| {
+                        airk_ingest::permanent_policy::allows_checked(
+                            policy,
+                            root,
+                            &relative.replace('\\', "/"),
+                            directory,
+                        )
+                        .unwrap_or(true)
+                    })
+            })
+        })
+    }
     fn weight(&self) -> Result<usize> {
         Ok(serde_json::to_vec(&(
             &self.registration,
@@ -123,6 +146,14 @@ pub struct ContinuityUpdate {
     pub project: ProjectBinding,
     pub epoch: u64,
     pub continuity: WatchContinuity,
+}
+/// The folder that this `.git` entry marks as a repository. The entry decides
+/// which repository the folder's files belong to, and it can bring ignore rules,
+/// so a scan has to look at that folder again. Nothing reads or watches the
+/// entry itself here.
+fn marked_folder(path: &Path) -> Option<&Path> {
+    let marker = comparison_path(path).file_name()? == ".git";
+    path.parent().filter(|_| marker)
 }
 /// An instant that makes the next plan due at once.
 fn long_ago(now: Instant) -> Instant {
@@ -599,6 +630,18 @@ impl SourceWatcher {
             if gone.contains(&comparison_path(&path)) {
                 continue;
             }
+            // No directory to watch, but a change that only a scan resolves.
+            if let Some(folder) = marked_folder(&path) {
+                self.changes += 1;
+                for project in self.projects_containing(folder) {
+                    let entry = self.entries.get_mut(&project).unwrap();
+                    if entry.binding.admits(folder, true) {
+                        Self::dirty(entry, now);
+                        entry.changes = self.changes;
+                    }
+                }
+                continue;
+            }
             // A short name does not say which registration it means.
             if cfg!(windows) && short_name(&path) {
                 self.overflow.store(true, Ordering::Release);
@@ -719,6 +762,12 @@ impl SourceWatcher {
                 // A directory's own timestamp repeats what its watch reports,
                 // or belongs to an ignored tree. It is no file change.
                 let directory = fs::symlink_metadata(&path).is_ok_and(|value| value.is_dir());
+                let marked = marked_folder(&path);
+                // Every Git command touches its own directory. One that appeared
+                // or went away has been taken up as a move.
+                if marked.is_some() && directory {
+                    continue;
+                }
                 let normalized = comparison_path(&path);
                 let projects = normalized
                     .ancestors()
@@ -729,26 +778,10 @@ impl SourceWatcher {
                     .collect::<BTreeSet<_>>();
                 for project in projects {
                     let entry = self.entries.get_mut(&project).unwrap();
-                    if entry.binding.roots().any(|root| {
-                        relevant(
-                            &path,
-                            Path::new(root),
-                            Path::new(&entry.binding.registration.data_root),
-                        ) && entry.binding.source_policy.as_ref().is_none_or(|policy| {
-                            path.strip_prefix(root)
-                                .ok()
-                                .and_then(Path::to_str)
-                                .is_some_and(|relative| {
-                                    airk_ingest::permanent_policy::allows_checked(
-                                        policy,
-                                        root,
-                                        &relative.replace('\\', "/"),
-                                        false,
-                                    )
-                                    .unwrap_or(true)
-                                })
-                        })
-                    }) {
+                    if entry
+                        .binding
+                        .admits(marked.unwrap_or(&path), marked.is_some())
+                    {
                         Self::dirty(entry, now);
                         if !directory {
                             entry.changes = self.changes;

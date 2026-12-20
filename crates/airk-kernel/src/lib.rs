@@ -56,6 +56,7 @@ pub mod service_projects;
 mod service_publication;
 pub mod service_resource_observations;
 pub mod service_resources;
+pub mod setup_preview;
 mod shared_models;
 pub mod source_observations;
 pub mod source_policy;
@@ -123,6 +124,7 @@ pub struct Kernel {
     retired_runtime_models: bool,
     service_selection: Option<Arc<airk_store::service::collection::Selection>>,
     service_freshness: Option<Arc<service_freshness::Cache>>,
+    catalog_sources: current::examination::CatalogSources,
     lexical_repair_timing: Arc<std::sync::Mutex<Option<LexicalRepairTiming>>>,
     lexical_audit:
         Arc<std::sync::Mutex<airk_store::service::collection::integrity::LexicalAuditCursor>>,
@@ -216,6 +218,9 @@ pub struct Status {
     pub execution: airk_core::execution::ExecutionPlan,
     pub indexing: airk_core::extraction::IndexCoverage,
     pub freshness: airk_core::index_freshness::FolderFreshness,
+    /// Absent until a complete scan has examined a source root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omissions: Option<airk_core::index_omissions::IndexOmissions>,
     pub retention: maintenance::RetentionObservation,
     pub publication: Option<airk_core::evidence::RevisionEnvelope>,
     pub discovery_readiness: airk_core::readiness::DiscoveryReadiness,
@@ -421,6 +426,7 @@ impl Kernel {
             service_selection: None,
             retired_runtime_models: false,
             service_freshness: None,
+            catalog_sources: Arc::new(std::sync::Mutex::new(Arc::new([]))),
             lexical_audit: Arc::default(),
             lexical_repair_timing: Arc::default(),
             native_owner: Arc::new(std::sync::Mutex::new(None)),
@@ -486,6 +492,7 @@ impl Kernel {
             service_selection: None,
             retired_runtime_models: false,
             service_freshness: None,
+            catalog_sources: Arc::new(std::sync::Mutex::new(Arc::new([]))),
             lexical_audit: Arc::default(),
             lexical_repair_timing: Arc::default(),
             native_owner: Arc::new(std::sync::Mutex::new(None)),

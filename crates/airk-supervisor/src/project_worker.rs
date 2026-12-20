@@ -993,6 +993,9 @@ pub(crate) async fn serve(
         Arc::new(move || watch.reading(project))
     })?
     .with_retired_runtime_models(&init.runtime);
+    if scopes_required {
+        kernel.observe_catalog_sources(registry.catalog_index_sources(init.project)?)?;
+    }
     let rebuild_control = init.runtime.clone();
     let rebuild_project = init.project;
     let rebuild = hooks.rebuild_observation;
@@ -1335,6 +1338,11 @@ pub(crate) async fn serve(
                                 .into_values()
                                 .collect::<Vec<_>>();
                             registry.record_watch_roots(&job_lease, &roots)?;
+                            if scopes_required {
+                                kernel.observe_catalog_sources(
+                                    registry.catalog_index_sources(identity.project)?,
+                                )?;
+                            }
                         }
                         if matches!(kind, JobKind::Inspect | JobKind::PlanInspect) {
                             airk_kernel::service_execution::progress_phase(

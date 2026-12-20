@@ -1519,6 +1519,255 @@ fn source_examinations_belong_to_the_pinned_publication() -> Result<()> {
     Ok(())
 }
 
+/// The real writer: both families commit with the check that covers them, and
+/// no other publication can write or delete them.
+#[test]
+fn only_a_complete_check_changes_source_examinations() -> Result<()> {
+    use super::plain_writer::{PlainPublication, PlainResource};
+    use airk_core::index_catalog::SourceRootId;
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([5; 16]),
+    };
+    initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let configuration = state(BTreeMap::new()).configuration;
+    let check = |completed_unix_ms| ReconciledScan {
+        sources: configuration.source_identity(),
+        ..complete_scan(completed_unix_ms)
+    };
+    let batch = |key: &str, body: Option<&str>| PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
+            key: key.into(),
+            body: body.map(|body| body.as_bytes().to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    };
+    const ROSTER: &str = "repository-boundaries/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+    const REPORT: &str = "omitted-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+    const FOUND: &str = r#"{"repositories":[{"path":"apps/payments","evidence":"git_directory"}]}"#;
+    const NOTHING: &str = r#"{"formats":[]}"#;
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let examined = || -> Result<(u64, Vec<SourceRootId>, Vec<SourceRootId>)> {
+        let read = store.current_read(&scope)?;
+        Ok((
+            read.token()?.sequence,
+            read.source_boundaries()?.into_keys().collect(),
+            read.omitted_files()?.into_keys().collect(),
+        ))
+    };
+    let created = examined()?.0;
+
+    for (case, refused) in [
+        ("no check", writer.publish(batch(ROSTER, Some(FOUND)))),
+        ("no check", writer.publish(batch(REPORT, Some(NOTHING)))),
+    ] {
+        let error = refused.expect_err(case);
+        assert!(error.to_string().contains("complete"), "{error:#}");
+    }
+    for (key, body) in [
+        // Each family reads only its own form, spelled its own way.
+        (ROSTER, NOTHING),
+        (REPORT, FOUND),
+        (ROSTER, r#"{ "repositories":[]}"#),
+        (
+            ROSTER,
+            r#"{"repositories":[{"path":"../up","evidence":"git_directory"}]}"#,
+        ),
+        ("repository-boundaries/", FOUND),
+        ("repository-boundaries/docs", FOUND),
+        (
+            "repository-boundaries/src_0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+            FOUND,
+        ),
+        (
+            "repository-boundaries/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a/x",
+            FOUND,
+        ),
+        ("something-else/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", FOUND),
+    ] {
+        assert!(
+            writer
+                .publish_reconciled(batch(key, Some(body)), check(1_000))
+                .is_err(),
+            "{key} {body}"
+        );
+    }
+    assert_eq!(
+        examined()?,
+        (created, vec![], vec![]),
+        "nothing was written"
+    );
+
+    let mut both = batch(ROSTER, Some(FOUND));
+    both.resources.push(PlainResource {
+        key: REPORT.into(),
+        body: Some(NOTHING.as_bytes().to_vec()),
+    });
+    writer.publish_reconciled(both, check(1_000))?;
+    assert_eq!(examined()?, (created + 1, vec![root], vec![root]));
+    assert_eq!(
+        store.plain_read()?.stored_examinations()?,
+        BTreeMap::from([
+            (REPORT.to_owned(), NOTHING.as_bytes().to_vec()),
+            (ROSTER.to_owned(), FOUND.as_bytes().to_vec()),
+        ])
+    );
+
+    assert!(writer.publish(batch(ROSTER, None)).is_err());
+    writer.publish(scan_work(b"a narrower pass"))?;
+    assert_eq!(examined()?, (created + 2, vec![root], vec![root]));
+    writer.publish_reconciled(batch(ROSTER, None), check(2_000))?;
+    assert_eq!(examined()?, (created + 3, vec![], vec![root]));
+    Ok(())
+}
+
+/// The sources can change before the next complete scan. Until then no stored
+/// path may be shown, because the new policy can exclude it.
+#[test]
+fn a_stored_examination_is_not_read_for_other_sources() -> Result<()> {
+    use super::plain_writer::{PlainPublication, PlainResource};
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([5; 16]),
+    };
+    initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let mut configuration = state(BTreeMap::new()).configuration;
+    configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
+    let publish = |body: &str, configuration| PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
+            key: "omitted-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a".into(),
+            body: Some(body.as_bytes().to_vec()),
+        }],
+        configuration,
+        recount: false,
+    };
+    let check = |configuration: &super::collection::CollectionConfiguration| ReconciledScan {
+        sources: configuration.source_identity(),
+        ..complete_scan(1_000)
+    };
+    let roots = || -> Result<usize> { Ok(store.current_read(&scope)?.omitted_files()?.len()) };
+    const ONE: &str = r#"{"formats":[{"extension":"pdf","files":1,"paths":["private/a.pdf"]}]}"#;
+    writer.publish_reconciled(publish(ONE, None), check(&configuration))?;
+    assert_eq!(roots()?, 1);
+
+    // A policy that is applied without a scan.
+    configuration.source_policy_digest = Some(Sha256Digest::from_bytes([7; 32]));
+    writer.publish(PlainPublication {
+        configuration: Some(&configuration),
+        ..scan_work(b"policy applied")
+    })?;
+    assert_eq!(roots()?, 0);
+    assert_eq!(
+        store.plain_read()?.stored_examinations()?.len(),
+        1,
+        "the next complete scan sees it and replaces or deletes it"
+    );
+    writer.record_reconciliation(check(&configuration))?;
+    assert_eq!(roots()?, 1, "a complete scan found it still true");
+
+    // So can the folders themselves.
+    configuration
+        .roots
+        .insert("docs".into(), "fixture-docs".into());
+    writer.publish(PlainPublication {
+        configuration: Some(&configuration),
+        ..scan_work(b"another folder")
+    })?;
+    assert_eq!(roots()?, 0);
+    writer.record_reconciliation(check(&configuration))?;
+    assert_eq!(roots()?, 1);
+
+    // A check that cannot be read vouches for nothing, and is no error.
+    rusqlite::Connection::open(store.directory().join("index.sqlite3"))?.execute(
+        "UPDATE meta SET value=?1 WHERE key='reconciliation'",
+        [&b"damaged"[..]],
+    )?;
+    assert_eq!(roots()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_complete_scan_writes_only_what_differs_and_deletes_what_is_gone() -> Result<()> {
+    use super::source_examination::{Examined, changes};
+    use airk_core::{
+        index_catalog::SourceRootId,
+        omitted_files::OmittedFiles,
+        repository_boundaries::{RepositoryBoundary, RepositoryEvidence, SourceBoundaries},
+    };
+    let kept = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let (none, omitted) = (SourceBoundaries::default(), OmittedFiles::default());
+    let one = SourceBoundaries {
+        repositories: vec![RepositoryBoundary {
+            path: "".into(),
+            evidence: RepositoryEvidence::GitMarkerFile,
+        }],
+        ..Default::default()
+    };
+    let examined = |boundaries| {
+        BTreeMap::from([(
+            kept,
+            Examined {
+                boundaries,
+                omitted: &omitted,
+            },
+        )])
+    };
+    let key = |family: &str, byte: &str| format!("{family}/src_{}", byte.repeat(16));
+    let body = |text: &str| Some(text.as_bytes().to_vec());
+
+    // The first empty result of a root is a fact of its own.
+    let first = changes(&BTreeMap::new(), &examined(&none))?;
+    assert_eq!(
+        first,
+        BTreeMap::from([
+            (key("omitted-files", "0a"), body(r#"{"formats":[]}"#)),
+            (
+                key("repository-boundaries", "0a"),
+                body(r#"{"repositories":[]}"#)
+            ),
+        ])
+    );
+    let mut stored = first
+        .into_iter()
+        .map(|(key, body)| (key, body.unwrap()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(changes(&stored, &examined(&none))?, BTreeMap::new());
+    assert_eq!(
+        changes(&stored, &examined(&one))?,
+        BTreeMap::from([(
+            key("repository-boundaries", "0a"),
+            body(r#"{"repositories":[{"path":"","evidence":"git_marker_file"}]}"#)
+        )])
+    );
+
+    // A root that is gone, and a body that is damaged.
+    stored.insert(key("omitted-files", "0b"), br#"{"formats":[]}"#.to_vec());
+    stored.insert(key("repository-boundaries", "0b"), b"{}".to_vec());
+    stored.insert(key("omitted-files", "0a"), b"damaged".to_vec());
+    assert_eq!(
+        changes(&stored, &examined(&none))?,
+        BTreeMap::from([
+            (key("omitted-files", "0a"), body(r#"{"formats":[]}"#)),
+            (key("omitted-files", "0b"), None),
+            (key("repository-boundaries", "0b"), None),
+        ])
+    );
+    Ok(())
+}
+
 /// 256 paths of 4,096 bytes are 1,048,576 bytes, which is the whole bound. The
 /// last path is a gap, so the bound covers both lists.
 #[test]

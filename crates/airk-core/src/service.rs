@@ -1139,6 +1139,11 @@ pub enum ControlResponse {
     CatalogIndexSetupDraft {
         draft: crate::catalog_setup::IndexSetupDraft,
         request_digest: Sha256Digest,
+        /// What indexing would probably leave out of the folders in this draft.
+        /// Judged from file names, so no digest covers it and nothing depends
+        /// on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        likely_omitted: Option<crate::index_omissions::LikelyOmissions>,
     },
     CatalogIndexSetupApplied {
         receipt: crate::catalog_setup::IndexSetupReceipt,

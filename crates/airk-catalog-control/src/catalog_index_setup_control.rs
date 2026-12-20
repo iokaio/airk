@@ -300,6 +300,7 @@ fn execute_inner(
                 crate::catalog_index_setup::review_in_registry(control, &request, registry)
                     .map_err(refused)?;
             ControlResponse::CatalogIndexSetupDraft {
+                likely_omitted: None,
                 request_digest: request.identity()?,
                 draft: IndexSetupDraft::new(
                     request,

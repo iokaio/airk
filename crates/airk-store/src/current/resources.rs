@@ -40,6 +40,12 @@ pub const KEYS: [&str; 8] = [
     "source-controls/1",
 ];
 
+/// A key that a publication may write or delete: one fixed key, or a source
+/// examination's key for one root.
+pub fn is_known(key: &str) -> bool {
+    KEYS.contains(&key) || super::source_examination::is_key(key)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceReference {

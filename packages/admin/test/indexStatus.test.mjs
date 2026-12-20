@@ -38,6 +38,16 @@ test('the index states have the labels the page shows', () => {
   });
 });
 
+test('a status that lists omissions carries them, and one without them adds nothing', () => {
+  assert.equal('leftOut' in indexStatusView(ok(published)), false);
+  const view = indexStatusView(ok({ ...published, omissions: { files: 2, formats: [{ extension: 'pdf', files: 2, paths: ['a.pdf'] }] } }));
+  assert.equal(view.readiness, 'ready');
+  assert.deepEqual(view.leftOut, {
+    formats: { summary: '2 files have formats that AIRK cannot read as text.', rows: ['.pdf: 2 files, such as a.pdf'] },
+    folders: [], notes: [],
+  });
+});
+
 test('a scoped memory wait keeps index facts unobserved and presents the native reason', () => {
   const message = 'Waiting for memory';
   const wait = ok({ index_state: 'unknown', files: null, publication: null,

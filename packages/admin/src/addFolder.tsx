@@ -14,6 +14,7 @@ import { Rec, rec, str, arr, describe, okResult, reviewIn, text, unknownIn, noRe
 import { useIndexStatuses, useKeptPages } from './catalogList';
 import { indexActivity } from './indexStatus';
 import { IndexingLine } from './indexPage';
+import { likelyLeftOut } from './omissions';
 import { FolderPath, MoreDetails } from './pageParts';
 import { PageVisible } from './pageVisibility';
 import type { WorkbenchEntry } from './projectsPage';
@@ -39,9 +40,10 @@ const UNDER_ADVANCED = ['index_setup_paths_overlap', 'index_setup_storage_occupi
 const refusalCode = (state: CallState) => state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : undefined;
 const unreadable = (code?: string) => code === 'folder_not_readable' || code?.startsWith('index_setup_path_') === true;
 
-function ReviewSummary({ request }: { request: Rec | null }): JSX.Element {
+function ReviewSummary({ request, likely }: { request: Rec | null; likely: unknown }): JSX.Element {
   const registration = rec(request?.registration);
   const folder = str(registration?.root), storage = str(registration?.data_root), name = str(request?.name) ?? 'this folder';
+  const omitted = likelyLeftOut(likely);
   const others = arr(request?.sources).map(rec).flatMap(source => {
     const path = str(source?.canonical_path);
     return path && source?.owner !== true ? [path] : [];
@@ -53,6 +55,7 @@ function ReviewSummary({ request }: { request: Rec | null }): JSX.Element {
       {storage && <><dt>Index storage</dt><dd><FolderPath value={readableFolderPath(storage)} /></dd></>}
       <dt>Watch for file changes</dt><dd>{request?.setup_watch === true ? 'On' : 'Off'}</dd>
       <dt>Project</dt><dd>A new project named {name}</dd>
+      {omitted !== null && <><dt>Files likely left out</dt><dd data-field="likely-omitted">{omitted}</dd></>}
     </dl>
     <p>Your original files stay in place.</p>
   </>;
@@ -95,7 +98,7 @@ type Ways = {
 };
 
 function ApplySetup(props: Ways & {
-  token: string; draft: Rec; onReviewAgain(): void;
+  token: string; draft: Rec; likelyOmitted: unknown; onReviewAgain(): void;
   onSend?(): void;
   /** Leave a request that is settled or can no longer be checked, so that the form is open the next time. */
   onLeave(): void;
@@ -129,7 +132,7 @@ function ApplySetup(props: Ways & {
   const back = { label: 'Back to Indexes and sources', run: uncertain && !absent && !uncheckable(receipt) ? props.onBack : props.onLeave };
   return <>
     {!sent && <Panel title={`Review ${name}`}>
-      <ReviewSummary request={request} />
+      <ReviewSummary request={request} likely={props.likelyOmitted} />
       <div class="actions">
         <button ref={add} type="button" disabled={apply.phase === 'pending'} onClick={() => {
           props.onSend?.();
@@ -377,7 +380,7 @@ export function SetupIndex(props: Ways & {
       more: blocked ? [{ label: 'Back to Indexes and sources', run: () => { setCancelled(true); props.onBack(); } }] : undefined,
     }} />}
     {result !== null && token === null && <p class="error" role="alert">AIRK could not prepare this folder. Check the folder and review again.</p>}
-    {reviewing && <ApplySetup key={token} token={token} draft={draftValue} onReviewAgain={review}
+    {reviewing && <ApplySetup key={token} token={token} draft={draftValue} likelyOmitted={result?.likely_omitted} onReviewAgain={review}
       onSend={props.keepSetupOnReconnect ? () => setSentToken(token) : undefined}
       onEdit={choose => { setSentToken(undefined); setCancelled(true); if (choose) setPicking('primary'); }}
       workbench={props.workbench} readIndexStatus={props.readIndexStatus} onAdded={props.onAdded} onOpenIndex={props.onOpenIndex}

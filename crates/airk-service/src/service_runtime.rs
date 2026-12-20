@@ -43,6 +43,7 @@ mod registration;
 mod resolve;
 mod scope_grant;
 mod scoped_logs;
+mod setup_preview;
 mod source_delivery;
 mod stop_budget;
 mod storage;
@@ -1436,7 +1437,10 @@ fn canonical_control(
             | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
-            method => state.management.request_guarded(method, effect_check).await,
+            method => {
+                let response = state.management.request_guarded(method, effect_check).await;
+                setup_preview::attach(response).await
+            }
         };
         if shutdown {
             state

@@ -14,6 +14,7 @@ import { IndexSettings, ReindexAction, SettingCheck, useWatchSetting } from './C
 import { indexActivity, indexStatusView, type IndexActivity } from './indexStatus';
 import { BackLink, FolderPath, LoadFailure, MoreDetails, PageHead, PageTabs } from './pageParts';
 import { PageVisible } from './pageVisibility';
+import type { LeftOut } from './omissions';
 import { OpenWorkbench, type WorkbenchEntry } from './projectsPage';
 import { Field, Outcome, Panel, Text, useCall, type CallState } from './render';
 import { ui, Rec, rec, str, num, arr, okResult, text, historicalReply, indexName, describe, aliasFor, sourceChangeReview, ReviewHint, ReceiptHint, useNavigationCustody, publishCustody, useGeneratedReceipt, ReviewedChange, fromPreview, fromDraft, previewOf } from './catalogChange';
@@ -780,6 +781,23 @@ function SourceTable({ sources, read, removeExclusion }: {
 export type IndexStatusTarget = IndexTarget & { namespace: string; revision: number; live: boolean };
 const TABS = [['overview', 'Overview'], ['sources', 'Sources'], ['settings', 'Settings']] as const;
 
+/** Files and folders that the published index does not contain. */
+function LeftOutPanel({ value }: { value: LeftOut }): JSX.Element {
+  return <Panel title="Left out of this index">
+    <div data-field="left-out">
+      {value.formats && <>
+        <p>{value.formats.summary}</p>
+        <ul class="airk-compact-list" aria-label="File formats left out">{value.formats.rows.map(row => <li key={row}>{row}</li>)}</ul>
+      </>}
+      {value.folders.length > 0 && <>
+        <p>AIRK could not read the ignore rules of these folders, so it left them out:</p>
+        <ul class="airk-compact-list" aria-label="Folders left out">{value.folders.map(folder => <li key={folder}>{folder}</li>)}</ul>
+      </>}
+      {value.notes.map(note => <p key={note} class="muted">{note}</p>)}
+    </div>
+  </Panel>;
+}
+
 export function IndexDetail(props: {
   id: string;
   namespace?: string | null;
@@ -906,6 +924,7 @@ export function IndexDetail(props: {
         {status?.reason && !status.reindexRequired && status.readiness !== 'indexing' &&
           <p class="need" data-field="reason"><Text value={status.reason} /></p>}
       </Panel>
+      {status?.leftOut && <LeftOutPanel value={status.leftOut} />}
       <details class="airk-technical-details" onToggle={event => setFollowing(event.currentTarget.open)}>
         <summary>Details</summary>
         {status?.retiredVectorInputs && status.retiredVectorInputs.length > 0 &&

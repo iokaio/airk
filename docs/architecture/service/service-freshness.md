@@ -46,7 +46,7 @@ A limited caller can still see that one bit change. When `current` turns into `u
 
 ## Evidence
 
-**The reconciliation record.** A complete scan stores one record with the index, in the transaction of its final batch. A scan that found nothing to publish stores it beside the unchanged publication. The record names the publication, the digest of the configured roots and source policy, the digest of the root directories' native identities, how the folder was watched when the job was dispatched (mode, configuration epoch and the watcher's report), the job and attempt that ran it, and two times for display. See the [index contract](../../../crates/airk-store/src/index/CONTRACT.md) and the [indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md).
+**The reconciliation record.** A complete scan stores one record with the index, in the transaction of its final batch. A scan that found nothing to publish stores it beside the unchanged publication. A scan whose files are unchanged but whose stored repositories or omitted files differ publishes once, with the record in that transaction. The record names the publication, the digest of the configured roots and source policy, the digest of the root directories' native identities, how the folder was watched when the job was dispatched (mode, configuration epoch and the watcher's report), the job and attempt that ran it, and two times for display. See the [index contract](../../../crates/airk-store/src/index/CONTRACT.md) and the [indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md).
 
 **Order, not time.** The watcher's report names the watcher incarnation, the configuration epoch, the gap epoch and the number of change notices taken up. The service captures it when it dispatches the job, before the scan reads its first directory. After the job has succeeded, the service asks the watcher to close it. The watcher answers once a turn has emptied its notice queue without an overflow. The folder is `current` only while the newest report has the same incarnation, configuration epoch, gap epoch and change count, and names that job as closed. A report from another epoch, including a cached one, supports nothing.
 
@@ -92,6 +92,7 @@ An explicit refresh of a folder that already has a completed check or a complete
 - A file system that has no file IDs cannot pass an explicit refresh, because its root directories cannot be identified.
 - With watching off, a file saved during a scan after its directory was read cannot be told apart from one saved later.
 - A repair of the search tables without a scan ends a folder's `current` state until the next full scan.
+- A change inside a `.git` directory, such as a new `HEAD`, produces no notice. The folder can stay `current` while a stored repository label is out of date, until the next periodic full scan. A created, removed or renamed `.git` entry, or a changed `.git` file, is a change like any other.
 
 ## Source work during semantic backlogs
 

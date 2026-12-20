@@ -239,6 +239,7 @@ async function build() {
         '../admin/src/indexStatus.ts',
         '../admin/src/jobsAndLogs.tsx',
         '../admin/src/logs.tsx',
+        '../admin/src/omissions.ts',
         '../admin/src/operations.ts',
         '../admin/src/pageParts.tsx',
         '../admin/src/pageVisibility.ts',

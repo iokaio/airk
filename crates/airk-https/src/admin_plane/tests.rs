@@ -2294,6 +2294,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             Some(ControlResponse::CatalogIndexSetupDraft {
                 draft: draft.clone(),
                 request_digest,
+                likely_omitted: None,
             }),
             Some(ControlResponse::Failure { code: code.into() }),
         ]);
@@ -2336,6 +2337,7 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         Some(ControlResponse::CatalogIndexSetupDraft {
             draft,
             request_digest,
+            likely_omitted: None,
         }),
         Some(ControlResponse::CatalogOutcomeUnknown {
             code: "catalog_index_setup_outcome_unknown".into(),
