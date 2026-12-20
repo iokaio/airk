@@ -327,3 +327,16 @@ The installed 1.9.201 test measured a median of 692 ms for a search, and 127 ms 
 - **Unchanged.** No cache is added, and no wire or persisted format changes. The VS Code extension keeps its own full check.
 
 T06f amends the three contracts that required the full check on every read: docs/split/contracts.md section 5.4, crates/airk-ipc/CONTRACT.md and crates/airkctl/src/contract/CONTRACT.md. The Sol review of T06f treats this as a security change.
+## Decision 185 · Shared read contract for T06 to T09 and T11
+
+**Recorded by the coordinator on 20 December 2026, within the approved design and Decisions 176 to 183.** The owner may revise it. The contract is docs/campaigns/trim/t06-t11-read-contract.md. Its change table lists every wire, digest and persisted change. Rows marked exact are decided now. The slice that owns a pending row adds the exact definition to that document before it lands.
+
+- **Storage.** Nothing carries over from 1.9.201. Managed storage becomes `airk-state/3` with fresh folders, the same program folder and the same install ID. Setup treats any other state identity as a replacement source that it reads only as metadata. The registry moves to schema 14 and accepts no other.
+- **Agent access.** New folders are off for agents until the owner turns them on. A folder that is off or not reviewed also stays withheld through an enabled parent folder. If AIRK cannot prove whether one folder contains another, it refuses.
+- **Nested checkouts.** When the ignore rules of a branch cannot be read, AIRK withholds that branch, reports it, and continues with siblings only while their own rules are trustworthy.
+- **Groups** hold folders, repositories and subtrees. Single files stay in index exclusions.
+- **One read path.** Every evidence read goes through one native executor with one permission check, which stays in force until the reply is written. A caller that loses access gets a plain refusal with no details. Later slices remove the older paths as their last callers move.
+- **Ranking** uses statistics from the selected evidence for every caller, so the owner and an agent see the same order.
+- **Pages and batches** are stateless. Their tokens bind the request, the selection and the publications. They are not authenticated and grant nothing, because each request is admitted again.
+- **Command line.** No hidden adapter accepts a retired command. T08 moves the live VS Code and script callers to `airk.cli/1`.
+- **Freshness.** `current` is a dated statement with no known outstanding change. A caller without authority for the whole folder gets only `current` with its date, or `unknown` with one reason.

@@ -1,0 +1,635 @@
+# Shared read contract for Trim T06 to T09 and T11
+
+**Status:** accepted on 20 December 2026 and recorded as Decision 185. It was written by Opus and reviewed by Sol in four rounds in the Trim Run (`P202/contract`). The last review (`r3-review.md`, SHA-256 `DCD7427D…9CB2`) accepted S0, and its exact replacement text is included here. The slice that owns a row marked pending adds the definition here before it lands.
+
+Base `b6004f4c4acb1defbacee7ddb80391bd72982e63`. Statements about current behavior come from reading the cited lines. Paths are under `crates/` unless they start with another top-level folder.
+
+## Consequences to keep in mind
+
+- A requested subtree inside a repository choice cannot be written as one S0 arm. Section 2 defines the effective arm that the digest binds.
+- T06c needs the token and the scope digest first, because its tree has pages. It therefore lands their code, and T07 takes it over.
+- The scope digest does not include withheld paths. It binds the revisions that determine them, so a token cannot be used to confirm a guessed path.
+
+## Summary
+
+- **No new crate, dependency or manifest change.** Shared types live in `airk-core`.
+- **S0 has landed.** It adds five closed Core modules and a test with hand-written cases. It changes no existing type, caller or generated contract.
+- **Landing order:** S0 and T10, then T06a and T06s, then T06b, T06c, T07, T08, T09a, T09b and T11. Several of these can be written at the same time.
+- **To record:** the rows of the change table that are marked exact, as one numbered decision. Each pending row is added when its owner freezes it. No owner question remains open.
+
+## 1. Folders, repositories and locations
+
+**S0:** `airk-core/src/location_selection.rs` and `repository_boundaries.rs`. Their documentation and the fixtures in `airk-core/tests/fixtures/read_contract/` are the contract.
+
+| Type | Meaning | Used by |
+|---|---|---|
+| `Location` | Index ID, source root ID and root-relative path. `""` is the root | T06b, T06c, T07, T09a, T11 |
+| `LocationMode`, `LocationArm`, `LocationSet` | A union of subtree and repository arms, less subtree exclusions, over stable IDs | T06c, T07, T09a, T11 |
+| `LocationSelector`, `LocationInclude`, `LocationRequest` | What a caller typed. `.` is the root, and `@alias/…` is below an extra root | T06c, T07, T08 |
+| `RepositoryBoundary`, `BoundaryGap`, `SourceBoundaries` | What discovery observed in one source root | T06b, T06c, T07, T09a |
+
+A folder is an index, so its identity is `IndexId`. An ordinary directory exists when a published file lies beneath it and needs no manifest.
+
+**Three kinds of uncertainty:**
+
+| Evidence | Representation | Effect on a repository choice |
+|---|---|---|
+| Root never examined | No `SourceBoundaries` | Refuse it in that root |
+| Uncertain branch | A `BoundaryGap` at its path | Stop that arm at the branch and report `repository_uncertain` |
+| A bound reached somewhere unknown | `unlocalized` | Refuse it in that root |
+
+Refuse a requested repository whose own boundary is uncertain. Subtree choices keep working, but they never recover withheld files.
+
+**T06b requirements:**
+
+- Probe `.git` at each eligible directory the walker reaches. Accept a plain directory holding a plain `HEAD`, or a file of at most 4,096 bytes with one valid `gitdir:` line. Check the form, then discard the target. Never follow, store, log or return it.
+- Record a gap even when the protected walker rejects a directory before yielding it. Today a `.git` file under index exclusions ends the scan (`airk-ingest/src/policy_ignore.rs:257-262`, `airk-ingest/src/lib.rs:1558-1565`), and the matcher keeps its failure for later paths (`policy_ignore.rs:223-241`). Withhold that branch and report `ignore_rules_unavailable`. Continue with siblings only while their own matcher is still trustworthy. Otherwise fail the scan as now.
+- Publish the roster with the final batch of a full scan, through the seams T06a leaves. A path-scoped update keeps the previous roster, and a `.git` change hint forces a full scan.
+- Report the files that indexing leaves out because of their format.
+
+**T06a owns native root identity capture and comparison.** Its single function obtains the canonical directory path, volume or device, file ID and creation time, with absence represented explicitly. T06a records and rechecks that identity for each full scan and binds it to the scan's publication. **T06c owns `RootWitness`.** It builds the digest from T06a's function at approval and live rechecks, and from T06a's publication-bound scan record when comparing the scan to the approval. T06c does not capture scan identities independently, implement a second identity function or edit scan files.
+
+**Folder tree.** T06c owns `LocationTreeRequest` and `LocationTreeReply` in `airk-core/src/location_tree.rs`, and one protected native method that carries them.
+
+- The request has an `EvidenceBase` (section 5), a `LocationRequest`, the parent, depth, repositories-only, limit, `limits` and continuation. The continuation is the token from section 5, with the operation name `locations`.
+- Each row has a `Location`, its kind, an indexed spelling that can be pasted back, and coverage. Load children on demand. The reply contains only the effective selection.
+- T06c serves only the reviewed protected one-folder tree, narrowed by repositories and subtrees. It adopts the existing guarded delivery writer in its first landing, and checks the frozen catalog, permanent source policy and publication authority through the write.
+- Unsupported group and multi-folder defaults return `selection_unavailable` without a broader read. No installer is built while that refusal exists.
+- T07 replaces that refusal with canonical group resolution and transfers the method to the shared executor. The tree stays its own method. No public agent route opens in this transition.
+
+## 2. Resolving a selection
+
+**Owner: T07**, in `airk-core/src/scoped_reads.rs` (compiled form) and `airk-kernel/src/location_resolution.rs` (resolution). The inputs are S0 types, so T06c and T07 meet only at two functions. T06c provides them:
+
+- a ready group as a `LocationSet`;
+- shared availability as denied `Location` subtrees, already projected through every registration and alias of the same directory.
+
+Resolution order:
+
+1. Resolve the base and any folder qualifier from identities the caller may use. `folder:` and `group:` settle a shared name.
+2. Freeze the catalog, policy and publication revisions.
+3. For an agent, subtract the availability denies from the base now. Everything after this step, including lookups and errors, sees only the effective base.
+4. Resolve each requested inclusion inside that base. An unqualified path is allowed when exactly one eligible member and root can hold it. Otherwise require a qualifier.
+5. Intersect each requested inclusion with each base inclusion, as described below. With no supplied list, use the base. A supplied list that resolves to nothing is refused.
+6. Subtract saved, requested and policy exclusions from the whole union.
+7. Remove a duplicate only when the two predicates are equivalent. Never merge two checkouts. Refuse a result larger than `MAX_SET_LOCATIONS`.
+
+**Effective arm.** S0's `LocationArm` is what a caller or a group says. It cannot hold an intersection, such as the subtree `src/api` inside a repository choice. The resolved form can. `EffectiveArm` is `{at, repository}`: the files below `at` and, when `repository` is a location, only those whose nearest detected repository is exactly that directory.
+
+| Arm | Effective form |
+|---|---|
+| Subtree at P | `at` = P, `repository` = null |
+| Repository at R | `at` = R, `repository` = R |
+| Intersection of two arms | The deeper `at`. The repository that either arm names. Empty when the two arms differ in index or source root, when neither `at` contains the other, or when they name two different repositories |
+
+Stops are not stored in the arm. They follow from `repository` and the boundaries of the publication that is read. Stops belong to one arm: for `--path apps --repo apps/payments-api`, a nested demo is outside the repository arm and inside the subtree arm, so it is included.
+
+**Private and public parts.** The compiled predicate, stops, policy exceptions and withheld branches never leave the service. `ReadStatus` is display data, produced by one native projection after the scope was enforced:
+
+- `selection` shows the authorized inclusions as requested, and the exclusions that the caller typed or may see in the group. The base named in `scope` still applies to them.
+- `scope` is `folder:<name>`, `group:<name>`, or `selection` when the base combines several. Nothing else decodes.
+- A gap that names a folder, path or count is emitted only when that fact is itself authorized for this caller. A protected read may name an unavailable member.
+- `restricted` means that `selection` describes the requested area and the answer used only the permitted part. It appears at most once and carries nothing. An agent learns no more than that.
+- A reply holds at most 256 gaps. A producer with more keeps the first ones in their declared order and adds `size_budget`. When one was due, it always keeps `restricted`.
+- Decoding is a structural check and grants nothing. The Rust producer validates what it constructs before delivery.
+
+**Enforcement points.** Compile the virtual-path and source-path predicates from the same selection. Replacing the path list is not enough:
+
+| Path | Current location | Requirement |
+|---|---|---|
+| Whole-scope shortcut | `airk-core/src/scoped_reads.rs:229-256` | False whenever a stop or exclusion exists |
+| Path check | `airk-store/src/current/read_scope.rs:94-102`, `:143-153`, `:375-394` | Applies to every filtered read |
+| Candidate list capped at 4,096 paths | `airk-kernel/src/current/search.rs:219-261` | Replace with a predicate applied while candidates are read |
+| Ranking statistics | `airk-store/src/current/lexical/ranked.rs:147-191` | Count chunks and matches in the selected evidence, for owners and agents |
+| Recent changes, query projection, index metadata | `airk-store/src/current/recent.rs:245-276`, `query_projection.rs:261-277`, `airk-kernel/src/scoped_reads.rs:638-665` | Same selection. A shortcut needs proof of unrestricted access at that publication |
+| Relationships | Kernel related and reference reads | Check both endpoints |
+| Delivery, caches and batch lines | `airk-catalog-control/src/catalog_authority.rs:154-169` | Recheck the same authority and policy revisions, also on a cached hit |
+
+**Failures.** The CLI exits 2 for what it can decide alone and 1 for what the service decides.
+
+| Code | When |
+|---|---|
+| `location_malformed` | The request does not decode. Exit 2 |
+| `scope_name_unknown`, `scope_name_ambiguous` | Existing codes for the base or a folder qualifier |
+| `location_folder_required` | More than one member or root could hold the path |
+| `location_not_found` | Nothing is published there in the effective base, including a requested exclusion |
+| `repository_not_found` | The directory exists and is not a detected repository |
+| `repository_unresolved` | The boundary evidence does not settle it |
+| `selection_empty` | Nothing is left after intersection and exclusions |
+| `group_review_required` | A rule needs review (section 3) |
+
+Outside the effective base, AIRK does not distinguish a hidden path from a missing one. For an agent, every service-decided row becomes the existing `scoped_read_unavailable`. A requested exclusion that matches nothing is refused, because a typing mistake would show material the caller meant to hide.
+
+## 3. Saved groups and stored state
+
+**Owners: T06c** for groups, in `airk-core/src/group_rules.rs` and the registry, and **T06s** for managed state and setup.
+
+### Groups
+
+A group keeps its `QueryProject` identity (`prj_`). Its membership scope, today a list of positive atoms (`airk-core/src/index_catalog.rs:311-329`), becomes a list of rules.
+
+| Rule field | Content |
+|---|---|
+| `id` | `rule_` and 32 hex characters. Stable while the rule's position and mode are unchanged |
+| `at` | A `Location` |
+| `mode` | `subtree`, `repository` or `exclude`. No exact files and no groups |
+| `reviewed_root` | The `RootWitness` the user reviewed |
+| `review` | Absent, or the reason the rule needs review |
+
+- Two reviewed operations, `create_group` and `set_group_rules`, carry the complete rule set and the expected scope revision. They replace `create_project`, `set_membership` and `remove_membership`, so one review can cover several folders. Rename, removal and workspace default keep their own reviewed operations.
+- Validate the whole set on every edit, including an edit that only changes exclusions: stable IDs, current witnesses, at least one inclusion and a nonempty result. Limit a group to 128 rules.
+- `scope_revision` is the group revision. Recording a review reason raises it.
+
+| Finding | Inclusion | Exclusion |
+|---|---|---|
+| Directory missing | Review: `location_missing` | Keep the rule, and apply it again when the directory returns |
+| Root replaced, or its witness cannot be checked | Review: `root_replaced` | Review: `root_replaced` |
+| Repository boundary gone | Review: `boundary_lost` | Not applicable |
+| Boundary uncertain | Review: `boundary_uncertain` | Not applicable |
+| Folder or root removed | Review: `folder_removed` | Review: `folder_removed` |
+
+The service writes the review reason when it publishes a full scan or changes the catalog. A read also checks and refuses, but never writes. **Only an authorized edit clears a reason.** A directory that reappears does not. Rules have no foreign key to folders or roots, so removing a folder cannot delete the evidence that a rule needs review.
+
+A group with any rule in review answers `group_review_required` to its owner, with rule IDs and reasons in list, preview and read. For an agent, a rule in a denied member is simply part of the anonymous `restricted` gap. It does not stop an otherwise valid mixed group.
+
+### Managed state `airk-state/3`
+
+**Owner: T06s**, under its own brief. It lands before T06c's registry schema 14 and before T07's protocol 3. Otherwise a .202 installer would point at the schema 13 store: today it treats `airk-state/2` as the current generation, retains its locations and reports `retain_trim` (`airk-service/src/setup_role/in_place.rs:78-84`, `:132-140`, `:388-393`).
+
+**General rule.** A verified managed record whose state identity differs from the current one is a replacement source, read only as metadata. A later build then changes one constant. Today's rule instead names `airk-state/1` and a patch below 201 (`in_place.rs:71-76`).
+
+- Keep the program path and install ID. Use storage below `trim/<install-id>/state-3/…`. The current suffix has no generation (`airk-service/src/setup_role/plan.rs:354-360`).
+- Use one classification everywhere: plan, prepare, verification, transaction, admission, recovery and finalization. The places that test it today are in `setup_role/{in_place,mod,transaction}.rs` and `airk-cli/src/role_admission.rs:400`, `:544`.
+- Preview the fresh data, state, cache and log roots. Refuse any overlap with sources or the old roots. Leave the old roots and sources untouched, and say that folders and agent availability need review again.
+- A repair or update within one generation keeps its roots and choices. A downgrade is still refused.
+
+**Stopping a running predecessor.** Setup sends `Health` and `Shutdown` with the candidate's own protocol number (`airk-service/src/setup_role/effects.rs:259-305`, `:326-365`). A running .201 compares that number first and answers `Incompatible` (`airk-service/src/service_runtime.rs:659-668`), so a protocol 3 candidate could not stop it.
+
+- Use the protocol recorded in the predecessor's verified installation record, `contracts.i1_protocol` (`airk-core/src/install_record/mod.rs:106`). Keep the exact user, image, instance and process-exit checks.
+- The exchange only checks health and shuts down. It never opens or migrates the old registry. Every other route still refuses an older protocol.
+- If the recorded protocol is missing or unsupported, or the drain cannot be proved, give the typed refusal and leave the predecessor installed and running.
+- Phase qualification replaces a **running** .201 (schema 13, `airk-state/2`, protocol 2) with the real .202 candidate. It also covers a stopped predecessor and a repair within one generation.
+
+**Registry, T06c.** It accepts only schema 14. Replace the `1..=13` guard (`airk-store/src/service/registry.rs:823-827`) and the promotion code. An older schema inside a current-generation root is a typed refusal with recovery guidance.
+
+### Terminal fixtures
+
+`fixtures/schema/airk-state-1-terminal` is compiled into live tests. T06c lists each assertion and gives it one of these outcomes:
+
+| What the assertion proves | Outcome |
+|---|---|
+| A fresh registry has the reviewed layout | Replace with hand-written schema 14 expectations, not output of the production SQL |
+| An old store is refused or replaced without being opened | Keep, with the captured bytes unchanged |
+| An old layout is accepted or upgraded | Remove, and record the reason |
+
+Remove `scripts/dev/derive_terminal_registry_schema.py` and the fixture entry in `scripts/container-inputs.json` only when nothing compiled or documented uses them.
+
+## 4. Index freshness
+
+**Owner: T06a**, in `airk-core/src/index_freshness.rs`. Blocker B2 governs, and S0 contains no freshness type. Other slices may rely on this:
+
+- Each folder has one state: `current`, `changes_detected`, `refreshing` or `unknown`. It comes with the time of the check, the last full reconciliation, a reason, and a count only when it was measured and may be shown.
+- `current` needs a completed full reconciliation bound to the exact publication read. A later check also needs unbroken native observation since then, with nothing pending. Anything unproven is `unknown`. A queued or paused job is not `refreshing`.
+- A successful full scan that changed nothing still records its check. Today that record is dropped (`airk-kernel/src/current/indexing.rs:827-833`).
+- T06a provides a native whole-folder refresh whose receipt proves the publication it produced.
+
+Freshness, search coverage and source verification are separate answers. Coverage is `CoverageState` and `CoverageGap` in S0. Verification stays on each citation with the existing `SourceCheckState` (`airk-core/src/verification.rs:583-593`).
+
+After T06a lands, T07 adds two fields to `ReadStatus`: `index_freshness`, which is the least certain state among the members, and `folders`, with T06a's report for each member. Neither may count or name anything outside the selection.
+
+## 5. Search, pages and the native read
+
+**Owner: T07.** S0 fixes the shared vocabulary in `result_page.rs` (`MatchMode`, `HitKind`, `ResultCategory`, `ResultFilters`, `ResultOrder`, `ResultTotal` and page sizes) and in `evidence_report.rs` (`ReadStatus`, `CoverageGap`, `EvidenceCitation`).
+
+### One typed read method
+
+T07 adds one request and two replies to the protected native pipe. T09a and T11 add operations to it later. `PROTOCOL_VERSION` goes from 2 to 3 in T07's landing, and version 3 stays unreleased until the phase is complete.
+
+`ControlMethod::EvidenceRead { request: Box<EvidenceReadRequest> }`. Every type is closed. The fields are in this order:
+
+| Field | Type | Rule |
+|---|---|---|
+| `base` | `EvidenceBase` | `{"kind":"named","name":…}` for one folder or group, by ID, name, `folder:<name>` or `group:<name>`. `{"kind":"workspace","path":…}` for an absolute path: its stored default, then the only folder that covers it. A stored default that is no longer valid is refused, never replaced. This is the closed caller selector that the tree and evidence requests share. It accepts only these two kinds |
+| `locations` | `LocationRequest` | S0. Absent means the whole base |
+| `operation` | `EvidenceOperation` | `{"op":…,"input":{…}}`, tagged beside its input. The input contains only operation selectors and decoded, normalized settings |
+| `limits` | `{time_ms, max_bytes}` | Each optional. The service fills an absent value from the operation's default and refuses one above its ceiling |
+| `continuation` | Optional text | Section "Continuation". This is its only place: no input contains one. An adapter for an older tool shape extracts its cursor once into this field |
+| `context` | Optional `ReadContext` | Section "Read context" |
+| `refresh` | Optional T06a receipt | The service validates it. Refused together with `continuation` or `context` |
+| `usage_client` | `ClientFamily` | As on `ToolsCall` |
+| `read_attempt` | `ReadAttemptBudget` | Required. It is the absolute monotonic deadline of this one call |
+
+| `op` | Input | Landing |
+|---|---|---|
+| `search`, `read` | `SearchRequest`, and the document or code request with T10's selectors | T07 |
+| `overview` | `ProfileRequest` | T09a |
+| `map`, `verify` | `ChangeMapRequest`, `VerifyRequest` | T11 |
+
+Each input type holds everything that changes the answer: query, match mode, kind, focus, filters, order and page limit, and where they apply the component, active path, brief, target or written change. Its owner records it when its slice freezes. An operation that is not built yet does not decode.
+
+**Replies**
+
+| Variant | Fields, in order |
+|---|---|
+| `ControlResponse::EvidenceRead { reply }` | `status` (`ReadStatus`), `result` (`{"op":…,"output":{…}}`, the same operation), `continuation` (optional), `context` (`ReadContext`) |
+| `ControlResponse::EvidenceReadFailed { error }` | `code`, `message`, `retryable`, `retry_after_ms` (optional), `details` (optional), `context` (optional) |
+
+`details` is one of `{"kind":"candidates","names":[…]}`, with at most 32 authorized names, `{"kind":"rules","rules":[{"id","review"}]}`, and `{"kind":"changed","what":…}` from "Read context". Codes are those of sections 2 and 5 and the existing service codes, such as `registry_busy`, `catalog_admission_pending` and `scoped_read_unavailable`, unchanged. Malformed input that gets past decoding is `location_malformed` or `invalid_arguments`. The service never turns an invalid value into a default.
+
+**What an error may carry.** Attach a `ReadContext` and detailed error metadata only while the caller remains authorized to see them at delivery. If access is lost after resolution, emit only `scoped_read_unavailable`, with no context, publication or member metadata, details or partial evidence. If a guarded write already started, stop under the existing writer semantics.
+
+**Transport**
+
+| Boundary | Rule |
+|---|---|
+| Request and response frame | 128 KiB and 4 MiB, the constants that `ToolsCall` uses (`airk-core/src/service.rs:925-952`) |
+| Response budget | The operation's native allowance and 10 seconds. The allowance is 5 seconds for `read` and 120 seconds plus 5 for the others, as today |
+| Native deadline | From `read_attempt`, in `native_deadline` (`airk-ipc/src/control.rs:197-220`) |
+| Checkpoint admission | Required, like every method not on the exempt list (`service_runtime/native_admin.rs:16-35`) |
+| Registry observation class | Not a registry observation. Add it beside `ToolsCall` in `airk-service/src/service_management.rs:1241` |
+| Console metadata relay | Refused with `console_method_not_reviewed`, beside `ToolsCall` (`airk-core/src/service.rs:601`) |
+| Session relay | Not listed, so `relay_rule` refuses it (`airkctl/src/cli/session.rs:897-929`) |
+| Loopback HTTP | No route. Evidence stays refused until T15 |
+
+T07 writes independent wire examples by hand for each base, each operation, both replies and each refusal in this table.
+
+### One executor for every adapter
+
+**Admission.** Only a direct CLI connection on the protected pipe may name a base, and it reads as the owner. Every other adapter enters the same executor in process with the authority it already holds: the window grant, the Admin grant, the project binding, the worker's member authority or the agent audience. That authority is a Rust argument and never a request field. The request can only narrow it.
+
+**Execution.** The executor resolves access, selection and publications before discovery. It applies one compiled predicate and one ranking, and produces one `ReadStatus`. It accepts no scope that an adapter compiled.
+
+**Delivery.** T07 builds the guarded delivery context for `EvidenceRead` exactly as for `ToolsCall` (`airk-service/src/service_runtime.rs:585-604`). The read attempt, cancellation, publication, policy and authority stay held through `policy_writer::write_response` (`:868-886`). Typed replies, replies in an old tool shape, cached replies and errors all use that writer.
+
+**Retirement.** `ToolsCall` and `ToolSelection::Open` keep their shape for live callers (`airk-core/src/service.rs:350-364`, `:789-801`). A surviving tool adapter only translates and has no execution of its own.
+
+| Landing | Converts or removes |
+|---|---|
+| T07 | Every continuing Find and Read adapter, in one landing: open, window, Admin, project, worker and per-member (`airk-frontend/src/combined_frontend/agent.rs:200`). It deletes the execution each one had |
+| T08 | The public CLI's evidence use of `ToolsCall`, as its live callers move to `airk.cli/1` |
+| T09a, second landing | The session map and its remaining callers |
+| T11 | The Related adapters, which move to the Map reader. It deletes the old execution |
+| T12 | Each private evidence adapter of Workbench, with its last consumer |
+| T13 | Each private evidence adapter of the editor, with its last consumer |
+| T15 | The public MCP and HTTP evidence adapters, aliases and dispatch arms, with the last consumer |
+
+Help and other live operations stay. A path that cannot meet this boundary at T07 is refused at once, not kept as a fallback.
+
+### Canonical encoding
+
+A digest is `framed_digest(domain, fields)` (`airk-core/src/identity.rs:156`). A JSON field is the compact UTF-8 `serde_json` encoding of the decoded, closed Core type:
+
+- Keys keep the declared order shown here.
+- Service defaults are filled in first, so an omitted default and the same explicit value encode equally.
+- In the types that this section defines, an absent value is written as `null` and an empty list as `[]`. S0 types use their own recorded encoding, which omits them.
+- Lists marked "sorted" are sorted by their Rust order. Other lists keep the caller's order.
+
+T06c lands this code, in `airk-core/src/read_scope.rs` (`EvidenceBase`, `ResolvedBase`, `EffectiveArm`, `EffectiveScope`, `MemberPublication`, scope digest) and `read_continuation.rs` (both token digests and the token), because its tree uses it first. T07 owns both files afterwards. `EvidenceBase` and `ResolvedBase` are declared and encoded separately.
+
+### Scope digest
+
+Domain `airk/read-scope/1`, one field: the JSON of `EffectiveScope`.
+
+| Key | Value |
+|---|---|
+| `audience` | `"owner"` or `"agent"` |
+| `base` | `ResolvedBase`, the closed identity that the service derives. It is never accepted as the caller selector. `{"kind":"folder","index_id"}`, `{"kind":"group","group_id","revision"}` or `{"kind":"selection","folders":[IDs, sorted],"groups":[{"group_id","revision"}, sorted]}` |
+| `availability_revision` | The service-wide availability fence (section 6) for an agent, `null` for the owner |
+| `members`, sorted by `index_id` | `{"index_id","source_revision","policy_epoch","policy_digest","include":[EffectiveArm, sorted],"exclude":[Location, sorted]}`. `exclude` holds the requested exclusions. `policy_digest` is `null` without a policy |
+
+- The group revision stands for saved rules and exclusions, and the availability fence stands for agent denials. Withheld branches are not encoded. The state digest adds the publications, which settle repository stops and withheld branches.
+- It excludes the grant nonce, service instance, window, session and catalog revision (`airk-core/src/scope_records.rs:80-89`). An unrelated catalog edit, a new connection or a restart leaves it unchanged.
+- A rename changes nothing here. The request names the base, so repeating a page with the old name fails as an unknown name.
+
+**Existing authority digests.** They keep their own purpose, and T07 owns their changes:
+
+| Domain today | Disposition |
+|---|---|
+| `airk/scoped-read-authority/selection/1` and `…/open/1` (`airk-kernel/src/scoped_reads.rs:240`, `:351`) | Become `/2`. The scope digest replaces `atoms`, and the grant fields stay |
+| `airk/combined-selection/1` (`airk-core/src/combined_reads.rs:467`) | Becomes `/2`, with effective arms in place of `ScopeAtom` |
+| `airk/scoped-cursor/admin-selection/1` (`airk-kernel/src/scoped_reads.rs:227`) | Removed. The page token replaces it |
+| `airk/scoped-cursor/1` (`airk-kernel/src/scoped_reads.rs:1157`) | Ends with the last tool that still pages by it |
+| `airk/combined-selection-authority/1` (`airk-frontend/src/combined_frontend/snapshot.rs:167`) and `airk/session-scope-grant/1` (`service_runtime/scope_grant.rs:117`) | Domain and fields unchanged |
+
+### Read context
+
+`ReadContext` is `{"scope": <scope digest>, "publications": [MemberPublication, sorted by index_id]}`. `MemberPublication` is `{"index_id","revision"}`, and `revision` is `null` for a member that could not be read. These are the bindings that a page token carries. The service stores no snapshot.
+
+1. The first reply, or the first error after resolution, returns the context if the caller may still see it at delivery.
+2. Each later request sends it back unchanged, with the same base and locations.
+3. The service resolves access first. Lost access is `scoped_read_unavailable` and nothing else. It then recomputes both values and compares them, before it runs the operation and again at delivery.
+4. A difference ends the request with `read_context_changed`, and `details` is `{"kind":"changed","what":"scope"}` or `"publication"`. The service never continues on a newer publication.
+
+The context grants nothing. It names only members that the caller may know: a member denied to an agent is not listed. A page token in the same request is checked separately.
+
+### Search and results
+
+`airk.agent.find/2` replaces version 1. The operation input has the query, `MatchMode`, optional `HitKind`, `ResultFilters`, `ResultOrder`, limit and detail. Each result has its file `Location`, revision, source hash, category, hit kind, match text, enclosing definition and verification. It has an `EvidenceCitation` only when the native locator is exact, so a hit on a whole file has none and cannot get a reference. This also removes `DocumentLocation::Page`, as Decision 182 assigns. An empty result is a success. It says when filters hid every match, and it warns when filters hide possible contracts or tests.
+
+`ResultFilters` replaces `SearchFilters` in its other live uses too: references, diagnostics and the kernel Workbench.
+
+**Saved recipes.** These are two separate questions:
+
+| Question | Answer |
+|---|---|
+| Stored bytes | Unchanged. `SavedQueryInputs` (`airk-core/src/workbench_records/recipe.rs:72-95`) keeps its fields, format and digest. T06 to T11 neither migrate nor rewrite a recipe |
+| Running one | T07 translates language and evidence kind for that run (`unknown` becomes `misc`). A recipe that holds `exclude_path_prefix` is refused with `recipe_filter_unsupported`, because a whole-component exclusion means something else |
+
+### Order
+
+Apply selection, filters, deduplication, ranking and order, then take the page. `Category` uses the declared order of `ResultCategory`. `Path` compares root, then path by component, then location. All ties continue by relevance, index ID, root ID, path, original locator and evidence ID. A row with no locator sorts before one with a locator in the same file. Map diversity is applied once to the whole bounded sequence, before pages are cut.
+
+### Continuation
+
+The token is `p_` and 74 lower-case hex characters, 37 bytes:
+
+| Bytes | Content |
+|---|---|
+| 0 | Version, `01` |
+| 1 to 16 | First 16 bytes of the request digest |
+| 17 to 32 | First 16 bytes of the state digest |
+| 33 to 36 | Position: how many results the earlier pages held, as a big-endian `u32` |
+
+**Request digest**, domain `airk/read-request/1`, four fields in this order:
+
+1. JSON of `base`, as supplied.
+2. JSON of `locations`, as supplied.
+3. JSON of `operation`, tag and complete input. The input never contains a continuation. It includes the page limit and detail, so every value that shapes the sequence is bound.
+4. JSON of `limits`, after the service filled in both values.
+
+**State digest**, domain `airk/read-state/1`, three fields in this order:
+
+1. The 32 raw bytes of the scope digest.
+2. JSON of the publications, as in `ReadContext`.
+3. JSON of the sorted version names of the evidence, ranking and rules the operation used, such as `airk.rank-fusion.rrf-equal/1`.
+
+`read_attempt`, `refresh`, `context`, `usage_client` and the token itself are not inputs. A refresh affects only the first page, and reaches the sequence through the publication it produced.
+
+**Worked example.** A script that shares no code with AIRK computed it. One folder, read by its owner, narrowed to `src` without `src/generated`, with 32 results already delivered. `idx_1…`, `src_3…` and the revision are the identities in the S0 fixtures:
+
+| Input | Bytes |
+|---|---|
+| `EffectiveScope` | `{"audience":"owner","base":{"kind":"folder","index_id":"idx_1…"},"availability_revision":null,"members":[{"index_id":"idx_1…","source_revision":3,"policy_epoch":0,"policy_digest":null,"include":[{"at":{"index_id":"idx_1…","source_root_id":"src_3…","path":"src"},"repository":null}],"exclude":[{"index_id":"idx_1…","source_root_id":"src_3…","path":"src/generated"}]}]}` |
+| Scope digest | `c531304a3bc55591d462b1de2c22de44b5ef0f1d7b585ef0479fc83b3e89590f` |
+| Publications | `[{"index_id":"idx_1…","revision":"airk-r1:4…:7:5…"}]` |
+| Versions | `["airk.location-tree/1"]` |
+| State digest | `5d4ebf693c9ea4201c23d6d92a8430593af89eadcf4dcd4bc4fd8c6cba7ffd63` |
+| Base | `{"kind":"named","name":"folder:Exporter"}` |
+| Locations | `{"include":[{"mode":"subtree","at":{"path":"src"}}],"exclude":[{"path":"src/generated"}]}` |
+| Operation | `{"op":"locations","input":{"parent":null,"depth":1,"repositories_only":false,"limit":32}}` |
+| Limits | `{"time_ms":120000,"max_bytes":262144}` |
+| Request digest | `19230b6ebd4009689bde98aa46e2c7bcecafb47e1d2609c30b26ceed0d96edfe` |
+| Token | `p_0119230b6ebd4009689bde98aa46e2c7bc5d4ebf693c9ea4201c23d6d92a84305900000020` |
+
+The tree uses the same four request fields, so its request also has `limits`. The operation line only shows the encoding. T06c fixes the tree's real input and version name, and checks in vectors for both codecs.
+
+**Second-page vector.** The same script parsed the outer JSON of a resumed request and recomputed the digest from its four fields. The state is unchanged, and the second page delivered 32 more results:
+
+| Step | Value |
+|---|---|
+| Outer request, page 1 | `{"base":…,"locations":…,"operation":…,"limits":…}` with the four values above and no continuation |
+| Its request digest | `19230b6ebd4009689bde98aa46e2c7bcecafb47e1d2609c30b26ceed0d96edfe` |
+| Outer request, page 2 | The same four values, and `"continuation":"p_0119230b6ebd4009689bde98aa46e2c7bc5d4ebf693c9ea4201c23d6d92a84305900000020"` beside them |
+| Its request digest | `19230b6ebd4009689bde98aa46e2c7bcecafb47e1d2609c30b26ceed0d96edfe`, the same |
+| Token that page 2 returns | `p_0119230b6ebd4009689bde98aa46e2c7bc5d4ebf693c9ea4201c23d6d92a84305900000040` |
+| Wrong digest, with the page 1 token as a last key `continuation` inside the operation input | `40fc3da272b795c863d154e2dedade8d833ff4e94e7b140ad44df002646889e4`. An encoder that produces this is at fault |
+
+**Using a token**
+
+- Check in this order: access, version, request digest, state digest, position. The position must be above zero and within the sequence and the depth limit. Recheck access and the state at delivery.
+- The position grants nothing. A changed position can only reach results that the same request may already read.
+- The operation is part of the request digest, so a search token cannot be used for a tree, a profile or a document excerpt. Document excerpts keep T10's `airk-doc2` token.
+- A new connection, an unrelated catalog edit or a service restart does not expire a page, because the scope digest excludes them.
+
+| Situation | Answer |
+|---|---|
+| Damaged, unknown version or position out of range | `continuation_invalid` |
+| The request changed | `continuation_mismatch` |
+| A publication, group or policy changed | `stale_continuation`, with a hint to start again |
+| Access is gone | The ordinary scope refusal |
+| End of results | No token and an `exact` total |
+| More results than the depth limit of 512 | `depth_limit`, an `at_least` total and no token past the limit |
+| Time, size or an unavailable member prevented a stable order | Partial coverage, a total that is not `exact`, and no token |
+
+The depth of 512 is provisional. T07 measures it and reports it as a service limit. All members must finish the work needed for a stable prefix before a token is issued.
+
+### One citation for every slice
+
+`EvidenceCitation` holds the file's `Location`, revision, source hash, original locator and, for a worksheet row, exact cells. T07 search results, T09a claims and T11 relationships all use it. T10's document read accepts its locators.
+
+S0 decodes every original locator through one strict decoder, `evidence_report::StrictLocator`, for both `EvidenceCitation` and `Subject`. It accepts the existing tags and exact fields, including the spans of a mapped region, and refuses an unknown field at any level. Other document callers keep their decoder, which ignores unknown fields.
+
+One Core function, `evidence_report::original_locator`, then checks the values:
+
+| Locator | Rule |
+|---|---|
+| Lines | Counted from one, and start does not exceed end |
+| Block, slide, table row | Every ordinal counts from one |
+| Page | The same. It stays decodable until T07 removes the variant |
+| Worksheet row | A sheet name of 1 to 256 bytes, and a row from 1 to 1,048,576 |
+| Mapped region | The existing `RegionLocation::validate_shape` |
+| Cells | Only with a worksheet row. `CellRange::parse` must accept them, which checks column, row and order. They lie entirely in the cited row. Canonical spelling only: upper case, and one cell is not written as a range |
+
+A range over several rows is one document read with a sheet and a range, not one citation. The function checks form. Whether the span exists is checked where it is produced (T07, T09a, T11) and again when a reference is opened (T11). T10 owns `agent_assist/document.rs`, so S0 only calls the parser.
+
+**References.** T11 owns issuing `ref_…`, `read --ref` and `verify`. A reference identifies one `EvidenceCitation` and grants nothing. Check access before looking it up and again before delivery. Report matched, moved, changed, missing or unchecked. A stale reference keeps its original locator for a caller who may see it. T07 needs no reference field: T11 adds it in its own landing, within the same unreleased version.
+
+## 6. Shared MCP availability
+
+**Owner: T06c**, in `airk-core/src/agent_availability.rs` and the registry. This is separate from `SourcePolicy`, which keeps files out of the index.
+
+| Subject | Contract |
+|---|---|
+| Default | No row means off. Adding a folder writes no row |
+| Stored | On or off, the reviewed root witnesses, and excluded directories as stable positions with rule IDs. One revision covers each folder's record and is its edit fence |
+| Service-wide fence | `availability_revision`, persistent, observed in the same snapshot as the policy projection. It changes whenever an availability rule or a registered root relationship can change the effective policy, including an omitted off or unreviewed overlapping registration. T06c and T07 read the same native snapshot value. Recheck it and the proof of containment before delivery |
+| Change | `set_agent_availability` replaces the whole record under the reviewed preview and apply protocol. It needs the authority fence (`airk-core/src/catalog_management.rs:245-255`). Turning off keeps the exclusions |
+| Preview | Effective visibility, affected client defaults and subfolders, uncertain roots or boundaries, and conflicting or unknown edits |
+| Review | A replaced root, or an exclusion whose directory is gone, withholds the folder from agents until it is reviewed |
+| Overlap | Denial follows the physical directory. An exclusion, an off folder or an unreviewed folder is also withheld through any enabled ancestor, second registration or alias. If containment cannot be proved, refuse the read |
+
+**In .202:** store, preview, list and change the policy. T07 applies it for the agent audience before any lookup, total or ranking, and puts the service-wide fence in the scope digest. Tests use an internal agent-audience entry. Loopback keeps refusing everything except Help (`airk-service/src/service_runtime/open_reads.rs:53-59`). **In T15:** open the routes, register the public tools and enable `mcp call` evidence. Until then `mcp call` exits 5 for evidence.
+
+## 7. The CLI contract
+
+**Owner: T08**, in `airkctl/src/contract/reply.rs` and `batch.rs`. The CLI keeps depending only on Core, IPC and process crates, and formats what the native reply says.
+
+**`airk.cli/1`** has `schema`, `ok`, `command`, and `data` or `error`. A batch line adds `id`. A failure may carry both `error` and the authorized partial `data`.
+
+- `data` is the complete native reply, serialized once. The fields of `status` and of `output` sit at its top level, with `continuation` beside them, which gives the design's `scope`, `coverage` and `index_freshness`. No output may reuse a `ReadStatus` field name. The read context is transport data and is not printed.
+- `error` has `code`, `retryable` and `message`, plus `hint`, `retry_after_ms`, `job_id` and `request_id` when they apply. There is no `class`: the exit code and the stable error code are enough.
+- Exit classes 0 to 8 stay as they are (`airkctl/src/contract/mod.rs:108-174`).
+- With `--json`, stdout holds exactly one document. `--json` with `--markdown` exits 2.
+
+**Refresh.** Only `search` and `map` accept `--refresh`. Refuse it with a continuation, in a batch or MCP, or with any location narrowing, partial group or exclusion. Validate the whole request and the authority for every folder before submitting any job. Pass T06a's receipt to the read, where the service checks it. A failed job exits 1 with its ID and reports the earlier snapshot separately.
+
+**Strict.** Each operation states what it needs. Search, map and overview need complete coverage, current freshness and verified citations. An exact `read` or `verify` needs its own source to match. A further page is not a failure. An unmet check exits 1 with `strict_unmet` and keeps the permitted data.
+
+**Selection for Markdown.** `--select 1,4` uses one-based positions on the current page. Refuse an invalid position. The output states the scope, revisions, gaps and that it is a subset.
+
+**Batch**
+
+| Rule | Value |
+|---|---|
+| Input | Up to 64 requests, 64 KiB per line and 1 MiB in total |
+| Output | 8 MiB, with room reserved for one closing line per unfinished ID |
+| Time | One deadline for the whole batch, 120 seconds by default, which `--timeout` can only reduce |
+| Before any read | Check every line: JSON, unique ID of 1 to 64 bytes, one of the five commands, and typed arguments with no unknown field. Any failure exits 2 |
+| Scope | Given once on the command line. A line cannot set scope, locations, refresh or a nested batch. `read` may name its document path |
+| Snapshot | Stateless. The first reply, or the first error after resolution, returns a `ReadContext` only while the caller may still see it at delivery. On loss of access, the native reply is only `scoped_read_unavailable`, with no context or evidence. The CLI stops on that refusal and does not repin. While the batch continues, the CLI sends the original context with every later line and the service checks it before the read and at delivery. T07 owns the native part, T08 this one. |
+| Stop | On `read_context_changed`, lost access or a limit, write `batch_stopped` with that reason for each unfinished ID. The batch does not repin. Lines already written stay valid for the context they used |
+| Exit | 0 only when every line succeeded, otherwise 1 |
+
+These bounds are service limits that Help reports. T08 can lower them after measurement.
+
+**Retired commands.** A removed name exits 2 before any service contact, with `command_removed` and the current command as a hint. It runs nothing.
+
+| Live caller of a retired form | Disposition |
+|---|---|
+| VS Code: `packages/vscode/src/airkctl/{index,session,tools,version}.ts`, and, below the same `src` folder, `airkctl/agents/managementHost`, `airkctl/features/windowScope`, `management/native`, `agentFacts` and `workbench/export` | T08 moves each surviving call to `airk.cli/1` in the same landing |
+| `scripts/check-service-clients.py`, `check-container.py`, `check-storage-lifecycle.py`, `check-current-macos-install.py`, `build-local-vsix.py`, `github-release.py` and the integrated suite | T08, in the same landing |
+| `installers/windows/airk-service.iss:1495`, `agents hooks remove-all` | Keep as a private installer interface. Document it in `airkctl/src/contract/CONTRACT.md` |
+| The private session protocol, setup and recovery commands | Already separate. Unchanged |
+| Study scripts under `scripts/arbiter-answer-eval` and `scripts/bearing-study` | T08 records whether each still runs. Remove or convert with evidence |
+
+T08 declares every option of the five reads, including the document selectors from Decision 182, in one landing. Until T09b and T11 add their backends, `overview`, `map` and `verify` exit 5. That state never ships, because the phase lands as a whole.
+
+**Management.** Each new verb maps to an existing reviewed operation or to one in sections 3 and 6. T08 owns that mapping table, Help and completion.
+
+## 8. Profiles and relationships
+
+**S0:** `airk-core/src/project_profile.rs` holds `Subject`, `Statement`, `Relation`, `ClaimBasis`, `RuleRef`, `ClaimGap`, `Claim`, `ProfileFocus` and `RelationshipFocus`. T09a, T09b, T11 and the T08 parser use them.
+
+- Every basis except `unknown` cites a source. `unknown` gives a gap.
+- A target outside the selection is `outside_selection`, with no name.
+- Basis says how well a claim is supported. It is separate from extraction (`EvidenceBasis`, `airk-core/src/code.rs:9-13`), freshness and verification.
+- Declared and resolved versions are different properties. A conditional edge keeps its written condition.
+
+**T09a** owns `ProfileRequest` and `ProfileReply` (`airk.profile/1`) in the same file, the rules and the kernel profile.
+
+- The request has at most one of component or active path, a focus, brief or detail, and a limit. An ambiguous component returns authorized candidates with their original locators.
+- The reply has `ReadStatus`, claims, per-section omissions as `ResultTotal`, and the next focused read. Its continuation is the one of the outer request and reply. Verification results stay outside the claims, so equal inputs give equal claims.
+- Publish a support table for each rule: accepted input, bounded work, direction, conditions and when it abstains. A new rule version invalidates derived claims and pages.
+- Build on demand. Add no stored profile and no deployment inference.
+
+**Briefing.** At most 4,096 bytes of compact `data`, including citations and gaps and excluding the envelope. Reserve scope, revisions, coverage, freshness, omissions, continuation and the next read first. Then add up to five components with one citation each, then checks, requirements and guidance, then remaining gaps. If the reserved part does not fit, page the members and give a total or a lower bound. If one member does not fit, refuse with `brief_scope_too_large`. Never drop a member silently.
+
+**T09b** owns the CLI overview, the active path and the briefing text. It drops no field of the native reply.
+
+**T11** owns `airk-core/src/change_map.rs`: a request with a target or a written change and an optional `RelationshipFocus`, and `airk.agent.related/2` results. Each result has a role (edit site, requirement, test, possible consumer or compatibility), its `ClaimBasis`, supporting citations at both ends and explicit missing evidence. A source check means that an assertion was read. No test ran.
+
+## Ownership
+
+Each file has one writer per landing. A later landing may edit a file only after the earlier owner has landed. T06b and T06c share no file.
+
+| Slice | Owns |
+|---|---|
+| **S0** | `airk-core/src/{location_selection,repository_boundaries,result_page,evidence_report,project_profile}.rs`, five module lines in `airk-core/src/lib.rs`, `airk-core/tests/read_contract_vectors.rs` and `tests/fixtures/read_contract/`. Afterwards T07 owns the first, third and fourth module, T06b the second and T09a the fifth |
+| **T06a** | Paths in its own brief, which include the watcher, worker and supervisor. Lands first on `airk-kernel/src/current/{indexing,progress,update,runtime}.rs` and `airk-store/src/current/resources.rs` |
+| **T06s** | `airk-installer/src/runtime_install/state_contract.rs`, `airk-service/src/setup_role/`, `airk-cli/src/role_admission.rs`, their tests, contracts and `fixtures/split/i4` cases. Lands before T06c and T07 |
+| **T06b** | Discovery in `airk-ingest/src/{repository_discovery,lib,policy_ignore}.rs`; the roster's publication in `airk-kernel/src/current/indexing.rs` and its resource registration in `airk-store/src/current/resources.rs`, through the seams that T06a's receipt names; the report of files that indexing omits by format |
+| **T06c** | `airk-core/src/{group_rules,agent_availability,location_tree,read_scope,read_continuation,index_catalog,catalog_management,source_observations,native_reads}.rs` (T07 takes over `read_scope.rs` and `read_continuation.rs`); the tree's native method in `airk-core/src/service.rs`, its dispatch and its delivery guard, before T07; `airk-store/src/service_catalog_schema.sql`, `service/registry.rs`, `registry/{catalog,runtime_contract,data_relocation,project_removal}.rs` and `registry/catalog/`; `airk-catalog-control/src/{catalog_admission,catalog_coordinator}.rs`; the Admin and VS Code catalog clients; I3 outputs for its operations; removal of the retired `ModelSetup` and `Vectors` job kinds, with the files that it forces |
+| **T07** | `airk-core/src/{scoped_reads,combined_reads,agent_scope,search_filters,references,service,read_attempt}.rs` and a new `evidence_read.rs` for the envelope, `agent_assist/tools.rs`; `airk-kernel/src/{location_resolution,scoped_reads,diagnostics,workbench,references}.rs`, `current/search.rs`, `agent_assist/find.rs`, `combined_reads/`; `airk-store/src/current/{read_scope,lexical,recent,query_projection}.rs` and `lexical/`; `airk-catalog-control/src/catalog_authority.rs`; `airk-service/src/service_runtime.rs`, `service_management.rs` and `service_runtime/{open_reads,tools_call,scope_grant,read_delivery,source_delivery,policy_writer}.rs`; `airk-ipc/src/control.rs`; the evidence calls in `airk-https/src/admin_plane/` and `airk-supervisor/src/project_worker/admin.rs`; `airk-frontend/src/combined_frontend/`; `airk-mcp/src/{lib,combined,search_repair}.rs`; I3 and Workbench outputs after T06c |
+| **T08** | `airkctl/src/contract/`, the public `airkctl/src/cli/` and `evidence.rs` with its port script and test; I2 outputs, `docs/cli-reference.md`, `fixtures/cli-golden/`, `airk-mcp/src/help/` and the Help manifest after T10; the callers in section 7 |
+| **T09a** | `airk-kernel/src/project_profile/`, missing signals in `airk-ingest/src/{build_facts,project_build,project_schemas}.rs`, and the retirement of the session map |
+| **T09b** | `airkctl/src/cli/reads/overview.rs` |
+| **T11** | `airk-core/src/{change_map,evidence_reference}.rs`, `airk-kernel/src/agent_assist/related.rs` and its Core types, `airkctl/src/cli/reads/{map,verify}.rs` and batch output for them |
+
+**Callers each landing must convert**
+
+| Landing | Change | Callers found at this base |
+|---|---|---|
+| T06c | `Membership` scope and the replaced catalog operations. A transitional `plain_atoms()` refuses a whole group that has a repository or exclude rule, never just its member | Core `combined_reads.rs`, `combined_reads/recommendations.rs`; `airk-catalog-control/src/catalog_authority.rs`; frontend `combined_frontend/snapshot.rs`; service `scope_grant.rs`, `workbench_reads.rs`, `recording.rs`, `recording/{cases,evidence}.rs`, `record_transfer/{disposition,project,recipe}.rs`; `airk-store/src/service/workbench_records/transfer/export/scoped.rs`; `airkctl/src/cli/library.rs`, `cli/workbench/chat/live/scope.rs`; `airk-host/src/catalog_test_fixture.rs`; the HTTP, MCP and integration fixtures; scripts that submit `set_membership` |
+| T07 | Search filters, `find/2`, `Page`, `EvidenceRead`, the two digest versions and protocol 3. Also removes `plain_atoms()` | The `SearchFilters` users in Core `references.rs`, kernel `current/runtime.rs`, `diagnostics.rs`, `scoped_reads.rs`, `workbench.rs`, and `airkctl/src/evidence.rs`; the `Page` variant in Core `lib.rs:309`, its matches in Core `changes.rs` and `discovery/minimal.rs`, ingest `chunking.rs`, `semantic_projection.rs` and `continuity/documents.rs`, and kernel `agent_assist/document.rs`, and the literal in `airk-kernel/tests/integration/publication_migration.rs:37`; S0's `original_locator`; find readers in kernel `combined_reads/agent.rs`, service `recording/evidence.rs`, `airkctl/src/hook/indexed_result.rs`, `packages/vscode/src/agentFacts.ts`, `scripts/{check-container,check-service-clients}.py` and the integrated suite; exhaustive matches on `ControlMethod` in IPC, HTTPS, service and `airkctl` |
+| T09a, second landing | Session map removal, after T08 | Core `tool_names.rs`, `usage.rs` and `workbench_packet/`; kernel `scoped_reads.rs` and `combined_reads.rs:456`, `:564`, with `airk-kernel/tests/session_map.rs`; frontend `combined_frontend/execution.rs`; `airk-mcp/src/{lib,combined,local,tool_catalog,unified}.rs`; `airkctl/src/workbench.rs` and `cli/workbench/chat/{live,live/views,live/terminal,live/index_setup}.rs`; `packages/vscode/src/{agentFacts,explorerEvidenceCore,management/impact/impact}.ts`; `fixtures/split/catalog/public_tool_names.json` and the service-client scripts |
+| T11 | `related/2` | Kernel `combined_reads/agent.rs`, service `recording/evidence.rs`, `airkctl/src/hook/indexed_result.rs`, `packages/vscode/src/agentFacts.ts`, `scripts/check-service-clients.py` and their tests |
+
+These lists are a starting point. Each writer repeats the search at its own base, because the all-target gate only finds Rust callers. T07 repeats the `Page` search after T10 has landed.
+
+**Adding an operation after T07.** T09a and then T11 each edit the same shared files, one after the other: the operation and reply enums in `airk-core/src/evidence_read.rs`, its budgets, the native dispatch, the wire examples and the generated outputs those types reach. `EvidenceRead` is one `ControlMethod` variant, so a new operation adds no arm to the exhaustive `ControlMethod` matches in `service.rs`, IPC, HTTPS or `airkctl`. Each shape change regenerates its outputs in the same landing.
+
+### Order
+
+| Step | Lands | Needs | Can be written earlier |
+|---|---|---|---|
+| 1 | S0 and T10 | Nothing. Whichever lands second rebases `airk-core/src/lib.rs` | |
+| 2 | T06a and T06s, in either order | Already running. Their briefs name no common file | |
+| 3 | T06b | S0, T06a | Discovery |
+| 4 | T06c | S0, T06a, T06s, T06b. The tree reads T06b's roster | All except that read, which stays behind one small function |
+| 5 | T07 | S0, T06a, T06s, T06b, T06c, T10 | Resolver, filters, order and ranking |
+| 6 | T08, and T09a's native profile | T07. T08 also needs T10's Help | Parser, envelope, batch and profile rules |
+| 7 | T09a's session map removal | T08 | |
+| 8 | T09b | T08 and T09a's native profile | Text layout |
+| 9 | T11 | T08, T09a and T10 | Relationship rules |
+
+No installer is built until step 9 has landed.
+
+T06a, T06s and T06c are already being written. T06b follows, then T07 with T08's parser, then T08 with T09a, then T09b with T11. Generated files change hands in landing order: I3 from T06c to T07, and I2 and Help from T10 to T08. Regenerate them, and never merge them by hand.
+
+## Wire, digest and persisted changes
+
+Every row follows from the approved design, Decisions 176 to 183 or the rulings on both reviews. T10's own changes are already in Decision 182.
+
+- **Exact** rows are fully defined in this document or in S0. Record them now.
+- **Pending** rows name a change that is approved but not yet defined. Do not record one as a settled format. Its owner writes the keys, fields, identity, the transaction that writes it, how it starts or refuses, and its effect on older bytes. "Freezes with" is the receipt that does so, before the slice lands.
+
+| # | Change | Kind | Owner | State |
+|---|---|---|---|---|
+| 1 | Shared vocabulary in the five S0 modules. Nothing sends it yet | Wire types | S0 | Exact: S0 and its fixtures |
+| 2 | `EvidenceBase`, `ResolvedBase`, `EffectiveArm`, `EffectiveScope` and the digest `airk/read-scope/1` | Digest | T06c, then T07 | Exact: sections 2 and 5 |
+| 3 | Token `p_` version 1, with `airk/read-request/1` and `airk/read-state/1` | Wire, digest | T06c, then T07 | Exact: section 5 |
+| 4 | `EvidenceRead`, its replies, errors, budgets and `ReadContext`, and protocol version 3 | Wire | T07 | Exact: section 5. Each operation's input and output is pending below |
+| 5 | Saved recipes: stored bytes unchanged. `exclude_path_prefix` is refused when a recipe runs | Persisted, none. Wire, refusal | T07 | Exact: section 5 |
+| 6 | `airk.index.status/3` with per-folder freshness | Wire | T06a | Pending. Freezes with `t06a-receipt.md` |
+| 7 | Full-scan witness bound to its publication, including each root's native identity, also for a scan that changed nothing. | Persisted, index | T06a | Pending. Freezes with `t06a-receipt.md` |
+| 8 | Refresh receipt that proves its publication | Wire | T06a | Pending. Freezes with `t06a-receipt.md` |
+| 9 | `airk-state/3`, storage below `trim/<install-id>/state-3/`, replacement of any managed record with a different state identity, and the drain with the recorded protocol | Persisted, setup | T06s | Authorized in its brief. Freezes with `t06s-receipt.md` |
+| 10 | Repository roster per source root, published with a full scan. One index resource per root, `repository-boundaries/<source root ID>`, holding canonical JSON of S0's `SourceBoundaries`. A missing resource means the root was never examined | Persisted, index | T06b | Key and content exact. The identity freezes with T06b's receipt |
+| 11 | `RootWitness`, `airk/source-root-witness/1`, derived from T06a's native root identity function and publication-bound scan record. | Digest, persisted | T06c | Pending: field order and the form of a missing creation time. Freezes with T06c's receipt |
+| 12 | Registry schema 14, accepted alone. Group rules with a reviewed root and a review reason replace positive scope atoms | Persisted, catalog | T06c | Pending: tables, keys and the writing transaction. Freezes with T06c's receipt |
+| 13 | Agent availability: switch, reviewed roots, exclusions, per-folder revision and the service-wide fence. No row means off | Persisted, catalog | T06c | Pending, as row 12 |
+| 14 | Operations `create_group`, `set_group_rules` and `set_agent_availability`. Removed: `create_project`, `set_membership` and `remove_membership` | Wire | T06c | Pending: payloads and refusals. Freezes with T06c's receipt |
+| 15 | `LocationTreeRequest`, `LocationTreeReply`, their method and the refusal `selection_unavailable` | Wire | T06c | Pending. Freezes with T06c's receipt. Request base and token are exact |
+| 16 | `search` and `read` inputs and outputs, `airk.agent.find/2`, `ResultFilters` in place of `SearchFilters`, and removal of `DocumentLocation::Page` | Wire | T07 | Pending: the two inputs and outputs. Freezes with T07's receipt |
+| 17 | `ReadStatus` gains `index_freshness` and `folders` | Wire | T07 | Pending on row 6. Freezes with T07's receipt |
+| 18 | `airk/scoped-read-authority/selection/2`, `…/open/2` and `airk/combined-selection/2`. `airk/scoped-cursor/admin-selection/1` removed | Digest, in memory | T07 | Pending: field list. Only T07 encodes them. Freezes with T07's receipt |
+| 19 | Ranking statistics from the selected evidence. Order can change, and no shape does | Behavior | T07 | Nothing to freeze |
+| 20 | `airk.cli/1`, batch lines with `id`, and the optional error fields in section 7 | Wire | T08 | Pending: the exact envelope schema. Freezes with T08's receipt |
+| 21 | Retired public commands and `--output json`. Private installer, setup, recovery and session interfaces stay | Wire | T08 | Pending: the final list. Freezes with T08's receipt |
+| 22 | `overview` and `airk.profile/1` | Wire | T09a | Pending. Freezes with T09a's receipt |
+| 23 | `airk.agent.map/1` and `airk_session_map` removed | Wire | T09a | Nothing to freeze |
+| 24 | `map` and `airk.agent.related/2` with roles and basis | Wire | T11 | Pending. Freezes with T11's receipt |
+| 25 | `verify` and `ref_…` citation references, including how a reference is encoded or stored | Wire, perhaps persisted | T11 | Pending. Freezes with T11's receipt |
+| 26 | Report of files that indexing omits by format | Persisted, index | T06b | Pending. Freezes with T06b's receipt |
+| 27 | Job kinds `ModelSetup` and `Vectors` removed | Persisted, catalog. Wire | T06c | Pending: the final list of forced files. Freezes with T06c's receipt |
+
+Rows 7 and 10 need an index rebuild, which Decision 176 already requires. Row 23 removes a tool that T15 replaces with `project_overview`.
+
+## S0 as written
+
+S0 adds only closed types that at least two later slices use:
+
+| Module | Types | Slices |
+|---|---|---|
+| `location_selection.rs` | `Location`, `LocationMode`, `LocationArm`, `LocationSet`, `LocationSelector`, `LocationInclude`, `LocationRequest` | T06b, T06c, T07, T08, T09a, T11 |
+| `repository_boundaries.rs` | `RepositoryEvidence`, `RepositoryBoundary`, `BoundaryGapReason`, `BoundaryGap`, `BoundaryLimit`, `SourceBoundaries` | T06b, T06c, T07, T09a |
+| `result_page.rs` | `MatchMode`, `HitKind`, `ResultCategory`, `ResultFilters`, `ResultOrder`, `ResultTotal`, page sizes | T07, T08, T09a, T11 |
+| `evidence_report.rs` | `CoverageState`, `CoverageGap`, `SelectedMember`, `ReadStatus`, `EvidenceCitation` | T07, T08, T09a, T11 |
+| `project_profile.rs` | `ProfileFocus`, `RelationshipFocus`, `SubjectKind`, `Subject`, `ClaimBasis`, `RuleRef`, `Property`, `Relation`, `RelationTarget`, `Statement`, `ClaimGap`, `Claim` | T08, T09a, T09b, T11 |
+
+- The modules have no public function. Validation runs when a value is decoded, so an invalid value cannot enter from a transport. Code that builds a value in Rust must follow the documented rules itself, because decoding does not check it.
+- An absent inclusion list means the base. A supplied empty or null list is refused.
+- `coverage` must agree with its gaps. Gaps are distinct and at most 256, so `restricted` appears at most once. A `restricted` gap with any other field is refused.
+- `scope` must be `folder:<name>`, `group:<name>` or `selection`. A bare name, another kind or a long prefix is refused.
+- `StrictLocator` and `original_locator` are the only new items that another module uses for decoding. Both are private to the crate.
+- The fixtures are hand-written and separate from the I2, I3 and other compatibility goldens. S0 registers nothing with a schema generator.
+- Left out on purpose: freshness, the root witness, policy, stored group rules, the read envelope, the effective scope, the token, references and the CLI envelope. Each belongs to the slice that records its contract. The envelope has one parallel writer, T08, so it needs no shared step.
+
+## Points for later slices
+
+None of these blocks S0, T06b or T06c.
+
+1. T07 measures the depth of 512 and the cost of selected-evidence ranking on a large folder.
+2. `MAX_SET_LOCATIONS` is 1,024. It covers 32 folders with 17 roots each. T07 refuses a larger result instead of trimming it.
+3. T06a documents the native identity fields and platform limits in its receipt. T06c carries those same limits into `RootWitness` and the approval comparison. Where creation time is missing, document the possibility of file ID reuse.
+4. T12 decides whether saved recipes remain in Workbench.
