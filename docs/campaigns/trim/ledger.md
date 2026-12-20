@@ -1505,3 +1505,9 @@ The coordinator did not accept the finding about the extra access right, because
 **For the phase pair, from the T06f receipt (read from source, not run):**
 - A new Linux installation is refused when the home folder lies behind a root-owned link, as on systems where `/home` is a link. Setup's own rule allows such a link, but a later step opens the folder without following it. Reproduce it in WSL and correct it.
 - When a parent of an existing installation becomes a link later, uninstall and upgrade refuse, and on Windows the service does not start again. This existed before and is a known limit for 1.10.
+
+**T10 r3 recheck: CORRECT on two rare cases** (P202/T10/review/r3-review.md BF70AA71…3713). The coordinator confirmed both and sent the last correction (ctx_a10ba9ab1db1):
+- At the 10,000-fact limit, making room for hidden-column records could drop the address of an empty cell. Now only a repeated fact may go. A workbook without one is refused with the reason, which is an accepted limit for 1.10.
+- A range over a whole hidden row could fail to say that it left out hidden cells.
+
+The coordinator checks this correction and lands T10 without a fifth Sol round, unless it changes more than these two points.
