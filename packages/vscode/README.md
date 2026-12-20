@@ -27,7 +27,7 @@ AIRK 1.9 introduces **AIRK Workbench**: check an agent's work against cited evid
 
 ## Install the VS Code extension from a VSIX
 
-Use the supplied `airk-1.9.15.vsix`. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the supplied file. You can also run `code --install-extension airk-1.9.15.vsix` from the folder containing the VSIX. The same VSIX works on every supported platform.
+AIRK 1.9.201 is the first private Trim test build. Use the supplied `airk-1.9.201.vsix`. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the supplied file. You can also run `code --install-extension airk-1.9.201.vsix` from the folder containing the VSIX. The same VSIX works on every supported platform.
 
 ## What AIRK does
 
