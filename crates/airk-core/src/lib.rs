@@ -38,6 +38,7 @@ pub mod mapped_binding;
 pub mod model_objects;
 pub mod native_admin;
 pub mod native_reads;
+pub mod omitted_files;
 pub mod profile_families;
 pub mod project_profile;
 pub mod publication;

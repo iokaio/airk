@@ -8,6 +8,8 @@ use airk_core::{
 use anyhow::{Context, Result};
 
 pub(crate) struct CapturedExtraction {
+    /// The walked root's part of `path`, empty for the primary root.
+    pub prefix: String,
     pub path: String,
     pub hash: Sha256Digest,
     pub bytes: Vec<u8>,
@@ -262,12 +264,11 @@ where
             }
             Err(ExtractionFailure::Fatal(error)) => Err(error),
             Err(ExtractionFailure::Skip(error)) => {
+                let unsupported = crate::documents::not_text(&error);
+                if unsupported {
+                    observation.omit(&captured.prefix, &captured.path);
+                }
                 if self.previous.artifacts.contains_key(&captured.path) {
-                    let unsupported = !matches!(
-                        captured.profile.adapter_id.as_str(),
-                        "docx" | "xlsx" | "pptx"
-                    ) && (std::str::from_utf8(&captured.bytes).is_err()
-                        || captured.bytes.contains(&0));
                     observation.disappeared.insert(
                         captured.path.clone(),
                         if unsupported {
@@ -332,7 +333,7 @@ mod retained_profile_tests {
             let mut outputs=Vec::new();
             for target in [RetainedProfile::Lean,RetainedProfile::Rich] {
                 let crate::retention::Selection::Qualified{retained,..}=crate::retention::select_profile(path,&base,target)? else {anyhow::bail!("manifest not qualified");};
-                let input=CapturedExtraction{path:path.into(),hash:Sha256Digest::from_bytes(Sha256::digest(bytes).into()),bytes:bytes.into(),profile:retained};
+                let input=CapturedExtraction{prefix:String::new(),path:path.into(),hash:Sha256Digest::from_bytes(Sha256::digest(bytes).into()),bytes:bytes.into(),profile:retained};
                 let output = prepare(&input).map_err(|failure| match failure {
                     ExtractionFailure::Fatal(error) | ExtractionFailure::Skip(error) => error,
                 })?;

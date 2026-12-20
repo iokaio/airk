@@ -162,11 +162,14 @@ pub fn scan_roots_with_source_policy(
             source_root.canonicalize()? == source_root && source_root.is_dir(),
             "source root identity changed during inventory"
         );
-        for entry in super::discovery_selected_with_policy(
+        let examiner = crate::repository_discovery::Examiner::branches(&source_root);
+        for entry in super::discovery_selected_with_controls(
             &source_root,
             &data_dir,
             None,
             options.source_policy.cloned(),
+            None,
+            Some(examiner.clone()),
         ) {
             (options.checkpoint)()?;
             if candidates >= limits.candidates
@@ -309,6 +312,10 @@ pub fn scan_roots_with_source_policy(
                 },
             );
         }
+        // A withheld branch is left out by rule, like an oversized file. It does
+        // not make the rest of the measurement unreadable or incomplete.
+        let (withheld, unnamed) = crate::repository_discovery::lock(&examiner).take_withheld();
+        result.excluded += withheld.len() + unnamed;
     }
     (options.checkpoint)()?;
     Ok(result)

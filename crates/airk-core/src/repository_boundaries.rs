@@ -7,11 +7,13 @@
 //! examined and found to hold no repository.
 use crate::index_catalog::relative_path;
 use anyhow::ensure;
-use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde::{Deserialize, Serialize};
 
 /// Per source root.
 pub const MAX_REPOSITORIES: usize = 4_096;
 pub const MAX_BOUNDARY_GAPS: usize = 256;
+/// The paths of all rows together.
+pub const MAX_BOUNDARY_PATH_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -59,42 +61,65 @@ pub enum BoundaryLimit {
     Bytes,
 }
 
-/// One examined root. Both lists ascend by path with no repeats. While
-/// `unlocalized` is set, no repository in this root is certain. A gap makes only
-/// its own branch uncertain.
+/// One examined root. Both lists ascend by path with no repeats, and no path is
+/// in both. While `unlocalized` is set, no repository in this root is certain. A
+/// gap makes only its own branch uncertain.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Unchecked")]
 pub struct SourceBoundaries {
-    #[serde(deserialize_with = "repositories")]
     pub repositories: Vec<RepositoryBoundary>,
-    #[serde(
-        default,
-        deserialize_with = "gaps",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<BoundaryGap>,
-    #[serde(
-        default,
-        deserialize_with = "crate::verification::present_value",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub unlocalized: Option<BoundaryLimit>,
 }
 
-fn repositories<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<RepositoryBoundary>, D::Error> {
-    let rows = Vec::<RepositoryBoundary>::deserialize(deserializer)?;
-    ascending(rows.iter().map(|row| row.path.as_str()), MAX_REPOSITORIES)
-        .map_err(D::Error::custom)?;
-    Ok(rows)
+impl SourceBoundaries {
+    /// Every rule above, over the whole roster. Decoding applies it, and a writer
+    /// applies it before it stores a roster.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let repositories = self.repositories.iter().map(|row| row.path.as_str());
+        let gaps = self.gaps.iter().map(|row| row.path.as_str());
+        ascending(repositories.clone(), MAX_REPOSITORIES)?;
+        ascending(gaps.clone(), MAX_BOUNDARY_GAPS)?;
+        ensure!(
+            self.gaps.iter().all(|gap| self
+                .repositories
+                .binary_search_by(|row| row.path.cmp(&gap.path))
+                .is_err()),
+            "one path is both a repository and a gap"
+        );
+        ensure!(
+            repositories.chain(gaps).map(str::len).sum::<usize>() <= MAX_BOUNDARY_PATH_BYTES,
+            "too many repository boundary path bytes"
+        );
+        Ok(())
+    }
 }
 
-fn gaps<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<BoundaryGap>, D::Error> {
-    let rows = Vec::<BoundaryGap>::deserialize(deserializer)?;
-    ascending(rows.iter().map(|row| row.path.as_str()), MAX_BOUNDARY_GAPS)
-        .map_err(D::Error::custom)?;
-    Ok(rows)
+/// The wire form before its rows are compared with each other.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unchecked {
+    repositories: Vec<RepositoryBoundary>,
+    #[serde(default)]
+    gaps: Vec<BoundaryGap>,
+    #[serde(default, deserialize_with = "crate::verification::present_value")]
+    unlocalized: Option<BoundaryLimit>,
+}
+
+impl TryFrom<Unchecked> for SourceBoundaries {
+    type Error = anyhow::Error;
+
+    fn try_from(rows: Unchecked) -> anyhow::Result<Self> {
+        let checked = Self {
+            repositories: rows.repositories,
+            gaps: rows.gaps,
+            unlocalized: rows.unlocalized,
+        };
+        checked.validate()?;
+        Ok(checked)
+    }
 }
 
 fn ascending<'a>(paths: impl Iterator<Item = &'a str>, maximum: usize) -> anyhow::Result<()> {

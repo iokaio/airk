@@ -1218,6 +1218,172 @@ fn a_reader_keeps_its_snapshot_across_a_commit() -> Result<()> {
 }
 
 #[test]
+fn source_examinations_belong_to_the_pinned_publication() -> Result<()> {
+    use super::source_examination::{
+        boundaries_key, encode_boundaries, encode_omitted, omitted_key,
+    };
+    use airk_core::{
+        index_catalog::SourceRootId,
+        omitted_files::{OmittedFiles, OmittedFormat},
+        repository_boundaries::{
+            BoundaryLimit, RepositoryBoundary, RepositoryEvidence, SourceBoundaries,
+        },
+    };
+    let root = |byte| SourceRootId::from_identity(Incarnation::from_bytes([byte; 16]));
+    let (first, second, broken) = (root(0x0a), root(0xff), root(0x0b));
+    assert_eq!(
+        boundaries_key(first),
+        "repository-boundaries/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    );
+    assert_eq!(
+        omitted_key(first),
+        "omitted-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    );
+    let found = SourceBoundaries {
+        repositories: vec![RepositoryBoundary {
+            path: "apps/payments".into(),
+            evidence: RepositoryEvidence::GitMarkerFile,
+        }],
+        ..Default::default()
+    };
+    let capped = SourceBoundaries {
+        unlocalized: Some(BoundaryLimit::Repositories),
+        ..Default::default()
+    };
+    let left_out = OmittedFiles {
+        formats: vec![OmittedFormat {
+            extension: "pdf".into(),
+            files: 3,
+            paths: vec!["policies/travel.pdf".into()],
+        }],
+    };
+    let found_bytes =
+        br#"{"repositories":[{"path":"apps/payments","evidence":"git_marker_file"}]}"#;
+    let capped_bytes = br#"{"repositories":[],"unlocalized":"repositories"}"#;
+    let omitted_bytes =
+        br#"{"formats":[{"extension":"pdf","files":3,"paths":["policies/travel.pdf"]}]}"#;
+    assert_eq!(encode_boundaries(&found)?, found_bytes);
+    assert_eq!(encode_boundaries(&capped)?, capped_bytes);
+    assert_eq!(encode_omitted(&left_out)?, omitted_bytes);
+
+    let mut fixture = Fixture::new()?;
+    let before = fixture.read()?;
+    let resource = |key: String, body: &[u8]| ResourceChange {
+        key,
+        body: Some(body.to_vec()),
+    };
+    fixture.writer.apply(Batch {
+        resources: vec![
+            resource(boundaries_key(first), found_bytes),
+            resource(boundaries_key(second), capped_bytes),
+            resource(omitted_key(second), omitted_bytes),
+        ],
+        ..Default::default()
+    })?;
+    assert!(before.source_boundaries()?.is_empty());
+    assert!(before.omitted_files()?.is_empty());
+    let after = fixture.read()?;
+    assert_eq!(
+        after.source_boundaries()?,
+        BTreeMap::from([(first, found), (second, capped)])
+    );
+    // `first` was never examined for omitted files, which is not an empty report.
+    assert_eq!(after.omitted_files()?, BTreeMap::from([(second, left_out)]));
+
+    for body in [
+        &b"{}"[..],
+        br#"{ "repositories":[]}"#,
+        // One path as a repository and as a gap.
+        br#"{"repositories":[{"path":"a","evidence":"git_directory"}],"gaps":[{"path":"a","reason":"marker_invalid"}]}"#,
+    ] {
+        fixture.writer.apply(Batch {
+            resources: vec![resource(boundaries_key(broken), body)],
+            ..Default::default()
+        })?;
+        assert!(fixture.read()?.source_boundaries().is_err());
+    }
+    Ok(())
+}
+
+/// 256 paths of 4,096 bytes are 1,048,576 bytes, which is the whole bound. The
+/// last path is a gap, so the bound covers both lists.
+#[test]
+fn a_roster_holds_its_path_bound_exactly_and_not_one_byte_more() -> Result<()> {
+    use super::source_examination::{boundaries_key, encode_boundaries};
+    use airk_core::{
+        index_catalog::SourceRootId,
+        repository_boundaries::{
+            BoundaryGap, BoundaryGapReason, RepositoryBoundary, RepositoryEvidence,
+            SourceBoundaries,
+        },
+    };
+    let path = |number: usize| format!("{number:03}/{}", "p".repeat(4092));
+    assert_eq!(path(255).len(), 4096);
+    let body = |repositories: &[String], gap: &str| {
+        let rows: Vec<_> = repositories
+            .iter()
+            .map(|path| format!(r#"{{"path":"{path}","evidence":"git_directory"}}"#))
+            .collect();
+        format!(
+            r#"{{"repositories":[{}],"gaps":[{{"path":"{gap}","reason":"marker_invalid"}}]}}"#,
+            rows.join(",")
+        )
+    };
+    let roster = |repositories: &[String], gap: &str| SourceBoundaries {
+        repositories: repositories
+            .iter()
+            .map(|path| RepositoryBoundary {
+                path: path.clone(),
+                evidence: RepositoryEvidence::GitDirectory,
+            })
+            .collect(),
+        gaps: vec![BoundaryGap {
+            path: gap.into(),
+            reason: BoundaryGapReason::MarkerInvalid,
+        }],
+        unlocalized: None,
+    };
+    let exact: Vec<_> = (0..255).map(path).collect();
+    let mut beyond = exact.clone();
+    beyond.push("z".into());
+
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let mut fixture = Fixture::new()?;
+    let mut store = |body: String| {
+        fixture.writer.apply(Batch {
+            resources: vec![ResourceChange {
+                key: boundaries_key(root),
+                body: Some(body.into_bytes()),
+            }],
+            ..Default::default()
+        })?;
+        fixture.read()
+    };
+    let full = roster(&exact, &path(255));
+    assert_eq!(
+        encode_boundaries(&full)?,
+        body(&exact, &path(255)).into_bytes()
+    );
+    assert_eq!(
+        store(body(&exact, &path(255)))?.source_boundaries()?,
+        BTreeMap::from([(root, full)])
+    );
+
+    let error = encode_boundaries(&roster(&beyond, &path(255)))
+        .expect_err("one more byte is refused before it is stored");
+    assert!(error.to_string().contains("path bytes"), "{error:#}");
+    assert!(
+        store(body(&beyond, &path(255)))?
+            .source_boundaries()
+            .is_err()
+    );
+    // The same path in both lists is refused before it is stored, too.
+    let twice = ["a".to_owned()];
+    assert!(encode_boundaries(&roster(&twice, "a")).is_err());
+    Ok(())
+}
+
+#[test]
 fn old_and_foreign_directories_are_refused() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));

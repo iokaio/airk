@@ -151,6 +151,31 @@ impl IndexReader {
             .optional()?)
     }
 
+    /// Every resource below one `/`-terminated key prefix, in key order. More
+    /// than `limit` rows is an error, never a shortened answer.
+    pub(crate) fn resources_below(
+        &self,
+        prefix: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, Vec<u8>)>> {
+        let family = prefix
+            .strip_suffix('/')
+            .context("resource prefix must end with a separator")?;
+        // `0` directly follows `/` in key order.
+        let rows = self
+            .connection
+            .prepare_cached(
+                "SELECT key,body FROM resources WHERE key>=?1 AND key<?2 ORDER BY key LIMIT ?3",
+            )?
+            .query_map(
+                params![prefix, format!("{family}0"), i64::try_from(limit)? + 1],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ensure!(rows.len() <= limit, "too many index resources below a key");
+        Ok(rows)
+    }
+
     pub fn file(&self, path: &str) -> Result<Option<FileRow>> {
         validate_path(path)?;
         self.connection

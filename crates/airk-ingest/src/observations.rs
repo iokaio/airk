@@ -123,6 +123,24 @@ pub struct ScanObservation {
     /// A rebound alias can have a live replacement at the same indexed path.
     pub disappeared: BTreeMap<String, DisappearanceCause>,
     pub usage: ScanUsage,
+    /// What a complete scan observed in each admitted root, under the keys of
+    /// `roots`. Empty for a path-scoped scan. A root that the source policy
+    /// excludes completely has no entry.
+    #[serde(default)]
+    pub examined: BTreeMap<String, crate::repository_discovery::SourceExamination>,
+}
+
+impl ScanObservation {
+    /// Record one admitted file that its format keeps out of the index. `prefix`
+    /// is the walked root's own, because a folder in the primary root can have the
+    /// same name as another root's prefix.
+    pub(crate) fn omit(&mut self, prefix: &str, path: &str) {
+        self.examined
+            .entry(prefix.trim_start_matches('@').trim_end_matches('/').into())
+            .or_default()
+            .omitted
+            .record(path.strip_prefix(prefix).unwrap_or(path));
+    }
 }
 
 pub(crate) fn verify_root(root: &Path, usage: &mut ScanUsage, limit: usize) -> Result<()> {

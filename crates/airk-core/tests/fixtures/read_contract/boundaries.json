@@ -8,6 +8,7 @@
     {"type":"source_boundaries","case":"a missing list","value":{}},
     {"type":"source_boundaries","case":"rows out of order","value":{"repositories":[{"path":"b","evidence":"git_directory"},{"path":"a","evidence":"git_directory"}]}},
     {"type":"source_boundaries","case":"a repeated gap","value":{"repositories":[],"gaps":[{"path":"a","reason":"marker_invalid"},{"path":"a","reason":"marker_alias"}]}},
+    {"type":"source_boundaries","case":"one path as a repository and as a gap","value":{"repositories":[{"path":"a","evidence":"git_directory"}],"gaps":[{"path":"a","reason":"marker_invalid"}]}},
     {"type":"source_boundaries","case":"a marker target","value":{"repositories":[{"path":"a","evidence":"git_marker_file","target":"../private"}]}},
     {"type":"source_boundaries","case":"traversal","value":{"repositories":[{"path":"../a","evidence":"git_directory"}]}},
     {"type":"source_boundaries","case":"a null limit","value":{"repositories":[],"unlocalized":null}}

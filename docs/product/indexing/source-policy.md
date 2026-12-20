@@ -75,14 +75,16 @@ coverage, watcher planning and verification share this adapter. Normal nested
 rule precedence and explicit credential-file whitelists remain effective;
 permanent denies still win. Configuration snapshots allow at most 64 KiB per
 control, 1 MiB of charged control input and 32,768 cached directories per matcher.
-Redirected/unreadable controls, ambiguous global excludes-file values and Git
-worktree/commondir indirection refuse until qualified; they are not silently
-omitted. Control inputs use this separate bounded allowance rather than the
+Redirected/unreadable controls and ambiguous global excludes-file values refuse
+until qualified; they are not silently omitted. So does Git worktree/commondir
+indirection at the source root or above it. Inside the root, that indirection or
+a `.git` entry that cannot be inspected withholds only its own branch, which the
+scan reports as `ignore_rules_unavailable`. Control inputs use this separate bounded allowance rather than the
 saved-document verification byte count. Empty restrictions retain the ordinary
 ignore adapter. These are supported-input limits, not a filesystem sandbox claim.
 
 Global patterns retain the ordinary adapter's process-working-directory base.
-A control failure is latched for the whole matcher snapshot: repairing the file
+Any other control failure is latched for the whole matcher snapshot: repairing the file
 does not silently change that observation; a fresh operation captures new controls.
 
 Administrative settings, usage, semantic imports and custom model/calibration

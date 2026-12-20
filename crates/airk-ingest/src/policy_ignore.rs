@@ -6,7 +6,7 @@ use airk_core::source_policy::SourcePolicy;
 use anyhow::{Context, Result, ensure};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -24,6 +24,75 @@ pub(crate) enum Decision {
     None,
     Ignore,
     Whitelist,
+    /// The path lies in a branch whose own rules cannot be established.
+    Withheld,
+}
+
+impl Decision {
+    /// For a caller that checks one path and has no branch to report.
+    pub(crate) fn established(self) -> Result<Self> {
+        ensure!(
+            self != Self::Withheld,
+            refused("ignore_control_git_reference")
+        );
+        Ok(self)
+    }
+}
+
+/// A symbolic link, a junction or another reparse point.
+pub(crate) fn is_alias(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
+/// What `.git` offers as the holder of a directory's `info/exclude`.
+enum GitControl {
+    Absent,
+    Directory,
+    /// A marker file, a link, or a directory that shares another repository's
+    /// rules. Its target is never followed.
+    Reference,
+}
+
+fn git_control(git: &Path) -> Result<GitControl> {
+    let unavailable = |what: &str, path: &Path, error: std::io::Error| {
+        refused("ignore_control_metadata").context(format!(
+            "{what} {}: {error} (native {:?})",
+            path.display(),
+            error.raw_os_error()
+        ))
+    };
+    match entry(git) {
+        Ok(None) => return Ok(GitControl::Absent),
+        Ok(Some(found)) if !found.is_dir() || is_alias(&found) => {
+            return Ok(GitControl::Reference);
+        }
+        Ok(Some(_)) => (),
+        Err(error) => return Err(unavailable("ignore directory metadata", git, error)),
+    }
+    let shared = git.join("commondir");
+    match entry(&shared) {
+        Ok(None) => Ok(GitControl::Directory),
+        Ok(Some(_)) => Ok(GitControl::Reference),
+        Err(error) => Err(unavailable("ignore commondir metadata", &shared, error)),
+    }
+}
+
+/// One directory entry itself, never what it links to. Only a definite absence is
+/// `None`: a link without a target is present, and an unreadable entry is an error.
+fn entry(path: &Path) -> std::io::Result<Option<fs::Metadata>> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found)),
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) struct ProtectedIgnore {
@@ -31,6 +100,9 @@ pub(crate) struct ProtectedIgnore {
     policy: Option<SourcePolicy>,
     charged: usize,
     directories: BTreeMap<PathBuf, [Gitignore; 4]>,
+    /// Nested branches whose own rules cannot be established. None of their
+    /// rules was read, so no other branch depends on them.
+    withheld: BTreeSet<PathBuf>,
     failure: Option<&'static str>,
     global: Gitignore,
     captures: crate::control_capture::Owner,
@@ -74,6 +146,7 @@ impl ProtectedIgnore {
             policy: policy.cloned(),
             charged: 0,
             directories: BTreeMap::new(),
+            withheld: BTreeSet::new(),
             failure: None,
             root_blocked: false,
             controls,
@@ -220,11 +293,59 @@ impl ProtectedIgnore {
             .map_err(|_| refused("ignore_control_pattern"))
     }
 
-    fn directory(&mut self, path: &Path) -> Result<()> {
+    /// Whether this nested directory must be withheld with everything below it.
+    /// Ask on admitting a directory, before any child is examined. The answer
+    /// reads metadata only, and other branches keep their own rules. Metadata that
+    /// cannot be read establishes no rules either.
+    pub(crate) fn withholds(&mut self, path: &Path) -> bool {
+        if self.withheld.contains(path) {
+            return true;
+        }
+        let withheld = self.may_withhold(path)
+            && matches!(
+                git_control(&path.join(".git")),
+                Ok(GitControl::Reference) | Err(_)
+            );
+        if withheld {
+            self.withheld.insert(path.to_path_buf());
+        }
+        withheld
+    }
+
+    /// Every branch withheld so far.
+    pub(crate) fn withheld(&self) -> &BTreeSet<PathBuf> {
+        &self.withheld
+    }
+
+    /// The withheld directory at or above a path.
+    pub(crate) fn branch_of<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        path.ancestors()
+            .find(|ancestor| self.withheld.contains(*ancestor))
+    }
+
+    /// Rules of the root and its ancestors govern every path, so their failure
+    /// stays fatal. A tracked refresh cannot record a withheld branch in its
+    /// baseline and refuses as a whole.
+    fn may_withhold(&self, path: &Path) -> bool {
+        self.failure.is_none()
+            && self.controls.is_none()
+            && path != self.root
+            && path.starts_with(&self.root)
+            && self.withheld.len() < MAX_DIRECTORIES
+    }
+
+    /// `false` means the directory is withheld.
+    fn directory(&mut self, path: &Path) -> Result<bool> {
         if let Some(reason) = self.failure {
             return Err(refused(reason));
         }
-        let result = self.load_directory(path);
+        if self.directories.contains_key(path) {
+            return Ok(true);
+        }
+        if self.withholds(path) {
+            return Ok(false);
+        }
+        let result = self.load_directory(path).map(|()| true);
         if let Err(error) = &result {
             // A partial directory snapshot cannot be retried by another source
             // reference. Only a fresh matcher may observe repaired controls.
@@ -241,9 +362,6 @@ impl ProtectedIgnore {
     }
 
     fn load_directory(&mut self, path: &Path) -> Result<()> {
-        if self.directories.contains_key(path) {
-            return Ok(());
-        }
         ensure!(
             self.directories.len() < MAX_DIRECTORIES,
             refused("ignore_control_budget")
@@ -254,48 +372,19 @@ impl ProtectedIgnore {
         if self.controls.is_some() {
             crate::control_snapshot::qualify_locator(&git, true)?;
         }
-        match fs::symlink_metadata(&git) {
-            Ok(metadata) => {
-                ensure!(
-                    metadata.is_dir() && !metadata.file_type().is_symlink(),
-                    refused("ignore_control_git_reference")
-                );
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::MetadataExt;
-                    ensure!(
-                        metadata.file_attributes() & 0x400 == 0,
-                        refused("ignore_control_git_reference")
-                    );
-                }
+        match git_control(&git)? {
+            GitControl::Reference => {
+                return Err(refused("ignore_control_git_reference"));
+            }
+            GitControl::Directory => {
                 if let Some(controls) = &self.controls {
                     controls.directory_qualified(&git)?;
                 }
-                ensure!(
-                    !git.join("commondir").try_exists().map_err(|error| refused(
-                        "ignore_control_metadata"
-                    )
-                    .context(format!(
-                        "ignore commondir metadata {}: {error} (native {:?})",
-                        git.join("commondir").display(),
-                        error.raw_os_error()
-                    )))?,
-                    refused("ignore_control_git_reference")
-                );
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            GitControl::Absent => {
                 if let Some(controls) = &self.controls {
                     controls.absent_qualified(&git)?;
                 }
-            }
-            Err(error) => {
-                return Err(refused("ignore_control_metadata")).with_context(|| {
-                    format!(
-                        "ignore directory metadata {}: {error} (native {:?})",
-                        git.display(),
-                        error.raw_os_error()
-                    )
-                });
             }
         }
         if let Some(controls) = self.controls.clone() {
@@ -336,7 +425,9 @@ impl ProtectedIgnore {
             .collect::<Vec<_>>();
         ensure!(parents.len() <= 256, refused("ignore_control_depth"));
         for parent in parents.iter().rev() {
-            self.directory(parent)?;
+            if !self.directory(parent)? {
+                return Ok(Decision::Withheld);
+            }
         }
         // AIRK custom rules outrank .ignore, which outranks Git rules. Within a
         // family the nearest directory wins, including explicit negation.
@@ -494,6 +585,23 @@ mod tests {
             }],
         };
         Ok((owned, policy))
+    }
+
+    /// A NUL makes any system refuse the name, which is neither present nor absent.
+    #[test]
+    fn metadata_that_cannot_be_read_is_never_an_absent_control() -> Result<()> {
+        let (_owned, policy) = fixture()?;
+        let root = Path::new(&policy.roots[0].canonical_path);
+        fs::write(root.join("file"), "not a directory\n")?;
+        assert!(entry(&root.join("missing"))?.is_none());
+        assert!(entry(&root.join("file/.git"))?.is_none());
+        assert!(entry(&root.join("file"))?.is_some());
+        let unreadable = root.join("odd\0name");
+        assert!(entry(&unreadable).is_err());
+        let mut selected = ProtectedIgnore::local(root, &policy)?;
+        assert!(!selected.withholds(&root.join("file")));
+        assert!(selected.withholds(&unreadable));
+        Ok(())
     }
 
     #[cfg(windows)]

@@ -135,7 +135,7 @@ impl SelectedSourcePolicy {
                 return Ok(false);
             }
             let is_dir = index + 1 != parts.len();
-            let matched = self.matcher.decision(&relative, is_dir)?;
+            let matched = self.matcher.decision(&relative, is_dir)?.established()?;
             if matched == crate::policy_ignore::Decision::Ignore
                 || self.credentials.excluded_with_whitelist(
                     &relative,
@@ -162,6 +162,9 @@ pub enum WitnessClass {
     /// Skipped by ignore rules, hard build exclusions or permanent policy.
     /// It produces no row and is only counted.
     Ignored,
+    /// In a branch whose own ignore rules cannot be established. It is never
+    /// entered, and [`WitnessRules::withheld`] names the branch.
+    Withheld,
 }
 
 /// One witness walk's classifier. Callers query parents before children,
@@ -206,6 +209,14 @@ impl WitnessRules {
         &self.root
     }
 
+    /// The branches that this walk has left out, each named once.
+    pub(crate) fn withheld(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
+        match &self.matcher {
+            SourceMatcher::Protected(matcher) => matcher.withheld().clone(),
+            _ => Default::default(),
+        }
+    }
+
     /// `relative` is root-relative with normal components only.
     pub fn classify(&mut self, relative: &Path, directory: bool) -> Result<WitnessClass> {
         ensure!(
@@ -240,6 +251,9 @@ impl WitnessRules {
             return Ok(WitnessClass::Sensitive);
         }
         let matched = self.matcher.decision(relative, directory)?;
+        if matched == crate::policy_ignore::Decision::Withheld {
+            return Ok(WitnessClass::Withheld);
+        }
         if self.credentials.excluded_with_whitelist(
             relative,
             directory,
@@ -249,6 +263,8 @@ impl WitnessRules {
         }
         Ok(if matched == crate::policy_ignore::Decision::Ignore {
             WitnessClass::Ignored
+        } else if directory && self.matcher.withholds(&self.root.join(relative)) {
+            WitnessClass::Withheld
         } else {
             WitnessClass::Admitted
         })
@@ -282,7 +298,14 @@ impl DirectoryIgnore {
                 .all(|part| matches!(part, Component::Normal(_))),
             "watch ignore path is outside its source root"
         );
-        Ok(self.matcher.decision(&relative, true)? == crate::policy_ignore::Decision::Ignore)
+        // Nothing in a withheld branch is indexed, so the plan stops at the branch
+        // itself and never lists it.
+        Ok(match self.matcher.decision(&relative, true)? {
+            crate::policy_ignore::Decision::Ignore | crate::policy_ignore::Decision::Withheld => {
+                true
+            }
+            _ => self.matcher.withholds(path),
+        })
     }
 }
 
@@ -319,6 +342,13 @@ impl SourceMatcher {
             Self::Blocked(root) | Self::Unavailable(root) => root,
             Self::Ordinary(matcher) => matcher.root(),
             Self::Protected(matcher) => matcher.root(),
+        }
+    }
+    /// Whether an admitted directory must be left out before it is listed.
+    fn withholds(&mut self, path: &Path) -> bool {
+        match self {
+            Self::Protected(matcher) => matcher.withholds(path),
+            _ => false,
         }
     }
     fn decision(&mut self, path: &Path, directory: bool) -> Result<crate::policy_ignore::Decision> {

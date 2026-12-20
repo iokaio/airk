@@ -39,6 +39,31 @@ pub fn budget_exceeded(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<BudgetExceeded>())
 }
 
+/// The contents are not text, so no text adapter reads this file. It is a refusal
+/// of the format, unlike a malformed document or an exceeded budget.
+#[derive(Debug)]
+struct NotText(&'static str);
+impl std::fmt::Display for NotText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+impl std::error::Error for NotText {}
+
+pub(crate) fn source_text(bytes: &[u8]) -> Result<&str> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| NotText("binary or non-UTF-8; extractor unavailable"))?;
+    if text.contains('\0') {
+        return Err(NotText("binary data; extractor unavailable").into());
+    }
+    Ok(text)
+}
+
+/// True when extraction refused the file because its contents are not text.
+pub(crate) fn not_text(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<NotText>())
+}
+
 pub(crate) const MAX_EXTRACTED: usize = airk_core::extraction::MAX_TEXT_BYTES;
 /// Keep costly syntax/structured parsing within the established input bound.
 /// Larger UTF-8 sources retain exact text and locations, with no claimed facts.
@@ -55,8 +80,7 @@ pub(crate) fn large_text(
         bytes.len() <= MAX_EXTRACTED,
         "text exceeds 32 MiB extraction limit",
     )?;
-    let text = std::str::from_utf8(bytes).context("binary or non-UTF-8; extractor unavailable")?;
-    ensure!(!text.contains('\0'), "binary data; extractor unavailable");
+    let text = source_text(bytes)?;
     Ok(Some(Extracted {
         chunks: crate::chunk(text),
         language: profile.language.clone(),
@@ -82,6 +106,18 @@ pub(crate) fn is_pdf_input(path: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+/// Binary document formats that no adapter reads. PDF is refused by name. The
+/// others are refused when their contents are not text, which is usual.
+const OMITTED_DOCUMENTS: &[&str] = &[
+    "pdf", "doc", "dot", "docm", "dotm", "dotx", "xls", "xlt", "xlsb", "xlsm", "xltm", "xltx",
+    "ppt", "pot", "pps", "potm", "potx", "ppsm", "ppsx", "pptm", "odt", "ods", "odp", "epub",
+];
+
+/// Whether the name suggests that indexing will leave this document out.
+pub(crate) fn omitted_by_name(path: &str) -> bool {
+    OMITTED_DOCUMENTS.contains(&airk_core::omitted_files::extension(path).as_str())
 }
 
 pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {
@@ -219,9 +255,7 @@ pub(crate) fn extract_selected(
             Ok(extracted)
         }
         _ => {
-            let text =
-                std::str::from_utf8(bytes).context("binary or non-UTF-8; extractor unavailable")?;
-            ensure!(!text.contains('\0'), "binary data; extractor unavailable");
+            let text = source_text(bytes)?;
             within(
                 text.len() <= MAX_EXTRACTED,
                 "text exceeds 32 MiB extraction limit",

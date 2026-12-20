@@ -136,12 +136,14 @@ struct Walked {
     ignored: u32,
     links: u32,
     unreadable: u32,
+    /// Branches left out because their own ignore rules cannot be established.
+    withheld: BTreeSet<PathBuf>,
     limits: BTreeSet<CoverageLimit>,
 }
 
 impl Walked {
     fn complete(&self) -> bool {
-        self.limits.is_empty() && self.unreadable == 0
+        self.limits.is_empty() && self.unreadable == 0 && self.withheld.is_empty()
     }
 }
 
@@ -160,9 +162,16 @@ fn walk(folder: &WitnessFolder, max_files: usize, deadline: Instant) -> Result<W
         for part in folder.write_folder.components() {
             relative.push(part);
             start.push(part);
-            if rules.classify(&relative, true)? == WitnessClass::Ignored {
-                walked.ignored += 1;
-                return Ok(walked);
+            match rules.classify(&relative, true)? {
+                WitnessClass::Ignored => {
+                    walked.ignored += 1;
+                    return Ok(walked);
+                }
+                WitnessClass::Withheld => {
+                    walked.withheld = rules.withheld();
+                    return Ok(walked);
+                }
+                WitnessClass::Admitted | WitnessClass::Sensitive => (),
             }
         }
     }
@@ -204,7 +213,9 @@ fn walk(folder: &WitnessFolder, max_files: usize, deadline: Instant) -> Result<W
                     counters.0 += 1;
                     false
                 }
-                Ok(_) => true,
+                // The rules name the branch, so its entries are not counted.
+                Ok(WitnessClass::Withheld) => false,
+                Ok(WitnessClass::Admitted | WitnessClass::Sensitive) => true,
                 Err(_) => {
                     counters.2 += 1;
                     false
@@ -257,6 +268,10 @@ fn walk(folder: &WitnessFolder, max_files: usize, deadline: Instant) -> Result<W
     walked.ignored += ignored;
     walked.links += links;
     walked.unreadable += unreadable;
+    walked.withheld = rules
+        .lock()
+        .map_err(|_| anyhow::anyhow!("witness rules"))?
+        .withheld();
     Ok(walked)
 }
 
@@ -394,6 +409,7 @@ pub struct Baseline {
     limits: BTreeSet<CoverageLimit>,
     links: u32,
     unreadable: u32,
+    withheld: BTreeSet<PathBuf>,
     hashed_bytes: u64,
     line_hashes: usize,
     limits_config: WitnessLimits,
@@ -453,12 +469,13 @@ impl Baseline {
             limits: walked.limits,
             links: walked.links,
             unreadable: walked.unreadable,
+            withheld: walked.withheld,
             hashed_bytes: 0,
             line_hashes: 0,
             limits_config: limits,
             folder,
         };
-        if baseline.unreadable > 0 {
+        if baseline.unreadable > 0 || !baseline.withheld.is_empty() {
             baseline.limits.insert(CoverageLimit::Unreadable);
         }
         let hot = baseline
@@ -608,7 +625,10 @@ impl Baseline {
         let mut settlement = Settlement {
             ignored: walked.ignored,
             links_not_followed: walked.links.max(self.links),
-            unreadable: walked.unreadable + self.unreadable,
+            // Both walks leave the same branch out, and it is one unchecked branch.
+            unreadable: walked.unreadable
+                + self.unreadable
+                + u32::try_from(self.withheld.union(&walked.withheld).count()).unwrap_or(u32::MAX),
             limits: self.limits.clone(),
             ..Settlement::default()
         };
@@ -739,6 +759,17 @@ impl Baseline {
         let walk_complete = walked.complete();
         for (path, base) in &self.entries {
             if walked.files.contains_key(path) {
+                continue;
+            }
+            // A branch that this walk withheld says nothing about its files, so it
+            // is not entered here either. It is already counted once as unread.
+            if self
+                .folder
+                .source_root
+                .join(path)
+                .ancestors()
+                .any(|ancestor| walked.withheld.contains(ancestor))
+            {
                 continue;
             }
             // A regular file still at this exact path was reclassified (an

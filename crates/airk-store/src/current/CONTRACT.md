@@ -115,6 +115,35 @@ reserved primary or alias root is still `ScopeReadRefused`
 (`scoped_read_unavailable`). Before, both were the refusal. Test:
 `read::scope_tests::unfrozen_sources_are_policy_unavailable_and_reserved_roots_refuse`.
 
+## Source examinations
+
+A full scan describes each source root it examined with two resources, written
+in the same transaction as the publication they belong to:
+
+| Key | Body |
+| --- | --- |
+| `repository-boundaries/<source root ID>` | Canonical JSON of `airk_core::repository_boundaries::SourceBoundaries` |
+| `omitted-files/<source root ID>` | Canonical JSON of `airk_core::omitted_files::OmittedFiles` |
+
+- **Missing resource:** the root was never examined. It is not an empty result.
+- **Reached bound:** the value itself says so, with a gap or `unlocalized` for
+  boundaries, and with more files than paths for omitted files.
+- **Body that does not decode, or is not canonical:** an error, never an empty
+  result.
+- **Whole value:** checked before it is stored and again when it is read. One path
+  is a repository or a gap and never both, and all paths together hold at most
+  `MAX_BOUNDARY_PATH_BYTES`. Each sampled path is in its extension's named row if
+  that row exists. The unnamed row holds paths without a usable extension and, when
+  all 64 named rows are occupied, paths whose extensions have no named row. No path
+  occurs in two rows.
+
+`CurrentRead::source_boundaries` and `CurrentRead::omitted_files` read the
+publication that the caller pinned. They return every examined root and apply
+no selection, so a caller checks its own authority before it shows a path.
+`source_examination.rs` owns the keys and the encoding. Indexing does not write
+these resources yet. Tests: `source_examinations_belong_to_the_pinned_publication`
+and `a_roster_holds_its_path_bound_exactly_and_not_one_byte_more`.
+
 ### Caller-bounded retained original bytes
 
 An admitted current reader can cap the original UTF-8 source load before

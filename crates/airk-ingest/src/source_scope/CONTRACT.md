@@ -99,6 +99,127 @@ remain exact. Adversarial injected security/alias observations and real owned
 suffix capture tests precede an actual read-only Mac anchor control and reference
 refresh. No root/system/ACL mutations or ignore-control omission is permitted.
 
+## Repositories inside a source root
+
+`repository_discovery.rs` owns what a source walk observes besides documents.
+The type is `airk_core::repository_boundaries::SourceBoundaries`.
+
+The walk probes `.git` in every directory it admits, the root included. A
+directory that the hard exclusions, the ignore rules or the source policy reject
+is never probed, counted or named.
+
+| What `.git` is | Result |
+| --- | --- |
+| Absent | Nothing |
+| A plain directory holding a plain `HEAD` | Repository, `git_directory` |
+| A file of at most 4,096 bytes that holds one line: `gitdir: `, a path, and at most one LF or CRLF | Repository, `git_marker_file` |
+| A link or junction, or a directory whose `HEAD` is one | Gap, `marker_alias` |
+| Anything that cannot be inspected or read | Gap, `marker_unreadable` |
+| Any other form | Gap, `marker_invalid` |
+
+The probe reads a marker file through the no-follow source reader, checks its
+form and drops the bytes. It never follows, stores, logs or returns the target.
+The ordinary ignore adapter, used where no index exclusion applies, still
+resolves a worktree's shared `info/exclude` as Git does.
+
+Each check looks at one entry itself and not at what it links to. The checks of
+`.git`, `HEAD` and `commondir` are separate, and the directory is not held open
+between them. The probe reads no content below a `.git` directory. A change
+between two checks can therefore only give one repository the wrong label, until
+the next full scan.
+
+The probe has no budget of its own. It runs once for a directory that the walk
+returns, and the walk's limit on entries counts that directory. With an index
+exclusion, admission also checks `.git` and `commondir`. That is a few metadata
+reads for each directory, and one read for a marker file of at most 4,096 bytes.
+A withheld branch is not returned and not counted as an entry. The matcher
+withholds at most 32,768 branches, and the next one ends the scan. Coverage and
+the preview check cancellation before each entry. A scan checks it when it
+retains documents, as it did before, and not for each directory.
+
+`BoundaryGapReason::DirectoryUnreadable` is never produced. A directory that is
+admitted and cannot be listed still ends the scan.
+
+One directory is a repository or a gap, never both. When no portable path names
+a directory that holds a marker, the gap is at its nearest nameable ancestor.
+One root holds at most 4,096 repositories, 256 gaps and 1 MiB of paths. The
+first bound reached sets `unlocalized`, and the walk then stops probing.
+
+`ScanObservation::examined` holds the result of a complete scan for each admitted
+root. A path-scoped scan leaves it empty, so the caller keeps the previous one.
+Coverage and a path-scoped scan keep no roster and read no marker file. A root
+that cannot be compared with the source policy ends the scan. It never looks like
+an excluded or an empty root.
+
+A change inside `.git` produces no watch event. It waits for the next periodic
+full scan, and so does the repository label that depends on it. When the stored
+roster is published, a full scan must also follow at once when a `.git` entry is
+created, removed or renamed in a watched folder, or when a `.git` file changes. A
+plain modification of a `.git` directory must not start one, because every Git
+command causes one. No watch is placed inside `.git`.
+
+### A branch whose own rules are unavailable
+
+With active index exclusions, the protected matcher refuses a `.git` that is a
+file, a link or a directory with a `commondir`, because it cannot qualify the
+rules behind it. A `commondir` that is a link counts even when its target is
+missing. A `.git` or `commondir` that cannot be inspected is treated like a
+reference and never as absent. This used
+to end the whole scan of any folder that contained a worktree or submodule, and
+the matcher then refused every later path.
+
+A nested directory of that kind is now withheld as one branch. The walk does not
+enter it. It records the gap `ignore_rules_unavailable` and a skipped entry with
+the same code. No rule of the branch was read, so the matchers of its siblings
+are unaffected. Every user of the matcher treats the branch alike:
+
+- Watch planning stops at the branch and never lists it. Removing its marker is
+  therefore not seen either, and the branch returns with the next periodic full
+  scan.
+- Coverage counts it once under `excluded` and keeps `scan_complete`, so a rebuild
+  is not blocked. The count does not name the branch. When the stored roster is
+  published, every reply that shows coverage must also name the withheld branches
+  from that roster, within the caller's authority.
+- The change witness stops at the branch, also when the write folder is the branch
+  or lies below it. It records one unchecked branch under `unreadable`, and lists
+  nothing in it. As after any unread entry, a new file anywhere in the write folder
+  is then counted as unlisted and not reported as added.
+- Saved-source verification reports a file in it as unchecked.
+
+Other files are handled as before.
+
+The scan still fails when the root or one of its ancestors has such a marker,
+when a nested rule file cannot be read or parsed, when a budget is reached, and
+in a tracked control refresh. Those failures stay latched for the matcher.
+
+## Files that indexing omits because of their format
+
+The type is `airk_core::omitted_files::OmittedFiles`, one per root: a complete
+count for each extension and a bounded sample of relative paths. The bounds are
+64 extensions, 64 paths per extension and 256 KiB of paths.
+
+- **A complete scan** counts every admitted PDF and never opens it, so its size and
+  the read budget do not matter. It counts another file only when extraction
+  refused it because its contents are not text. A malformed Office file, an
+  oversized file and a file over a parser budget keep their own skip codes and are
+  not format omissions.
+- **`repository_discovery::preview`** runs the same walk before indexing and opens
+  no document. Its counts are likely omissions, judged from names: PDF, the old
+  Office formats and similar binary documents. Only a PDF is certain. A text file
+  named `notes.doc` is counted here and may still be indexed. Pictures, archives
+  and other binary files appear after the first scan. When a bound ends the walk,
+  the counts cover only the part walked, and there are no boundaries. It fails
+  where a scan's discovery would fail.
+
+Each row belongs to the root that was walked, even when a folder in the primary
+root has the same name as another root's `@alias`. Each sampled path is in its
+extension's named row if that row exists. The unnamed row holds paths without a
+usable extension and, when all 64 named rows are occupied, paths whose
+extensions have no named row. No path occurs in two rows. A file that the
+folder's rules exclude is never counted or named. Tests for both sections are in
+`repository_discovery/tests.rs`. The watch planner's is
+`withheld_watch.rs` in the kernel's integration tests.
+
 ## Turn change witness (decision 88)
 
 `change_witness.rs` owns "what changed" in a Workbench turn's write folder.

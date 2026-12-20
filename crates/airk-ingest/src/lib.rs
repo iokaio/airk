@@ -45,6 +45,7 @@ mod project_build;
 mod project_schemas;
 mod razor;
 mod repository_binding;
+pub mod repository_discovery;
 mod repository_syntax;
 mod scss;
 mod semantic_projection;
@@ -797,32 +798,42 @@ fn scan_observed_profiled_controlled(
         &mut read_bytes,
         source_policy,
     )?;
-    let walker = sources
-        .iter()
-        .filter(|(_, source)| {
-            source_policy.is_none_or(|policy| {
-                source
-                    .to_str()
-                    .is_some_and(|root| permanent_policy::allows(policy, root, "", true))
-            })
-        })
-        .flat_map(|(prefix, source)| {
-            let selected = paths.map(|paths| {
-                paths
-                    .iter()
-                    .filter_map(|path| path.strip_prefix(prefix.as_str()))
-                    .map(str::to_owned)
-                    .collect()
-            });
-            discovery_selected_with_controls(
-                source,
-                &data_dir,
-                selected,
-                source_policy.cloned(),
-                controls.clone(),
-            )
-            .map(move |entry| (prefix, source, entry))
+    let mut admitted = Vec::new();
+    for (prefix, source) in &sources {
+        if let Some(policy) = source_policy {
+            let root = source.to_str().context("non-UTF-8 source root")?;
+            // Only a definite exclusion leaves a root out. A root that cannot be
+            // compared with the policy ends the scan.
+            if !permanent_policy::allows_checked(policy, root, "", true)? {
+                continue;
+            }
+        }
+        // A path-scoped scan keeps no roster, so it reads no marker file.
+        let examiner = if paths.is_none() {
+            repository_discovery::Examiner::shared(source)
+        } else {
+            repository_discovery::Examiner::branches(source)
+        };
+        admitted.push((prefix, source, examiner));
+    }
+    let walker = admitted.iter().flat_map(|(prefix, source, examiner)| {
+        let selected = paths.map(|paths| {
+            paths
+                .iter()
+                .filter_map(|path| path.strip_prefix(prefix.as_str()))
+                .map(str::to_owned)
+                .collect()
         });
+        discovery_selected_with_controls(
+            source,
+            &data_dir,
+            selected,
+            source_policy.cloned(),
+            controls.clone(),
+            Some(examiner.clone()),
+        )
+        .map(move |entry| (*prefix, *source, entry))
+    });
     let scanned = (|| -> Result<()> {
         for (prefix, source, entry) in walker {
             ensure!(
@@ -854,6 +865,22 @@ fn scan_observed_profiled_controlled(
                     path,
                     reason: "path exceeds 4096 bytes".into(),
                     code: Some("path_limit_exceeded".into()),
+                });
+                continue;
+            }
+            if documents::is_pdf_input(&path) {
+                // The format alone keeps this file out, so it is never opened.
+                sink.drain(&mut pool, &mut report, &mut observation)?;
+                observation.omit(prefix, &path);
+                if previous.artifacts.contains_key(&path) {
+                    observation
+                        .disappeared
+                        .insert(path.clone(), DisappearanceCause::Unsupported);
+                }
+                report.skip(SkippedFile {
+                    path,
+                    reason: documents::UNSUPPORTED_PDF_REASON.into(),
+                    code: Some("unsupported_format".into()),
                 });
                 continue;
             }
@@ -902,20 +929,6 @@ fn scan_observed_profiled_controlled(
                     path,
                     reason: format!("file exceeds {} byte configured limit", limits.file_bytes),
                     code: Some("file_limit_exceeded".into()),
-                });
-                continue;
-            }
-            if documents::is_pdf_input(&path) {
-                sink.drain(&mut pool, &mut report, &mut observation)?;
-                if previous.artifacts.contains_key(&path) {
-                    observation
-                        .disappeared
-                        .insert(path.clone(), DisappearanceCause::Unsupported);
-                }
-                report.skip(SkippedFile {
-                    path,
-                    reason: documents::UNSUPPORTED_PDF_REASON.into(),
-                    code: Some("unsupported_format".into()),
                 });
                 continue;
             }
@@ -992,6 +1005,7 @@ fn scan_observed_profiled_controlled(
                 })?
             };
             let captured = extraction_jobs::CapturedExtraction {
+                prefix: prefix.clone(),
                 path,
                 hash,
                 bytes,
@@ -1137,6 +1151,29 @@ fn scan_observed_profiled_controlled(
         observations::verify_root(source, &mut observation.usage, limits.discovery_entries)?;
     }
     observation.complete = paths.is_none();
+    // Only a complete walk describes a root. A narrower one leaves no
+    // examination, and the caller keeps the previous one.
+    let mut omitted = std::mem::take(&mut observation.examined);
+    for (prefix, _, examiner) in &admitted {
+        let mut examiner = repository_discovery::lock(examiner);
+        let (withheld, unnamed) = examiner.take_withheld();
+        for branch in withheld {
+            report.skip(SkippedFile {
+                path: format!("{prefix}{branch}"),
+                reason: "the folder's own ignore rules could not be established, so nothing \
+                         below it was indexed"
+                    .into(),
+                code: Some("ignore_rules_unavailable".into()),
+            });
+        }
+        report.skipped_truncated += unnamed;
+        if observation.complete {
+            let alias = prefix.trim_start_matches('@').trim_end_matches('/');
+            let mut examination = omitted.remove(alias).unwrap_or_default();
+            examination.boundaries = examiner.take_boundaries();
+            observation.examined.insert(alias.into(), examination);
+        }
+    }
     // Parsing and extraction reuse are independent from inventory changes.
     let changed = artifacts.len() != previous.artifacts.len()
         || artifacts.iter().any(|(path, artifact)| {
@@ -1203,8 +1240,12 @@ fn capture_header_inputs(
     read_bytes: &mut usize,
     source_policy: Option<&airk_core::source_policy::SourcePolicy>,
 ) -> Result<(header_context::CapturedMap, BTreeMap<String, Vec<u8>>)> {
-    let mut wanted: std::collections::BTreeSet<_> =
-        policy.declared_configurations().into_iter().collect();
+    // A PDF is never opened, whatever declares it. The main scan reports it.
+    let mut wanted: std::collections::BTreeSet<_> = policy
+        .declared_configurations()
+        .into_iter()
+        .filter(|path| !documents::is_pdf_input(path))
+        .collect();
     let mut captured = header_context::CapturedMap::new();
     let mut bytes_by_path = BTreeMap::new();
     if wanted.is_empty() {
@@ -1337,7 +1378,7 @@ fn discovery_selected_with_policy(
     selected: Option<Vec<String>>,
     policy: Option<airk_core::source_policy::SourcePolicy>,
 ) -> impl Iterator<Item = Result<ignore::DirEntry>> {
-    discovery_selected_with_controls(root, data_dir, selected, policy, None)
+    discovery_selected_with_controls(root, data_dir, selected, policy, None, None)
 }
 
 fn discovery_selected_with_controls(
@@ -1346,8 +1387,10 @@ fn discovery_selected_with_controls(
     selected: Option<Vec<String>>,
     policy: Option<airk_core::source_policy::SourcePolicy>,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
+    examiner: Option<repository_discovery::SharedExaminer>,
 ) -> impl Iterator<Item = Result<ignore::DirEntry>> {
     let data_dir = data_dir.to_path_buf();
+    let filter_examiner = examiner.clone();
     let ordering_root = root.to_path_buf();
     let credential_root = root.to_path_buf();
     let policy_root = root.to_path_buf();
@@ -1512,17 +1555,41 @@ fn discovery_selected_with_controls(
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             if let Some(protected) = &protected {
-                                match protected
+                                let mut protected = protected
                                     .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                    .decision(relative, directory)
-                                {
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                match protected.decision(relative, directory) {
                                     Ok(policy_ignore::Decision::Ignore) => false,
-                                    Ok(decision) => !credentials.excluded_with_whitelist(
-                                        relative,
-                                        directory,
-                                        decision == policy_ignore::Decision::Whitelist,
-                                    ),
+                                    Ok(policy_ignore::Decision::Withheld) => {
+                                        // The marker appeared after the directory was
+                                        // admitted and before its rules were read.
+                                        if let (Some(examiner), Some(branch)) =
+                                            (&filter_examiner, protected.branch_of(entry.path()))
+                                        {
+                                            repository_discovery::lock(examiner).withhold(branch);
+                                        }
+                                        false
+                                    }
+                                    Ok(decision) => {
+                                        let admitted = !credentials.excluded_with_whitelist(
+                                            relative,
+                                            directory,
+                                            decision == policy_ignore::Decision::Whitelist,
+                                        );
+                                        // A branch whose own rules cannot be established
+                                        // is never entered. Its siblings are unaffected.
+                                        if admitted
+                                            && directory
+                                            && protected.withholds(entry.path())
+                                        {
+                                            if let Some(examiner) = &filter_examiner {
+                                                repository_discovery::lock(examiner)
+                                                    .withhold(entry.path());
+                                            }
+                                            return false;
+                                        }
+                                        admitted
+                                    }
                                     Err(error) => {
                                         *filter_failure
                                             .lock()
@@ -1562,6 +1629,11 @@ fn discovery_selected_with_controls(
         {
             stopped = true;
             return Some(Err(error));
+        }
+        if let (Some(examiner), Some(Ok(entry))) = (&examiner, &next)
+            && entry.file_type().is_some_and(|kind| kind.is_dir())
+        {
+            repository_discovery::lock(examiner).directory(entry.path());
         }
         next.map(|entry| entry.map_err(Into::into))
     })
@@ -1754,9 +1826,10 @@ mod scan_budget_tests {
             observed.disappeared.get(PDF_PATH),
             Some(&observations::DisappearanceCause::Unsupported)
         );
+        // The PDF is left out by its format and is never opened.
         assert_eq!(
             observed.usage.source_read_bytes,
-            PDF.len() + TEXT.len() + MALFORMED.len()
+            TEXT.len() + MALFORMED.len()
         );
         assert_eq!(next.artifacts.len(), 1);
         assert_eq!(next.artifacts[TEXT_PATH].chunks[0].text, TEXT);
