@@ -652,7 +652,7 @@ fn append_native_sources(
     {
         add_member(member.index_id, body)?;
     }
-    if body["schema"] == "airk.agent.document/1"
+    if body["schema"] == "airk.agent.document/2"
         && let Some(locations) = body["locations"].as_array().filter(|rows| !rows.is_empty())
     {
         let revision: RevisionToken =

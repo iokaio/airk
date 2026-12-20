@@ -341,7 +341,7 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
             raise RuntimeError("Surviving HTTPS client failed its source read")
         body = json.loads(envelope["content"][0]["text"])
         original = (source / "sentinel.md").read_bytes()
-        if (body.get("schema") != "airk.agent.document/1" or body.get("path") != "sentinel.md"
+        if (body.get("schema") != "airk.agent.document/2" or body.get("path") != "sentinel.md"
                 or not any(original.decode().strip() in (row.get("text") or "") for row in body.get("locations") or [])):
             raise RuntimeError("Surviving HTTPS client lost exact original source evidence")
         api = read("json_api")

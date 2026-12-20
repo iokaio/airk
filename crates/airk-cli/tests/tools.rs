@@ -80,16 +80,20 @@ fn assert_native_addition_arguments(tools: &[Value]) {
     assert_closed_arguments(
         document,
         &[
+            "block",
             "continuation",
             "detail",
+            "header",
             "index",
-            "page",
             "path",
             "phrase",
             "project",
             "range",
+            "row",
             "section",
             "sheet",
+            "slide",
+            "table",
         ],
         &["path"],
     );

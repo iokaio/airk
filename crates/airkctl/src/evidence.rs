@@ -228,8 +228,6 @@ pub enum EvidenceCommand {
         #[arg(long)]
         section: Option<String>,
         #[arg(long)]
-        page: Option<usize>,
-        #[arg(long)]
         sheet: Option<String>,
         /// A1 cell or inclusive range within --sheet.
         #[arg(long)]
@@ -569,7 +567,6 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
             path,
             document_index,
             section,
-            page,
             sheet,
             range,
             phrase,
@@ -580,7 +577,7 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
             "airk_read_document",
             only_given(
                 json!({"path": path, "index": document_index, "section": section,
-                "page": page, "sheet": sheet, "range": range, "phrase": phrase,
+                "sheet": sheet, "range": range, "phrase": phrase,
                 "detail": detail, "continuation": continuation}),
             ),
         ),

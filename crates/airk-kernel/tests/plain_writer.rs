@@ -2,6 +2,8 @@
 //! End-to-end writes of the base pass into the plain index (`airk-index/2`),
 //! observed through the engine's own `IndexReader`, never the old store.
 //! Expectations are computed from the fixture bytes, not from the writer.
+mod office_package;
+
 use airk_core::{Citation, publication::InventoryFile};
 use airk_kernel::Kernel;
 use airk_store::{
@@ -352,69 +354,14 @@ fn full_rebuild_replaces_every_file_and_keeps_identities() -> Result<()> {
     Ok(())
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
-/// A minimal DOCX: one stored (uncompressed) ZIP entry, `word/document.xml`.
+/// A minimal DOCX with one paragraph.
 fn docx(text: &str) -> Vec<u8> {
-    let name = b"word/document.xml";
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
     );
-    let data = body.as_bytes();
-    let crc = crc32(data);
-    let size = data.len() as u32;
-    let mut out = Vec::new();
-    let header = |out: &mut Vec<u8>, signature: u32, central: bool| {
-        out.extend_from_slice(&signature.to_le_bytes());
-        if central {
-            out.extend_from_slice(&20u16.to_le_bytes());
-        }
-        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        out.extend_from_slice(&0u16.to_le_bytes()); // flags
-        out.extend_from_slice(&0u16.to_le_bytes()); // stored
-        out.extend_from_slice(&0u16.to_le_bytes()); // time
-        out.extend_from_slice(&0x21u16.to_le_bytes()); // date
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // extra
-    };
-    header(&mut out, 0x0403_4b50, false);
-    out.extend_from_slice(name);
-    out.extend_from_slice(data);
-    let central = out.len() as u32;
-    header(&mut out, 0x0201_4b50, true);
-    out.extend_from_slice(&0u16.to_le_bytes()); // comment
-    out.extend_from_slice(&0u16.to_le_bytes()); // disk
-    out.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
-    out.extend_from_slice(&0u32.to_le_bytes()); // external attributes
-    out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
-    out.extend_from_slice(name);
-    let central_size = out.len() as u32 - central;
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&central_size.to_le_bytes());
-    out.extend_from_slice(&central.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
+    office_package::package(&[("word/document.xml", &body)])
 }
+
 #[test]
 fn a_document_stores_its_extraction_and_no_source() -> Result<()> {
     let root = tempfile::tempdir()?;

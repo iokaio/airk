@@ -2,9 +2,12 @@
 //! Bounded SpreadsheetML extraction. No Excel, formula execution or external reads.
 use crate::{
     documents::{Extracted, MAX_EXTRACTED, attribute, entity, read_part, require_root, within},
-    tables::{MAX_HEADER_BYTES, append_row, bounded},
+    tables::{append_row, bounded},
 };
-use airk_core::{DocumentLocation, TableCellEvidence, TableEvidence};
+use airk_core::{
+    DocumentLocation, Fact, TableCellEvidence, TableEvidence,
+    agent_assist::document::{CellRange, column_letters},
+};
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
 use std::{
@@ -12,15 +15,38 @@ use std::{
     io::Cursor,
 };
 
+mod layout;
+
 const MAX_XML: usize = 16 * 1024 * 1024;
 const MAX_CELLS: usize = 100_000;
+const MAX_FACTS: usize = 10_000;
+/// Formula bytes compared with hidden headers in one workbook.
+const MAX_COMPARED: usize = 256 * 1024 * 1024;
 
-struct Relationship {
-    target: String,
-    kind: String,
+pub(crate) struct Relationship {
+    /// Empty for an external target. Extraction names no file outside the package.
+    pub(crate) target: String,
+    pub(crate) kind: String,
+    external: bool,
 }
 
-fn relationships(xml: &str) -> Result<BTreeMap<String, Relationship>> {
+/// The relationships part that belongs to one package part.
+pub(crate) fn relationships_path(part: &str) -> String {
+    match part.rsplit_once('/') {
+        Some((parent, name)) => format!("{parent}/_rels/{name}.rels"),
+        None => format!("_rels/{part}.rels"),
+    }
+}
+
+/// The parts inside the package that a relationships part names.
+pub(crate) fn relationships(xml: &str) -> Result<BTreeMap<String, Relationship>> {
+    let mut values = declared_relationships(xml)?;
+    values.retain(|_, relationship| !relationship.external);
+    Ok(values)
+}
+
+/// Every declared relationship, external ones by kind only.
+pub(crate) fn declared_relationships(xml: &str) -> Result<BTreeMap<String, Relationship>> {
     require_root(xml, b"Relationships")?;
     let mut reader = Reader::from_str(xml);
     let mut values = BTreeMap::new();
@@ -28,25 +54,33 @@ fn relationships(xml: &str) -> Result<BTreeMap<String, Relationship>> {
     loop {
         match reader.read_event()? {
             Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"Relationship" => {
-                let id = attribute(&e, b"Id")?.context("missing XLSX relationship ID")?;
+                let id = attribute(&e, b"Id")?.context("missing OOXML relationship ID")?;
                 ensure!(
                     !id.is_empty() && ids.insert(id.clone()),
-                    "invalid/duplicate XLSX relationship ID"
+                    "invalid/duplicate OOXML relationship ID"
                 );
                 let mode = attribute(&e, b"TargetMode")?;
                 ensure!(
                     matches!(mode.as_deref(), None | Some("Internal" | "External")),
-                    "invalid XLSX relationship target mode"
+                    "invalid OOXML relationship target mode"
                 );
-                if mode.as_deref() == Some("External") {
-                    continue;
-                }
-                let target =
-                    attribute(&e, b"Target")?.context("missing XLSX relationship target")?;
-                let kind = attribute(&e, b"Type")?.context("missing XLSX relationship type")?;
+                let external = mode.as_deref() == Some("External");
+                let (target, kind) = if external {
+                    (String::new(), attribute(&e, b"Type")?.unwrap_or_default())
+                } else {
+                    (
+                        attribute(&e, b"Target")?.context("missing OOXML relationship target")?,
+                        attribute(&e, b"Type")?.context("missing OOXML relationship type")?,
+                    )
+                };
+                let relationship = Relationship {
+                    target,
+                    kind,
+                    external,
+                };
                 ensure!(
-                    values.insert(id, Relationship { target, kind }).is_none(),
-                    "duplicate XLSX relationship"
+                    values.insert(id, relationship).is_none(),
+                    "duplicate OOXML relationship"
                 );
             }
             Event::DocType(_) => anyhow::bail!("XLSX DTDs are unsupported"),
@@ -125,14 +159,7 @@ pub(crate) fn extract(bytes: &[u8]) -> Result<Extracted> {
     };
     let workbook = read_xml(&mut archive, &workbook_path, &mut total)?;
     require_root(&workbook, b"workbook")?;
-    let (parent, filename) = workbook_path
-        .rsplit_once('/')
-        .unwrap_or(("", &workbook_path));
-    let rel_path = if parent.is_empty() {
-        format!("_rels/{filename}.rels")
-    } else {
-        format!("{parent}/_rels/{filename}.rels")
-    };
+    let rel_path = relationships_path(&workbook_path);
     let rels = relationships(&read_xml(&mut archive, &rel_path, &mut total)?)?;
     let mut reader = Reader::from_str(&workbook);
     let mut sheets = Vec::new();
@@ -201,9 +228,11 @@ pub(crate) fn extract(bytes: &[u8]) -> Result<Extracted> {
     };
     let mut count = 0;
     let mut decoded_bytes = 0usize;
+    let mut arranged = Vec::new();
+    let mut hidden_headers = BTreeSet::new();
     for (sheet, filename, hidden) in sheets {
         let xml = read_xml(&mut archive, &filename, &mut total)?;
-        let mut rows = worksheet(
+        let rows = worksheet(
             &xml,
             &shared,
             &formats,
@@ -211,55 +240,356 @@ pub(crate) fn extract(bytes: &[u8]) -> Result<Extracted> {
             &mut count,
             &mut decoded_bytes,
         )?;
-        let header_cells = rows
-            .iter()
-            .find(|(_, (_, cells))| {
-                cells
-                    .iter()
-                    .any(|cell| cell.formula.is_none() && !cell.value.trim().is_empty())
-            })
-            .map(|(_, (_, cells))| cells);
-        let headers_truncated = header_cells.is_some_and(|cells| {
-            cells
-                .iter()
-                .any(|cell| cell.formula.is_none() && cell.value.len() > MAX_HEADER_BYTES)
-        });
-        let headers: BTreeMap<_, _> = header_cells
-            .map(|cells| {
-                cells
-                    .iter()
-                    .filter(|cell| cell.formula.is_none() && !cell.value.trim().is_empty())
-                    .map(|cell| (cell.column, bounded(&cell.value, MAX_HEADER_BYTES)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (row, (row_hidden, cells)) in &mut rows {
-            for cell in cells.iter_mut() {
-                cell.header = headers.get(&cell.column).cloned();
+        let mut declared = Vec::new();
+        let parts = layout::table_parts(&xml)?;
+        if !parts.is_empty() {
+            let rels = relationships(&read_xml(
+                &mut archive,
+                &relationships_path(&filename),
+                &mut total,
+            )?)?;
+            let mut targets = BTreeSet::new();
+            for id in parts {
+                let rel = rels
+                    .get(&id)
+                    .context("XLSX table relationship unresolved/external")?;
+                ensure!(
+                    rel.kind.ends_with("/table"),
+                    "XLSX table part is not a table"
+                );
+                let table = part_path(&filename, &rel.target)?;
+                ensure!(targets.insert(table.clone()), "duplicate XLSX table part");
+                declared.push(layout::declared_table(&read_xml(
+                    &mut archive,
+                    &table,
+                    &mut total,
+                )?)?);
             }
-            append_row(
-                &mut output,
-                TableEvidence {
-                    sheet: Some(sheet.clone()),
-                    row: *row,
-                    header_basis: "first-nonempty-row-candidate".into(),
-                    hidden: hidden || *row_hidden,
-                    cells: std::mem::take(cells),
-                    headers_truncated,
-                    ..Default::default()
-                },
-                DocumentLocation::WorksheetRow {
-                    sheet: sheet.clone(),
-                    row: *row,
-                },
-            )?;
         }
+        arranged.push(arrange(sheet, hidden, rows, declared, &mut hidden_headers)?);
     }
+    let mut budget = MAX_COMPARED;
+    let mut runs = Vec::new();
+    for mut sheet in arranged {
+        withhold_formulas(&mut sheet.rows, &hidden_headers, &mut budget);
+        append_sheet(&mut output, sheet, &mut runs)?;
+    }
+    append_hidden(&mut output, runs)?;
     ensure!(
         !output.chunks.is_empty(),
         "XLSX contains no stored cell evidence"
     );
     Ok(output)
+}
+
+/// One worksheet with its tables resolved, before any text is written.
+struct Sheet {
+    name: String,
+    hidden: bool,
+    rows: Rows,
+    areas: Vec<layout::Area>,
+    owners: layout::Owners,
+    /// Labels the workbook shows, by table and column. The only source of header
+    /// text for row text, facts and document reads.
+    headers: BTreeMap<(usize, usize), String>,
+    headers_truncated: BTreeSet<usize>,
+}
+
+/// Find each table's header row. A header in a hidden sheet, row or column labels
+/// nothing. Its text joins `hidden_headers`, for the formulas that repeat it.
+fn arrange(
+    name: String,
+    hidden: bool,
+    rows: Rows,
+    declared: Vec<layout::Area>,
+    hidden_headers: &mut BTreeSet<String>,
+) -> Result<Sheet> {
+    let (areas, owners) = layout::areas(&rows, declared)?;
+    let mut headers = BTreeMap::new();
+    let mut headers_truncated = BTreeSet::new();
+    for (index, area) in areas.iter().enumerate() {
+        let Some(row) = area.header_row else {
+            continue;
+        };
+        let Some((row_hidden, cells)) = rows.get(&row) else {
+            continue;
+        };
+        for cell in cells {
+            if owners.get(&(row, cell.column)) != Some(&index)
+                || cell.formula.is_some()
+                || cell.value.trim().is_empty()
+            {
+                continue;
+            }
+            if hidden || *row_hidden || cell.hidden {
+                hidden_headers.extend(spellings(&cell.value));
+                continue;
+            }
+            if cell.value.len() > TableEvidence::MAX_HEADER_BYTES {
+                headers_truncated.insert(index);
+            }
+            headers.insert(
+                (index, cell.column),
+                bounded(&cell.value, TableEvidence::MAX_HEADER_BYTES),
+            );
+        }
+    }
+    Ok(Sheet {
+        name,
+        hidden,
+        rows,
+        areas,
+        owners,
+        headers,
+        headers_truncated,
+    })
+}
+
+/// The ways a formula can spell one text. They leave out case and repeated spaces.
+/// The second also leaves out quotes, which Excel doubles in a string and puts
+/// before special characters in a column name.
+fn spellings(text: &str) -> impl Iterator<Item = String> {
+    let fold = |text: &str| -> String {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Upper case first, so that every form of a letter folds alike.
+        text.chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    [fold(text), fold(&text.replace(['\'', '"'], ""))]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+}
+
+/// Leave out every formula that holds the text of a hidden header anywhere. The
+/// cached value stays. A formula that the budget cannot check is left out too.
+fn withhold_formulas(rows: &mut Rows, hidden_headers: &BTreeSet<String>, budget: &mut usize) {
+    if hidden_headers.is_empty() {
+        return;
+    }
+    for cell in rows.values_mut().flat_map(|(_, cells)| cells) {
+        let Some(formula) = cell.formula.as_mut().filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        let cost = formula.len().saturating_mul(hidden_headers.len());
+        cell.formula_withheld = match budget.checked_sub(cost) {
+            Some(rest) => {
+                *budget = rest;
+                spellings(formula)
+                    .any(|text| hidden_headers.iter().any(|header| text.contains(header)))
+            }
+            None => true,
+        };
+        if cell.formula_withheld {
+            formula.clear();
+        }
+    }
+}
+
+/// Append each worksheet row once for every table or block it crosses, so cells of
+/// side-by-side tables never share headers or text.
+fn append_sheet(output: &mut Extracted, sheet: Sheet, runs: &mut Vec<HiddenRun>) -> Result<()> {
+    let Sheet {
+        name,
+        hidden,
+        rows,
+        areas,
+        owners,
+        headers,
+        headers_truncated,
+    } = sheet;
+    let tables = areas.iter().filter(|a| a.header_row.is_some()).count();
+    for (row, (row_hidden, cells)) in rows {
+        let mut parts: Vec<(usize, Vec<TableCellEvidence>)> = Vec::new();
+        let mut blanks = Vec::new();
+        for mut cell in cells {
+            let Some(index) = owners.get(&(row, cell.column)).copied() else {
+                blanks.push(cell);
+                continue;
+            };
+            if areas[index].header_row.is_some_and(|header| row > header) {
+                cell.header = headers.get(&(index, cell.column)).cloned();
+            }
+            match parts.iter_mut().find(|(area, _)| *area == index) {
+                Some((_, cells)) => cells.push(cell),
+                None => parts.push((index, vec![cell])),
+            }
+        }
+        // A stored blank keeps its merge and style evidence inside the block around it.
+        for mut blank in blanks {
+            if let Some((index, cells)) = parts.iter_mut().find(|(index, _)| {
+                let area = &areas[*index];
+                (area.start.1..=area.end.1).contains(&blank.column)
+            }) {
+                if areas[*index].header_row.is_some_and(|header| row > header) {
+                    blank.header = headers.get(&(*index, blank.column)).cloned();
+                }
+                let place = cells.partition_point(|cell| cell.column < blank.column);
+                cells.insert(place, blank);
+            }
+        }
+        for (index, cells) in parts {
+            let area = &areas[index];
+            let row_hidden = hidden || row_hidden;
+            let hidden_columns: Vec<_> = cells
+                .iter()
+                .filter(|cell| (row_hidden || cell.hidden) && layout::stored(cell))
+                .map(|cell| cell.column)
+                .collect();
+            let location = DocumentLocation::WorksheetRow {
+                sheet: name.clone(),
+                row,
+            };
+            append_row(
+                output,
+                TableEvidence {
+                    sheet: Some(name.clone()),
+                    row,
+                    range: Some(CellRange::describe(area.start, area.end)),
+                    header_row: area.header_row,
+                    header_basis: if area.declared && area.header_row.is_some() {
+                        "declared-table-header"
+                    } else {
+                        "first-nonempty-row-candidate"
+                    }
+                    .into(),
+                    is_header: area.declared && area.header_row == Some(row),
+                    hidden: row_hidden,
+                    cells,
+                    headers_truncated: headers_truncated.contains(&index),
+                    ..Default::default()
+                },
+                location.clone(),
+                area.declared || tables == 1,
+            )?;
+            if let Some(chunk) = output.chunks.last() {
+                record_hidden(runs, &hidden_columns, chunk.start_line, location);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Consecutive indexed lines that hide the same columns.
+struct HiddenRun {
+    /// The kind and name of each fact that records them.
+    facts: Vec<(&'static str, String)>,
+    /// The first and last hidden column.
+    columns: (usize, usize),
+    lines: (usize, usize),
+    location: DocumentLocation,
+}
+
+impl HiddenRun {
+    fn fact(&self, (kind, name): (&str, String)) -> Fact {
+        Fact {
+            code: None,
+            name,
+            kind: kind.into(),
+            syntax_kind: "xlsx-hidden-columns".into(),
+            start_line: self.lines.0,
+            end_line: self.lines.1,
+            location: self.location.clone(),
+            document: None,
+        }
+    }
+}
+
+/// Record which columns of one indexed line the workbook hides. A run keeps the
+/// location of its first line.
+fn record_hidden(
+    runs: &mut Vec<HiddenRun>,
+    columns: &[usize],
+    line: usize,
+    location: DocumentLocation,
+) {
+    let (Some(first), Some(last)) = (columns.first(), columns.last()) else {
+        return;
+    };
+    let facts = TableEvidence::hidden_columns(columns.iter().copied());
+    if let Some(run) = runs.last_mut()
+        && run.lines.1 + 1 == line
+        && run.facts == facts
+    {
+        run.lines.1 = line;
+        return;
+    }
+    runs.push(HiddenRun {
+        facts,
+        columns: (*first, *last),
+        lines: (line, line),
+        location,
+    });
+}
+
+/// Remove one cell fact that repeats its row, searching the rows from the end. The row
+/// fact must keep the same column. A workbook without such a fact stays as it is.
+fn free_fact(facts: &mut Vec<Fact>) {
+    fn cells(fact: &Fact) -> &[TableCellEvidence] {
+        let document = fact.document.as_ref();
+        let table = document.and_then(|document| document.table.as_ref());
+        table.map_or(&[], |table| &table.cells)
+    }
+    let repeated = (0..facts.len())
+        .rev()
+        .filter(|row| facts[*row].kind == "table_row")
+        .find_map(|row| {
+            // The facts of a row's own cells follow its row fact.
+            let kept = cells(&facts[row]);
+            (row + 1..facts.len())
+                .take_while(|index| facts[*index].kind == "table_cell")
+                .find(|index| {
+                    cells(&facts[*index])
+                        .first()
+                        .is_some_and(|cell| kept.iter().any(|other| other.column == cell.column))
+                })
+        });
+    if let Some(index) = repeated {
+        facts.remove(index);
+    }
+}
+
+/// Append the visibility facts within the document's fact limit. When ordinary facts
+/// fill it, one fact that repeats a kept cell makes room. When the visibility facts do
+/// not all fit, the last one says that visibility is unknown from there on.
+fn append_hidden(output: &mut Extracted, mut runs: Vec<HiddenRun>) -> Result<()> {
+    if !runs.is_empty() && output.facts.len() >= MAX_FACTS {
+        free_fact(&mut output.facts);
+    }
+    let room = MAX_FACTS.saturating_sub(output.facts.len());
+    let mut kept = runs.len();
+    if runs.iter().map(|run| run.facts.len()).sum::<usize>() > room {
+        let mut used = 1;
+        kept = runs
+            .iter()
+            .take_while(|run| {
+                used += run.facts.len();
+                used <= room
+            })
+            .count();
+    }
+    let unknown = runs.drain(kept..).reduce(|mut all, run| {
+        all.columns = (
+            all.columns.0.min(run.columns.0),
+            all.columns.1.max(run.columns.1),
+        );
+        all.lines.1 = run.lines.1;
+        all
+    });
+    for run in &runs {
+        let facts = run.facts.iter().cloned().map(|fact| run.fact(fact));
+        output.facts.extend(facts);
+    }
+    if let Some(run) = unknown {
+        output
+            .facts
+            .push(run.fact(TableEvidence::unknown_columns(run.columns)));
+    }
+    within(
+        output.facts.len() <= MAX_FACTS,
+        "document exceeds 10000 facts",
+    )
 }
 
 fn shared_strings(xml: &str) -> Result<Vec<String>> {
@@ -366,17 +696,6 @@ fn address(value: &str) -> Result<(usize, usize)> {
     Ok((row, column))
 }
 
-fn column_name(mut column: usize) -> String {
-    let mut bytes = Vec::new();
-    while column > 0 {
-        column -= 1;
-        bytes.push(b'A' + (column % 26) as u8);
-        column /= 26;
-    }
-    bytes.reverse();
-    String::from_utf8(bytes).expect("ASCII column")
-}
-
 #[derive(Default)]
 struct Cell {
     address: String,
@@ -409,6 +728,7 @@ fn worksheet(
     let mut text_kind = 0;
     let mut phonetic = false;
     let mut merges = Vec::new();
+    let mut hidden_columns = Vec::new();
     let mut path: Vec<Vec<u8>> = Vec::new();
     let mut sheet_data_seen = false;
     loop {
@@ -426,6 +746,27 @@ fn worksheet(
                     "invalid/duplicate XLSX sheetData"
                 );
                 sheet_data_seen = true;
+            }
+            Event::Start(e)
+                if parent == Some(b"cols".as_slice()) && e.local_name().as_ref() == b"col" =>
+            {
+                if matches!(attribute(&e, b"hidden")?.as_deref(), Some("1" | "true")) {
+                    let first: usize = attribute(&e, b"min")?
+                        .context("XLSX hidden column start missing")?
+                        .parse()?;
+                    let last: usize = attribute(&e, b"max")?
+                        .context("XLSX hidden column end missing")?
+                        .parse()?;
+                    ensure!(
+                        (1..=last).contains(&first) && last <= 16_384,
+                        "invalid XLSX hidden columns"
+                    );
+                    hidden_columns.push(first..=last);
+                    within(
+                        hidden_columns.len() <= 1_024,
+                        "XLSX hidden column limit exceeded",
+                    )?;
+                }
             }
             Event::Start(e) if e.local_name().as_ref() == b"row" => {
                 ensure!(
@@ -471,7 +812,7 @@ fn worksheet(
                     "XLSX cell outside row/nested cell"
                 );
                 let cell_address = attribute(&e, b"r")?
-                    .unwrap_or_else(|| format!("{}{row}", column_name(column + 1)));
+                    .unwrap_or_else(|| format!("{}{row}", column_letters(column + 1)));
                 let (cell_row, cell_column) = address(&cell_address)?;
                 ensure!(
                     cell_row == row && cell_column > column,
@@ -490,7 +831,7 @@ fn worksheet(
             Event::Empty(e) if e.local_name().as_ref() == b"c" => {
                 ensure!(in_row && cell.is_none(), "empty XLSX cell outside row");
                 let cell_address = attribute(&e, b"r")?
-                    .unwrap_or_else(|| format!("{}{row}", column_name(column + 1)));
+                    .unwrap_or_else(|| format!("{}{row}", column_letters(column + 1)));
                 let (cell_row, cell_column) = address(&cell_address)?;
                 ensure!(
                     cell_row == row && cell_column > column,
@@ -593,6 +934,11 @@ fn worksheet(
         cell.is_none() && !in_row && path.is_empty(),
         "unterminated XLSX row/cell"
     );
+    for cell in rows.values_mut().flat_map(|(_, cells)| cells) {
+        cell.hidden = hidden_columns
+            .iter()
+            .any(|columns| columns.contains(&cell.column));
+    }
     // Only annotate actual stored cells; never expand sparse or merged ranges.
     let mut merge_checks = 0usize;
     for (row, (_, cells)) in &mut rows {
@@ -762,12 +1108,21 @@ mod tests {
     use std::io::Write;
 
     fn workbook(sheet: &str) -> Result<Vec<u8>> {
+        workbook_with(sheet, &[])
+    }
+
+    fn workbook_with(sheet: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>> {
+        package("visible", sheet, extra)
+    }
+
+    /// A workbook of one sheet, with its visibility as Excel spells it.
+    fn package(state: &str, sheet: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let names = format!(
+            r#"<workbook xmlns:r="r"><sheets><sheet name="Requirements" r:id="r1" state="{state}"/></sheets></workbook>"#
+        );
         for (name, content) in [
-            (
-                "xl/workbook.xml",
-                r#"<workbook xmlns:r="r"><sheets><sheet name="Requirements" r:id="r1" state="hidden"/></sheets></workbook>"#,
-            ),
+            ("xl/workbook.xml", names.as_str()),
             (
                 "xl/_rels/workbook.xml.rels",
                 r#"<Relationships><Relationship Id="r1" Type="o/worksheet" Target="worksheets/sheet7.xml"/><Relationship Id="s" Type="o/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="f" Type="o/styles" Target="styles.xml"/></Relationships>"#,
@@ -781,7 +1136,11 @@ mod tests {
                 r#"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#,
             ),
             ("xl/worksheets/sheet7.xml", sheet),
-        ] {
+        ]
+        .iter()
+        .chain(extra)
+        {
+            let (name, content) = (*name, *content);
             writer.start_file(name, zip::write::SimpleFileOptions::default())?;
             writer.write_all(content.as_bytes())?;
         }
@@ -869,7 +1228,7 @@ mod tests {
             })
             .expect("row evidence");
         let table = row.document.as_ref().unwrap().table.as_ref().unwrap();
-        assert!(table.hidden);
+        assert!(!table.hidden);
         assert_eq!(table.sheet.as_deref(), Some("Requirements"));
         assert_eq!(table.cells[0].header.as_deref(), Some("Identifier"));
         assert_eq!(table.cells[0].address.as_deref(), Some("A4"));
@@ -1111,8 +1470,581 @@ mod tests {
             .unwrap();
         let table = details.table.as_ref().unwrap();
         assert!(table.headers_truncated && details.details_truncated);
-        assert!(table.cells[0].header.as_ref().unwrap().len() <= MAX_HEADER_BYTES);
+        assert!(table.cells[0].header.as_ref().unwrap().len() <= TableEvidence::MAX_HEADER_BYTES);
         assert!(result.chunks[0].text.contains(label.trim_end()));
+        Ok(())
+    }
+
+    /// A sheet from its rows of text cells, each given as an address and a value.
+    fn grid(rows: &[&[(&str, &str)]]) -> String {
+        let mut body = String::new();
+        for cells in rows {
+            let row = cells[0].0.trim_start_matches(char::is_alphabetic);
+            body.push_str(&format!(r#"<row r="{row}">"#));
+            for (address, value) in *cells {
+                body.push_str(&format!(
+                    r#"<c r="{address}" t="inlineStr"><is><t>{value}</t></is></c>"#
+                ));
+            }
+            body.push_str("</row>");
+        }
+        format!("<worksheet><sheetData>{body}</sheetData></worksheet>")
+    }
+
+    /// The sheet, with a reference to each table part by relationship ID.
+    fn holding(sheet: &str, tables: &[&str]) -> String {
+        let parts: String = tables
+            .iter()
+            .map(|id| format!(r#"<tablePart r:id="{id}"/>"#))
+            .collect();
+        sheet.replace(
+            "</worksheet>",
+            &format!("<tableParts>{parts}</tableParts></worksheet>"),
+        )
+    }
+
+    /// The columns recorded as hidden, with the indexed lines they cover.
+    fn hidden(result: &Extracted) -> Vec<(&str, usize, usize)> {
+        result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "hidden_cells")
+            .map(|fact| (fact.name.as_str(), fact.start_line, fact.end_line))
+            .collect()
+    }
+
+    /// Each indexed row as its first cell, table range and header row.
+    fn layout(result: &Extracted) -> Vec<(&str, &str, Option<usize>)> {
+        result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "table_row")
+            .map(|fact| {
+                let table = fact.document.as_ref().unwrap().table.as_ref().unwrap();
+                (
+                    table.cells[0].address.as_deref().unwrap(),
+                    table.range.as_deref().unwrap(),
+                    table.header_row,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blank_rows_and_columns_separate_tables_and_titles_join_the_table_below() -> Result<()> {
+        let stacked = extract(&workbook(&grid(&[
+            &[("A1", "ID"), ("B1", "Status")],
+            &[("A2", "PAY-1"), ("B2", "Open")],
+            &[("A4", "ID"), ("B4", "Owner")],
+            &[("A5", "PAY-2"), ("B5", "Avery")],
+        ]))?)?;
+        assert_eq!(
+            layout(&stacked),
+            [
+                ("A1", "A1:B2", Some(1)),
+                ("A2", "A1:B2", Some(1)),
+                ("A4", "A4:B5", Some(4)),
+                ("A5", "A4:B5", Some(4)),
+            ]
+        );
+        // Two undeclared tables leave the header uncertain, so text uses addresses.
+        assert!(stacked.chunks[3].text.contains("B5: Avery"));
+
+        let beside = extract(&workbook(&grid(&[
+            &[
+                ("A1", "ID"),
+                ("B1", "Status"),
+                ("D1", "ID"),
+                ("E1", "Owner"),
+            ],
+            &[
+                ("A2", "PAY-1"),
+                ("B2", "Open"),
+                ("D2", "PAY-2"),
+                ("E2", "Avery"),
+            ],
+        ]))?)?;
+        assert_eq!(
+            layout(&beside),
+            [
+                ("A1", "A1:B2", Some(1)),
+                ("D1", "D1:E2", Some(1)),
+                ("A2", "A1:B2", Some(1)),
+                ("D2", "D1:E2", Some(1)),
+            ]
+        );
+        assert!(!beside.chunks[2].text.contains("PAY-2"));
+
+        // The title and the set-apart header belong to the one table below them.
+        let titled = extract(&workbook(&grid(&[
+            &[("A1", "Payment requirements")],
+            &[("A3", "ID"), ("B3", "Status")],
+            &[("A5", "PAY-1"), ("B5", "Open")],
+            &[("A6", "PAY-2"), ("B6", "Done")],
+        ]))?)?;
+        assert_eq!(
+            layout(&titled),
+            [
+                ("A1", "A1:B6", Some(3)),
+                ("A3", "A1:B6", Some(3)),
+                ("A5", "A1:B6", Some(3)),
+                ("A6", "A1:B6", Some(3)),
+            ]
+        );
+        assert!(titled.chunks[2].text.contains("Status: Open"));
+
+        // Nothing shows which table a lone row under another one continues.
+        let trailing = extract(&workbook(&grid(&[
+            &[("A1", "ID"), ("B1", "Status")],
+            &[("A2", "PAY-1"), ("B2", "Open")],
+            &[("A4", "PAY-2"), ("B4", "Done")],
+        ]))?)?;
+        assert_eq!(layout(&trailing)[2], ("A4", "A4:B4", None));
+        Ok(())
+    }
+
+    #[test]
+    fn a_declared_table_supplies_its_own_range_and_header() -> Result<()> {
+        let sheet = holding(
+            &grid(&[
+                &[("A1", "Draft"), ("B1", "Totals")],
+                &[("A2", "ID"), ("B2", "Status")],
+                &[("A3", "PAY-1"), ("B3", "Open")],
+            ]),
+            &["t"],
+        );
+        let part = |table: &str| {
+            workbook_with(
+                &sheet,
+                &[
+                    (
+                        "xl/worksheets/_rels/sheet7.xml.rels",
+                        r#"<Relationships><Relationship Id="t" Type="o/table" Target="../tables/table1.xml"/></Relationships>"#,
+                    ),
+                    ("xl/tables/table1.xml", table),
+                ],
+            )
+        };
+        let result = extract(&part(r#"<table name="Payments" ref="A2:B3"/>"#)?)?;
+        assert_eq!(
+            layout(&result),
+            [
+                ("A1", "A1:B1", None),
+                ("A2", "A2:B3", Some(2)),
+                ("A3", "A2:B3", Some(2)),
+            ]
+        );
+        let row = result.facts.iter().rfind(|fact| fact.kind == "table_row");
+        let table = row.unwrap().document.as_ref().unwrap().table.as_ref();
+        let table = table.unwrap();
+        assert_eq!(table.header_basis, "declared-table-header");
+        assert_eq!(table.cells[1].header.as_deref(), Some("Status"));
+
+        let plain = extract(&part(r#"<table ref="A2:B3" headerRowCount="0"/>"#)?)?;
+        assert_eq!(layout(&plain)[2], ("A3", "A2:B3", None));
+        for invalid in [
+            "<table/>",
+            r#"<table ref="B3:A2"/>"#,
+            r#"<comments ref="A2:B3"/>"#,
+            r#"<table ref="A2:B3" headerRowCount="2"/>"#,
+        ] {
+            assert!(extract(&part(invalid)?).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_tables_a_sheet_references_own_cells() -> Result<()> {
+        const RELS: &str = "xl/worksheets/_rels/sheet7.xml.rels";
+        const ONE: &str = "xl/tables/table1.xml";
+        const TWO: &str = "xl/tables/table2.xml";
+        let body = grid(&[
+            &[("A1", "ID"), ("B1", "Status")],
+            &[("A2", "PAY-1"), ("B2", "Open")],
+            &[("A3", "PAY-2"), ("B3", "Done")],
+        ]);
+        let links = r#"<Relationships><Relationship Id="t1" Type="o/table" Target="../tables/table1.xml"/><Relationship Id="t2" Type="o/table" Target="../tables/table2.xml"/><Relationship Id="t3" Type="o/drawing" Target="../tables/table2.xml"/><Relationship Id="t4" Type="o/table" Target="https://example.com/table.xml" TargetMode="External"/><Relationship Id="t5" Type="o/table" Target="../tables/table1.xml"/></Relationships>"#;
+        let read = |ids: &[&str], second: &str| {
+            extract(&workbook_with(
+                &holding(&body, ids),
+                &[
+                    (RELS, links),
+                    (ONE, r#"<table ref="A1:B2"/>"#),
+                    (TWO, second),
+                ],
+            )?)
+        };
+        // The sheet links a second table but does not say it holds one.
+        let one = read(&["t1"], "<comments/>")?;
+        assert_eq!(
+            layout(&one),
+            [
+                ("A1", "A1:B2", Some(1)),
+                ("A2", "A1:B2", Some(1)),
+                ("A3", "A3:B3", None),
+            ]
+        );
+        // Both tables claim B2, so neither can be the one that owns it.
+        let conflict = read(&["t1", "t2"], r#"<table ref="B2:B3"/>"#);
+        assert!(
+            format!("{:#}", conflict.err().expect("conflicting ranges")).contains("overlapping")
+        );
+        assert!(read(&["t1", "t2"], r#"<table ref="A3:B3" headerRowCount="0"/>"#).is_ok());
+        for malformed in [
+            &["missing"][..],
+            &["t3"],
+            &["t4"],
+            &["t1", "t1"],
+            &["t1", "t5"],
+        ] {
+            assert!(
+                read(malformed, "<comments/>").is_err(),
+                "{malformed:?} must be malformed"
+            );
+        }
+        // A reference without any relationships part is malformed too.
+        assert!(extract(&workbook(&holding(&body, &["t1"]))?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_hidden_header_row_labels_nothing_and_withholds_formulas_that_repeat_it() -> Result<()> {
+        let result = extract(&workbook(
+            r#"<worksheet><sheetData><row r="1" hidden="1"><c r="A1" t="inlineStr"><is><t>Secret Plan</t></is></c><c r="B1" t="inlineStr"><is><t>Owner</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>PAY-1</t></is></c><c r="B2"><f>IF(A2="","Ask about the secret  plan first",3)</f><v>3</v></c><c r="C2"><f>LEN(Plans[Secret Plan])</f></c><c r="D2"><f>1+2</f><v>3</v></c></row></sheetData></worksheet>"#,
+        )?)?;
+        assert_eq!(
+            result.chunks[0].text,
+            "A1 [hidden]: Secret Plan | B1 [hidden]: Owner\n"
+        );
+        assert_eq!(
+            result.chunks[1].text,
+            "A2: PAY-1 | B2: 3 [stored formula withheld; cached result, not recalculated] | C2:  [stored formula withheld; no cached result] | D2: 3 [stored formula=1+2; cached result, not recalculated]\n"
+        );
+        assert_eq!(hidden(&result), [("A:B", 1, 1)]);
+        for fact in result.facts.iter().filter(|fact| fact.start_line == 2) {
+            let fact = serde_json::to_string(fact)?.to_lowercase();
+            assert!(
+                !fact.contains("secret") && !fact.contains("owner") && !fact.contains("ask about"),
+                "{fact}"
+            );
+        }
+        let cell = |address: &str| {
+            result
+                .facts
+                .iter()
+                .filter(|fact| fact.kind == "table_cell")
+                .filter_map(|fact| fact.document.as_ref()?.table.as_ref()?.cells.first())
+                .find(|cell| cell.address.as_deref() == Some(address))
+                .expect("cell fact")
+        };
+        // The cell keeps its cached value and says that its formula is left out.
+        for (address, formula, withheld, value, cached) in [
+            ("B2", "", true, "3", true),
+            ("C2", "", true, "", false),
+            ("D2", "1+2", false, "3", true),
+        ] {
+            let cell = cell(address);
+            assert_eq!(cell.formula.as_deref(), Some(formula), "{address}");
+            assert_eq!(cell.formula_withheld, withheld, "{address}");
+            assert_eq!(cell.value, value, "{address}");
+            assert_eq!(cell.cached_value, cached, "{address}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_columns_and_sheets_conceal_their_headers_at_every_row() -> Result<()> {
+        let body = grid(&[
+            &[("A1", "ID"), ("B1", "Reviewer")],
+            &[("A2", "PAY-1"), ("B2", "Avery")],
+            &[("A3", "PAY-2")],
+            &[("A4", "PAY-3"), ("B4", "Blake")],
+            &[("A5", "PAY-4"), ("B5", "Casey")],
+        ]);
+        let column = body.replace(
+            "<sheetData>",
+            r#"<cols><col min="2" max="2" hidden="1"/></cols><sheetData>"#,
+        );
+        let result = extract(&workbook(&column)?)?;
+        let text: Vec<_> = result.chunks.iter().map(|row| row.text.as_str()).collect();
+        assert_eq!(
+            text,
+            [
+                "A1: ID | B1 [hidden]: Reviewer\n",
+                "ID: PAY-1 | B2 [hidden]: Avery\n",
+                "ID: PAY-2\n",
+                "ID: PAY-3 | B4 [hidden]: Blake\n",
+                "ID: PAY-4 | B5 [hidden]: Casey\n",
+            ]
+        );
+        // Row 3 stores nothing in the hidden column, so it hides nothing.
+        assert_eq!(hidden(&result), [("B", 1, 2), ("B", 4, 5)]);
+
+        for state in ["hidden", "veryHidden"] {
+            let result = extract(&package(state, &body, &[])?)?;
+            assert_eq!(
+                result.chunks[1].text,
+                "A2 [hidden]: PAY-1 | B2 [hidden]: Avery\n"
+            );
+            assert_eq!(hidden(&result), [("A:B", 1, 2), ("A", 3, 3), ("A:B", 4, 5)]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_formula_with_hidden_header_text_anywhere_is_withheld_whole() {
+        let rows = |formula: &str| -> Rows {
+            let cell = TableCellEvidence {
+                formula: Some(formula.into()),
+                value: "7".into(),
+                ..Default::default()
+            };
+            BTreeMap::from([(1, (false, vec![cell]))])
+        };
+        let hidden_headers: BTreeSet<String> =
+            ["Secret Plan", "Cost [EUR]", "It's \"due\"", "ΟΔΟΣ"]
+                .into_iter()
+                .flat_map(spellings)
+                .collect();
+        for (formula, withheld) in [
+            ("SUM(T[Secret Plan])", true),
+            ("[@Secret Plan]*2", true),
+            ("T[[#This Row],[SECRET  plan]]", true),
+            (r#"IF(A1="","See the secret plan before you pay",1)"#, true),
+            // The text can be part of a longer name.
+            ("SUM(T[Secret Plans])", true),
+            // Excel escapes brackets and quotes, and doubles quotes in a string.
+            ("T[Cost '[EUR']]", true),
+            (r#"T[It''s "due"]"#, true),
+            (r#"A1&"it's ""due"" now""#, true),
+            // A letter folds alike wherever it stands in a word.
+            (r#""ΟΔΟΣΑ""#, true),
+            ("SUM(A1:B2)", false),
+            (r#"A1&"a plan""#, false),
+            ("T[Cost]", false),
+            ("", false),
+        ] {
+            let mut rows = rows(formula);
+            withhold_formulas(&mut rows, &hidden_headers, &mut 100_000);
+            let cell = &rows[&1].1[0];
+            assert_eq!(cell.formula_withheld, withheld, "{formula}");
+            let kept = if withheld { "" } else { formula };
+            assert_eq!(cell.formula.as_deref(), Some(kept), "{formula}");
+            assert_eq!(cell.value, "7");
+        }
+        // A formula that cannot be checked within the budget is not shown.
+        let mut unchecked = rows("1+2");
+        withhold_formulas(&mut unchecked, &hidden_headers, &mut 5);
+        assert!(unchecked[&1].1[0].formula_withheld);
+        // Without hidden headers there is nothing to check.
+        let mut open = rows("1+2");
+        withhold_formulas(&mut open, &BTreeSet::new(), &mut 0);
+        assert_eq!(open[&1].1[0].formula.as_deref(), Some("1+2"));
+    }
+
+    #[test]
+    fn hidden_columns_past_the_fact_limit_are_recorded_as_unknown() -> Result<()> {
+        // Odd rows fill the hidden column B and even rows the hidden column C, so every
+        // row needs its own record beside its row fact and its cell fact.
+        let mut body = String::new();
+        for row in 1..=4000 {
+            let column = if row % 2 == 1 { "B" } else { "C" };
+            body.push_str(&format!(
+                r#"<row r="{row}"><c r="{column}{row}"><v>1</v></c></row>"#
+            ));
+        }
+        let result = extract(&workbook(&format!(
+            r#"<worksheet><cols><col min="2" max="3" hidden="1"/></cols><sheetData>{body}</sheetData></worksheet>"#
+        ))?)?;
+        assert_eq!(result.facts.len(), 10_000);
+        let hidden = hidden(&result);
+        assert_eq!(hidden.len(), 1999);
+        assert_eq!(hidden[..2], [("B", 1, 1), ("C", 2, 2)]);
+        assert_eq!(hidden[1998], ("B", 1999, 1999));
+        let unknown: Vec<_> = result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "unknown_cells")
+            .map(|fact| (fact.name.as_str(), fact.start_line, fact.end_line))
+            .collect();
+        assert_eq!(unknown, [("B:C", 2000, 4000)]);
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_facts_that_fill_the_limit_leave_room_for_hidden_columns() -> Result<()> {
+        let sheet = |rows: &str| {
+            workbook(&format!(
+                r#"<worksheet><cols><col min="2" max="3" hidden="1"/></cols><sheetData>{rows}</sheetData></worksheet>"#
+            ))
+        };
+        let named = |result: &Extracted, kind: &str| -> Vec<(String, usize, usize)> {
+            let facts = result.facts.iter().filter(|fact| fact.kind == kind);
+            facts
+                .map(|fact| (fact.name.clone(), fact.start_line, fact.end_line))
+                .collect()
+        };
+        // 4,998 rows of one cell and one row of three cells make 10,000 row and cell
+        // facts. The hidden column alternates, so the records need more than one fact.
+        let mut body = String::new();
+        for row in 1..=4998 {
+            let column = if row % 2 == 1 { "B" } else { "C" };
+            body.push_str(&format!(
+                r#"<row r="{row}"><c r="{column}{row}"><v>1</v></c></row>"#
+            ));
+        }
+        body.push_str(
+            r#"<row r="4999"><c r="A4999"><v>7</v></c><c r="B4999"><v>8</v></c><c r="C4999"><v>9</v></c></row>"#,
+        );
+        let result = extract(&sheet(&body)?)?;
+        assert_eq!(result.facts.len(), 10_000);
+        assert_eq!(named(&result, "table_row").len(), 4999);
+        assert!(hidden(&result).is_empty());
+        assert_eq!(
+            named(&result, "unknown_cells"),
+            [("B:C".to_owned(), 1, 4999)]
+        );
+        // A4999 gave up its own fact. Its row fact still holds the cell.
+        let cell_facts = named(&result, "table_cell");
+        assert_eq!(cell_facts.len(), 5000);
+        let last: Vec<_> = cell_facts.iter().filter(|fact| fact.1 == 4999).collect();
+        assert_eq!(last.len(), 2);
+        assert!(last.iter().all(|fact| !fact.0.contains("A4999")));
+        let row = result
+            .facts
+            .iter()
+            .find(|fact| fact.kind == "table_row" && fact.start_line == 4999)
+            .and_then(|fact| fact.document.as_ref()?.table.as_ref())
+            .expect("last row");
+        let kept: Vec<_> = row
+            .cells
+            .iter()
+            .map(|cell| (cell.address.as_deref(), cell.value.as_str(), cell.hidden))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (Some("A4999"), "7", false),
+                (Some("B4999"), "8", true),
+                (Some("C4999"), "9", true),
+            ]
+        );
+
+        // One hidden column for every row fits the freed place, so nothing is unknown.
+        let body: String = (1..=5000)
+            .map(|row| format!(r#"<row r="{row}"><c r="B{row}"><v>1</v></c></row>"#))
+            .collect();
+        let result = extract(&sheet(&body)?)?;
+        assert_eq!(result.facts.len(), 10_000);
+        assert_eq!(hidden(&result), [("B", 1, 5000)]);
+        assert!(named(&result, "unknown_cells").is_empty());
+        Ok(())
+    }
+
+    /// Worksheet rows of 32 empty cells, A to AF, and then `width` cells that hold 1.
+    fn late_values(rows: std::ops::RangeInclusive<usize>, width: usize) -> String {
+        rows.map(|row| {
+            let cells: String = (1..=32 + width)
+                .map(|column| {
+                    let address = format!("{}{row}", column_letters(column));
+                    if column <= 32 {
+                        format!(r#"<c r="{address}"/>"#)
+                    } else {
+                        format!(r#"<c r="{address}"><v>1</v></c>"#)
+                    }
+                })
+                .collect();
+            format!(r#"<row r="{row}">{cells}</row>"#)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_freed_cell_fact_is_always_a_duplicate_and_row_facts_never_change() -> Result<()> {
+        let tables = |result: &[Fact]| -> Vec<(String, usize, Vec<String>)> {
+            result
+                .iter()
+                .map(|fact| {
+                    let table = fact.document.as_ref().unwrap().table.as_ref().unwrap();
+                    let cells = table.cells.iter().filter_map(|cell| cell.address.clone());
+                    (fact.kind.clone(), fact.start_line, cells.collect())
+                })
+                .collect()
+        };
+        // Row 1 spans the table. Row 2 stores its one value past the 32 kept cells.
+        let wide: String = (1..=33)
+            .map(|column| format!(r#"<c r="{}1"><v>5</v></c>"#, column_letters(column)))
+            .collect();
+        let mut facts = extract(&workbook(&format!(
+            r#"<worksheet><sheetData><row r="1">{wide}</row>{}</sheetData></worksheet>"#,
+            late_values(2..=2, 1)
+        ))?)?
+        .facts;
+        let mut expected = tables(&facts);
+        assert_eq!(expected.len(), 36);
+        assert_eq!(expected[34].2.last().map(String::as_str), Some("AF2"));
+        assert_eq!(
+            expected[35],
+            ("table_cell".to_owned(), 2, vec!["AG2".into()])
+        );
+        // AG2 is nowhere else, so row 1 gives up the fact of A1, which its row fact keeps.
+        assert_eq!(
+            expected.remove(1),
+            ("table_cell".to_owned(), 1, vec!["A1".into()])
+        );
+        free_fact(&mut facts);
+        assert_eq!(tables(&facts), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_workbook_without_a_repeated_cell_fact_is_refused_when_it_hides_a_column() -> Result<()>
+    {
+        // 100 rows of one row fact and 99 cell facts. The row facts keep only empty cells.
+        let rows = late_values(1..=100, 99);
+        let book = |columns: &str| {
+            workbook_with(
+                &holding(
+                    &format!("<worksheet>{columns}<sheetData>{rows}</sheetData></worksheet>"),
+                    &["t"],
+                ),
+                &[
+                    (
+                        "xl/worksheets/_rels/sheet7.xml.rels",
+                        r#"<Relationships><Relationship Id="t" Type="o/table" Target="../tables/table1.xml"/></Relationships>"#,
+                    ),
+                    (
+                        "xl/tables/table1.xml",
+                        r#"<table ref="A1:EA100" headerRowCount="0"/>"#,
+                    ),
+                ],
+            )
+        };
+        assert_eq!(extract(&book("")?)?.facts.len(), 10_000);
+        let refused = extract(&book(
+            r#"<cols><col min="33" max="33" hidden="1"/></cols>"#,
+        )?)
+        .err()
+        .context("a workbook with no repeated cell fact must be refused")?;
+        assert_eq!(refused.to_string(), "document exceeds 10000 facts");
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_columns_mark_only_their_own_cells() -> Result<()> {
+        let mut count = 0;
+        let mut bytes = 0;
+        let rows = worksheet(
+            r#"<worksheet><cols><col min="2" max="3" hidden="1"/><col min="4" max="4" width="9"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><v>3</v></c><c r="D1"><v>4</v></c></row></sheetData></worksheet>"#,
+            &[],
+            &[],
+            false,
+            &mut count,
+            &mut bytes,
+        )?;
+        let hidden: Vec<_> = rows[&1].1.iter().map(|cell| cell.hidden).collect();
+        assert_eq!(hidden, [false, true, true, false]);
+        assert!(!rows[&1].0, "the row itself is visible");
         Ok(())
     }
 }

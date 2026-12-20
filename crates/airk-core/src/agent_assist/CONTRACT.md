@@ -533,7 +533,7 @@ document changes.
   refusal) and `index_unavailable` (no current publication). "Not indexed" and
   "nothing found" are outcomes of a successful reply, not errors.
 
-## Workbench decision 64 · The `read_document` reply, `airk.agent.document/1`
+## Workbench decision 64 · The `read_document` reply, `airk.agent.document/2`
 
 The Core agent-assist contract owns the request, reply and refusal shapes.
 The kernel serves one document from an authorized current publication
@@ -543,6 +543,10 @@ The public name is `read_document`, the native name is
 `airk_read_document`, and the CLI entry is `airk read-document`. The
 operation needs no rename-table row. [Workbench decision 64](../../../../docs/campaigns/workbench-v2/decisions.md)
 
+Version 2 replaces version 1 without a compatibility reader. Decision 182
+removed the `page` selector, which had no extractor behind it, and added the
+native Office selectors, header reads, candidates and disclosures below.
+
 ### Request
 
 | Field | Meaning |
@@ -550,15 +554,21 @@ operation needs no rename-table row. [Workbench decision 64](../../../../docs/ca
 | `path` | Required exact canonical indexed path, 1 to 4,096 UTF-8 bytes. Relative to the index namespace, including a registered root alias when the index uses one. |
 | `index` | Optional native index ID or unambiguous index name within the admitted selection. It only narrows that selection. |
 | `section` | Optional indexed heading, 1 to 512 UTF-8 bytes. An exact heading or its full indexed heading path selects its section, ending at the next heading of equal or higher level. Multiple identical matches require a more specific heading path. |
-| `page` | Optional positive native document page number. |
+| `slide` | Optional PowerPoint slide number in presentation order, from 1. |
+| `block` | Optional original Word paragraph number, from 1. It counts every paragraph, including empty ones and those inside tables. |
+| `table` | Optional original Word table number, from 1. |
+| `row` | Optional original row number, from 1, in the named `table` or `sheet`. |
 | `sheet` | Optional exact indexed worksheet name, 1 to 256 UTF-8 bytes. |
 | `range` | Optional A1 cell address or inclusive A1 rectangle within the named sheet, for example `B2:D5`. |
-| `phrase` | Optional literal phrase, 1 to 512 UTF-8 bytes, compared case-insensitively in the selected document span. A match returns its enclosing indexed section, page, paragraph or cell. Multiple matching locations are in document order. Matching uses indexed addressable text, with no cross-document lookup or ranking. |
+| `header` | Optional worksheet column header, 1 to 512 UTF-8 bytes, in the named sheet. The comparison ignores case and repeated whitespace. Add `phrase` or `row` to choose the row. |
+| `phrase` | Optional literal phrase, 1 to 512 UTF-8 bytes, compared case-insensitively in the selected document span. A match returns its enclosing indexed section, slide, paragraph or cell. With `slide`, `block` or `table` it returns only the matching paragraphs or rows. With `header` it chooses the rows to read. Multiple matching locations are in document order. Matching uses indexed addressable text, with no cross-document lookup or ranking. |
 | `detail` | Optional boolean, false by default. |
 | `continuation` | Optional opaque token from the previous reply. Repeat the path and selection fields. |
 
-`section`, `page` and `sheet` are mutually exclusive. A `range` requires a
-`sheet`. The optional phrase narrows the selected span. A request without
+`section`, `slide`, `block`, `table` and `sheet` are mutually exclusive. A
+`range` or `header` requires a `sheet`. A `row` requires a `table` or
+`sheet` and excludes `range`. `slide` applies to PPTX, `block` and `table` to
+DOCX, and `sheet` to XLSX. The optional phrase narrows the selected span. A request without
 selectors reads from the beginning. Unknown fields, NUL, blank selectors,
 invalid ranges and selectors incompatible with the document format are
 `invalid_input`.
@@ -567,17 +577,25 @@ invalid ranges and selectors incompatible with the document format are
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `airk.agent.document/1` |
+| `schema` | `airk.agent.document/2`. The typed reply does not decode with any other value. |
 | `path`, `revision` | The one resolved indexed path and its verified publication token (`airk-r1:…`). |
-| `outcome` | `found` when a selected location is established, `nothing_found` after a completed selection yields no locations within the reported coverage, or `incomplete` if a deadline stops the selection before its first match. |
-| `locations` | Ordered rows with `text`, one-based inclusive indexed `start_line` and `end_line`, and the exact native `location`. A row carries `heading_path` when known and `cell` when the text comes from a specific indexed worksheet cell. |
+| `outcome` | `found` when a selected location is established, `nothing_found` after a completed selection yields no locations within the reported coverage, `ambiguous` when a header read could mean more than one cell, or `incomplete` if a deadline stops the selection before its first match or a header read can name only evidence gaps. |
+| `locations` | Ordered rows with `text`, one-based inclusive indexed `start_line` and `end_line`, and the exact native `location`. A row carries `heading_path` when known and `cell` when the text comes from a specific indexed worksheet cell. A cell row also carries `header` (its `text`, its own `cell` address and the `basis` that chose it) and `formula` (`text`, and `cached` when the row text is the stored result). A DOCX table row carries `blocks`, its first and last original paragraph numbers. `hidden` marks content the workbook hides. |
+| `candidates` | Present with `ambiguous`. Each entry names the `sheet`, an exact A1 `range`, the matching `header` text and its `header_cell`. It carries no other cell text, and `locations` is empty. |
+| `hidden_cells_omitted` | Present and true when the requested `range` holds a stored cell that the workbook hides, or when the reply leaves out the text of a hidden header. |
+| `unavailable` | Selected content the reply cannot supply, by native location. For a slide: `notes`, `chart` or `image_text` that indexing did not extract. The list covers the selected slides, or only the slides a `phrase` matched, and uses at most a quarter of the reply. A longer list is cut and sets `indexed_detail_limited`. For a worksheet row in a header read: `header` when no header can be shown for the row, because none labels it or the workbook hides the one that does, and `cells` when the index did not keep every cell of the row that the read needs. Every such row has its own entry, and these entries page together with `candidates`. For a worksheet cell in `locations`: `formula`, with the cell's address in `cell`, when the index left the formula out because of a hidden header. The same page returns the cell with its cached value and without a `formula` object. An entry whose `cell` lies outside its own sheet row does not decode. |
 | `truncated`, `limit_reached`, `continuation` | `truncated` is always present. A cut due to a response budget sets it to true, sets `limit_reached` to `size` or `time`, and supplies a token at the next unread location or UTF-8 boundary. |
 | `indexed_detail_limited` | Boolean indicating whether retained index detail limits coverage, independently of reply pagination. |
 
-Native locations preserve PDF pages, DOCX blocks (original paragraph
+Native locations preserve DOCX blocks (original paragraph
 ordinals) and table rows, PPTX slides, worksheet rows and native line
 coordinates for structured text documents. A DOCX section carries the
 indexed heading path and keeps the locator for each constituent row.
+DOCX table rows appear where the document has them and belong to the
+heading above them. A PPTX heading governs its own slide only.
+A deck with no text but with notes, charts or pictures stays indexed. Its read
+is `nothing_found` with the `unavailable` list. A picture linked from outside
+the deck is listed from its relationship, and AIRK never opens its target.
 A worksheet-only or whole-workbook read can return indexed worksheet
 row text. A cell-range read or spreadsheet phrase match uses retained
 cell facts with exact A1 addresses. Native facts may contain a bounded
@@ -586,13 +604,85 @@ phrase coverage is limited by the retained facts. A range must never
 substitute full row text, which could disclose adjacent cells. An omitted
 value has no continuation beyond the text the index retained.
 
+### Worksheet headers, ambiguity and hidden cells
+
+Extraction records which table a row belongs to. A table the workbook
+declares supplies its own range and header row. Only a table part that the
+sheet references counts, and overlapping declared ranges make the workbook
+malformed. Every other stored cell
+belongs to a block bounded by blank rows or columns, so tables stacked or
+side by side stay separate. A lone title or header row joins the one block
+below it. The header of an undeclared block is its first row with two or
+more stored values, and its `basis` says it is a candidate.
+
+A header read returns cell text only when the selected rows belong to one
+table, that table has one column with the header, and the phrase, if any,
+matches one row. The index must hold complete evidence for the header row, the
+phrase and every selected cell inside the selected coordinates. That includes a
+read of a whole column. Otherwise the reply gives the
+candidate ranges it knows and an `unavailable` entry for each row it cannot
+settle. Its outcome is `ambiguous`, or `incomplete` when it knows no range.
+This covers a repeated header, stacked or
+side-by-side tables, a phrase that matches several rows, a matching row
+outside every table, and cells the index did not keep. Shortened detail
+elsewhere does not matter: a `range` whose cells are all kept still resolves.
+The indexed row text holds every stored value, so a missing cell counts only
+when that text repeats the header or phrase more often than the kept cells do.
+Read a candidate's `range` to choose it. A matched row that
+stores nothing in the column returns the empty cell's address and empty
+text. Merged cells never supply a value.
+
+A formula's text is never presented as its result. AIRK does not
+recalculate, so `cached` true means the row text is the result the workbook
+last stored, and `cached` false means it stored none.
+
+Search and reads treat hidden content the same way. Hidden sheets, rows and
+columns stay searchable, because a saved filter hides ordinary rows. Every
+hidden cell in indexed row text has `[hidden]` after its label, so a search
+hit shows it. A read by phrase, header, row, or sheet returns hidden content
+with `hidden` true. A `range` read withholds each hidden cell, sets
+`hidden_cells_omitted`, and never carries `hidden` true. To read a withheld
+cell, select its `row` or a `phrase` in the sheet. Every detail level,
+including Search Only, records which columns of a row are hidden. A
+`hidden_cells` fact names them exactly, in spans such as `B:C,F` of at most
+1,024 bytes, and up to eight such facts combine for one row. What does not fit
+those facts or the 10,000 facts of a document becomes an `unknown_cells` fact with
+the same spelling. When the other facts of a workbook already fill the 10,000,
+one `table_cell` fact gives its place to these records. Only a fact whose column
+the `table_row` fact of the same row also keeps can do so, and row facts never
+change, so reads still find the cell. A workbook without such a fact is refused
+because the document exceeds 10000 facts. A cell the index kept
+states its own visibility, so an unknown span matters only for cells it did not
+keep. No reply calls such a cell hidden. The reply sets `indexed_detail_limited`
+instead. A whole row is `hidden` when an exact record, its kept row fact or a
+kept cell says so, whatever else about the row is unknown. A `range` over every
+column of a hidden row's table sets `hidden_cells_omitted` on the row fact alone.
+A narrower one needs evidence for a cell inside it.
+
+A header in a hidden sheet, row or column is a hidden cell like any other. Its
+own row shows it, marked `[hidden]`. Nothing else repeats its text. Extraction
+attaches a header to a cell only when the workbook shows the header, and row
+text, range replies and candidates all use that one label. The other rows of
+the table use cell addresses instead. A column that matches only a hidden header
+is reported as a `header` gap, not as a candidate.
+
+A formula can repeat a header as a column name or inside quoted text. When the
+text of a hidden header occurs anywhere in a formula of the workbook, AIRK leaves
+the whole formula out of the index. The comparison ignores case, repeated spaces
+and the quotes that escape special characters. A short hidden header can therefore
+withhold formulas that only happen to contain its letters. A formula is also
+withheld when the workbook has too many hidden headers and formulas to compare
+within 256 MiB of text. The cell keeps its cached value, its evidence says
+`formula_withheld`, and a withheld formula with text does not decode. Row text
+says `stored formula withheld` in place of the formula.
+
 ### Authority and bounds
 
 Use the same live window scope admission as `find_code` and keep it
 through delivery. Resolve the path exactly in the authorized selection
 before loading document text. In a multi-index scope admit the unique
 matching indexed document. An ambiguous match asks the caller to retry
-with `index`. A selector outside the admitted selection is `scope_refused`. Enforce the
+with `index`. A selector outside the admitted selection is `scope_refused`, whether or not the file exists. Enforce the
 virtual path and original source root restrictions and make no
 out-of-scope existence checks. Pin the current publication across native
 reads. Confirm the live source digest using the native guarded
@@ -613,8 +703,27 @@ source verification, lookup and reply construction. An incomplete scan
 cannot yield `nothing_found`. If a deadline expires before authority or
 freshness can be confirmed, return the typed refusal and no text. A
 continuation is bound to the selected publication, scope, exact path
-and selectors. It grants no authority, requires current admission and
+and selectors, including `index` exactly as the caller sent it. An index ID, its
+name and no `index` are three different selectors, even when they reach the
+same document. It grants no authority, requires current admission and
 freshness on every call and cannot change the selected document.
+
+A continuation is stateless and it is not a secret. The service keeps no record
+of it and does not authenticate it. It checks the version, the bounds and the
+bindings. The same continuation with a changed, added or removed `index` is
+refused before the reply holds any document text: `stale` for another admitted
+index or spelling, `originating_index_required` when the read now needs an
+`index`, and `scope_refused` for an index outside the scope. In a combined scope
+the frontend seals the selector into the token it delivers, because the member
+index receives the read without it.
+
+A caller who builds or edits a token can choose the position where a page of
+their own current read starts, and can resume that read under another spelling of
+the same index. A first request with those selectors returns the same text to the
+same caller. The caller cannot reach another index, path, publication or scope,
+select hidden cells in a range, read a changed source or exceed a budget, because
+every page goes through the same admission and checks as a first request. A
+position outside the reply is `invalid_input`.
 
 Refusals use the A11 `{"error":{"code","message"}}` tool-error form, with
 stable messages that disclose no other source roots or file content.
@@ -626,15 +735,17 @@ stable messages that disclose no other source roots or file content.
 | `originating_index_required` | The same path matches multiple selected indexes, or the index name is ambiguous. The message names `index` and asks for the native ID. |
 | `index_unavailable` | The current publication is unavailable or its native read cannot be verified. |
 | `not_indexed` | An admissible document path has no indexed document in the eligible publication. |
-| `stale` | The live source is missing or differs from indexed bytes, or the continuation's publication, scope or selectors no longer match. |
+| `source_missing` | The path is indexed in the admitted scope, but its live source is gone. A caller without access to the path gets `scope_refused` or `not_indexed` instead. |
+| `stale` | The live source differs from indexed bytes, or the continuation's publication, scope or selectors no longer match. |
 | `unsupported_format` | The known format has no supported document extraction. |
 | `use_file_tools` | The indexed content is code or plain text. The message directs the caller to its own file tools. |
 | `source_unverified` | A guarded source check cannot establish freshness within its budget or deadline. |
 
 Retain independent request and reply cases in
 `fixtures/split/agent_document/contract.json` for a DOCX section, an XLSX
-cell range, a PDF page, one-document phrase lookup, a paginated reply,
-and typed refusals. The expected text and coordinates come from the
+cell range, one-document phrase lookup, a paginated reply, and typed
+refusals. The kernel test builds its own workbook, document and deck for
+header, ambiguity, hidden-cell, table-row and slide cases. The expected text and coordinates come from the
 document fixtures. Normalize only test-assigned publication and
 continuation identities when comparing snapshots. Require exact field
 and value equality across MCP, CLI and native when they use the same

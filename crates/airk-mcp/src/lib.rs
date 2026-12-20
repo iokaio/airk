@@ -1333,7 +1333,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_read_document",
-        description = "Read indexed text from one current Word, Excel, PDF or other supported document. Supply its exact indexed path, optionally an index within scope, a section, page, sheet, cell range or phrase. The reply keeps original locators, the revision, byte and time limits, and any continuation.",
+        description = "Read indexed text from one current Word, Excel, PowerPoint or other supported document. Supply its exact indexed path, optionally an index within scope, a section, slide, block, table and row, sheet, cell range, column header or phrase. An ambiguous header read returns candidate ranges without cell text. The reply keeps original locators, the revision, byte and time limits, and any continuation.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

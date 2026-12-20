@@ -74,13 +74,13 @@ def normalize_cli_member(value, allocation=None):
     read = value.get("read", {})
     if read.get("basis") == "same_path_observation" and read.get("status") == "content":
         owner_digest(read, "validator")
-    if value.get("schema") == "airk.agent.document/1":
+    if value.get("schema") == "airk.agent.document/2":
         continuation = value.get("continuation")
         if continuation is not None:
-            parsed = re.fullmatch(r"airk-doc1:([a-f0-9]{64}):([0-9]+):([0-9]+)", continuation)
+            parsed = re.fullmatch(r"airk-doc2:([a-f0-9]{64}):([0-9]+):([0-9]+)", continuation)
             if not parsed:
                 raise ValueError("Document continuation has an unknown shape.")
-            value["continuation"] = {"kind": "airk-doc1", "row": int(parsed[2]), "offset": int(parsed[3])}
+            value["continuation"] = {"kind": "airk-doc2", "row": int(parsed[2]), "offset": int(parsed[3])}
         owner_digest(value.get("delivery_observation", {}).get("receipt", {}), "scope_identity")
 
 

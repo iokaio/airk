@@ -1946,3 +1946,28 @@ mod agent_matrix {
         terminal_copilot_stop: COPILOT, Stop;
     }
 }
+
+#[test]
+fn a_document_result_of_another_version_is_refused() {
+    let reply = |schema: &str| {
+        serde_json::json!({
+            "schema": schema,
+            "path": "payments/requirements.xlsx",
+            "revision": format!("airk-r1:{}:1:{}", "01".repeat(16), "02".repeat(32)),
+            "outcome": "found",
+            "locations": [{
+                "text": "Bank transfers settle within two days.",
+                "start_line": 3, "end_line": 3, "cell": "B3",
+                "location": {"WorksheetRow": {"sheet": "Payouts", "row": 3}},
+            }],
+            "truncated": false,
+            "indexed_detail_limited": false,
+        })
+    };
+    let shown = views::read_summary("read_document", &reply("airk.agent.document/2"))
+        .expect("version 2 without its optional fields");
+    assert!(shown.contains("Bank transfers settle within two days."));
+    let refused = views::read_summary("read_document", &reply("airk.agent.document/1"))
+        .expect_err("version 1");
+    assert_eq!(refused.code, "workbench_result_unavailable");
+}

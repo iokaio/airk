@@ -498,6 +498,8 @@ impl AdapterRegistry {
                     adapter_id: id.into(),
                     adapter_version: if id == "pdf" {
                         "pdf-isolated/1"
+                    } else if matches!(id, "docx" | "xlsx" | "pptx") {
+                        "office-facts/1"
                     } else if matches!(
                         id,
                         "html" | "scss" | "vue" | "svelte" | "astro" | "mdx" | "razor" | "notebook"

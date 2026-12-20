@@ -222,7 +222,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 project = {"binding":"b" * 64,"root":str(source),"data_root":str(root / "data"),"collection":"fixture"}
                 health = {"instance":"c" * 32,"runtime_sha256":"d" * 64}
                 clients, calls, enrollments = [], [], []
-                body = {"schema":"airk.agent.document/1","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
+                body = {"schema":"airk.agent.document/2","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
                 envelope = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
                 class Client:
                     def __init__(self, endpoint, selected_control, *, scope):

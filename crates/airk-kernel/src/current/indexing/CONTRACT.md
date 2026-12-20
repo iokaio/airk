@@ -36,7 +36,13 @@ bind their validators to the version 2 file-info representation.
 
 Ingest reports admitted PDF paths as unsupported before choosing an adapter or
 reusing an artifact. Office extraction keeps its file and parser budgets and
-reports malformed files as extraction failures. Service indexing observes
+reports malformed files as extraction failures. The `office-facts/1` adapter
+version covers worksheet table ranges, header rows and hidden columns, DOCX
+row paragraph numbers, and the slide content that extraction leaves out. Every
+detail level, Search Only included, keeps the `hidden_cells`, `unknown_cells` and
+`unavailable_content` facts, because they qualify the indexed text. A formula that
+repeats the text of a hidden header is not indexed at any level. An
+index built by an earlier Office adapter extracts its Office files again. Service indexing observes
 cancellation and drain through its existing owner checkpoints.
 
 ## Quota and progressive coverage

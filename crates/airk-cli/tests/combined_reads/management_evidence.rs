@@ -527,10 +527,166 @@ fn read_document_preserves_native_cli_and_mcp_results_and_scope() -> Result<()> 
             whole_first_project: false,
         },
     )?;
+    write_long_documents(&fixture)?;
     let service = i4.start()?;
     let result = common::block_on(compare_document_routes(&fixture, &service));
     let cleanup = service.shutdown();
     result.and(cleanup)
+}
+
+/// One line of the long document that index `n` holds. Its text takes several pages.
+fn long_line(n: usize, line: usize) -> String {
+    format!("Index {n} cites requirement {line} of the settlement plan.\n")
+}
+
+/// Both indexes hold `api/shared.md`, with their own text. Only the first holds
+/// `api/only.md`.
+fn write_long_documents(f: &Fixture) -> Result<()> {
+    for (n, registration) in f.registrations[..2].iter().enumerate() {
+        let root = Path::new(&registration.root);
+        let long: String = (1..=600).map(|line| long_line(n, line)).collect();
+        fs::write(root.join("api/shared.md"), &long)?;
+        if n == 0 {
+            fs::write(root.join("api/only.md"), &long)?;
+        }
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            root,
+            Some(registration.data_root.clone().into()),
+            &registration.collection,
+        )?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+    }
+    Ok(())
+}
+
+/// A continuation resumes only under the index selector that it was sent with. Every
+/// other selector is refused before the reply holds any document text.
+async fn continuations_keep_their_index_selector(
+    f: &Fixture,
+    single: &McpSession,
+    multiple: &McpSession,
+) -> Result<()> {
+    let id = |n: usize| json!(f.indexes[n]);
+    let name = |n: usize| json!(f.registrations[n].collection);
+    let absent = Value::Null;
+    let request = |path: &str, index: &Value, token: Option<&Value>| {
+        let mut request = json!({"path": path});
+        if !index.is_null() {
+            request["index"] = index.clone();
+        }
+        if let Some(token) = token {
+            request["continuation"] = token.clone();
+        }
+        request
+    };
+    let text = |reply: &Value| -> String {
+        reply["locations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["text"].as_str())
+            .collect()
+    };
+    let shared = "api/shared.md";
+    let only = "api/only.md";
+    let stale = "stale";
+    let unnamed = "originating_index_required";
+    // Each row: the scope, the path, the selector that the first page was sent with,
+    // the index that answers, and every other selector with its refusal.
+    for (session, path, sent, owner, changed) in [
+        (
+            multiple,
+            shared,
+            id(0),
+            0,
+            vec![
+                (name(0), stale),
+                (absent.clone(), unnamed),
+                (id(1), stale),
+                (name(1), stale),
+            ],
+        ),
+        (
+            multiple,
+            shared,
+            name(0),
+            0,
+            vec![
+                (id(0), stale),
+                (absent.clone(), unnamed),
+                (id(1), stale),
+                (name(1), stale),
+            ],
+        ),
+        (
+            multiple,
+            shared,
+            id(1),
+            1,
+            vec![(name(1), stale), (absent.clone(), unnamed), (id(0), stale)],
+        ),
+        // One member holds this path, so the read needs no selector.
+        (
+            multiple,
+            only,
+            absent.clone(),
+            0,
+            vec![(id(0), stale), (name(0), stale)],
+        ),
+        (
+            multiple,
+            only,
+            id(0),
+            0,
+            vec![(absent.clone(), stale), (name(0), stale)],
+        ),
+        (
+            single,
+            shared,
+            absent.clone(),
+            0,
+            vec![(id(0), stale), (name(0), stale), (id(1), "scope_refused")],
+        ),
+    ] {
+        let context = format!("{path} sent with {sent}");
+        let first = session
+            .pipe(f, "airk_read_document", &request(path, &sent, None))
+            .await?;
+        let first = body(&first)?;
+        assert_eq!(first["truncated"], true, "{context}: {first}");
+        let token = first["continuation"].clone();
+        ensure!(token.is_string(), "{context}: no continuation in {first}");
+        for (other, code) in changed {
+            let refused = session
+                .pipe(
+                    f,
+                    "airk_read_document",
+                    &request(path, &other, Some(&token)),
+                )
+                .await?;
+            assert_eq!(
+                refused["structuredContent"]["error"]["code"], code,
+                "{context}, resumed with {other}: {refused}"
+            );
+            assert!(
+                !refused.to_string().contains("cites requirement"),
+                "{context}, resumed with {other}: {refused}"
+            );
+        }
+        // The refusals used nothing up. The same selector continues where the page ended.
+        let second = session
+            .pipe(f, "airk_read_document", &request(path, &sent, Some(&token)))
+            .await?;
+        let (first, second) = (text(&first), text(&body(&second)?));
+        assert!(!first.is_empty() && !second.is_empty(), "{context}");
+        let whole: String = (1..=600).map(|line| long_line(owner, line)).collect();
+        assert!(
+            whole.starts_with(&format!("{first}{second}")),
+            "{context}: the pages must join"
+        );
+    }
+    Ok(())
 }
 
 async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()> {
@@ -574,7 +730,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     let cli = body(&serde_json::from_str(&stdout)?)?;
     let expected = stable(native)?;
     assert_eq!(stable(cli)?, expected);
-    assert_eq!(expected["schema"], "airk.agent.document/1");
+    assert_eq!(expected["schema"], "airk.agent.document/2");
     assert_eq!(expected["path"], "api/policy.md");
     assert!(
         expected["locations"]
@@ -670,6 +826,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     let named = body(&multiple.pipe(f, "airk_read_document", &narrowed).await?)?;
     assert_eq!(named["locations"], expected["locations"]);
     assert_eq!(named["revision"], expected["revision"]);
+    continuations_keep_their_index_selector(f, &mcp, &multiple).await?;
 
     let window = f.resolve(&f.session).await?;
     let private = native_read(

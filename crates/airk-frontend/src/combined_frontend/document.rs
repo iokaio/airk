@@ -2,7 +2,7 @@
 //! Resolve one document inside the frozen selection before requesting text.
 use super::*;
 use airk_core::agent_assist::{
-    document::{DocumentRequest, NATIVE_TOOL, document_error},
+    document::{DocumentRequest, NATIVE_TOOL, document_error, seal_continuation},
     tools::AgentToolErrorCode::{self, *},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
@@ -24,6 +24,35 @@ fn call_refusal(error: &anyhow::Error, context: &ReadAttemptContext) -> Value {
     } else {
         IndexUnavailable
     })
+}
+
+/// Take the index selector off a request that goes to the member it names. The member
+/// binds every other selector. The frontend holds this one to the selector that the
+/// continuation was delivered under, ID or name exactly as the caller sent it.
+fn take_selector(request: &mut DocumentRequest) -> Option<String> {
+    let selector = request.index.take();
+    if let Some(token) = &mut request.continuation
+        && let Some(own) = seal_continuation(token, selector.as_deref())
+    {
+        *token = own;
+    }
+    selector
+}
+
+/// Seal the caller's selector into the continuation the member returned.
+fn bind_selector(mut result: Value, selector: Option<&str>) -> Value {
+    if selector.is_none() || result_failed(&result) {
+        return result;
+    }
+    let mut body = canonical_body(&result);
+    let sealed = body["continuation"]
+        .as_str()
+        .and_then(|token| seal_continuation(token, selector));
+    if let Some(sealed) = sealed {
+        body["continuation"] = sealed.into();
+        result = native_envelope(body);
+    }
+    result
 }
 
 /// Resolve an unspecified index among the members that can serve a document.
@@ -86,12 +115,12 @@ impl<S: Session> Backend<S> {
             return Ok(refusal(InvalidInput));
         }
 
-        let member = if let Some(index) = request.index.take() {
+        let selector = take_selector(&mut request);
+        let member = if let Some(index) = &selector {
             let id = index.parse::<IndexId>().ok();
-            let mut matching = before
-                .members
-                .iter()
-                .filter(|member| id.map_or(member.index.name == index, |id| member.index.id == id));
+            let mut matching = before.members.iter().filter(|member| {
+                id.map_or(member.index.name == *index, |id| member.index.id == id)
+            });
             match (matching.next(), matching.next()) {
                 (Some(member), None) => member,
                 (Some(_), Some(_)) => return Ok(refusal(OriginatingIndexRequired)),
@@ -117,7 +146,7 @@ impl<S: Session> Backend<S> {
             .document_member_call(member, NATIVE_TOOL, serde_json::to_value(request)?, context)
             .await
         {
-            Ok(result) => result,
+            Ok(result) => bind_selector(result, selector.as_deref()),
             Err(error) => return Ok(call_refusal(&error, context)),
         };
         // Delivery rechecks the admitted catalog and live grant within the original deadline.
@@ -163,6 +192,70 @@ impl<S: Session> Backend<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Follow one continuation from the member's reply to the caller and back.
+    #[test]
+    fn a_continuation_returns_to_the_member_only_under_the_selector_it_was_sent_with() {
+        let own = format!("airk-doc2:{}:7:0", "3c".repeat(32));
+        let id = "idx_01010101010101010101010101010101";
+        let request = |index: Option<&str>, token: Option<&str>| -> DocumentRequest {
+            serde_json::from_value(json!({
+                "path": "payments/requirements.xlsx",
+                "index": index,
+                "sheet": "Payouts",
+                "header": "Status",
+                "continuation": token,
+            }))
+            .unwrap()
+        };
+        for sent in [None, Some("Payments"), Some(id)] {
+            let mut first = request(sent, None);
+            let selector = take_selector(&mut first);
+            assert_eq!(selector.as_deref(), sent);
+            assert!(first.index.is_none() && first.continuation.is_none());
+
+            let reply = native_envelope(json!({"outcome": "ambiguous", "continuation": own}));
+            let delivered = bind_selector(reply, selector.as_deref());
+            let body = canonical_body(&delivered);
+            assert_eq!(body["outcome"], "ambiguous");
+            assert_eq!(
+                serde_json::from_str::<Value>(delivered["content"][0]["text"].as_str().unwrap())
+                    .unwrap(),
+                body,
+                "both forms of the reply carry the same token"
+            );
+            let token = body["continuation"].as_str().unwrap();
+            for repeated in [
+                None,
+                Some("Payments"),
+                Some(id),
+                Some("payments"),
+                Some("Other"),
+            ] {
+                let mut next = request(repeated, Some(token));
+                take_selector(&mut next);
+                let forwarded = next.continuation.unwrap();
+                assert_eq!(
+                    forwarded == own,
+                    repeated == sent,
+                    "sent {sent:?}, repeated {repeated:?}"
+                );
+                // A wrong selector stays well formed, so the member calls it stale.
+                assert!(forwarded.starts_with("airk-doc2:") && forwarded.ends_with(":7:0"));
+            }
+        }
+        // A complete reply, a refusal and a malformed token pass through unchanged.
+        let complete = native_envelope(json!({"outcome": "found"}));
+        assert_eq!(bind_selector(complete.clone(), Some("Payments")), complete);
+        let refused = refusal(Stale);
+        assert_eq!(bind_selector(refused.clone(), Some("Payments")), refused);
+        let mut malformed = request(Some("Payments"), Some("airk-doc2:short:7:0"));
+        take_selector(&mut malformed);
+        assert_eq!(
+            malformed.continuation.as_deref(),
+            Some("airk-doc2:short:7:0")
+        );
+    }
 
     #[tokio::test]
     async fn document_probe_skips_previous_engine_members_on_either_side_of_the_owner() {

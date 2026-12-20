@@ -2,6 +2,7 @@
 //! Native document adapters share extraction limits and original location labels.
 use airk_core::{
     Chunk, DocumentLocation, Fact,
+    agent_assist::document::UnavailableKind,
     extraction::{IndexDetail, LocalSpan},
 };
 use anyhow::{Context, Result, ensure};
@@ -156,6 +157,7 @@ pub(crate) fn extract_selected(
             let mut reader = Reader::from_str(&presentation);
             let mut slides = Vec::new();
             let mut titles = BTreeMap::new();
+            let mut unavailable = Vec::new();
             let mut total = 0;
             loop {
                 match reader.read_event()? {
@@ -168,8 +170,15 @@ pub(crate) fn extract_selected(
                                 && !target.contains('\\'),
                             "unsupported slide relationship target"
                         );
-                        let xml = read_part(&mut archive, &format!("ppt/{target}"))?;
+                        let part = format!("ppt/{target}");
+                        let xml = read_part(&mut archive, &part)?;
                         total += xml.len();
+                        let rels = crate::spreadsheets::relationships_path(&part);
+                        if archive.index_for_name(&rels).is_some() {
+                            let rels = read_part(&mut archive, &rels)?;
+                            total += rels.len();
+                            unavailable.push((slides.len() + 1, unavailable_kinds(&rels)?));
+                        }
                         within(
                             total <= MAX_EXTRACTED,
                             "PPTX XML exceeds 32 MiB extraction limit",
@@ -190,15 +199,24 @@ pub(crate) fn extract_selected(
                     _ => {}
                 }
             }
-            from_blocks_selected(
-                "pptx",
-                "pptx-slide-text",
-                slides,
-                BTreeMap::new(),
-                titles,
-                BTreeSet::new(),
-                detail,
-            )
+            unavailable.retain(|(_, kinds): &(usize, BTreeSet<_>)| !kinds.is_empty());
+            let mut extracted = if !unavailable.is_empty()
+                && slides.iter().all(|(text, _)| text.trim().is_empty())
+            {
+                textless_deck(&unavailable)
+            } else {
+                from_blocks_selected(
+                    "pptx",
+                    "pptx-slide-text",
+                    slides,
+                    BTreeMap::new(),
+                    titles,
+                    BTreeSet::new(),
+                    detail,
+                )?
+            };
+            append_unavailable(&mut extracted, unavailable)?;
+            Ok(extracted)
         }
         _ => {
             let text =
@@ -253,6 +271,78 @@ pub(crate) fn extract_selected(
             })
         }
     }
+}
+
+/// Speaker notes, charts and pictures that a slide links to, in the package or
+/// outside it. Their text is not extracted, so a read can say what it did not see.
+/// The relationship's own kind decides. Nothing resolves or fetches a target.
+fn unavailable_kinds(relationships: &str) -> Result<BTreeSet<UnavailableKind>> {
+    Ok(crate::spreadsheets::declared_relationships(relationships)?
+        .values()
+        .filter_map(|rel| match rel.kind.rsplit('/').next() {
+            Some("notesSlide") => Some(UnavailableKind::Notes),
+            Some("chart" | "chartEx") => Some(UnavailableKind::Chart),
+            Some("image") => Some(UnavailableKind::ImageText),
+            _ => None,
+        })
+        .collect())
+}
+
+/// A deck whose slides hold only content that AIRK does not extract. Each such slide
+/// gets one blank line, so the deck stays indexed and its facts have a place.
+fn textless_deck(slides: &[(usize, BTreeSet<UnavailableKind>)]) -> Extracted {
+    let chunks = slides
+        .iter()
+        .enumerate()
+        .map(|(index, (number, _))| Chunk {
+            text: "\n".into(),
+            start_line: index + 1,
+            end_line: index + 1,
+            location: DocumentLocation::Slide { number: *number },
+        })
+        .collect();
+    Extracted {
+        chunks,
+        facts: Vec::new(),
+        language: "pptx".into(),
+        method: "pptx-slide-text".into(),
+        parse_status: "extracted-document; no slide text".into(),
+        semantic_seeds: Some(crate::semantic_projection::SemanticSeeds::default()),
+    }
+}
+
+/// A slide without text has no line of its own. Its fact keeps the native slide
+/// location and borrows the nearest earlier line, or the first line of the deck.
+fn append_unavailable(
+    extracted: &mut Extracted,
+    slides: Vec<(usize, BTreeSet<UnavailableKind>)>,
+) -> Result<()> {
+    for (number, kinds) in slides {
+        let line = extracted
+            .chunks
+            .iter()
+            .take_while(|chunk| {
+                matches!(&chunk.location, DocumentLocation::Slide { number: at } if *at <= number)
+            })
+            .last()
+            .map_or(1, |chunk| chunk.start_line);
+        for kind in kinds {
+            extracted.facts.push(Fact {
+                code: None,
+                name: kind.as_str().into(),
+                kind: UnavailableKind::FACT.into(),
+                syntax_kind: "pptx-slide-relationship".into(),
+                start_line: line,
+                end_line: line,
+                location: DocumentLocation::Slide { number },
+                document: None,
+            });
+        }
+    }
+    within(
+        extracted.facts.len() <= 10_000,
+        "document exceeds 10000 facts",
+    )
 }
 
 pub(crate) fn from_blocks(
@@ -1213,6 +1303,166 @@ mod tests {
             .cells[0];
         assert!(cell.value.is_empty());
         assert_eq!(cell.vertical_merge.as_deref(), Some("continue"));
+        Ok(())
+    }
+
+    #[test]
+    fn docx_rows_record_the_paragraph_numbers_inside_them() -> Result<()> {
+        // Paragraphs: 1 body, 2 empty body, 3-4 first row, 5 first cell of the second
+        // row, 6 the nested table, 7 the paragraph after it, 8 the second cell.
+        let bytes = archive(&[(
+            "word/document.xml",
+            r#"<w:document xmlns:w="word"><w:body><w:p><w:r><w:t>Intro</w:t></w:r></w:p><w:p/><w:tbl><w:tr><w:tc><w:p><w:r><w:t>ID</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Rule</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>PAY-1</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:tc><w:tc><w:p><w:r><w:t>Settle daily</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#,
+        )])?;
+        let result = extract("a.docx", &bytes)?;
+        let blocks: Vec<_> = result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "table_row")
+            .map(|fact| {
+                let table = fact.document.as_ref().unwrap().table.as_ref().unwrap();
+                (table.table, table.row, table.blocks)
+            })
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                (Some(1), 1, Some([3, 4])),
+                (Some(1), 2, Some([5, 8])),
+                (Some(2), 1, Some([6, 6])),
+            ]
+        );
+        assert!(result.chunks.iter().any(|chunk| {
+            chunk.location == DocumentLocation::Block { number: 8 }
+                && chunk.text.trim() == "Settle daily"
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn pptx_names_linked_content_that_has_no_extracted_text() -> Result<()> {
+        let slide =
+            r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Goals</a:t></a:r></a:p></p:sld>"#;
+        let bytes = archive(&[
+            (
+                "ppt/presentation.xml",
+                r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r1"/><p:sldId r:id="r2"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                r#"<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/></Relationships>"#,
+            ),
+            ("ppt/slides/slide1.xml", slide),
+            (
+                "ppt/slides/slide2.xml",
+                r#"<p:sld xmlns:p="p"><p:pic/></p:sld>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                r#"<Relationships><Relationship Id="a" Type="p/slideLayout" Target="../slideLayouts/l.xml"/><Relationship Id="b" Type="p/notesSlide" Target="../notesSlides/n.xml"/><Relationship Id="c" Type="p/chart" Target="../charts/c.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide2.xml.rels",
+                r#"<Relationships><Relationship Id="a" Type="p/image" Target="../media/a.png"/><Relationship Id="b" Type="p/image" Target="../media/b.png"/></Relationships>"#,
+            ),
+        ])?;
+        let result = extract("a.pptx", &bytes)?;
+        let observed: Vec<_> = result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "unavailable_content")
+            .map(|fact| (fact.name.as_str(), fact.location.clone()))
+            .collect();
+        assert_eq!(
+            observed,
+            [
+                ("notes", DocumentLocation::Slide { number: 1 }),
+                ("chart", DocumentLocation::Slide { number: 1 }),
+                ("image_text", DocumentLocation::Slide { number: 2 }),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_deck_of_linked_pictures_keeps_a_receipt_for_every_slide() -> Result<()> {
+        let picture = r#"<p:sld xmlns:p="p" xmlns:a="a"><p:pic/></p:sld>"#;
+        let deck = |first: &str| {
+            archive(&[
+                (
+                    "ppt/presentation.xml",
+                    r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r1"/><p:sldId r:id="r2"/><p:sldId r:id="r3"/></p:sldIdLst></p:presentation>"#,
+                ),
+                (
+                    "ppt/_rels/presentation.xml.rels",
+                    r#"<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/><Relationship Id="r3" Target="slides/slide3.xml"/></Relationships>"#,
+                ),
+                ("ppt/slides/slide1.xml", first),
+                ("ppt/slides/slide2.xml", picture),
+                ("ppt/slides/slide3.xml", picture),
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    r#"<Relationships><Relationship Id="a" Type="p/image" Target="https://example.com/private.png" TargetMode="External"/><Relationship Id="b" Type="p/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>"#,
+                ),
+                (
+                    "ppt/slides/_rels/slide3.xml.rels",
+                    r#"<Relationships><Relationship Id="a" Type="p/image" Target="../media/a.png"/></Relationships>"#,
+                ),
+            ])
+        };
+        let receipts = |result: &Extracted| -> Vec<_> {
+            result
+                .facts
+                .iter()
+                .filter(|fact| fact.kind == "unavailable_content")
+                .map(|fact| (fact.name.clone(), fact.location.clone()))
+                .collect()
+        };
+        let slide = |number| DocumentLocation::Slide { number };
+        let expected = [
+            ("image_text".to_owned(), slide(1)),
+            ("image_text".to_owned(), slide(3)),
+        ];
+
+        let pictures = extract("a.pptx", &deck(picture)?)?;
+        assert_eq!(receipts(&pictures), expected);
+        // One blank line for each slide with a receipt, and no invented text.
+        let lines: Vec<_> = pictures
+            .chunks
+            .iter()
+            .map(|chunk| {
+                (
+                    chunk.text.as_str(),
+                    chunk.start_line,
+                    chunk.location.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(lines, [("\n", 1, slide(1)), ("\n", 2, slide(3))]);
+
+        // The external picture is disclosed beside text too. Its address is not kept.
+        let titled = extract(
+            "a.pptx",
+            &deck(
+                r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Goals</a:t></a:r></a:p></p:sld>"#,
+            )?,
+        )?;
+        assert_eq!(receipts(&titled), expected);
+        assert!(!serde_json::to_string(&titled.facts)?.contains("example.com"));
+
+        // A deck with neither text nor anything to disclose is still refused.
+        let empty = archive(&[
+            (
+                "ppt/presentation.xml",
+                r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                r#"<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/></Relationships>"#,
+            ),
+            ("ppt/slides/slide1.xml", picture),
+        ])?;
+        assert!(extract("a.pptx", &empty).is_err());
         Ok(())
     }
 

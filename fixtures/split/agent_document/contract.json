@@ -1,5 +1,5 @@
 {
-  "schema": "airk.agent.document/1",
+  "schema": "airk.agent.document/2",
   "cases": [
     {
       "request": {

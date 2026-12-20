@@ -3920,9 +3920,6 @@ Options:
       --section <SECTION>
 
 
-      --page <PAGE>
-
-
       --sheet <SHEET>
 
 

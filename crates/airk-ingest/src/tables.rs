@@ -6,7 +6,9 @@ use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const MAX_HEADER_BYTES: usize = 160;
+const MAX_CELLS: usize = TableEvidence::MAX_CELLS;
+const MAX_VALUE: usize = TableEvidence::MAX_VALUE_BYTES;
+const MAX_HEADER_BYTES: usize = TableEvidence::MAX_HEADER_BYTES;
 
 pub(crate) fn bounded(text: &str, limit: usize) -> String {
     let mut end = text.len().min(limit);
@@ -18,10 +20,14 @@ pub(crate) fn bounded(text: &str, limit: usize) -> String {
 
 /// Append an explicitly normalized row representation; original row/cell coordinates
 /// remain in evidence. Cell boundaries cannot accidentally join numbers and units.
+/// Without `label_headers` the text names cells by address, because a sheet with
+/// several candidate tables gives no certain header. The caller attaches a header
+/// only when the workbook shows it. Hidden cells say so in the text.
 pub(crate) fn append_row(
     output: &mut Extracted,
     mut table: TableEvidence,
     location: DocumentLocation,
+    label_headers: bool,
 ) -> Result<()> {
     if table
         .cells
@@ -35,12 +41,16 @@ pub(crate) fn append_row(
         .iter()
         .filter(|cell| !cell.value.is_empty() || cell.formula.is_some())
         .map(|cell| {
-            let label = cell.header.clone().unwrap_or_else(|| {
+            let header = cell.header.clone().filter(|_| label_headers);
+            let label = header.unwrap_or_else(|| {
                 cell.address
                     .clone()
                     .unwrap_or_else(|| format!("column {}", cell.column))
             });
-            let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+            if table.hidden || cell.hidden {
+                label.push_str(" [hidden]");
+            }
             let value = cell.value.split_whitespace().collect::<Vec<_>>().join(" ");
             let value = cell
                 .normalized_value
@@ -49,13 +59,18 @@ pub(crate) fn append_row(
                     format!("{normalized} [stored: {value}]")
                 });
             if let Some(formula) = &cell.formula {
-                let formula = formula.split_whitespace().collect::<Vec<_>>().join(" ");
+                let formula = if cell.formula_withheld {
+                    "stored formula withheld".into()
+                } else {
+                    let formula = formula.split_whitespace().collect::<Vec<_>>().join(" ");
+                    format!("stored formula={formula}")
+                };
                 let result = if cell.cached_value {
                     "cached result, not recalculated"
                 } else {
                     "no cached result"
                 };
-                format!("{label}: {value} [stored formula={formula}; {result}]")
+                format!("{label}: {value} [{formula}; {result}]")
             } else {
                 format!("{label}: {value}")
             }
@@ -70,19 +85,28 @@ pub(crate) fn append_row(
     )?;
     let start = output.chunks.last().map_or(1, |chunk| chunk.end_line + 1);
     let full_cells = table.cells.clone();
-    let mut omitted = table.cells.len() > 32 || table.headers_truncated;
-    table.cells.truncate(32);
+    let mut omitted = table.cells.len() > MAX_CELLS || table.headers_truncated;
+    table.cells.truncate(MAX_CELLS);
     for cell in &mut table.cells {
-        omitted |= cell.value.len() > 256
-            || cell.header.as_ref().is_some_and(|value| value.len() > 160)
-            || cell.formula.as_ref().is_some_and(|value| value.len() > 256)
+        omitted |= cell.value.len() > MAX_VALUE
+            || cell
+                .header
+                .as_ref()
+                .is_some_and(|value| value.len() > MAX_HEADER_BYTES)
+            || cell
+                .formula
+                .as_ref()
+                .is_some_and(|value| value.len() > MAX_VALUE)
             || cell
                 .number_format
                 .as_ref()
                 .is_some_and(|value| value.len() > 160);
-        cell.value = bounded(&cell.value, 256);
-        cell.header = cell.header.as_ref().map(|value| bounded(value, 160));
-        cell.formula = cell.formula.as_ref().map(|value| bounded(value, 256));
+        cell.value = bounded(&cell.value, MAX_VALUE);
+        cell.header = cell
+            .header
+            .as_ref()
+            .map(|value| bounded(value, MAX_HEADER_BYTES));
+        cell.formula = cell.formula.as_ref().map(|value| bounded(value, MAX_VALUE));
         cell.number_format = cell.number_format.as_ref().map(|value| bounded(value, 160));
     }
     let syntax = if table.sheet.is_some() {
@@ -116,23 +140,27 @@ pub(crate) fn append_row(
         let label = cell
             .header
             .as_deref()
+            .filter(|_| label_headers)
             .or(cell.address.as_deref())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("column {}", cell.column));
         // Keep A1 addresses searchable even when a header supplies the label.
         // The original address also remains structured evidence, never a source path.
         let label = match (&cell.address, &cell.header) {
-            (Some(address), Some(_)) => format!("{address} {label}"),
+            (Some(address), Some(_)) if label_headers => format!("{address} {label}"),
             _ => label,
         };
         let name = format!("{label}: {}", cell.value);
-        let truncated = cell.value.len() > 256
-            || cell.header.as_ref().is_some_and(|v| v.len() > 160)
-            || cell.formula.as_ref().is_some_and(|v| v.len() > 256)
+        let truncated = cell.value.len() > MAX_VALUE
+            || cell
+                .header
+                .as_ref()
+                .is_some_and(|v| v.len() > MAX_HEADER_BYTES)
+            || cell.formula.as_ref().is_some_and(|v| v.len() > MAX_VALUE)
             || cell.number_format.as_ref().is_some_and(|v| v.len() > 160);
-        cell.value = bounded(&cell.value, 256);
-        cell.header = cell.header.as_ref().map(|v| bounded(v, 160));
-        cell.formula = cell.formula.as_ref().map(|v| bounded(v, 256));
+        cell.value = bounded(&cell.value, MAX_VALUE);
+        cell.header = cell.header.as_ref().map(|v| bounded(v, MAX_HEADER_BYTES));
+        cell.formula = cell.formula.as_ref().map(|v| bounded(v, MAX_VALUE));
         cell.number_format = cell.number_format.as_ref().map(|v| bounded(v, 160));
         let mut cell_table = table.clone();
         cell_table.cells = vec![cell];
@@ -193,6 +221,9 @@ struct Row {
     header: bool,
     next_column: usize,
     cells: Vec<TableCellEvidence>,
+    /// Body paragraphs completed before the row began, then its ordinal range.
+    paragraphs_before: usize,
+    blocks: Option<[usize; 2]>,
 }
 #[derive(Default)]
 struct Table {
@@ -209,6 +240,7 @@ pub(crate) fn append_docx_tables(xml: &str, output: &mut Extracted) -> Result<()
     let mut tables = Vec::new();
     let mut ordinal = 0;
     let mut total_rows = 0;
+    let mut paragraphs = 0;
     let mut in_text = false;
     loop {
         match reader.read_event()? {
@@ -229,6 +261,7 @@ pub(crate) fn append_docx_tables(xml: &str, output: &mut Extracted) -> Result<()
                 table.row = Some(Row {
                     ordinal: table.rows.len() + 1,
                     next_column: 1,
+                    paragraphs_before: paragraphs,
                     ..Default::default()
                 });
             }
@@ -311,6 +344,8 @@ pub(crate) fn append_docx_tables(xml: &str, output: &mut Extracted) -> Result<()
                 }
             }
             Event::End(e) if e.local_name().as_ref() == b"p" => {
+                // Same count as the Block ordinals of the body paragraph reader.
+                paragraphs += 1;
                 if let Some(cell) = stack.last_mut().and_then(|table| table.cell.as_mut()) {
                     cell.value.push('\n');
                 }
@@ -338,9 +373,10 @@ pub(crate) fn append_docx_tables(xml: &str, output: &mut Extracted) -> Result<()
                 total_rows += 1;
                 within(total_rows <= 10_000, "DOCX row limit exceeded")?;
                 let table = stack.last_mut().context("DOCX row outside table")?;
-                table
-                    .rows
-                    .push(table.row.take().context("DOCX row end without start")?);
+                let mut row = table.row.take().context("DOCX row end without start")?;
+                row.blocks = (paragraphs > row.paragraphs_before)
+                    .then_some([row.paragraphs_before + 1, paragraphs]);
+                table.rows.push(row);
             }
             Event::End(e) if e.local_name().as_ref() == b"tbl" => {
                 tables.push(stack.pop().context("DOCX table end without start")?)
@@ -398,12 +434,14 @@ pub(crate) fn append_docx_tables(xml: &str, output: &mut Extracted) -> Result<()
                     cells: row.cells,
                     is_header: row.header,
                     headers_truncated,
+                    blocks: row.blocks,
                     ..Default::default()
                 },
                 DocumentLocation::TableRow {
                     table: table.ordinal,
                     row: row.ordinal,
                 },
+                true,
             )?;
         }
     }

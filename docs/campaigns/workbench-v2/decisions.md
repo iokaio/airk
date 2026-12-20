@@ -304,8 +304,11 @@ The owner confirmed on 20 December 2026 that the 1.9.x program replacement stays
 - **No guessing.** Repeated headers, several tables on one sheet (stacked or side by side), or a phrase that matches several rows return candidates and no cell text.
 - **Hidden cells.** An exact range withholds a hidden cell and says so. Search must not return a citation to hidden content that the document read cannot explain.
 - **CLI.** `--page` is removed with T10. T08 adds flags for the new selectors.
+- **Added when T10 landed, 20 December 2026.** An unavailable entry can be `formula` and can name its `cell`, which must lie in the entry's own sheet row. The read then returns the cell's cached value and no formula. Stored evidence marks such a cell `formula_withheld`, and evidence that also holds a formula is refused. An `unknown_cells` fact, with the same spans and the 1,024-byte bound of `hidden_cells`, names columns whose visibility did not fit the limits. A read never calls such a cell hidden and sets `indexed_detail_limited`.
+- **Limits.** A document keeps at most 10,000 facts. A presentation is refused when its notices of unread content pass that number. A full workbook gives up one repeated cell fact to record its hidden columns, and is refused when it has none.
 
 `DocumentLocation::Page` has no remaining producer. The slice that versions `FindResult` removes it and adds the native Office location to code results.
+
 ## Decision 183 · The owner tests only the final installer
 
 **Owner instruction, 20 December 2026:** "Until we get to the final installer, I won't do a hands on check. Keep going. Build all the code with pair for each phase (targeted installer), then have a part to review, test, and debug, then build the installer and validate. Then move on. When the final installer is ready for me to test, let me know."
@@ -314,6 +317,7 @@ The owner confirmed on 20 December 2026 that the 1.9.x program replacement stays
 - **Intermediate installers.** 1.9.201 and each later phase installer need no owner check. The agents' installed validation closes each one. Records must not describe it as an owner observation.
 - **Final installer.** When the qualified candidate from T17 is ready, the coordinator tells the owner. The owner's manual checklist then applies, as "Before a release PR" requires.
 - **Unchanged.** A PR, merge, tag or publication still needs explicit authorization. This extends Decision 181.
+
 ## Decision 184 · Ordinary commands stop rehashing the installed programs
 
 **Recorded by the coordinator on 20 December 2026.** It serves the approved search target of 150 ms (docs/drastically-simplify/acceptance-criteria.md). It also relaxes an installation check, so the owner may revise it.
@@ -327,6 +331,7 @@ The installed 1.9.201 test measured a median of 692 ms for a search, and 127 ms 
 - **Unchanged.** No cache is added, and no wire or persisted format changes. The VS Code extension keeps its own full check.
 
 T06f amends the three contracts that required the full check on every read: docs/split/contracts.md section 5.4, crates/airk-ipc/CONTRACT.md and crates/airkctl/src/contract/CONTRACT.md. The Sol review of T06f treats this as a security change.
+
 ## Decision 185 · Shared read contract for T06 to T09 and T11
 
 **Recorded by the coordinator on 20 December 2026, within the approved design and Decisions 176 to 183.** The owner may revise it. The contract is docs/campaigns/trim/t06-t11-read-contract.md. Its change table lists every wire, digest and persisted change. Rows marked exact are decided now. The slice that owns a pending row adds the exact definition to that document before it lands.
