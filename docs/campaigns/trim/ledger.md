@@ -802,3 +802,15 @@ WSL was not started for this. Its AIRK state can be removed the next time WSL ru
 The owner asked for parallel work. A T05 preparation lead (Sol medium, read-only, keep-open) started in ctx_f19bad4a3c77. It runs on the clean checkout trim-t04b-scoring, fast-forwarded to 83ae0de89. Task: T05/prep/lead/task.md, SHA-256 ABA2FA3B…5C2B. It inventories install paths, the T05a and T05b writer split, acceptance cases (including Decision 178's replacement proof and the deferred combined cancellation run), the 1.9.15 fixture and the validation selectors. It runs no Cargo, builds or installs. T04c still owns the single Windows target. A reviewer starts when the inventory is frozen.
 
 T04c found that the legacy registry digest and empty_legacy still expect service_provider_drains. The coordinator approved the lead's proposal as a second clarification under Decision 178 (a4903de97): the table is retired and excluded from both functions, the digest is versioned, existing receipts are kept, and in-flight schema-1 operations are refused with fresh setup and rebuild as the recovery.
+
+### T05 preparation inventory frozen; review started
+
+The T05 prep lead (ctx_f19bad4a3c77) finished: inventory.md 89C927E2…8041, receipt.md AD051DFE…9898. Both are human-owned, and the checkout was still clean. Findings:
+
+- **Writer split:** a proposed split between T05a (setup, Inno, replacement, recovery, packaging inputs and version files) and T05b (aliases, portable startup, folder approval, doctor and the fresh-read witness).
+- **Acceptance cases:** 11 rows mapped, with the missing witnesses named.
+- **Fixture:** the retained 1.9.15 fixture is au-t01-1915 (836 files, 649 MB). It never ran the Inno wrapper, so a signed replacement is still owed.
+- **Disk:** an unverified estimate of 8 GiB on C: and 128 MiB on D: for one installed replacement.
+- **Hold point:** crates/airk-installer runtime_install.rs:2678 and runtime_install/activation/rebuild.rs:429 still call airk_inference. C5 cannot remove the crate until those calls go. The coordinator schedules that smallest seam with C5 and keeps the predecessor stop-roster proof.
+
+An Antigravity Gemini 4 Neon high reviewer (ctx_49954e3f6be3, keep-open) started from review/task.md 3869A14A…4192.
