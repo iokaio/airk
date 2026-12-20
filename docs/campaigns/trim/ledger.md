@@ -1633,3 +1633,9 @@ The writer also rebases onto c799626c0. Its compile gate is the first over T06f,
 - The coordinator checks this correction and Sol rechecks only the notice check.
 
 **Started:** T06d (P202/T06d/lead/task.md, worktree trim-t06d-changed, target trim-t05a-setup) on 321651a8b, before T06w lands, to keep Decision 186 moving. It rebases onto each landing before it freezes. T06b part 2 is still being written.
+**Owner, 20 Dec about 13:45 MST:** "Keep going. Use more pairs if it will help." The coordinator started the work that the read contract's order table allows before its dependencies land. Each writer gets a new Sol reviewer when it freezes.
+- **T07** (P202/T07/lead/task.md, worktree trim-t07-selection, target trim-t04r-repair): all of T07, on a provisional copy of T06c's first packet. It freezes on a head that contains T06c, or earlier for review if its work is complete first.
+- **T08 part 1** (P202/T08/lead/task.md, trim-t08-cli, target trim-t03b-service): the `airk.cli/1` envelope, parsing, batches, strict checks and retired commands. Part 2 connects the reads after T07.
+- **T09a part 1** (P202/T09a/lead/task.md, trim-t09a-profile, target trim-t05b-launch): the native profile, its rules and the 4 KiB briefing. Part 2 adds `overview` to the native read after T07.
+
+**T06b part 2 frozen** (t06b-part2.patch 1C6B27F0…214E, base 321651a8b). The compile gate passed and no test has run. Sol reviews it (P202/T06b/review/r2-task.md).
