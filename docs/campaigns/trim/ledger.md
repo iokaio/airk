@@ -1475,3 +1475,20 @@ The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.
 **Correction to the T06w ruling.** The coordinator wrote that the source watcher runs in its own supervised process. It runs on a thread of the service. A fatal watcher failure still ends that thread and the supervisor starts a new watcher, but memory that Windows never releases stays until the service exits: at most 512 MiB per failure and three failures per service lifetime. After the third, watching stays off until a restart.
 
 **Follow-ups found on the way, not assigned yet.** The failure count in `source_supervisor.rs` never resets during a service lifetime. The process form of the source worker and its `SourceWorker` command appear to have no production caller and are candidates for deletion.
+
+**T06s r1 recheck: CORRECT on five points** (P202/T06s/review/r1-review.md 67BC1D08…B1A5). The coordinator confirmed them in the source and ruled in P202/T06s/lead/correction-r2-task.md (ctx_c6554a264ff9):
+- A resumed switch removes an entry at the new name only when this installation's own receipt, written first, proves it.
+- Settling a recorded choice decides sign-in startup for that setup. Before, a later Windows package could turn startup back on after the user had turned it off.
+- An unreadable earlier choice is reported and leaves startup off. It does not block the replacement.
+- Setup reuses an abandoned state folder only when everything in it is a file setup wrote.
+- A failed Shutdown request is no longer reported as a lost answer.
+
+**T06b part 1 frozen** (t06b-part1.patch 0E4E92C3…68A0, base 36547183d, 19 files). It finds repositories in every admitted folder, and counts the files that indexing omits because of their format. A nested worktree or submodule no longer ends the scan of a folder that has an index exclusion: that branch is withheld and reported. The compile gate passed and no test has run. Sol reviews it (ctx_9ae814e99718). Part 2 stores and shows the results after T06a lands.
+
+**T10 r3 frozen** (t10-r3.patch 5D2A7AAC…E5C6, base b462ee870, 42 paths). Both r2 defects are corrected. The compile gate passed and no test has run. Sol rechecks the differences (ctx_6354f939f3c2).
+
+**Limits accepted for 1.10**
+- A presentation is refused, with the reason, when its ordinary facts and the new notices of unread notes, charts and pictures together pass 10,000.
+- A source folder that is itself a Git worktree or submodule still cannot be scanned when it has an index exclusion. This existed before. List it with the known issues in T15.
+
+**Assigned.** The T06w writer deletes the unused process form of the source worker, after confirming that nothing calls it, and makes the watcher failure count reset after a healthy period. Both happen when T06w is rebased after T06a lands.
