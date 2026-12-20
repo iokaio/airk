@@ -1590,3 +1590,9 @@ Limits accepted for 1.10:
 Limits accepted for 1.10:
 - On a file system that reports no file identity, a refresh that the user asks for fails, because AIRK cannot prove that the folder stayed the same.
 - When the registry has discarded the row of a finished job, the comparison uses only the job and the publication.
+
+**T06b part 1 landed as c799626c0** (t06b-part1-r2.patch 9602A1CA…C52A, 26 files, and contract rows 10 and 26). The coordinator reviewed the changes since r1 against the four rulings and matched every file to the manifest. The coordinator also corrected one sentence about row 26 in airk-ingest/src/source_scope/CONTRACT.md, which the writer had left because the ruling did not name that file. The compile gate passed on f8758f182 and did not run together with T06s, which shares no file with it. No test has run.
+
+Part 2 stores and shows the repositories and the omitted files. It starts after T06a lands. The steps are in P202/T06b/lead/t06b-part1-r2-receipt.md.
+
+**T06a needs one more rebase.** Its r2 patch no longer applies without a merge in airk-ingest/src/lib.rs. A three-way merge has no conflict. After Sol accepts r2, the writer rebases onto the current head and runs the compile gate once more. That gate is also the first one over T06f, T06s and T06b together.
