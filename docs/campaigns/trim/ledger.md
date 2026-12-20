@@ -837,3 +837,5 @@ Coordinator ruling (T05/prep/coordinator-ruling.md A58BD92B…4BCB):
 The r2 correction batch went to the same lead (follow-up ctx_dfe4a32ab2c7).
 
 T05 prep r2 is frozen: inventory-r2.md DD2F4DB4…7D5D and receipt-r2.md DF2C8113…3BA5. The originals are kept. All 11 items were applied. The proposed replacement state contract (airk-state/2, fresh per-install namespaces, the existing airk-install-record/2 shape) awaits T05a's concrete proposal and a recorded decision. The delta check went to the same Antigravity reviewer.
+
+The T05 prep delta review accepted r2 (review-r2.md 5E61C1D6…3E59). All 11 items are resolved. The selectors and dev-check.py parse with nonzero tests. The writer split has no overlap and full coverage. The proposed airk-state/2 is consistent with the design and Decision 176. T05 preparation is closed. The same lead is now writing the concrete replacement state contract proposal, read-only, for the coordinator to record as a decision. T05a and T05b implementation waits on the T04c and C5 holds and on that decision.
