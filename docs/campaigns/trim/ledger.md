@@ -1353,3 +1353,24 @@ The compile gate passed. The coordinator verified the hashes, and the patch appl
 - the dated Windows CLI golden and `scripts/tests/test_cli_golden.py` still include `model-catalog` and `help-model-catalog`.
 
 Historical plans and inventories that name the command stay as history.
+**Foundation phase pass, run 1** (T04r, ctx_52bf86590c81, clean at 90a09648 after the coordinator-approved restore of 20 already-landed paths). Results:
+- Nextest: 6,177 ran, 6,121 passed, 56 failed, 70 skipped. 12 of the failures are usage-recording tests that pass with AIRK_USAGE_MODE unset.
+- Python: 1,393 ran, 24 failures and 19 errors.
+- VS Code: 853 of 855 passed. Admin and UI: 872 of 878 passed.
+- Doctests: zero selected. rustfmt: three airk-kernel files drifted. The client canary was refused under the Trim scope gate.
+
+Coordinator rulings:
+- Repair the container context and the VSIX inventory.
+- Move the canary evidence to the protected surface, with an explicit loopback-refusal check and the four-client checks kept.
+- Add no doctest only to satisfy the gate. Record the zero selection with evidence instead.
+- Leave AIRK_USAGE_MODE unset for the run 2 Nextest, as CI does, with a before-and-after check that nothing outside the test homes was written.
+**Owner answers, 20 Dec.**
+- Pair roles: "Yes. Opus writes and Sol reviews." This applies from T06.
+- Phases: "Regarding phases, do it all the rest of the way with this new approach." Decision 181 now covers every remaining phase through T16. decisions.md and phase-trial.md are updated.
+- usinggit.md: "This is strictly research unconstrained by current rules. If Fable and Astra disagree, put both ideas into the document and note the disagreement. We are definitely not building this for 1.10." The coordinator sent one revision to Fable to:
+  - drop the framing that current Trim rules constrain the research;
+  - present both first-trial options, branch comparison and test co-change, as full alternatives;
+  - keep the explicit disagreement note.
+
+  Astra then checks that her position is represented fairly.
+**usinggit.md revision 3 landed.** Fable revision 2 (395F741D…DB7CB) reframed the document as research that current rules do not bound. It states that nothing is built for 1.10, gives trial A (branch comparison) and trial B (Astra's test co-change) equal treatment, and records fifteen Fable/Astra disagreements across sixteen open questions. Astra's fairness check (r2-fairness.md D3A734F4…5981) returned CORRECT with eight wording replacements. Fable applied all of them (revision 3, 890440A3…647D, 50,230 bytes). The coordinator copied it into the main checkout.

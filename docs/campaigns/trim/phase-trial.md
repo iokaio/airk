@@ -39,5 +39,6 @@ That is 11 code landings in about 28 hours. The slowest slice, T04c, took four c
 | Foundation, rest (C5 r1, T05b r3, T04d, T04r repairs) | 20 Dec, about 10:30Z under Decision 181 | T05b r3 landed 20 Dec (review about 40 min after freeze, no coordinator rebuild); C5 landed 20 Dec (r1 compile gate, review ACCEPT, r2 rebase onto T05b with regenerated assets, no re-review); T04r landed 20 Dec (candidate 1 CORRECT on three weakened tests, correction r1 ACCEPT); T04d landed 20 Dec (candidate CORRECT on five static-check failures, correction r1 ACCEPT); C6 landed 20 Dec 05:40 MST (compile gate, review ACCEPT on the first candidate) | pending | pending | pending | pending |
 | CLI and evidence (T06 to T11) | pending | | | | | |
 | Applications and distribution (T12 to T14) | pending | | | | | |
+| Agent access and guides (T15 to T16) | pending | | | | | |
 
-After the third phase, the coordinator writes the comparison and asks the owner whether to keep the approach for T15 and T16.
+The owner extended the approach to every remaining phase on 20 December ("do it all the rest of the way with this new approach"). The coordinator writes the comparison after each phase and a summary after T16.
